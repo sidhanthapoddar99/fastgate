@@ -1,7 +1,7 @@
 //! Flush the immutable grant records while no admission lock is held.
 
 use super::activation::encode;
-use super::job_record::{PreparedJob, pristine_launch, refused};
+use super::job_record::{PreparedJob, refused};
 use super::staged::{Installed, Prepared};
 use super::turns::PreparedTurn;
 use super::{Admission, LaunchRecord, LeaseFile, Liveness, Presence, Store, entries, io};
@@ -25,6 +25,14 @@ pub(crate) struct CommittedGrant {
     admitted: PreparedJob,
 }
 
+#[cfg(test)]
+impl CommittedGrant {
+    /// Model a lost starter's lock even if another test is between fork and exec.
+    pub(super) fn release(self) -> std::io::Result<()> {
+        self.lease.file.unlock()
+    }
+}
+
 impl Store {
     pub(crate) fn stage_grant(
         &self,
@@ -41,9 +49,7 @@ impl Store {
         };
         let path = self.lease_path(record.run());
         let lease = Prepared::new(path.clone(), encode(&path, record)?, end, true)?;
-        let mut launch = LaunchRecord::admitted();
-        launch.registered = Some(record.ticket.seq);
-        launch.ack = None;
+        let launch = LaunchRecord::for_ticket(&record.ticket);
         let launch = self.stage_launch(record.run(), &launch, end)?;
         let intent = ledger.stage_job(job.clone(), Move::PrepareGrant(grant.clone()), end)?;
         let admitted = ledger.stage_job(intent.next.clone(), Move::Grant(&grant), end)?;
@@ -202,7 +208,7 @@ impl Store {
             && self
                 .launch_record(&registration.run)?
                 .is_some_and(|record| {
-                    pristine_launch(&record, registration)
+                    record.pristine_for(registration)
                         && record
                             .boot_id
                             .as_deref()

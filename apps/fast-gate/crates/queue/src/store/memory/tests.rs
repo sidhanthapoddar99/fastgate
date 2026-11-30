@@ -119,6 +119,7 @@ fn refuses_a_producer_between_the_reserve_and_the_hard_floor() {
             &reg,
             &watch,
             &store.disk_observation(&reg).expect("disk readings"),
+            false,
         )
         .expect_err("below reserve");
     assert_eq!(fault.exit_code(), 3);
@@ -129,6 +130,7 @@ fn refuses_a_producer_between_the_reserve_and_the_hard_floor() {
             &reg,
             &watch,
             &store.disk_observation(&reg).expect("disk readings"),
+            false,
         )
         .expect("reserve holds");
 }

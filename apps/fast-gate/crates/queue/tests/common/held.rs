@@ -8,8 +8,8 @@ use std::net::Shutdown;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Duration;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 
 /// Retain the fixture's own launch record so teardown can retire its slice even
 /// if the starter has exited or normal queue recovery has removed the record.
@@ -124,15 +124,18 @@ impl Gate {
 
     /// The peer reports from exec, with both processes still held by the open socket.
     pub fn ready(&mut self) -> &Processes {
+        self.ready_from(None)
+    }
+
+    #[allow(dead_code)] // The CLI fixtures can wait on the control socket alone.
+    pub fn ready_with_starter(&mut self, starter: &mut Child) -> &Processes {
+        self.ready_from(Some(starter))
+    }
+
+    fn ready_from(&mut self, starter: Option<&mut Child>) -> &Processes {
         let stream = &self.stream;
         self.proof.get_or_insert_with(|| {
-            stream
-                .set_read_timeout(Some(Duration::from_secs(20)))
-                .expect("read timeout");
-            let mut line = String::new();
-            BufReader::new(stream)
-                .read_line(&mut line)
-                .expect("payload readiness");
+            let line = wait_for_readiness(stream, starter).expect("payload readiness");
             let mut ids = line.split_whitespace();
             let mut process = || {
                 let pid = ids
@@ -182,6 +185,51 @@ impl Gate {
             // inherited input. The caller also owns and reaps its direct child.
             let _ = self.stream.set_read_timeout(Some(Duration::from_secs(4)));
             let _ = (&self.stream).take(128).read_to_end(&mut Vec::new());
+        }
+    }
+}
+
+// The fixture record is four integers and a newline. A partial socket read
+// can time out or split the row. Keep the bytes and use one deadline.
+fn wait_for_readiness(stream: &UnixStream, mut starter: Option<&mut Child>) -> io::Result<String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut reader = BufReader::new(stream).take(128);
+    let mut line = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the held payload did not report readiness within its fixture budget",
+            ));
+        }
+        stream.set_read_timeout(Some(remaining.min(Duration::from_millis(200))))?;
+        match reader.read_until(b'\n', &mut line) {
+            Ok(_) if line.ends_with(b"\n") => {
+                return String::from_utf8(line).map_err(io::Error::other);
+            }
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the control socket closed without a complete readiness record",
+                ));
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if let Some(starter) = starter.as_deref_mut()
+                    && let Some(status) = starter.try_wait()?
+                    && !status.success()
+                {
+                    return Err(io::Error::other(format!(
+                        "the fixture starter exited {status}"
+                    )));
+                }
+            }
+            Err(e) => return Err(e),
         }
     }
 }

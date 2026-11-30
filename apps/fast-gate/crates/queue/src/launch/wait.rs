@@ -278,6 +278,7 @@ impl Started {
             wall_ms,
             measured,
             left: ack.as_ref().map_or(0, |a| a.left),
+            handoff_wait: ack.as_ref().and_then(|a| a.handoff_wait.clone()),
             temp: ack.and_then(|a| a.temp),
             unmeasured: match &self.slice {
                 None => Some(super::FALLBACK_WARNING.to_owned()),
@@ -895,6 +896,7 @@ mod tests {
             scope_invocation: None,
             retired: None,
             temp: None,
+            handoff_wait: None,
             interrupted: false,
             trouble: Some("tree unavailable".to_owned()),
             left: 0,

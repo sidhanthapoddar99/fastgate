@@ -264,11 +264,20 @@ pub(crate) fn missing(path: &Path) -> io::Result<bool> {
 }
 
 pub(crate) fn text_now(path: &Path) -> io::Result<String> {
+    text_at(rustix::fs::CWD, path)
+}
+
+pub(crate) fn text_at(dir: impl std::os::fd::AsFd, path: &Path) -> io::Result<String> {
     let flags = rustix::fs::OFlags::RDONLY
         | rustix::fs::OFlags::NOFOLLOW
         | rustix::fs::OFlags::NONBLOCK
         | rustix::fs::OFlags::CLOEXEC;
-    let file = File::from(rustix::fs::open(path, flags, rustix::fs::Mode::empty())?);
+    let file = File::from(rustix::fs::openat(
+        dir,
+        path,
+        flags,
+        rustix::fs::Mode::empty(),
+    )?);
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

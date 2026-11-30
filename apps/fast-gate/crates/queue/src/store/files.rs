@@ -127,8 +127,7 @@ impl Store {
 
     /// Writes `lease` and its launch record, and locks the lease, under the admission lock.
     pub fn write_lease(&self, a: &Admission, lease: &Lease) -> fast_gate_diag::Result<LeaseFile> {
-        let mut launch = super::LaunchRecord::admitted();
-        launch.registered = Some(lease.ticket.seq);
+        let launch = super::LaunchRecord::for_ticket(&lease.ticket);
         self.write_lease_with_launch(a, lease, &launch)
     }
 

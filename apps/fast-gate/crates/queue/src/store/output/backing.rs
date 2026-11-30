@@ -48,6 +48,7 @@ pub(super) fn prepare(
     Ok((
         Allocation {
             producer: registration.clone(),
+            grant_parent: None,
             project: who.project.clone(),
             checkout: who.worktree.clone(),
             filesystem: identity::backing(&parent)?,

@@ -1,0 +1,60 @@
+//! Systemd uses hyphens in a slice name to encode its ancestry.
+
+use sha2::{Digest, Sha256};
+
+const MAX_UNIT: usize = 255;
+const WIDTH: usize = 12;
+const ALPHABET: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+
+/// One kind byte and 55 bits of the logical or registration identity.
+pub fn component(kind: char, identity: &str) -> String {
+    let digest = Sha256::digest(identity);
+    let bits = u64::from_be_bytes(digest[..8].try_into().expect("SHA-256 prefix"));
+    let mut name = String::with_capacity(WIDTH);
+    name.push(kind);
+    for shift in (0..55).step_by(5) {
+        name.push(char::from(ALPHABET[((bits >> shift) & 31) as usize]));
+    }
+    name
+}
+
+pub fn is_component(name: &str, kind: char) -> bool {
+    name.len() == WIDTH
+        && name
+            .strip_prefix(kind)
+            .is_some_and(|id| id.bytes().all(|byte| ALPHABET.contains(&byte)))
+}
+
+/// Build the unit name for a single level. The caller validates it before submission.
+pub fn slice_unit(parent: Option<&str>, component: &str) -> String {
+    match parent {
+        Some(parent) => format!("{}-{component}.slice", parent.trim_end_matches(".slice")),
+        None => format!("{component}.slice"),
+    }
+}
+
+pub fn check(unit: &str, logical: &str) -> Result<(), String> {
+    if unit.len() <= MAX_UNIT {
+        return Ok(());
+    }
+    Err(format!(
+        "cannot start {logical}: slice nesting requires a {}-byte unit name (systemd allows {MAX_UNIT})",
+        unit.len()
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn fixed_width_slice_names_fit_to_the_computed_depth() {
+    let maximum_depth = (MAX_UNIT + 1 - ".slice".len()) / (WIDTH + 1);
+    assert_eq!(maximum_depth, 19);
+    let mut parent = None;
+    for index in 0..maximum_depth {
+        let unit = slice_unit(parent.as_deref(), &component('q', &index.to_string()));
+        assert_eq!(check(&unit, "nested run"), Ok(()));
+        parent = Some(unit);
+    }
+    let unit = slice_unit(parent.as_deref(), &component('r', "the named capture"));
+    let error = check(&unit, "the named capture").unwrap_err();
+    assert!(error.contains("the named capture") && error.contains("255"));
+}

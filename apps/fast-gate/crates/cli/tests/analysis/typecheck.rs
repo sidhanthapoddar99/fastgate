@@ -122,6 +122,70 @@ fn units(doc: &Value) -> Vec<&str> {
 }
 
 #[test]
+fn four_typechecks_have_room_under_a_four_gib_parent_that_uses_memory() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::create_dir(root.join("outside")).unwrap();
+    fs::write(root.join("web/a.ts"), "export const value = 2;\n").unwrap();
+    fs::write(root.join("drive.py"), r#"
+import subprocess
+import sys
+from pathlib import Path
+
+held = bytearray(96 * 1024 * 1024)
+for offset in range(0, len(held), 4096):
+    held[offset] = 1
+children = []
+for index in range(4):
+    with (Path(sys.argv[2]) / f"child-{index}.json").open("w") as out:
+        children.append(subprocess.Popen([sys.argv[1], "typecheck", "web-types", "--json"], stdout=out))
+statuses = [child.wait() for child in children]
+if any(statuses) or not held[0]:
+    raise SystemExit(1)
+"#).unwrap();
+    let config = root.join("fast-gate.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fast-gate")).unwrap();
+    let receipts = serde_json::to_string(sample.home.path()).unwrap();
+    text.push_str(&format!(
+        r#"
+[share]
+memory = "4GiB"
+cpu = "4"
+
+[external.serial]
+root = "outside"
+targets = ["outer"]
+
+[target.outer]
+runner = "command"
+command = ["python3", "drive.py", {bin}, {receipts}]
+timeout = "20s"
+"#
+    ));
+    fs::write(config, text).unwrap();
+    let (doc, out) = sample.json(&["run", "outer"]);
+    let children = (0..4)
+        .map(|n| {
+            fs::read_to_string(sample.home.path().join(format!("child-{n}.json")))
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(code(&out), 0, "{doc}\n{children:?}");
+    for result in children {
+        let child: Value = serde_json::from_str(&result).expect("each caller reported");
+        assert_eq!(units(&child), vec!["web-types"], "{child}");
+        let bytes = child["memory_bytes"]
+            .as_u64()
+            .expect("a verified child allocation");
+        assert!(bytes > 0 && bytes <= 1 << 30, "{child}");
+    }
+}
+
+#[test]
 fn a_committed_python_change_checks_the_unchanged_consumer_under_one_lease() {
     let sample = fixture();
     let root = sample.dir.path();

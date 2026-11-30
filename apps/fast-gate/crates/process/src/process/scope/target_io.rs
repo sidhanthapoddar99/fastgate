@@ -59,7 +59,7 @@ impl Slice {
                 let target = RunSlice {
                     name: self.name.clone(),
                     dir: self.dir.clone(),
-                    claim: SliceClaim::new(&self.name)?,
+                    claim: SliceClaim::new(&self.name, Some(&self.logical))?,
                     pin: None,
                 };
                 target

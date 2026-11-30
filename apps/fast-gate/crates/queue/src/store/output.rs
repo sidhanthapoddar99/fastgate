@@ -243,8 +243,9 @@ impl Store {
             .read_lease(&self.lease_path(run))?
             .filter(|lease| lease.ticket.registration() == *registration)
             .ok_or_else(|| refused(run, "the producer's output grant is missing"))?;
-        let (allocation, parent) =
+        let (mut allocation, parent) =
             backing::prepare(&claim.manifest.cap, registration, &lease.ticket.who)?;
+        allocation.grant_parent = lease.ticket.allocation_parent().cloned();
         let disk =
             self.output_disk_space(registration, &allocation, &parent, &claim.manifest.cap)?;
         let (ledger, job) = self

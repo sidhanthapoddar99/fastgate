@@ -121,9 +121,9 @@ fn build_updates(
     if store.cancelled(registration)? {
         return Ok(None);
     }
-    let registered = record.stage == Stage::Launching && record.ack.as_deref() == Some(ack);
+    let registered = record.awaiting_attachment() && record.ack.as_deref() == Some(ack);
     let (update, ownership) = match phase {
-        Phase::Mark if record.stage == Stage::Admitted => {
+        Phase::Mark if record.before_launch() => {
             record.stage = Stage::Launching;
             record.ack = Some(ack.to_owned());
             (true, SliceOwnership::claim(ack))

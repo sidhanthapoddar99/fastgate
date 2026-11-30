@@ -1,7 +1,7 @@
 //! Every job transition reads and writes its record under the verified v2 admission lock.
 
 use super::activation::{durable, encode, publish_new};
-use super::{Admission, JobLedger, LaunchRecord, Liveness, Stage, Store, StoreKind};
+use super::{Admission, JobLedger, Liveness, Stage, Store, StoreKind};
 use super::{boot_id, io, read_small, staged};
 use crate::jobs::lifecycle::{Handoff, Job, Move, Phase, Recovery, Verdict};
 use crate::model::{self, Registration, RunId, boot_ms};
@@ -278,7 +278,7 @@ impl Store {
         ledger.stops_job(job.invocation(), registration)
     }
 
-    pub(super) fn granted_job(
+    pub(crate) fn granted_job(
         &self,
         registration: &Registration,
     ) -> Result<Option<(&JobLedger, Job)>> {
@@ -422,12 +422,9 @@ impl Store {
                 "its exact payload handoff or selection could not be verified",
             ));
         }
-        let Some((pid, birth)) = record.supervisor else {
-            return Err(refused(job.id(), "its launcher identity is missing"));
-        };
-        let parent = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
-        if parent != Some(pid)
-            || !crate::machine::procs::running(pid, birth).map_err(|why| refused(job.id(), &why))?
+        if !record
+            .owns_worker_parent()
+            .map_err(|why| refused(job.id(), &why))?
         {
             return Err(refused(
                 job.id(),
@@ -447,7 +444,7 @@ impl Store {
         };
         ledger.move_staged_job(job, Move::NoLaunch(registration, why), |_| {
             let record = self.registered_launch(registration)?;
-            if !pristine_launch(&record, registration) {
+            if !record.pristine_for(registration) {
                 return Err(refused(
                     &registration.run,
                     "a launch may already own this grant",
@@ -587,7 +584,7 @@ impl Store {
         // Reservation can survive a crash before the Launching write. The launcher
         // needs that write and a live starter lease to authorize any project work.
         // Only the exact pristine record and a proved dead lease certify a non-start.
-        let proof = if pristine_launch(&record, &registration) {
+        let proof = if record.pristine_for(&registration) {
             Recovery::UnpublishedLaunch
         } else {
             Recovery::Retired
@@ -595,13 +592,6 @@ impl Store {
         ledger.move_record(a, job, Move::Recover(&registration, proof))?;
         Ok(())
     }
-}
-
-pub(super) fn pristine_launch(record: &LaunchRecord, registration: &Registration) -> bool {
-    let mut empty = LaunchRecord::admitted();
-    empty.boot_id.clone_from(&record.boot_id);
-    empty.registered = Some(registration.seq);
-    record.boot_id.is_some() && *record == empty
 }
 
 pub(super) fn refused(id: &RunId, why: &str) -> Box<Diagnostic> {

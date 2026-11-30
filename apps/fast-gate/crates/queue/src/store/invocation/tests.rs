@@ -164,7 +164,7 @@ mod recovery {
             }
         }
 
-        fn grant(&self) -> crate::jobs::lifecycle::AdmittedJob {
+        fn ready(&self) -> crate::jobs::lifecycle::Job {
             self.ledger
                 .register_job(
                     self.id.clone(),
@@ -173,10 +173,53 @@ mod recovery {
                     Instant::now() + Duration::from_secs(20),
                 )
                 .unwrap();
-            let ready = self.ledger.ready_job(&self.id, &self.invocation).unwrap();
+            self.ledger.ready_job(&self.id, &self.invocation).unwrap()
+        }
+
+        fn grant(&self) -> crate::jobs::lifecycle::AdmittedJob {
+            let ready = self.ready();
             self.queue(self.ledger.store().unwrap())
                 .admit_job(self.request(self.id.clone()), &ready, &mut |_| {})
                 .unwrap()
+        }
+
+        fn publish_nested(
+            &self,
+            parent: &crate::Lease,
+        ) -> (
+            crate::model::Lease,
+            crate::store::job_grant::CommittedGrant,
+            Instant,
+        ) {
+            let store = &parent.store;
+            let job = self.ready();
+            let end = job.deadline().unwrap();
+            let mut child = parent.record().clone();
+            child.ticket.run = self.id.clone();
+            child.ticket.parent = Some(parent.record().ticket.registration());
+            child.ticket.deadline_tick = Some(job.deadline_tick());
+            child
+                .ticket
+                .needs
+                .push(crate::model::CHILD_ALLOCATION.into());
+            child.kept = None;
+
+            // Stop at the real publication boundary. The launcher has no cgroup or receipt yet.
+            let a = store.admission().unwrap();
+            child.ticket.seq = store.next_seq(&a).unwrap();
+            a.release().unwrap();
+            let prepared = store.stage_grant(&child, &job, end).unwrap();
+            let a = store.admission().unwrap();
+            let committed = store.install_grant(&a, prepared).unwrap();
+            a.release().unwrap();
+            let launch = store
+                .registered_launch(&child.ticket.registration())
+                .unwrap();
+            assert_eq!(
+                launch.reservation,
+                Some(crate::store::reservation::Reservation::Reserved)
+            );
+            (child, committed, end)
         }
 
         fn crash_coordinator(&self) {
@@ -232,6 +275,75 @@ mod recovery {
         f.crash_coordinator();
         grant.0.release().unwrap();
         f.assert_drained(|verdict| matches!(verdict, Verdict::NotRun(_)));
+    }
+
+    #[test]
+    fn nested_publication_crash_recovers_the_unstarted_job_and_its_charge() {
+        use crate::store::Liveness;
+
+        let f = Fixture::new();
+        let queue = f.queue(f.ledger.store().unwrap());
+        let parent = queue
+            .admit(f.request(run("enclosing")), Wait::No, &mut |_| {})
+            .unwrap();
+        let (child, committed, _) = f.publish_nested(&parent);
+        let store = &queue.store;
+        let path = store.lease_path(&f.id);
+        assert_eq!(store.lease_liveness(&path), Liveness::Alive);
+        f.crash_coordinator();
+        committed.release().unwrap();
+        assert_eq!(store.lease_liveness(&path), Liveness::Retiring);
+        assert!(
+            store
+                .scan()
+                .unwrap()
+                .charged_leases()
+                .any(|live| live.lease == child)
+        );
+
+        f.assert_drained(|v| matches!(v, Verdict::NotRun(_)));
+        let settled = f.ledger.job(&f.id, &f.invocation).unwrap();
+        f.assert_drained(|v| matches!(v, Verdict::NotRun(_)));
+        assert_eq!(settled, f.ledger.job(&f.id, &f.invocation).unwrap());
+        let scan = store.scan().unwrap();
+        let charged: Vec<_> = scan.charged_leases().map(|live| &live.lease).collect();
+        assert_eq!(charged, vec![parent.record()]);
+    }
+
+    #[test]
+    fn nested_prelaunch_cancel_persists_not_run_and_releases_the_charge() {
+        use crate::store::Liveness;
+
+        let f = Fixture::new();
+        let queue = f.queue(f.ledger.store().unwrap());
+        let parent = queue
+            .admit(f.request(run("enclosing")), Wait::No, &mut |_| {})
+            .unwrap();
+        let (child, committed, end) = f.publish_nested(&parent);
+        let file = queue.store.finish_grant(&f.id, committed, end).unwrap();
+        let grant = crate::jobs::lifecycle::AdmittedJob(Box::new(crate::Lease::held(
+            &queue,
+            child,
+            file,
+            Duration::ZERO,
+            0,
+        )));
+        let cancel = queue.cancel(&f.id).unwrap();
+        assert_eq!(cancel.run, f.id);
+        assert_eq!(cancel.reached, crate::steer::Reached::BeforeLaunch);
+        assert!(queue.store.cancelled(&grant.grant().registration).unwrap());
+
+        let reason = "cancelled before launch";
+        let job = grant.finish_unstarted(reason.into()).unwrap();
+        assert_eq!(job.result(), Some(&Verdict::NotRun(reason.into())));
+        assert_eq!(job, f.ledger.job(&f.id, &f.invocation).unwrap());
+        assert_eq!(
+            queue.store.lease_liveness(&queue.store.lease_path(&f.id)),
+            Liveness::Dead
+        );
+        let scan = queue.store.scan().unwrap();
+        let charged: Vec<_> = scan.charged_leases().map(|live| &live.lease).collect();
+        assert_eq!(charged, vec![parent.record()]);
     }
 
     #[test]

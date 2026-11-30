@@ -389,6 +389,99 @@ fn inherited_interrupt_child() {
 }
 
 #[test]
+fn a_waiting_exec_under_an_explicit_lease_keeps_one_cutoff() {
+    let s = sample();
+    let helper = std::env::current_exe().expect("queue test binary");
+    let out = s.run_env(
+        &[
+            "queue",
+            "exec",
+            "--edit",
+            "--run",
+            "shared",
+            "--memory",
+            "64MiB",
+            "--",
+            helper.to_str().expect("test binary path"),
+            "--exact",
+            "queue::exec::explicit_exec_cutoff_child",
+            "--nocapture",
+        ],
+        &[("FG_TEST_EXPLICIT_EXEC_CUTOFF", "1")],
+    );
+    assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
+    assert!(s.dir.path().join("checked-cutoff").is_file());
+}
+
+#[test]
+fn explicit_exec_cutoff_child() {
+    if std::env::var_os("FG_TEST_EXPLICIT_EXEC_CUTOFF").is_none() {
+        return;
+    }
+    use fast_gate_queue::launch::StartWait;
+    use fast_gate_queue::{Ask, Class, Limits, Priority, Queue, Request, Store, Wait};
+
+    let home = fast_gate_home::Home::open(&fast_gate_home::locate().unwrap()).unwrap();
+    let store = Store::open(&home).unwrap();
+    let mut queue = Queue::new(
+        store.clone(),
+        Limits::from_config(&Default::default()).unwrap(),
+    );
+    assert_eq!(
+        queue.prepare_exec(true, Duration::from_secs(1)).unwrap(),
+        (Wait::No, StartWait::No)
+    );
+    assert!(
+        queue.child_memory_budget().is_none(),
+        "an explicit share takes no child debit"
+    );
+    let parent = queue
+        .enclosing()
+        .unwrap()
+        .expect("explicit enclosing lease");
+    assert_eq!(parent.run().as_str(), "shared");
+    let who = &parent.record().ticket.who;
+    let req = Request {
+        run: RunId::new("waiting-inner").unwrap(),
+        project: who.project.clone(),
+        worktree: who.worktree.clone(),
+        target: "waiting-inner".into(),
+        class: Class::Edit,
+        priority: Priority::Normal,
+        ask: Ask {
+            threads_min: 1,
+            threads_max: 1,
+            memory: 8 << 20,
+            temp: None,
+            locks: Default::default(),
+            slots: Default::default(),
+            alone: false,
+        },
+        cap: parent.record().ticket.cap,
+        checkout_cap: parent.record().ticket.checkout_cap,
+    };
+    let (Wait::Until(deadline), StartWait::Until(cutoff)) = queue
+        .prepare_exec(false, Duration::from_millis(300))
+        .unwrap()
+    else {
+        panic!("the inner command needs bounded admission and startup");
+    };
+    // Hold the real private admission lock until the inner command's own deadline ends.
+    let blocked = store.admission().unwrap();
+    let fault = queue
+        .admit(req, Wait::Until(deadline), &mut |_| {})
+        .unwrap_err();
+    assert!(
+        fault.cause.contains("admission deadline expired"),
+        "{}",
+        fault.cause
+    );
+    assert!(cutoff.expired(), "startup must not get a fresh budget");
+    blocked.release().unwrap();
+    std::fs::write("checked-cutoff", "").unwrap();
+}
+
+#[test]
 fn exec_passes_the_lease_width_down() {
     let s = sample();
     let width = waiter_width();
@@ -1105,14 +1198,13 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
 #[test]
 fn a_successful_run_needs_the_scope_policy_at_start_and_can_finish_with_a_plain_slice() {
     let s = sample();
-    let script = r#"
-d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
-case "$d" in */*fastgate_*.scope) ;; *) exit 5;; esac
-test "$(cat "$d/memory.oom.group")" = 1
-test "$(cat "${d%/*}/memory.oom.group")" = 0
+    let script = OWNED_EXEC_SCOPE.to_owned()
+        + r#"
+test "$(cat "$own/memory.oom.group")" = 1
+test "$(cat "$group/memory.oom.group")" = 0
 "#;
     let out = s.run(&[
-        "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-ec", script,
+        "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-ec", &script,
     ]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
 }

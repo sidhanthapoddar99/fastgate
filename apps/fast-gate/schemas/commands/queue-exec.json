@@ -89,6 +89,7 @@
                 }
               ]
             },
+            "handoff_wait": { "$ref": "envelope.json#/$defs/handoff_wait" },
             "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
             "measured": {
               "oneOf": [

@@ -28,6 +28,31 @@ pub(crate) fn sample() -> Sample {
     s
 }
 
+/// Resolve a payload's verified exec scope and slice from the manager and the kernel.
+const OWNED_EXEC_SCOPE: &str = r#"
+manager_runtime=${XDG_RUNTIME_DIR:-}
+if [ ! -S "$manager_runtime/systemd/private" ]; then
+    manager_runtime=/run/user/$(id -u)
+fi
+owned_unit() {
+    fields=$(XDG_RUNTIME_DIR="$manager_runtime" systemctl --user show -p ControlGroup -p Description -- "${1##*/}") || return 1
+    printf '%s\n' "$fields" | grep -Fqx "ControlGroup=$1" || return 1
+    description=$(printf '%s\n' "$fields" | sed -n 's/^Description=//p')
+    case "$description" in
+        "fast-gate launch $FASTGATE_LEASE+"*.ack) printf '%s\n' "$description" ;;
+        *) return 1 ;;
+    esac
+}
+IFS= read -r own < /proc/self/cgroup
+case "$own" in 0::/*/*.scope) own=${own#0::} ;; *) exit 5 ;; esac
+group=${own%/*}
+case "$group" in /*/*.slice) ;; *) exit 5 ;; esac
+scope_owner=$(owned_unit "$own") || exit 5
+test "$(owned_unit "$group")" = "$scope_owner" || exit 5
+own=/sys/fs/cgroup$own
+group=/sys/fs/cgroup$group
+"#;
+
 /// The directly owned CLI child and, for a held command, the payload's shutdown channel.
 pub(crate) struct Bg {
     child: Child,

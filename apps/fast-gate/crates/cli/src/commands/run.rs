@@ -254,7 +254,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         queue
             .disk_paths
             .extend(disk_outputs(&loaded, &picked.targets)?);
-        match queue.enclosing()? {
+        match queue.enclosing_for_run(ctx.run_worker.is_some())? {
             Some(_) if prepare_audit && target_job.is_none() => {
                 return Err(machine::fault("a prepare audit needs its own queue job"));
             }

@@ -11,6 +11,10 @@ pub(in crate::store) fn queue_path() -> Result<PathBuf> {
     choose_path(private_runtime(), account_home)
 }
 
+pub(in crate::store) fn account_queue() -> Result<PathBuf> {
+    choose_path(None, account_home)
+}
+
 pub(in crate::store) fn private_runtime() -> Option<std::ffi::OsString> {
     fixture_runtime(cfg!(feature = "test-queue"), |name| std::env::var_os(name))
 }

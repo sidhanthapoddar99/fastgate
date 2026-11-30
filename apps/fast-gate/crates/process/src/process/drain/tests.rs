@@ -134,6 +134,7 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
             killed = true;
             true
         },
+        Instant::now,
     );
     assert_eq!(kept, "already buffered");
     assert_eq!(killed, late);
@@ -194,20 +195,33 @@ fn a_cap_distinguishes_startup_from_the_running_workload() {
         (false, Termination::StartupCap),
         (true, Termination::WorkloadCap),
     ] {
-        let (_, rx) = mpsc::channel();
+        let started = Instant::now();
+        let cap = started + Duration::from_secs(45);
+        let clock = std::cell::Cell::new(started);
+        let (tx, rx) = mpsc::channel();
+        tx.send(Msg::Out("advance the clock".to_owned())).unwrap();
+        drop(tx);
         let mut wait = Loop {
             rx,
             slot: Arc::new(Mutex::new(None)),
             open: 0,
             pipes: Arc::new(Mutex::new(Pipes::open(0))),
-            started: Instant::now(),
+            started,
             exited: None,
-            deadline: None,
+            deadline: Some(cap),
             killed_at: None,
             d: Drained::default(),
         };
         assert_eq!(wait.d.termination, Termination::Natural);
-        wait.deadline_passed(&mut || exec);
+        wait.run(
+            Duration::ZERO,
+            &mut |_| clock.set(cap),
+            &mut |_| unreachable!(),
+            &mut || exec,
+            || clock.get(),
+        );
+        assert_eq!(wait.killed_at, Some(cap));
+        assert_eq!(wait.deadline, Some(later(cap, AFTER_KILL)));
         assert_eq!(wait.d.termination, expected);
     }
 }

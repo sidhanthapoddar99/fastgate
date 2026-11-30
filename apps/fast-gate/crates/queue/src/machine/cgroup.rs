@@ -5,8 +5,11 @@
 use super::{CGROUP_ROOT, cgroup_dir, parse, unreadable};
 use std::path::{Path, PathBuf};
 
-/// A cgroup's memory limit and its raw current use. Independent cache readings cannot
-/// safely free admission room, since they may describe a different allocation.
+mod membership;
+mod memory_sample;
+pub(crate) use membership::prove as prove_membership;
+
+/// A cgroup's hard limit and the bytes the kernel currently charges to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CgroupMemory {
     pub max: u64,
@@ -23,24 +26,46 @@ impl CgroupMemory {
 /// The memory limit of the cgroup at `dir` and its use now. `None` when it sets no limit, has no
 /// memory controller, or is gone.
 pub fn memory(dir: &Path) -> fast_gate_diag::Result<Option<CgroupMemory>> {
-    let max_file = dir.join("memory.max");
-    let Some(text) = read_opt(&max_file)? else {
-        return Ok(None);
-    };
-    let Some(max) = parse::limit(&text).ok_or_else(|| unreadable(&max_file, "not a limit"))? else {
-        return Ok(None);
-    };
-    // Once a finite limit is read, its use must be read too: a limit whose use is unknown is not
-    // "no limit".
-    let current_file = dir.join("memory.current");
-    let current = read_needed(&current_file)?;
-    let current =
-        parse::count(&current).ok_or_else(|| unreadable(&current_file, "not a byte count"))?;
-    let stat_file = dir.join("memory.stat");
-    let stat = read_needed(&stat_file)?;
-    parse::keyed(&stat, "inactive_file")
-        .ok_or_else(|| unreadable(&stat_file, "no `inactive_file`"))?;
-    Ok(Some(CgroupMemory { max, used: current }))
+    let path = dir.to_owned();
+    crate::bounded_io::with_deadline(move || memory_sample::read(&path))
+        .map_err(|why| unreadable(dir, &why.to_string()))
+}
+
+pub(crate) fn pinned_memory(dir: rustix::fd::OwnedFd) -> std::io::Result<Option<CgroupMemory>> {
+    crate::bounded_io::with_deadline(move || memory_sample::read_at(&dir))
+}
+
+pub(crate) fn cache_estimate(dir: &Path) -> Option<u64> {
+    let path = dir.to_owned();
+    crate::bounded_io::with_deadline(move || memory_sample::estimate(&path))
+        .ok()
+        .flatten()
+        .map(|(_, credit)| credit)
+}
+
+pub(crate) fn child_capacity(
+    parent: rustix::fd::OwnedFd,
+    grant: u64,
+    children: Vec<(rustix::fd::OwnedFd, u64, usize)>,
+) -> std::io::Result<u64> {
+    crate::bounded_io::with_deadline(move || memory_sample::capacity(&parent, grant, &children))
+}
+
+/// The largest independent request the parent can fit after sibling grants retire.
+pub(crate) fn child_upper_bound(
+    parent: rustix::fd::OwnedFd,
+    grant: u64,
+    caller: Option<PathBuf>,
+    supervisor_scope: Option<PathBuf>,
+) -> std::io::Result<u64> {
+    crate::bounded_io::with_deadline(move || {
+        memory_sample::upper_bound(
+            &parent,
+            grant,
+            caller.as_deref(),
+            supervisor_scope.as_deref(),
+        )
+    })
 }
 
 /// Reject a grant that no longer fits the current maximum of a recorded ancestor.
@@ -106,21 +131,28 @@ pub fn bounds() -> fast_gate_diag::Result<Vec<PathBuf>> {
     Ok(ancestors(&own()?))
 }
 
-/// The first cgroup above `own` and not above `slice` that limits memory or CPU, or `None`. A run
-/// whose slice sits beside such a cgroup would escape its limit, and a copy of the limit on each
-/// run's scope would let the caller and its runs together use it several times over.
+/// The first memory or CPU limit that a move from `own` into `slice` would leave behind.
+/// A memory limit still applies if a common ancestor enforces the same or a smaller limit.
 pub fn limit_outside(own: &Path, slice: &Path) -> fast_gate_diag::Result<Option<PathBuf>> {
-    for dir in ancestors(own).into_iter().filter(|d| !slice.starts_with(d)) {
-        if memory(&dir)?.is_some() || cpu_quota(&dir)?.is_some() {
+    lost_limit(ancestors(own), slice)
+}
+
+fn lost_limit(ancestors: Vec<PathBuf>, slice: &Path) -> fast_gate_diag::Result<Option<PathBuf>> {
+    let (kept, left): (Vec<_>, Vec<_>) = ancestors
+        .into_iter()
+        .partition(|dir| slice.starts_with(dir));
+    let mut kept_max = u64::MAX;
+    for dir in kept {
+        if let Some(limit) = memory(&dir)? {
+            kept_max = kept_max.min(limit.max);
+        }
+    }
+    for dir in left {
+        if memory(&dir)?.is_some_and(|limit| limit.max < kept_max) || cpu_quota(&dir)?.is_some() {
             return Ok(Some(dir));
         }
     }
     Ok(None)
-}
-
-/// A file's text, which must be there.
-fn read_needed(file: &Path) -> fast_gate_diag::Result<String> {
-    read_opt(file)?.ok_or_else(|| unreadable(file, "it is missing beside a finite `memory.max`"))
 }
 
 /// A file's text, or `None` when it is not there.
@@ -145,17 +177,38 @@ mod tests {
     }
 
     #[test]
-    fn admission_does_not_credit_a_separately_read_cache_sample() {
+    fn file_cache_estimates_respect_descendant_protection_and_leave_hard_charges_intact() {
+        const MIB: u64 = 1 << 20;
         let g = group(&[
-            ("memory.max", "1000\n"),
-            ("memory.current", "900\n"),
-            ("memory.stat", "anon 300\ninactive_file 500\n"),
+            ("memory.max", "1048576000"),
+            ("memory.current", "943718400"),
+            ("memory.min", "0"),
+            ("memory.low", "0"),
+            (
+                "memory.stat",
+                "file 629145600\nshmem 104857600\nfile_mapped 41943040\nunevictable 10485760\ninactive_file 524288000\nfile_dirty 20971520\nfile_writeback 31457280\n",
+            ),
         ]);
-        let m = memory(g.path()).expect("reads").expect("a limit");
-        assert_eq!((m.max, m.used, m.room()), (1000, 900, 100));
-        let free = group(&[("memory.max", "max\n")]);
-        assert_eq!(memory(free.path()).expect("reads"), None);
-        assert_eq!(memory(&g.path().join("gone")).expect("reads"), None);
+        let m = memory(g.path()).unwrap().unwrap();
+        assert_eq!(
+            (m.max, m.used, m.room()),
+            (1000 * MIB, 900 * MIB, 100 * MIB)
+        );
+        assert_eq!(cache_estimate(g.path()), Some(192 * MIB));
+        let descendant = g.path().join("protected");
+        std::fs::create_dir(&descendant).unwrap();
+        std::fs::write(descendant.join("memory.min"), "104857600").unwrap();
+        assert_eq!(
+            cache_estimate(g.path()),
+            Some(0),
+            "partial protection cannot earn an estimate"
+        );
+        std::fs::write(descendant.join("memory.low"), "0").unwrap();
+        assert_eq!(cache_estimate(g.path()), Some(142 * MIB));
+        assert_eq!(memory(g.path()).unwrap(), Some(m));
+        let free = group(&[("memory.max", "max")]);
+        assert_eq!(memory(free.path()).unwrap(), None);
+        assert_eq!(memory(&g.path().join("gone")).unwrap(), None);
     }
 
     #[test]
@@ -173,7 +226,8 @@ mod tests {
             ("memory.current", "900\n"),
             ("memory.stat", "anon 300\n"),
         ]);
-        assert!(memory(no_stat.path()).is_err());
+        let m = memory(no_stat.path()).expect("reads").expect("a limit");
+        assert_eq!(m.room(), 100, "unknown cache fields earn no credit");
     }
 
     #[test]
@@ -188,6 +242,13 @@ mod tests {
         );
         let no_stat = group(&[("memory.max", "1000\n"), ("memory.current", "9\n")]);
         assert!(memory(no_stat.path()).is_err(), "memory.stat is missing");
+        let partial = group(&[
+            ("memory.max", "1000\n"),
+            ("memory.current", "9\n"),
+            ("memory.stat", "inactive_file 8\n"),
+        ]);
+        let m = memory(partial.path()).expect("reads").expect("a limit");
+        assert_eq!(m.used, 9, "partial cache statistics earn no credit");
     }
 
     #[test]
@@ -204,6 +265,35 @@ mod tests {
         assert_eq!(cpu_quota(none.path()).expect("reads"), None);
         let bad = group(&[("cpu.max", "half\n")]);
         assert!(cpu_quota(bad.path()).is_err());
+    }
+
+    #[test]
+    fn a_child_scope_can_leave_a_redundant_limit_but_cannot_escape_a_tighter_one() {
+        let parent = group(&[
+            ("memory.max", "1000"),
+            ("memory.current", "1"),
+            ("memory.stat", "inactive_file 0"),
+        ]);
+        let caller = parent.path().join("caller.scope");
+        std::fs::create_dir(&caller).unwrap();
+        for (field, value) in [
+            ("memory.max", "1000"),
+            ("memory.current", "1"),
+            ("memory.stat", "inactive_file 0"),
+        ] {
+            std::fs::write(caller.join(field), value).unwrap();
+        }
+        let destination = parent.path().join("child.slice");
+        let paths = vec![caller.clone(), parent.path().to_owned()];
+        assert_eq!(lost_limit(paths.clone(), &destination).unwrap(), None);
+        std::fs::write(caller.join("memory.max"), "700").unwrap();
+        assert_eq!(
+            lost_limit(paths.clone(), &destination).unwrap(),
+            Some(caller.clone())
+        );
+        std::fs::write(caller.join("memory.max"), "1000").unwrap();
+        std::fs::write(caller.join("cpu.max"), "20000 100000").unwrap();
+        assert_eq!(lost_limit(paths, &destination).unwrap(), Some(caller));
     }
 
     #[test]

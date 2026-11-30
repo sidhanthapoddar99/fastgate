@@ -3,27 +3,19 @@
 
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;
-use std::time::Duration;
 
 /// Runs one command target whose shell script is `script`, and returns the run's document.
 fn run(s: &Sample, script: &str) -> (Value, i32) {
-    let (doc, exit, _) = run_with(s, script, "");
-    (doc, exit)
-}
-
-fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32, Duration) {
+    const JOB_BUDGET: &str = "30s";
     let path = s.dir.path().join("junit.toml");
     let text = format!(
-        "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"30s\"\n{keys}",
+        "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"{JOB_BUDGET}\"\ntimeout = \"{JOB_BUDGET}\"\n",
         script.replace('\\', "\\\\").replace('"', "\\\"")
     );
     std::fs::write(&path, text).expect("write");
-    let (out, took) = s.timed_run(
-        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-        &[],
-    );
-    let doc = serde_json::from_slice(&out.stdout).expect("run document");
-    (doc, code(&out), took)
+    let out = s.run(&["run", "--config", path.to_str().expect("UTF-8"), "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("run document");
+    (doc, code(&out))
 }
 
 fn report(cases: &str) -> String {
@@ -158,19 +150,16 @@ fn a_report_case_can_never_be_taken_for_the_whole_command() {
 }
 
 #[test]
-fn a_command_stopped_at_its_timeout_is_never_green_whatever_its_report_says() {
+fn a_command_killed_after_writing_a_passing_report_is_never_green() {
     let s = Sample::new();
     let script = format!(
-        "{}; sleep 30",
+        "{} && kill -KILL $$",
         report("<testcase name=\"a\" time=\"0.01\"/>")
     );
-    let (doc, exit, took) = run_with(&s, &script, "timeout = \"500ms\"\n");
+    let (doc, exit) = run(&s, &script);
     assert_eq!(exit, 3, "{doc}");
     assert_ne!(doc["targets"][0]["status"], "passed");
-    assert!(
-        took < Duration::from_secs(20),
-        "the timeout did not stop it"
-    );
+    assert!(doc.to_string().contains("FG6022"), "{doc}");
 }
 
 #[test]
