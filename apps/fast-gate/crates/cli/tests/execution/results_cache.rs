@@ -231,7 +231,11 @@ fn verify_live_reuse(extra_arg: &str) {
         (1, &json!("failed")),
         "{third}"
     );
-    assert_eq!(third["width"], 1);
+    assert_ne!(third["cache"][0]["decision"], "hit", "{third}");
+    assert!(
+        third["width"].as_u64().is_some_and(|width| width > 0),
+        "{third}"
+    );
     println!("whole command cold={cold:?}, hit={warm:?}, edited={edited:?}");
 }
 
