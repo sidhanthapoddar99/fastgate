@@ -1,11 +1,9 @@
 //! Versioned facts a native launch can observe and bind independently of its live clock.
 
+mod cpus;
+
 use super::environment::Variables;
-use rustix::{
-    fs as unix,
-    system::uname,
-    thread::{CpuSet, sched_getaffinity},
-};
+use rustix::{fs as unix, system::uname, thread::sched_getaffinity};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
@@ -15,16 +13,18 @@ use std::{
     path::{Component, Path},
 };
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const CGROUP: &str = "/sys/fs/cgroup";
 
 /// A projected hostname plus the observed machine facts and exact declared locale settings.
 /// This binds the helper's libc image. A different payload runtime still needs its own grant.
+#[derive(Clone)]
 pub struct DeclaredFacts {
     machine: [u8; 32],
     hostname: String,
     timezone: OsString,
     locale: OsString,
+    planned_memory: Option<u64>,
 }
 
 impl DeclaredFacts {
@@ -46,6 +46,7 @@ impl DeclaredFacts {
             hostname: hostname.to_owned(),
             timezone: declared(environment, "TZ")?,
             locale: declared(environment, "LC_ALL")?,
+            planned_memory,
         })
     }
 
@@ -54,8 +55,15 @@ impl DeclaredFacts {
         field(&mut digest, &self.machine);
         field(&mut digest, self.timezone.as_encoded_bytes());
         field(&mut digest, self.locale.as_encoded_bytes());
-        field(&mut digest, b"live clock unbound");
         digest.finalize().into()
+    }
+
+    /// Refresh the same prelaunch facts before crediting a hit.
+    pub fn recheck(&self) -> io::Result<()> {
+        if machine_digest(self.hostname.as_bytes(), self.planned_memory)? != self.machine {
+            return Err(invalid("the declared native machine facts changed"));
+        }
+        Ok(())
     }
 
     pub(super) fn verify_env(&self, environment: &Variables) -> io::Result<()> {
@@ -91,15 +99,18 @@ pub(super) fn current_machine() -> io::Result<[u8; 32]> {
 fn machine_digest(hostname: &[u8], planned_memory: Option<u64>) -> io::Result<[u8; 32]> {
     let mut digest = start_digest();
     let kernel = uname();
-    for value in [kernel.release(), kernel.version(), kernel.machine()] {
+    for value in [
+        kernel.sysname(),
+        kernel.release(),
+        kernel.version(),
+        kernel.machine(),
+        kernel.domainname(),
+    ] {
         field(&mut digest, value.to_bytes());
     }
     field(&mut digest, hostname);
-    let cpus = sched_getaffinity(None)?;
-    field(&mut digest, &cpus.count().to_le_bytes());
-    for cpu in (0..CpuSet::MAX_CPU).filter(|&cpu| cpus.is_set(cpu)) {
-        field(&mut digest, &(cpu as u32).to_le_bytes());
-    }
+    let affinity = sched_getaffinity(None)?;
+    cpus::bind(&mut digest, &affinity)?;
     match memory_limit()?.into_iter().chain(planned_memory).min() {
         Some(bytes) => field(&mut digest, &bytes.to_le_bytes()),
         None => field(&mut digest, b"unlimited"),

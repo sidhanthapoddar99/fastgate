@@ -95,6 +95,25 @@ fn the_sample_with_every_key_loads_its_options() {
 }
 
 #[test]
+fn native_result_reuse_requires_explicit_project_settings() {
+    let enabled = sample();
+    assert!(enabled.deterministic_apart_from_traced_inputs);
+    assert_eq!(
+        enabled.result_cache_clock_ttl,
+        Some(Duration::from_secs(300))
+    );
+
+    let dir = project(&[("fast-gate.toml", TARGET_ONLY)]);
+    let config = load(Find::Upward(dir.path().into())).unwrap().config;
+    assert!(!config.deterministic_apart_from_traced_inputs);
+    assert_eq!(config.result_cache_clock_ttl, None);
+
+    let invalid = format!("[project]\nresult-cache-clock-ttl = \"0s\"\n{TARGET_ONLY}");
+    let diagnostics = errors(&[("fast-gate.toml", &invalid)]);
+    assert_eq!(places(&diagnostics)[0].3, "project.result-cache-clock-ttl");
+}
+
+#[test]
 fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
     let c = sample();
     let RunKind::Nextest(rust) = &c.runs["cargo"].kind else {

@@ -1,9 +1,12 @@
+mod clock;
 mod disk;
 #[cfg(test)]
 pub(crate) mod held;
 
 use crate::key::{Key, Snapshot, feed};
 use crate::{Input, Observation, Unkeyable, evidence};
+use clock::LaunchClock;
+pub use clock::NativePolicy;
 use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store};
 use fast_gate_observe::{Evidence, RunIdentity, probe};
 use fast_gate_queue::lanes::DirectoryProjection;
@@ -59,6 +62,16 @@ pub struct Pass {
     pub passed_at_unix: u64,
     #[serde(default)]
     pub wall_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clock: Option<LaunchClock>,
+}
+
+impl Pass {
+    pub(crate) fn fresh_for(&self, policy: NativePolicy, now: SystemTime) -> bool {
+        self.clock
+            .as_ref()
+            .is_some_and(|clock| clock.accepts(policy) && clock.is_fresh(now))
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -95,6 +108,7 @@ pub struct Candidate {
     wall_ms: u64,
     domain: Option<[u8; 32]>,
     inputs: Option<(Key, BTreeSet<Input>)>,
+    clock: Option<LaunchClock>,
 }
 
 impl Candidate {
@@ -161,6 +175,7 @@ impl Candidate {
             wall_ms,
             domain: None,
             inputs: None,
+            clock: None,
         })
     }
 
@@ -170,6 +185,11 @@ impl Candidate {
 
     pub(crate) fn bind(mut self, cache: &Cache) -> Self {
         self.domain = Some(cache.domain);
+        self
+    }
+
+    pub(crate) fn with_clock(mut self, clock: LaunchClock) -> Self {
+        self.clock = Some(clock);
         self
     }
 
@@ -264,6 +284,15 @@ impl Cache {
             Ok(_) if receipt.pass.wall_ms.is_none() => {
                 Lookup::Miss("the passing result has no measured wall time")
             }
+            Ok(_)
+                if receipt
+                    .pass
+                    .clock
+                    .as_ref()
+                    .is_some_and(|clock| !clock.is_fresh(now)) =>
+            {
+                Lookup::Miss("the clock fact expired")
+            }
             Ok(_) => Lookup::Hit(receipt.pass),
             Err(_) => Lookup::Miss("the passing result is dated in the future"),
         }
@@ -323,6 +352,15 @@ impl Cache {
                 "the pass belongs to another project or cache home".into(),
             ));
         }
+        if candidate
+            .clock
+            .as_ref()
+            .is_some_and(|clock| !clock.is_fresh(now))
+        {
+            return Err(Unkeyable(
+                "the clock fact expired before publication".into(),
+            ));
+        }
         let key = candidate.key.hex();
         let passed_at_unix = now
             .duration_since(UNIX_EPOCH)
@@ -332,6 +370,7 @@ impl Cache {
             run_id: candidate.run_id,
             passed_at_unix,
             wall_ms: Some(candidate.wall_ms),
+            clock: candidate.clock,
         };
         let receipt = Receipt {
             key,

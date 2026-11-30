@@ -116,6 +116,16 @@
           },
           "description": "Globs of more TOML files merged in path order, such as `fast-gate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
           "default": []
+        },
+        "deterministic-apart-from-traced-inputs": {
+          "type": "boolean",
+          "description": "Declare that results do not depend on untraced native state such as entropy."
+        },
+        "result-cache-clock-ttl": {
+          "type": "string",
+          "description": "Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.",
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "minLength": 1
         }
       }
     },

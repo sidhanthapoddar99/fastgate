@@ -238,6 +238,7 @@ impl<'a> Prepared<'a> {
     }
 
     /// Commit accounting when the caller has decided to skip on this protected result.
+    #[cfg(test)]
     fn credit_hit(&self, cache: &Cache, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
         let decision = self.lookup(cache, now, reuse)?;
         if let Lookup::Hit(pass) = &decision {

@@ -6,8 +6,10 @@ mod tests;
 use super::paths::Checkout;
 use super::{LaneSource, unavailable};
 use crate::view::{Reads, RecipeKey};
-use crate::{Cache, Candidate, Context, Input, Lookup, Prepared, Unkeyable, key::feed};
-use fast_gate_observe::{Recorder, RunIdentity};
+use crate::{
+    Cache, Candidate, Context, Input, Lookup, NativePolicy, Prepared, Unkeyable, key::feed,
+};
+use fast_gate_observe::{Recorder, RunIdentity, probe};
 use fast_gate_process::{
     deadline::MonotonicDeadline,
     sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending},
@@ -28,6 +30,7 @@ pub struct CommandRecipe<'a> {
     pub program: &'a Path,
     pub args: &'a [OsString],
     pub machine: Option<&'a DeclaredFacts>,
+    pub native_policy: Option<NativePolicy>,
     pub checkout: Option<&'a Path>,
     /// Zero-based operands that the caller identified as paths. All other argv is literal.
     pub path_arguments: &'a [usize],
@@ -86,6 +89,9 @@ impl<'a> CommandRecipe<'a> {
         feed(&mut hash, b"result store domain", cache.domain());
         if let Some(machine) = self.machine {
             feed(&mut hash, b"declared machine inputs", &machine.digest());
+        }
+        if let Some(policy) = self.native_policy {
+            policy.key(&mut hash);
         }
         feed(
             &mut hash,
@@ -159,17 +165,41 @@ impl LaneSource<'_> {
 
 impl PreparedCommand<'_> {
     pub fn lookup(&self, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
-        if reuse && let Some(reason) = unbound_machine_inputs() {
-            return Ok(Lookup::Miss(reason));
+        if !reuse {
+            return Ok(Lookup::Miss("reuse was bypassed by request"));
         }
-        self.checked.lookup(self.cache, now, reuse)
+        let (policy, machine) = match self.native_policy() {
+            Ok(bound) => bound,
+            Err(reason) => return Ok(Lookup::Miss(reason)),
+        };
+        let found = self.checked.lookup(self.cache, now, true)?;
+        if let Lookup::Hit(pass) = &found {
+            let machine = machine.clone();
+            probe::within(self.source.deadline, move || machine.recheck())
+                .and_then(|result| result)
+                .map_err(|_| {
+                    Unkeyable("the declared native machine facts could not be rechecked".into())
+                })?;
+            if !pass.fresh_for(policy, SystemTime::now().max(now)) {
+                return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
+            }
+        }
+        Ok(found)
     }
 
     pub fn credit_hit(&self, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
-        if reuse && let Some(reason) = unbound_machine_inputs() {
-            return Ok(Lookup::Miss(reason));
+        let decision = self.lookup(now, reuse)?;
+        if let Lookup::Hit(pass) = &decision {
+            self.cache.record_hit(self.checked.run, pass)?;
         }
-        self.checked.credit_hit(self.cache, now, reuse)
+        Ok(decision)
+    }
+
+    fn native_policy(&self) -> Result<(NativePolicy, &DeclaredFacts), &'static str> {
+        match (self.recipe.native_policy, self.recipe.machine) {
+            (Some(policy), Some(machine)) => Ok((policy, machine)),
+            _ => Err("the native launch has unbound ambient machine inputs"),
+        }
     }
 
     /// A whole command without a report passes on a clean exit and a complete live trace.
@@ -212,6 +242,11 @@ impl PreparedCommand<'_> {
             .map_err(unavailable)?
             .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
         let mut launch = self.launch(&program, &trace, deadline, cutoff)?;
+        let clock = self
+            .native_policy()
+            .ok()
+            .map(|(policy, _)| policy.read_at_launch())
+            .transpose()?;
         let started = start(self.source.grant, lease, &mut launch)?;
         let authorized = self.source.grant.authorize_launch(launch);
         let finished = started
@@ -244,10 +279,10 @@ impl PreparedCommand<'_> {
             SystemTime::now(),
             deadline,
         )?;
-        if let Some(reason) = unbound_machine_inputs() {
-            return Err(Unkeyable(reason.into()));
-        }
-        Ok(candidate.bind(self.cache))
+        let clock = clock.ok_or_else(|| {
+            Unkeyable("the native launch has unbound ambient machine inputs".into())
+        })?;
+        Ok(candidate.with_clock(clock).bind(self.cache))
     }
 
     fn launch(
@@ -281,13 +316,6 @@ impl PreparedCommand<'_> {
         )
         .map_err(unavailable)
     }
-}
-
-/// A native launch may read ambient state without a traced file operation. Admit reuse only
-/// when its execution policy proves that the entire class is keyed or constrained. In particular,
-/// system calls alone cannot establish what the payload's live vDSO clock returned.
-fn unbound_machine_inputs() -> Option<&'static str> {
-    Some("the native launch has unbound ambient machine inputs")
 }
 
 fn start(
