@@ -124,7 +124,7 @@ impl CargoTestRunner<'_> {
         let argv = wrap::command(
             ctx,
             &producer.folder,
-            args::build_command(self.0),
+            ctx.cargo_command(args::build_command(self.0)),
             harness,
             pick,
         )?;

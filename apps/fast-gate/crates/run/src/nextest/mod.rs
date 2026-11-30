@@ -19,7 +19,7 @@ mod list;
 mod period;
 mod script;
 mod stop;
-mod workspace;
+pub(crate) mod workspace;
 
 use crate::case::{CaseId, Reported};
 use crate::contract::{
@@ -289,7 +289,13 @@ impl NextestRunner<'_> {
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
         let files = Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
         let configs = prepare(p, &files, priorities, prefix)?;
-        let run = args::run_command(self.settings, &configs, ctx.width, filter, self.schedule);
+        let run = ctx.cargo_command(args::run_command(
+            self.settings,
+            &configs,
+            ctx.width,
+            filter,
+            self.schedule,
+        ));
         let text = script::run_script(&files, &run);
         fault::write(&files, &files.run_script, &text)?;
         ctx.launcher.note("nextest-run.sh");
@@ -367,7 +373,9 @@ impl NextestRunner<'_> {
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
         let files = Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
         let configs = prepare(p, &files, &[], "list-")?;
-        let list = args::list_command(self.settings, &configs);
+        let list = p
+            .ctx
+            .cargo_command(args::list_command(self.settings, &configs));
         let text = script::list_script(&files, &list);
         fault::write(&files, &files.list_script, &text)?;
         ctx.launcher.note("nextest-list.sh");

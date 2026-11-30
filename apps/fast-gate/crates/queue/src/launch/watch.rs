@@ -107,7 +107,7 @@ pub(crate) fn check_time(deadline: Option<Instant>, why: Option<&str>) -> GateRe
     if deadline.is_none_or(|end| Instant::now() < end) {
         return Ok(());
     }
-    let mut cause = "the start deadline expired while waiting for memory".to_owned();
+    let mut cause = "the start deadline expired while waiting for resources".to_owned();
     if let Some(why) = why {
         cause.push_str(": ");
         cause.push_str(why);

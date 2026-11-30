@@ -1,6 +1,6 @@
 //! What `fast-gate queue` shows: what runs, what waits and why, read without changing anything.
 
-use crate::admit::{Queue, plan};
+use crate::admit::{Queue, plan_observed};
 use crate::machine::{Machine, procs};
 use crate::model::{Budget, Class, Priority, RunId, now_ms};
 use crate::schedule::{HoldBy, Live, Reason, Verdict};
@@ -60,6 +60,8 @@ pub struct Running {
     pub holder_alive: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_uncertainty: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_start_block: Option<String>,
 }
 
 /// A run that waits.
@@ -124,7 +126,20 @@ impl Queue {
         let served = self.store.served(&admission)?;
         drop(admission);
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
-        let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone(), &served)?;
+        let disk = crate::disk::ProbeSet::observe(
+            scan.tickets
+                .iter()
+                .chain(scan.leases.iter().map(|live| &live.lease.ticket))
+                .filter_map(|ticket| ticket.disk.as_ref()),
+        );
+        let mut plan = plan_observed(
+            &self.limits,
+            &machine,
+            &scan,
+            scan.tickets.clone(),
+            &served,
+            &disk,
+        )?;
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
@@ -132,7 +147,7 @@ impl Queue {
         let running: Vec<Running> = scan
             .leases
             .iter()
-            .map(|l| running(&self.store, l, now))
+            .map(|l| running(&self.store, l, now, &disk, &scan.leases))
             .collect();
         let mut waiting: Vec<Waiting> = Vec::new();
         for (run, verdict) in &plan.entries {
@@ -177,7 +192,13 @@ impl Queue {
     }
 }
 
-fn running(store: &crate::Store, l: &Live, now: u64) -> Running {
+fn running(
+    store: &crate::Store,
+    l: &Live,
+    now: u64,
+    disk: &crate::disk::ProbeSet,
+    leases: &[Live],
+) -> Running {
     let t = &l.lease.ticket;
     Running {
         run: t.run.clone(),
@@ -193,6 +214,10 @@ fn running(store: &crate::Store, l: &Live, now: u64) -> Running {
         running_ms: now.saturating_sub(l.lease.grant.at_ms),
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
+        disk_start_block: disk
+            .blockages(crate::disk::registered_policies(leases, &t.registration()))
+            .as_ref()
+            .map(reason_text),
         group_uncertainty: group_uncertainty(store, t)
             .unwrap_or_else(|why| Some(format!("its process group cannot be verified: {why}"))),
     }
@@ -322,6 +347,34 @@ pub fn reason_text(r: &Reason) -> String {
         | Reason::Floor { .. }
         | Reason::Cgroup { .. }
         | Reason::ShareMemory { .. } => memory_text(r),
+        Reason::DiskFloor {
+            path,
+            available,
+            floor,
+        } => format!(
+            "{} has {} free, below the disk floor of {}",
+            path.display(),
+            crate::bytes(*available),
+            crate::bytes(*floor)
+        ),
+        Reason::DiskImpossible {
+            path,
+            capacity,
+            floor,
+        } => format!(
+            "its disk floor of {} exceeds the caller-available capacity of {} at {}",
+            crate::bytes(*floor),
+            crate::bytes(*capacity),
+            path.display()
+        ),
+        Reason::DiskUnknown { path, why } => {
+            format!("disk space for {} is unknown: {why}", path.display())
+        }
+        Reason::DiskPaths { reasons } => reasons
+            .iter()
+            .map(reason_text)
+            .collect::<Vec<_>>()
+            .join(". "),
         Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
         Reason::ShareThreads { need, free } => {
             format!("it needs {need} threads and its project's share leaves {free}")

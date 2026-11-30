@@ -10,6 +10,7 @@ mod within;
 use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
+pub(crate) use plan::plan_observed;
 use validate::{check_ask, never_starts};
 pub use wait::Wait;
 use wait::WaitFor;
@@ -37,6 +38,35 @@ pub struct Request {
     pub ask: Ask,
     pub cap: Cap,
     pub checkout_cap: Cap,
+}
+
+/// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
+fn replan_after_cache(
+    store: &Store,
+    admission: &Admission,
+    ticket: &Ticket,
+    mut plan: impl FnMut() -> fast_gate_diag::Result<(Scan, Plan)>,
+) -> fast_gate_diag::Result<(Scan, Plan)> {
+    let initial = plan()?;
+    let short = match initial.1.verdict(&ticket.run) {
+        Some(Verdict::Waits {
+            reason:
+                crate::schedule::Reason::Floor {
+                    available,
+                    floor,
+                    need,
+                },
+            ..
+        }) => floor.saturating_add(*need).saturating_sub(*available),
+        _ => 0,
+    };
+    if short > 0
+        && !initial.0.cancels.contains(&ticket.run)
+        && crate::builds::idle_for_admission(store, admission, short)
+    {
+        return plan();
+    }
+    Ok(initial)
 }
 
 /// Where the queue reads the machine's state.
@@ -89,6 +119,8 @@ pub struct Queue {
     /// The cgroups above the asking process on a fixed machine, folders of a test's own; a live
     /// machine reads them from `/proc/self/cgroup`.
     pub cgroups: Vec<PathBuf>,
+    /// Output locations known to the caller in addition to the queue and the checkout.
+    pub disk_paths: Vec<PathBuf>,
 }
 
 /// What one look at the queue decided.
@@ -116,6 +148,7 @@ impl Queue {
             meminfo: machine::MEMINFO.into(),
             scopes: true,
             cgroups,
+            disk_paths: Vec::new(),
         }
     }
 
@@ -240,7 +273,10 @@ impl Queue {
         if own.parent.is_some() {
             own.bounds.clear();
         }
-        let mut file: Option<TicketFile> = None;
+        let disk_reader = crate::disk::ProbeReader::default();
+        if let Some(policy) = &own.disk {
+            crate::bounded_io::within(deadline, || policy.reclaim(&self.store, &disk_reader));
+        }
         let run = own.run.clone();
         let admission = wait.admission(&self.store, &run)?;
         self.store
@@ -255,14 +291,26 @@ impl Queue {
         own.registered_tick = Some(model::boot_ms());
         own.deadline_tick = waiting_for.job().map(Job::deadline_tick);
         own.asked_at_ms = now_ms();
-        let (mut ticket, mut admission) = (Some(own), Some(admission));
+        let mut file = Some(self.store.write_ticket(&admission, &own)?);
+        drop(admission);
+        let mut ticket = Some(own);
         loop {
-            let a = match admission.take() {
-                Some(a) => a,
-                None => wait.admission(&self.store, &run)?,
-            };
+            // Publish the ticket first, then probe without holding the account lock.
+            wait.check(&run)?;
+            let disk = crate::bounded_io::within(deadline, || -> fast_gate_diag::Result<_> {
+                let outside = self.store.scan()?;
+                let own_disk = ticket.as_ref().and_then(|own| own.disk.as_ref());
+                Ok(crate::disk::ProbeSet::for_waiter(
+                    &disk_reader,
+                    own_disk,
+                    outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
+                ))
+            });
+            wait.check(&run)?;
+            let disk = disk?;
+            let a = wait.admission(&self.store, &run)?;
             let step = crate::bounded_io::within(deadline, || {
-                self.step(&a, &mut ticket, &mut file, waiting_for, started)
+                self.step(&a, &mut ticket, &mut file, waiting_for, started, &disk)
             })?;
             drop(a);
             match step {
@@ -291,6 +339,7 @@ impl Queue {
         file: &mut Option<TicketFile>,
         waiting_for: WaitFor<'_>,
         started: Instant,
+        disk: &crate::disk::ProbeSet,
     ) -> fast_gate_diag::Result<Step> {
         let t = ticket
             .as_ref()
@@ -306,7 +355,7 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let (scan, plan) = self.plan_with(a, t)?;
+        let (scan, plan) = replan_after_cache(&self.store, a, t, || self.plan_with(a, t, disk))?;
         if scan.cancels.contains(&t.run) {
             drop(file.take());
             self.store.clear_cancel(&t.run)?;
@@ -335,10 +384,9 @@ impl Queue {
                 let Some(poll) = wait.poll() else {
                     return Err(would_wait(&t.run, &v));
                 };
-                match file {
-                    None => *file = Some(self.store.write_ticket(a, t)?),
-                    Some(f) => f.touch()?,
-                }
+                file.as_ref()
+                    .ok_or_else(|| internal("a waiting ticket has no file"))?
+                    .touch()?;
                 Ok(Step::Waits(v, poll))
             }
             None => Err(internal("the plan left out the run that asked")),
@@ -377,6 +425,7 @@ impl Queue {
             format!("it needs at least {need} threads, and this process may run on {own}")
         });
         ask.threads_max = ask.threads_max.min(own).max(ask.threads_min);
+        let disk = self.disk_policy(&req.worktree)?;
         let ticket = Ticket {
             format: model::FORMAT,
             run: req.run,
@@ -394,6 +443,7 @@ impl Queue {
             cap: req.cap,
             checkout_cap: req.checkout_cap,
             bounds: self.bounds(slice)?,
+            disk,
             asked_at_ms: now_ms(),
             seq: 0,
             registered_tick: None,
@@ -425,8 +475,29 @@ impl Queue {
         }
     }
 
+    /// The preflight probe used by this request and published in a waiting ticket.
+    pub fn disk_policy(
+        &self,
+        worktree: &std::path::Path,
+    ) -> fast_gate_diag::Result<Option<crate::disk::Policy>> {
+        let paths = [
+            worktree.to_path_buf(),
+            self.store.root().to_path_buf(),
+            std::env::temp_dir(),
+        ]
+        .into_iter()
+        .chain(self.disk_paths.iter().cloned());
+        crate::disk::Policy::new(self.limits.disk_floor, paths)
+            .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
+    }
+
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters.
-    fn plan_with(&self, a: &Admission, own: &Ticket) -> fast_gate_diag::Result<(Scan, Plan)> {
+    fn plan_with(
+        &self,
+        a: &Admission,
+        own: &Ticket,
+        disk: &crate::disk::ProbeSet,
+    ) -> fast_gate_diag::Result<(Scan, Plan)> {
         self.store.recover_memory(a)?;
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
@@ -467,6 +538,7 @@ impl Queue {
             tickets,
             &served,
             Some(&own.run),
+            disk,
         )?;
         Ok((scan, plan))
     }

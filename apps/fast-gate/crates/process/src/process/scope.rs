@@ -229,6 +229,34 @@ pub fn start_prefix(
     start_prefix_with(slice, marker, names, false, &[])
 }
 
+/// Starts a producer with only the explicitly carried variables exported.
+pub fn start_isolated_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+) -> Result<Vec<String>, String> {
+    start_prefix_with(slice, marker, names, true, &[])
+}
+
+/// Starts a recorded producer with a checked descriptor table and empty standard input.
+pub fn start_recorded_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+) -> Result<Vec<String>, String> {
+    start_with_environment(
+        slice,
+        marker,
+        names,
+        Environment {
+            isolated,
+            removed: &[],
+            recorded: true,
+        },
+    )
+}
+
 pub(super) fn start_prefix_with(
     slice: Option<&Slice>,
     marker: &Path,
@@ -236,7 +264,24 @@ pub(super) fn start_prefix_with(
     isolated: bool,
     removed: &[&str],
 ) -> Result<Vec<String>, String> {
-    let environment = Environment { isolated, removed };
+    start_with_environment(
+        slice,
+        marker,
+        names,
+        Environment {
+            isolated,
+            removed,
+            recorded: false,
+        },
+    )
+}
+
+fn start_with_environment(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    environment: Environment<'_>,
+) -> Result<Vec<String>, String> {
     match slice {
         Some(slice) => slice.prefix_with(marker, names, environment, true),
         None => Ok(vec![
@@ -306,6 +351,9 @@ impl Slice {
         if collect {
             args.insert(4, "--collect".into());
         }
+        if io_available() {
+            args.insert(4, "--property=IOAccounting=yes".into());
+        }
         Ok(args)
     }
 
@@ -355,6 +403,14 @@ impl Slice {
     pub fn kill(&self) -> bool {
         kill_dir(&self.dir)
     }
+}
+
+/// The live user manager has an I/O controller it can enable for target scopes.
+pub fn io_available() -> bool {
+    manager::manager_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("cgroup.controllers")).ok())
+        .is_some_and(|controllers| controllers.split_whitespace().any(|name| name == "io"))
 }
 
 /// Kills every process in the cgroup at `dir`.

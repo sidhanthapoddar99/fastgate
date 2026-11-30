@@ -8,7 +8,7 @@
 //! must not escape by it. A process table that cannot be read whole gives no answer, never an
 //! empty tree.
 
-use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid, waitpid};
+use nix::sys::wait::{Id, WaitPidFlag, waitid};
 use nix::unistd::Pid;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
@@ -138,15 +138,13 @@ pub(super) fn leftovers() -> (Vec<Live>, Option<String>) {
 pub fn no_children() -> Result<bool, String> {
     super::owned::with_children(|tracked| {
         for _ in 0..64 {
-            match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
+            match super::writes::wait(Pid::from_raw(-1)) {
                 Err(nix::errno::Errno::ECHILD) => return Ok(true),
-                Err(nix::errno::Errno::EINTR) => {}
                 Err(e) => return Err(format!("the subreaper could not check for children: {e}")),
-                Ok(WaitStatus::StillAlive) => return Ok(false),
-                Ok(WaitStatus::Exited(pid, _) | WaitStatus::Signaled(pid, _, _)) => {
+                Ok(None) => return Ok(false),
+                Ok(Some(pid)) => {
                     tracked.remove(&pid.as_raw());
                 }
-                Ok(_) => {}
             }
         }
         Ok(false)
@@ -304,7 +302,7 @@ pub fn reap() {
     let group = scan.procs.get(&scan.own).map_or(scan.own, |p| p.group);
     for (pid, p) in &scan.procs {
         if p.parent == scan.own && p.zombie && p.group != group && !started.contains(pid) {
-            let _ = waitpid(Pid::from_raw(*pid), Some(WaitPidFlag::WNOHANG));
+            let _ = super::writes::wait(Pid::from_raw(*pid));
         }
     }
 }

@@ -1,0 +1,106 @@
+//! Machine checks and explicit offers to repair machine settings.
+
+mod budget;
+mod disk;
+mod io_accounting;
+
+use crate::frame::confirm;
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use clap::{Arg, ArgMatches, Command};
+use fast_gate_diag::{Diagnostic, codes::cli as code};
+
+pub const SPEC: Spec = Spec {
+    name: "doctor",
+    group: Group::Setup,
+    command,
+    run,
+    docs: &[Doc {
+        path: "doctor",
+        examples: &[
+            Example {
+                run: "fast-gate doctor",
+                does: "Show write accounting, build RAM and disk space by checkout",
+            },
+            Example {
+                run: "fast-gate doctor --fix io-accounting",
+                does: "Offer to delegate the io controller to this user's systemd manager",
+            },
+            Example {
+                run: "fast-gate doctor --ram-retained-mib 1536 --ram-peak-mib 4096 --ram-checkouts 2",
+                does: "Check whether two measured checkout caches can fit with one active build",
+            },
+        ],
+        failing: &[Example {
+            run: "fast-gate doctor --fix unknown",
+            does: "Exit 2: no repair has that name",
+        }],
+        related: &["run"],
+        schema: Some(include_str!("../../../../schemas/commands/doctor.json")),
+        ..Doc::EMPTY
+    }],
+    env: &[],
+};
+
+fn command() -> Command {
+    Command::new("doctor")
+        .about("Inspect the machine's fast-gate settings")
+        .arg(
+            Arg::new("fix")
+                .long("fix")
+                .value_parser(["io-accounting"])
+                .help("Offer a named repair and confirm it interactively"),
+        )
+        .arg(
+            Arg::new("ram-retained-mib")
+                .long("ram-retained-mib")
+                .value_parser(clap::value_parser!(u64).range(1..))
+                .requires("ram-peak-mib")
+                .help("Measured retained target per checkout in MiB"),
+        )
+        .arg(
+            Arg::new("ram-peak-mib")
+                .long("ram-peak-mib")
+                .value_parser(clap::value_parser!(u64).range(1..))
+                .requires("ram-retained-mib")
+                .help("Measured whole-run kernel memory peak in MiB"),
+        )
+        .arg(
+            Arg::new("ram-checkouts")
+                .long("ram-checkouts")
+                .value_parser(clap::value_parser!(u32).range(1..=64))
+                .help("How many cached checkouts to propose room for [default: 1]"),
+        )
+}
+
+fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
+    let budget = budget::Report::observe(args)?;
+    let disk = disk::Report::observe()?;
+    let mut report = io_accounting::Report::inspect();
+    if args.contains_id("fix") {
+        report
+            .fix(
+                |preview| confirm::confirm(ctx.json, preview),
+                io_accounting::Proposal::install,
+            )
+            .map_err(|error| Diagnostic::error(&code::DOCTOR_FIX, error.to_string()))?;
+    }
+    let mut text = format!("Write accounting: {}\n", report.source);
+    if let Some(reason) = &report.reason {
+        text.push_str(reason);
+        text.push('\n');
+    }
+    if let Some(proposal) = &report.proposal {
+        text.push_str(&proposal.preview());
+        text.push('\n');
+    }
+    if report.applied {
+        text.push_str("Installed the drop-in and reloaded the system manager.\n");
+    }
+    text.push_str(&budget.text());
+    text.push_str(&disk.text());
+    Ok(Outcome::new()
+        .text(text)
+        .field("io", &report)
+        .field("ram_builds", &budget)
+        .field("disk", &disk))
+}

@@ -24,8 +24,12 @@ commands! {
     explain,
     schema,
     check,
+    audit,
+    lint,
     lint_tests,
     config,
+    doctor,
+    builds,
     home,
     queue,
 }

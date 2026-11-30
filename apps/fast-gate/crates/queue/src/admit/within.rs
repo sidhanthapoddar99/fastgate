@@ -6,13 +6,45 @@
 //! the run.
 
 use super::{Queue, Request, Wait, WaitFor};
+use crate::disk::Policy;
 use crate::lease::Lease;
 use crate::model::{self, Ask, Cap, LockMode, Registration, RunId, Slot, Ticket};
 use crate::schedule::Verdict;
 use crate::store::Scan;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use std::path::Path;
 
 impl Queue {
+    /// Check and retain new destinations before an inherited runner can start producers.
+    pub fn retain_outputs(&self, outer: Lease, worktree: &Path) -> fast_gate_diag::Result<Lease> {
+        let requested = self.disk_policy(worktree)?;
+        if !needs_outputs(&outer, requested.as_ref()) {
+            return Ok(outer);
+        }
+        let who = &outer.record().ticket.who;
+        let request = Request {
+            run: RunId::generate(),
+            project: who.project.clone(),
+            worktree: worktree.to_path_buf(),
+            target: "run:outputs".into(),
+            class: who.class,
+            priority: who.priority,
+            ask: Ask {
+                threads_min: 0,
+                threads_max: 0,
+                memory: 0,
+                slots: Default::default(),
+                locks: Default::default(),
+                alone: false,
+            },
+            cap: Cap::default(),
+            checkout_cap: Cap::default(),
+        };
+        // The enclosing command already has a grant. A changed output policy must not hold it
+        // forever before the worker's bounded producer startup begins.
+        self.within(outer, request, Wait::No, &mut |_| {})
+    }
+
     pub(super) fn within(
         &self,
         mut outer: Lease,
@@ -34,7 +66,9 @@ impl Queue {
             .collect();
         let missing = uncovered(&held, &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
-        if missing.slots.is_empty() && missing.locks.is_empty() {
+        let own_disk = self.disk_policy(&req.worktree)?;
+        let needs_disk = needs_outputs(&outer, own_disk.as_ref());
+        if missing.slots.is_empty() && missing.locks.is_empty() && !needs_disk {
             outer.set_covered_claims(seen);
             return Ok(outer);
         }
@@ -58,6 +92,17 @@ impl Queue {
         enclosing(&scan, parent)?;
         Ok(parent_claims(&scan, parent).cloned().collect())
     }
+}
+
+fn needs_outputs(outer: &Lease, requested: Option<&Policy>) -> bool {
+    requested.is_some_and(|policy| {
+        outer
+            .record()
+            .ticket
+            .disk
+            .as_ref()
+            .is_none_or(|held| !held.covers(policy))
+    })
 }
 
 impl Lease {

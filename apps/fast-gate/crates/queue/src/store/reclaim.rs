@@ -215,6 +215,13 @@ impl Store {
         }
     }
 
+    /// Try the verified retention cleanup once before a disk-blocked run queues.
+    pub(crate) fn prune_for_space(&self) {
+        if let Some(_stamp) = self.cleaner() {
+            self.prune();
+        }
+    }
+
     /// The `pruned` stamp, locked by this process, or `None` when another process cleans now or
     /// the stamp cannot be opened.
     fn cleaner(&self) -> Option<std::fs::File> {

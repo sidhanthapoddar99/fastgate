@@ -1,0 +1,159 @@
+//! Observes one guarded execution. Only the recorder produces in-memory execution evidence.
+
+mod classify;
+mod dep_info;
+mod executable;
+pub mod probe;
+mod record;
+mod trace;
+
+pub use classify::{External, Policy, forbidden};
+pub use record::{Recorder, Trace};
+
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, path::PathBuf};
+
+pub const VERSION: u32 = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunIdentity {
+    pub run_id: String,
+    pub target: String,
+    pub lane: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputKind {
+    Content,
+    Executable,
+    Metadata,
+    DirectoryListing,
+    WorkingDirectory,
+}
+
+/// The state witnessed by the operation, independent of its later snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Presence {
+    Present,
+    Missing,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputSource {
+    Project,
+    Derived { producer: String },
+    External { provider: String, identity: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Input {
+    pub kind: InputKind,
+    pub path: PathBuf,
+    pub source: InputSource,
+    pub presence: Presence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unkeyable {
+    TracerUnavailable,
+    IncompleteTrace,
+    FinalizationTimedOut,
+    AuditProbeTimedOut,
+    UnboundPath,
+    UnknownPresence,
+    ContradictoryPresence,
+    UnsupportedOperation(String),
+    UnknownRoot(PathBuf),
+    ForbiddenPath,
+    Docker,
+    Network,
+    UnverifiedDescriptor,
+    IoUring,
+    UnobservedStep(String),
+    InheritedEnvironment,
+    InvalidEnvironmentName,
+    Filtered,
+}
+
+/// Checks a variable name without admitting a value or other payload into a recording.
+pub fn valid_environment_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
+        && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
+}
+
+/// Evidence from the active launcher. Persisted audits never deserialize into this type.
+#[derive(Debug)]
+pub struct Evidence {
+    identity: RunIdentity,
+    inputs: BTreeSet<Input>,
+    unkeyable: BTreeSet<Unkeyable>,
+    reads_git: bool,
+    environment: BTreeSet<String>,
+}
+
+impl Evidence {
+    fn new(identity: RunIdentity) -> Self {
+        Self {
+            identity,
+            inputs: BTreeSet::new(),
+            unkeyable: BTreeSet::new(),
+            reads_git: false,
+            environment: BTreeSet::new(),
+        }
+    }
+
+    fn record_environment(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            if valid_environment_name(&name) {
+                self.environment.insert(name);
+            } else {
+                self.unkeyable.insert(Unkeyable::InvalidEnvironmentName);
+            }
+        }
+    }
+
+    pub fn version(&self) -> u32 {
+        VERSION
+    }
+
+    pub fn identity(&self) -> &RunIdentity {
+        &self.identity
+    }
+
+    pub fn inputs(&self) -> &BTreeSet<Input> {
+        &self.inputs
+    }
+
+    pub fn unkeyable(&self) -> &BTreeSet<Unkeyable> {
+        &self.unkeyable
+    }
+
+    pub fn reads_git(&self) -> bool {
+        self.reads_git
+    }
+
+    /// Paths that carry a secret cannot become reusable inputs or appear in a persisted audit.
+    pub fn hide_private_paths(&mut self, private: impl Fn(&str) -> bool) {
+        let before = self.inputs.len() + self.unkeyable.len();
+        self.inputs
+            .retain(|input| !input.path.to_str().is_some_and(&private));
+        self.unkeyable.retain(|reason| {
+            !matches!(reason, Unkeyable::UnknownRoot(path) if path.to_str().is_some_and(&private))
+        });
+        if self.inputs.len() + self.unkeyable.len() != before {
+            self.unkeyable.insert(Unkeyable::ForbiddenPath);
+        }
+    }
+
+    pub fn declared_environment(&self) -> &BTreeSet<String> {
+        &self.environment
+    }
+}

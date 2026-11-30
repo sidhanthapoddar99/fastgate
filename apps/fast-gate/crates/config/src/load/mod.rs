@@ -116,6 +116,16 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Could a changed project-relative path belong to an include, even if it was deleted?
+    pub fn declares_include(&self, path: &Path) -> fast_gate_diag::Result<bool> {
+        for declared in &self.project.project.include {
+            if include::names_path(&self.root, std::env::home_dir().as_deref(), declared, path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The aggregate project's share and the checkout's independent cap, from their direct files.
     pub fn shares(&self) -> (crate::project::ShareSection, crate::project::ShareSection) {
         let share = |kind| {

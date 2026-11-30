@@ -11,6 +11,14 @@ mod walk;
 pub use order::starved;
 pub use room::PRESSURE_STOP;
 
+pub(crate) fn build_memory_room(
+    budget: &crate::model::Budget,
+    machine: &crate::machine::Machine,
+    leases: &[Live],
+) -> u64 {
+    room::Room::new(budget, machine, leases).build_memory_room()
+}
+
 use crate::machine::Machine;
 use crate::machine::cgroup::CgroupMemory;
 use crate::model::{Ask, Budget, Cap, Class, Lease, Registration, RunId, Ticket};
@@ -102,6 +110,27 @@ pub enum Reason {
     Cgroup {
         need: u64,
         room: u64,
+    },
+    /// A filesystem this run writes to is below its free-space floor.
+    DiskFloor {
+        path: PathBuf,
+        available: u64,
+        floor: u64,
+    },
+    /// No filesystem state can satisfy this floor.
+    DiskImpossible {
+        path: PathBuf,
+        capacity: u64,
+        floor: u64,
+    },
+    /// Its output filesystem cannot be identified or its free space could not be read.
+    DiskUnknown {
+        path: PathBuf,
+        why: String,
+    },
+    /// More than one output path blocks this run.
+    DiskPaths {
+        reasons: Vec<Reason>,
     },
     /// A cgroup above the process that asked could not be read, so its room is unknown.
     Unprobed {
