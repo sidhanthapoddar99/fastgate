@@ -88,14 +88,6 @@ fn execute(
     base: &mut Option<String>,
 ) -> Result<Outcome, Failure> {
     let (loaded, repo, pick) = load_pick(m, reference, base)?;
-    let seal = pick.seal(&loaded)?;
-    if let Some(expected) = &ctx.run_worker
-        && expected.as_slice() != [seal.as_str()]
-    {
-        return Err(probe::drift(
-            "the lint plan changed while it waited for a lease",
-        ));
-    }
     let no_work = pick.units.is_empty()
         || (pick.paths.is_empty()
             && pick
@@ -103,12 +95,20 @@ fn execute(
                 .iter()
                 .all(|job| matches!(job.scope, fast_gate_lint::Scope::Changed(_))));
     let observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
+    let seal = observed.seal(&loaded, &pick)?;
+    if let Some(expected) = &ctx.run_worker
+        && expected.as_slice() != [seal.as_str()]
+    {
+        return Err(probe::drift(
+            "the lint plan or its input baseline changed while it waited for a lease",
+        ));
+    }
     let report = if no_work {
         outcome(reference, &loaded, &pick, &[], &[]).diagnostics(loaded.warnings.iter().cloned())
     } else {
-        worker::run(ctx, reference, &loaded, &pick)?
+        worker::run(ctx, reference, &loaded, &pick, &observed, &seal)?
     };
-    observed.confirm(m, reference, &seal)?;
+    probe::Observation::confirm(m, reference, &seal, !no_work)?;
     Ok(report)
 }
 

@@ -411,3 +411,76 @@ exec /usr/bin/busctl "$@"
         );
     }
 }
+
+#[test]
+fn a_later_unit_cannot_invalidate_an_earlier_native_only_input() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let config = root.join("fast-gate.toml");
+    let units = fs::read_to_string(&config)
+        .unwrap()
+        .replace("paths = [\"a.py\", \"b.py\"]", "paths = [\"*.py\"]");
+    fs::write(
+        &config,
+        format!(
+            r#"
+[share]
+threads = 1
+{units}
+[target.second]
+runner = "ruff"
+rung = "lint"
+version = "0.17.6"
+root = "side"
+paths = ["a.py"]
+launcher = ["sh"]
+executable = "./ruff"
+reads = ["side/*.py"]
+"#
+        ),
+    )
+    .unwrap();
+    git(root, &["rm", "--cached", "-q", "app/b.py"]);
+    fs::write(
+        root.join(".gitignore"),
+        ".git-fixture-home/\napp/b.py\nchecked-first\n",
+    )
+    .unwrap();
+    fs::write(root.join("app/b.py"), "clean native-only input\n").unwrap();
+    let marker = RUFF.replace(
+        "printf '%s\\n' \"$out\"",
+        "test \"$files\" = 2 && touch ../checked-first\nprintf '%s\\n' \"$out\"",
+    );
+    fs::write(root.join("app/ruff"), marker).unwrap();
+    fs::create_dir(root.join("side")).unwrap();
+    fs::write(root.join("side/a.py"), "clean\n").unwrap();
+    fs::write(root.join("side/ruff.toml"), "").unwrap();
+    let second = RUFF
+        .replace("a.py b.py; exit 0", "a.py; exit 0")
+        .replace("echo 'ruff 0.17.6'", "test -f ../checked-first || exit 4; printf 'late edit\\n' > ../app/b.py; echo 'ruff 0.17.6'");
+    fs::write(root.join("side/ruff"), second).unwrap();
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &["commit", "-qm", "run the native units in a single lane"],
+    );
+    for dir in ["app", "side"] {
+        fs::write(root.join(dir).join("ruff.toml"), "# check the full unit\n").unwrap();
+    }
+
+    let (doc, out) = sample.json(&["lint"]);
+    assert!(root.join("checked-first").is_file(), "{doc}");
+    assert_eq!(
+        fs::read_to_string(root.join("app/b.py")).unwrap(),
+        "late edit\n"
+    );
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG9013"),
+        "{doc}"
+    );
+}

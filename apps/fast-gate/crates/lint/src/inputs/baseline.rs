@@ -49,10 +49,11 @@ pub(crate) fn candidates(
                 let relative = path
                     .strip_prefix(root)
                     .ok()
-                    .and_then(Path::to_str)
+                    .filter(|relative| relative.to_str().is_some())
                     .ok_or("could not represent a native input candidate")?;
-                if paths.includes(unit, relative) {
-                    files.insert(relative.to_owned());
+                let relative = crate::finding::slashed(relative);
+                if paths.includes(unit, &relative) {
+                    files.insert(relative);
                 }
             }
         }

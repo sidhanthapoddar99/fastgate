@@ -4,6 +4,7 @@ mod report;
 
 use super::super::queue;
 use super::pick::Pick;
+use super::probe::Observation;
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use fast_gate_config::Loaded;
@@ -25,6 +26,8 @@ pub(super) fn run(
     reference: &str,
     loaded: &Loaded,
     pick: &Pick,
+    observed: &Observation,
+    seal: &str,
 ) -> Result<Outcome, Failure> {
     let (home, project) = crate::runview::home_and_project(loaded)?;
     let (queue, mut warnings) = queue::open_for(&home)?;
@@ -43,7 +46,7 @@ pub(super) fn run(
                     "the enclosing lease exceeds this project's current share",
                 ));
             }
-            Ok(check(reference, loaded, pick, &lease)?
+            Ok(check(reference, loaded, pick, observed, &lease)?
                 .diagnostics(loaded.warnings.iter().cloned())
                 .diagnostics(warnings))
         }
@@ -66,12 +69,18 @@ pub(super) fn run(
                     alone: false,
                 },
             };
-            start(ctx, reference, loaded, pick, &queue, request)
+            start(ctx, reference, loaded, pick, &queue, request, seal)
         }
     }
 }
 
-fn check(reference: &str, loaded: &Loaded, pick: &Pick, lease: &Lease) -> Result<Outcome, Failure> {
+fn check(
+    reference: &str,
+    loaded: &Loaded,
+    pick: &Pick,
+    observed: &Observation,
+    lease: &Lease,
+) -> Result<Outcome, Failure> {
     let slice = lease.enclosing_slice()?;
     let session = Session::under(slice.as_deref(), |path| {
         lease.register_scratch(path).map_err(|d| d.cause)
@@ -91,6 +100,7 @@ fn check(reference: &str, loaded: &Loaded, pick: &Pick, lease: &Lease) -> Result
             session: Some(&session),
             before_child: Some(&work_check),
             report_budget: Some(&report_budget),
+            publication_baseline: Some(observed.baseline()),
         },
     };
     let mut results = Vec::new();
@@ -120,6 +130,7 @@ fn start(
     pick: &Pick,
     queue: &Queue,
     mut request: Request,
+    seal: &str,
 ) -> Result<Outcome, Failure> {
     let warnings = queue.fit_estimate(&mut request).map_err(queue_fault)?;
     let mut lease = queue
@@ -129,7 +140,7 @@ fn start(
     let mut stderr = report::Capture::new(report::LIMIT)?;
     let out = stdout.writer()?;
     let err = stderr.writer()?;
-    let args = crate::frame::worker_args(&[pick.seal(loaded)?]).map_err(report_fault)?;
+    let args = crate::frame::worker_args(&[seal.to_owned()]).map_err(report_fault)?;
     let wait = pick
         .jobs(loaded)
         .iter()

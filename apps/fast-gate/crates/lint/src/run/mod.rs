@@ -43,6 +43,15 @@ pub struct Control<'a> {
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
     pub report_budget: Option<&'a ReportBudget>,
+    /// The invoking command's pre-launch evidence, held through publication.
+    pub publication_baseline: Option<&'a CommandBaseline>,
+}
+
+/// Both identities and per-unit membership must agree through command publication.
+#[derive(serde::Serialize)]
+pub struct CommandBaseline {
+    pub identities: Snapshot,
+    pub units: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A full unit or the Git paths eligible for a partial check.
@@ -209,20 +218,33 @@ impl Watch {
         if ctx.mode != Mode::Check {
             return Ok(Self::default());
         }
-        let candidates = inputs::baseline::candidates(unit, ctx.root, paths)
-            .map_err(|why| invoke::unreadable(unit, &why))?;
-        let config_sources: Vec<_> = paths.tree.iter().chain(&candidates).cloned().collect();
-        let configs = observed_configs(unit, ctx, &config_sources)?;
-        let mypy_project_files = (unit.tool == Tool::Mypy).then_some(ctx.project_files);
-        let names = ctx
-            .tracked_files
-            .iter()
-            .chain(&paths.tree)
-            .chain(&configs)
-            .chain(&candidates)
-            .chain(mypy_project_files.into_iter().flatten());
-        let before =
-            Snapshot::take(ctx.root, names).map_err(|why| invoke::unreadable(unit, &why))?;
+        let WatchPaths {
+            candidates,
+            configs,
+            names,
+        } = WatchPaths::of(unit, ctx.root, paths)?;
+        let before = Snapshot::take(
+            ctx.root,
+            ctx.tracked_files.iter().chain(&names).chain(
+                (unit.tool == Tool::Mypy)
+                    .then_some(ctx.project_files)
+                    .into_iter()
+                    .flatten(),
+            ),
+        )
+        .map_err(|why| invoke::unreadable(unit, &why))?;
+        if let Some(baseline) = ctx.control.publication_baseline
+            && (baseline.units.get(&unit.name) != Some(&names)
+                || !before.changed_since(&baseline.identities).is_empty())
+        {
+            return Err(invoke::error(
+                &code::INPUT_CHANGED,
+                format!(
+                    "{}: a native input differs from the command's baseline",
+                    unit.name
+                ),
+            ));
+        }
         if unit.tool == Tool::Mypy {
             inputs::writes::check_mypy(ctx.root, &configs)
                 .map_err(|why| invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name)))?;
@@ -254,7 +276,7 @@ impl Watch {
 
     fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
         if ctx.mode == Mode::Check {
-            let configs = observed_configs(unit, ctx, files)?;
+            let configs = observed_configs(unit, ctx.root, files)?;
             if files.iter().any(|file| !self.before.has_file(file))
                 || configs.iter().any(|config| !self.before.contains(config))
             {
@@ -282,14 +304,49 @@ impl Watch {
 
 fn observed_configs(
     unit: &Unit,
-    ctx: &Ctx<'_>,
+    root: &Path,
     files: &[String],
 ) -> invoke::Result<BTreeSet<String>> {
-    let configs = inputs::configs::resolve(unit, ctx.root, files)
+    let configs = inputs::configs::resolve(unit, root, files)
         .map_err(|why| invoke::unreadable(unit, &why))?;
-    inputs::snapshot::check_configs(ctx.root, &configs)
+    inputs::snapshot::check_configs(root, &configs)
         .map_err(|why| invoke::unreadable(unit, &why))?;
     Ok(configs)
+}
+
+struct WatchPaths {
+    names: BTreeSet<String>,
+    candidates: BTreeSet<String>,
+    configs: BTreeSet<String>,
+}
+
+impl WatchPaths {
+    fn of(unit: &Unit, root: &Path, paths: &Paths) -> invoke::Result<Self> {
+        let candidates = inputs::baseline::candidates(unit, root, paths)
+            .map_err(|why| invoke::unreadable(unit, &why))?;
+        let config_sources: Vec<_> = paths.tree.iter().chain(&candidates).cloned().collect();
+        let configs = observed_configs(unit, root, &config_sources)?;
+        let names = config_sources
+            .into_iter()
+            .chain(configs.iter().cloned())
+            .collect();
+        Ok(Self {
+            names,
+            candidates,
+            configs,
+        })
+    }
+}
+
+/// Every path that needs evidence even when Git does not list it.
+pub fn publication_inputs(
+    unit: &Unit,
+    root: &Path,
+    files: &[String],
+) -> invoke::Result<BTreeSet<String>> {
+    let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
+    let paths = inputs::paths(&unit, root, files).map_err(|why| invoke::unreadable(&unit, &why))?;
+    Ok(WatchPaths::of(&unit, root, &paths)?.names)
 }
 
 /// `Err` when a check's inputs changed while the tool ran. A fix changes them on purpose.
