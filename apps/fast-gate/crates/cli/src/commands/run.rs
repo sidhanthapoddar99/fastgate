@@ -210,6 +210,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                         picked: &picked,
                         filter: filter.as_ref(),
                         run_id: &run_id,
+                        cache_enabled: cache::bypass(m).is_none(),
                     },
                 );
             }
@@ -277,6 +278,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         rerun: &rerun_of(m),
     };
     Ok(output::outcome(&shown)
+        .stage_cache(cache::publication::Staged::from_run(&project, Vec::new()))
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report)))

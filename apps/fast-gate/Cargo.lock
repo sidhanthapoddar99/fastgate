@@ -300,6 +300,7 @@ name = "fast-gate"
 version = "0.1.11"
 dependencies = [
  "clap",
+ "fast-gate-cache",
  "fast-gate-config",
  "fast-gate-diag",
  "fast-gate-findings",

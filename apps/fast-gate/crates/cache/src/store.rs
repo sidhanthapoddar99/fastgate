@@ -30,6 +30,41 @@ struct Receipt {
     pass: Pass,
 }
 
+/// A candidate to publish in the supervising process once the complete run has ended cleanly.
+/// The worker carries this in its private report. Only the opaque digest and run identity cross.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Candidate {
+    key: Key,
+    run_id: String,
+    unit: String,
+    lane: String,
+}
+
+impl Candidate {
+    /// The caller supplies the recording of a complete, unfiltered and passing unit.
+    pub fn stage(before: Snapshot, after: Snapshot, run: &VerifiedRun) -> Result<Self, Unkeyable> {
+        let key = before.prove(after, run)?;
+        if !valid_run_id(&run.run_id) {
+            return Err(Unkeyable("the passing run has an invalid identity".into()));
+        }
+        Ok(Self {
+            key,
+            run_id: run.run_id.clone(),
+            unit: run.unit.clone(),
+            lane: run.lane.clone(),
+        })
+    }
+
+    pub fn unit(&self) -> &str {
+        &self.unit
+    }
+
+    pub fn belongs_to(&self, run: &str, units: &[String], lane: &str) -> bool {
+        self.run_id == run && units.contains(&self.unit) && self.lane == lane
+    }
+}
+
 impl Cache {
     pub fn open(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         home.cache_dir(CacheShare::Results, project)
@@ -61,24 +96,15 @@ impl Cache {
         }
     }
 
-    /// Publish only after the recorded execution passed and its inputs were rechecked.
-    pub fn publish(
-        &self,
-        before: Snapshot,
-        after: Snapshot,
-        run: &VerifiedRun,
-        now: SystemTime,
-    ) -> Result<Pass, Unkeyable> {
-        let key = before.prove(after, run)?.hex();
+    /// The supervisor publishes only after the recorded worker and its whole tree ended cleanly.
+    pub fn publish(&self, candidate: Candidate, now: SystemTime) -> Result<Pass, Unkeyable> {
+        let key = candidate.key.hex();
         let passed_at_unix = now
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Unkeyable("the system clock cannot date the passing run".into()))?
             .as_secs();
-        if !valid_run_id(&run.run_id) {
-            return Err(Unkeyable("the passing run has an invalid identity".into()));
-        }
         let pass = Pass {
-            run_id: run.run_id.clone(),
+            run_id: candidate.run_id,
             passed_at_unix,
         };
         let receipt = Receipt { key, pass };

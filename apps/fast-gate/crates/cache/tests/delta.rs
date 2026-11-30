@@ -1,5 +1,6 @@
 use fast_gate_cache::{
-    Cache, Context, Input, InputKind, Lookup, Recording, Snapshot, VerifiedRun, declared_paths,
+    Cache, Candidate, Context, Input, InputKind, Lookup, Recording, Snapshot, VerifiedRun,
+    declared_paths,
 };
 use fast_gate_config::{Find, LoadOptions, Loaded, load};
 use fast_gate_git::Repo;
@@ -70,9 +71,9 @@ impl Branch {
                 inputs,
             },
         };
-        cache
-            .publish(self.snapshot(unit), self.snapshot(unit), &run, now())
+        let candidate = Candidate::stage(self.snapshot(unit), self.snapshot(unit), &run)
             .expect("verified pass");
+        cache.publish(candidate, now()).expect("published");
     }
 
     fn passes(&self, base: &str) -> BTreeMap<String, Option<String>> {

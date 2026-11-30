@@ -1,5 +1,7 @@
 //! Explain reuse decisions without printing input values.
 
+pub(crate) mod publication;
+
 use super::Picked;
 use clap::ArgMatches;
 use fast_gate_diag::{Diagnostic, codes::home};
@@ -20,19 +22,26 @@ pub enum Decision {
     Unkeyable,
 }
 
-pub fn notes<'a>(m: &ArgMatches, picked: &'a Picked) -> Vec<Note<'a>> {
-    let (decision, why) = if m.get_flag("no-cache") {
-        (Decision::Bypassed, "reuse was bypassed by request")
+pub fn bypass(m: &ArgMatches) -> Option<&'static str> {
+    if m.get_flag("no-cache") {
+        Some("reuse was bypassed by request")
     } else if m.contains_id("case") || m.contains_id("filter") {
-        (Decision::Bypassed, "the run selects individual cases")
+        Some("the run selects individual cases")
     } else if std::env::var_os("CTL_MERGE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        (Decision::Bypassed, "landing checks use the full selection")
+        Some("landing checks use the full selection")
     } else {
+        None
+    }
+}
+
+pub fn notes<'a>(m: &ArgMatches, picked: &'a Picked) -> Vec<Note<'a>> {
+    let (decision, why) = bypass(m).map_or(
         (
             Decision::Unkeyable,
             "the target has no verified observed-input record",
-        )
-    };
+        ),
+        |why| (Decision::Bypassed, why),
+    );
     picked
         .targets
         .iter()

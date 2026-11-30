@@ -2,6 +2,7 @@ mod files;
 
 use crate::{Input, Recording, Unkeyable, VerifiedRun};
 use fast_gate_home::CaseKeys;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -23,7 +24,7 @@ pub struct Context<'a> {
     pub environment: &'a BTreeMap<OsString, OsString>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Key(Hash);
 
 impl Key {
@@ -83,6 +84,11 @@ impl Snapshot {
         &self.key
     }
 
+    /// A hit must remain current through the end of a run that reused it.
+    pub fn unchanged(&self, checked_again: &Self) -> bool {
+        self.key == checked_again.key && self.revisions == checked_again.revisions
+    }
+
     pub(crate) fn prove(self, after: Self, run: &VerifiedRun) -> Result<Key, Unkeyable> {
         let (run_id, unit, lane, inputs) = match &run.recording {
             Recording::Complete {
@@ -111,7 +117,7 @@ impl Snapshot {
                 "the run read an input absent from its key".into(),
             ));
         }
-        if self.key != after.key || self.revisions != after.revisions {
+        if !self.unchanged(&after) {
             return Err(Unkeyable("the inputs changed while the unit ran".into()));
         }
         if self.recently_changed {

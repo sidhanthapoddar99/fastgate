@@ -1,4 +1,6 @@
-use fast_gate_cache::{Cache, Context, Input, InputKind, Lookup, Recording, Snapshot, VerifiedRun};
+use fast_gate_cache::{
+    Cache, Candidate, Context, Input, InputKind, Lookup, Recording, Snapshot, VerifiedRun,
+};
 use fast_gate_home::{Home, Located, ProjectId, Source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -106,10 +108,8 @@ fn a_pass_is_shared_by_worktrees_and_its_key_can_be_reused_after_a_revert() {
     let a = f.slot("slot-a", "A");
     let b = f.slot("slot-b", "A");
     let ctx = context();
-    let pass = f
-        .cache()
-        .publish(f.snap(&a, &ctx), f.snap(&a, &ctx), &passed(), later())
-        .expect("publish");
+    let candidate = Candidate::stage(f.snap(&a, &ctx), f.snap(&a, &ctx), &passed()).expect("stage");
+    let pass = f.cache().publish(candidate, later()).expect("publish");
     let find = |slot: &Path| f.cache().find(f.snap(slot, &ctx).key(), later());
     assert_eq!(find(&b), Lookup::Hit(pass));
     fs::write(b.join("suite"), "B").expect("edit");
@@ -165,16 +165,10 @@ fn a_pass_with_a_changed_inode_or_recent_input_is_never_published() {
     fs::rename(slot.join("new"), slot.join("suite")).expect("swap same bytes");
     let after = f.snap(&slot, &ctx);
     assert_eq!(before.key(), after.key());
-    let why = f
-        .cache()
-        .publish(before, after, &passed(), later())
-        .unwrap_err();
+    let why = Candidate::stage(before, after, &passed()).unwrap_err();
     assert!(why.0.contains("changed while"));
     let recent = f.snapshot(&slot, &ctx, SystemTime::now()).expect("recent");
-    let why = f
-        .cache()
-        .publish(recent, f.snap(&slot, &ctx), &passed(), later())
-        .unwrap_err();
+    let why = Candidate::stage(recent, f.snap(&slot, &ctx), &passed()).unwrap_err();
     assert!(why.0.contains("two seconds"));
 }
 
@@ -185,10 +179,8 @@ fn a_mismatched_or_unkeyed_recording_leaves_no_pass() {
     let ctx = context();
     let mut seen = passed();
     seen.run_id = "wrong-run".into();
-    let publish = |seen: &VerifiedRun| {
-        f.cache()
-            .publish(f.snap(&slot, &ctx), f.snap(&slot, &ctx), seen, later())
-    };
+    let publish =
+        |seen: &VerifiedRun| Candidate::stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx), seen);
     assert!(publish(&seen).unwrap_err().0.contains("another run"));
     seen = passed();
     if let Recording::Complete { inputs, .. } = &mut seen.recording {
@@ -216,9 +208,9 @@ fn an_expired_or_future_receipt_is_a_miss() {
     let ctx = context();
     let cache = f.cache();
     let now = later();
-    cache
-        .publish(f.snap(&slot, &ctx), f.snap(&slot, &ctx), &passed(), now)
-        .expect("pass");
+    let candidate =
+        Candidate::stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx), &passed()).expect("stage");
+    cache.publish(candidate, now).expect("pass");
     let current = f.snap(&slot, &ctx);
     let days = |count: u64| Duration::from_secs(count * 86_400);
     assert_eq!(

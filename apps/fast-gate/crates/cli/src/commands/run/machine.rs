@@ -4,7 +4,10 @@
 use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
-use crate::runview::Picked;
+use crate::runview::{
+    Picked,
+    cache::publication::{Owner, Staged},
+};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Home, ProjectId};
@@ -98,6 +101,7 @@ pub(super) struct Work<'a> {
     pub picked: &'a Picked,
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
+    pub cache_enabled: bool,
 }
 
 pub(super) fn launch(
@@ -143,6 +147,13 @@ pub(super) fn launch(
         finished,
         warnings,
         work.picked.targets.iter().zip(peaks),
+        Owner {
+            home,
+            project: work.project,
+            run_id: work.run_id,
+            units: &work.picked.targets,
+            full: work.cache_enabled,
+        },
     )
 }
 
@@ -209,12 +220,13 @@ fn supervised(
         .first()
         .and_then(|name| work.loaded.config.runs.get(name))
         .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
-    let Launch::Started(started) = lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
-        cmd.stdout(out);
-        if ctx.json {
-            cmd.stderr(std::process::Stdio::null());
-        }
-    })?
+    let Launch::Started(started) =
+        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
+            }
+        })?
     else {
         return Err(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
@@ -243,6 +255,7 @@ fn finish<'a>(
     (finished, interrupted): (fast_gate_queue::Finished, bool),
     warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
+    cache: Owner<'_>,
 ) -> Result<Outcome, Failure> {
     let exit = match finished.ended {
         Ended::Retired(why) => {
@@ -277,6 +290,7 @@ fn finish<'a>(
     file.rewind()
         .and_then(|()| file.read_to_string(&mut stdout))
         .map_err(output_fault)?;
+    let staged = Staged::unpack(&mut stdout);
     if stdout.is_empty() && (ctx.json || exit == 0) {
         return Err(fault("the runner supplied no final report"));
     }
@@ -285,16 +299,21 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(ctx.json, printed, warnings, finished.temp).map(Outcome::supervised)
+    relay(ctx.json, printed, warnings, finished.temp, || {
+        cache.publish(&finished, interrupted, staged)
+    })
+    .map(Outcome::supervised)
 }
 
 fn relay(
     json: bool,
     mut printed: Printed,
-    warnings: Vec<Diagnostic>,
+    mut warnings: Vec<Diagnostic>,
     temp: Option<fast_gate_queue::launch::TempUsage>,
+    publish: impl FnOnce() -> Vec<Diagnostic>,
 ) -> Result<Printed, Failure> {
     if !json {
+        warnings.extend(publish());
         if let Some(usage) = temp {
             printed.stdout.push_str(&usage.summary());
             printed.stdout.push('\n');
@@ -309,6 +328,7 @@ fn relay(
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
+    warnings.extend(publish());
     if !warnings.is_empty() {
         let entries = doc["diagnostics"]
             .as_array_mut()

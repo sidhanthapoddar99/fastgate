@@ -43,6 +43,7 @@ pub struct Outcome {
     field_errors: Vec<Diagnostic>,
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
+    staged_cache: Option<crate::runview::cache::publication::Staged>,
 }
 
 #[derive(Debug)]
@@ -118,6 +119,20 @@ impl Outcome {
                 self
             }
         }
+    }
+
+    pub(crate) fn stage_cache(
+        mut self,
+        staged: Option<crate::runview::cache::publication::Staged>,
+    ) -> Self {
+        self.staged_cache = staged;
+        self
+    }
+
+    pub(super) fn take_staged_cache(
+        &mut self,
+    ) -> Option<crate::runview::cache::publication::Staged> {
+        self.staged_cache.take()
     }
 
     pub fn diagnostic(mut self, d: Diagnostic) -> Self {
