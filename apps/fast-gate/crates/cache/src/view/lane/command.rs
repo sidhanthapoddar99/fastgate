@@ -26,6 +26,8 @@ pub struct CommandRecipe<'a> {
     pub args: &'a [OsString],
     pub machine: Option<&'a DeclaredFacts>,
     pub checkout: Option<&'a Path>,
+    /// Zero-based operands that the caller identified as paths. All other argv is literal.
+    pub path_arguments: &'a [usize],
 }
 
 impl<'a> CommandRecipe<'a> {
@@ -34,13 +36,25 @@ impl<'a> CommandRecipe<'a> {
         logical: &Path,
         cache: &Cache,
     ) -> Result<(RecipeKey<'a>, Vec<OsString>), Unkeyable> {
+        if self.path_arguments.iter().any(|&i| i >= self.args.len())
+            || self.checkout.is_none() && !self.path_arguments.is_empty()
+        {
+            return Err(Unkeyable("the recipe has an invalid path operand".into()));
+        }
         let mut key = RecipeKey::unchanged(self.context);
         let args = if let Some(checkout) = self.checkout {
             let checkout = Checkout::new(checkout, logical)?;
             key.environment = Some(checkout.environment(self.context.environment)?);
             self.args
                 .iter()
-                .map(|arg| checkout.argument(arg))
+                .enumerate()
+                .map(|(index, arg)| {
+                    if self.path_arguments.contains(&index) {
+                        checkout.argument(arg)
+                    } else {
+                        Ok(arg.clone())
+                    }
+                })
                 .collect::<Result<_, _>>()?
         } else {
             self.args.to_vec()

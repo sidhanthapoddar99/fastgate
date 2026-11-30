@@ -8,6 +8,9 @@ _start:
         je open
         cmpq $3, (%rsp)
         jne error
+        movq 24(%rsp), %rsi             /* second argument */
+        cmpb $47, (%rsi)               /* absolute literal probe */
+        je literal_probe
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
@@ -59,6 +62,12 @@ error:
 done:
         movl $60, %eax                  /* exit */
         syscall
+literal_probe:
+        leaq expected_literal(%rip), %rdi
+        movl $expected_literal_end-expected_literal, %ecx
+        repe cmpsb
+        jne error
+        jmp open
 statx_probe:
         subq $256, %rsp
         movl $332, %eax                 /* statx */
@@ -84,6 +93,9 @@ statx_probe:
         .section .rodata
 cwd:
         .asciz "."
+expected_literal:
+        .asciz "/physical-cache-fixture/input"
+expected_literal_end:
 test_env:
         .asciz "FAST_GATE_TEST_VALUE=bound"
 test_env_end:

@@ -79,6 +79,7 @@ impl RecipeFixture {
             args: &self.args,
             machine: None,
             checkout: Some(&self.checkout),
+            path_arguments: &[0],
         }
         .key_for(Path::new("/source"), cache)
         .unwrap();

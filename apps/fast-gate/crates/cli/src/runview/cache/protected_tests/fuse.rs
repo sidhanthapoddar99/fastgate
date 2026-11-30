@@ -38,6 +38,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let held = identity("fuse-stalled-ready");
     let wrong_trace = identity("fuse-wrong-trace");
     let changed_machine = identity("fuse-changed-machine");
+    let argv_binding = identity("fuse-argv-binding");
     let mut writer = reserve(&queue, &f, &first);
     let second_id = RunId::new(&second.run_id).unwrap();
     let lane = LanePool::new(f.project.clone(), NonZeroU16::new(1).unwrap())
@@ -128,10 +129,13 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let meta_id = RunId::new(&metadata.run_id).unwrap();
     let changed_id = RunId::new(&changed_machine.run_id).unwrap();
     let trace_id = RunId::new(&wrong_trace.run_id).unwrap();
+    let argv_id = RunId::new(&argv_binding.run_id).unwrap();
     pins.publish(
         &generation,
         &registration,
-        [second_id, duplex_id, held_id, meta_id, changed_id, trace_id],
+        [
+            second_id, duplex_id, held_id, meta_id, changed_id, trace_id, argv_id,
+        ],
     )
     .unwrap();
     let mut reader = reserve(&queue, &f, &second);
@@ -153,7 +157,8 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let reader_id = reader.registration();
     pins.start_reader(&generation, reader_id.clone()).unwrap();
     let inputs = keyed_inputs
-        .into_iter()
+        .iter()
+        .cloned()
         .chain([Input {
             path: ".".into(),
             kind: InputKind::Metadata,
@@ -217,6 +222,19 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     );
     drop(reader);
     pins.reader_retired(&generation, &reader_id).unwrap();
+    let mut reader = reserve(&queue, &f, &argv_binding);
+    let reader_id = reader.registration();
+    pins.start_reader(&generation, reader_id.clone()).unwrap();
+    verify_literal_argv(
+        &mut reader,
+        &publication.claim(&pins, &reader_id).unwrap(),
+        &argv_binding,
+        &keyed_inputs,
+        &recipe(&context, &helper, &argv(), &machine),
+        &f.cache(),
+    );
+    drop(reader);
+    pins.reader_retired(&generation, &reader_id).unwrap();
     pins.begin_retirement(&generation).unwrap();
     publication
         .retire(&mut pins)
@@ -272,6 +290,7 @@ fn recipe<'a>(
         args,
         machine: Some(machine),
         checkout: None,
+        path_arguments: &[],
     }
 }
 
@@ -324,6 +343,39 @@ fn verify_command(
         "{} retired with a complete trace and without cache credit",
         run.run_id
     );
+}
+
+fn verify_literal_argv(
+    lease: &mut Lease,
+    grant: &SourceGrant<'_>,
+    run: &RunIdentity,
+    inputs: &BTreeSet<Input>,
+    original: &CommandRecipe<'_>,
+    cache: &Cache,
+) {
+    let absolute = "/physical-cache-fixture/input";
+    let arguments = [absolute.into(), absolute.into()];
+    let recipe = CommandRecipe {
+        args: &arguments,
+        checkout: Some(Path::new("/physical-cache-fixture")),
+        path_arguments: &[0],
+        ..*original
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let source = LaneSource::from_grant(grant, CAP, deadline).unwrap();
+    let error = source
+        .prepare_command(
+            run,
+            &recipe,
+            inputs,
+            cache,
+            SystemTime::now() + Duration::from_secs(3),
+        )
+        .unwrap()
+        .execute(lease, deadline)
+        .unwrap_err();
+    // The static payload passed only after it read the mapped path and matched the literal.
+    assert!(error.0.contains("unbound ambient"), "{error:?}");
 }
 
 fn reject_wrong_target(
