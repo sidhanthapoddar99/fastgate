@@ -47,6 +47,7 @@ fn ticket(
             alone: false,
         },
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
         bounds: Vec::new(),
         disk: None,
         asked_at_ms: at,
@@ -284,6 +285,7 @@ fn a_project_cap_bounds_its_runs() {
     a.cap = Cap {
         threads: Some(6),
         memory: None,
+        ..Cap::default()
     };
     let busy = [live(suite("x", "p", 0), 4)];
     let p = run(&machine(), &busy, vec![a]);
@@ -439,4 +441,70 @@ fn a_connection_pool_shrinks_a_thread_range_and_holds_back_the_next_run() {
         .ask
         .connections("a,b", 1, 10);
     assert!(bad.is_err(), "a comma would break FASTGATE_LEASE_SLOTS");
+}
+
+#[test]
+fn a_checkout_caps_its_own_runs_and_every_checkout_obeys_the_project_ceiling() {
+    let mut holder = suite("holder", "p", 0);
+    holder.who.worktree = PathBuf::from("/checkout-a");
+    holder.cap.threads = Some(8);
+    holder.checkout_cap.threads = Some(4);
+    let busy = [live(holder, 4)];
+
+    let mut same = suite("same", "p", 1);
+    same.who.worktree = PathBuf::from("/checkout-a");
+    same.cap.threads = Some(12);
+    let mut second = suite("second", "p", 2);
+    second.who.worktree = PathBuf::from("/checkout-b");
+    second.cap.threads = Some(12);
+    let mut third = suite("third", "p", 3);
+    third.who.worktree = PathBuf::from("/checkout-c");
+    third.cap.threads = Some(12);
+
+    let plan = run(&machine(), &busy, vec![same, second, third]);
+    assert_eq!(
+        reason(&plan, "same"),
+        Reason::ShareThreads { need: 4, free: 0 }
+    );
+    assert_eq!(granted(&plan), [("second".to_owned(), 4)]);
+    assert_eq!(
+        reason(&plan, "third"),
+        Reason::ShareThreads { need: 4, free: 0 }
+    );
+}
+
+#[test]
+fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
+    use crate::model::{Kept, WaitingPolicy};
+
+    let machine = machine();
+    let mut holder = live(edit("holder", "other", 0), 1);
+    holder.lease.kept = Some(Kept {
+        threads: 16,
+        memory: 96 * GIB,
+        floor: 0,
+    });
+    let mut first = ticket("first", "p", Class::Edit, (1, 32), 1, 1);
+    first.cap.threads_percent = Some(50);
+    first.policy = Some(WaitingPolicy {
+        kept: Kept {
+            threads: 0,
+            memory: 0,
+            floor: 0,
+        },
+        edit_lane: 0,
+        starve_after_ms: 600_000,
+    });
+    let mut second = ticket("second", "q", Class::Edit, (1, 1), 20, 2);
+    second.checkout_cap.memory_percent = Some(50);
+    second.policy = first.policy;
+    let plan = run(&machine, &[holder], vec![first, second]);
+    assert_eq!(granted(&plan), [("first".to_owned(), 8)]);
+    assert_eq!(
+        reason(&plan, "second"),
+        Reason::ShareMemory {
+            need: 20 * GIB,
+            free: 16 * GIB
+        }
+    );
 }

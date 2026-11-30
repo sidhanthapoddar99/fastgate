@@ -60,7 +60,8 @@ fn manifest_lane(manifest: &str) -> Option<&str> {
 }
 
 pub(crate) fn applies(root: &Path, run: &Run) -> bool {
-    lane(run).is_some()
+    run.cwd.as_deref().is_none_or(|cwd| cwd == root)
+        && lane(run).is_some()
         && root.join("scripts/common/native-profile.ts").is_file()
         && root.join("scripts/common/package-cargo.sh").is_file()
 }

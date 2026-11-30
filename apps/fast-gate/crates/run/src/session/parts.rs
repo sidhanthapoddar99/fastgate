@@ -176,7 +176,7 @@ fn collect(
                     part: Some((name, offset)),
                     ..*parent
                 };
-                one(req, &part, watch, done, progress, phase)
+                one(req, &part, parent.run, watch, done, progress, phase)
             }
             None => target::Leaf::blocked(target::unknown(req, name)),
         };
@@ -202,6 +202,7 @@ fn collect(
 fn one(
     req: &Request<'_>,
     part: &target::In<'_>,
+    parent: &fast_gate_config::Run,
     watch: &LoadWatch,
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),
@@ -210,6 +211,9 @@ fn one(
     if let Some((step, why)) = steps::run_needed(req, part.run, done, part.slice, part.share) {
         let report = steps::blocked(req, part.name, &step, why.as_deref());
         return target::Leaf::blocked(report);
+    }
+    if let Some((step, why)) = steps::verify_needed(req, parent) {
+        return target::Leaf::blocked(steps::blocked(req, part.name, &step, Some(&why)));
     }
     target::run(req, part, watch, progress, phase)
 }

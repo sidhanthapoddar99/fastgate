@@ -38,6 +38,7 @@ impl Queue {
                 alone: false,
             },
             cap: Cap::default(),
+            checkout_cap: Cap::default(),
         };
         // The enclosing command already has a grant. A changed output policy must not hold it
         // forever before the worker's bounded producer startup begins.
@@ -54,6 +55,7 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
+        outer.verify_share(&req.project, &req.worktree, req.cap, req.checkout_cap)?;
         if req.ask.alone && !outer.record().ticket.ask.alone {
             return Err(asks_more(&req, &outer, "the machine to itself"));
         }
@@ -74,7 +76,7 @@ impl Queue {
         // latest claims under the same lock that publishes a new one.
         let wanted = uncovered(&[], &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
-        let request = claim_request(&outer, req, wanted);
+        let request = claim_request(&outer, req.target, wanted);
         let lease = self.take(request, Some(parent.clone()), wait, waiting)?;
         let (_, file) = lease
             .into_parts()
@@ -103,17 +105,41 @@ fn needs_outputs(outer: &Lease, requested: Option<&Policy>) -> bool {
     })
 }
 
-fn claim_request(outer: &Lease, req: Request, ask: Ask) -> Request {
+impl Lease {
+    /// Inheritance can use only the project and checkout scopes already charged by the queue.
+    pub fn verify_share(
+        &self,
+        project: &str,
+        checkout: &std::path::Path,
+        cap: Cap,
+        checkout_cap: Cap,
+    ) -> fast_gate_diag::Result<()> {
+        let enclosing = &self.record().ticket;
+        let reason = if project != enclosing.who.project || checkout != enclosing.who.worktree {
+            "a run cannot inherit a share across a project or checkout boundary"
+        } else if enclosing.cap.strictest(cap) != enclosing.cap
+            || enclosing.checkout_cap.strictest(checkout_cap) != enclosing.checkout_cap
+        {
+            "a run cannot inherit a lease that omits its configured share"
+        } else {
+            return Ok(());
+        };
+        Err(Diagnostic::error(&code::ASKS_MORE, format!("{reason} (lease {})", self.run())).into())
+    }
+}
+
+fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
     let who = &outer.record().ticket.who;
     Request {
         run: RunId::generate(),
         project: who.project.clone(),
-        worktree: req.worktree,
-        target: req.target,
+        worktree: who.worktree.clone(),
+        target,
         class: who.class,
         priority: who.priority,
         ask,
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
     }
 }
 

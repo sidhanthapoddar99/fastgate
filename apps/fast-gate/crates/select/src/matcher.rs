@@ -17,6 +17,11 @@ fn compile(pattern: &Pattern) -> fast_gate_diag::Result<Glob> {
     if glob.is_empty() {
         return Err(bad("the glob is empty".into()));
     }
+    if glob.starts_with('~') || glob.contains('$') {
+        return Err(bad(
+            "selection globs use literal paths in the repository".into()
+        ));
+    }
     if glob.starts_with('/') {
         return Err(bad(format!(
             "`{glob}` starts with `/`; globs are relative to the project root"

@@ -62,29 +62,31 @@ pub fn native(root: &Path, run: &Run) -> bool {
 
 /// Known disk outputs of this run, even when admission may place them on tmpfs later.
 pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
+    let cwd = run.cwd.as_deref().unwrap_or(root);
     if let Some((manifest, explicit)) = native_settings(run) {
         // Let the runner report a missing or invalid manifest through its usual result.
-        let workspace = workspace(root, manifest)
-            .unwrap_or_else(|_| root.join(manifest).parent().unwrap_or(root).to_path_buf());
+        let workspace = workspace(cwd, manifest)
+            .unwrap_or_else(|_| cwd.join(manifest).parent().unwrap_or(cwd).to_path_buf());
         let inherited = cargo_config::env(&run.env, cargo_config::TEMP);
-        let mut config = Config::read(root, &run.env)?;
+        let mut config = Config::read(cwd, &run.env)?;
         let configured_temp = config.temporary_path(inherited.is_some() && run.wrap.is_empty())?;
-        let mut paths = config.paths(root, &workspace, explicit)?;
+        let mut paths = config.paths(cwd, &workspace, explicit)?;
         paths.extend(
             inherited
                 .filter(|value| !value.is_empty())
-                .map(|value| root.join(value)),
+                .map(|value| cwd.join(value)),
         );
         paths.extend(configured_temp);
-        paths.push(workspace);
+        paths.extend([workspace, cwd.to_path_buf()]);
         return Ok(paths);
     }
-    let mut paths = output_env(root, |key| run.env.get(key).map(std::ffi::OsString::from));
+    let mut paths = output_env(cwd, |key| run.env.get(key).map(std::ffi::OsString::from));
+    paths.extend(run.cwd.iter().cloned());
     if let Some((workspace, expected)) = studio::disk_path(root, run) {
-        let mut config = Config::read(root, &run.env)?;
+        let mut config = Config::read(cwd, &run.env)?;
         // The Studio shell can replace its environment before it reaches Cargo.
         paths.extend(config.temporary_path(false)?);
-        paths.extend(config.paths(root, &workspace, None)?);
+        paths.extend(config.paths(cwd, &workspace, None)?);
         paths.push(expected);
     }
     Ok(paths)
@@ -137,17 +139,18 @@ fn select(
     if !run.wrap.is_empty() {
         return Err("the configured wrapper controls its own Cargo environment".into());
     }
-    let config = Config::read(root, &run.env)?;
+    let cwd = run.cwd.as_deref().unwrap_or(root);
+    let config = Config::read(cwd, &run.env)?;
     if config.custom() {
         return Err("Cargo already has an explicit directory or compiler target override".into());
     }
     let checkout = root.canonicalize().map_err(|e| e.to_string())?;
-    let workspace = workspace(root, manifest)?;
+    let workspace = workspace(cwd, manifest)?;
     if !workspace.starts_with(&checkout) {
         return Err("the Cargo workspace is outside its checkout".into());
     }
     let original = config
-        .paths(root, &workspace, output)?
+        .paths(cwd, &workspace, output)?
         .into_iter()
         .next()
         .ok_or("Cargo's target directory could not be resolved")?;
@@ -193,6 +196,7 @@ mod tests {
         Run {
             kind: RunKind::CargoTest(CargoTest {
                 manifest: "Cargo.toml".into(),
+                manifest_declared: "Cargo.toml".into(),
                 packages: vec![],
                 features: vec![],
                 run_ignored: Default::default(),
@@ -201,6 +205,7 @@ mod tests {
                 threads: None,
                 selection: fast_gate_config::CargoTestSelection::Doc,
             }),
+            cwd: None,
             wrap: vec![],
             env: BTreeMap::new(),
             budget: None,
@@ -303,6 +308,32 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
                 .expect_err("unknown producer cwd")
                 .contains("unverified")
         );
+    }
+
+    #[test]
+    fn cargo_output_admission_uses_its_configured_working_directory() {
+        let tree = tempfile::tempdir().expect("checkout");
+        let root = tree.path();
+        let cwd = root.join("runner");
+        let config = cwd.join(".cargo");
+        fs::create_dir_all(&config).expect("runner Cargo config");
+        let manifest = root.join("Cargo.toml");
+        fs::write(&manifest, "[package]\nname = 'fixture'\n").expect("workspace manifest");
+        fs::write(
+            config.join("config.toml"),
+            "[build]\ntarget-dir = 'artifacts'\n[env.TMPDIR]\nvalue = 'scratch'\nforce = true\nrelative = true\n",
+        ).expect("runner config");
+        let mut run = runner();
+        run.cwd = Some(cwd.clone());
+        let RunKind::CargoTest(cargo) = &mut run.kind else {
+            unreachable!()
+        };
+        cargo.manifest = manifest.to_str().expect("manifest path").to_owned();
+        cargo.manifest_declared = manifest;
+        let paths = disk_paths(root, &run).expect("disk paths");
+        assert!(paths.contains(&cwd));
+        assert!(paths.contains(&cwd.join("artifacts")));
+        assert!(paths.contains(&cwd.join("scratch")));
     }
 
     #[test]

@@ -4,8 +4,9 @@
 //! model's own validation in `fast-gate-select`.
 
 use super::names::check_name;
+use super::paths::{ExternalInput, Paths};
 use super::rules::{explicit_rule, owns_rule, patterns};
-use super::runs::{Run, Step, check_needs, run_of, step_of};
+use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
 use crate::build::duration;
 use crate::de::Sourced;
 use crate::keys::project::{self, ProjectFile, TargetDef};
@@ -13,6 +14,7 @@ use fast_gate_diag::{Diagnostic, Location, codes};
 use fast_gate_select::model::{Group, Name};
 use fast_gate_select::{GroupEdges, Model, Rung, SelectionKind, Target, Tier};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 /// A loaded project config.
@@ -32,11 +34,36 @@ pub struct Config {
     pub runs: BTreeMap<String, Run>,
     /// The steps targets share, by name.
     pub steps: BTreeMap<String, Step>,
+    pub external: Vec<ExternalInput>,
+}
+
+impl Config {
+    /// The chosen target and the leaves it executes.
+    pub fn execution_names<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
+        let parts = match self.runs.get(target).map(|run| &run.kind) {
+            Some(RunKind::Parts(parts)) => parts.as_slice(),
+            _ => &[],
+        };
+        std::iter::once(target).chain(parts.iter().map(String::as_str))
+    }
+
+    /// Refuse any step input or output whose path started leading to a different location.
+    pub fn verify_step_paths(&self, root: &Path, step: &Step) -> fast_gate_diag::Result<()> {
+        if step.inputs.is_empty() && step.outputs.is_empty() {
+            return Ok(());
+        }
+        super::paths::verify_step(root, &self.external, step)
+    }
 }
 
 /// Builds the config, or every fault found on the way.
-pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
+pub fn resolve(
+    file: &ProjectFile,
+    root: &Path,
+    home: Option<&Path>,
+) -> Result<Config, Vec<Diagnostic>> {
     let mut faults = Vec::new();
+    let paths = Paths::new(root, home, file, &mut faults);
     let budget = budget_of(&file.defaults.budget, &mut faults);
     let tier = tier(file.defaults.tier.value);
     let mut model = Model {
@@ -60,11 +87,13 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
-        runs.extend(run_of(target, heavy, budget, &mut faults).map(|run| (name.clone(), run)));
+        runs.extend(
+            run_of(target, heavy, budget, &paths, &mut faults).map(|run| (name.clone(), run)),
+        );
         model.targets.insert(name.clone(), t);
     }
     super::runs::check_parts(&file.target, &mut faults);
-    let steps = steps_of(file, &mut faults);
+    let steps = steps_of(file, &paths, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -76,15 +105,20 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         model,
         runs,
         steps,
+        external: paths.external,
     })
 }
 
 /// The steps targets share, by name, with every `needs` checked against them.
-fn steps_of(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<String, Step> {
+fn steps_of(
+    file: &ProjectFile,
+    paths: &Paths<'_>,
+    faults: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, Step> {
     let mut steps = BTreeMap::new();
     for (name, step) in &file.step {
         check_name(name, step, "step", faults);
-        steps.extend(step_of(name, step, faults).map(|s| (name.clone(), s)));
+        steps.extend(step_of(name, step, paths, faults).map(|s| (name.clone(), s)));
     }
     check_needs(&file.target, &file.step, faults);
     steps

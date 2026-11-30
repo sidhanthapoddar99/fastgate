@@ -265,7 +265,8 @@ fn launcher(
     let slice = target_slice(t);
     let mut env = super::run_env(req, &t.run.env);
     env.extend(route.environment());
-    let launcher = Launcher::new(req.root, &t.run.wrap, &env, t.dir, log_name, slice)?
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
         .with_unit_evidence(t.share.hold_unit());

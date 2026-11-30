@@ -198,7 +198,12 @@ pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     }
     let compiled = &loaded.compiled;
     if let Some(reference) = m.get_one::<String>("changed") {
-        let made = crate::commands::plan::changed(loaded, compiled, reference)?;
+        let made = crate::commands::plan::changed(
+            loaded,
+            compiled,
+            reference,
+            fast_gate_select::Rung::Test,
+        )?;
         return Ok(from_plan(loaded, &made.plan, made.header, made.base));
     }
     let plan = fast_gate_select::full(compiled)?;

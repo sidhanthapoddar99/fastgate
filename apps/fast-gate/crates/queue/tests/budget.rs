@@ -42,6 +42,7 @@ fn request(run: &str, class: Class, memory: u64) -> Request {
             alone: false,
         },
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
     }
 }
 

@@ -56,7 +56,9 @@ fn lease() -> Lease {
             cap: Cap {
                 threads: Some(12),
                 memory: None,
+                ..Cap::default()
             },
+            checkout_cap: Cap::default(),
             bounds: vec![PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice")],
             disk: None,
             asked_at_ms: 1_000,

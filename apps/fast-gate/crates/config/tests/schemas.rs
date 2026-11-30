@@ -80,7 +80,7 @@ fn toml_keys(v: &toml::Value, at: &str, named: bool, out: &mut Vec<String>) {
                 toml_keys(
                     val,
                     &key,
-                    at.is_empty() && (k == "target" || k == "group" || k == "step"),
+                    at.is_empty() && matches!(k.as_str(), "target" | "group" | "step" | "external"),
                     out,
                 );
             }

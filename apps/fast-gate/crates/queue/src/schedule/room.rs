@@ -9,8 +9,9 @@
 
 use super::{Live, Reason};
 use crate::machine::Machine;
-use crate::model::{Budget, Class, LockMode, Registration, Ticket};
+use crate::model::{Budget, Cap, Class, LockMode, Registration, Ticket};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,
 /// every task on the machine stalled on memory.
@@ -44,9 +45,39 @@ pub struct Room {
     /// The whole budget and its lane, with nothing held: the most room a run could ever find.
     whole: (i64, i64, i64, i64),
     pressure: Option<f64>,
-    projects: BTreeMap<String, (i64, i64)>,
+    projects: BTreeMap<String, ProjectShare>,
     slots: BTreeMap<String, (i64, i64)>,
     locks: BTreeMap<String, (u32, bool)>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ProjectShare {
+    total: Share,
+    checkouts: BTreeMap<PathBuf, Share>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Share {
+    threads: i64,
+    memory: i64,
+    cap: Cap,
+}
+
+impl Share {
+    fn free(self, cap: Cap, budget: &Budget) -> (i64, i64) {
+        let cap = self.cap.strictest(cap).resolved(budget);
+        (
+            cap.threads
+                .map_or(i64::MAX, |maximum| i64::from(maximum) - self.threads),
+            cap.memory
+                .map_or(i64::MAX, |maximum| as_i64(maximum) - self.memory),
+        )
+    }
+
+    fn charge(&mut self, threads: i64, memory: i64) {
+        self.threads += threads;
+        self.memory = self.memory.saturating_add(memory);
+    }
 }
 
 impl Room {
@@ -247,10 +278,21 @@ impl Room {
 
     /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
     /// stops it.
-    fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
-        let (used_t, used_m) = self.projects.get(&t.who.project).copied().unwrap_or((0, 0));
-        let threads = t.cap.threads.map_or(i64::MAX, |c| i64::from(c) - used_t);
-        let memory = t.cap.memory.map_or(i64::MAX, |c| as_i64(c) - used_m);
+    pub(super) fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
+        let project = self.projects.get(&t.who.project);
+        let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
+        let (project_threads, project_memory) = project
+            .map(|p| p.total)
+            .unwrap_or_default()
+            .free(t.cap, &self.budget);
+        let (local_threads, local_memory) = checkout
+            .copied()
+            .unwrap_or_default()
+            .free(t.checkout_cap, &self.budget);
+        let (threads, memory) = (
+            project_threads.min(local_threads),
+            project_memory.min(local_memory),
+        );
         if threads < i64::from(t.ask.threads_min) {
             return Err(Reason::ShareThreads {
                 need: t.ask.threads_min,
@@ -362,9 +404,14 @@ impl Room {
             self.lane_threads -= threads;
             self.lane_memory -= memory;
         }
-        let used = self.projects.entry(t.who.project.clone()).or_default();
-        used.0 += threads;
-        used.1 += memory;
+        self.note_share(t);
+        let project = self.projects.entry(t.who.project.clone()).or_default();
+        project.total.charge(threads, memory);
+        project
+            .checkouts
+            .entry(t.who.worktree.clone())
+            .or_default()
+            .charge(threads, memory);
         for (name, slot) in &t.ask.slots {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
             s.0 += i64::from(slot.taken(threads as u32));
@@ -377,6 +424,14 @@ impl Room {
                 LockMode::Exclusive => l.1 = true,
             }
         }
+    }
+
+    /// A stricter cap from a competing checkout also applies to this snapshot of the project.
+    pub(super) fn note_share(&mut self, t: &Ticket) {
+        let project = self.projects.entry(t.who.project.clone()).or_default();
+        project.total.cap = project.total.cap.strictest(t.cap);
+        let local = project.checkouts.entry(t.who.worktree.clone()).or_default();
+        local.cap = local.cap.strictest(t.checkout_cap);
     }
 
     /// The threads `t` gets in the edit lane alone, so it takes nothing a run ahead of it waits

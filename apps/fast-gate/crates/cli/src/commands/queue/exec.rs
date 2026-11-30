@@ -10,6 +10,7 @@ mod capture;
 use super::open;
 use super::project::{Project, project};
 use super::show::duration;
+use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -33,6 +34,7 @@ pub fn command() -> Command {
              behind are stopped a few seconds after it exits. Under --json its output goes to a \
              log file the report names. The project is the one around the current folder.",
         )
+        .arg(config_file_arg())
         .arg(Arg::new("threads").long("threads").value_name("N|MIN-MAX").default_value("1")
             .help("Threads to ask for: a count, or a range to take as many as fit"))
         .arg(Arg::new("memory").long("memory").value_name("SIZE")
@@ -78,8 +80,8 @@ struct Report {
 }
 
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (home, mut queue, mut warnings) = open()?;
-    let project = project(&queue, &home, &mut warnings)?;
+    let (_home, mut queue, mut warnings) = open()?;
+    let project = project(&queue, m, &mut warnings)?;
     let request = request(&project, m)?;
     let cwd = std::env::current_dir().map_err(|error| {
         Diagnostic::error(
@@ -299,6 +301,7 @@ fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
             alone: false,
         },
         cap: project.cap,
+        checkout_cap: project.checkout_cap,
     })
 }
 
@@ -438,6 +441,7 @@ mod tests {
                         alone: false,
                     },
                     cap: Default::default(),
+                    checkout_cap: Default::default(),
                 },
                 Wait::No,
                 &mut |_| {},

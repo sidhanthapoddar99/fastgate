@@ -1,6 +1,7 @@
 //! What `plan` and `check` share about selection: the config loaded and compiled, the tree check,
 //! and a plan as text and as JSON.
 
+pub(crate) mod inputs;
 pub mod json;
 pub mod text;
 
@@ -10,8 +11,8 @@ pub type Times = std::collections::BTreeMap<String, fast_gate_timings::Stats>;
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fast_gate_config::Loaded;
-use fast_gate_diag::Diagnostic;
+use fast_gate_config::{LOCAL_FILE, Loaded};
+use fast_gate_diag::{Diagnostic, Location, codes};
 use fast_gate_select::{Compiled, check_tree};
 
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
@@ -37,7 +38,19 @@ pub fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
 pub fn tree(loaded: &Loaded, compiled: &Compiled) -> Vec<Diagnostic> {
     let tracked = fast_gate_git::Repo::open(&loaded.root).and_then(|r| r.tracked());
     match tracked {
-        Ok(files) => check_tree(compiled, &files),
+        Ok(files) => {
+            let mut diagnostics = check_tree(compiled, &files);
+            if files.iter().any(|path| path == LOCAL_FILE) {
+                diagnostics.push(
+                    Diagnostic::warning(
+                        &codes::config::TRACKED_LOCAL,
+                        format!("Git tracks {LOCAL_FILE}; keep it out of the index"),
+                    )
+                    .at(Location::file(loaded.root.join(LOCAL_FILE))),
+                );
+            }
+            diagnostics
+        }
         Err(d) => vec![(*d).note(
             "the tree checks need the files git tracks: a rule that matches none, a rule that \
              never wins, a file no rule matches",

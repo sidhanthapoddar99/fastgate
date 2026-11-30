@@ -52,7 +52,18 @@ pub fn run_needed(
             return failed;
         }
     }
-    None
+    verify_needed(req, run).map(|(name, why)| (name, Some(why)))
+}
+
+/// Check the prepared paths again before a consumer uses them.
+pub(super) fn verify_needed(req: &Request<'_>, run: &Run) -> Option<(String, String)> {
+    run.needs.iter().find_map(|name| {
+        let step = req.config.steps.get(name)?;
+        req.config
+            .verify_step_paths(req.root, step)
+            .err()
+            .map(|d| (name.clone(), d.to_string()))
+    })
 }
 
 /// Runs one step, judged as a whole command by the same judge as every target: it passes only
@@ -75,6 +86,9 @@ fn one(
     let Some(step) = req.config.steps.get(name) else {
         return failed(log, format!("the config has no step `{name}`"));
     };
+    if let Err(d) = req.config.verify_step_paths(req.root, step) {
+        return failed(log, d.to_string());
+    }
     let launcher = match Launcher::new(
         req.root,
         &step.wrap,

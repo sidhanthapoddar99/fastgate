@@ -1,7 +1,9 @@
 //! `fast-gate run`: run targets through their runners, judge every case on its own time against its
 //! budget, reconcile the results with what was selected, and keep the times in the home's store.
 
-use super::load_args::{self, BUDGET_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args};
+use super::load_args::{
+    self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args,
+};
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
@@ -84,6 +86,7 @@ pub const SPEC: Spec = Spec {
 const RUN_VARS: &[EnvVar] = &[
     HOME_VAR,
     CONFIG_VAR,
+    CONFIG_DIR_VAR,
     TIER_VAR,
     BUDGET_VAR,
     EnvVar {
@@ -179,11 +182,12 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .extend(disk_outputs(&loaded, &picked.targets)?);
         match queue.enclosing()? {
             Some(lease) => {
+                let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();
                 }
                 Some(machine::Reserved::new(
-                    queue.retain_outputs(lease, &loaded.root)?,
+                    queue.retain_outputs(lease, &checkout)?,
                     guard,
                 )?)
             }
@@ -375,7 +379,8 @@ fn targets(
 }
 
 fn disk_outputs(loaded: &Loaded, names: &[String]) -> Result<Vec<std::path::PathBuf>, Failure> {
-    let mut paths = Vec::new();
+    // The project file can be below the checkout whose share the lease charges.
+    let mut paths = vec![loaded.root.clone()];
     for run in names.iter().filter_map(|name| loaded.config.runs.get(name)) {
         let outputs = fast_gate_run::builds::disk_paths(&loaded.root, run)
             .map_err(|error| Diagnostic::error(&code::CANNOT_START, error))?;
@@ -385,6 +390,11 @@ fn disk_outputs(loaded: &Loaded, names: &[String]) -> Result<Vec<std::path::Path
             .iter()
             .filter_map(|name| loaded.config.steps.get(name))
         {
+            paths.extend(
+                step.outputs
+                    .iter()
+                    .map(|output| loaded.root.join(&output.glob)),
+            );
             paths.extend(fast_gate_run::builds::output_env(&loaded.root, |key| {
                 step.env.get(key).map(std::ffi::OsString::from)
             }));
@@ -497,6 +507,7 @@ mod disk_paths_tests {
     fn a_required_step_adds_its_own_output_destination() {
         let checkout = tempfile::tempdir().expect("project");
         let volume = tempfile::tempdir_in("/dev/shm").expect("step output");
+        let declared = volume.path().join("declared-output");
         let path = checkout.path().join("fast-gate.toml");
         std::fs::write(
             &path,
@@ -505,12 +516,19 @@ mod disk_paths_tests {
 [step.prep]
 command = ["true"]
 env = {{ CARGO_BUILD_BUILD_DIR = {:?} }}
+outputs = [{:?}]
+
+[external.output]
+root = {:?}
+targets = ["main"]
 
 [target.main]
 runner = "command"
 command = ["true"]
 needs = ["prep"]
 "#,
+                volume.path(),
+                declared,
                 volume.path()
             ),
         )
@@ -519,5 +537,7 @@ needs = ["prep"]
         let project = fast_gate_config::load(&opts).expect("project loaded");
         let output = disk_outputs(&project, &["main".into()]).expect("disk paths");
         assert!(output.contains(&volume.path().to_path_buf()));
+        assert!(output.contains(&declared));
+        assert!(output.contains(&project.root));
     }
 }
