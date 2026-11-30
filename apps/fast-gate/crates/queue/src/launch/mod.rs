@@ -21,6 +21,7 @@ mod lane_start;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
+mod worker;
 pub use temp::TempUsage;
 mod wait;
 mod watch;

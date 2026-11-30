@@ -84,6 +84,8 @@ pub struct Scan {
     pub(crate) retiring: Vec<PathBuf>,
     pub(crate) disk_reserves: super::DiskReserves,
     pub(crate) output_debits: Vec<super::OutputDebit>,
+    pub(crate) child_rooms:
+        std::collections::BTreeMap<crate::model::Registration, std::result::Result<u64, String>>,
     pub(crate) output_recovery_due: bool,
 }
 

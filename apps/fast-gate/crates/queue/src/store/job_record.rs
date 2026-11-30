@@ -432,12 +432,9 @@ impl Store {
                 "its exact payload handoff or selection could not be verified",
             ));
         }
-        let Some((pid, birth)) = record.supervisor else {
-            return Err(refused(job.id(), "its launcher identity is missing"));
-        };
-        let parent = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
-        if parent != Some(pid)
-            || !crate::machine::procs::running(pid, birth).map_err(|why| refused(job.id(), &why))?
+        if !record
+            .owns_worker_parent()
+            .map_err(|why| refused(job.id(), &why))?
         {
             return Err(refused(
                 job.id(),

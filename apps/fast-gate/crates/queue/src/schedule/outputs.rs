@@ -78,7 +78,7 @@ impl<'a> OutputRoom<'a> {
     /// from the reservation to each exact projected grant without freeing it to other jobs.
     pub(super) fn decide(
         &mut self,
-        walk: &mut Walk,
+        walk: &mut Walk<'_>,
         waiter: &Waiter,
         starved: bool,
         place: usize,

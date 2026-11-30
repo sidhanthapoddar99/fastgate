@@ -116,3 +116,30 @@ fn a_live_child_without_its_exact_parent_still_charges_the_machine() {
         Reason::Threads { need: 16, free: 12 }
     );
 }
+
+#[test]
+fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
+    let mut outer = parent();
+    outer.ask.memory = 4 * GIB;
+    let room = [(outer.registration(), Ok(3 * GIB))].into();
+    let first = child(&outer, "first", 2, 1, 2);
+    let second = child(&outer, "second", 3, 1, 2);
+    let m = machine();
+    let plan = plan_with_child_rooms(
+        &budget(&m),
+        &m,
+        &[live(outer, 4)],
+        &waiting(vec![first, second]),
+        10,
+        &[],
+        &room,
+    );
+    assert_eq!(granted(&plan), vec![("first".into(), 1)]);
+    assert_eq!(
+        reason(&plan, "second"),
+        Reason::Memory {
+            need: 2 * GIB,
+            free: GIB
+        }
+    );
+}

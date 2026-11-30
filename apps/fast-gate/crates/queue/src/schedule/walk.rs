@@ -30,7 +30,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 }
 
 /// The state of one pass over the order.
-pub(super) struct Walk {
+pub(super) struct Walk<'a> {
     pub room: Room,
     /// The first starved run or landing gate that did not fit for lack of room every run shares:
     /// after it, only the edit lane passes.
@@ -39,6 +39,7 @@ pub(super) struct Walk {
     pub spent: BTreeMap<PathBuf, u64>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
     pub claims: BTreeMap<String, Vec<Claim>>,
+    pub child_rooms: &'a BTreeMap<crate::model::Registration, Result<u64, String>>,
 }
 
 /// The run the lane passes, and the slots and locks it asks for, which no run passing it takes.
@@ -87,7 +88,7 @@ fn lock_arrival(t: &Ticket) -> (u64, u64) {
     (seq, time)
 }
 
-impl Walk {
+impl Walk<'_> {
     pub fn decide(&mut self, w: &Waiter, starved: bool, place: usize) -> Verdict {
         self.finish(w, place, self.check(w), Some(starved))
     }
@@ -238,7 +239,12 @@ impl Walk {
             .filter_map(|bound| bound.read.as_ref().ok().map(|m| m.max))
             .min()
             .unwrap_or(u64::MAX);
-        self.room.fit_child(&w.ticket, parent, hard_max)
+        let available = match self.child_rooms.get(parent) {
+            Some(Ok(room)) => hard_max.min(*room),
+            Some(Err(why)) => return Err(Reason::Unprobed { why: why.clone() }),
+            None => hard_max,
+        };
+        self.room.fit_child(&w.ticket, parent, available)
     }
 
     /// Whether a run that asked earlier waits for a lock `t` asks for in a mode that conflicts:

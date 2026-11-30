@@ -5,9 +5,11 @@
 use super::{CGROUP_ROOT, cgroup_dir, parse, unreadable};
 use std::path::{Path, PathBuf};
 
+mod membership;
 mod memory_sample;
+pub(crate) use membership::prove as prove_membership;
 
-/// A cgroup's hard limit and its current use after crediting observed reclaimable file cache.
+/// A cgroup's hard limit and the bytes the kernel currently charges to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CgroupMemory {
     pub max: u64,
@@ -27,6 +29,26 @@ pub fn memory(dir: &Path) -> fast_gate_diag::Result<Option<CgroupMemory>> {
     let path = dir.to_owned();
     crate::bounded_io::with_deadline(move || memory_sample::read(&path))
         .map_err(|why| unreadable(dir, &why.to_string()))
+}
+
+pub(crate) fn pinned_memory(dir: rustix::fd::OwnedFd) -> std::io::Result<Option<CgroupMemory>> {
+    crate::bounded_io::with_deadline(move || memory_sample::read_at(&dir))
+}
+
+pub(crate) fn cache_estimate(dir: &Path) -> Option<u64> {
+    let path = dir.to_owned();
+    crate::bounded_io::with_deadline(move || memory_sample::estimate(&path))
+        .ok()
+        .flatten()
+        .map(|(_, credit)| credit)
+}
+
+pub(crate) fn child_capacity(
+    parent: rustix::fd::OwnedFd,
+    grant: u64,
+    children: Vec<(rustix::fd::OwnedFd, u64, usize)>,
+) -> std::io::Result<u64> {
+    crate::bounded_io::with_deadline(move || memory_sample::capacity(&parent, grant, &children))
 }
 
 /// Reject a grant that no longer fits the current maximum of a recorded ancestor.
@@ -138,28 +160,38 @@ mod tests {
     }
 
     #[test]
-    fn admission_credits_clean_inactive_cache_without_changing_the_hard_limit() {
+    fn file_cache_estimates_respect_descendant_protection_and_leave_hard_charges_intact() {
+        const MIB: u64 = 1 << 20;
         let g = group(&[
-            ("memory.max", "1000\n"),
-            ("memory.current", "900\n"),
-            ("memory.min", "0\n"),
-            ("memory.low", "0\n"),
+            ("memory.max", "1048576000"),
+            ("memory.current", "943718400"),
+            ("memory.min", "0"),
+            ("memory.low", "0"),
             (
                 "memory.stat",
-                "file 650\nshmem 100\ninactive_file 500\nfile_dirty 20\nfile_writeback 30\n",
+                "file 629145600\nshmem 104857600\nfile_mapped 41943040\nunevictable 10485760\ninactive_file 524288000\nfile_dirty 20971520\nfile_writeback 31457280\n",
             ),
         ]);
-        let m = memory(g.path()).expect("reads").expect("a limit");
-        assert_eq!((m.max, m.used, m.room()), (1000, 450, 550));
-        std::fs::write(g.path().join("memory.low"), "800\n").expect("protect memory");
-        let protected = memory(g.path()).expect("reads").expect("a limit");
+        let m = memory(g.path()).unwrap().unwrap();
         assert_eq!(
-            (protected.max, protected.used, protected.room()),
-            (1000, 800, 200)
+            (m.max, m.used, m.room()),
+            (1000 * MIB, 900 * MIB, 100 * MIB)
         );
-        let free = group(&[("memory.max", "max\n")]);
-        assert_eq!(memory(free.path()).expect("reads"), None);
-        assert_eq!(memory(&g.path().join("gone")).expect("reads"), None);
+        assert_eq!(cache_estimate(g.path()), Some(192 * MIB));
+        let descendant = g.path().join("protected");
+        std::fs::create_dir(&descendant).unwrap();
+        std::fs::write(descendant.join("memory.min"), "104857600").unwrap();
+        assert_eq!(
+            cache_estimate(g.path()),
+            Some(0),
+            "partial protection cannot earn an estimate"
+        );
+        std::fs::write(descendant.join("memory.low"), "0").unwrap();
+        assert_eq!(cache_estimate(g.path()), Some(142 * MIB));
+        assert_eq!(memory(g.path()).unwrap(), Some(m));
+        let free = group(&[("memory.max", "max")]);
+        assert_eq!(memory(free.path()).unwrap(), None);
+        assert_eq!(memory(&g.path().join("gone")).unwrap(), None);
     }
 
     #[test]

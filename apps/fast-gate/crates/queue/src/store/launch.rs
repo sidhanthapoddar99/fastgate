@@ -66,6 +66,14 @@ pub struct LaunchRecord {
 }
 
 impl LaunchRecord {
+    pub(crate) fn owns_worker_parent(&self) -> Result<bool, String> {
+        let Some((pid, birth)) = self.supervisor else {
+            return Ok(false);
+        };
+        let parent = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
+        Ok(parent == Some(pid) && crate::machine::procs::running(pid, birth)?)
+    }
+
     pub fn admitted() -> Self {
         Self {
             format: FORMAT,

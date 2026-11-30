@@ -269,7 +269,7 @@ fn request(
     let cold = FIRST_MEMORY.min(ceiling);
     // A cold child starts with a quarter of its enclosing budget so independently ready
     // leaves can overlap. A measured estimate still asks for what the workload used.
-    let cold = queue.child_memory_budget().map_or(cold, |memory| cold.min((memory / 4).max(1)));
+    let cold = queue.cold_memory_for_run(cold)?;
     let (memory, temp) = history.as_ref().map_or(
         (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
         |history| history.resources(cold),

@@ -369,6 +369,7 @@ impl Store {
             )));
         }
         let scan = self.scan()?;
+        self.check_child_capacity(&scan, registration)?;
         disk.check_with(
             crate::disk::registered_policies(&scan.leases, registration),
             &scan.disk_reserves,

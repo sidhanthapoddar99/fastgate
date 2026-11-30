@@ -987,6 +987,73 @@ command = ["true"]
 }
 
 #[test]
+fn simultaneous_children_of_a_serial_grant_debit_with_and_without_the_hint() {
+    if common::guard_off() {
+        return;
+    }
+    let sample = common::Sample::new();
+    let root = sample.dir.path();
+    std::fs::create_dir(root.join("outside")).unwrap();
+    std::fs::write(
+        root.join("outer.sh"),
+        r#"
+set -eu
+printf '%s\n' "$FASTGATE_LEASE" > outer-grant
+"$1" run first --json > first-result &
+first=$!
+env -u FASTGATE_LEASE "$1" run second --json > second-result &
+second=$!
+wait "$first"
+wait "$second"
+"#,
+    )
+    .unwrap();
+    let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fast-gate")).unwrap();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            r#"
+[share]
+cpu = "2"
+memory = "2GiB"
+
+[external.serial]
+root = "outside"
+targets = ["outer"]
+
+[target.outer]
+runner = "command"
+command = ["sh", "outer.sh", {bin}]
+
+[target.first]
+runner = "command"
+command = ["sh", "-ec", 'printf "%s\n" "$FASTGATE_LEASE" > first-grant']
+
+[target.second]
+runner = "command"
+command = ["sh", "-ec", 'printf "%s\n" "$FASTGATE_LEASE" > second-grant']
+"#
+        ),
+    )
+    .unwrap();
+    let (doc, out) = sample.json(&["run", "outer"]);
+    let child_receipts = ["first-result", "second-result"]
+        .map(|name| std::fs::read_to_string(root.join(name)).unwrap_or_default());
+    assert_eq!(common::code(&out), 0, "{doc}\n{child_receipts:?}");
+    assert!(
+        doc["diagnostics"]
+            .to_string()
+            .contains("shared external resources"),
+        "{doc}"
+    );
+    let grants: std::collections::BTreeSet<_> = ["outer-grant", "first-grant", "second-grant"]
+        .into_iter()
+        .map(|name| std::fs::read_to_string(root.join(name)).unwrap())
+        .collect();
+    assert_eq!(grants.len(), 3, "{grants:?}");
+}
+
+#[test]
 fn a_prepare_refuses_a_private_inode_under_an_ordinary_output_name() {
     if common::guard_off() {
         return;

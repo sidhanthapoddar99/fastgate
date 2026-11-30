@@ -303,6 +303,26 @@ pub(crate) fn plan_with_outputs(
     now_ms: u64,
     output_debits: &[crate::store::OutputDebit],
 ) -> Plan {
+    plan_with_child_rooms(
+        budget,
+        machine,
+        leases,
+        waiters,
+        now_ms,
+        output_debits,
+        &BTreeMap::new(),
+    )
+}
+
+pub(crate) fn plan_with_child_rooms(
+    budget: &Budget,
+    machine: &Machine,
+    leases: &[Live],
+    waiters: &[Waiter],
+    now_ms: u64,
+    output_debits: &[crate::store::OutputDebit],
+    child_rooms: &BTreeMap<Registration, Result<u64, String>>,
+) -> Plan {
     let mut order = order::order(
         waiters,
         &per_project(leases),
@@ -325,6 +345,7 @@ pub(crate) fn plan_with_outputs(
         ahead: None,
         spent,
         claims: walk::claims(waiters),
+        child_rooms,
     };
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;

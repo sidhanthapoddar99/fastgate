@@ -17,9 +17,16 @@ pub const FORMAT: u32 = 1;
 /// writer lists each one its record uses in `needs`; a reader that finds one it does not know reads
 /// the record as damaged, which holds every waiter, rather than plan without it. So a later version
 /// that adds a rule every admitter must keep can share the queue with this one safely.
-pub const KNOWN_NEEDS: &[&str] = &[ALONE, CHECKOUT_CAP, SHARE_PERCENT, CHILD_ALLOCATION];
+pub const KNOWN_NEEDS: &[&str] = &[
+    ALONE,
+    CHECKOUT_CAP,
+    SHARE_PERCENT,
+    CHILD_ALLOCATION,
+    APPLICATION_GRANT,
+];
 
 pub(crate) const CHILD_ALLOCATION: &str = "child-allocation";
+pub(crate) const APPLICATION_GRANT: &str = "application-grant";
 
 pub(crate) const CHECKOUT_CAP: &str = "checkout-cap";
 pub(crate) const SHARE_PERCENT: &str = "share-percent";
@@ -310,6 +317,11 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    pub(crate) fn application_grant(&self) -> bool {
+        self.allocation_parent().is_some()
+            || self.needs.iter().any(|need| need == APPLICATION_GRANT)
+    }
+
     pub(crate) fn allocation_parent(&self) -> Option<&Registration> {
         self.parent.as_ref().filter(|_| !self.ask.claims_only())
     }

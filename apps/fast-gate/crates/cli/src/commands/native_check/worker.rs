@@ -50,6 +50,11 @@ pub(super) fn run(
         None => {
             let budget = queue.limits.budget(&queue.machine()?)?;
             let limit = cap.strictest(checkout_cap).resolved(&budget);
+            let cold = pick
+                .kind
+                .initial_memory()
+                .min(limit.memory.unwrap_or(u64::MAX));
+            let memory = queue.cold_memory_for_run(cold)?;
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
@@ -62,10 +67,7 @@ pub(super) fn run(
                 ask: Ask {
                     threads_min: 1,
                     threads_max: u32::MAX,
-                    memory: pick
-                        .kind
-                        .initial_memory()
-                        .min(limit.memory.unwrap_or(u64::MAX)),
+                    memory,
                     temp: None,
                     slots: Default::default(),
                     locks: Default::default(),

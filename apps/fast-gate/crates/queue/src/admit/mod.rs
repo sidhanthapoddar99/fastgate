@@ -113,6 +113,7 @@ pub struct Queue {
     /// Output locations known to the caller in addition to the queue and the checkout.
     pub disk_paths: Vec<PathBuf>,
     parent: Option<child::Parent>,
+    application: bool,
 }
 
 impl Queue {
@@ -136,6 +137,7 @@ impl Queue {
             cgroups,
             disk_paths: Vec::new(),
             parent: None,
+            application: false,
         }
     }
 
@@ -216,7 +218,22 @@ impl Queue {
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
         {
+            if outer.record().ticket.application_grant() {
+                return Err(internal(
+                    "an application grant requires an independently debited child allocation",
+                ));
+            }
             return self.within(outer, req, wait, waiting);
+        }
+        if self.application && self.parent.is_none() && self.scopes && crate::scope::available() {
+            // Open the job ledger while idle so applications can admit nested jobs later.
+            let mut queue = self.clone();
+            queue.store = self
+                .store
+                .activate_jobs()?
+                .outputs_for_outer_run()?
+                .store()?;
+            return queue.take(req, None, WaitFor::Run(wait), waiting);
         }
         self.take(req, None, WaitFor::Run(wait), waiting)
     }
@@ -351,6 +368,7 @@ impl Queue {
             .cloned()
             .collect();
         tickets.push(own.clone());
+        self.store.sample_child_rooms(&mut scan, &tickets);
         let machine = self.measured(a, &mut scan)?;
         if matches!(self.probe, Probe::Live) {
             self.store.observe_pressure(machine.memory_full10)?;

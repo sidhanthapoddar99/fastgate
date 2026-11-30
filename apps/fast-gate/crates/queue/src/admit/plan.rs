@@ -148,13 +148,14 @@ pub(super) fn plan_for(
         });
     }
     reject_crossed_shares(limits, machine, &waiters, caller)?;
-    let mut plan = schedule::plan_with_outputs(
+    let mut plan = schedule::plan_with_child_rooms(
         &budget,
         machine,
         &scan.leases,
         &waiters,
         now_ms(),
         &scan.output_debits,
+        &scan.child_rooms,
     );
     plan.entries.extend(refused);
     Ok(plan)
