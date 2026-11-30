@@ -1,7 +1,9 @@
 //! Job results require an owned lease and the verified retirement of its actual launcher.
 
 use super::{Finished, Interrupt, Launch, StartWait, Started, ack_name};
+use crate::Lease;
 use crate::jobs::lifecycle::{AdmittedJob, Job, Verdict};
+use crate::model::Registration;
 use crate::scope::Slice;
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use std::ffi::OsString;
@@ -113,5 +115,19 @@ impl RetiredJob {
             verdict,
         )?;
         self.job.release_after(result)
+    }
+}
+
+impl Lease {
+    /// The leaf worker must own this handoff in its real enclosing lease.
+    pub fn verify_job_worker(&self, registration: &Registration, input: &str) -> Result<()> {
+        if !self.is_inherited() || self.record().ticket.registration() != *registration {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!("job {} has no matching enclosing grant", registration.run),
+            )
+            .into());
+        }
+        self.store.verify_job_worker(registration, input)
     }
 }

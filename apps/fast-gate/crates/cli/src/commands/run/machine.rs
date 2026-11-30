@@ -396,7 +396,7 @@ fn fault(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
 }
 
-fn output_fault(why: impl std::fmt::Display) -> Failure {
+pub(super) fn output_fault(why: impl std::fmt::Display) -> Failure {
     fault(format!(
         "the runner's final report could not be relayed: {why}"
     ))

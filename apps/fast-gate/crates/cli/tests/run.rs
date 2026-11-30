@@ -593,3 +593,18 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
         "{doc}"
     );
 }
+
+#[test]
+fn a_leaf_worker_requires_its_own_verified_job_grant() {
+    let s = Sample::new();
+    let plan = serde_json::json!({
+        "selection": ["t"],
+        "target": "t",
+        "registration": {"run": "not-a-grant", "seq": 1}
+    })
+    .to_string();
+    let out = s.run_env(&["__run", &plan, "run", "t", "--json"], &[]);
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["ok"], false);
+}

@@ -166,17 +166,25 @@ pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
-    let picked = runview::pick(&loaded, m)?;
+    let mut picked = runview::pick(&loaded, m)?;
+    let target_job = ctx
+        .run_worker
+        .as_ref()
+        .and_then(crate::frame::WorkerPlan::target);
     if ctx
         .run_worker
         .as_ref()
-        .is_some_and(|targets| *targets != picked.targets)
+        .is_some_and(|plan| !plan.matches(&picked.targets))
+        || (audit && target_job.is_some())
     {
         return Err(Diagnostic::error(
             &code::CANNOT_START,
             "selected targets changed while the run waited",
         )
         .into());
+    }
+    if let Some(job) = target_job {
+        picked.targets.retain(|name| name == &job.target);
     }
     let filter = if audit { None } else { filter_of(m) };
     let quiet = audit || m.get_flag("quiet");
@@ -190,6 +198,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             .extend(disk_outputs(&loaded, &picked.targets)?);
         match queue.enclosing()? {
             Some(lease) => {
+                if let Some(job) = target_job {
+                    let input = job.input().map_err(machine::output_fault)?;
+                    lease.verify_job_worker(&job.registration, &input)?;
+                }
                 let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();

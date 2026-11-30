@@ -301,6 +301,42 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn verify_job_worker(&self, registration: &Registration, input: &str) -> Result<()> {
+        let _a = self.admission()?;
+        let Some((_, job)) = self.granted_job(registration)? else {
+            return Err(refused(&registration.run, "its job record disappeared"));
+        };
+        let record = self.registered_launch(registration)?;
+        let receipt = record.ack.as_deref();
+        let authorized = match job.phase() {
+            Phase::Admitted {
+                handoff: Handoff::Consumed(name),
+                ..
+            } => receipt == Some(name.as_str()),
+            Phase::Running(_) => receipt.is_some(),
+            _ => false,
+        };
+        if !authorized || record.stage != Stage::Running || job.input() != input {
+            return Err(refused(
+                job.id(),
+                "its exact payload handoff or selection could not be verified",
+            ));
+        }
+        let Some((pid, birth)) = record.supervisor else {
+            return Err(refused(job.id(), "its launcher identity is missing"));
+        };
+        let parent = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
+        if parent != Some(pid)
+            || !crate::machine::procs::running(pid, birth).map_err(|why| refused(job.id(), &why))?
+        {
+            return Err(refused(
+                job.id(),
+                "this process is not the launcher's direct worker",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn record_job_without_launch(
         &self,
         registration: &Registration,

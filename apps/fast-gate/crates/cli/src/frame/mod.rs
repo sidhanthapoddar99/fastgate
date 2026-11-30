@@ -14,11 +14,14 @@ pub mod spec;
 pub mod suggest;
 pub mod tree;
 pub mod usage_error;
+mod worker;
 
 use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;
 use fast_gate_diag::{Diagnostic, codes::cli as code};
+pub use worker::WorkerPlan;
+
 use spec::{Ctx, Failure};
 use std::ffi::OsString;
 
@@ -74,7 +77,7 @@ fn wants_json(args: &[OsString]) -> bool {
         .any(|a| a == "--json")
 }
 
-fn invoke(args: &[OsString], run_worker: Option<Vec<String>>) -> Printed {
+fn invoke(args: &[OsString], run_worker: Option<WorkerPlan>) -> Printed {
     let root = tree::tree();
     let words: Vec<String> = args
         .iter()
@@ -97,7 +100,7 @@ fn dispatch(
     root: &clap::Command,
     m: &ArgMatches,
     json: bool,
-    run_worker: Option<Vec<String>>,
+    run_worker: Option<WorkerPlan>,
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
