@@ -1,8 +1,6 @@
 //! Literal runner paths, external roots and step globs resolve separately from selection.
 
-mod common;
-
-use common::{Setup, TARGET, write};
+use crate::common::{Setup, TARGET, write};
 use fast_gate_config::RunKind;
 use std::os::unix::fs::symlink;
 

@@ -1,8 +1,6 @@
 //! One load reports the faults of every file: a bad file never hides another's.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 
 #[test]
 fn every_file_is_read_and_checked_whatever_another_holds() {

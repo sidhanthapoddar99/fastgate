@@ -1,8 +1,6 @@
 //! The settings folder is selected before any machine config or includes are read.
 
-mod common;
-
-use common::{Setup, TARGET};
+use crate::common::{Setup, TARGET};
 use fast_gate_config::LayerKind;
 use std::time::Duration;
 

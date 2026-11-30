@@ -1,9 +1,8 @@
 //! Which layer wins: the global config, the project files, variables and flags, and that an
 //! override never hides a bad value below it.
 
-mod common;
-
-use common::*;
+use crate::common;
+use crate::common::*;
 use fast_gate_config::LayerKind;
 use fast_gate_select::Tier;
 

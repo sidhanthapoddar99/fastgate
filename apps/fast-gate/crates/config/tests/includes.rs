@@ -1,8 +1,6 @@
 //! Included files: their order, their globs, and that they stay inside the project root.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use fast_gate_config::LayerKind;
 use fast_gate_diag::Severity;
 use fast_gate_select::{RuleAction, Tier};

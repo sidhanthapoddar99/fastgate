@@ -1,8 +1,6 @@
 //! Values the loader refuses wherever they are written.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 
 #[test]
 fn a_number_never_passes_a_string_field() {

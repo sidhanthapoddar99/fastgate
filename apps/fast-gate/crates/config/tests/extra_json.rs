@@ -1,8 +1,6 @@
 //! The extra JSON: strict, over the project files, and its rules first.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use fast_gate_select::Tier;
 use std::path::Path;
 

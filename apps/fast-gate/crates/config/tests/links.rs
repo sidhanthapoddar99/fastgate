@@ -1,9 +1,7 @@
 //! A link that leads nowhere is an error at its place, never a missing file.
 #![cfg(unix)]
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use fast_gate_config::{Find, LoadOptions, load};
 use std::os::unix::fs::symlink;
 
