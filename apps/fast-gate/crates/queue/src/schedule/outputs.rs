@@ -58,11 +58,16 @@ impl<'a> OutputRoom<'a> {
             && waiter.ticket.output_bindings.reads.first() == Some(&reserve.debit.generation)
     }
 
+    fn for_producer(reserve: &Reserve<'_>, waiter: &Waiter) -> bool {
+        reserve.debit.producer.as_ref() == Some(&waiter.ticket.registration())
+            && waiter.ticket.output_bindings.produces.as_ref() == Some(&reserve.debit.generation)
+    }
+
     fn conflicting_lock(&self, waiter: &Waiter) -> Option<Reason> {
         use LockMode::Exclusive;
         self.0
             .iter()
-            .filter(|hold| !Self::for_reader(hold, waiter))
+            .filter(|hold| !Self::for_reader(hold, waiter) && !Self::for_producer(hold, waiter))
             .find_map(|hold| {
                 waiter.ticket.ask.locks.iter().find_map(|(name, mode)| {
                     hold.debit
@@ -85,6 +90,24 @@ impl<'a> OutputRoom<'a> {
     ) -> Verdict {
         if let Some(reason) = self.conflicting_lock(waiter) {
             return Verdict::Waits { reason, place };
+        }
+        if let Some(reserve) = self
+            .0
+            .iter_mut()
+            .find(|hold| Self::for_producer(hold, waiter))
+        {
+            let retained = i64::try_from(reserve.debit.retained_ram).unwrap_or(i64::MAX);
+            walk.room.output_room(reserve.debit, 0, -retained);
+            reserve.apply(&mut walk.room, -1);
+            let verdict = walk.decide_funded(waiter, place);
+            if !matches!(&verdict, Verdict::Granted { .. }) {
+                walk.room.output_room(reserve.debit, 0, retained);
+                reserve.apply(&mut walk.room, 1);
+            } else {
+                reserve.threads = 0;
+                reserve.memory = 0;
+            }
+            return verdict;
         }
         let Some(reserve) = self
             .0

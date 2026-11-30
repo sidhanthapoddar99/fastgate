@@ -3,6 +3,7 @@
 //! liveness reads it to follow the run's slice. It changes only under the admission lock.
 
 use super::open::read_small;
+use super::reservation::Reservation;
 use super::{Admission, Store, io, staged};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -63,6 +64,9 @@ pub struct LaunchRecord {
     /// Successful reader lookups from the exact live launch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_reads: Vec<super::OutputRead>,
+    /// Only new child grants may return their reservation before exec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reservation: Option<Reservation>,
 }
 
 impl LaunchRecord {
@@ -88,7 +92,15 @@ impl LaunchRecord {
             supervisor: None,
             group: None,
             output_reads: Vec::new(),
+            reservation: None,
         }
+    }
+
+    pub(crate) fn for_ticket(ticket: &crate::model::Ticket) -> Self {
+        let mut launch = Self::admitted();
+        launch.registered = Some(ticket.seq);
+        launch.reservation = ticket.allocation_parent().map(|_| Reservation::Reserved);
+        launch
     }
 
     pub(crate) fn on_this_boot(&self) -> fast_gate_diag::Result<bool> {

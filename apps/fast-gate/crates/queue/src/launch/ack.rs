@@ -5,13 +5,12 @@ use super::ack_name;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::Registration;
 use crate::store::Store;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::time::Duration;
-#[cfg(test)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5);
 const RECEIPT_POLL: Duration = Duration::from_millis(10);
@@ -36,6 +35,7 @@ pub(super) struct Ack {
     pub start: Start,
     pub retired: Option<String>,
     pub temp: Option<super::TempUsage>,
+    pub handoff_wait: Option<HandoffWait>,
     pub interrupted: bool,
     pub trouble: Option<String>,
     pub left: usize,
@@ -279,10 +279,43 @@ pub(super) enum StartNote {
     Authorizing,
 }
 
+/// A successful handoff that had to retry before authorizing the payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffWait {
+    pub retries: u64,
+    pub wait_ms: u64,
+    pub reason: String,
+}
+
+#[derive(Default)]
+struct Retries(Option<(Instant, u64, String)>);
+
+impl Retries {
+    fn record(&mut self, now: Instant, why: &str) {
+        let (_, attempts, reason) = self.0.get_or_insert_with(|| (now, 0, String::new()));
+        *attempts = attempts.saturating_add(1);
+        *reason = why.chars().take(512).collect();
+    }
+
+    fn report(self, now: Instant) -> Option<HandoffWait> {
+        self.0.map(|(since, retries, reason)| HandoffWait {
+            retries,
+            wait_ms: now
+                .duration_since(since)
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX),
+            reason,
+        })
+    }
+}
+
 pub(super) struct StartNotes<'a> {
     file: &'a mut AckFile,
     path: &'a Path,
     phase: StartNote,
+    retries: Retries,
     cutoff: Option<MonotonicDeadline>,
 }
 
@@ -296,8 +329,18 @@ impl<'a> StartNotes<'a> {
             file,
             path,
             phase: StartNote::Opening,
+            retries: Retries::default(),
             cutoff,
         }
+    }
+
+    pub(super) fn blocked(&mut self, why: &str) -> fast_gate_diag::Result<()> {
+        self.retries.record(Instant::now(), why);
+        self.publish(StartNote::Waiting)
+    }
+
+    pub(super) fn handoff_wait(self) -> Option<HandoffWait> {
+        self.retries.report(Instant::now())
     }
 
     pub(super) fn publish(&mut self, next: StartNote) -> fast_gate_diag::Result<()> {
@@ -425,6 +468,7 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         start,
         retired: None,
         temp: None,
+        handoff_wait: None,
         interrupted: false,
         trouble: None,
         left: 0,
@@ -436,6 +480,11 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
             Some(("retired", why)) => ack.retired = Some(why.to_owned()),
             Some(("tmpfs", rest)) if ack.temp.is_none() => {
                 ack.temp = Some(super::TempUsage::from_line(rest).ok_or_else(|| odd(line))?);
+            }
+            Some(("handoff-wait", rest))
+                if ack.handoff_wait.is_none() && matches!(ack.start, Start::Started(..)) =>
+            {
+                ack.handoff_wait = Some(serde_json::from_str(rest).map_err(|_| odd(line))?);
             }
             Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
             Some(("left", n)) => ack.left = n.parse().map_err(|_| odd(line))?,
@@ -484,6 +533,53 @@ mod tests {
         ack.line("started 7 12").expect("start");
         let seen = read_ack(&path, reg.seq).expect("receipt").expect("start");
         assert_eq!(seen.start, Start::Started(7, 12));
+    }
+
+    #[test]
+    fn confirmed_handoff_keeps_all_retries_in_its_owned_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let reg = Registration {
+            run: crate::RunId::new("retry").unwrap(),
+            seq: 1,
+            ledger_root: None,
+        };
+        let path = reserve_ack(&store, &reg).unwrap();
+        AckFile::authorize(&path, reg.seq, None).unwrap();
+        let mut ack = AckFile::claim(&path, reg.seq, None).unwrap();
+        let start = Instant::now();
+        let mut notes = StartNotes::new(&mut ack, &path, None);
+        for (ms, why) in [
+            (0, "cap fell"),
+            (50, "older reservation has priority"),
+            (110, "older run is live"),
+        ] {
+            notes.retries.record(start + Duration::from_millis(ms), why);
+            notes.publish(StartNote::Waiting).unwrap();
+        }
+        notes.publish(StartNote::Authorizing).unwrap();
+        let stats = notes
+            .retries
+            .report(start + Duration::from_millis(160))
+            .unwrap();
+        ack.line("started 7 12").unwrap();
+        ack.line(&format!(
+            "handoff-wait {}",
+            serde_json::to_string(&stats).unwrap()
+        ))
+        .unwrap();
+        ack.line("end 0").unwrap();
+        let seen = read_ack(&path, reg.seq).unwrap().unwrap();
+        assert_eq!(
+            seen.handoff_wait,
+            Some(HandoffWait {
+                retries: 3,
+                wait_ms: 160,
+                reason: "older run is live".to_owned(),
+            })
+        );
+        assert!(seen.end.unwrap().success());
+        assert!(read_ack(&path, reg.seq + 1).is_err());
     }
 
     #[test]

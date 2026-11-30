@@ -14,7 +14,7 @@ pub use job::{JobAdmission, QueuedJob};
 use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
-pub(crate) use plan::plan_observed;
+pub(crate) use plan::{plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
 pub use wait::Wait;
 use wait::WaitFor;
@@ -372,6 +372,7 @@ impl Queue {
             .filter(|t| t.run != own.run)
             .cloned()
             .collect();
+        tickets.extend(scan.returned_tickets());
         tickets.push(own.clone());
         self.store.sample_child_rooms(&mut scan, &tickets);
         let machine = self.measured(a, &mut scan)?;

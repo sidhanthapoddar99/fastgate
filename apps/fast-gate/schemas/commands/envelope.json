@@ -140,6 +140,16 @@
     }
   },
   "$defs": {
+    "handoff_wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retries", "wait_ms", "reason"],
+      "properties": {
+        "retries": { "type": "integer", "minimum": 1 },
+        "wait_ms": { "type": "integer", "minimum": 0 },
+        "reason": { "type": "string", "description": "The last reason the exec gate had to wait." }
+      }
+    },
     "tmpfs": {
       "type": ["object", "null"],
       "description": "Sampled peaks and per-folder caps of a run's RAM-backed files, in bytes. Peaks for unmeasured roots are lower bounds. Cgroup shmem also includes unlinked pages and other shared memory.",

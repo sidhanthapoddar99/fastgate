@@ -53,6 +53,15 @@ impl Store {
         let lease = live(scan, parent)
             .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
         let launch = self.registered_launch(parent)?;
+        if launch
+            .reservation
+            .is_some_and(|state| !state.has_exec_permission())
+        {
+            return Err(super::refused(
+                parent,
+                "the enclosing payload has no exec permission",
+            ));
+        }
         let dir = launch
             .slice_dir
             .as_ref()
@@ -116,6 +125,21 @@ impl Store {
                 .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
         }
         waiting.map_or(Ok(()), |d| Err(d.into()))
+    }
+
+    /// Check impossibility even when a returned claim is no longer in the aggregate.
+    pub(crate) fn check_returned_limit(
+        &self,
+        scan: &Scan,
+        lease: &crate::model::Lease,
+    ) -> Result<()> {
+        let Some(parent) = lease.ticket.allocation_parent() else {
+            return Ok(());
+        };
+        super::claims::check(scan, &lease.ticket.ask, parent, lease.run())?;
+        let caller = lease.ticket.bounds.first().map(PathBuf::as_path);
+        let upper = self.permanent_child_limit_from(scan, parent, caller)?;
+        check_request(parent, lease.run(), lease.grant.memory, upper)
     }
 
     pub(in crate::admit) fn check_child_waiter(&self, scan: &Scan, ticket: &Ticket) -> Result<()> {
@@ -186,8 +210,7 @@ pub(super) fn live<'a>(
 
 fn claims_for(scan: &Scan, parent: &Registration) -> u64 {
     let children = scan
-        .leases
-        .iter()
+        .charged_leases()
         .filter(|entry| entry.lease.ticket.allocation_parent() == Some(parent))
         .map(|entry| entry.lease.grant.memory);
     let outputs = scan

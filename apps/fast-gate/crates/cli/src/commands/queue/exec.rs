@@ -73,6 +73,8 @@ struct Report {
     /// What the run's scope measured, shown only; `None` when it was not measured.
     measured: Option<Measured>,
     tmpfs: Option<fast_gate_queue::launch::TempUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handoff_wait: Option<fast_gate_queue::launch::HandoffWait>,
     /// Processes left in the run's slice after the command exited, which were stopped.
     left: usize,
     /// Under `--json`, the file that holds the command's output.
@@ -190,6 +192,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         signal: status.and_then(|s| s.signal()),
         left: finished.as_ref().map_or(0, |f| f.left),
         measured: finished.as_ref().and_then(|f| f.measured),
+        handoff_wait: finished.as_ref().and_then(|f| f.handoff_wait.clone()),
         tmpfs: finished.and_then(|f| f.temp),
         output,
     };
@@ -428,6 +431,12 @@ fn outcome(
     if let Some(usage) = &r.tmpfs {
         text.push_str(&usage.summary());
         text.push('\n');
+    }
+    if let Some(wait) = &r.handoff_wait {
+        text.push_str(&format!(
+            "handoff retried {} times over {} ms. Last reason: {}\n",
+            wait.retries, wait.wait_ms, wait.reason,
+        ));
     }
     let failure = match (ended, r.exit_code) {
         (Ended::Exited(_), Some(0)) => None,

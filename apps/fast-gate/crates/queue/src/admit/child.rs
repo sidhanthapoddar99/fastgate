@@ -221,6 +221,9 @@ fn discover(store: &Store, own: &Path) -> Result<Option<Parent>> {
 fn verify(store: &Store, registration: &Registration, dir: &Path) -> Result<crate::model::Lease> {
     let launch = store.registered_launch(registration)?;
     if launch.stage != Stage::Running
+        || launch
+            .reservation
+            .is_some_and(|state| !state.has_exec_permission())
         || launch.slice_dir.as_deref() != Some(dir)
         || launch.registered != Some(registration.seq)
         || launch.ack.is_none()

@@ -185,10 +185,15 @@ impl Queue {
 
     fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool)> {
         let outside = self.store.scan()?;
+        let returned: Vec<_> = outside.returned_tickets().collect();
         let disk = crate::disk::ProbeSet::for_waiter(
             &pending.disk_reader,
             pending.ticket.disk.as_ref(),
-            outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
+            outside
+                .tickets
+                .iter()
+                .chain(&returned)
+                .filter_map(|peer| peer.disk.as_ref()),
         );
         Ok((
             disk,

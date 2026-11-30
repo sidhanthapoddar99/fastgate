@@ -462,6 +462,7 @@ mod tests {
             measured: Some(m(64 * MIB, 2)),
             left: 0,
             warnings: Vec::new(),
+            handoff_wait: None,
             temp: TempUsage::from_line(&format!(
                 "{} {} - {} {}",
                 4 * MIB,
@@ -513,6 +514,7 @@ mod tests {
             measured: Some(m(64 << 20, 2)),
             left: 0,
             warnings: Vec::new(),
+            handoff_wait: None,
             temp: TempUsage::from_line(concat!(
                 "0 1024 8192 1073741824 268435456 ",
                 r#"[{"kind":"tmpdir","root":"/tmp/root","first_unreadable_path":"/tmp/root/private","charged_bytes":4294967296,"charge_source":"memory_max"}]"#,

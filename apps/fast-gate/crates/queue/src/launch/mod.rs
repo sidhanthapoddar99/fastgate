@@ -22,6 +22,7 @@ mod launcher;
 mod supervise;
 pub(crate) mod temp;
 mod worker;
+pub use ack::HandoffWait;
 pub use temp::TempUsage;
 mod wait;
 mod watch;
@@ -151,6 +152,8 @@ pub struct Finished {
     pub warnings: Vec<String>,
     /// Sampled tmpfs use of the owned lease, when there was one.
     pub temp: Option<TempUsage>,
+    /// The time and last reason for retries before confirmed exec.
+    pub handoff_wait: Option<HandoffWait>,
     /// Why `measured` is `None`, when that is known.
     pub unmeasured: Option<String>,
 }

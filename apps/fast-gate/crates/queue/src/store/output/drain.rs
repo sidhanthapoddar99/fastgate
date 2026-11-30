@@ -9,6 +9,7 @@ use std::path::PathBuf;
 #[derive(Debug)]
 pub(crate) struct OutputDebit {
     pub(crate) generation: GenerationId,
+    pub(crate) producer: Option<Registration>,
     pub(crate) parent: Option<Registration>,
     pub(crate) project: String,
     pub(crate) checkout: PathBuf,
@@ -69,6 +70,7 @@ fn debit(record: Generation, leases: &[Live]) -> Option<OutputDebit> {
     };
     let mut debit = OutputDebit {
         generation: record.id,
+        producer: Some(allocation.producer.clone()),
         parent: allocation.grant_parent.clone(),
         project: allocation.project.clone(),
         checkout: allocation.checkout.clone(),

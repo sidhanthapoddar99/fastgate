@@ -13,12 +13,12 @@ use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::{MeasuredRun, WorkloadHistory};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
-use fast_gate_queue::launch::{Interrupt, RetiredJob, StartWait};
+use fast_gate_queue::launch::{HandoffWait, Interrupt, RetiredJob, StartWait};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
 use fast_gate_run::session::graph::Graph;
 use sha2::{Digest, Sha256};
-use std::fs::File;
+use std::{collections::BTreeMap, fs::File, sync::Mutex};
 
 fn digest(work: &Work<'_>, value: &impl serde::Serialize) -> Option<String> {
     let value = serde_json::to_value(value).ok()?;
@@ -181,9 +181,10 @@ pub(super) fn dispatch(
         invocation: &invocation,
         interrupt: &interrupt,
         work,
+        handoff_waits: Mutex::default(),
     };
     let outcome = driver.run(selection, warnings);
-    match outcome {
+    let settled = match outcome {
         Ok(Delivery::Complete(outcome)) => {
             let exit = if interrupt.requested() { 130 } else { 3 };
             match ledger.drain_invocation(&invocation) {
@@ -221,7 +222,9 @@ pub(super) fn dispatch(
                 Delivery::Complete(outcome) | Delivery::Incomplete(outcome) => outcome,
             })
         }
-    }
+    }?;
+    let waits = driver.handoff_waits.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    super::with_handoff_waits(ctx, settled, waits)
 }
 
 fn record_status(
@@ -257,6 +260,7 @@ struct Driver<'a, 'run> {
     invocation: &'a Registration,
     interrupt: &'a Interrupt,
     work: &'a Work<'run>,
+    handoff_waits: Mutex<BTreeMap<RunId, HandoffWait>>,
 }
 
 enum Delivery {
@@ -482,6 +486,12 @@ impl Driver<'_, '_> {
             sample_peaks(slice, &work, &mut peaks);
         })?;
         let receipt = retired.finished();
+        if let Some(mut wait) = receipt.handoff_wait.clone() {
+            let redactor = fast_gate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
+            wait.reason = redactor.apply(&wait.reason);
+            self.handoff_waits.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(prepared.run.clone(), wait);
+        }
         if matches!(receipt.ended, Ended::Retired(_)) {
             if let Some(history) = &prepared.history {
                 history.invalidate()?;

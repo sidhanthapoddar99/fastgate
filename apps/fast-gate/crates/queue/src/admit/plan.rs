@@ -93,6 +93,18 @@ pub(super) fn plan_for(
     disk: &crate::disk::ProbeSet,
 ) -> fast_gate_diag::Result<Plan> {
     let budget = budget(limits, machine, &scan.leases)?;
+    plan_budget(&budget, machine, scan, tickets, served, caller, disk)
+}
+
+pub(crate) fn plan_budget(
+    budget: &crate::model::Budget,
+    machine: &Machine,
+    scan: &Scan,
+    tickets: Vec<Ticket>,
+    served: &BTreeMap<String, u64>,
+    caller: Option<&RunId>,
+    disk: &crate::disk::ProbeSet,
+) -> fast_gate_diag::Result<Plan> {
     let bounds = read_bounds(&tickets);
     if let Some(ticket) = tickets.iter().find(|t| Some(&t.run) == caller) {
         check_planning_bounds(ticket, &bounds)?;
@@ -147,11 +159,12 @@ pub(super) fn plan_for(
             served_ms,
         });
     }
-    reject_crossed_shares(limits, machine, &waiters, caller)?;
+    reject_crossed_shares(budget, machine, &waiters, caller)?;
+    let charged: Vec<_> = scan.charged_leases().cloned().collect();
     let mut plan = schedule::plan_with_child_rooms(
-        &budget,
+        budget,
         machine,
-        &scan.leases,
+        &charged,
         &waiters,
         now_ms(),
         &scan.output_debits,
@@ -162,7 +175,7 @@ pub(super) fn plan_for(
 }
 
 fn reject_crossed_shares(
-    limits: &Limits,
+    budget: &crate::model::Budget,
     machine: &Machine,
     waiters: &[Waiter],
     caller: Option<&RunId>,
@@ -173,8 +186,7 @@ fn reject_crossed_shares(
     else {
         return Ok(());
     };
-    let budget = limits.budget(machine)?;
-    if let Some(conflict) = schedule::pending_share_conflict(&own.ticket, &budget, machine, waiters)
+    if let Some(conflict) = schedule::pending_share_conflict(&own.ticket, budget, machine, waiters)
     {
         return Err(fast_gate_diag::Diagnostic::error(
             &fast_gate_diag::codes::queue::NEVER_FITS,

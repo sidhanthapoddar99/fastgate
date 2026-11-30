@@ -41,9 +41,7 @@ impl Store {
         };
         let path = self.lease_path(record.run());
         let lease = Prepared::new(path.clone(), encode(&path, record)?, end, true)?;
-        let mut launch = LaunchRecord::admitted();
-        launch.registered = Some(record.ticket.seq);
-        launch.ack = None;
+        let launch = LaunchRecord::for_ticket(&record.ticket);
         let launch = self.stage_launch(record.run(), &launch, end)?;
         let intent = ledger.stage_job(job.clone(), Move::PrepareGrant(grant.clone()), end)?;
         let admitted = ledger.stage_job(intent.next.clone(), Move::Grant(&grant), end)?;

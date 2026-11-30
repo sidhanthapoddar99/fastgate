@@ -122,7 +122,8 @@ impl Queue {
     pub fn snapshot(&self) -> fast_gate_diag::Result<Snapshot> {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
-        let tickets = scan.tickets.clone();
+        let mut tickets = scan.tickets.clone();
+        tickets.extend(scan.returned_tickets());
         self.store.sample_child_rooms(&mut scan, &tickets);
         let machine = self.measured(&admission, &mut scan)?;
         let served = self.store.served(&admission)?;
@@ -134,19 +135,25 @@ impl Queue {
                 .chain(scan.leases.iter().map(|live| &live.lease.ticket))
                 .filter_map(|ticket| ticket.disk.as_ref()),
         );
-        let mut plan = plan_observed(&self.limits, &machine, &scan, tickets, &served, &disk)?;
+        let mut plan = plan_observed(
+            &self.limits,
+            &machine,
+            &scan,
+            tickets.clone(),
+            &served,
+            &disk,
+        )?;
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
         let now = now_ms();
         let running: Vec<Running> = scan
-            .leases
-            .iter()
+            .charged_leases()
             .map(|l| running(&self.store, l, now, &disk, &scan.leases))
             .collect();
         let mut waiting: Vec<Waiting> = Vec::new();
         for (run, verdict) in &plan.entries {
-            if let Some(t) = scan.tickets.iter().find(|t| &t.run == run) {
+            if let Some(t) = tickets.iter().find(|t| &t.run == run) {
                 waiting.push(waiting_row(t, verdict, now));
             }
         }

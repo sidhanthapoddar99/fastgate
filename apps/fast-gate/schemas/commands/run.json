@@ -41,6 +41,11 @@
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."
         },
+        "handoff_waits": {
+          "type": "object",
+          "description": "Successful handoff retries by exact queue job ID. The time ends when the exec gate opens.",
+          "additionalProperties": { "$ref": "envelope.json#/$defs/handoff_wait" }
+        },
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "width": {
           "type": "integer",
