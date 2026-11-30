@@ -17,7 +17,7 @@ pub enum Stage {
     Admitted,
     /// The command is being started in its scope.
     Launching,
-    /// The command has started.
+    /// The supervisor owns the tree. The receipt proves when its payload passes the start gate.
     Running,
     /// The command has exited; the run's leftovers are being stopped.
     Ended,

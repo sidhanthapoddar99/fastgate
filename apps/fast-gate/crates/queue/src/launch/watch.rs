@@ -24,26 +24,42 @@ pub(super) enum StartWindow {
 }
 
 impl StartWait {
-    pub(super) fn begin(self) -> StartWindow {
-        match self {
+    pub(super) fn begin(self) -> GateResult<StartWindow> {
+        let window = match self {
             Self::No => StartWindow::No,
-            Self::For(cap) => StartWindow::Until(monotonic().saturating_add(cap)),
+            Self::For(cap) => {
+                StartWindow::Until(monotonic().checked_add(cap).ok_or_else(clock_limit)?)
+            }
             Self::Until(at) => StartWindow::Until(
-                monotonic().saturating_add(at.saturating_duration_since(Instant::now())),
+                monotonic()
+                    .checked_add(at.saturating_duration_since(Instant::now()))
+                    .ok_or_else(clock_limit)?,
             ),
             Self::Unlimited => StartWindow::Unlimited,
-        }
+        };
+        window.deadline()?;
+        Ok(window)
     }
 }
 
 impl StartWindow {
-    pub(super) fn deadline(self) -> Option<Instant> {
+    pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         let now = Instant::now();
         match self {
-            Self::Until(at) => now.checked_add(at.saturating_sub(monotonic())),
-            Self::No | Self::Unlimited => None,
+            Self::Until(at) => now
+                .checked_add(at.saturating_sub(monotonic()))
+                .map(Some)
+                .ok_or_else(clock_limit),
+            Self::No | Self::Unlimited => Ok(None),
         }
     }
+}
+
+fn clock_limit() -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::COMMAND_NOT_RUN,
+        "the start time limit is too large for the monotonic clock",
+    ))
 }
 
 fn monotonic() -> Duration {
@@ -203,7 +219,11 @@ mod tests {
             None => Ok("the payload may start"),
         };
         let started = check_start(
-            StartWait::For(Duration::from_secs(5)).begin().deadline(),
+            StartWait::For(Duration::from_secs(5))
+                .begin()
+                .expect("window")
+                .deadline()
+                .expect("deadline"),
             true,
             |_| ready(),
             || {
@@ -219,7 +239,11 @@ mod tests {
     #[test]
     fn a_memory_wait_at_its_deadline_returns_exit_three_with_the_reason() {
         let fault = check_start::<()>(
-            StartWait::For(Duration::ZERO).begin().deadline(),
+            StartWait::For(Duration::ZERO)
+                .begin()
+                .expect("window")
+                .deadline()
+                .expect("deadline"),
             true,
             |_| panic!("an expired first sample must not run"),
             || panic!("an expired first sample must not wait"),

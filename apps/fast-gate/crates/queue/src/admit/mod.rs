@@ -34,6 +34,7 @@ pub struct Request {
     pub priority: Priority,
     pub ask: Ask,
     pub cap: Cap,
+    pub checkout_cap: Cap,
 }
 
 /// Where the queue reads the machine's state.
@@ -355,6 +356,7 @@ impl Queue {
             },
             ask,
             cap: req.cap,
+            checkout_cap: req.checkout_cap,
             bounds: self.bounds(slice)?,
             asked_at_ms: now_ms(),
             seq: 0,
@@ -365,7 +367,14 @@ impl Queue {
                 starve_after_ms: budget.starve_after_ms,
             }),
             parent: None,
-            needs: Vec::new(),
+            needs: (!req.checkout_cap.is_empty())
+                .then(|| model::CHECKOUT_CAP.to_owned())
+                .into_iter()
+                .chain(
+                    (req.cap.needs_percentage() || req.checkout_cap.needs_percentage())
+                        .then(|| model::SHARE_PERCENT.to_owned()),
+                )
+                .collect(),
         };
         match never_starts(too_wide, &budget, &machine, &ticket)? {
             Some(why) => Err(Box::new(

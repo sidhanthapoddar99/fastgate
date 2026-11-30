@@ -5,6 +5,8 @@ pub mod amount;
 pub mod check;
 pub mod duration;
 mod names;
+mod paths;
+pub use paths::ExternalInput;
 pub mod read;
 pub mod resolve;
 mod rules;

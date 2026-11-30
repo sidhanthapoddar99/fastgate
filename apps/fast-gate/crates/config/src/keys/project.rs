@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[schemars(title = "fast-gate.toml")]
 pub struct ProjectFile {
+    /// Directory of the machine settings, relative to the project, absolute, or under the
+    /// user's home with `~/`. Setting it in a file gives a warning on every load.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<Sourced<String>>,
     /// The project's name and the files merged into this one.
     #[serde(default)]
     pub project: ProjectSection,
@@ -21,6 +25,10 @@ pub struct ProjectFile {
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
+    /// Named filesystem trees that can be read by targets outside Git's change list.
+    #[serde(default)]
+    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    pub external: BTreeMap<String, Sourced<ExternalDef>>,
     /// The most of fast-gate's machine budget this project's runs may hold at once, across all
     /// its worktrees. Without it, a project may use the whole budget.
     #[serde(default)]
@@ -51,9 +59,11 @@ pub const NAME_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9_-]*$";
 
 /// The top-level keys of [`ProjectFile`], in file order.
 pub const PROJECT_KEYS: &[&str] = &[
+    "config-dir",
     "project",
     "defaults",
     "selection",
+    "external",
     "share",
     "rule",
     "group",
@@ -68,8 +78,9 @@ pub struct ProjectSection {
     /// named by its git common folder, so every worktree of a repository shares one ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<Sourced<String>>,
-    /// Globs, relative to the project root, of more TOML files merged into this one in path
-    /// order, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`
+    /// Globs of more TOML files merged in path order, such as `fast-gate.d/*.toml`. A path
+    /// starts from the project root, /, or the user's home with ~/. Each key may be set in
+    /// one file only; `[[rule]]`
     /// lists join, this file's rules first.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,
@@ -128,6 +139,17 @@ pub struct ShareSection {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
     pub memory: Option<Sourced<String>>,
+}
+
+/// An explicitly named filesystem tree, with the targets that read its files.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ExternalDef {
+    /// Directory relative to the project root, absolute, or prefixed with ~/ for the user's home.
+    pub root: Sourced<String>,
+    /// Targets that must run when the tree's earlier contents cannot be established.
+    #[schemars(length(min = 1))]
+    pub targets: Vec<Sourced<String>>,
 }
 
 /// One ownership rule. It needs exactly one of `owner` and `ignore`.

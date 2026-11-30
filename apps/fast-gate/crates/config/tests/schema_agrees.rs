@@ -76,7 +76,7 @@ fn the_project_schema_and_the_loader_agree() {
     for (text, ok) in cases {
         assert_eq!(valid(&project, &text), ok, "schema on:\n{text}");
         assert_eq!(
-            loads(&[("fast-gate.toml", &text)]),
+            loads(&[("fast-gate.toml", &text), ("config.toml", "")]),
             ok,
             "loader on:\n{text}"
         );

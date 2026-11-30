@@ -1,11 +1,15 @@
-//! Reads each file layer: the global config, the project file, its includes and the extra JSON.
+//! Reads each file layer: the global config, the project file and its includes, extra JSON and local TOML.
 
 use super::discover::{present, unreadable};
-use super::{EXTRA_FILE, Layer, LayerKind, PROJECT_FILE, include};
+use super::{EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
+use crate::CONFIG_DIR;
 use crate::de::Sourced;
 use crate::de::{Sink, read};
+use crate::keys::project::PROJECT_KEYS;
 use crate::tree::{Node, Value, json_doc, toml_doc};
 use fast_gate_diag::{Diagnostic, Severity, codes};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Faults and warnings found while reading the layers. A fault in one file never stops the
@@ -34,51 +38,114 @@ impl Found {
     }
 }
 
-/// The global config, without the keys this version does not know, each a warning. A missing or
-/// unreadable file is no layer.
-pub(super) fn global_layer(file: &Path, found: &mut Found) -> Option<Layer> {
+/// Which parts this file is allowed to supply.
+pub(super) enum MachineRole {
+    Home,
+    Settings,
+    Reserve,
+}
+
+/// Read the chosen settings or the home reserve, dropping a moved file's reserve.
+pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) -> Option<Layer> {
     if !found.keep(present(file).map_err(|d| vec![*d]))? {
         return None;
     }
-    let tree = read_toml(Path::new(""), file, found)?;
-    let tree = super::lenient::drop_unknown(tree, &mut found.warnings);
-    Some(file_layer(LayerKind::Global, file, tree))
+    let mut tree = read_toml(Path::new(""), file, found)?;
+    for key in PROJECT_KEYS.iter().filter(|key| **key != "defaults") {
+        refuse(&mut tree, key, "the machine settings", found);
+    }
+    if matches!(role, MachineRole::Settings)
+        && let Value::Table(table) = &mut tree.value
+        && let Some(reserve) = table.entries.remove("reserve")
+    {
+        let warning = Diagnostic::warning(
+            &codes::config::MOVED_RESERVE,
+            "the reserve is read from the fast-gate home",
+        );
+        found
+            .warnings
+            .push(reserve.key_source.place(warning, "reserve"));
+    }
+    let mut tree = super::lenient::drop_unknown(tree, &mut found.warnings);
+    let kind = if matches!(role, MachineRole::Reserve) {
+        if let Value::Table(table) = &mut tree.value {
+            table.entries.retain(|key, _| key == "reserve");
+        }
+        LayerKind::Reserve
+    } else {
+        LayerKind::Global
+    };
+    Some(file_layer(kind, file, tree))
 }
 
-/// The project file, its includes in merge order, and the extra JSON when there is one. A file
-/// that cannot be read is left out, and its faults are recorded. The extra JSON's place does
-/// not depend on the project file, so it is read and checked even when that file is not.
-pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
-    let mut layers = main_and_includes(root, file, found);
+/// The project file and its includes, then the extra JSON and local TOML when present. A file
+/// that cannot be read is left out, with its faults recorded.
+pub(super) fn project_layers(
+    root: &Path,
+    file: &Path,
+    project: Option<Layer>,
+    local: Option<Layer>,
+    home: Option<&Path>,
+    found: &mut Found,
+) -> Vec<Layer> {
+    let mut layers = main_and_includes(root, file, project, home, found);
     let extra = file.with_file_name(EXTRA_FILE);
     if found.keep(present(&extra).map_err(|d| vec![*d])) == Some(true)
         && let Some(tree) = read_json(root, &extra, found)
     {
-        let tree = refuse_key(tree, "the extra JSON", &mut found.faults);
+        let mut tree = tree;
+        refuse(&mut tree, "project", "the extra JSON", found);
+        refuse(&mut tree, "share", "the extra JSON", found);
+        refuse(&mut tree, CONFIG_DIR.key, "the extra JSON", found);
         layers.push(file_layer(LayerKind::Extra, &extra, tree));
     }
+    layers.extend(local);
     layers
+}
+
+pub(super) fn project_layer(root: &Path, file: &Path, found: &mut Found) -> Option<Layer> {
+    let tree = read_toml(root, file, found)?;
+    Some(file_layer(LayerKind::Project, file, tree))
+}
+
+pub(super) fn local_layer(root: &Path, file: &Path, found: &mut Found) -> Option<Layer> {
+    let local = file.with_file_name(LOCAL_FILE);
+    if !found.keep(present(&local).map_err(|d| vec![*d]))? {
+        return None;
+    }
+    let mut tree = read_toml(root, &local, found)?;
+    refuse(&mut tree, "project", "the local TOML", found);
+    Some(file_layer(LayerKind::Local, &local, tree))
 }
 
 /// The project file and its includes. The include globs are in the project file, so when it
 /// cannot be read there is no include to read either.
-fn main_and_includes(root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
-    let Some(main) = read_toml(root, file, found) else {
+fn main_and_includes(
+    root: &Path,
+    file: &Path,
+    project: Option<Layer>,
+    home: Option<&Path>,
+    found: &mut Found,
+) -> Vec<Layer> {
+    let Some(main) = project else {
         return Vec::new();
     };
     // The include list is read on its own, so a fault elsewhere in `[project]` does not stop
     // the includes; the layer check reports that fault.
     let globs: Vec<Sourced<String>> = main
+        .tree
         .at(&["project", "include"])
         .and_then(|n| read(n, "project.include", &Sink::default()))
         .unwrap_or_default();
-    let (includes, diags) = include::resolve(root, file, &globs);
+    let (includes, diags) = include::resolve(root, file, &globs, home);
     found.add(diags);
-    let mut layers = vec![file_layer(LayerKind::Project, file, main)];
+    let mut layers = vec![main];
     for inc in includes {
         let part = read_toml(root, &inc, found).and_then(|t| part_root(t, &mut found.faults));
-        if let Some(tree) = part {
-            let tree = refuse_key(tree, "an included file", &mut found.faults);
+        if let Some(mut tree) = part {
+            refuse(&mut tree, "project", "an included file", found);
+            refuse(&mut tree, "share", "an included file", found);
+            refuse(&mut tree, CONFIG_DIR.key, "an included file", found);
             layers.push(file_layer(LayerKind::Include, &inc, tree));
         }
     }
@@ -86,7 +153,7 @@ fn main_and_includes(root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> 
 }
 
 fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
-    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)]);
+    let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
     let text = found.keep(text)?;
     let tree = found.keep(json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d]))?;
     part_root(tree, &mut found.faults)
@@ -128,29 +195,45 @@ fn part_root(mut tree: Node, faults: &mut Vec<Diagnostic>) -> Option<Node> {
     Some(tree)
 }
 
-/// Records `project` in a part as a fault, and leaves it out, so the rest of the part still
-/// merges. Only the project file itself may set it.
-fn refuse_key(mut tree: Node, what: &str, faults: &mut Vec<Diagnostic>) -> Node {
+/// Reject a key whose meaning depends on the file's role before lenient filtering or merge.
+fn refuse(tree: &mut Node, key: &str, what: &str, found: &mut Found) {
     if let Value::Table(t) = &mut tree.value
-        && let Some(entry) = t.entries.remove("project")
+        && let Some(entry) = t.entries.remove(key)
     {
+        let place = match key {
+            "share" | "config-dir" => format!("{PROJECT_FILE} or {LOCAL_FILE}"),
+            _ => PROJECT_FILE.to_owned(),
+        };
         let diag = Diagnostic::error(
             &codes::config::NOT_IN_INCLUDE,
-            format!("`project` is set in {what}; set it in {PROJECT_FILE}"),
+            format!("`{key}` is set in {what}; set it in {place}"),
         );
-        faults.push(entry.key_source.place(diag, "project"));
+        found.faults.push(entry.key_source.place(diag, key));
     }
-    tree
 }
 
 /// Reads and parses one TOML file. Sources name it relative to the root when it sits under it.
 /// A value the tree cannot hold is recorded in `found` and left out; the rest is kept.
 fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
-    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)]);
+    let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
     let (node, faults) =
         found.keep(text.and_then(|t| toml_doc::parse_partial(&t, &shown(root, file))))?;
     found.add(faults);
     Some(node)
+}
+
+/// Open without waiting for a FIFO producer, then inspect the descriptor actually read.
+fn read_regular(path: &Path) -> io::Result<String> {
+    let mut file = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("a regular configuration file is required"));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
 }
 
 /// The path a source shows: relative to the root under it, absolute elsewhere.
@@ -160,4 +243,33 @@ pub(crate) fn shown(root: &Path, file: &Path) -> PathBuf {
     }
     file.strip_prefix(root)
         .map_or_else(|_| file.to_path_buf(), Path::to_path_buf)
+}
+
+/// Every physical config file may play only one role, including when two names are hard links.
+pub(super) fn check_roles(layers: &[Layer], found: &mut Found) {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::MetadataExt;
+
+    let mut seen = BTreeMap::new();
+    for file in layers.iter().filter_map(|layer| layer.file.as_deref()) {
+        let Some(meta) = found.keep(
+            file.metadata()
+                .map_err(|error| vec![unreadable(file, &error)]),
+        ) else {
+            continue;
+        };
+        let identity = (meta.dev(), meta.ino());
+        if let Some(other) = seen.insert(identity, file) {
+            let diagnostic = Diagnostic::error(
+                &codes::config::MULTIPLE_FILE_ROLES,
+                format!(
+                    "{} and {} name the same file",
+                    other.display(),
+                    file.display()
+                ),
+            )
+            .at(fast_gate_diag::Location::file(file));
+            found.faults.push(diagnostic);
+        }
+    }
 }
