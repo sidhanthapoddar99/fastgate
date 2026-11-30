@@ -1,53 +1,51 @@
 //! The floor while a run works: its command is ended when available memory falls below the floor,
 //! or cannot be read, after the run was admitted.
 
-use super::{helper, serial};
+use super::{held, helper, serial};
 use fast_gate_queue::{Class, Ended, Launch, Wait};
 use std::path::Path;
-use std::sync::mpsc;
 use std::time::Duration;
 
-/// Runs `sleep 30` under a lease whose watch reads `meminfo`, and once the command runs, lets
-/// `change` alter that file. The payload's normal exit bounds a failed retirement.
-fn run_then(dir: &Path, change: impl FnOnce(&Path) + Send + 'static) -> Ended {
+/// Hold a live payload on a channel until the floor retires it.
+fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Ended {
+    use fast_gate_queue::machine::procs::exited_within;
     let meminfo = dir.join("meminfo");
     std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("32 GiB free");
     let mut q = helper::queue(dir);
     q.meminfo = meminfo.clone();
     let request = helper::request("r", "p", Class::Suite, 1);
     let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("a lease");
-    let ready = dir.join("payload-started");
+    let natural = dir.join("normal-exit");
+    let (gate, input) = held::Gate::new();
     let payload = [
-        "sh".into(),
+        "/bin/bash".into(),
         "-c".into(),
-        r#": > "$1" && exec sleep 30"#.into(),
+        format!("{}\n: > \"$1\"", held::hold_script()).into(),
         "floor-fixture".into(),
-        ready.clone().into_os_string(),
+        natural.clone().into_os_string(),
     ];
-    let Launch::Started(started) = lease.launch(&payload, |_| {}).expect("launch") else {
+    let Launch::Started(started) = lease
+        .launch(&payload, |cmd| {
+            cmd.stdin(input);
+        })
+        .expect("launch")
+    else {
         panic!("no cancel was asked for");
     };
-    let (alive, ended) = mpsc::channel::<()>();
-    let watcher = std::thread::spawn(move || {
-        loop {
-            // The launch record can say Running while the payload is still gated.
-            if ready.is_file() {
-                change(&meminfo);
-                break true;
-            }
-            if ended.recv_timeout(Duration::from_millis(10)) != Err(mpsc::RecvTimeoutError::Timeout)
-            {
-                break false;
-            }
-        }
-    });
-    let finished = started.wait();
-    drop(alive);
-    let changed = watcher.join().expect("the watcher");
-    let ended = finished.expect("the run ends").ended;
+    let mut run = helper::HeldLaunch::new(started, gate);
+    let proof = run.gate.ready();
+    change(&meminfo);
+    // The watchdog cannot make a retirement pass. If the launcher stays live, unwind
+    // closes the fixture channel and reaps the launcher.
+    assert_eq!(
+        exited_within(&proof.launcher, Duration::from_secs(15)),
+        Ok(true),
+        "the floor did not retire the live payload"
+    );
+    let ended = run.wait().expect("the run ends").ended;
     assert!(
-        changed,
-        "payload ended before its readiness marker: {ended:?}"
+        !natural.exists(),
+        "the payload reached its normal exit: {ended:?}"
     );
     ended
 }
