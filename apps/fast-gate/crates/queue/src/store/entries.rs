@@ -433,6 +433,7 @@ mod tests {
                 asked_at_ms: 0,
                 seq: 0,
                 ledger_root: None,
+                output_bindings: Default::default(),
                 registered_tick: None,
                 deadline_tick: None,
                 policy: None,

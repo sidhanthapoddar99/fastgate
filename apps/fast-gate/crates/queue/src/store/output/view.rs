@@ -4,6 +4,7 @@ use crate::jobs::output::{OutputRole, OutputView};
 use crate::model::Registration;
 use fast_gate_diag::Result;
 use rustix::fs::{self, StatVfsMountFlags};
+use serde::{Deserialize, Serialize};
 
 impl Store {
     pub(crate) fn verify_output_view(
@@ -14,6 +15,19 @@ impl Store {
     ) -> Result<OutputView> {
         let a = self.admission()?;
         let run = &registration.run;
+        let lease = self.output_lease(registration)?;
+        let expected = match role {
+            OutputRole::Producer => {
+                lease.ticket.output_bindings.produces.as_ref() == Some(generation)
+            }
+            OutputRole::Reader => lease.ticket.output_bindings.reads.contains(generation),
+        };
+        if !expected {
+            return Err(refused(
+                run,
+                "its submitted job did not authorize this output use",
+            ));
+        }
         let (_, job) = self
             .granted_job(registration)?
             .filter(|(_, job)| job.invocation() == generation.invocation() && job.live())
@@ -51,6 +65,7 @@ impl Store {
                 if record.manifest.consumers.contains(run) =>
             {
                 verify_published(view, run)?;
+                self.record_output_read(registration, OutputRead::new(generation.clone(), view))?;
                 Ok(OutputView::Reader {
                     generation: record.id,
                     root: view.path.clone(),
@@ -61,6 +76,45 @@ impl Store {
                 run,
                 "its output role does not match the live generation",
             )),
+        }
+    }
+    fn output_lease(&self, registration: &Registration) -> Result<crate::model::Lease> {
+        let run = &registration.run;
+        self.read_lease(&self.lease_path(run))?
+            .filter(|lease| lease.ticket.registration() == *registration)
+            .ok_or_else(|| refused(run, "its exact output lease is missing"))
+    }
+
+    fn record_output_read(&self, registration: &Registration, read: OutputRead) -> Result<()> {
+        let a = self.admission()?;
+        let mut launch = self.registered_launch(registration)?;
+        if launch.stage != crate::store::Stage::Running || self.cancelled(registration)? {
+            return Err(refused(
+                &registration.run,
+                "its output reader is no longer live",
+            ));
+        }
+        if !launch.output_reads.contains(&read) {
+            launch.output_reads.push(read);
+            self.write_launch(&a, &registration.run, &launch)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OutputRead {
+    generation: GenerationId,
+    identity: RootIdentity,
+    digest: [u8; 32],
+}
+
+impl OutputRead {
+    fn new(generation: GenerationId, view: &PublishedView) -> Self {
+        Self {
+            generation,
+            identity: view.identity,
+            digest: view.content,
         }
     }
 }
@@ -78,21 +132,32 @@ impl Store {
         registration: &Registration,
         check: InputCheck,
     ) -> Result<()> {
-        let Some(ledger) = self.jobs().filter(|ledger| ledger.outputs_enabled()) else {
+        let inputs = self.output_lease(registration)?.ticket.output_bindings;
+        if inputs.reads.is_empty() {
             return Ok(());
-        };
-        let Some((_, job)) = self.granted_job(registration)? else {
-            return Ok(());
-        };
-        for output in ledger.output_records()?.into_iter().filter(|output| {
-            output.id.invocation() == job.invocation()
-                && output.manifest.consumers.contains(job.id())
-        }) {
+        }
+        let run = &registration.run;
+        let (_, job) = self
+            .granted_job(registration)?
+            .ok_or_else(|| refused(run, "its output reader has no exact job grant"))?;
+        let launch = self.registered_launch(registration)?;
+        for id in inputs.reads {
+            let output = self
+                .output_claim(id.producer())?
+                .filter(|output| {
+                    output.id == id
+                        && output.id.invocation() == job.invocation()
+                        && output.manifest.consumers.contains(run)
+                })
+                .ok_or_else(|| refused(run, "a required shared output claim is missing"))?;
             let Phase::Published { view, .. } = output.phase else {
                 return Err(refused(job.id(), "a shared output is no longer published"));
             };
             verify_published(&view, job.id())?;
             if matches!(check, InputCheck::Retirement) {
+                if !launch.output_reads.contains(&OutputRead::new(id, &view)) {
+                    return Err(refused(run, "its exact shared output view was not entered"));
+                }
                 let actual = super::fingerprint::published_digest(
                     view.path,
                     output.manifest.logical_root,

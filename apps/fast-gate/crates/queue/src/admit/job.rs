@@ -160,7 +160,7 @@ impl Queue {
             deadline,
             interrupt,
         };
-        let pending = self.publish(req, None, waiting_for)?;
+        let pending = self.publish(req, None, waiting_for, uses.into())?;
         Ok(QueuedJob {
             registration: pending.ticket.registration(),
             state: Box::new(Queued {

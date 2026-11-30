@@ -23,7 +23,7 @@ mod request;
 mod retire;
 mod view;
 mod watch;
-pub(crate) use view::InputCheck;
+pub(crate) use view::{InputCheck, OutputRead};
 pub(crate) use watch::OutputWatch;
 
 /// The directory reserved for this generation's single producer.
@@ -298,6 +298,14 @@ impl JobLedger {
         let owner = self.require_open(a, id.invocation())?;
         self.require_outputs(id.producer())?;
         valid_manifest(id, manifest)?;
+        if let OutputCap::Disk { backing, .. } = &manifest.cap
+            && backing.starts_with(&owner.checkout)
+        {
+            return Err(refused(
+                id.producer(),
+                "shared output backing must be outside the checkout",
+            ));
+        }
         let participants = std::iter::once(&manifest.producer).chain(&manifest.consumers);
         let mut deadline = 0;
         // The invocation reserves membership before the job is written. Require each complete
@@ -537,7 +545,12 @@ fn valid_manifest(id: &GenerationId, manifest: &OutputManifest) -> Result<()> {
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
     let disk = match &manifest.cap {
-        OutputCap::Disk { backing, .. } => backing.is_absolute(),
+        OutputCap::Disk { backing, .. } => {
+            backing.is_absolute()
+                && backing
+                    .components()
+                    .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+        }
         OutputCap::Ram { .. } => true,
     };
     if !relative

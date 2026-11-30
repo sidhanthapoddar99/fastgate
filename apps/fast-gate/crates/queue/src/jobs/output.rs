@@ -74,6 +74,29 @@ pub struct JobOutputs<'a> {
     pub reads: &'a [GenerationId],
 }
 
+/// Expected uses sealed into the ticket and carried by the physical lease.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputBindings {
+    pub(crate) produces: Option<GenerationId>,
+    pub(crate) reads: Vec<GenerationId>,
+}
+
+impl OutputBindings {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.produces.is_none() && self.reads.is_empty()
+    }
+}
+
+impl From<JobOutputs<'_>> for OutputBindings {
+    fn from(uses: JobOutputs<'_>) -> Self {
+        Self {
+            produces: uses.produces.cloned(),
+            reads: uses.reads.to_vec(),
+        }
+    }
+}
+
 /// Which access to a generation the enclosing job must prove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputRole {

@@ -64,6 +64,7 @@ fn lease() -> Lease {
             asked_at_ms: 1_000,
             seq: 0,
             ledger_root: None,
+            output_bindings: Default::default(),
             registered_tick: None,
             deadline_tick: None,
             policy: None,

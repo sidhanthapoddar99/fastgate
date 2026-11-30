@@ -33,6 +33,7 @@ struct Shared {
     invocation: Registration,
     generation: GenerationId,
     checkout: PathBuf,
+    fixture: PathBuf,
     readers: [RunId; 2],
 }
 
@@ -55,8 +56,10 @@ impl Shared {
             .activate_outputs()
             .unwrap();
         queue.store = ledger.store().unwrap();
+        let worktree = checkout.join("checkout");
+        fs::create_dir(&worktree).unwrap();
         let invocation = ledger
-            .register_invocation(RunId::new("group").unwrap(), checkout)
+            .register_invocation(RunId::new("group").unwrap(), &worktree)
             .unwrap();
         let producer = RunId::new("prepare").unwrap();
         let readers = [RunId::new("first").unwrap(), RunId::new("second").unwrap()];
@@ -89,7 +92,8 @@ impl Shared {
             ledger,
             invocation,
             generation,
-            checkout: checkout.into(),
+            checkout: worktree,
+            fixture: checkout.into(),
             readers,
         }
     }
@@ -252,15 +256,8 @@ fn seal(backing: &OutputProviderRoot, registration: &Registration) -> Publicatio
     }
 }
 
-fn run_reader(
-    fixture: &Shared,
-    mut job: AdmittedJob,
-    pins: &mut LanePins,
-    generation: &Generation,
-) -> (Ended, Job) {
-    let registration = job.grant().registration;
-    pins.start_reader(generation, registration.clone()).unwrap();
-    let argv = [
+fn reader_argv(fixture: &Shared) -> [OsString; 9] {
+    [
         std::env::current_exe().unwrap().into_os_string(),
         "--exact".into(),
         "processes::helper".into(),
@@ -268,10 +265,30 @@ fn run_reader(
         "--test-threads=1".into(),
         "--".into(),
         "fgq-verify-output".into(),
-        fixture.checkout.clone().into_os_string(),
+        fixture.fixture.clone().into_os_string(),
         serde_json::to_string(&fixture.generation).unwrap().into(),
-    ];
-    let Launch::Started(started) = job.launch("view", &argv, |_| {}).unwrap() else {
+    ]
+}
+
+fn run_reader(
+    fixture: &Shared,
+    job: AdmittedJob,
+    pins: &mut LanePins,
+    generation: &Generation,
+) -> (Ended, Job) {
+    run_reader_command(job, pins, generation, &reader_argv(fixture), |_| {})
+}
+
+fn run_reader_command(
+    mut job: AdmittedJob,
+    pins: &mut LanePins,
+    generation: &Generation,
+    argv: &[OsString],
+    setup: impl FnOnce(&mut Command),
+) -> (Ended, Job) {
+    let registration = job.grant().registration;
+    pins.start_reader(generation, registration.clone()).unwrap();
+    let Launch::Started(started) = job.launch("view", argv, setup).unwrap() else {
         panic!("a protected reader should start");
     };
     let retired = job.retire(*started).unwrap();
@@ -302,6 +319,11 @@ pub(crate) fn verify_output_fixture(args: &[OsString]) {
     assert_eq!(fs::read(view.root().join("studio/witness")).unwrap(), DATA);
     assert!(fs::write(view.root().join("studio/witness"), b"mutated").is_err());
     assert!(lease.verify_output_view(&id, OutputRole::Producer).is_err());
+    fs::write(Path::new(root).join("reader.ok"), b"verified").unwrap();
+    if let Some(claim) = std::env::var_os("FGQ_TEST_SHARED_CLAIM_TO_HIDE") {
+        let claim = PathBuf::from(claim);
+        fs::rename(&claim, claim.with_extension("hidden")).unwrap();
+    }
 }
 
 #[test]
@@ -428,7 +450,7 @@ pub(crate) fn abandon_output_fixture(cut: &OsStr, root: &Path) -> ! {
 
 fn write_generation_and_exit(fixture: &Shared) -> ! {
     fs::write(
-        fixture.checkout.join("generation.json"),
+        fixture.fixture.join("generation.json"),
         serde_json::to_vec(&fixture.generation).unwrap(),
     )
     .unwrap();
@@ -549,7 +571,11 @@ fn a_successful_reader_is_unjudged_when_its_published_digest_disagrees() {
         "{ended:?}"
     );
     assert!(matches!(done.result(), Some(Verdict::Unjudged(_))));
+    assert!(f.fixture.join("reader.ok").is_file());
+    retire_with_unused_reader(&f, publication, &stage);
+}
 
+fn retire_with_unused_reader(f: &Shared, publication: Publication, stage: &Path) {
     let unused = f.reader(1);
     f.queue.cancel_job(unused.registration()).unwrap();
     drop(unused);
@@ -557,4 +583,59 @@ fn a_successful_reader_is_unjudged_when_its_published_digest_disagrees() {
     f.ledger.retire_output(&f.generation).unwrap();
     assert!(!stage.exists());
     f.ledger.drain_invocation(&f.invocation).unwrap();
+}
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn a_stale_checkout_copy_cannot_pass_without_an_output_view_receipt() {
+    let _one = serial();
+    let dir = disk_fixture();
+    let f = Shared::new(dir.path());
+    let (mut publication, stage) = prepare(&f);
+    fs::create_dir(f.checkout.join("studio")).unwrap();
+    fs::write(f.checkout.join("studio/witness"), b"stale").unwrap();
+    let cmd = [
+        "sh".into(),
+        "-ec".into(),
+        "printf stale > expected && cmp -s expected studio/witness && touch read-stale".into(),
+    ];
+    let (ended, done) = run_reader_command(
+        grant(f.reader(0)),
+        &mut publication.pins,
+        &publication.generation,
+        &cmd,
+        |proc| {
+            proc.current_dir(&f.checkout);
+        },
+    );
+    assert!(f.checkout.join("read-stale").is_file());
+    assert!(matches!(ended, Ended::Retired(why) if why.contains("was not entered")));
+    assert!(matches!(done.result(), Some(Verdict::Unjudged(_))));
+    retire_with_unused_reader(&f, publication, &stage);
+}
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn a_reader_cannot_pass_after_its_expected_output_claim_disappears() {
+    let _one = serial();
+    let dir = disk_fixture();
+    let f = Shared::new(dir.path());
+    let (mut publication, stage) = prepare(&f);
+    let path = f.ledger.root().join("output-prepare.json");
+    let (ended, done) = run_reader_command(
+        grant(f.reader(0)),
+        &mut publication.pins,
+        &publication.generation,
+        &reader_argv(&f),
+        |proc| {
+            proc.env("FGQ_TEST_SHARED_CLAIM_TO_HIDE", &path);
+        },
+    );
+    assert!(f.fixture.join("reader.ok").is_file());
+    assert!(
+        matches!(ended, Ended::Retired(why) if why.contains("required shared output claim is missing"))
+    );
+    assert!(matches!(done.result(), Some(Verdict::Unjudged(_))));
+    fs::rename(path.with_extension("hidden"), &path).unwrap();
+    retire_with_unused_reader(&f, publication, &stage);
 }

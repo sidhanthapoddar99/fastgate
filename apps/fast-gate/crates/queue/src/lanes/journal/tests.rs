@@ -70,6 +70,7 @@ fn queue_lease(store: &Store, writer: &Registration) -> LeaseFile {
         asked_at_ms: 0,
         seq: writer.seq,
         ledger_root: None,
+        output_bindings: Default::default(),
         registered_tick: None,
         deadline_tick: None,
         policy: None,

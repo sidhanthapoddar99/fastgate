@@ -261,6 +261,11 @@ pub struct Ticket {
     pub seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger_root: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::jobs::output::OutputBindings::is_empty"
+    )]
+    pub output_bindings: crate::jobs::output::OutputBindings,
     /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered_tick: Option<u64>,

@@ -31,7 +31,7 @@ impl Queue {
         waiting_for: WaitFor<'_>,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
-        let pending = self.publish(req, parent, waiting_for)?;
+        let pending = self.publish(req, parent, waiting_for, Default::default())?;
         loop {
             match self.attempt(&pending, waiting_for)? {
                 Step::Granted(lease) => return Ok(*lease),
@@ -48,6 +48,7 @@ impl Queue {
         req: Request,
         parent: Option<Registration>,
         waiting_for: WaitFor<'_>,
+        outputs: crate::jobs::output::OutputBindings,
     ) -> Result<Pending> {
         let started = Instant::now();
         waiting_for.check(&req.run)?;
@@ -58,6 +59,7 @@ impl Queue {
         };
         let mut own = crate::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
         own.parent = parent;
+        own.output_bindings = outputs;
         if own.parent.is_some() {
             own.bounds.clear();
         }

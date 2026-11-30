@@ -60,6 +60,9 @@ pub struct LaunchRecord {
     /// Without systemd: the command's process group leader, and its start time.
     #[serde(default)]
     pub group: Option<(u32, u64)>,
+    /// Successful reader lookups from the exact live launch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) output_reads: Vec<super::OutputRead>,
 }
 
 impl LaunchRecord {
@@ -76,6 +79,7 @@ impl LaunchRecord {
             slice_ownership: Default::default(),
             supervisor: None,
             group: None,
+            output_reads: Vec::new(),
         }
     }
 
