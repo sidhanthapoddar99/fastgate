@@ -6,8 +6,8 @@ mod pins;
 
 pub use fs::RootIdentity;
 pub use mirror::{
-    EnteredSource, Mirror, MirrorManifest, PublishedSource, Snapshot, Source, SourceGrant,
-    SourceMount,
+    CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, PublishedSource, Snapshot,
+    Source, SourceChange, SourceDelta, SourceGrant, SourceMount,
 };
 pub use pins::{Generation, LanePins, PinError};
 

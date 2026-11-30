@@ -1,9 +1,12 @@
 //! A kernel-mounted source view over a sealed snapshot. All mounts and checks run outside
 //! the account-wide admission lock, against a caller-funded grant and an owned mount parent.
 
+mod digest;
 mod filesystem;
 mod freeze;
 mod mount;
+mod projection;
+mod source_tree;
 
 use super::{Contents, Mirror};
 use crate::lanes::fs::{RootIdentity, entry};
@@ -13,10 +16,14 @@ use freeze::FrozenTree;
 use mount::{Mount, read_only_identity};
 use rustix::fd::AsFd;
 use rustix::io::Errno;
+use source_tree::SourceTree;
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
+mod delta;
+pub use delta::{CacheSourceUse, CachedSource, SourceChange, SourceDelta};
 /// An enforced read-only publication of a verified mirror generation.
 #[must_use = "the source provider must stay live through the generation's consumers"]
 pub struct PublishedSource {
@@ -25,7 +32,7 @@ pub struct PublishedSource {
     manifest: [u8; 32],
     policy: [u8; 32],
     logical_root: PathBuf,
-    paths: Box<[PathBuf]>,
+    tree: Option<Arc<SourceTree>>,
 }
 
 impl Mirror {
@@ -45,27 +52,46 @@ impl Mirror {
         if !pins.can_publish_source(generation, registration) {
             return Err(Errno::STALE.into());
         }
-        validate_logical_root(logical_root)?;
+        let source = self.freeze_source(generation, frozen_bytes)?;
+        PublishedSource::mount(source, generation, mount_parent, logical_root, policy)
+    }
+
+    fn freeze_source(
+        &self,
+        generation: &Generation,
+        frozen_bytes: NonZeroU64,
+    ) -> io::Result<Arc<SourceTree>> {
         let manifest = self.verify(generation)?;
         let Contents::Prepared(_, _, inventory) = &self.contents else {
             return Err(Errno::STALE.into());
         };
         let freeze = FrozenTree::capture(&self.root.fd, manifest, inventory, frozen_bytes.get())?;
         self.root.verify_name()?;
-        let source = filesystem::ReadOnlySource::new(freeze)?;
-        let mount = Mount::publish(source, mount_parent)?;
-        Ok(PublishedSource {
-            mount: Some(mount),
-            generation: generation.clone(),
-            manifest: manifest.digest(),
-            policy,
-            logical_root: logical_root.to_path_buf(),
-            paths: manifest.entries.keys().cloned().collect(),
-        })
+        Ok(Arc::new(SourceTree::from_frozen(freeze, manifest)?))
     }
 }
 
 impl PublishedSource {
+    fn mount(
+        tree: Arc<SourceTree>,
+        generation: &Generation,
+        mount_parent: &Path,
+        logical_root: &Path,
+        policy: [u8; 32],
+    ) -> io::Result<Self> {
+        validate_logical_root(logical_root)?;
+        let source = filesystem::ReadOnlySource::new(Arc::clone(&tree));
+        let mount = Mount::publish(source, mount_parent)?;
+        Ok(Self {
+            mount: Some(mount),
+            generation: generation.clone(),
+            manifest: tree.digest(),
+            policy,
+            logical_root: logical_root.to_path_buf(),
+            tree: Some(tree),
+        })
+    }
+
     /// Borrow both the read-only provider and its live generation pin. Keep this scope through
     /// the launcher's verified retirement, including any cache-hit recheck it has registered.
     pub fn claim<'a>(
@@ -95,6 +121,7 @@ impl PublishedSource {
         }
         self.mount.as_mut().ok_or(Errno::STALE)?.retire()?;
         self.mount = None;
+        self.tree = None;
         Ok(())
     }
 }
@@ -144,7 +171,19 @@ impl SourceGrant<'_> {
     /// Disallow nested mounts that could replace any file or directory in the frozen view.
     pub fn verify_entered(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
         let root = root.as_fd();
-        let actual = check_projection(root, self.provider_root(), &self.source.paths)?;
+        let tree = self.source.tree.as_ref().ok_or(Errno::STALE)?;
+        let actual = check_projection(root, self.provider_root(), tree.paths())?;
+        Ok(EnteredSource {
+            identity: actual,
+            grant: self,
+        })
+    }
+
+    /// The launcher's in-namespace check. Verify mount topology instead of touching every
+    /// source entry. The caller opens the logical root inside the final, controlled namespace.
+    pub fn verify_current_namespace(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
+        let actual = check_projection(root, self.provider_root(), std::iter::empty())?;
+        projection::without_submounts(actual.mount)?;
         Ok(EnteredSource {
             identity: actual,
             grant: self,
@@ -152,10 +191,10 @@ impl SourceGrant<'_> {
     }
 }
 
-fn check_projection(
+fn check_projection<'a>(
     root: impl AsFd,
     expected: RootIdentity,
-    paths: &[PathBuf],
+    paths: impl IntoIterator<Item = &'a Path>,
 ) -> io::Result<RootIdentity> {
     let actual = read_only_identity(&root)?;
     if (actual.device, actual.inode) != (expected.device, expected.inode) {

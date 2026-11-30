@@ -160,6 +160,10 @@ fn exercise_a(publication: &PublishedSource, pins: &LanePins, owner: &Registrati
         grant.provider_root()
     );
     assert_eq!(grant.view_policy(), [11; 32]);
+    assert_eq!(
+        grant.verify_current_namespace(&root).unwrap().identity(),
+        grant.provider_root()
+    );
     assert!(grant.verify_entered(File::open(stage).unwrap()).is_err());
     let live = request.provider().join("keep");
     assert_eq!(
@@ -296,11 +300,20 @@ fn check_source_in_entered_namespace() {
     let file = File::open(root).unwrap();
     let paths = ["keep", "link", "change", "old", "sub", "sub/kept"].map(PathBuf::from);
     if std::env::var_os("FG_SOURCE_TEST_SUBSTITUTED").is_some() {
-        let error = check_projection(&file, expected, &paths).unwrap_err();
+        let error =
+            check_projection(&file, expected, paths.iter().map(PathBuf::as_path)).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(Errno::XDEV.raw_os_error()));
+        let root = check_projection(&file, expected, std::iter::empty()).unwrap();
+        assert_eq!(
+            projection::without_submounts(root.mount)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(Errno::XDEV.raw_os_error())
+        );
         return;
     }
-    let actual = check_projection(&file, expected, &paths).unwrap();
+    let actual = check_projection(&file, expected, paths.iter().map(PathBuf::as_path)).unwrap();
+    projection::without_submounts(actual.mount).unwrap();
     assert_ne!(actual.mount, 0);
     assert_eq!(fs::read(root.join("link")).unwrap(), b"A");
     assert_eq!(

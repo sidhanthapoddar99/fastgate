@@ -124,7 +124,7 @@ impl<'a> Snapshot<'a> {
     }
 }
 
-fn validate_path(path: &Path) -> Result<()> {
+pub(super) fn validate_path(path: &Path) -> Result<()> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         let Component::Normal(name) = component else {
