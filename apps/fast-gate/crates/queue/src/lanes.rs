@@ -1,5 +1,9 @@
 //! Build lane primitives for the machine coordinator.
 
+mod pins;
+
+pub use pins::{Generation, LanePins, PinError};
+
 use fast_gate_home::ProjectId;
 use std::io;
 use std::num::NonZeroU16;
