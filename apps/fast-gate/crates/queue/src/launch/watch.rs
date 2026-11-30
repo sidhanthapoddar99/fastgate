@@ -231,21 +231,30 @@ impl Watch {
 
     // Reuse the private CLI queue's probe inside the launcher and runner processes. Explicit
     // meminfo fixtures still supply their own readings for floor and recovery tests.
-    pub(crate) fn fixed_reading(&self) -> Option<Reading> {
-        if self.meminfo == std::path::Path::new(machine::MEMINFO)
-            && let crate::Probe::Fixed(machine) = crate::Probe::configured()
-        {
-            return Some(Reading {
+    pub(crate) fn fixed_reading(&self) -> Option<Result<Reading, String>> {
+        let private_file = self.meminfo != std::path::Path::new(machine::MEMINFO);
+        match crate::Probe::configured() {
+            crate::Probe::Fixed(machine) if !private_file => Some(Ok(Reading {
                 available: machine.memory_available,
                 full10: machine.memory_full10,
-            });
+            })),
+            crate::Probe::Fixed(_) => Some(self.file_fixture_reading()),
+            crate::Probe::Live if cfg!(test) && private_file => Some(self.file_fixture_reading()),
+            crate::Probe::Live => None,
         }
-        None
+    }
+
+    // A floor fixture drives MemAvailable through its own file. Its PSI is private too.
+    fn file_fixture_reading(&self) -> Result<Reading, String> {
+        Ok(Reading {
+            available: self.available()?,
+            full10: None,
+        })
     }
 
     pub(crate) fn sample(&self) -> Result<Reading, String> {
         if let Some(reading) = self.fixed_reading() {
-            return Ok(reading);
+            return reading;
         }
         let available = self.available()?;
         let full10 = machine::memory_pressure().map_err(|d| d.cause)?;
@@ -324,6 +333,9 @@ mod tests {
         std::fs::write(&meminfo, "MemTotal: 8388608 kB\n").expect("write");
         assert!(watch.breached().expect("no field").contains("MemAvailable"));
         std::fs::write(&meminfo, "MemAvailable: 4194304 kB\n").expect("write");
+        let reading = watch.sample().expect("the private reading");
+        assert_eq!(reading.available, 4 << 30);
+        assert_eq!(reading.full10, None);
         assert_eq!(watch.breached(), None, "4 GiB is above the floor");
         std::fs::write(&meminfo, "MemAvailable: 1048576 kB\n").expect("write");
         assert!(watch.breached().expect("below").contains("below the floor"));

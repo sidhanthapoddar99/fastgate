@@ -6,12 +6,15 @@ use rustix::fd::OwnedFd;
 use serde::Deserialize;
 use std::fmt;
 use std::process::{Command, ExitStatus};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const SERVICE: &str = "org.freedesktop.systemd1";
 const ROOT: &str = "/org/freedesktop/systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const UNIT: &str = "org.freedesktop.systemd1.Unit";
+const STOP_RETRY: Duration = Duration::from_millis(50);
+const STOP_RETRY_WINDOW: Duration = Duration::from_secs(2);
+const MIN_STOP_CALL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetirementStage {
@@ -21,6 +24,8 @@ pub enum RetirementStage {
     Kill,
     /// The manager refused Stop, or the request never left this process.
     Stop,
+    /// A pending child-slice start prevents the Stop transaction from being queued.
+    StopChildStarting,
     /// The request may have reached the manager, which may have queued the Stop job. Every failure
     /// that is not a known refusal is this one.
     StopUnconfirmed,
@@ -38,6 +43,7 @@ impl fmt::Display for RetirementStage {
             Self::Pin => "ownership pin",
             Self::Kill => "manager Kill",
             Self::Stop => "manager Stop",
+            Self::StopChildStarting => "manager Stop while a child slice is starting",
             Self::StopUnconfirmed => "manager Stop without a confirmed reply",
             Self::PopulationRead => "cgroup population read",
             Self::UnlinkRead => "pinned cgroup unlink read",
@@ -155,7 +161,7 @@ pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> R
     if gone {
         return Ok(());
     }
-    retire_object_with(object, deadline, request_kill, request_stop)
+    retire_object_with(object, deadline, &|| false, request_kill, request_stop)
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
@@ -165,9 +171,18 @@ pub fn retire_invocation(
     invocation: &str,
     deadline: Instant,
 ) -> Result<StopSubmitted, RetirementError> {
+    retire_invocation_unless(invocation, deadline, &|| false)
+}
+
+/// A caller that cannot wait may decline further Stop attempts after a known start conflict.
+pub fn retire_invocation_unless(
+    invocation: &str,
+    deadline: Instant,
+    stopped: &dyn Fn() -> bool,
+) -> Result<StopSubmitted, RetirementError> {
     let object = object(invocation, deadline)
         .map_err(|why| RetirementError::new(RetirementStage::InvocationLookup, why))?;
-    retire_object_with(&object, deadline, request_kill, request_stop)
+    retire_object_with(&object, deadline, stopped, request_kill, request_stop)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -180,8 +195,9 @@ pub(super) enum KillAttempt {
 pub(super) fn retire_object_with(
     object: &str,
     deadline: Instant,
+    stopped: &dyn Fn() -> bool,
     kill: impl FnOnce(&str, Instant) -> KillAttempt,
-    stop: impl FnOnce(&str, Instant) -> Result<(), RetirementError>,
+    mut stop: impl FnMut(&str, Instant) -> Result<(), RetirementError>,
 ) -> Result<StopSubmitted, RetirementError> {
     // Keep time in this same budget for Stop even if the kill helper stalls.
     let now = Instant::now();
@@ -196,13 +212,46 @@ pub(super) fn retire_object_with(
             ));
         }
     };
-    if let Err(mut error) = stop(object, deadline) {
+    if let Err(mut error) = retry_stop(deadline, stopped, |cutoff| stop(object, cutoff)) {
         if let Some(kill) = kill_error {
             error.detail = format!("{}. Earlier {kill}", error.detail);
         }
         return Err(error);
     }
     Ok(StopSubmitted { kill_error })
+}
+
+/// A confirmed conflict queues no job. Keep `fail` mode and ask the same activation again
+/// after systemd has had a chance to settle the start.
+fn retry_stop(
+    deadline: Instant,
+    stopped: &dyn Fn() -> bool,
+    mut stop: impl FnMut(Instant) -> Result<(), RetirementError>,
+) -> Result<(), RetirementError> {
+    let mut refusal = match stop(deadline) {
+        Err(error) if error.stage == RetirementStage::StopChildStarting => error,
+        result => return result,
+    };
+    // Signal and Drop paths share this cap even when they have no cancellation predicate.
+    let cutoff = deadline.min(Instant::now() + STOP_RETRY_WINDOW);
+    let mut refused = 1;
+    while cutoff.saturating_duration_since(Instant::now()) >= STOP_RETRY + MIN_STOP_CALL
+        && !stopped()
+    {
+        std::thread::sleep(STOP_RETRY);
+        if stopped() || cutoff.saturating_duration_since(Instant::now()) < MIN_STOP_CALL {
+            break;
+        }
+        match stop(cutoff) {
+            Err(error) if error.stage == RetirementStage::StopChildStarting => {
+                refusal = error;
+                refused += 1;
+            }
+            result => return result,
+        }
+    }
+    refusal.detail = format!("{} (after {refused} refused attempts)", refusal.detail);
+    Err(refusal)
 }
 
 fn request_kill(object: &str, deadline: Instant) -> KillAttempt {
@@ -244,10 +293,12 @@ pub fn stop_outcome(
     let (stage, why) = match result {
         Ok((status, _)) if status.success() => return Ok(()),
         Ok((status, stderr)) => {
-            let stage = if refused(status, &stderr) {
-                RetirementStage::Stop
-            } else {
-                RetirementStage::StopUnconfirmed
+            let stage = match manager_refusal(status, &stderr) {
+                Some(message) if child_start_conflict(message) => {
+                    RetirementStage::StopChildStarting
+                }
+                Some(message) if refusal_before_job(message) => RetirementStage::Stop,
+                _ => RetirementStage::StopUnconfirmed,
             };
             (stage, method_failure("Stop", status, &stderr))
         }
@@ -264,17 +315,33 @@ pub fn stop_outcome(
 
 /// busctl exits 1 after a single `Call failed: <message>` line when the manager answers with an
 /// error. Each message accepted here comes from a check that systemd makes before it adds a job.
-fn refused(status: ExitStatus, stderr: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(stderr) else {
+fn manager_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
+    let mut lines = std::str::from_utf8(stderr).ok()?.trim().lines();
+    match (lines.next(), lines.next()) {
+        (Some(line), None) if status.code() == Some(1) => line.strip_prefix("Call failed: "),
+        _ => None,
+    }
+}
+
+fn child_start_conflict(message: &str) -> bool {
+    let Some((unit, child)) = message
+        .strip_prefix("Transaction for ")
+        .and_then(|message| {
+            message.strip_suffix(" has 'start' job queued, but 'stop' is included in transaction).")
+        })
+        .and_then(|message| message.split_once("/stop is destructive ("))
+    else {
         return false;
     };
-    let mut lines = text.trim().lines();
-    match (lines.next(), lines.next()) {
-        (Some(line), None) if status.code() == Some(1) => line
-            .strip_prefix("Call failed: ")
-            .is_some_and(refusal_before_job),
-        _ => false,
-    }
+    let Some(parent) = unit.strip_suffix(".slice") else {
+        return false;
+    };
+    unit_name(unit)
+        && unit_name(child)
+        && child.ends_with(".slice")
+        && child
+            .strip_prefix(parent)
+            .is_some_and(|tail| tail.starts_with('-'))
 }
 
 /// The invocation's object no longer resolves, the unit is dead and failed to load, or the unit
@@ -314,127 +381,4 @@ fn method_failure(method: &str, status: ExitStatus, stderr: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_unavailable_invocation_kill_refuses_collection_and_has_no_fallback() {
-        let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
-        let result = retire_object_with(
-            invocation,
-            Instant::now() + std::time::Duration::from_secs(1),
-            |object, _| {
-                assert_eq!(object, invocation);
-                KillAttempt::Unavailable
-            },
-            |_, _| panic!("a refused Kill cannot request collection"),
-        );
-        let error = result.expect_err("retirement must remain unproved");
-        assert_eq!(error.stage, RetirementStage::Kill);
-        assert!(error.detail.contains("invocation-addressed Kill"));
-    }
-
-    #[test]
-    fn an_unavailable_invocation_stop_leaves_retirement_unproved() {
-        let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
-        let result = retire_object_with(
-            invocation,
-            Instant::now() + std::time::Duration::from_secs(1),
-            |object, _| {
-                assert_eq!(object, invocation);
-                KillAttempt::Addressed
-            },
-            |object, _| {
-                assert_eq!(object, invocation);
-                Err(RetirementError::new(
-                    RetirementStage::Stop,
-                    "invocation-addressed Stop is unavailable",
-                ))
-            },
-        );
-        let error = result.expect_err("retirement must remain unproved");
-        assert_eq!(error.stage, RetirementStage::Stop);
-        assert!(error.detail.contains("invocation-addressed Stop"));
-    }
-
-    fn exited(code: i32) -> ExitStatus {
-        std::os::unix::process::ExitStatusExt::from_raw(code << 8)
-    }
-
-    fn stop_stage(result: Result<(ExitStatus, Vec<u8>), RunError>) -> RetirementStage {
-        stop_outcome(result).expect_err("failed Stop").stage
-    }
-
-    fn failed(code: i32, stderr: &str) -> Result<(ExitStatus, Vec<u8>), RunError> {
-        Ok((exited(code), stderr.as_bytes().to_vec()))
-    }
-
-    #[test]
-    fn a_manager_refusal_or_an_unsent_stop_cannot_have_queued_a_job() {
-        for stderr in [
-            "Call failed: No unit with the specified invocation ID 0123456789abcdef0123456789abcdef known.\n",
-            "Call failed: Unit fast-gate.slice not loaded.\n",
-            "Call failed: Operation refused, unit fast-gate-x@1.slice may be requested by dependency \
-             only (it is configured to refuse manual start/stop).\n",
-        ] {
-            assert_eq!(
-                stop_stage(failed(1, stderr)),
-                RetirementStage::Stop,
-                "{stderr}"
-            );
-        }
-        let unsent = RunError::NotSpawned(std::io::Error::other("deadline elapsed"));
-        assert_eq!(stop_stage(Err(unsent)), RetirementStage::Stop);
-        assert_eq!(stop_outcome(Ok((exited(0), Vec::new()))), Ok(()));
-    }
-
-    #[test]
-    fn every_other_failed_stop_may_have_queued_a_job() {
-        let lost = RunError::Unconfirmed(std::io::Error::other("deadline elapsed"));
-        let error = stop_outcome(Err(lost)).expect_err("lost reply");
-        assert!(error.stop_may_be_queued(), "{error}");
-        let refusal = "Call failed: Unit fast-gate.slice not loaded.\n";
-        let then_more = format!("{refusal}Failed to dump DBus message to JSON object\n");
-        for (code, stderr) in [
-            (42, ""),
-            (1, ""),
-            // busctl prints an accepted reply only after the call has returned.
-            (
-                1,
-                "Failed to dump DBus message to JSON object: Cannot allocate memory\n",
-            ),
-            (1, "Call failed: Connection timed out\n"),
-            (1, "Call failed: Connection reset by peer\n"),
-            (1, "Call failed: Remote peer disconnected\n"),
-            (1, "Call failed: Cannot allocate memory\n"),
-            (1, "Call failed: Access denied\n"),
-            (1, "Call failed: Unit fast gate.slice not loaded.\n"),
-            (
-                1,
-                "Call failed: No unit with the specified invocation ID old known.\n",
-            ),
-            (42, refusal),
-            (1, then_more.as_str()),
-        ] {
-            assert_eq!(
-                stop_stage(failed(code, stderr)),
-                RetirementStage::StopUnconfirmed,
-                "{code} {stderr}"
-            );
-        }
-        let killed = std::os::unix::process::ExitStatusExt::from_raw(9);
-        assert_eq!(
-            stop_stage(Ok((killed, refusal.as_bytes().to_vec()))),
-            RetirementStage::StopUnconfirmed
-        );
-    }
-
-    #[test]
-    fn only_an_unknown_kill_method_reports_that_kill_is_unavailable() {
-        assert!(unknown_kill_method(
-            b"Call failed: Unknown method Kill or interface org.freedesktop.systemd1.Unit.\n"
-        ));
-        assert!(!unknown_kill_method(b"Call failed: Unknown object."));
-        assert!(!unknown_kill_method(b"Call failed: Access denied."));
-    }
-}
+mod tests;

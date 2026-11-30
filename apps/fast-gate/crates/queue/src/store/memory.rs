@@ -455,7 +455,10 @@ impl Store {
             .unwrap_or(0)
             .max(watch.floor);
         let (available, pressure) = match watch.fixed_reading() {
-            Some(reading) => (reading.available, reading.full10),
+            Some(reading) => {
+                let reading = reading.map_err(memory_wait)?;
+                (reading.available, reading.full10)
+            }
             None => (
                 watch.available().map_err(memory_wait)?,
                 self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?,

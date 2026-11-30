@@ -26,7 +26,9 @@ fn a_stalled_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
     let retire = root.path().join("retiring");
     let release = root.path().join("release");
     let Launch::Started(started) = lease
-        .launch_with_memory_wait(&payload(&ready, &retire, &release), wait, |_| {})
+        .launch_with_memory_wait(&payload(&ready, &retire, &release), wait, |cmd| {
+            cmd.env(crate::store::PRIVATE_QUEUE_ENV, root.path());
+        })
         .expect("authorize the real launcher")
     else {
         panic!("unexpected cancellation");

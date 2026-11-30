@@ -134,7 +134,8 @@ PATH="$FG_TEST_REAL_PATH" exec busctl "$@"
         command
             .current_dir(self.root())
             .env("PATH", path)
-            .env("FG_TEST_REAL_PATH", &self.real_path);
+            .env("FG_TEST_REAL_PATH", &self.real_path)
+            .env(crate::store::PRIVATE_QUEUE_ENV, self.root());
     }
 
     fn receipt(&self, store: &Store) -> PathBuf {

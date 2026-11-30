@@ -35,7 +35,7 @@ command = ['true']
 
 struct Fixture {
     checkout: tempfile::TempDir,
-    _runtime: tempfile::TempDir,
+    runtime: tempfile::TempDir,
     queue: Queue,
     ledger: JobLedger,
     invocation: Registration,
@@ -67,7 +67,7 @@ impl Fixture {
         let invocation = ledger.register_invocation(RunId::generate(), root).unwrap();
         Self {
             checkout,
-            _runtime: runtime,
+            runtime,
             queue,
             ledger,
             invocation,
@@ -140,7 +140,10 @@ while [ ! -f "$1.release" ]; do sleep .02; done
                     label.into(),
                 ],
                 |cmd| {
-                    cmd.current_dir(self.path());
+                    cmd.current_dir(self.path()).env(
+                        fast_gate_queue::store::PRIVATE_QUEUE_ENV,
+                        self.runtime.path(),
+                    );
                 },
             )
             .unwrap();

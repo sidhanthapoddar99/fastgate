@@ -33,5 +33,9 @@ sha2.workspace = true
 signal-hook.workspace = true
 tempfile.workspace = true
 
+[dev-dependencies]
+# The process fixtures use the same private probe when this crate is tested on its own.
+fast-gate-queue = { workspace = true, features = ["test-machine"] }
+
 [lints]
 workspace = true
