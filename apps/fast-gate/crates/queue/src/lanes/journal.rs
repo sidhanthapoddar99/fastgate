@@ -79,6 +79,7 @@ pub(super) fn fresh_nonce() -> io::Result<RunId> {
 pub(super) enum Kind {
     Stage,
     Mount { label: String },
+    MountPending { label: String },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -104,7 +105,7 @@ pub struct LaneJournal {
     fenced: bool,
 }
 
-struct LockedRoot(File);
+pub(super) struct LockedRoot(File);
 
 impl LockedRoot {
     fn take(root: File) -> io::Result<Self> {
@@ -181,6 +182,10 @@ impl LaneJournal {
         self.recover_objects(&owner)
     }
 
+    pub(super) fn locked_root(&self) -> &LockedRoot {
+        &self.root
+    }
+
     fn recover_objects(&mut self, owner: &Owner) -> io::Result<()> {
         self.check(owner)?;
         let mut ids: Vec<_> = self.record.claims.keys().cloned().collect();
@@ -189,7 +194,7 @@ impl LaneJournal {
         for id in ids {
             let object = self.object(owner, &id)?;
             let inventory = self.stage_inventory(object)?;
-            recovery::object(object, &inventory)?;
+            recovery::object(self.locked_root(), object, &inventory)?;
             self.removed(owner, &id)?;
         }
         self.finish(owner)
@@ -274,6 +279,7 @@ impl LaneJournal {
                 object.open_parent()?;
                 if object.bound.is_some()
                     || object.provider.is_some()
+                    || matches!(&object.kind, Kind::MountPending { .. })
                     || record.claims.contains_key(&id)
                 {
                     return Err(Errno::EXIST.into());
@@ -319,6 +325,20 @@ impl LaneJournal {
         })
     }
 
+    pub(super) fn mount_pending(&mut self, owner: &Owner, id: &str) -> io::Result<()> {
+        self.check(owner)?;
+        self.change(|record| {
+            let object = record.claims.get_mut(id).ok_or(Errno::STALE)?;
+            let Kind::Mount { label } = &object.kind else {
+                return Err(Errno::STALE.into());
+            };
+            object.kind = Kind::MountPending {
+                label: label.clone(),
+            };
+            object.validate()
+        })
+    }
+
     pub(super) fn publish(
         &mut self,
         owner: &Owner,
@@ -328,12 +348,13 @@ impl LaneJournal {
         self.check(owner)?;
         self.change(|record| {
             let object = record.claims.get_mut(id).ok_or(Errno::STALE)?;
-            if !matches!(object.kind, Kind::Mount { .. })
-                || object.bound.is_none()
-                || object.provider.is_some()
-            {
+            object.validate()?;
+            let Kind::MountPending { label } = &object.kind else {
                 return Err(Errno::STALE.into());
-            }
+            };
+            object.kind = Kind::Mount {
+                label: label.clone(),
+            };
             object.provider = Some(provider.mount);
             Ok(())
         })
@@ -500,6 +521,21 @@ impl Object {
         valid_name(&self.name)?;
         if let Some(alias) = &self.temporary_name {
             valid_name(alias)?;
+        }
+        if let Kind::MountPending { label } = &self.kind {
+            let nonce = self.nonce.as_str();
+            if nonce.len() != 32
+                || !nonce
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+                || self.name != format!(".source-{nonce}")
+                || *label != format!("fast-gate-source-{nonce}")
+                || self.bound.is_none()
+                || self.provider.is_some()
+                || self.temporary_name.is_some()
+            {
+                return Err(Errno::STALE.into());
+            }
         }
         Ok(())
     }

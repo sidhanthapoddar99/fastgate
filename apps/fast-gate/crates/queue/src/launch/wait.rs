@@ -11,7 +11,6 @@ use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const START_TIMEOUT: Duration = Duration::from_secs(20);
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A memory receipt can extend startup while memory is unsafe. Once the launcher moves on, the
@@ -31,7 +30,7 @@ impl Startup {
             (_, Some(Start::WaitingForMemory)) => {
                 Self::Memory(memory.and_then(|at| at.checked_add(HANDOFF_TIMEOUT)))
             }
-            (Self::Opening(_) | Self::Memory(_), Some(_)) => {
+            (Self::Opening(_) | Self::Memory(_), Some(Start::Authorizing)) => {
                 Self::Authorizing(now + HANDOFF_TIMEOUT)
             }
             (current, _) => current,
@@ -83,11 +82,16 @@ impl Started {
 
     /// The process ID of the command, once the launcher has started it.
     pub fn command_pid(&self) -> Option<u32> {
+        self.command_identity().map(|(pid, _)| pid)
+    }
+
+    /// The command's process ID and birth tick from this launch's start receipt.
+    pub fn command_identity(&self) -> Option<(u32, u64)> {
         match read_ack(&self.ack, self.registration.seq) {
             Ok(Some(Ack {
-                start: Start::Started(pid, _),
+                start: Start::Started(pid, birth),
                 ..
-            })) => Some(pid),
+            })) => Some((pid, birth)),
             _ => None,
         }
     }
@@ -241,31 +245,55 @@ impl Started {
     ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let mut peak: Option<u64> = None;
-        let mut startup = Startup::Opening(self.began + START_TIMEOUT);
-        let memory = self.start_window.deadline()?;
+        let opening = self.startup.opening_deadline()?;
+        let mut startup = Startup::Opening(opening);
+        let memory = self.startup.memory.deadline()?;
+        let mut asked = false;
         loop {
-            if interrupted() && self.owns && !self.store.cancelled(&self.registration)? {
-                let _admission = self.store.admission()?;
-                self.store.registered_launch(&self.registration)?;
-                self.store
-                    .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+            if let Some(foreground) = &self.foreground
+                && foreground
+                    .answer(self.child.id())
+                    .map_err(|e| self.unknown(&format!("foreground authorization failed: {e}")))?
+            {
+                self.foreground = None;
             }
-            if let Some(slice) = &self.slice {
+            if !asked && interrupted() {
+                if self.foreground.is_none() {
+                    self.request_interrupt(&pidfd)?;
+                    asked = true;
+                } else if super::ack::launcher_ready(&self.ack, self.registration.seq)
+                    .map_err(|why| self.unknown(&why))?
+                {
+                    // The ready receipt proves the child has installed its signal handler.
+                    // It may already hold admission while preparing its foreground request.
+                    self.signal_launcher(&pidfd)?;
+                    asked = true;
+                }
+            }
+            if self.foreground.is_none()
+                && let Some(slice) = &self.slice
+            {
                 let dir = slice.dir();
                 observe(&dir);
                 if let Some(used) = machine::usage(&dir) {
                     peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
                 }
             }
-            let wait = deadline.map_or(POLL, |deadline| {
-                deadline.saturating_duration_since(Instant::now()).min(POLL)
+            let wait = deadline.map_or(POLL, |end| {
+                end.saturating_duration_since(Instant::now()).min(POLL)
             });
-            if machine::procs::exited_within(&pidfd, wait).map_err(|why| self.unknown(&why))? {
+            let exited = match &self.foreground {
+                Some(foreground) => foreground
+                    .exited_within(&pidfd, wait)
+                    .map_err(|e| e.to_string()),
+                None => machine::procs::exited_within(&pidfd, wait),
+            };
+            if exited.map_err(|why| self.unknown(&why))? {
                 let status = self
                     .child
                     .wait()
                     .map_err(|e| io(&self.ack, "waited for", &e))?;
-                let watchdog = startup.deadline().unwrap_or(self.began + START_TIMEOUT);
+                let watchdog = startup.deadline().unwrap_or(opening);
                 return Ok((
                     status,
                     peak,
@@ -273,7 +301,7 @@ impl Started {
                 ));
             }
             if wait.is_zero() {
-                self.interrupt(&pidfd)?;
+                self.signal_launcher(&pidfd)?;
                 return Err(self.unknown("the protected run reached its caller's deadline"));
             }
             if !matches!(startup, Startup::Executed) {
@@ -289,6 +317,20 @@ impl Started {
         }
     }
 
+    fn request_interrupt(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
+        if !self.owns {
+            // An inherited command has its own launcher but shares the parent's registration.
+            return self.signal_launcher(pidfd);
+        }
+        let _admission = self.store.admission()?;
+        self.store.registered_launch(&self.registration)?;
+        if !self.store.cancelled(&self.registration)? {
+            self.store
+                .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+        }
+        Ok(())
+    }
+
     fn cancel_stalled_start(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
         let _a = self.store.admission()?;
         let registration = &self.registration;
@@ -296,10 +338,10 @@ impl Started {
             self.store
                 .mark_cancel(&registration.run, Some(registration.seq))?;
         }
-        self.interrupt(pidfd)
+        self.signal_launcher(pidfd)
     }
 
-    fn interrupt(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
+    fn signal_launcher(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
         // Let an attached supervisor stop its tree. Killing it could abandon the command.
         match rustix::process::pidfd_send_signal(pidfd, rustix::process::Signal::TERM) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
@@ -432,14 +474,17 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch::watch::OPENING_TIMEOUT;
 
     #[test]
     fn memory_wait_has_its_own_limit_and_rearms_the_startup_watchdog() {
         let now = Instant::now();
-        let first = Startup::Opening(now + START_TIMEOUT);
+        let first = Startup::Opening(now + OPENING_TIMEOUT);
         let memory = now + Duration::from_secs(90);
+        let cancelled = first.observe(Some(&Start::Cancelled), Some(memory), now + OPENING_TIMEOUT);
+        assert!(cancelled.overdue(now + OPENING_TIMEOUT).is_some());
         let waiting = first.observe(Some(&Start::WaitingForMemory), Some(memory), now);
-        assert!(waiting.overdue(now + START_TIMEOUT).is_none());
+        assert!(waiting.overdue(now + OPENING_TIMEOUT).is_none());
         assert!(
             waiting
                 .overdue(memory + HANDOFF_TIMEOUT)
@@ -454,9 +499,9 @@ mod tests {
                 .contains("authorization")
         );
         let again = authorizing.observe(Some(&Start::WaitingForMemory), Some(memory), now);
-        assert!(again.overdue(now + START_TIMEOUT).is_none());
+        assert!(again.overdue(now + OPENING_TIMEOUT).is_none());
         let started = again.observe(Some(&Start::Started(7, 9)), Some(memory), memory);
-        assert!(started.overdue(memory + START_TIMEOUT).is_none());
+        assert!(started.overdue(memory + OPENING_TIMEOUT).is_none());
     }
 
     #[test]

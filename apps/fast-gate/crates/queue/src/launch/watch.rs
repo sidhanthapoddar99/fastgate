@@ -25,6 +25,30 @@ pub(super) enum StartWindow {
     Unlimited,
 }
 
+pub(super) const OPENING_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The starter and launcher share one opening watchdog. A memory wait can begin only after
+/// the launcher has prepared its scope and acknowledged that it is waiting for memory.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StartTimers {
+    pub(super) opening: MonotonicDeadline,
+    pub(super) memory: StartWindow,
+}
+
+impl StartTimers {
+    pub(super) fn begin(memory: StartWindow) -> Self {
+        let opening = memory.lane_cutoff().unwrap_or_else(|| {
+            let limit = MonotonicDeadline::after(OPENING_TIMEOUT).expect("opening watchdog");
+            memory.cutoff().map_or(limit, |end| limit.min(end))
+        });
+        Self { opening, memory }
+    }
+
+    pub(super) fn opening_deadline(self) -> GateResult<Instant> {
+        self.opening.instant().ok_or_else(clock_limit)
+    }
+}
+
 impl StartWait {
     /// Start one absolute budget before admission, rather than restarting it at launch.
     pub fn deadline_after(cap: Duration) -> fast_gate_diag::Result<Instant> {
@@ -82,11 +106,9 @@ impl StartWindow {
 
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         match self {
-            Self::Until(cutoff) => Instant::now()
-                .checked_add(cutoff.remaining())
-                .map(Some)
-                .ok_or_else(clock_limit),
-            Self::LaneUntil(cutoff) => cutoff.advisory(|| {}).map(Some).ok_or_else(clock_limit),
+            Self::Until(cutoff) | Self::LaneUntil(cutoff) => {
+                cutoff.instant().map(Some).ok_or_else(clock_limit)
+            }
             Self::No | Self::Unlimited => Ok(None),
         }
     }

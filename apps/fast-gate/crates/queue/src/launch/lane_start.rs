@@ -35,6 +35,7 @@ pub(super) fn cap(lease: &Lease, cutoff: MonotonicDeadline) -> Result<u64> {
 
 pub(super) type RecordBytes = (PathBuf, Vec<u8>);
 
+#[derive(Clone, Copy)]
 pub(super) struct Update<'a> {
     pub store: &'a Store,
     pub registration: &'a Registration,
@@ -43,8 +44,14 @@ pub(super) struct Update<'a> {
     pub cutoff: MonotonicDeadline,
 }
 
+pub(super) enum Phase {
+    Mark,
+    Monitor(SliceOwnership),
+    Confirm(SliceOwnership),
+}
+
 impl Update<'_> {
-    pub(super) fn apply(self, owned: Option<SliceOwnership>) -> Result<bool> {
+    pub(super) fn apply(self, phase: Phase) -> Result<bool> {
         let Self {
             store,
             registration,
@@ -60,22 +67,28 @@ impl Update<'_> {
             ack.to_owned(),
         );
         #[cfg(test)]
-        let stall = bounded_io::stalls::take(if owned.is_some() {
-            bounded_io::stalls::Point::ConfirmCheck
-        } else {
-            bounded_io::stalls::Point::AdmissionCheck
+        let stall = bounded_io::stalls::take(match phase {
+            Phase::Mark => bounded_io::stalls::Point::AdmissionCheck,
+            Phase::Monitor(_) => bounded_io::stalls::Point::SubmissionCheck,
+            Phase::Confirm(_) => bounded_io::stalls::Point::ConfirmCheck,
         });
         let updates = read(store.root(), "checked under admission", cutoff, move || {
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
-            build_updates(&snapshot, &reg, &slice, &ack, owned)
+            build_updates(&snapshot, &reg, &slice, &ack, phase)
         })?;
         let Some(updates) = updates else {
             return Ok(false);
         };
-        write_updates(store.root(), cutoff, updates, a, |_| Ok(()))?
-            .release()
-            .map_err(|e| store::io(store.root(), "unlocked", &e))?;
+        write_updates(
+            store.root(),
+            cutoff,
+            updates.into_iter().flatten(),
+            a,
+            |_| Ok(()),
+        )?
+        .release()
+        .map_err(|e| store::io(store.root(), "unlocked", &e))?;
         Ok(true)
     }
 }
@@ -85,32 +98,35 @@ fn build_updates(
     registration: &Registration,
     slice: &Slice,
     ack: &str,
-    owned: Option<SliceOwnership>,
-) -> Result<Option<[RecordBytes; 2]>> {
+    phase: Phase,
+) -> Result<Option<[Option<RecordBytes>; 2]>> {
     let mut record = store.registered_launch(registration)?;
     if store.cancelled(registration)? {
         return Ok(None);
     }
-    let ownership = match owned {
-        None if record.stage == Stage::Admitted => {
+    let registered = record.stage == Stage::Launching && record.ack.as_deref() == Some(ack);
+    let (update, ownership) = match phase {
+        Phase::Mark if record.stage == Stage::Admitted => {
             store.check_lane_registration(registration)?;
             record.stage = Stage::Launching;
             record.ack = Some(ack.to_owned());
-            SliceOwnership::claim(ack)
+            (true, SliceOwnership::claim(ack))
         }
-        Some(owned) if record.stage == Stage::Launching && record.ack.as_deref() == Some(ack) => {
+        Phase::Monitor(owned) if registered => (false, owned),
+        Phase::Confirm(owned) if registered => {
             record.slice = Some(slice.name.clone());
             record.slice_dir = Some(slice.dir());
             record.scope = Some(slice.scope.clone());
             record.slice_ownership = owned.clone();
-            owned
+            (true, owned)
         }
         _ => return Err(launched_already(&registration.run, record.stage)),
     };
-    Ok(Some([
-        store.launch_update(&registration.run, &record)?,
-        store.monitor_update(registration, ack, slice, ownership)?,
-    ]))
+    let launch = update
+        .then(|| store.launch_update(&registration.run, &record))
+        .transpose()?;
+    let monitor = store.monitor_update(registration, ack, slice, ownership)?;
+    Ok(Some([launch, Some(monitor)]))
 }
 
 pub(super) fn admission(store: &Store, cutoff: MonotonicDeadline) -> Result<HeldAdmission> {
@@ -146,10 +162,10 @@ pub(super) fn read<T: Send + 'static>(
     bounded_io::read_before(cutoff, || Ok(work())).map_err(|e| store::io(path, operation, &e))?
 }
 
-pub(super) fn write_updates<const N: usize>(
+pub(super) fn write_updates(
     root: &Path,
     cutoff: MonotonicDeadline,
-    updates: [RecordBytes; N],
+    updates: impl IntoIterator<Item = RecordBytes> + Send + 'static,
     admission: HeldAdmission,
     finish: impl FnOnce(&Admission) -> Result<()> + Send + 'static,
 ) -> Result<HeldAdmission> {
@@ -158,11 +174,10 @@ pub(super) fn write_updates<const N: usize>(
     let stages = bounded_io::write_before(cutoff, move || {
         #[cfg(test)]
         bounded_io::stalls::hold(stall);
-        let mut stages = Vec::with_capacity(updates.len());
-        for (path, bytes) in updates {
-            stages.push((stage(&path, &bytes, cutoff)?, path));
-        }
-        Ok(stages)
+        updates
+            .into_iter()
+            .map(|(path, bytes)| Ok((stage(&path, &bytes, cutoff)?, path)))
+            .collect::<io::Result<Vec<_>>>()
     })
     .map_err(|e| store::io(root, "staged for launch", &e))?;
     let admission = Arc::new(Mutex::new(Some(admission)));

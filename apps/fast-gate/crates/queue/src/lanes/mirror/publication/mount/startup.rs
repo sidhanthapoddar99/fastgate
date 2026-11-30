@@ -2,6 +2,7 @@ use super::{
     Mount, Mountpoint, Phase, ReadOnlySource, Removal, helper, open_mount, read_only_identity,
 };
 use crate::lanes::RootIdentity;
+use crate::lanes::mirror::publication::claims::{Controller, same_controller};
 use crate::model::RunId;
 use fuser::{BackgroundSession, Config, Session, SessionACL};
 use rustix::fd::OwnedFd;
@@ -9,6 +10,7 @@ use rustix::io::Errno;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Exact mount name and backing parent chosen before the coordinator funds startup.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,6 +39,14 @@ impl MountIntent {
             label: format!("fast-gate-source-{id}"),
             nonce: id,
         })
+    }
+
+    #[cfg(test)]
+    pub(in crate::lanes::mirror::publication) fn relabel(&self, label: &str) -> Self {
+        Self {
+            label: label.into(),
+            ..self.clone()
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -99,12 +109,30 @@ struct Startup {
     removal: Removal,
     session: Option<BackgroundSession>,
     connection: Option<OwnedFd>,
+    pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Cut {
     HelperReturned,
+    Observing,
     SessionStarted,
+}
+
+pub(in crate::lanes::mirror::publication) enum Bind {
+    Base(RootIdentity),
+    Pending,
+    Provider(RootIdentity),
+}
+
+struct PendingMount(Option<Startup>);
+
+impl Drop for PendingMount {
+    fn drop(&mut self) {
+        if let Some(startup) = &mut self.0 {
+            let _ = startup.cleanup();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -119,20 +147,36 @@ pub(super) fn publish(
 pub(super) fn publish_claimed(
     source: ReadOnlySource,
     intent: &MountIntent,
-    bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+    mut bind: impl FnMut(Bind) -> io::Result<()>,
     cut: impl Fn(Cut) -> io::Result<()>,
 ) -> io::Result<Mount> {
-    let mut opening = Startup {
+    let mut pending = PendingMount(Some(Startup {
         location: Mountpoint::create(intent)?,
         removal: Removal::Inspect(None),
         session: None,
         connection: None,
-    };
-    match bind_base(opening.location.base.identity).and_then(|()| opening.start(source, cut)) {
-        Ok((root, identity)) => Ok(Mount {
+        pending: false,
+    }));
+    let opening = pending.0.as_mut().expect("pending mount");
+    let result = bind(Bind::Base(opening.location.base.identity))
+        .and_then(|()| opening.start(source, &mut bind, cut))
+        .and_then(|(root, identity)| {
+            if opening.connection.is_none() {
+                return Err(Errno::STALE.into());
+            }
+            bind(Bind::Provider(identity))?;
+            let connection = opening
+                .connection
+                .take()
+                .expect("verified provider connection");
+            Ok((root, identity, connection))
+        });
+    let opening = pending.0.take().expect("pending mount");
+    match result {
+        Ok((root, identity, connection)) => Ok(Mount {
             phase: Phase::Active(root),
             session: opening.session,
-            connection: opening.connection.ok_or(Errno::STALE)?,
+            connection,
             location: opening.location,
             identity,
         }),
@@ -144,17 +188,24 @@ impl Startup {
     fn start(
         &mut self,
         source: ReadOnlySource,
+        bind: &mut impl FnMut(Bind) -> io::Result<()>,
         cut: impl Fn(Cut) -> io::Result<()>,
     ) -> io::Result<(OwnedFd, RootIdentity)> {
         self.location.base.verify_name()?;
-        let device = helper::mount(&self.location.path, &self.location.label)?;
-        let observed = self.location.observe()?.ok_or(Errno::STALE)?;
-        self.removal = Removal::Inspect(Some(observed));
+        bind(Bind::Pending)?;
+        self.pending = true;
+        self.connection = Some(helper::mount(&self.location.path, &self.location.label)?);
+        #[cfg(test)]
+        if let Some(cut) = AFTER_MOUNT.take() {
+            cut();
+        }
         cut(Cut::HelperReturned)?;
-        let connection = rustix::io::fcntl_dupfd_cloexec(&device, 0)?;
+        let observed = self.observe_first(&cut)?;
+        self.removal = Removal::Inspect(Some(observed));
+        let connection = self.connection.as_ref().ok_or(Errno::STALE)?;
+        let device = rustix::io::fcntl_dupfd_cloexec(connection, 0)?;
         let session =
             Session::from_fd(source, device, SessionACL::Owner, Config::default())?.spawn()?;
-        self.connection = Some(connection);
         self.session = Some(session);
         let root = self.location.open_bound()?;
         // Force an INIT and a provider reply before checking or tearing down the new mount.
@@ -167,6 +218,27 @@ impl Startup {
         Ok((root, identity))
     }
 
+    fn observe_first(&self, cut: &impl Fn(Cut) -> io::Result<()>) -> io::Result<u64> {
+        let end = Instant::now() + crate::bounded_io::READ_TIMEOUT;
+        while Instant::now() < end {
+            match cut(Cut::Observing).and_then(|()| self.location.observe_before(end)) {
+                Ok(Some(id)) if Instant::now() < end => return Ok(id),
+                Ok(_) => {}
+                Err(error) => match Errno::from_io_error(&error) {
+                    Some(
+                        Errno::AGAIN | Errno::INTR | Errno::IO | Errno::NOENT | Errno::NOTCONN,
+                    ) => {}
+                    _ => return Err(error),
+                },
+            }
+            std::thread::sleep(
+                end.saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(5)),
+            );
+        }
+        Err(Errno::TIMEDOUT.into())
+    }
+
     fn failed(mut self, cause: io::Error) -> io::Error {
         match self.cleanup() {
             Ok(()) => cause,
@@ -176,12 +248,17 @@ impl Startup {
                     cause,
                     cleanup,
                     claim: self,
+                    controller: None,
                 },
             ),
         }
     }
 
     fn cleanup(&mut self) -> io::Result<()> {
+        if self.pending && matches!(self.removal, Removal::Inspect(None)) {
+            let end = Instant::now() + crate::bounded_io::READ_TIMEOUT;
+            self.removal = Removal::Inspect(self.location.observe_before(end)?);
+        }
         self.removal.progress(
             &self.location,
             self.connection.as_ref(),
@@ -198,6 +275,7 @@ pub struct PublicationStartupError {
     cause: io::Error,
     cleanup: io::Error,
     claim: Startup,
+    controller: Option<Controller>,
 }
 
 impl PublicationStartupError {
@@ -205,7 +283,21 @@ impl PublicationStartupError {
         &self.claim.location.path
     }
 
-    pub fn recover(&mut self) -> io::Result<()> {
+    pub(in crate::lanes::mirror::publication) fn retain_controller(
+        &mut self,
+        controller: Option<Controller>,
+    ) {
+        self.controller = controller;
+    }
+
+    pub(in crate::lanes::mirror::publication) fn matches_controller(
+        &self,
+        controller: Option<&Controller>,
+    ) -> bool {
+        same_controller(self.controller.as_ref(), controller)
+    }
+
+    pub(in crate::lanes::mirror::publication) fn recover(&mut self) -> io::Result<()> {
         self.claim.cleanup()
     }
 }
@@ -237,6 +329,19 @@ impl std::error::Error for PublicationStartupError {
 }
 
 #[cfg(test)]
+type MountCut = Box<dyn FnOnce()>;
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_MOUNT: std::cell::RefCell<Option<MountCut>> = std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(in crate::lanes::mirror::publication) fn after_mount(cut: impl FnOnce() + 'static) {
+    assert!(AFTER_MOUNT.replace(Some(Box::new(cut))).is_none());
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::lanes::mirror::tests::fixture;
@@ -244,6 +349,46 @@ mod tests {
     use std::ffi::OsStr;
     use std::fs::File;
     use std::num::NonZeroU64;
+
+    #[test]
+    #[ignore = "requires an approved unprivileged FUSE mount"]
+    fn first_mount_observation_retries_a_transient_failure() {
+        let (temp, lane, mut pins, owner) = fixture();
+        let parent = File::open(temp.path()).unwrap();
+        let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("staging")).unwrap();
+        let generation = pins.begin_write(owner).unwrap();
+        let snapshot = Snapshot::new([(
+            "input".into(),
+            Source::File {
+                bytes: b"fixture",
+                executable: false,
+            },
+        )])
+        .unwrap();
+        mirror.prepare(&generation, &snapshot).unwrap();
+        let tree = mirror
+            .freeze_source(&generation, NonZeroU64::new(32).unwrap())
+            .unwrap();
+        let intent = MountIntent::plan(temp.path()).unwrap();
+        let attempts = std::cell::Cell::new(0);
+        let mut active = publish(ReadOnlySource::new(tree), &intent, |cut| {
+            if cut == Cut::Observing {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    return Err(Errno::IO.into());
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(
+            std::fs::read(intent.path().join("input")).unwrap(),
+            b"fixture"
+        );
+        active.retire().unwrap();
+        intent.verify_absent().unwrap();
+    }
 
     #[test]
     #[ignore = "requires an approved unprivileged FUSE mount"]

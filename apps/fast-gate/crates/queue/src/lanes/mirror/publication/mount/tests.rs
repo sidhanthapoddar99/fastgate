@@ -1,6 +1,6 @@
 use super::*;
 use crate::lanes::mirror::tests::fixture;
-use crate::lanes::{Mirror, Snapshot, Source};
+use crate::lanes::{LaneJournal, Mirror, Snapshot, Source};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::num::NonZeroU64;
@@ -10,6 +10,9 @@ use std::num::NonZeroU64;
 fn retirement_reconciles_a_detached_mount_and_retries_a_transient_observation() {
     let (temp, lane, mut pins, owner) = fixture();
     let parent = File::open(temp.path()).unwrap();
+    let control = tempfile::tempdir_in(temp.path()).unwrap();
+    let root = RootIdentity::durable(File::open(control.path()).unwrap()).unwrap();
+    let controller = LaneJournal::open(control.path(), root, &lane).unwrap();
     let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("stage")).unwrap();
     let generation = pins.begin_write(owner).unwrap();
     let snapshot = Snapshot::new([(
@@ -34,7 +37,7 @@ fn retirement_reconciles_a_detached_mount_and_retries_a_transient_observation() 
     let mut replacement = Mount::publish(ReadOnlySource::new(tree.clone()), &plan).unwrap();
     assert_ne!(retired.provider, Some(replacement.identity().mount));
     assert_eq!(
-        recover_mount(&retired, plan.label())
+        recover_mount(controller.locked_root(), &retired)
             .unwrap_err()
             .raw_os_error(),
         Some(Errno::STALE.raw_os_error())

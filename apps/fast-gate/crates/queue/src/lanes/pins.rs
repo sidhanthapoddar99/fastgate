@@ -243,13 +243,6 @@ impl LanePins {
         })
     }
 
-    pub(super) fn release_object(&self, key: &str) -> std::io::Result<()> {
-        self.write_ahead(|journal| {
-            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
-            journal.removed(&owner, key)
-        })
-    }
-
     /// Select warm output reuse only from an anchor of the exact previous clean generation.
     pub fn begin_warm_write(
         &mut self,

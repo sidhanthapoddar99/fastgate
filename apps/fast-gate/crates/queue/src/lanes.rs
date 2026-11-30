@@ -10,9 +10,9 @@ pub use cargo::{ApprovedCargo, CargoAnchor, ManagedCargo, RetiredCargo, StartedC
 pub use fs::RootIdentity;
 pub use journal::LaneJournal;
 pub use mirror::{
-    CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, MountIntent,
-    PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange, SourceDelta,
-    SourceExecution, SourceGrant, SourceMount,
+    CacheSourceUse, CachedSource, DirectoryProjection, EnteredSource, Mirror, MirrorManifest,
+    MountIntent, PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange,
+    SourceDelta, SourceExecution, SourceGrant, SourceMount,
 };
 pub use pins::{Generation, LanePins, PinError, SourceIntent};
 

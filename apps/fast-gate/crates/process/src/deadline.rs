@@ -45,6 +45,17 @@ impl MonotonicDeadline {
         monotonic_now() >= self.0
     }
 
+    /// A local timer for interfaces that still take Instant, preserving elapsed cutoffs.
+    pub fn instant(self) -> Option<Instant> {
+        let now = Instant::now();
+        let tick = monotonic_now();
+        if let Some(remaining) = self.0.checked_sub(tick) {
+            now.checked_add(remaining)
+        } else {
+            now.checked_sub(tick - self.0)
+        }
+    }
+
     /// For callers that only accept Instant. Sample the remaining time first so a pause can only
     /// increase this advisory budget. Never use this approximation to authorize a lane.
     pub fn advisory(self, between_clocks: impl FnOnce()) -> Option<Instant> {

@@ -1,3 +1,4 @@
+use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready};
 use crate::common::{Sample, code, guard_off, stdout};
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
@@ -45,6 +46,68 @@ PATH="$FG_REAL_PATH" exec "${0##*/}" "$@"
         &[("PATH", &path), ("FG_REAL_PATH", &real_path)],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
+}
+
+#[test]
+fn a_junit_target_waits_for_the_gated_scopes_invocation() {
+    if guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"[target.t]
+runner = "command"
+command = ["sh", "-c", "test -f scope-verified && echo '<testsuite><testcase name=\"verified\" time=\"0.01\"/></testsuite>' > \"$FASTGATE_JUNIT\""]
+junit = true
+timeout = "30s"
+"#,
+    ).expect("config");
+    let shim = s.dir.path().join("systemctl");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+case " $* " in
+    *' -p InvocationID '*_0_0.scope' ')
+        if [ ! -f "$FG_FIRST_PROBE" ]; then
+            touch "$FG_FIRST_PROBE"
+            "$FG_SYSTEMCTL" "$@" | sed 's/^InvocationID=.*/InvocationID=/'
+            exit $?
+        fi
+        touch "$FG_SCOPE_VERIFIED"
+        ;;
+esac
+exec "$FG_SYSTEMCTL" "$@"
+"#,
+    )
+    .expect("systemctl shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    let real_path = std::env::var("PATH").expect("PATH");
+    let systemctl = std::env::split_paths(&real_path)
+        .map(|dir| dir.join("systemctl"))
+        .find(|program| program.is_file())
+        .expect("systemctl");
+    let path = format!("{}:{real_path}", s.dir.path().display());
+    let first = s.dir.path().join("first-scope-probe");
+    let verified = s.dir.path().join("scope-verified");
+    let out = s.run_env(
+        &["run", "t", "--json"],
+        &[
+            ("PATH", &path),
+            ("FG_SYSTEMCTL", systemctl.to_str().expect("systemctl path")),
+            ("FG_FIRST_PROBE", first.to_str().expect("first marker")),
+            (
+                "FG_SCOPE_VERIFIED",
+                verified.to_str().expect("verified marker"),
+            ),
+        ],
+    );
+    assert!(
+        first.exists(),
+        "the fixture suppressed the first invocation"
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert!(verified.exists());
 }
 
 #[test]
@@ -125,92 +188,6 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
     assert!(!claim.path().exists(), "the sweep retired the claim");
 }
 
-fn active_store(path: &std::path::Path) -> fast_gate_queue::Store {
-    let legacy = fast_gate_queue::Store::at(path).expect("fixture queue");
-    if path.join("jobs.activation").is_file() {
-        return legacy.activate_jobs().unwrap().store().unwrap();
-    }
-    legacy
-}
-
-struct RefusedStop {
-    sample: Sample,
-    path: String,
-    real_path: String,
-}
-
-impl RefusedStop {
-    fn new() -> Self {
-        let sample = Sample::new();
-        let shim = sample.dir.path().join("busctl");
-        std::fs::write(
-            &shim,
-            r#"#!/bin/sh
-case " $* " in
-  *' org.freedesktop.systemd1.Unit Stop '*) exit 42 ;;
-esac
-PATH="$FG_REAL_PATH" exec busctl "$@"
-"#,
-        )
-        .expect("write Stop refusal shim");
-        std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700))
-            .expect("executable shim");
-        let real_path = std::env::var("PATH").expect("PATH");
-        let path = format!("{}:{real_path}", sample.dir.path().display());
-        Self {
-            sample,
-            path,
-            real_path,
-        }
-    }
-
-    fn env(&self) -> [(&str, &str); 2] {
-        [("PATH", &self.path), ("FG_REAL_PATH", &self.real_path)]
-    }
-
-    fn store(&self) -> fast_gate_queue::Store {
-        active_store(&self.sample.runtime().join("fastgate/queue"))
-    }
-
-    fn assert_retirement_pending(&self, run: &fast_gate_queue::RunId) -> u32 {
-        use fast_gate_queue::TreeState;
-
-        let store = self.store();
-        let record = store
-            .launch_record(run)
-            .expect("launch lookup")
-            .expect("active launch");
-        let dir = record.slice_dir.as_ref().expect("verified slice");
-        let pin = std::fs::File::open(dir).expect("refused slice remains linked");
-        assert!(rustix::fs::fstat(&pin).expect("cgroup stat").st_nlink > 0);
-        assert_eq!(fast_gate_queue::store::populated(dir), Ok(false));
-        assert_eq!(store.tree(run).expect("tree verdict"), TreeState::Unknown);
-        store
-            .scan()
-            .expect("queue scan")
-            .leases
-            .iter()
-            .find(|entry| entry.lease.run() == run)
-            .expect("the original lease still charges admission")
-            .lease
-            .grant
-            .threads
-    }
-}
-
-impl Drop for RefusedStop {
-    fn drop(&mut self) {
-        let store = self.store();
-        if let Ok(scan) = store.scan() {
-            for live in scan.leases {
-                if let Ok(Some(record)) = store.launch_record(live.lease.run()) {
-                    record.stop_verified_slice();
-                }
-            }
-        }
-    }
-}
-
 #[test]
 fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
     use fast_gate_queue::{RunId, TreeState};
@@ -218,7 +195,7 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
     if guard_off() {
         return;
     }
-    let fx = RefusedStop::new();
+    let fx = RefusedStop::new(Sample::new());
     let s = &fx.sample;
     let threads = fast_gate_queue::machine::own_threads().expect("caller width");
     std::fs::create_dir_all(s.home.path().join("fastgate")).expect("home");
@@ -299,37 +276,20 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
 #[test]
 fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
     use fast_gate_queue::RunId;
-    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
-    use std::process::Stdio;
 
     if guard_off() {
         return;
     }
-    let fx = RefusedStop::new();
+    let fx = RefusedStop::new(Sample::new());
     let s = &fx.sample;
     std::fs::write(
         s.dir.path().join("fast-gate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 60\"]\ntimeout = \"30s\"\n",
     ).expect("config");
-    let mut child = s
-        .command()
-        .args(["run", "t", "--json"])
-        .envs(fx.env())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start fast-gate");
-    let deadline = s.await_admission(&mut child) + Duration::from_secs(20);
-    while !s.dir.path().join("ready").exists() {
-        assert!(Instant::now() < deadline, "producer did not start");
-        assert!(
-            child.try_wait().expect("status").is_none(),
-            "fast-gate already exited"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let pidfd = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
-    pidfd_send_signal(pidfd, Signal::INT).expect("interrupt fixture");
-    let out = child.wait_with_output().expect("interrupted result");
+    let out = interrupt_when_ready(
+        s.command().args(["run", "t", "--json"]).envs(fx.env()),
+        &s.dir.path().join("ready"),
+    );
     assert_eq!(code(&out), 130, "{}", stdout(&out));
     let output: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
     assert_eq!(output["ok"], false);

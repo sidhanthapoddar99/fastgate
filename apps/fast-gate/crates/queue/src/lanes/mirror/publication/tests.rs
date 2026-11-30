@@ -1,3 +1,6 @@
+mod listings;
+mod recovery;
+
 use super::*;
 use crate::lanes::mirror::tests::fixture;
 use crate::lanes::{Snapshot, Source};
@@ -313,6 +316,23 @@ fn managed_cargo_binds_the_cwd_and_manifest_to_its_granted_source() {
 #[ignore = "requires a protected FUSE publication and a user systemd manager"]
 fn a_stalled_source_grant_start_spends_only_its_cutoff() {
     use crate::bounded_io::stalls::Point;
+    stalled_source_grant_start(&[
+        Point::CapProbe,
+        Point::AckCreate,
+        Point::AckOwnerWrite,
+        Point::AdmissionCheck,
+        Point::StageWrite,
+        Point::SubmissionCheck,
+    ]);
+}
+
+#[test]
+#[ignore = "requires a protected FUSE publication and a user systemd manager"]
+fn a_stalled_source_grant_confirmation_releases_admission() {
+    stalled_source_grant_start(&[crate::bounded_io::stalls::Point::ConfirmCheck]);
+}
+
+fn stalled_source_grant_start(points: &[crate::bounded_io::stalls::Point]) {
     use crate::lanes::SourceIntent;
     let (temp, lane, _, _) = fixture();
     let (store, mut lease, _) = crate::launch::tests::planned(temp.path());
@@ -365,16 +385,9 @@ fn a_stalled_source_grant_start_spends_only_its_cutoff() {
         )
         .unwrap();
     let source = published.claim(&pins, &owner).unwrap();
-    for point in [
-        Point::CapProbe,
-        Point::AckCreate,
-        Point::AckOwnerWrite,
-        Point::AdmissionCheck,
-        Point::StageWrite,
-    ] {
+    for &point in points {
         assert_start_stall(&source, &store, &mut lease, point);
     }
-    assert_start_stall(&source, &store, &mut lease, Point::ConfirmCheck);
     drop(source);
     pins.publish(&generation, &owner, []).unwrap();
     published.retire(&mut pins).unwrap();
@@ -397,26 +410,27 @@ fn assert_start_stall(
     } else {
         Duration::from_millis(350)
     };
-    let cutoff = MonotonicDeadline::after(budget).unwrap();
-    let started = Instant::now();
-    let (error, resume) = crate::bounded_io::stalls::with(point, || {
-        source
+    let ((error, elapsed), resume) = crate::bounded_io::stalls::with(point, || {
+        let cutoff = MonotonicDeadline::after(budget).unwrap();
+        let started = Instant::now();
+        let error = source
             .launch_before(
                 lease,
                 &["/usr/bin/touch".into(), ready.clone().into_os_string()],
                 |_| panic!("the stalled start reached launcher setup"),
                 cutoff,
             )
-            .expect_err("decline the stalled start")
+            .expect_err("decline the stalled start");
+        (error, started.elapsed())
     });
     assert!(error.cause.contains("deadline"), "{error:?}");
-    assert!(started.elapsed() < budget + Duration::from_secs(1));
+    assert!(elapsed < budget + Duration::from_secs(1));
     assert!(!ready.exists());
     let admission = store
         .admission_until(Instant::now() + Duration::from_millis(800))
         .expect("the paused worker must leave unrelated admission available");
     let record = store.launch_record(lease.run()).unwrap().unwrap();
-    let expected = if confirm {
+    let expected = if matches!(point, Point::SubmissionCheck | Point::ConfirmCheck) {
         crate::store::Stage::Launching
     } else {
         crate::store::Stage::Admitted

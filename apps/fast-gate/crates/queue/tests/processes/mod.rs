@@ -34,6 +34,65 @@ fn id(run: &str) -> RunId {
 }
 
 #[test]
+fn an_interrupt_at_an_inherited_payload_gate_never_starts_the_payload() {
+    use fast_gate_queue::Ended;
+    use rustix::process::{Signal, pidfd_send_signal};
+
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("fixture");
+    let q = queue(dir.path());
+    let mut parent = q
+        .admit(
+            request("parent-interrupt", "p", Class::Suite, 2),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("enclosing lease");
+    let (args, environment) = helper::helper_command(
+        dir.path(),
+        Mode::InterruptAtGate,
+        "nested-interrupt",
+        "p",
+        Class::Suite,
+        1,
+    );
+    let fast_gate_queue::Launch::Started(started) = parent
+        .launch(&args, |cmd| {
+            cmd.envs(environment);
+        })
+        .expect("start inner foreground process")
+    else {
+        panic!("the enclosing run should start");
+    };
+    let (pid, birth) = helper::command_identity(&started);
+    await_file(dir.path(), "gate-paused");
+    assert!(
+        pin_receipt_process(pid, birth + 1).is_err(),
+        "a stale receipt must refuse to signal the process at that PID"
+    );
+    let pin = pin_receipt_process(pid, birth).expect("pin the recorded foreground child");
+    pidfd_send_signal(&pin, Signal::INT).expect("interrupt only the inherited foreground");
+    std::fs::write(dir.path().join("gate-release"), "").expect("release the payload helper");
+
+    let done = started.wait().expect("the enclosing run settled");
+    assert!(matches!(done.ended, Ended::Exited(status) if status.code() == Some(130)));
+    assert!(dir.path().join("inherited-not-run").exists());
+    assert!(!dir.path().join("unexpected-payload").exists());
+}
+
+fn pin_receipt_process(pid: u32, birth: u64) -> Result<rustix::fd::OwnedFd, String> {
+    use fast_gate_queue::machine::procs;
+
+    let pin = procs::pin(pid)?;
+    // Read the birth tick after opening the pidfd. If the process exits after the read, the
+    // descriptor still names only the exited process.
+    if birth == 0 || !procs::same_process(pid, birth) {
+        return Err(format!("process {pid} no longer matches the start receipt"));
+    }
+    Ok(pin)
+}
+
+#[test]
 fn a_killed_holder_frees_its_lease() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");

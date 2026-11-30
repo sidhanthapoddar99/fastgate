@@ -27,13 +27,13 @@ impl Call {
         cutoff: MonotonicDeadline,
     ) -> Result<Option<Resources>, String> {
         let a = lane_start::admission(store, cutoff).map_err(|d| d.cause)?;
-        let (this, snapshot, asked) = (self.clone(), store.clone(), Arc::clone(asked));
+        let (this, snapshot, signal) = (self.clone(), store.clone(), Arc::clone(asked));
         let inputs = lane_start::read(
             store.root(),
             "checked before lane attachment",
             cutoff,
             move || {
-                let Some(record) = this.start_registration(&snapshot, &asked)? else {
+                let Some(record) = this.start_registration(&snapshot, &signal)? else {
                     return Ok(None);
                 };
                 let owner = this.prepare_owned(&snapshot).map_err(start_fault)?;
@@ -45,14 +45,23 @@ impl Call {
         let Some((record, owner)) = inputs else {
             return Ok(None);
         };
-        let (this, temp_root) = (self.clone(), temp_root.map(Path::to_path_buf));
+        let (this, snapshot, signal) = (self.clone(), store.clone(), Arc::clone(asked));
+        let temp_root = temp_root.map(Path::to_path_buf);
+        let opening = cutoff.instant().ok_or("lane cutoff is out of range")?;
         lane_start::read(
             store.root(),
             "prepared for lane attachment",
             cutoff,
             move || {
-                this.prepare_resources(record, owner, temp_root.as_deref())
-                    .map_err(start_fault)
+                this.prepare_resources(
+                    &snapshot,
+                    &signal,
+                    record,
+                    owner,
+                    temp_root.as_deref(),
+                    opening,
+                )
+                .map_err(start_fault)
             },
         )
         .map_err(|d| d.cause)
@@ -67,7 +76,7 @@ impl Call {
         notes: &mut StartNotes<'_>,
         cutoff: MonotonicDeadline,
     ) -> Result<Option<ExecProof>, String> {
-        let limit = self.wait.deadline().map_err(|d| d.cause)?;
+        let limit = self.startup.memory.deadline().map_err(|d| d.cause)?;
         let a = crate::launch::check_start(
             limit,
             true,
