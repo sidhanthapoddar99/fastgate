@@ -74,6 +74,17 @@ pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> R
     if !empty {
         let _ = call(object, UNIT, "Kill", &["si", "all", "9"], deadline);
     }
+    request_stop(object, deadline)
+}
+
+/// Ask systemd to collect the named invocation after its pinned tree was killed. The invocation
+/// object stops resolving when the activation changes, even if the unit name was reused.
+pub fn collect_invocation(invocation: &str, deadline: Instant) -> Result<(), String> {
+    let object = object(invocation, deadline)?;
+    request_stop(&object, deadline)
+}
+
+fn request_stop(object: &str, deadline: Instant) -> Result<(), String> {
     call(object, UNIT, "Stop", &["s", "fail"], deadline).map(|_| ())
 }
 

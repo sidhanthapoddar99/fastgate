@@ -1,15 +1,17 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
-use super::{Slice, client, high_for, quiet, quiet_until, user_command};
+use super::{Slice, client, high_for, quiet_until, user_command};
 use fast_gate_process::cgroup;
 use fast_gate_process::client::{busctl_timeout, property, valid_invocation};
 use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
+use std::time::Instant;
 
 mod pin;
+mod retire;
 #[cfg(test)]
 pub(crate) use pin::with_stalled_pin;
 
@@ -150,17 +152,22 @@ impl Slice {
             }
             SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => self
                 .created(claim)?
+                .map(|(owned, _pin)| owned)
                 .ok_or_else(|| format!("systemd did not realize the owned slice {}", self.name)),
             SliceOwnership::Unverified => Err("the slice has no creation receipt".into()),
         }
     }
 
-    fn created(&self, claim: &str) -> Result<Option<SliceOwnership>, String> {
+    fn created(&self, claim: &str) -> Result<Option<(SliceOwnership, OwnedFd)>, String> {
         let output = super::oom::properties(&self.name, CREATED_PROPERTIES)?;
         self.created_from(claim, &output)
     }
 
-    fn created_from(&self, claim: &str, output: &str) -> Result<Option<SliceOwnership>, String> {
+    fn created_from(
+        &self,
+        claim: &str,
+        output: &str,
+    ) -> Result<Option<(SliceOwnership, OwnedFd)>, String> {
         if property(output, "Description") != Some(claim) {
             return Err(format!(
                 "systemd reported a different owner for {}",
@@ -182,73 +189,66 @@ impl Slice {
         let invocation = invocation.to_owned();
         pin::inspect(&self.dir, move |fd| {
             let stat = cgroup::verify_id(&fd, group_id.as_deref()).map_err(io::Error::other)?;
-            Ok(SliceOwnership::Owned {
-                device: stat.st_dev,
-                inode: stat.st_ino,
-                invocation,
-            })
+            Ok((
+                SliceOwnership::Owned {
+                    device: stat.st_dev,
+                    inode: stat.st_ino,
+                    invocation,
+                },
+                fd,
+            ))
         })
         .map_err(|e| e.to_string())
     }
 
     pub(crate) fn stop_owned(&self, owned: &SliceOwnership, now: bool) -> bool {
-        crate::bounded_io::within(Some(client::deadline()), || self.stop_within(owned, now))
+        self.stop_with(owned, now, retire::pinned)
     }
 
-    fn stop_within(&self, owned: &SliceOwnership, now: bool) -> bool {
-        let Ok(output) = super::oom::properties(
-            &self.name,
-            &[
-                "LoadState",
-                "ActiveState",
-                "Job",
-                "InvocationID",
-                "ControlGroupId",
-                "Description",
-            ],
-        ) else {
-            return false;
-        };
-        if inactive_without_job(&output) {
-            return !matches!(owned, SliceOwnership::Claimed { .. }) && super::missing(&self.dir);
-        }
-        let _held = match owned {
-            SliceOwnership::Unverified => return super::missing(&self.dir),
+    fn stop_with(
+        &self,
+        owned: &SliceOwnership,
+        now: bool,
+        retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> bool,
+    ) -> bool {
+        let deadline = client::deadline();
+        crate::bounded_io::within(Some(deadline), || {
+            let mut fields = CREATED_PROPERTIES.to_vec();
+            fields.extend(["LoadState", "ActiveState", "Job"]);
+            let Ok(output) = super::oom::properties(&self.name, &fields) else {
+                return false;
+            };
+            let unsettled = matches!(owned, SliceOwnership::Claimed { .. });
+            if inactive_without_job(&output) {
+                return !unsettled && super::missing(&self.dir);
+            }
+            let Some((SliceOwnership::Owned { invocation, .. }, group)) =
+                self.pin_for_stop(owned, &output)
+            else {
+                return false;
+            };
+            // A lost create reply needs positive evidence of retirement before dropping the claim.
+            retire(group, &invocation, deadline, !now || unsettled)
+        })
+    }
+
+    fn pin_for_stop(
+        &self,
+        owned: &SliceOwnership,
+        output: &str,
+    ) -> Option<(SliceOwnership, OwnedFd)> {
+        match owned {
+            SliceOwnership::Unverified => None,
             SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => {
-                if property(&output, "Description") != Some(claim) {
-                    return false;
-                }
-                // If activation was never completed, there is no cgroup to pin.
-                if super::missing(&self.dir) {
-                    None
-                } else {
-                    let Ok(bound) = self.bind_ownership(owned) else {
-                        return false;
-                    };
-                    let Ok(fd) = bound.pin(&self.dir) else {
-                        return false;
-                    };
-                    Some(fd)
-                }
+                self.created_from(claim, output).ok().flatten()
             }
             SliceOwnership::Owned { invocation, .. } => {
-                if property(&output, "InvocationID") != Some(invocation) {
-                    return false;
+                if property(output, "InvocationID") != Some(invocation) {
+                    return None;
                 }
-                let Ok(fd) = owned.pin(&self.dir) else {
-                    return false;
-                };
-                Some(fd)
+                owned.pin(&self.dir).ok().map(|fd| (owned.clone(), fd))
             }
-        };
-        let mut cmd = user_command("systemctl");
-        cmd.args(["--user", "stop"]);
-        // For a claim with a lost reply, wait for positive stop evidence. A later
-        // absence alone cannot distinguish a completed stop from a late create.
-        if now && !matches!(owned, SliceOwnership::Claimed { .. }) {
-            cmd.arg("--no-block");
         }
-        quiet(cmd.args(["--", &self.name])) && (!now || super::missing(&self.dir))
     }
 }
 
@@ -268,6 +268,7 @@ fn pressure_scale() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn an_inactive_slice_placeholder_proves_no_unit_only_without_a_job_or_cgroup() {
@@ -322,6 +323,67 @@ mod tests {
         assert!(matches!(result, Err(why) if why.contains("changed before pinning")));
         assert!(matches!(before_first_bind, Presence::Unknown(_)));
         assert!(matches!(after_first_bind, Presence::Unknown(_)));
+    }
+
+    #[test]
+    fn a_replacement_after_the_stop_pin_keeps_its_payload() {
+        if !super::super::available() {
+            return;
+        }
+        let slice =
+            Slice::for_run(&crate::model::RunId::new("monitor-stop-replaced").expect("run ID"));
+        let old = slice
+            .create("before-stop", 256 << 20, 100)
+            .expect("first unit");
+        let old = bind_live(&slice, &old);
+        assert!(
+            slice.stop_with(&old, false, |pin, invocation, deadline, wait| {
+                // Simulate an independent stop and name reuse after production has pinned the old tree.
+                let (active, mut payload) = replace_for_stop_test(&slice);
+                let retired = retire::pinned(pin, invocation, deadline, wait);
+                let old_invocation_absent =
+                    fast_gate_process::process::scope::collect_invocation(invocation, deadline)
+                        .is_err();
+                let alive = payload.try_wait().expect("payload status").is_none();
+                let stopped = slice.stop_owned(&active, false);
+                if !stopped {
+                    let _ = payload.kill();
+                }
+                let _ = payload.wait();
+                assert!(
+                    old_invocation_absent,
+                    "the old invocation must not address the replacement"
+                );
+                assert!(alive, "the stale stop left the replacement running");
+                assert!(stopped, "the verified replacement can retire normally");
+                retired
+            })
+        );
+    }
+
+    fn replace_for_stop_test(slice: &Slice) -> (SliceOwnership, std::process::Child) {
+        use fast_gate_process::client::{Capture, run};
+        let (status, _) = run(
+            user_command("systemctl").args(["--user", "stop", "--", &slice.name]),
+            Capture::None,
+            Duration::from_secs(5),
+        )
+        .expect("stop fixture's first unit");
+        assert!(status.success());
+        let new = slice
+            .create("after-stop", 256 << 20, 100)
+            .expect("replacement");
+        let active = bind_live(slice, &new);
+        let payload = slice
+            .command(&["/bin/sleep".into(), "30".into()], None)
+            .spawn()
+            .expect("replacement payload");
+        let end = Instant::now() + Duration::from_secs(5);
+        while crate::store::populated(&slice.dir) != Ok(true) {
+            assert!(Instant::now() < end, "replacement never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (active, payload)
     }
 
     #[test]

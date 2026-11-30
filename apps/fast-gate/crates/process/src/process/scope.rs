@@ -25,6 +25,7 @@ mod retire_unit;
 mod target_io;
 pub use claim::SliceClaim;
 use claim::{Identity, Observed};
+pub use retire_unit::collect_invocation;
 use retire_unit::stop_object;
 
 /// The run's own slice, the parent of every target's.

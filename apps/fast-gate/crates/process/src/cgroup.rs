@@ -3,7 +3,7 @@
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fstat, openat};
 use rustix::io::Errno;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::time::Instant;
 
 static IO: crate::io_pool::IoPool = crate::io_pool::IoPool::new("fast-gate-cgroup");
@@ -38,8 +38,22 @@ pub(crate) fn child(parent: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd>
     )
 }
 
-pub(crate) fn unlinked(group: &OwnedFd) -> bool {
+/// Whether this pinned directory is gone. Call from a bounded filesystem worker.
+pub fn unlinked(group: &OwnedFd) -> bool {
     fstat(group).is_ok_and(|stat| stat.st_nlink == 0)
+}
+
+/// Kill the tree of this pinned inode. The caller waits for this operation on a bounded worker.
+pub fn kill_pinned(group: &OwnedFd, deadline: Instant) -> io::Result<()> {
+    crate::io_pool::check_time(deadline)?;
+    let file = openat(
+        group,
+        "cgroup.kill",
+        OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    crate::io_pool::check_time(deadline)?;
+    std::fs::File::from(file).write_all(b"1")
 }
 
 /// Read a retirement counter from a verified directory. `None` proves that exact cgroup was

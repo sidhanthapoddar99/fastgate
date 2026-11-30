@@ -1,11 +1,10 @@
 //! Operations on a target's cgroup, resolved only beneath the verified parent slice.
 
 use super::Slice;
-use crate::{cgroup, io_pool};
+use crate::cgroup;
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags, openat};
 use rustix::io::Errno;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,16 +46,10 @@ impl Slice {
     pub(crate) fn kill_until(&self, deadline: Instant) -> io::Result<bool> {
         self.with_group(deadline, move |group| {
             let Some(group) = group else { return Ok(false) };
-            io_pool::check_time(deadline)?;
-            let fd = openat(
-                &group,
-                "cgroup.kill",
-                OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            );
-            let Ok(fd) = fd else { return Ok(false) };
-            io_pool::check_time(deadline)?;
-            Ok(std::fs::File::from(fd).write_all(b"1").is_ok())
+            match cgroup::kill_pinned(&group, deadline) {
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(e),
+                result => Ok(result.is_ok()),
+            }
         })
     }
 
