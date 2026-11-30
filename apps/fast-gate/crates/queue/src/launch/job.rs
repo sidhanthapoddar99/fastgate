@@ -20,9 +20,11 @@ impl AdmittedJob {
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
         let deadline = self.0.store.job_deadline(&self.grant().registration)?;
+        let cutoff = fast_gate_process::deadline::MonotonicDeadline::from_instant(deadline)
+            .ok_or_else(super::watch::clock_limit)?;
         self.0.launch_with_creator(
             argv,
-            StartWait::Until(deadline),
+            StartWait::Until(cutoff),
             Some(input),
             setup,
             Slice::create,

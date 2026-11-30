@@ -3,7 +3,7 @@ use crate::machine::Machine;
 use crate::store::{Presence, liveness};
 use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Wait};
 
-fn planned(root: &Path) -> (Store, Lease, Slice) {
+pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
     assert!(scope::available(), "the monitor proof needs a user manager");
     use std::os::unix::fs::DirBuilderExt;
     let private = root.join("fastgate");
@@ -16,7 +16,15 @@ fn planned(root: &Path) -> (Store, Lease, Slice) {
     let mut queue = Queue::new(store.clone(), limits);
     queue.scopes = false;
     queue.probe = Probe::Fixed(Machine::fixed(16, 128 << 30, 128 << 30));
-    let run = RunId::new("pending-monitor").expect("id");
+    let label = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("fixture root");
+    let run = RunId::new(&format!(
+        "pending-monitor-{}",
+        label.trim_start_matches('.')
+    ))
+    .expect("id");
     let mut lease = queue
         .admit(
             Request {

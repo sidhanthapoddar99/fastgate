@@ -8,7 +8,10 @@ use super::{LaneSource, unavailable};
 use crate::view::{Reads, RecipeKey};
 use crate::{Cache, Candidate, Context, Input, Lookup, Prepared, Unkeyable, key::feed};
 use fast_gate_observe::{Recorder, RunIdentity};
-use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending};
+use fast_gate_process::{
+    deadline::MonotonicDeadline,
+    sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending},
+};
 use fast_gate_queue::{Ended, Launch, Lease};
 use sha2::{Digest, Sha256};
 use std::{
@@ -173,6 +176,8 @@ impl PreparedCommand<'_> {
     /// The caller cannot attach a trace, verdict or completion from another execution.
     pub fn execute(self, lease: &mut Lease, deadline: Instant) -> Result<Candidate, Unkeyable> {
         let deadline = deadline.min(self.source.deadline);
+        let cutoff = MonotonicDeadline::from_instant(deadline)
+            .ok_or_else(|| Unkeyable("the protected deadline is out of range".into()))?;
         if lease.registration() != *self.source.grant.registration() {
             return Err(Unkeyable(
                 "the prepared command belongs to another queue lease".into(),
@@ -206,9 +211,9 @@ impl PreparedCommand<'_> {
             .begin(Some(deadline))
             .map_err(unavailable)?
             .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
-        let mut launch = self.launch(&program, &trace, deadline)?;
-        let started = start(self.source.grant, lease, &mut launch, deadline)?;
-        let authorized = self.source.grant.authorize_launch(launch, deadline);
+        let mut launch = self.launch(&program, &trace, deadline, cutoff)?;
+        let started = start(self.source.grant, lease, &mut launch)?;
+        let authorized = self.source.grant.authorize_launch(launch);
         let finished = started
             .wait_until(deadline)
             .map_err(|_| Unkeyable("the protected command could not retire".into()))?;
@@ -249,6 +254,7 @@ impl PreparedCommand<'_> {
         program: &Path,
         trace: &fast_gate_observe::Trace,
         deadline: Instant,
+        cutoff: MonotonicDeadline,
     ) -> Result<Pending, Unkeyable> {
         let mount = self
             .source
@@ -270,6 +276,7 @@ impl PreparedCommand<'_> {
                 trace_output: Some(writer),
             },
             &tracer,
+            cutoff,
         )
         .map_err(unavailable)
     }
@@ -286,7 +293,6 @@ fn start(
     grant: &fast_gate_queue::lanes::SourceGrant<'_>,
     lease: &mut Lease,
     launch: &mut Pending,
-    deadline: Instant,
 ) -> Result<Box<fast_gate_queue::launch::Started>, Unkeyable> {
     let stdin = launch.take_stdin().map_err(unavailable)?;
     let stderr = launch.take_stderr();
@@ -296,7 +302,7 @@ fn start(
         |cmd| {
             cmd.stdin(stdin).stdout(Stdio::null()).stderr(stderr);
         },
-        deadline,
+        launch.cutoff(),
     ) {
         Ok(Launch::Started(started)) => Ok(started),
         _ => Err(Unkeyable(

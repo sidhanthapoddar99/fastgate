@@ -5,6 +5,12 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Point {
+    CapProbe,
+    AckCreate,
+    AckOwnerWrite,
+    AdmissionCheck,
+    ConfirmCheck,
+    StageWrite,
     ScopeFlush,
     StartupAck,
 }

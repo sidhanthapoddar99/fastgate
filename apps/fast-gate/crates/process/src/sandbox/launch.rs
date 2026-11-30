@@ -1,12 +1,15 @@
 //! Enter a provider's source mount and authorize one payload through a private socket.
 
 mod ambient;
+mod control;
 mod entry;
 mod environment;
 
 pub use ambient::DeclaredFacts;
 pub use entry::dispatch;
 
+use crate::deadline::MonotonicDeadline;
+use control::Control;
 use entry::{DISPATCH, EXECUTE, READY, Setup, TraceSink};
 use environment::{Environment, Variables};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
@@ -20,7 +23,6 @@ use std::{
     },
     path::Path,
     process::Stdio,
-    time::Instant,
 };
 
 use super::SharedMemoryBaseline;
@@ -48,6 +50,7 @@ pub struct Pending {
     environment: Environment,
     helper_digest: [u8; 32],
     machine: [u8; 32],
+    cutoff: MonotonicDeadline,
 }
 
 /// In-memory proof from the helper executing inside the verified source view.
@@ -66,7 +69,12 @@ impl Authorized {
 
 impl Pending {
     /// The tracer, if requested, runs inside the namespace and outside the restricted payload.
-    pub fn new(command: &Command<'_>, trace: &[String]) -> io::Result<Self> {
+    pub fn new(
+        command: &Command<'_>,
+        trace: &[String],
+        cutoff: MonotonicDeadline,
+    ) -> io::Result<Self> {
+        cutoff.time_left()?;
         if let Some(machine) = command.machine {
             machine.verify_env(command.environment)?;
         }
@@ -77,6 +85,7 @@ impl Pending {
             .transpose()?;
         let config = serde_json::to_string(&Setup {
             root: command.logical_root.to_owned(),
+            cutoff,
             shm: SharedMemoryBaseline::capture()?,
             shm_limit: command.private_shm_bytes,
             declare_machine: command.machine.is_some(),
@@ -161,6 +170,7 @@ impl Pending {
             environment,
             helper_digest: command.helper_digest,
             machine: command.machine.map_or([0; 32], DeclaredFacts::machine),
+            cutoff,
         })
     }
 
@@ -182,19 +192,26 @@ impl Pending {
             .map_or_else(Stdio::null, Stdio::from)
     }
 
+    pub fn cutoff(&self) -> MonotonicDeadline {
+        self.cutoff
+    }
+
     /// The provider checks the actual directory descriptor before allowing the child to exec.
     /// Retain the returned descriptor until verified retirement.
     pub fn authorize(
-        mut self,
-        deadline: Instant,
+        self,
         check: impl FnOnce(&OwnedFd) -> io::Result<()>,
     ) -> io::Result<Authorized> {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || self.child.is_some() {
-            return Err(io::ErrorKind::TimedOut.into());
+        if self.child.is_some() {
+            return Err(io::Error::other(
+                "the protected control socket was not attached",
+            ));
         }
-        self.supervisor.set_read_timeout(Some(left))?;
-        let (root, helper, machine) = receive_root(&self.supervisor)?;
+        let mut control = Control {
+            stream: &self.supervisor,
+            cutoff: self.cutoff,
+        };
+        let (root, helper, machine) = receive_root(&control)?;
         if helper != self.helper_digest {
             return Err(io::Error::other("the protected helper image changed"));
         }
@@ -204,13 +221,8 @@ impl Pending {
             ));
         }
         check(&root)?;
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        self.supervisor.set_write_timeout(Some(left))?;
-        self.supervisor.write_all(&[EXECUTE])?;
-        self.environment.write(&mut self.supervisor)?;
+        control.write_all(&[EXECUTE])?;
+        self.environment.write(&mut control)?;
         Ok(Authorized {
             _root: root,
             helper,
@@ -219,15 +231,19 @@ impl Pending {
     }
 }
 
-fn receive_root(controller: &UnixStream) -> io::Result<(OwnedFd, [u8; 32], [u8; 32])> {
+fn receive_root(control_socket: &Control<'_>) -> io::Result<(OwnedFd, [u8; 32], [u8; 32])> {
     let mut capacity = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = RecvAncillaryBuffer::new(&mut capacity);
     let mut bytes = [0; 65];
-    let message = recvmsg(
-        controller,
-        &mut [IoSliceMut::new(&mut bytes)],
-        &mut control,
-        RecvFlags::CMSG_CLOEXEC,
+    control_socket.before_read()?;
+    let message = control_socket.finish(
+        recvmsg(
+            control_socket.stream,
+            &mut [IoSliceMut::new(&mut bytes)],
+            &mut control,
+            RecvFlags::CMSG_CLOEXEC,
+        )
+        .map_err(io::Error::from),
     )?;
     let ready = message.bytes == bytes.len()
         && bytes[0] == READY

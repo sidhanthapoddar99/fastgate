@@ -23,6 +23,31 @@ impl Store {
         self.admission_until(end.map_or(limit, |end| end.min(limit)))
     }
 
+    /// The legacy lock serializes both queue layouts. Validate the selected layout on the
+    /// caller's bounded reader after it owns the lock, so a stalled read cannot retain it.
+    pub(crate) fn lock_for_lane(
+        &self,
+        cutoff: crate::bounded_io::MonotonicDeadline,
+    ) -> fast_gate_diag::Result<Admission> {
+        let end = cutoff.advisory(|| {}).ok_or_else(|| {
+            io(
+                &self.root,
+                "locked",
+                &std::io::ErrorKind::InvalidInput.into(),
+            )
+        })?;
+        let legacy = match &self.kind {
+            StoreKind::Jobs(ledger) => ledger.legacy_for_lock(),
+            StoreKind::Legacy => self,
+        };
+        legacy.admission_until_checked(end, &|| {
+            cutoff
+                .time_left()
+                .map(|_| ())
+                .map_err(|e| io(&self.root, "locked", &e))
+        })
+    }
+
     pub(crate) fn admission_until(&self, end: Instant) -> fast_gate_diag::Result<Admission> {
         self.admission_until_checked(end, &|| Ok(()))
     }

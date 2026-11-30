@@ -233,6 +233,16 @@ impl Store {
             .ok_or_else(|| refused(&registration.run, "its job deadline expired or is missing"))
     }
 
+    pub(crate) fn check_lane_registration(&self, registration: &Registration) -> Result<()> {
+        if self.granted_job(registration)?.is_some() {
+            return Err(refused(
+                &registration.run,
+                "the prepared job handoff is missing",
+            ));
+        }
+        Ok(())
+    }
+
     /// Pair the exact grant and prepared input with a unique, starter-owned launch receipt.
     pub(crate) fn reserve_job_launch(
         &self,

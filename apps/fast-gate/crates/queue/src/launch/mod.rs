@@ -17,6 +17,7 @@ mod ack;
 mod handoff;
 mod job;
 mod job_interrupt;
+mod lane_start;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
@@ -162,8 +163,7 @@ fn bind_lane_scope(
 ) -> std::io::Result<()> {
     let slice =
         slice.ok_or_else(|| std::io::Error::other("lane launch requires an owned slice"))?;
-    let budget = cutoff.advisory(|| {}).ok_or(rustix::io::Errno::OVERFLOW)?;
-    crate::bounded_io::within(Some(budget), || {
+    crate::bounded_io::within_cutoff(Some(cutoff), || {
         let path = slice.dir();
         while !cutoff.expired() {
             if let Ok(owned) = slice.bind_ownership(owned)
@@ -253,32 +253,76 @@ impl Lease {
         } else {
             wait
         };
+        crate::bounded_io::within_cutoff(wait.cutoff(), || {
+            self.launch_in_window(argv, wait, job_input, setup, create, gate)
+        })
+    }
+
+    fn launch_in_window(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWindow,
+        job_input: Option<&str>,
+        setup: impl FnOnce(&mut Command),
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+        gate: Option<&mut LaneGate<'_>>,
+    ) -> fast_gate_diag::Result<Launch> {
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
-        let cap = match &slice {
-            Some(_) => Some(self.slice_cap()?),
-            None => None,
-        };
+        let lane = wait
+            .lane_cutoff()
+            .map(|cutoff| -> fast_gate_diag::Result<_> {
+                let slice = slice.as_ref().filter(|_| owns).ok_or_else(|| {
+                    Box::new(Diagnostic::error(
+                        &code::COMMAND_NOT_RUN,
+                        "lane launch requires an owned slice and registration",
+                    ))
+                })?;
+                Ok((slice, cutoff))
+            })
+            .transpose()?;
         let deadline = wait.deadline()?;
-        check_time(deadline, None)?;
-        let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
+        let (cap, ack) = match lane {
+            Some((_, cutoff)) => (
+                Some(lane_start::cap(self, cutoff)?),
+                ack::reserve_lane_ack(&store, &registration, cutoff)?,
+            ),
+            None => (
+                slice.as_ref().map(|_| self.slice_cap()).transpose()?,
+                reserve_ack(&store, &registration)?,
+            ),
+        };
         let ack_name = ack_name(&ack);
-        let marked = crate::bounded_io::within(deadline, || {
-            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input)
-        });
-        match marked {
-            Ok(true) => {}
-            other => {
-                let _ = std::fs::remove_file(&ack);
-                check_time(deadline, None)?;
-                other?;
-                return Ok(Launch::Cancelled);
+        let update = || {
+            lane.map(|(slice, cutoff)| lane_start::Update {
+                store: &store,
+                registration: &registration,
+                ack: ack_name,
+                slice,
+                cutoff,
+            })
+        };
+        let marked = match update() {
+            Some(update) => update.apply(None),
+            None => {
+                self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input)
             }
+        };
+        if !matches!(marked, Ok(true)) {
+            // A bounded write may still hold the lane record. Leave its unapproved ACK for reaping.
+            if lane.is_none() {
+                let _ = std::fs::remove_file(&ack);
+            }
+            wait.check_lane_cutoff()?;
+            check_time(deadline, None)?;
+            marked?;
+            return Ok(Launch::Cancelled);
         }
+        wait.check_lane_cutoff()?;
         check_time(deadline, None)?;
         // The claim is recoverable even if the manager commits the create without replying.
-        let created = crate::bounded_io::within(deadline, || {
+        let created =
             slice
                 .as_ref()
                 .zip(cap)
@@ -289,21 +333,18 @@ impl Lease {
                         cap,
                         scope::weight(self.record().ticket.who.class),
                     )
-                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why).into())
-                })
-        });
-        let slice_ownership = match created {
-            Ok(owned) => owned,
-            Err(d) => {
-                check_time(deadline, None)?;
-                return Err(d);
+                    .map_err(|why| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why)))
+                });
+        wait.check_lane_cutoff()?;
+        let slice_ownership = created?;
+        let confirmed = match (update(), &slice) {
+            (Some(update), _) => update.apply(Some(slice_ownership.clone()))?,
+            (None, Some(slice)) => {
+                self.confirm_slice(slice, &registration, ack_name, &slice_ownership, deadline)?
             }
+            (None, None) => true,
         };
-        if let Some(slice) = &slice
-            && !crate::bounded_io::within(deadline, || {
-                self.confirm_slice(slice, &registration, ack_name, &slice_ownership, deadline)
-            })?
-        {
+        if !confirmed {
             return Ok(Launch::Cancelled);
         }
         // If the launcher fails to start, the record and monitor claim let a later sweep
@@ -355,9 +396,7 @@ impl Lease {
             fast_gate_process::client::stop(child);
             return Err(not_started(&program, &error));
         }
-        if let Err(e) = crate::bounded_io::within(deadline, || {
-            AckFile::authorize(ack, self.record().ticket.seq, wait.lane_cutoff())
-        }) {
+        if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq, wait.lane_cutoff()) {
             fast_gate_process::client::stop(child);
             return Err(crate::store::io(ack, "authorized", &e));
         }
@@ -561,4 +600,4 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

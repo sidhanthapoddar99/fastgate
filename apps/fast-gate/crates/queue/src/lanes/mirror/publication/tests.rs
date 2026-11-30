@@ -309,6 +309,124 @@ fn managed_cargo_binds_the_cwd_and_manifest_to_its_granted_source() {
     published.retire(&mut pins).unwrap();
 }
 
+#[test]
+#[ignore = "requires a protected FUSE publication and a user systemd manager"]
+fn a_stalled_source_grant_start_spends_only_its_cutoff() {
+    use crate::bounded_io::stalls::Point;
+    use crate::lanes::SourceIntent;
+    let (temp, lane, _, _) = fixture();
+    let (store, mut lease, _) = crate::launch::tests::planned(temp.path());
+    use std::os::unix::fs::DirBuilderExt;
+    let lane_root = temp.path().join("lane");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&lane_root)
+        .unwrap();
+    let control = lane_root.join("control");
+    fs::create_dir(&control).unwrap();
+    let mut pins = LanePins::open(
+        lane,
+        crate::RunId::new("startup-stalls").unwrap(),
+        &control,
+        MountIntent::plan(&control).unwrap().parent_identity(),
+    )
+    .unwrap();
+    let owner = lease.registration();
+    let generation = pins.begin_write(owner.clone()).unwrap();
+    let root = File::open(&lane_root).unwrap();
+    let mut mirror = Mirror::create(
+        &mut pins,
+        (&generation, &owner),
+        &root,
+        OsStr::new("staging"),
+    )
+    .unwrap();
+    let snapshot = Snapshot::new([file("keep", b"proof")]).unwrap();
+    mirror.prepare(&generation, &snapshot).unwrap();
+    let plan = MountIntent::plan(&lane_root).unwrap();
+    pins.expect_source(
+        &generation,
+        &owner,
+        SourceIntent {
+            manifest: snapshot.manifest().digest(),
+            policy: [11; 32],
+            logical_root: VIEW.into(),
+        },
+    )
+    .unwrap();
+    let mut published = mirror
+        .publish(
+            &mut pins,
+            (&generation, &owner),
+            &plan,
+            Path::new(VIEW),
+            [11; 32],
+            CAP,
+        )
+        .unwrap();
+    let source = published.claim(&pins, &owner).unwrap();
+    for point in [
+        Point::CapProbe,
+        Point::AckCreate,
+        Point::AckOwnerWrite,
+        Point::AdmissionCheck,
+        Point::StageWrite,
+    ] {
+        assert_start_stall(&source, &store, &mut lease, point);
+    }
+    assert_start_stall(&source, &store, &mut lease, Point::ConfirmCheck);
+    drop(source);
+    pins.publish(&generation, &owner, []).unwrap();
+    published.retire(&mut pins).unwrap();
+    lease.release().unwrap();
+}
+
+fn assert_start_stall(
+    source: &SourceGrant<'_>,
+    store: &crate::store::Store,
+    lease: &mut crate::Lease,
+    point: crate::bounded_io::stalls::Point,
+) {
+    use crate::bounded_io::MonotonicDeadline;
+    use std::time::Instant;
+    let ready = store.root().join("stalled-launch-payload");
+    use crate::bounded_io::stalls::Point;
+    let confirm = point == Point::ConfirmCheck;
+    let budget = if confirm {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_millis(350)
+    };
+    let cutoff = MonotonicDeadline::after(budget).unwrap();
+    let started = Instant::now();
+    let (error, resume) = crate::bounded_io::stalls::with(point, || {
+        source
+            .launch_before(
+                lease,
+                &["/usr/bin/touch".into(), ready.clone().into_os_string()],
+                |_| panic!("the stalled start reached launcher setup"),
+                cutoff,
+            )
+            .expect_err("decline the stalled start")
+    });
+    assert!(error.cause.contains("deadline"), "{error:?}");
+    assert!(started.elapsed() < budget + Duration::from_secs(1));
+    assert!(!ready.exists());
+    let admission = store
+        .admission_until(Instant::now() + Duration::from_millis(800))
+        .expect("the paused worker must leave unrelated admission available");
+    let record = store.launch_record(lease.run()).unwrap().unwrap();
+    let expected = if confirm {
+        crate::store::Stage::Launching
+    } else {
+        crate::store::Stage::Admitted
+    };
+    assert_eq!(record.stage, expected);
+    assert!(record.slice.is_none());
+    admission.release().unwrap();
+    resume.release();
+}
+
 fn advance_and_evict(
     mirror: &mut Mirror,
     mut cached: CachedSource,

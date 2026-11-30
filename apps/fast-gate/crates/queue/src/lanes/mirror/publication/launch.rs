@@ -4,7 +4,10 @@ use super::{EnteredSource, SourceGrant, check_projection};
 use crate::{Launch, Lease, launch::StartWait};
 use fast_gate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fast_gate_observe::probe;
-use fast_gate_process::sandbox::launch::{Authorized, Pending};
+use fast_gate_process::{
+    deadline::MonotonicDeadline,
+    sandbox::launch::{Authorized, Pending},
+};
 use rustix::{fd::AsFd, io::Errno};
 use std::{collections::BTreeMap, ffi::OsString, io, process::Command, sync::Arc, time::Instant};
 
@@ -15,9 +18,9 @@ impl SourceGrant<'_> {
         lease: &mut Lease,
         argv: &[OsString],
         setup: impl FnOnce(&mut Command),
-        deadline: Instant,
+        cutoff: MonotonicDeadline,
     ) -> fast_gate_diag::Result<Launch> {
-        probe::remaining(deadline).map_err(|_| {
+        cutoff.time_left().map_err(|_| {
             Box::new(Diagnostic::error(
                 &COMMAND_NOT_RUN,
                 "the protected launch deadline expired",
@@ -33,7 +36,7 @@ impl SourceGrant<'_> {
             self.generation(),
             lease,
             argv,
-            StartWait::Until(deadline),
+            StartWait::Until(cutoff),
             |command| {
                 // Keep the manager locator for the outer supervisor. The protected
                 // helper receives the sealed payload environment on its control socket.
@@ -69,14 +72,21 @@ impl SourceGrant<'_> {
     }
 
     /// Hold the helper's root descriptor through the exact supervisor's verified retirement.
-    pub fn authorize_launch(
-        &self,
-        launch: Pending,
-        deadline: Instant,
-    ) -> io::Result<SourceExecution<'_>> {
+    pub fn authorize_launch(&self, launch: Pending) -> io::Result<SourceExecution<'_>> {
+        let cutoff = launch.cutoff();
         let mut entered = None;
-        let launch = launch.authorize(deadline, |root| {
-            entered = Some(self.verify_entered_before(root, deadline)?);
+        let launch = launch.authorize(|root| {
+            let root = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
+            let expected = self.provider_root();
+            let tree = Arc::clone(self.source.tree.as_ref().ok_or(Errno::STALE)?);
+            let identity = crate::bounded_io::read_before(cutoff, move || {
+                let deadline = cutoff.advisory(|| {}).ok_or(Errno::OVERFLOW)?;
+                check_projection(root, expected, tree.paths(), Some(deadline))
+            })?;
+            entered = Some(EnteredSource {
+                identity,
+                grant: self,
+            });
             Ok(())
         })?;
         Ok(SourceExecution {

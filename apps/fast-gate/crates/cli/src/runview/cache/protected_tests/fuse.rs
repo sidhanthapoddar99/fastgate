@@ -2,7 +2,10 @@ mod directory;
 
 use super::*;
 use fast_gate_cache::{CommandRecipe, LaneSource};
-use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, Pending};
+use fast_gate_process::{
+    deadline::MonotonicDeadline,
+    sandbox::launch::{Command, DeclaredFacts, Pending},
+};
 use fast_gate_queue::{
     Lease,
     lanes::{
@@ -474,7 +477,7 @@ fn probe_mount_id(provider: &Path) -> Vec<u8> {
 }
 
 fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
-    let mut launch = pending(grant, recipe, None);
+    let mut launch = pending(grant, recipe, None, Duration::from_secs(15));
     let (_other, duplex) = UnixStream::pair().unwrap();
     let started = start_fixture(
         grant,
@@ -483,16 +486,16 @@ fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecip
         Stdio::from(OwnedFd::from(duplex)),
         Stdio::null(),
     );
-    let proof = grant.authorize_launch(launch, Instant::now() + Duration::from_secs(15));
+    let proof = grant.authorize_launch(launch);
     let finished = started.wait().unwrap();
     assert!(proof.is_err(), "a duplex descriptor must fail before READY");
     assert!(matches!(finished.ended, Ended::Exited(status) if !status.success()));
 }
 
 fn deny_wrong_machine(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
-    let mut launch = pending(grant, recipe, None);
+    let mut launch = pending(grant, recipe, None, Duration::from_secs(15));
     let started = start_fixture(grant, lease, &mut launch, Stdio::null(), Stdio::null());
-    let proof = launch.authorize(Instant::now() + Duration::from_secs(10), |_| {
+    let proof = launch.authorize(|_| {
         panic!("differing machine facts must stop authorization before the root check")
     });
     let why = proof.err().expect("the entered memory limit differs");
@@ -515,7 +518,7 @@ fn start_fixture(
             |cmd| {
                 cmd.stdin(stdin).stdout(stdout).stderr(stderr);
             },
-            Instant::now() + Duration::from_secs(15),
+            launch.cutoff(),
         )
         .unwrap()
     else {
@@ -528,6 +531,7 @@ fn pending(
     grant: &SourceGrant<'_>,
     recipe: &CommandRecipe<'_>,
     trace_output: Option<BorrowedFd<'_>>,
+    budget: Duration,
 ) -> Pending {
     let mount = grant.mount_request(CAP).unwrap();
     Pending::new(
@@ -544,6 +548,7 @@ fn pending(
             trace_output,
         },
         &[],
+        MonotonicDeadline::after(budget).unwrap(),
     )
     .unwrap()
 }
@@ -551,7 +556,12 @@ fn pending(
 fn deny_replaced_trace(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
     let (_input, expected) = std::io::pipe().unwrap();
     let (_replacement_input, replacement) = std::io::pipe().unwrap();
-    let mut launch = pending(grant, recipe, Some(expected.as_fd()));
+    let mut launch = pending(
+        grant,
+        recipe,
+        Some(expected.as_fd()),
+        Duration::from_secs(15),
+    );
     let started = start_fixture(
         grant,
         lease,
@@ -559,9 +569,8 @@ fn deny_replaced_trace(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &Comm
         Stdio::null(),
         Stdio::from(replacement),
     );
-    let proof = launch.authorize(Instant::now() + Duration::from_secs(10), |_| {
-        panic!("a different inherited trace writer must stop before READY")
-    });
+    let proof =
+        launch.authorize(|_| panic!("a different inherited trace writer must stop before READY"));
     assert!(proof.is_err());
     assert!(matches!(started.wait().unwrap().ended, Ended::Exited(status) if !status.success()));
 }
@@ -571,12 +580,12 @@ fn deny_stalled_authorization(
     grant: &SourceGrant<'_>,
     recipe: &CommandRecipe<'_>,
 ) {
-    let mut launch = pending(grant, recipe, None);
+    let mut launch = pending(grant, recipe, None, Duration::from_secs(3));
     let started = start_fixture(grant, lease, &mut launch, Stdio::null(), Stdio::null());
     let (release, held) = std::sync::mpsc::sync_channel(1);
     let mut ready = false;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let proof = launch.authorize(deadline, |root| {
+    let deadline = launch.cutoff().advisory(|| {}).unwrap();
+    let proof = launch.authorize(|root| {
         ready = true;
         let mount_pin = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
         fast_gate_observe::probe::within(deadline, move || {

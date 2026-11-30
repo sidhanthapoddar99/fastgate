@@ -1,6 +1,7 @@
 //! The trusted child entered by the namespace launcher before it authorizes the payload.
 
-use super::{ambient, environment};
+use super::{ambient, control::Control, environment};
+use crate::deadline::MonotonicDeadline;
 use crate::sandbox::{self, AccessMode, Grant, SharedMemoryBaseline};
 use rustix::fs::{self, Dir, FileType, OFlags};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
@@ -25,6 +26,7 @@ pub(super) const EXECUTE: u8 = b'E';
 #[derive(Deserialize, Serialize)]
 pub(super) struct Setup {
     pub root: PathBuf,
+    pub cutoff: MonotonicDeadline,
     pub shm: SharedMemoryBaseline,
     pub shm_limit: NonZeroU64,
     pub declare_machine: bool,
@@ -83,6 +85,7 @@ pub fn dispatch() -> Option<ExitCode> {
 }
 
 fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io::Result<()> {
+    setup.cutoff.time_left()?;
     clean_descriptors(Dir::new(File::open("/proc/self/fd")?)?)?;
     if let Some(trace) = setup.trace {
         trace.close_for_payload()?;
@@ -99,7 +102,11 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let fd = rustix::io::fcntl_dupfd_cloexec(std::io::stdin(), 3)?;
-    let mut controller = UnixStream::from(fd);
+    let controller = UnixStream::from(fd);
+    let mut control = Control {
+        stream: &controller,
+        cutoff: setup.cutoff,
+    };
     let root = File::open(&setup.root)?;
     let shm = setup.shm.verify_private(setup.shm_limit)?;
     let null = File::open("/dev/null")?;
@@ -124,23 +131,30 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
             access: AccessMode::Null,
         },
     ])?;
-    report_root(&controller, &root, digest, machine)?;
-    let mut reply = [0];
-    controller.read_exact(&mut reply)?;
-    if reply != [EXECUTE] {
-        return Err(io::Error::other("the supervisor did not authorize exec"));
-    }
-    let environment = environment::read(&mut controller)?;
+    report_root(&control, &root, digest, machine)?;
+    let environment = receive_permission(&mut control)?;
     sandbox::replace_stdin(null.as_fd())?;
     drop((controller, root, shm, null));
     verify_null(std::io::stdin(), OFlags::RDONLY)?;
     verify_outputs()?;
     clean_descriptors(descriptors)?;
-    Err(Command::new(program)
-        .args(argv)
-        .env_clear()
-        .envs(environment)
-        .exec())
+    let mut command = Command::new(program);
+    command.args(argv).env_clear().envs(environment);
+    exec_before(&mut command, setup.cutoff)
+}
+
+fn receive_permission(control: &mut Control<'_>) -> io::Result<environment::Variables> {
+    let mut reply = [0];
+    control.read_exact(&mut reply)?;
+    if reply != [EXECUTE] {
+        return Err(io::Error::other("the supervisor did not authorize exec"));
+    }
+    environment::read(control)
+}
+
+fn exec_before(command: &mut Command, cutoff: MonotonicDeadline) -> io::Result<()> {
+    cutoff.time_left()?;
+    Err(command.exec())
 }
 
 fn current_image() -> io::Result<[u8; 32]> {
@@ -158,7 +172,7 @@ fn current_image() -> io::Result<[u8; 32]> {
 }
 
 fn report_root(
-    controller: &UnixStream,
+    controller: &Control<'_>,
     root: &File,
     helper: [u8; 32],
     machine: [u8; 32],
@@ -169,14 +183,18 @@ fn report_root(
     let mut ready = [READY; 65];
     ready[1..33].copy_from_slice(&helper);
     ready[33..].copy_from_slice(&machine);
-    if !message.push(SendAncillaryMessage::ScmRights(&fds))
-        || sendmsg(
-            controller,
-            &[IoSlice::new(&ready)],
-            &mut message,
-            SendFlags::empty(),
-        )? != ready.len()
-    {
+    controller.before_write()?;
+    let sent = message.push(SendAncillaryMessage::ScmRights(&fds))
+        && controller.finish(
+            sendmsg(
+                controller.stream,
+                &[IoSlice::new(&ready)],
+                &mut message,
+                SendFlags::empty(),
+            )
+            .map_err(io::Error::from),
+        )? == ready.len();
+    if !sent {
         return Err(io::Error::other(
             "could not report the entered mount descriptor",
         ));
@@ -217,3 +235,6 @@ fn verify_null(fd: impl AsFd, access: OFlags) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
