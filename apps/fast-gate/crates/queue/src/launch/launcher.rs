@@ -313,7 +313,7 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
-        let deadline = self.wait.deadline();
+        let deadline = self.wait.deadline().map_err(|d| d.cause)?;
         let prepared =
             crate::bounded_io::within(deadline, || self.prepare(store, asked, temp_root, deadline));
         let Some(resources) = prepared.map_err(|why| timed_why(deadline, why))? else {

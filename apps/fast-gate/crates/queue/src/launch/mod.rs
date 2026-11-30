@@ -163,7 +163,7 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
-        let wait = wait.begin();
+        let wait = wait.begin()?;
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
@@ -171,7 +171,7 @@ impl Lease {
             Some(_) => Some(self.slice_cap()?),
             None => None,
         };
-        let deadline = wait.deadline();
+        let deadline = wait.deadline()?;
         check_time(deadline, None)?;
         let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
         let ack_name = ack_name(&ack);
@@ -246,7 +246,7 @@ impl Lease {
         wait: StartWindow,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
-        let deadline = wait.deadline();
+        let deadline = wait.deadline()?;
         check_time(deadline, None)?;
         let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);

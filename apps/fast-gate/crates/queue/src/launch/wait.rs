@@ -155,7 +155,7 @@ impl Started {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let mut peak: Option<u64> = None;
         let mut startup = Startup::Opening(self.began + START_TIMEOUT);
-        let memory = self.start_window.deadline();
+        let memory = self.start_window.deadline()?;
         loop {
             if interrupted() && self.owns && !self.store.cancelled(&self.registration)? {
                 let _admission = self.store.admission()?;
