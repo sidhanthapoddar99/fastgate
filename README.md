@@ -49,10 +49,11 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 
 ### Command CPU width
 
-A command target requests one CPU by default. Set `threads` to a positive
-integer to reserve more. The queue uses the configured width for this job
-and refuses requests that cannot fit the machine reserve or the project's
-CPU cap. This Web Workspace target requests three CPUs.
+Set a command target's `threads` to a positive integer to request that many
+CPUs. The queue applies the machine reserve and project and checkout caps.
+Without `threads`, a lone or serial run still takes the available share,
+and each command in a parallel graph requests one CPU. This Web Workspace
+target requests three CPUs.
 
 ```toml
 [target.web-workspace]
@@ -61,11 +62,13 @@ command = ["./ctl", "test", "web-workspace"]
 threads = 3
 ```
 
-The queue sets `FASTGATE_LEASE_THREADS` to the actual grant. The command
-can use it to size its own workers, for example with
-`bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`. With a strict
-target environment, list the variable in the target's `audit.environment`.
-A serial run can hold a single lease shared by its targets.
+The queue supplies `FASTGATE_LEASE_THREADS` from the verified lease. Set
+`threads` to limit the value this command sees even when a serial or nested
+run shares a wider lease. A nested run refuses a command that needs more
+CPUs than its enclosing lease holds. The command can size its own workers
+with `bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`. With a
+strict target environment, list the variable in `audit.environment`.
+The CPU setting does not change the memory request.
 
 ### Command result cache configuration
 

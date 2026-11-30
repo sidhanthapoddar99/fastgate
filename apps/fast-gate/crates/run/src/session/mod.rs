@@ -345,8 +345,13 @@ fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
 }
 
 /// A step and every part can exchange inputs through private scratch.
-fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let mut env = env.clone();
+fn run_env(
+    req: &Request<'_>,
+    configured: &BTreeMap<String, String>,
+    share: &dyn Share,
+) -> BTreeMap<String, String> {
+    let mut env: BTreeMap<_, _> = share.lease_env().iter().cloned().collect();
+    env.extend(configured.clone());
     env.insert(
         "FASTGATE_RUN_DIR".to_owned(),
         req.staging

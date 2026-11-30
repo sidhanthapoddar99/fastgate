@@ -115,10 +115,10 @@ fn native_result_reuse_requires_explicit_project_settings() {
 }
 
 #[test]
-fn command_threads_are_positive_and_default_to_one() {
+fn command_threads_are_positive_when_set() {
     let dir = project(&[("fast-gate.toml", TARGET_ONLY)]);
     let loaded = load(Find::Upward(dir.path().into())).expect("default command");
-    assert_eq!(loaded.config.runs["t"].kind.command_width(), Some(1));
+    assert_eq!(loaded.config.runs["t"].kind.command_width(), None);
 
     let wide = format!("{TARGET_ONLY}threads = 3\n");
     let dir = project(&[("fast-gate.toml", &wide)]);
@@ -133,10 +133,20 @@ fn command_threads_are_positive_and_default_to_one() {
 }
 
 #[test]
-fn a_command_cannot_override_its_configured_lease_width() {
-    let config = format!("{TARGET_ONLY}threads = 3\nenv.FASTGATE_LEASE_THREADS = '9'\n");
-    let diags = errors(&[("fast-gate.toml", &config)]);
-    assert_eq!(places(&diags)[0].3, "target.t.env.FASTGATE_LEASE_THREADS");
+fn a_target_cannot_override_its_lease_width() {
+    for target in [
+        TARGET_ONLY,
+        "[target.t]\nrunner = 'rust'\n",
+        "[target.t]\nrung = 'lint'\nrunner = 'ruff'\nversion = '0.15.1'\n",
+    ] {
+        let config = format!("{target}env.FASTGATE_LEASE_THREADS = '9'\n");
+        let diags = errors(&[("fast-gate.toml", &config)]);
+        assert!(
+            places(&diags)
+                .iter()
+                .any(|(_, _, _, key)| key == "target.t.env.FASTGATE_LEASE_THREADS")
+        );
+    }
 }
 
 #[test]

@@ -71,7 +71,7 @@ impl RunKind {
     /// A command's exact CPU request. Rust runners take a share up to their ceiling.
     pub fn command_width(&self) -> Option<u32> {
         match self {
-            Self::Command { threads, .. } => Some(threads.map_or(1, NonZeroU32::get)),
+            Self::Command { threads, .. } => threads.map(NonZeroU32::get),
             _ => None,
         }
     }
@@ -349,14 +349,6 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
     if let Some(d) = command_fault(argv) {
         faults.push(d);
         return None;
-    }
-    if def.threads.is_some()
-        && let Some(value) = def.env.get("FASTGATE_LEASE_THREADS")
-    {
-        faults.push(value.diagnostic(
-            &codes::config::BAD_VALUE,
-            "FASTGATE_LEASE_THREADS comes from the queue grant",
-        ));
     }
     Some(RunKind::Command {
         argv: argv.value.clone(),

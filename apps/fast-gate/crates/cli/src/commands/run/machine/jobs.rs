@@ -598,7 +598,7 @@ impl Driver<'_, '_> {
 
 fn leaf_width(run: &fast_gate_config::Run) -> u32 {
     let max = match &run.kind {
-        RunKind::Command { .. } => return run.kind.command_width().expect("command width"),
+        RunKind::Command { .. } => return 1,
         RunKind::CargoTest(test) => test.threads,
         RunKind::Nextest(test) => test.threads,
         RunKind::Parts(_) => unreachable!("a part is a leaf"),

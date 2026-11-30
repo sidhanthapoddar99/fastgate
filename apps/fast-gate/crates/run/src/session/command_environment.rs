@@ -63,10 +63,9 @@ impl<'a> CommandEnvironment<'a> {
 
     pub fn stable(&self) -> Option<BTreeMap<String, String>> {
         let varies = |name: &str| {
-            matches!(
-                name,
-                "TMPDIR" | "FG_TEMP_CONTROL" | "FASTGATE_LEASE_THREADS"
-            ) || super::observation::unsafe_in_guard(name)
+            matches!(name, "TMPDIR" | "FG_TEMP_CONTROL")
+                || fast_gate_queue::LEASE_ENV_NAMES.contains(&name)
+                || super::observation::unsafe_in_guard(name)
         };
         if self.names.iter().any(|name| generated_name(name))
             || self
@@ -88,5 +87,5 @@ fn generated_name(name: &str) -> bool {
             | "FASTGATE_SLICE"
             | "FASTGATE_OUTPUT_GENERATION"
             | "FASTGATE_LOCAL_RUN_DIR"
-    )
+    ) || fast_gate_queue::LEASE_ENV_NAMES.contains(&name)
 }
