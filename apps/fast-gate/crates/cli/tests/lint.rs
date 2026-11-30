@@ -1,0 +1,134 @@
+//! The public changed-only check through Git, the queue and the native report parser.
+
+mod common;
+
+use common::{Sample, code, git};
+use std::fs;
+
+const RUFF: &str = r#"
+printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../calls.log
+case "$1" in --version) echo 'ruff 0.17.6'; exit 0 ;; esac
+case "$*" in *--show-files*) printf '%s\n' a.py b.py; exit 0 ;; esac
+out='[]'
+files=0
+exit_code=0
+for file in "$@"; do
+    case "$file" in
+        a.py|./a.py|b.py|./b.py)
+            files=$((files + 1))
+            printf '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: %s\n' "$file" >&2
+            if grep -q bad "$file"; then
+                out=$(printf '[{"code":"F401","filename":"%s","location":{"row":1,"column":1},"message":"bad","fix":null}]' "$file")
+                exit_code=1
+            fi
+            ;;
+    esac
+done
+printf '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked %s files in: 1ms\n' "$files" >&2
+printf '%s\n' "$out"
+exit "$exit_code"
+"#;
+
+fn fixture() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    fs::write(
+        root.join("fast-gate.toml"),
+        r#"[target.python]
+runner = "ruff"
+rung = "lint"
+version = "0.17.6"
+root = "app"
+paths = ["a.py", "b.py"]
+launcher = ["sh"]
+executable = "./ruff"
+reads = ["app/*.py"]
+"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("app")).unwrap();
+    fs::write(root.join("app/ruff"), RUFF).unwrap();
+    fs::write(root.join("app/a.py"), "original\n").unwrap();
+    fs::write(root.join("app/b.py"), "bad\n").unwrap();
+    fs::write(root.join("app/ruff.toml"), "").unwrap();
+    fs::write(
+        root.join(".git/info/exclude"),
+        ".fastgate-settings/\ncalls.log\n",
+    )
+    .unwrap();
+    git(root, &["add", "fast-gate.toml", "app"]);
+    git(root, &["commit", "-qm", "configure lint"]);
+    sample
+}
+
+#[test]
+fn a_working_tree_change_checks_only_its_file_under_the_lease() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    let (doc, output) = sample.json(&["lint"]);
+    assert_eq!(code(&output), 0, "{doc}");
+    assert_eq!(doc["base_ref"], "HEAD");
+    assert_eq!(doc["base"].as_str().unwrap().len(), 40);
+    assert_eq!(doc["outcome"], "checked", "{doc}");
+    assert_eq!(doc["units"][0]["checked"], 1, "{doc}");
+    let lease = doc["lease"].as_str().unwrap();
+    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    assert!(
+        calls
+            .lines()
+            .all(|line| line.starts_with(&format!("{lease} "))),
+        "{calls}"
+    );
+    let check = calls.lines().last().unwrap();
+    assert!(check.contains("a.py") && !check.contains("b.py"), "{calls}");
+}
+
+#[test]
+fn a_committed_change_uses_the_requested_base_and_returns_its_findings() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("app/a.py"), "bad\n").unwrap();
+    git(root, &["commit", "-qam", "change to lint"]);
+    let (clean, output) = sample.json(&["lint"]);
+    assert_eq!(code(&output), 0, "{clean}");
+    assert_eq!(clean["outcome"], "no-work", "{clean}");
+    assert!(!root.join("calls.log").exists());
+    let (doc, output) = sample.json(&["lint", "--changed", "HEAD~1"]);
+    assert_eq!(code(&output), 1, "{doc}");
+    assert_eq!(doc["base_ref"], "HEAD~1");
+    assert_ne!(doc["base"], clean["base"]);
+    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/a.py", "{doc}");
+    let text = sample.run(&["lint", "--changed", "HEAD~1"]);
+    let header = format!(
+        "lint changes from HEAD~1 ({})",
+        doc["base"].as_str().unwrap()
+    );
+    assert!(common::stdout(&text).starts_with(&header), "{text:?}");
+}
+
+#[test]
+fn a_changed_tool_config_reaches_the_entire_unit() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("app/ruff.toml"), "# changed\n").unwrap();
+    let (doc, output) = sample.json(&["lint"]);
+    assert_eq!(code(&output), 1, "{doc}");
+    assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+}
+
+#[test]
+fn an_unreadable_native_report_is_exit_three_with_its_base() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let broken = RUFF.replace(r#"printf '%s\n' "$out""#, "echo garbage");
+    assert_ne!(broken, RUFF);
+    fs::write(root.join("app/ruff"), broken).unwrap();
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    let (doc, output) = sample.json(&["lint"]);
+    assert_eq!(code(&output), 3, "{doc}");
+    assert_eq!(doc["base_ref"], "HEAD");
+    assert_eq!(doc["units"][0]["status"], "not-run", "{doc}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9004", "{doc}");
+}

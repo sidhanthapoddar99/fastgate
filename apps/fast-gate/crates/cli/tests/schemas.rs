@@ -102,10 +102,16 @@ fn examples(c: &Value, key: &str) -> Vec<(String, String)> {
 #[test]
 fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
     let sample = Sample::new();
+    let lint_sample = lint_sample();
     let catalog = common::catalog();
     let help = validator(&bundled("help.json"));
     for c in catalog["commands"].as_array().expect("commands") {
         let path = c["path"].as_str().expect("path");
+        let sample = if path == "lint" {
+            &lint_sample
+        } else {
+            &sample
+        };
         let schema = if c["has_schema"].as_bool().unwrap_or(false) {
             let words: Vec<&str> = path.split(' ').collect();
             let (doc, out) = sample.json(&[&["schema"], words.as_slice()].concat());
@@ -132,10 +138,31 @@ fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
                 schema.as_ref()
             };
             if let Some(v) = v {
-                run_json(&sample, v, path, &run, exit);
+                run_json(sample, v, path, &run, exit);
             }
         }
     }
+}
+
+fn lint_sample() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let file = root.join("fast-gate.toml");
+    let config = std::fs::read_to_string(&file).expect("sample config");
+    std::fs::write(
+        &file,
+        config
+            + r#"
+[target.python]
+runner = "ruff"
+rung = "lint"
+version = "1.0.0"
+reads = ["**/*.py"]
+"#,
+    )
+    .expect("lint sample config");
+    common::git(root, &["commit", "-qam", "configure Python lint"]);
+    sample
 }
 
 #[test]

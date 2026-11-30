@@ -305,6 +305,8 @@ dependencies = [
  "fast-gate-findings",
  "fast-gate-git",
  "fast-gate-home",
+ "fast-gate-lint",
+ "fast-gate-process",
  "fast-gate-queue",
  "fast-gate-run",
  "fast-gate-select",
@@ -314,6 +316,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "strsim",
  "tempfile",
 ]

@@ -195,12 +195,7 @@ fn supervised(
     work: &Work<'_>,
     peaks: &mut [Option<u64>],
 ) -> Result<(fast_gate_queue::Finished, bool), Failure> {
-    let exe = std::env::current_exe().map_err(output_fault)?;
-    let selected = serde_json::to_string(&work.picked.targets).map_err(output_fault)?;
-    let args: Vec<_> = std::iter::once(exe.into_os_string())
-        .chain(["__run".into(), selected.into()])
-        .chain(std::env::args_os().skip(1))
-        .collect();
+    let args = crate::frame::worker_args(&work.picked.targets).map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = work
@@ -209,12 +204,13 @@ fn supervised(
         .first()
         .and_then(|name| work.loaded.config.runs.get(name))
         .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
-    let Launch::Started(started) = lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
-        cmd.stdout(out);
-        if ctx.json {
-            cmd.stderr(std::process::Stdio::null());
-        }
-    })?
+    let Launch::Started(started) =
+        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
+            }
+        })?
     else {
         return Err(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
