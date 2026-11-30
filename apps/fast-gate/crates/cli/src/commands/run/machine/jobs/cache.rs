@@ -12,7 +12,6 @@ use fast_gate_config::RunKind;
 use fast_gate_observe::RunIdentity;
 use fast_gate_process::sandbox::launch::{DeclaredFacts, OrdinaryExecutable};
 use fast_gate_queue::jobs::lifecycle::AdmittedJob;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -149,12 +148,11 @@ impl Prepared {
         let owner = rustix::thread::gettid();
         let source = std::sync::Arc::clone(&files);
         let program = run.program.to_owned();
+        let home = driver.home.clone();
         let (helper_digest, machine, executable) =
             fast_gate_observe::probe::within(deadline, move || {
                 let executable = source.executable(&program)?;
-                let helper =
-                    Sha256::digest(std::fs::read("/proc/self/exe").map_err(|_| unavailable())?)
-                        .into();
+                let helper = fast_gate_cache::engine_digest(&home).map_err(|_| unavailable())?;
                 let machine = DeclaredFacts::capture_for("fast-gate", &env, Some(memory), owner)
                     .map_err(|_| unavailable())?;
                 Ok::<_, Unkeyable>((helper, machine, executable))
