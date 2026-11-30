@@ -113,6 +113,8 @@ fn propose(unit: &str) -> Result<Option<Proposal>, String> {
     Ok(Proposal::from_controllers(unit, names))
 }
 
+const INSTALLER: &str = include_str!("io_install.py");
+
 impl Proposal {
     fn from_controllers(unit: &str, mut names: BTreeSet<String>) -> Option<Self> {
         if !names.insert("io".to_owned()) {
@@ -136,24 +138,14 @@ impl Proposal {
     }
 
     pub(super) fn install(&self) -> io::Result<()> {
-        // A new drop-in is published atomically without replacing an existing one.
-        const SCRIPT: &str = r#"
-            set -eu
-            dir=${1%/*}
-            /usr/bin/mkdir -p -- "$dir"
-            temp=$(/usr/bin/mktemp "$dir/.fastgate-io-XXXXXXXX")
-            trap '/usr/bin/rm -f -- "$temp"' EXIT
-            printf '%s' "$2" > "$temp"
-            /usr/bin/chmod 0644 -- "$temp"
-            /usr/bin/ln -T -- "$temp" "$1"
-            /usr/bin/systemctl daemon-reload
-        "#;
         let code = Command::new("/usr/bin/sudo")
             .args([
-                "/bin/sh",
+                "--",
+                "/usr/bin/python3",
+                "-I",
+                "-S",
                 "-c",
-                SCRIPT,
-                "fast-gate",
+                INSTALLER,
                 &self.path,
                 &self.content,
             ])
@@ -173,6 +165,57 @@ impl Proposal {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn the_installer_refuses_an_instance_redirected_to_another_unit() {
+        const EXERCISE: &str = r#"
+import os
+from pathlib import Path
+import sys
+scope = {"__name__": "installer_fixture"}
+exec(sys.argv[1], scope)
+root = Path(sys.argv[2])
+root.chmod(0o700)
+instance = "user@1000.service.d"
+destination = scope["DROP_IN"]
+content = "[Service]\nDelegate=cpu io memory pids\n"
+other = root / "user@.service.d"
+other.mkdir()
+(root / instance).symlink_to(other, target_is_directory=True)
+fd = os.open(root, scope["DIRECTORY"])
+try:
+    scope["install_at"](fd, instance, destination, content, os.getuid())
+except OSError:
+    pass
+else:
+    raise AssertionError("installer followed the redirected unit")
+assert not list(other.iterdir())
+(root / instance).unlink()
+scope["install_at"](fd, instance, destination, content, os.getuid())
+path = root / instance / destination
+assert path.read_text() == content
+try:
+    scope["install_at"](fd, instance, destination, "replacement", os.getuid())
+except FileExistsError:
+    pass
+else:
+    raise AssertionError("installer replaced the existing drop-in")
+assert list((root / instance).iterdir()) == [path]
+assert path.read_text() == content
+os.close(fd)
+"#;
+        let base = tempfile::tempdir().expect("fixture");
+        let output = Command::new("/usr/bin/python3")
+            .args(["-I", "-S", "-c", EXERCISE, INSTALLER])
+            .arg(base.path())
+            .output()
+            .expect("unprivileged installer fixture");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     #[test]
     fn the_proposal_preserves_controllers_and_requires_a_yes() {
