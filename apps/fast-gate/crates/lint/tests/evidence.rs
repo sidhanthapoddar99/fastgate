@@ -177,17 +177,18 @@ case "$*" in
   *)
     sleep 30 </dev/null >/dev/null 2>&1 &
     echo "$!" >helper.pid
+    echo '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: pkg/a.py' >&2
+    echo '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms' >&2
     echo '[]'
     ;;
 esac
 "#,
     );
-    let r = p.run_limit(
-        &p.unit(Tool::Ruff, &["pkg"], &[]),
-        std::time::Duration::from_millis(500),
-    );
+    // The helper outlives the supervisor's retirement grace. Give version, discovery and
+    // check startup the usual budget so this measures the leftover tree, not startup speed.
+    let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
     assert_eq!(r.status(), Status::NotRun);
-    assert_eq!(codes(&r), ["FG9004"]);
+    assert_eq!(codes(&r), ["FG9004"], "{:?}", r.problems());
     let pid = std::fs::read_to_string(p.root().join("app/helper.pid")).expect("helper started");
     let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
     if let Ok(stat) = stat {

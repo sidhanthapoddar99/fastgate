@@ -117,23 +117,32 @@ impl Lease {
     /// A reusable check for starting another producer under this verified lease.
     pub fn work_check(
         &self,
-    ) -> impl Fn(Option<std::time::Instant>) -> fast_gate_diag::Result<()> + use<> {
+    ) -> impl Fn(
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>
+    + use<> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
-        move |deadline| {
-            crate::launch::StartWait::until(deadline).check(
-                || {
-                    let admission = store.admission()?;
+        move |deadline, authorize| {
+            let admission = crate::launch::check_start(
+                deadline,
+                true,
+                |deadline| {
+                    let admission = store.admission_for_start(deadline)?;
                     store.registered_launch(&registration)?;
-                    let check = store.memory_allows_start(&registration, &watch);
-                    admission
-                        .release()
-                        .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
-                    check
+                    store.memory_allows_start(&registration, &watch)?;
+                    Ok(admission)
                 },
                 || Ok(()),
-            )
+            )?;
+            crate::launch::check_time(deadline, None)?;
+            let result = authorize();
+            admission
+                .release()
+                .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
+            result
         }
     }
 

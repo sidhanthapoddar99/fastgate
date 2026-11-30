@@ -283,7 +283,7 @@ impl Slice {
     }
 
     /// The startup shell is still gated while the parent pins its direct scope and slice.
-    pub fn producer_scope(&self, pid: u32) -> Result<PathBuf, String> {
+    pub fn producer_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
         let proc = format!("/proc/{pid}/cgroup");
         let read = || {
             let text = std::fs::read_to_string(&proc).ok()?;
@@ -293,7 +293,10 @@ impl Slice {
                 .then_some(dir)
         };
         let mut placed = None;
-        wait_every(APPEAR, Duration::from_millis(2), || {
+        let place_in = deadline.map_or(APPEAR, |end| {
+            end.saturating_duration_since(Instant::now()).min(APPEAR)
+        });
+        wait_every(place_in, Duration::from_millis(2), || {
             placed = read();
             placed.is_some()
         });
