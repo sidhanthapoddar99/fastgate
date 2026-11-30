@@ -65,6 +65,20 @@ pub(crate) fn applies(root: &Path, run: &Run) -> bool {
         && root.join("scripts/common/package-cargo.sh").is_file()
 }
 
+pub(super) fn disk_path(root: &Path, run: &Run) -> Option<PathBuf> {
+    if !applies(root, run) {
+        return None;
+    }
+    let lane = lane(run)?;
+    let workspace = root.join("apps").join(lane);
+    let target = if lane == "document-service" {
+        "target/dev-fast"
+    } else {
+        "target"
+    };
+    Some(workspace.join(target))
+}
+
 pub(crate) fn prepare(
     root: &Path,
     run: &Run,
@@ -84,11 +98,7 @@ pub(crate) fn prepare(
         return Err("the Studio Cargo workspace is not at its managed path".into());
     }
     let manifest = workspace.join("Cargo.toml");
-    let expected = if lane == "document-service" {
-        workspace.join("target/dev-fast")
-    } else {
-        workspace.join("target")
-    };
+    let expected = disk_path(&root, run).ok_or("the Studio disk target was not found")?;
     let target = namespace(cache, &workspace, &expected)?;
     let path = run.env.get("PATH").map(String::as_str).map_or_else(
         || std::env::var("PATH").map_err(|error| error.to_string()),

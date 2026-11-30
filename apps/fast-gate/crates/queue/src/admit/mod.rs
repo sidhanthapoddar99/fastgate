@@ -102,6 +102,8 @@ pub struct Queue {
     /// The cgroups above the asking process on a fixed machine, folders of a test's own; a live
     /// machine reads them from `/proc/self/cgroup`.
     pub cgroups: Vec<PathBuf>,
+    /// Output locations known to the caller in addition to the queue and the checkout.
+    pub disk_paths: Vec<PathBuf>,
 }
 
 /// What one look at the queue decided.
@@ -129,6 +131,7 @@ impl Queue {
             meminfo: machine::MEMINFO.into(),
             scopes: true,
             cgroups,
+            disk_paths: Vec::new(),
         }
     }
 
@@ -228,6 +231,9 @@ impl Queue {
         own.parent = parent;
         if own.parent.is_some() {
             own.bounds.clear();
+        }
+        if let Some(policy) = &own.disk {
+            policy.reclaim(&self.store);
         }
         let mut file: Option<TicketFile> = None;
         let admission = self.store.admission()?;
@@ -348,6 +354,7 @@ impl Queue {
             format!("it needs at least {need} threads, and this process may run on {own}")
         });
         ask.threads_max = ask.threads_max.min(own).max(ask.threads_min);
+        let disk = self.disk_policy(&req.worktree)?;
         let ticket = Ticket {
             format: model::FORMAT,
             run: req.run,
@@ -364,6 +371,7 @@ impl Queue {
             ask,
             cap: req.cap,
             bounds: self.bounds(slice)?,
+            disk,
             asked_at_ms: now_ms(),
             seq: 0,
             registered_tick: None,
@@ -385,6 +393,22 @@ impl Queue {
             )),
             None => Ok(ticket),
         }
+    }
+
+    /// The preflight probe used by this request and published in a waiting ticket.
+    pub fn disk_policy(
+        &self,
+        worktree: &std::path::Path,
+    ) -> fast_gate_diag::Result<Option<crate::disk::Policy>> {
+        let paths = [
+            worktree.to_path_buf(),
+            self.store.root().to_path_buf(),
+            std::env::temp_dir(),
+        ]
+        .into_iter()
+        .chain(self.disk_paths.iter().cloned());
+        crate::disk::Policy::new(self.limits.disk_floor, paths)
+            .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters.

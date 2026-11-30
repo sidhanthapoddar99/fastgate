@@ -5,7 +5,7 @@ use fast_gate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// How long a granted command may wait for a safe memory reading before it starts.
+/// How long a granted command may wait for resources before it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartWait {
     No,
@@ -21,8 +21,8 @@ impl StartWait {
         }
     }
 
-    /// Checks under the caller's admission transaction. That transaction must be released
-    /// before returning a memory wait, so cancellations and other runs can use it.
+    /// Checks under the caller's admission transaction. Release the transaction before waiting so
+    /// cancellations and other runs can use it.
     pub(crate) fn check<T>(
         self,
         mut check: impl FnMut() -> GateResult<T>,
@@ -37,7 +37,7 @@ impl StartWait {
             Self::No => return Err(fault),
             Self::Unlimited => None,
             Self::For(cap) => Some(began.checked_add(cap).ok_or_else(|| {
-                Diagnostic::error(&code::COMMAND_NOT_RUN, "the memory wait limit is too large")
+                Diagnostic::error(&code::COMMAND_NOT_RUN, "the start wait limit is too large")
             })?),
         };
         notify()?;
@@ -45,12 +45,12 @@ impl StartWait {
             let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
             std::thread::sleep(left.map_or(crate::Wait::POLL, |d| d.min(crate::Wait::POLL)));
             if deadline.is_some_and(|at| Instant::now() >= at) {
-                return Err(memory_deadline(&fault));
+                return Err(start_deadline(&fault));
             }
             match check() {
                 Err(d) if d.code.id == code::WOULD_WAIT.id => fault = d,
                 Ok(_) if deadline.is_some_and(|at| Instant::now() >= at) => {
-                    return Err(memory_deadline(&fault));
+                    return Err(start_deadline(&fault));
                 }
                 done => return done,
             }
@@ -58,11 +58,11 @@ impl StartWait {
     }
 }
 
-fn memory_deadline(fault: &Diagnostic) -> Box<Diagnostic> {
+fn start_deadline(fault: &Diagnostic) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::COMMAND_NOT_RUN,
         format!(
-            "the start deadline expired while waiting for memory: {}",
+            "the start deadline expired while waiting for resources: {}",
             fault.cause
         ),
     ))

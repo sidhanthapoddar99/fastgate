@@ -58,6 +58,7 @@ fn lease() -> Lease {
                 memory: None,
             },
             bounds: vec![PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice")],
+            disk: None,
             asked_at_ms: 1_000,
             seq: 0,
             registered_tick: None,

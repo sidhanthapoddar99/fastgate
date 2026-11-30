@@ -111,6 +111,17 @@ pub enum Reason {
         need: u64,
         room: u64,
     },
+    /// A filesystem this run writes to is below its free-space floor.
+    DiskFloor {
+        path: PathBuf,
+        available: u64,
+        floor: u64,
+    },
+    /// Its output filesystem cannot be identified or its free space could not be read.
+    DiskUnknown {
+        path: PathBuf,
+        why: String,
+    },
     /// A cgroup above the process that asked could not be read, so its room is unknown.
     Unprobed {
         why: String,

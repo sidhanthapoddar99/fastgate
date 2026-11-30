@@ -64,6 +64,11 @@ pub struct Reserve {
     #[serde(default = "default_memory_floor")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
     pub memory_floor: Sourced<String>,
+    /// Free space kept on each known output filesystem, excluding tmpfs. A percentage is
+    /// resolved against that filesystem's capacity. Zero disables the floor.
+    #[serde(default = "default_disk_floor")]
+    #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
+    pub disk_floor: Sourced<String>,
     /// The share of fast-gate's budget that only edit-loop runs, a single test or a name
     /// filter, may use, so a machine full of suites still starts one test at once: a percentage.
     #[serde(default = "default_edit_lane")]
@@ -82,6 +87,7 @@ impl Default for Reserve {
             cpu: default_reserve_cpu(),
             memory: default_reserve_memory(),
             memory_floor: default_memory_floor(),
+            disk_floor: default_disk_floor(),
             edit_lane: default_edit_lane(),
             starve_after: default_starve_after(),
         }
@@ -98,6 +104,10 @@ fn default_reserve_memory() -> Sourced<String> {
 
 fn default_memory_floor() -> Sourced<String> {
     Sourced::default_value("1.5GiB".to_owned())
+}
+
+fn default_disk_floor() -> Sourced<String> {
+    Sourced::default_value("5%".to_owned())
 }
 
 fn default_edit_lane() -> Sourced<String> {

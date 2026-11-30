@@ -107,6 +107,12 @@ pub(super) fn plan_for(
         } else {
             None
         };
+        if held.is_none()
+            && let Some(reason) = ticket.disk.as_ref().and_then(crate::disk::Policy::blocked)
+        {
+            refused.push((run, super::Verdict::Waits { reason, place: 0 }));
+            continue;
+        }
         let bounds = ticket
             .bounds
             .iter()
@@ -168,6 +174,7 @@ mod tests {
             reserve_cpu: Amount::Count(reserve_cpu),
             reserve_memory: Amount::Count(0),
             memory_floor: Amount::Count(1),
+            disk_floor: Amount::Count(0),
             edit_lane: 0,
             starve_after: Duration::from_secs(600),
         };
@@ -194,6 +201,67 @@ mod tests {
             },
             cap: Cap::default(),
         }
+    }
+
+    #[test]
+    fn the_disk_floor_blocks_admission_and_reports_why() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), 0);
+        queue.limits.disk_floor = Amount::Count(u64::MAX);
+        let request = request("disk-blocked", 1, Path::new("/"));
+        let blocked = queue
+            .admit(request, Wait::No, &mut |_| {})
+            .expect_err("no disk has as much space available as the floor");
+        assert_eq!(blocked.code.id, code::WOULD_WAIT.id);
+        assert!(
+            blocked.cause.contains("below the disk floor"),
+            "{blocked:?}"
+        );
+    }
+
+    #[test]
+    fn a_waiting_disk_ticket_is_rechecked_without_charging_a_lease() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut q = queue(dir.path(), 0);
+        q.limits.disk_floor = Amount::Count(1);
+        let output = dir.path().join("output");
+        let missing = dir.path().join("missing");
+        std::os::unix::fs::symlink(&missing, &output).expect("output link");
+        q.disk_paths.push(output);
+        let ticket = q
+            .ticket(request("waiting", 1, dir.path()), None)
+            .expect("ticket");
+        let run = ticket.run.clone();
+        let scan = super::Scan::default();
+        let machine = q.machine().expect("machine");
+        let before = super::plan(
+            &q.limits,
+            &machine,
+            &scan,
+            vec![ticket.clone()],
+            &Default::default(),
+        )
+        .expect("queue plan");
+        assert!(matches!(
+            before.verdict(&run),
+            Some(super::schedule::Verdict::Waits {
+                reason: super::schedule::Reason::DiskUnknown { .. },
+                ..
+            })
+        ));
+        std::fs::create_dir(missing).expect("output filesystem became accessible");
+        let after = super::plan(
+            &q.limits,
+            &machine,
+            &scan,
+            vec![ticket],
+            &Default::default(),
+        )
+        .expect("queue plan");
+        assert!(matches!(
+            after.verdict(&run),
+            Some(super::schedule::Verdict::Granted { .. })
+        ));
     }
 
     #[test]

@@ -60,6 +60,8 @@ pub struct Running {
     pub holder_alive: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_uncertainty: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_start_block: Option<String>,
 }
 
 /// A run that waits.
@@ -193,6 +195,12 @@ fn running(store: &crate::Store, l: &Live, now: u64) -> Running {
         running_ms: now.saturating_sub(l.lease.grant.at_ms),
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
+        disk_start_block: t
+            .disk
+            .as_ref()
+            .and_then(crate::disk::Policy::blocked)
+            .as_ref()
+            .map(reason_text),
         group_uncertainty: group_uncertainty(store, t)
             .unwrap_or_else(|why| Some(format!("its process group cannot be verified: {why}"))),
     }
@@ -322,6 +330,19 @@ pub fn reason_text(r: &Reason) -> String {
         | Reason::Floor { .. }
         | Reason::Cgroup { .. }
         | Reason::ShareMemory { .. } => memory_text(r),
+        Reason::DiskFloor {
+            path,
+            available,
+            floor,
+        } => format!(
+            "{} has {} free, below the disk floor of {}",
+            path.display(),
+            crate::bytes(*available),
+            crate::bytes(*floor)
+        ),
+        Reason::DiskUnknown { path, why } => {
+            format!("disk space for {} is unknown: {why}", path.display())
+        }
         Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
         Reason::ShareThreads { need, free } => {
             format!("it needs {need} threads and its project's share leaves {free}")

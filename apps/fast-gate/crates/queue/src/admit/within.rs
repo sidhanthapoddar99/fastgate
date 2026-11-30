@@ -33,7 +33,9 @@ impl Queue {
             .collect();
         let missing = uncovered(&held, &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
-        if missing.slots.is_empty() && missing.locks.is_empty() {
+        let own_disk = self.disk_policy(&req.worktree)?;
+        let needs_disk = own_disk.is_some() && own_disk != outer.record().ticket.disk;
+        if missing.slots.is_empty() && missing.locks.is_empty() && !needs_disk {
             outer.set_covered_claims(seen);
             return Ok(outer);
         }
@@ -41,7 +43,7 @@ impl Queue {
         // latest claims under the same lock that publishes a new one.
         let wanted = uncovered(&[], &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
-        let request = claim_request(&outer, req.target, wanted);
+        let request = claim_request(&outer, req, wanted);
         let lease = self.take(request, Some(parent.clone()), wait, waiting)?;
         let (_, file) = lease
             .into_parts()
@@ -59,13 +61,13 @@ impl Queue {
     }
 }
 
-fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
+fn claim_request(outer: &Lease, req: Request, ask: Ask) -> Request {
     let who = &outer.record().ticket.who;
     Request {
         run: RunId::generate(),
         project: who.project.clone(),
-        worktree: who.worktree.clone(),
-        target,
+        worktree: req.worktree,
+        target: req.target,
         class: who.class,
         priority: who.priority,
         ask,

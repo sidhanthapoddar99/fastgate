@@ -113,13 +113,13 @@ fn refuses_a_producer_between_the_reserve_and_the_hard_floor() {
     let store = &queue.store;
     assert!(watch.breached().is_none());
     let fault = store
-        .memory_allows_start(&reg, &watch)
+        .resources_allow_start(&reg, &watch)
         .expect_err("below reserve");
     assert_eq!(fault.exit_code(), 3);
     assert!(fault.cause.contains("below the reserve"));
     memory(&watch, 100 << 20);
     store
-        .memory_allows_start(&reg, &watch)
+        .resources_allow_start(&reg, &watch)
         .expect("reserve holds");
 }
 

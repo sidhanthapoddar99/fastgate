@@ -61,6 +61,82 @@
             }
           }
         },
+        "disk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "filesystems",
+            "holders",
+            "unknown"
+          ],
+          "properties": {
+            "filesystems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "filesystem_device",
+                  "total",
+                  "available",
+                  "floor"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "filesystem_device": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "available": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "floor": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "holders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "path",
+                  "allocated_bytes"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "allocated_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "unknown": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "ram_builds": {
           "type": "object",
           "required": [
@@ -160,7 +236,8 @@
       "then": {
         "required": [
           "io",
-          "ram_builds"
+          "ram_builds",
+          "disk"
         ]
       }
     }

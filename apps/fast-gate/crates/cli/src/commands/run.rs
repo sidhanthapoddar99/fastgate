@@ -173,7 +173,10 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let nothing = runview::nothing_to_run(&picked);
     let mut run_id = new_run_id();
     let machine = if nothing.is_none() {
-        let (queue, warnings) = super::queue::open_for(&home)?;
+        let (mut queue, warnings) = super::queue::open_for(&home)?;
+        queue
+            .disk_paths
+            .extend(disk_outputs(&loaded, &picked.targets));
         match queue.enclosing()? {
             Some(lease) => {
                 if ctx.run_worker.is_some() {
@@ -366,6 +369,17 @@ fn targets(
         diags.push(warn(d));
     }
     Ok(report)
+}
+
+fn disk_outputs(loaded: &Loaded, names: &[String]) -> Vec<std::path::PathBuf> {
+    names
+        .iter()
+        .filter_map(|name| loaded.config.runs.get(name))
+        .flat_map(|run| match &run.kind {
+            fast_gate_config::RunKind::Parts(parts) => disk_outputs(loaded, parts),
+            _ => fast_gate_run::builds::disk_paths(&loaded.root, run),
+        })
+        .collect()
 }
 
 fn targets_use_cargo(

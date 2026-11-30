@@ -126,7 +126,7 @@ impl Lease {
                 || {
                     let admission = store.admission()?;
                     store.registered_launch(&registration)?;
-                    let check = store.memory_allows_start(&registration, &watch);
+                    let check = store.resources_allow_start(&registration, &watch);
                     admission
                         .release()
                         .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;

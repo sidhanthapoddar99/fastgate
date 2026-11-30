@@ -133,6 +133,14 @@ pub(super) fn launch(
     }
     let mut request = request(queue, &work)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    if matches!(
+        queue
+            .disk_policy(&request.worktree)?
+            .and_then(|policy| policy.blocked()),
+        Some(fast_gate_queue::schedule::Reason::DiskFloor { .. })
+    ) {
+        fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
+    }
     let (project, target, class) = (
         request.project.clone(),
         request.target.clone(),

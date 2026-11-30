@@ -305,7 +305,7 @@ impl Store {
 
     /// An admitted command makes one last read immediately before forking. The same rule is used
     /// before fast-gate starts another producer inside that lease.
-    pub(crate) fn memory_allows_start(
+    pub(crate) fn resources_allow_start(
         &self,
         registration: &Registration,
         watch: &Watch,
@@ -320,6 +320,15 @@ impl Store {
             )));
         }
         let scan = self.scan()?;
+        for live in &scan.leases {
+            let ticket = &live.lease.ticket;
+            if (ticket.registration() == *registration
+                || ticket.parent.as_ref() == Some(registration))
+                && let Some(policy) = &ticket.disk
+            {
+                policy.check()?;
+            }
+        }
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
         let reserve = kept
             .map(|k| k.floor.max(k.memory))

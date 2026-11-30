@@ -18,6 +18,7 @@
         "cpu": "25%",
         "memory": "20%",
         "memory-floor": "1.5GiB",
+        "disk-floor": "5%",
         "edit-lane": "15%",
         "starve-after": "10m"
       }
@@ -84,6 +85,12 @@
           "description": "No new run starts while the machine's available memory is below this, whatever the\nledger says: a size, such as `1.5GiB`, or a percentage of the machine's memory.",
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
           "default": "1.5GiB"
+        },
+        "disk-floor": {
+          "type": "string",
+          "description": "Free space kept on each known output filesystem, excluding tmpfs. A percentage is\nresolved against that filesystem's capacity. Zero disables the floor.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "default": "5%"
         },
         "edit-lane": {
           "type": "string",

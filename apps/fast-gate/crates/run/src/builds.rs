@@ -53,6 +53,49 @@ pub fn native(root: &Path, run: &Run) -> bool {
     matches!(run.kind, RunKind::CargoTest(_) | RunKind::Nextest(_)) || studio::applies(root, run)
 }
 
+/// Known disk outputs of this run, even when admission may place them on tmpfs later.
+pub fn disk_paths(root: &Path, run: &Run) -> Vec<PathBuf> {
+    let mut paths = output_env(root, |key| run.env.get(key).map(std::ffi::OsString::from));
+    match &run.kind {
+        RunKind::CargoTest(test) => {
+            paths.extend(cargo_outputs(root, &test.manifest, &test.target_dir))
+        }
+        RunKind::Nextest(test) => {
+            paths.extend(cargo_outputs(root, &test.manifest, &test.target_dir))
+        }
+        _ => {}
+    }
+    paths.extend(studio::disk_path(root, run));
+    paths
+}
+
+pub fn output_env(
+    root: &Path,
+    from_config: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<PathBuf> {
+    [
+        TARGET,
+        BUILD,
+        "CARGO_BUILD_TARGET_DIR",
+        "CARGO_HOME",
+        "TMPDIR",
+    ]
+    .into_iter()
+    .filter_map(|key| from_config(key).or_else(|| std::env::var_os(key)))
+    .filter(|value| !value.is_empty())
+    .map(|value| root.join(value))
+    .collect()
+}
+
+fn cargo_outputs(root: &Path, manifest: &str, target: &Option<String>) -> Vec<PathBuf> {
+    let workspace =
+        crate::nextest::workspace::root_of(root, manifest).unwrap_or_else(|_| root.to_path_buf());
+    let target = target
+        .as_ref()
+        .map_or_else(|| workspace.join("target"), |dir| root.join(dir));
+    vec![workspace, target]
+}
+
 pub(crate) fn placement(root: &Path, run: &Run, cache: Result<&Path, &str>) -> Placement {
     let (manifest, output) = match &run.kind {
         RunKind::Nextest(n) => (&n.manifest, n.target_dir.as_deref()),

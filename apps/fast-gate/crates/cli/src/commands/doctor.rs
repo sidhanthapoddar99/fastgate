@@ -1,6 +1,7 @@
 //! Machine checks and explicit offers to repair machine settings.
 
 mod budget;
+mod disk;
 mod io_accounting;
 
 use crate::frame::confirm;
@@ -18,7 +19,7 @@ pub const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fast-gate doctor",
-                does: "Show the machine's available write-accounting source",
+                does: "Show write accounting, build RAM and disk space by checkout",
             },
             Example {
                 run: "fast-gate doctor --fix io-accounting",
@@ -73,6 +74,7 @@ fn command() -> Command {
 
 fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let budget = budget::Report::observe(args)?;
+    let disk = disk::Report::observe()?;
     let mut report = io_accounting::Report::inspect();
     if args.contains_id("fix") {
         report
@@ -95,8 +97,10 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         text.push_str("Installed the drop-in and reloaded the system manager.\n");
     }
     text.push_str(&budget.text());
+    text.push_str(&disk.text());
     Ok(Outcome::new()
         .text(text)
         .field("io", &report)
-        .field("ram_builds", &budget))
+        .field("ram_builds", &budget)
+        .field("disk", &disk))
 }

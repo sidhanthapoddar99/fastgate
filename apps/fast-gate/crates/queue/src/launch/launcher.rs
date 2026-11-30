@@ -376,7 +376,7 @@ impl Call {
         self.tree.confirm().map_err(fault)?;
         let inherited_watch = self.inherited_watch(store, &record).map_err(fault)?;
         if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref())
-            && let Err(fault) = store.memory_allows_start(&self.registration, watch)
+            && let Err(fault) = store.resources_allow_start(&self.registration, watch)
         {
             a.release()
                 .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;

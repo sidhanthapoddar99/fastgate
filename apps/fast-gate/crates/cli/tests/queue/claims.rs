@@ -56,6 +56,7 @@ fn helper_queue(home: &std::path::Path) -> fast_gate_queue::Queue {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Amount::Count(0),
         memory_floor: Amount::Count(1),
+        disk_floor: Amount::Count(0),
         edit_lane: 99,
         starve_after: Duration::from_secs(600),
     };
