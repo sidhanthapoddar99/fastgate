@@ -441,6 +441,48 @@ fn the_nextest_skip_report_accounts_for_ignored_starts_in_each_policy() {
 }
 
 #[test]
+fn nextest_refuses_a_report_missing_a_streamed_ignore_even_with_doctests() {
+    let sample = project();
+    fs::write(sample.dir.path().join("fast-gate.toml"), NEXTEST).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1 $2" = 'nextest run' ]; then
+    for arg in "$@"; do
+        case "$arg" in fast-gate:*) dir=$(dirname "${arg#fast-gate:}");; esac
+    done
+    cat <<'EVENTS'
+{"type":"suite","event":"started","test_count":2,"nextest":{"crate":"cargo-fixture","test_binary":"cargo_fixture","kind":"lib"}}
+{"type":"test","event":"ok","name":"cargo-fixture::cargo_fixture$duplicate","exec_time":0.01}
+{"type":"test","event":"ignored","name":"cargo-fixture::cargo_fixture$ignored_case"}
+{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":1,"nextest":{"crate":"cargo-fixture","test_binary":"cargo_fixture","kind":"lib"}}
+EVENTS
+    if [ "${FIXTURE_OMIT_SKIP:-}" = 1 ]; then
+        printf '%s\n' '<testsuite tests="1"><testcase classname="cargo-fixture" name="duplicate" time="0.01"/></testsuite>' > "$dir/junit.xml"
+    else
+        printf '%s\n' '<testsuite tests="2" skipped="1"><testcase classname="cargo-fixture" name="duplicate" time="0.01"/><testcase classname="cargo-fixture" name="ignored_case"><skipped/></testcase></testsuite>' > "$dir/junit.xml"
+    fi
+    exit 0
+fi
+"#,
+    );
+    let (healthy, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "{healthy}");
+    assert_eq!(healthy["cases"]["passed"], 3, "{healthy}");
+    assert_eq!(healthy["cases"]["skipped"], 1, "{healthy}");
+
+    let (broken, exit) = run(&sample, &[], &[("PATH", &path), ("FIXTURE_OMIT_SKIP", "1")]);
+    assert_eq!(exit, 3, "{broken}");
+    assert!(
+        broken
+            .to_string()
+            .contains("a streamed test end has no report row"),
+        "{broken}"
+    );
+}
+
+#[test]
 fn nextest_does_not_execute_doc_cases_after_a_native_fail_fast_stop() {
     let sample = project();
     let root = sample.dir.path();

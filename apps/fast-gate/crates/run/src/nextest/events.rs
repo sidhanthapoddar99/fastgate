@@ -448,10 +448,7 @@ impl Suite {
                 .checked_add(binary.counts.ignored)
                 .ok_or("suite ignored counts overflowed")?;
             let mut counts = Counts::default();
-            for row in rows
-                .iter()
-                .filter(|r| r.id.group() == Some(id) && r.reported != Reported::Skipped)
-            {
+            for row in rows.iter().filter(|r| r.id.group() == Some(id)) {
                 counts.observe(row.reported);
                 expected
                     .entry((row.id.name(), outcome(row.reported)))
@@ -479,35 +476,42 @@ impl Suite {
         for end in &self.ends {
             if end.reported == Reported::Skipped {
                 ignored_ends += 1;
-            } else {
-                actual
-                    .entry((end.test.as_str(), outcome(end.reported)))
-                    .or_default()
-                    .push(end);
             }
+            actual
+                .entry((end.test.as_str(), outcome(end.reported)))
+                .or_default()
+                .push(end);
         }
-        if ignored_ends > ignored || actual.len() != expected.len() {
+        if ignored_ends > ignored {
             return Err(
                 "its streamed test ends disagree with its report or declared counts".into(),
             );
         }
+        let skipped = outcome(Reported::Skipped);
         for (case, ends) in actual {
             let rows = expected
                 .remove(&case)
                 .ok_or("a streamed test end has no report row")?;
-            if !match_candidates(&ends, &rows, budget) {
+            if (case.1 != skipped && ends.len() != rows.len())
+                || !match_candidates(&ends, &rows, budget)
+            {
                 return Err(format!(
                     "streamed ends for `{}` cannot be reconciled with their reported binaries and timings",
                     case.0
                 ));
             }
         }
+        // Nextest sometimes reports a skip only in JUnit. Every row for a case that
+        // ran must have a matching stream end.
+        if expected.keys().any(|(_, outcome)| *outcome != skipped) {
+            return Err("a report row for a test that ran has no streamed end".into());
+        }
         Ok(())
     }
 }
 
 fn match_candidates(ends: &[&End], rows: &[&CaseResult], budget: Option<Duration>) -> bool {
-    if ends.len() != rows.len() {
+    if ends.len() > rows.len() {
         return false;
     }
     let mut matched = vec![None; rows.len()];
