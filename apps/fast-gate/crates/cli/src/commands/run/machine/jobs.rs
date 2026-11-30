@@ -94,7 +94,7 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
         }
     }
     let without_proof = |why| {
-        if staging::recipe_clash(config, &graph).is_some() {
+        if verify_serial_recipe(work).is_err() {
             Refusal::Local(why)
         } else {
             Refusal::Serial(why)
@@ -145,12 +145,12 @@ fn selected_graph(work: &Work<'_>) -> Result<Graph<Registration>, String> {
 }
 
 pub(super) fn verify_serial_recipe(work: &Work<'_>) -> Result<(), Failure> {
-    let graph = selected_graph(work).map_err(fault)?;
-    if let Some(clash) = staging::recipe_clash(&work.loaded.config, &graph) {
-        return Err(fault(format!(
-            "one serial lease cannot preserve these prepare recipes: {clash}"
-        )));
-    }
+    fast_gate_run::session::graph::verify_serial_recipe(
+        &work.loaded.config.graph,
+        &work.picked.targets,
+        None,
+        work.filter,
+    )?;
     Ok(())
 }
 

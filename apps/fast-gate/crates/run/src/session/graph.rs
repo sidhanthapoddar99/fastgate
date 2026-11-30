@@ -2,7 +2,8 @@
 
 use super::{StopReason, parts::Selection};
 use crate::contract::Filter;
-use fast_gate_config::{JobId, RunGraph};
+use fast_gate_config::{JobId, RunGraph, build::graph::Leaf};
+use fast_gate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The terminal evidence a queue adapter may give the graph.
@@ -94,6 +95,55 @@ enum Admission {
     Closed { trigger: JobId, reason: StopReason },
 }
 
+/// A session with one staging directory can only run one nonempty prepare recipe.
+pub fn verify_serial_recipe(
+    graph: &RunGraph,
+    targets: &[String],
+    part: Option<&str>,
+    filter: Option<&Filter>,
+) -> fast_gate_diag::Result<()> {
+    let mut recipes = targets
+        .iter()
+        .filter_map(|target| graph.leaves(target))
+        .flat_map(|leaves| selected_leaves(leaves, part, filter))
+        .filter(|leaf| !leaf.prepares.is_empty());
+    let Some(first) = recipes.next() else {
+        return Ok(());
+    };
+    let Some(other) = recipes.find(|leaf| leaf.prepares != first.prepares) else {
+        return Ok(());
+    };
+    let name = |id: &JobId| match id {
+        JobId::Target(target) => target.clone(),
+        JobId::Part { parent, name } => format!("{parent}::{name}"),
+        _ => unreachable!("a configured leaf"),
+    };
+    Err(Diagnostic::error(
+        &COMMAND_NOT_RUN,
+        format!(
+            "one serial lease cannot preserve these prepare recipes: `{}` needs [{}] and `{}` needs [{}]",
+            name(&first.id),
+            first.prepares.join(", "),
+            name(&other.id),
+            other.prepares.join(", "),
+        ),
+    ).into())
+}
+
+fn selected_leaves<'a>(
+    leaves: &'a [Leaf],
+    part: Option<&str>,
+    filter: Option<&Filter>,
+) -> impl Iterator<Item = &'a Leaf> {
+    leaves.iter().filter(move |leaf| match &leaf.id {
+        JobId::Part { name, .. } => {
+            part.is_none_or(|part| part == name)
+                && !matches!(Selection::for_part(name, filter), Selection::Excluded)
+        }
+        _ => true,
+    })
+}
+
 /// Owns the selected dependency graph and fail-fast policy. The queue owns resource admission.
 pub struct Graph<H> {
     jobs: BTreeMap<JobId, Node<H>>,
@@ -115,12 +165,7 @@ impl<H: Eq> Graph<H> {
         let mut order = Vec::new();
         for target in targets {
             let leaves = graph.leaves(target).ok_or_else(|| target.clone())?;
-            for leaf in leaves {
-                if let JobId::Part { name, .. } = &leaf.id
-                    && matches!(Selection::for_part(name, filter), Selection::Excluded)
-                {
-                    continue;
-                }
+            for leaf in selected_leaves(leaves, None, filter) {
                 for step in &leaf.needs {
                     jobs.entry(step.clone()).or_insert_with(|| {
                         order.push(step.clone());

@@ -85,24 +85,6 @@ fn selected_leaves<'a, H: Eq>(
     })
 }
 
-pub(super) fn recipe_clash<H: Eq>(config: &Config, graph: &Graph<H>) -> Option<String> {
-    let mut leaves = selected_leaves(config, graph).map(|(_, leaf)| leaf);
-    let first = leaves.next()?;
-    let different = leaves.find(|leaf| leaf.prepares != first.prepares)?;
-    let name = |id: &JobId| match id {
-        JobId::Target(target) => target.clone(),
-        JobId::Part { parent, name } => format!("{parent}::{name}"),
-        _ => unreachable!("a selected leaf"),
-    };
-    Some(format!(
-        "`{}` needs [{}] and `{}` needs [{}]",
-        name(&first.id),
-        first.prepares.join(", "),
-        name(&different.id),
-        different.prepares.join(", "),
-    ))
-}
-
 impl<'a> Candidate<'a> {
     pub fn select<H: Eq>(config: &'a Config, graph: &Graph<H>) -> Result<Vec<Self>, String> {
         let mut candidates: Vec<Self> = Vec::new();

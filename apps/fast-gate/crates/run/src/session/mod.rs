@@ -182,6 +182,14 @@ pub fn run(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
     verify_assignment(req)?;
+    if req.staging.is_none() {
+        graph::verify_serial_recipe(
+            &req.config.graph,
+            req.targets,
+            req.part.map(String::as_str),
+            req.filter,
+        )?;
+    }
     staging::verify_local_outputs(req)?;
     let _shared_outputs = if req.staging.is_none() && uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
