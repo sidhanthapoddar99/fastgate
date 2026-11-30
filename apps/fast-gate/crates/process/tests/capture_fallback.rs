@@ -15,7 +15,7 @@ use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
-fn in_fallback(name: &str, test: impl FnOnce(&Path)) {
+pub(super) fn in_fallback(name: &str, test: impl FnOnce(&Path)) {
     const CHILD: &str = "FASTGATE_CAPTURE_FALLBACK_TEST";
     const FOLDER: &str = "FASTGATE_CAPTURE_TEST_FOLDER";
     if std::env::var_os(CHILD).is_some_and(|value| value == name) {
@@ -65,7 +65,7 @@ fn capture(session: &Session, script: &str, files: &[&Path]) -> Result<Output, F
 #[test]
 fn fallback_reaps_a_helper_in_its_own_session_with_no_open_capture_pipes() {
     in_fallback(
-        "fallback_reaps_a_helper_in_its_own_session_with_no_open_capture_pipes",
+        "capture_fallback::fallback_reaps_a_helper_in_its_own_session_with_no_open_capture_pipes",
         |folder| {
             assert!(
                 !nix::sys::prctl::get_child_subreaper().expect("fixture subreaper setting"),
@@ -109,7 +109,7 @@ printf 'clean\n'
 #[test]
 fn fallback_captures_in_separate_sessions_never_overlap() {
     in_fallback(
-        "fallback_captures_in_separate_sessions_never_overlap",
+        "capture_fallback::fallback_captures_in_separate_sessions_never_overlap",
         |folder| {
             let ready = folder.join("ready");
             let fifo = folder.join("release");
@@ -159,22 +159,25 @@ fn fallback_captures_in_separate_sessions_never_overlap() {
 
 #[test]
 fn fallback_refuses_to_sweep_an_uncoordinated_child() {
-    in_fallback("fallback_refuses_to_sweep_an_uncoordinated_child", |_| {
-        let session = Session::new().expect("fallback");
-        let mut other = Command::new("sh")
-            .args(["-c", "read -r line"])
-            .stdin(Stdio::piped())
-            .spawn()
-            .expect("unrelated child");
-        let result = capture(&session, "printf 'selected\\n'", &[]);
-        let still_running = other.try_wait().expect("check unrelated child").is_none();
-        drop(other.stdin.take());
-        other.wait().expect("reap unrelated child");
-        assert!(still_running, "the unrelated child was stopped");
-        assert!(
-            matches!(result, Err(Failed::Start(why)) if why.contains("exclusive child ownership"))
-        );
-    });
+    in_fallback(
+        "capture_fallback::fallback_refuses_to_sweep_an_uncoordinated_child",
+        |_| {
+            let session = Session::new().expect("fallback");
+            let mut other = Command::new("sh")
+                .args(["-c", "read -r line"])
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("unrelated child");
+            let result = capture(&session, "printf 'selected\\n'", &[]);
+            let still_running = other.try_wait().expect("check unrelated child").is_none();
+            drop(other.stdin.take());
+            other.wait().expect("reap unrelated child");
+            assert!(still_running, "the unrelated child was stopped");
+            assert!(
+                matches!(result, Err(Failed::Start(why)) if why.contains("exclusive child ownership"))
+            );
+        },
+    );
 }
 
 #[test]
@@ -184,7 +187,7 @@ fn a_second_capture_can_lose_admission_after_preflight() {
     use std::time::Instant;
 
     in_fallback(
-        "a_second_capture_can_lose_admission_after_preflight",
+        "capture_fallback::a_second_capture_can_lose_admission_after_preflight",
         |folder| {
             let session = Session::new().expect("session");
             let first = folder.join("first");

@@ -53,7 +53,10 @@ macro_rules! child_tests {
         $(
             #[test]
             fn $name() {
-                $crate::common::in_child(stringify!($name), &[], || $body);
+                let (_, name) = concat!(module_path!(), "::", stringify!($name))
+                    .split_once("::")
+                    .expect("integration-test module");
+                $crate::common::in_child(name, &[], || $body);
             }
         )*
     };
