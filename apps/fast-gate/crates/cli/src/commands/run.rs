@@ -177,6 +177,16 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    if !m.get_flag("prepare")
+        && m.get_many::<String>("targets")
+            .is_some_and(|names| names.len() != 1)
+    {
+        return Err(Diagnostic::error(
+            &fast_gate_diag::codes::cli::USAGE,
+            "an input audit needs one target; use --prepare to audit a shared producer",
+        )
+        .into());
+    }
     execute(ctx, m, true)
 }
 
@@ -185,6 +195,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let mut picked = runview::pick(&loaded, m)?;
     let prepare_audit = audit && m.get_flag("prepare");
+    let cache_args = (!audit).then_some(m);
     let target_job = ctx
         .run_worker
         .as_ref()
@@ -269,6 +280,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 )?)
             }
             None => {
+                let cache_notes = cache_args
+                    .map(|args| cache::notes(args, &picked, &loaded.config.runs))
+                    .unwrap_or_default();
                 return machine::launch(
                     ctx,
                     &home,
@@ -285,6 +299,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         quiet,
                         max_output,
                         prepare_audit,
+                        cache_notes: &cache_notes,
+                        explain_cache: !audit && m.get_flag("why"),
                     },
                 );
             }
@@ -366,12 +382,13 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         )?
         .diagnostics(diags));
     }
-    let cache_notes = if audit {
-        Vec::new()
-    } else {
-        cache::notes(m, &picked, &loaded.config.runs)
-    };
-    diags.extend(cache::retain(&run_dir, &cache_notes));
+    let cache_notes = cache_args
+        .map(|args| cache::notes(args, &picked, &loaded.config.runs))
+        .unwrap_or_default();
+    if !target_job.is_some_and(|job| matches!(job.logs, crate::frame::LogDirectory::Invocation(_)))
+    {
+        diags.extend(cache::retain(&run_dir, &cache_notes));
+    }
     let shown = Shown {
         cache_notes: &cache_notes,
         explain_cache: !audit && m.get_flag("why"),
@@ -507,9 +524,7 @@ fn targets(
         Err("this run has no guarded native Cargo target".to_owned())
     };
     let close = || {
-        let job = run
-            .job
-            .expect("only an assigned part fences the invocation");
+        let job = run.job.expect("only an assigned job fences the invocation");
         run.machine.close_after_case_failure(&job.invocation)
     };
     let part = run.job.and_then(|job| job.part.as_ref());
@@ -532,9 +547,12 @@ fn targets(
             .map(fast_gate_queue::builds::Cache::directory)
             .map_err(String::as_str),
         threads: u32::MAX,
+        queue_job: run.job.is_some(),
         guard,
         fail_fast: run.fail_fast,
-        close_on_failure: part.map(|_| &close as &dyn Fn() -> fast_gate_diag::Result<()>),
+        close_on_failure: run
+            .job
+            .map(|_| &close as &dyn Fn() -> fast_gate_diag::Result<()>),
     };
     let report = session::run(&req, &mut |e| progress.event(e))?;
     if report.exit() == 0

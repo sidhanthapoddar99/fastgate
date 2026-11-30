@@ -155,6 +155,8 @@ pub(super) struct Work<'a> {
     pub quiet: bool,
     pub max_output: usize,
     pub prepare_audit: bool,
+    pub cache_notes: &'a [crate::runview::cache::Note<'a>],
+    pub explain_cache: bool,
 }
 
 pub(super) fn launch(
@@ -167,14 +169,15 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    if work.prepare_audit || jobs::independent(ctx, home, &work) {
-        return jobs::dispatch(ctx, home, queue, warnings, &work);
-    }
-    if let Some(why) = jobs::serial_reason(home, &work) {
-        warnings.push(Diagnostic::warning(
-            &fast_gate_diag::codes::run::SERIAL_PARTS,
-            why,
-        ));
+    if work.prepare_audit || (ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty()) {
+        match jobs::select(home, &work) {
+            Ok(selection) => return jobs::dispatch(ctx, home, queue, warnings, &work, selection),
+            Err(why) if work.prepare_audit => return Err(fault(why)),
+            Err(why) => warnings.push(Diagnostic::warning(
+                &fast_gate_diag::codes::run::SERIAL_PARTS,
+                why,
+            )),
+        }
     }
     let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);

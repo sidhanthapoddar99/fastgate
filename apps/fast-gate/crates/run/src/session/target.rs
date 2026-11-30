@@ -291,7 +291,7 @@ fn launcher(
         .and_then(|w| w.environment.clone())
         .unwrap_or_else(|| super::run_env(req, &t.run.env));
     env.extend(route.environment());
-    if req.part.is_some()
+    if req.queue_job
         && matches!(
             t.run.kind,
             fast_gate_config::RunKind::Nextest(_) | fast_gate_config::RunKind::CargoTest(_)

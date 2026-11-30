@@ -184,13 +184,6 @@ fn prepare_output_of(
     faults: &mut Vec<Diagnostic>,
 ) -> Option<PrepareOutput> {
     let config = target.value.prepare_output.as_ref()?;
-    if target.value.runner != Runner::Parts {
-        faults.push(config.diagnostic(
-            &codes::config::BAD_VALUE,
-            "prepare-output belongs to a parts target",
-        ));
-        return None;
-    }
     Some(PrepareOutput {
         root: relative_write_path(
             &config.value.root,

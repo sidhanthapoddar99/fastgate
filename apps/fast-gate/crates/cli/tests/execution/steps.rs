@@ -153,7 +153,7 @@ fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() 
     // `a` puts a folder where `b`'s log goes, in the newest run folder, its own run's.
     std::fs::write(
         &path,
-        "[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
+        "[share]\ncpu = \"1\"\n\n[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
          [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
     .expect("write");

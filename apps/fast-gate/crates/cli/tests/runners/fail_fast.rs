@@ -8,6 +8,9 @@ use std::fs;
 use std::path::Path;
 
 const NEXT: &str = r#"
+[share]
+cpu = "2"
+
 [target.rust]
 runner = "rust"
 manifest = "Cargo.toml"
@@ -166,13 +169,27 @@ fn assert_stopped_report(doc: &Value, parallel: bool) {
             .ends_with(" unrelated::c_selected_omitted")),
         "{doc}"
     );
-    assert_eq!(
-        stopped["untouched_targets"],
-        serde_json::json!(["zz-selected"])
-    );
-    assert_eq!(
-        stopped["rerun"],
-        "fast-gate run --no-fail-fast --filter selected rust zz-selected"
+    // The other target can acquire its own job. If admitted, its filter miss
+    // contributes no case. Otherwise the report must name it as untouched.
+    let untouched = stopped["untouched_targets"].as_array().unwrap();
+    if untouched.is_empty() {
+        assert!(
+            doc["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|target| target["name"] == "zz-selected")
+                || stopped["stopped_targets"] == serde_json::json!(["zz-selected"]),
+            "{doc}"
+        );
+    } else {
+        assert_eq!(untouched, &[serde_json::json!("zz-selected")]);
+    }
+    assert!(
+        stopped["rerun"]
+            .as_str()
+            .unwrap()
+            .starts_with("fast-gate run --no-fail-fast --filter selected rust")
     );
 }
 
@@ -289,6 +306,9 @@ fn a_command_failure_stops_later_targets() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     let targets = r#"
+[share]
+cpu = "1"
+
 [target.a]
 runner = "command"
 command = ["false"]
