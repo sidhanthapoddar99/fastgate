@@ -4,6 +4,7 @@
 //! Every waiting process runs [`plan`] on the same files under the admission lock, and starts only
 //! when the plan grants its own ticket, so the queue keeps one order with no daemon to hold it.
 
+mod child;
 mod order;
 mod outputs;
 mod room;
@@ -50,6 +51,21 @@ impl Live {
     pub fn charged(&self) -> u64 {
         self.lease.grant.memory.max(self.memory_now.unwrap_or(0))
     }
+}
+
+/// A child whose exact parent is absent still occupies machine capacity.
+pub(crate) fn machine_charge(ticket: &Ticket, live: &[Live]) -> bool {
+    unbacked(ticket, |parent| {
+        live.iter().any(|lease| {
+            !lease.lease.ticket.ask.claims_only() && lease.lease.ticket.registration() == *parent
+        })
+    })
+}
+
+fn unbacked(ticket: &Ticket, present: impl FnOnce(&Registration) -> bool) -> bool {
+    ticket
+        .allocation_parent()
+        .is_none_or(|parent| parent.seq >= ticket.seq || !present(parent))
 }
 
 /// A waiting ticket, the hold on it if there is one, the limits of its bounds as read now, and its
@@ -140,6 +156,10 @@ pub enum Reason {
     /// A cgroup above the process that asked could not be read, so its room is unknown.
     Unprobed {
         why: String,
+    },
+    /// The registration whose own grant should fund this child is no longer available.
+    ParentGrant {
+        run: RunId,
     },
     /// Its project's share leaves fewer threads than it needs.
     ShareThreads {
@@ -250,7 +270,7 @@ fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
 }
 
 fn nested_claim(ticket: &Ticket) -> bool {
-    ticket.parent.is_some() && ticket.ask.claims_only()
+    ticket.parent.is_some()
 }
 
 /// A conflict that would remain after every live grant drains. Held or stalled tickets do not
@@ -287,6 +307,26 @@ pub(crate) fn plan_with_outputs(
     now_ms: u64,
     output_debits: &[crate::store::OutputDebit],
 ) -> Plan {
+    plan_with_child_rooms(
+        budget,
+        machine,
+        leases,
+        waiters,
+        now_ms,
+        output_debits,
+        &BTreeMap::new(),
+    )
+}
+
+pub(crate) fn plan_with_child_rooms(
+    budget: &Budget,
+    machine: &Machine,
+    leases: &[Live],
+    waiters: &[Waiter],
+    now_ms: u64,
+    output_debits: &[crate::store::OutputDebit],
+    child_rooms: &BTreeMap<Registration, Result<u64, String>>,
+) -> Plan {
     let mut order = order::order(
         waiters,
         &per_project(leases),
@@ -309,6 +349,7 @@ pub(crate) fn plan_with_outputs(
         ahead: None,
         spent,
         claims: walk::claims(waiters),
+        child_rooms,
     };
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;
@@ -328,8 +369,7 @@ pub(crate) fn plan_with_outputs(
         let mut adjusted;
         let w = match w
             .ticket
-            .parent
-            .as_ref()
+            .supplemental_parent()
             .and_then(|parent| claims.get(parent))
         {
             Some(previous) => {
@@ -360,13 +400,14 @@ pub(crate) fn plan_with_outputs(
         walk.share_edit_lane(w, starved, edits);
         let verdict = outputs.decide(&mut walk, w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
+            && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
             && let Some(p) = policy
         {
             kept.push(p.kept);
         }
         if matches!(verdict, Verdict::Granted { .. })
-            && let Some(parent) = &w.ticket.parent
+            && let Some(parent) = w.ticket.supplemental_parent()
         {
             claims
                 .entry(parent.clone())

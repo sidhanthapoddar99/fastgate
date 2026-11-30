@@ -3,7 +3,6 @@
 use super::{Admission, Close, Invocation, JobLedger, Phase, boot_id, read_small, refused};
 use crate::jobs::lifecycle::{Job, Move, Phase as JobPhase, Recovery};
 use crate::model::RunId;
-use crate::store::job_record::pristine_launch;
 use crate::store::{Liveness, Store, entries};
 use fast_gate_diag::Result;
 
@@ -139,7 +138,7 @@ impl JobLedger {
             }
             JobPhase::Publishing(grant) => {
                 if let Some(record) = launch
-                    && (!pristine_launch(&record, &grant.registration)
+                    && (!record.pristine_for(&grant.registration)
                         || !record
                             .boot_id
                             .as_deref()

@@ -1,6 +1,7 @@
 //! Asking for a share of the machine: take a lease now if the plan grants one, else wait in the
 //! queue with a ticket until it does.
 
+mod child;
 mod estimate;
 mod job;
 mod pending;
@@ -13,7 +14,7 @@ pub use job::{JobAdmission, QueuedJob};
 use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
-pub(crate) use plan::plan_observed;
+pub(crate) use plan::{plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
 pub use wait::Wait;
 use wait::WaitFor;
@@ -112,6 +113,8 @@ pub struct Queue {
     pub cgroups: Vec<PathBuf>,
     /// Output locations known to the caller in addition to the queue and the checkout.
     pub disk_paths: Vec<PathBuf>,
+    parent: Option<child::Parent>,
+    application: bool,
 }
 
 impl Queue {
@@ -134,6 +137,8 @@ impl Queue {
             scopes: true,
             cgroups,
             disk_paths: Vec::new(),
+            parent: None,
+            application: false,
         }
     }
 
@@ -188,7 +193,11 @@ impl Queue {
     fn choose_slice(&self, run: &RunId) -> fast_gate_diag::Result<Option<crate::scope::Slice>> {
         if self.scopes && crate::scope::available() {
             let own = machine::cgroup::own()?;
-            Ok(Some(crate::scope::Slice::for_run_at(run, Some(&own))))
+            let slice = crate::scope::Slice::for_run_at(run, Some(&own));
+            slice
+                .validate(run)
+                .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
+            Ok(Some(slice))
         } else {
             Ok(None)
         }
@@ -211,10 +220,28 @@ impl Queue {
     ) -> fast_gate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         wait.check(&req.run)?;
-        match lease::inherited(self)? {
-            Some(outer) => self.within(outer, req, wait, waiting),
-            None => self.take(req, None, WaitFor::Run(wait), waiting),
+        if self.parent.is_none()
+            && let Some(outer) = lease::inherited(self)?
+        {
+            if !outer.record().ticket.explicit_share() {
+                return Err(child::refused(
+                    &outer.record().ticket.registration(),
+                    "the enclosing grant needs an independently debited child allocation",
+                ));
+            }
+            return self.within(outer, req, wait, waiting);
         }
+        if self.application && self.parent.is_none() && self.scopes && crate::scope::available() {
+            // Open the job ledger while idle so applications can admit nested jobs later.
+            let mut queue = self.clone();
+            queue.store = self
+                .store
+                .activate_jobs()?
+                .outputs_for_outer_run()?
+                .store()?;
+            return queue.take(req, None, WaitFor::Run(wait), waiting);
+        }
+        self.take(req, None, WaitFor::Run(wait), waiting)
     }
 
     /// Registers `run` under the admission lock: refuses an ID already in the queue, and clears
@@ -346,18 +373,15 @@ impl Queue {
             .filter(|t| t.run != own.run)
             .cloned()
             .collect();
+        tickets.extend(scan.returned_tickets());
         tickets.push(own.clone());
+        self.store.sample_child_rooms(&mut scan, &tickets);
         let machine = self.measured(a, &mut scan)?;
         if matches!(self.probe, Probe::Live) {
             self.store.observe_pressure(machine.memory_full10)?;
         }
         let served = self.store.served(a)?;
-        if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
-            return Err(Box::new(Diagnostic::error(
-                &code::UNREADABLE_ENTRY,
-                format!("run {} cannot be read: {}", d.run, d.why),
-            )));
-        }
+        scan.require_complete()?;
         let plan = plan::plan_for(
             &self.limits,
             &machine,
@@ -378,7 +402,7 @@ impl Queue {
         floor: u64,
         started: Instant,
     ) -> fast_gate_diag::Result<Lease> {
-        let held = if let Some(parent) = &record.ticket.parent {
+        let held = if let Some(parent) = record.ticket.supplemental_parent() {
             let mut launch = self.store.registered_launch(parent)?;
             launch.registered = Some(record.ticket.seq);
             launch.ack = None;

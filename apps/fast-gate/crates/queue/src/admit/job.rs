@@ -179,7 +179,7 @@ impl Queue {
         let deadline = job
             .deadline()
             .ok_or_else(|| job_admission(job, "its deadline expired"))?;
-        if self.enclosing()?.is_some() {
+        if self.parent.is_none() && self.enclosing()?.is_some() {
             return Err(job_admission(job, "it needs a verified child allocation"));
         }
         Ok(deadline)

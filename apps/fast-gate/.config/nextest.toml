@@ -1,0 +1,13 @@
+# These fixtures each hold two job slots across a mutual readiness barrier.
+[test-groups.parallel-parts-barrier]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = '''
+binary_id(=fast-gate::integration) & (
+    test(=execution::parts::independent_parts_overlap_and_keep_a_single_parent_history)
+    | test(=execution::parts::a_parallel_part_keeps_its_pass_and_its_unmeasured_tmpdir_receipt)
+    | test(=execution::parts::fail_fast_stops_a_started_sibling_and_opt_outs_keep_it_running)
+)
+'''
+test-group = "parallel-parts-barrier"

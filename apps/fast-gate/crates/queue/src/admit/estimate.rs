@@ -12,6 +12,10 @@ impl Queue {
     /// Lowers `req`'s memory ask, an estimate, to the most it could be granted here: its budget, its
     /// project's share, and every cgroup above this process. Returns the warning when it lowered it.
     pub fn fit_estimate(&self, req: &mut Request) -> fast_gate_diag::Result<Option<Diagnostic>> {
+        if self.parent.is_some() {
+            // A measured child request that exceeds its ancestor is a permanent refusal.
+            return Ok(None);
+        }
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (_, budget_max) = schedule::most(
@@ -22,11 +26,15 @@ impl Queue {
         );
         let mut hard_max = u64::MAX;
         let mut room = budget_max;
+        let mut tightest = None;
         let slice = self.choose_slice(&req.run)?;
         for dir in self.bounds(slice.as_ref())? {
             if let Some(m) = machine::cgroup::memory(&dir)? {
                 hard_max = hard_max.min(m.max);
-                room = room.min(m.room());
+                if m.room() < room {
+                    room = m.room();
+                    tightest = Some(dir);
+                }
             }
         }
         let max = budget_max.min(hard_max);
@@ -44,7 +52,7 @@ impl Queue {
                 ),
             )));
         }
-        let warning = Diagnostic::warning(
+        let mut warning = Diagnostic::warning(
             &code::ESTIMATE_ABOVE,
             format!(
                 "run {}: its target's recent runs need about {}, and the most it could be granted \
@@ -54,6 +62,13 @@ impl Queue {
                 crate::bytes(most)
             ),
         );
+        if let Some(credit) = tightest
+            .as_deref()
+            .and_then(machine::cgroup::cache_estimate)
+            .filter(|credit| *credit > 0)
+        {
+            warning = warning.note(format!("the cgroup may reclaim about {} of file cache. Its current charges determine admission", crate::bytes(credit)));
+        }
         req.ask.memory = most;
         req.ask.alone = true;
         Ok(Some(warning))

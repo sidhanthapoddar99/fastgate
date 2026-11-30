@@ -14,12 +14,12 @@ use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::{MeasuredRun, WorkloadHistory};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
-use fast_gate_queue::launch::{Interrupt, RetiredJob, StartWait};
+use fast_gate_queue::launch::{HandoffWait, Interrupt, RetiredJob, StartWait};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
 use fast_gate_run::session::graph::Graph;
 use sha2::{Digest, Sha256};
-use std::fs::File;
+use std::{collections::BTreeMap, fs::File, sync::Mutex};
 
 fn digest(work: &Work<'_>, value: &impl serde::Serialize) -> Option<String> {
     let value = serde_json::to_value(value).ok()?;
@@ -195,6 +195,8 @@ pub(super) fn dispatch(
     let ledger = queue.store.activate_jobs()?;
     let ledger = if selection.prepare.is_some() {
         ledger.activate_outputs()?
+    } else if queue.child_memory_budget().is_none() {
+        ledger.outputs_for_outer_run()?
     } else {
         ledger
     };
@@ -205,6 +207,7 @@ pub(super) fn dispatch(
     let _signal_fence = interrupt
         .close_invocation_on_signal(ledger.clone(), invocation.clone())
         .map_err(output_fault)?;
+    let handoff_waits = Mutex::default();
     let driver = Driver {
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
@@ -214,9 +217,10 @@ pub(super) fn dispatch(
         invocation: &invocation,
         interrupt: &interrupt,
         work,
+        handoff_waits: &handoff_waits,
     };
     let outcome = driver.run(selection, warnings);
-    let outcome = match outcome {
+    let settled = match outcome {
         Ok(Delivery::RetryPrepare(warnings)) if interrupt.requested() => Ok(Outcome::supervised(
             emit::failed(ctx.json, "run", &warnings, 130),
         )),
@@ -260,7 +264,10 @@ pub(super) fn dispatch(
             })
         }
     }?;
-    Ok(Dispatch::Finished(Box::new(outcome)))
+    let waits = handoff_waits
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    super::with_handoff_waits(ctx, settled, waits).map(|outcome| Dispatch::Finished(Box::new(outcome)))
 }
 
 pub(super) enum Dispatch {
@@ -301,6 +308,7 @@ struct Driver<'a, 'run> {
     invocation: &'a Registration,
     interrupt: &'a Interrupt,
     work: &'a Work<'run>,
+    handoff_waits: &'a Mutex<BTreeMap<RunId, HandoffWait>>,
 }
 
 enum Delivery {
@@ -591,6 +599,12 @@ impl Driver<'_, '_> {
             sample_peaks(slice, &work, &mut peaks);
         })?;
         let receipt = retired.finished();
+        if let Some(mut wait) = receipt.handoff_wait.clone() {
+            let redactor = fast_gate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
+            wait.reason = redactor.apply(&wait.reason);
+            self.handoff_waits.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(prepared.run.clone(), wait);
+        }
         if matches!(receipt.ended, Ended::Retired(_)) {
             if let Some(history) = &prepared.history {
                 history.invalidate()?;

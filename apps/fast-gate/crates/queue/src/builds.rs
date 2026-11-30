@@ -182,7 +182,7 @@ impl Lease {
             let admission = self.store.admission_for_start(deadline)?;
             self.store.registered_launch(&registration)?;
             self.store
-                .resources_allow_start(&registration, watch, &disk)?;
+                .resources_allow_start(&registration, watch, &disk, self.is_inherited())?;
             crate::launch::check_time(deadline, None)?;
             Ok(admission)
         })

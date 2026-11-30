@@ -84,7 +84,55 @@ pub struct Scan {
     pub(crate) retiring: Vec<PathBuf>,
     pub(crate) disk_reserves: super::DiskReserves,
     pub(crate) output_debits: Vec<super::OutputDebit>,
+    pub(crate) child_rooms:
+        std::collections::BTreeMap<crate::model::Registration, std::result::Result<u64, String>>,
     pub(crate) output_recovery_due: bool,
+    pub(crate) returned: BTreeSet<crate::model::Registration>,
+    pub(crate) closed_handoffs: BTreeSet<crate::model::Registration>,
+}
+
+impl Scan {
+    /// A returned child still owns a gated launcher, but its parent's active lease pays
+    /// for that tree. If the parent disappears the orphan remains charged to the machine.
+    pub(crate) fn is_returned(&self, live: &Live) -> bool {
+        self.returned.contains(&live.lease.ticket.registration())
+            && !crate::schedule::machine_charge(&live.lease.ticket, &self.leases)
+    }
+
+    pub(crate) fn charged_leases(&self) -> impl Iterator<Item = &Live> {
+        self.leases.iter().filter(|entry| !self.is_returned(entry))
+    }
+
+    pub(crate) fn returned_tickets(&self) -> impl Iterator<Item = Ticket> + '_ {
+        let tick = crate::model::boot_ms();
+        self.leases.iter().filter_map(move |live| {
+            let ticket = &live.lease.ticket;
+            if !self.is_returned(live)
+                || self.cancels.contains(&ticket.run)
+                || self.closed_handoffs.contains(&ticket.registration())
+                || ticket.deadline_tick.is_some_and(|end| tick >= end)
+            {
+                return None;
+            }
+            let mut ticket = ticket.clone();
+            // A parked launcher already has its environment and cgroup configured for
+            // this exact offer. Reissue that amount, or keep it at the exec gate.
+            ticket.ask.threads_min = live.lease.grant.threads;
+            ticket.ask.threads_max = live.lease.grant.threads;
+            ticket.ask.memory = live.lease.grant.memory;
+            Some(ticket)
+        })
+    }
+
+    pub(crate) fn require_complete(&self) -> fast_gate_diag::Result<()> {
+        if let Some(damaged) = self.damaged.iter().find(|entry| entry.blocks_plan()) {
+            return Err(Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("run {} cannot be read: {}", damaged.run, damaged.why),
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -131,6 +179,13 @@ impl Store {
         for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
             let slice = match self.launch_record(lease.run()) {
                 Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
+                    if record.reservation == Some(super::reservation::Reservation::Returned) {
+                        let registration = lease.ticket.registration();
+                        if self.cancelled(&registration).unwrap_or(true) {
+                            scan.closed_handoffs.insert(registration.clone());
+                        }
+                        scan.returned.insert(registration);
+                    }
                     record.slice_dir
                 }
                 result => {
@@ -181,10 +236,16 @@ impl Store {
             }
         }
         scan.disk_reserves = self.output_disk_reserves()?;
-        (scan.output_debits, scan.output_recovery_due) = self.output_debits(&scan.leases)?;
+        self.refresh_output_debits(&mut scan)?;
         scan.holds = self.holds()?;
         scan.cancels = self.cancels()?;
         Ok(scan)
+    }
+
+    pub(super) fn refresh_output_debits(&self, scan: &mut Scan) -> fast_gate_diag::Result<()> {
+        let charged: Vec<_> = scan.charged_leases().cloned().collect();
+        (scan.output_debits, scan.output_recovery_due) = self.output_debits(&charged)?;
+        Ok(())
     }
 
     /// The live entries in `dir`, read, with when each was last touched. Dead ones go into

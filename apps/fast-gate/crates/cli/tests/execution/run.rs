@@ -160,14 +160,25 @@ command = ["sh", "-ec", 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LE
 
 [target.t]
 runner = "command"
-command = ["sh", "-c", 'printf "%s\n%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" > test-lease; test -f "$LEDGER/$FASTGATE_LEASE.json"']
+command = ["sh", "lease-proof", "test-lease"]
 needs = ["build"]
 "#;
     std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
-    let live = s.runtime().join("fastgate/queue/v1/leases");
+    std::fs::write(
+        s.dir.path().join("lease-proof"),
+        r#"set -eu
+generation=v1
+if [ -f "$QUEUE_ROOT/jobs.activation" ]; then generation=v2; fi
+file="$QUEUE_ROOT/$generation/leases/$FASTGATE_LEASE.json"
+test -f "$file"
+printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
+"#,
+    )
+    .expect("lease proof");
+    let root = s.runtime().join("fastgate/queue");
     let out = s.run_env(
         &["run", "--json"],
-        &[("LEDGER", live.to_str().expect("path"))],
+        &[("QUEUE_ROOT", root.to_str().expect("path"))],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let receipt: Value = serde_json::from_slice(&out.stdout).expect("report");
@@ -178,15 +189,17 @@ needs = ["build"]
         .lines()
         .filter_map(|line| line.strip_prefix("build-lease:"))
         .collect();
-    assert_eq!(fields, tested.lines().collect::<Vec<_>>(), "{build_log}");
+    let tested: Vec<_> = tested.lines().collect();
+    assert_eq!(tested.len(), 3, "{tested:?}");
+    assert_eq!(fields, tested[..2], "{build_log}");
     assert_eq!(fields[0], receipt["run_id"]);
     assert!(matches!(fields[1], "1" | "2"), "{build_log}");
-    let root = live
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("queue root");
-    let store = fast_gate_queue::Store::at(root).expect("queue");
-    let path = live.join(format!("{}.json", fields[0]));
+    let store = crate::common::interrupt::active_store(&root);
+    let path = store
+        .root()
+        .join("leases")
+        .join(format!("{}.json", fields[0]));
+    assert_eq!(std::path::Path::new(tested[2]), path);
     assert!(matches!(
         store.lease_liveness(&path),
         fast_gate_queue::store::Liveness::Dead | fast_gate_queue::store::Liveness::Gone

@@ -20,7 +20,7 @@ use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use crate::scope::{HeldUnit, Slice};
-use crate::store::{Admission, LaunchRecord, Stage, Store};
+use crate::store::{Admission, LaunchRecord, Stage, Store, reservation::Move};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_process::deadline::MonotonicDeadline;
 use std::ffi::OsString;
@@ -293,6 +293,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         mut child,
         proof,
         resources,
+        handoff_wait,
     } = match call.start(&store, &asked, temp_root.as_deref(), &mut ack) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
@@ -324,13 +325,20 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let started = procs::start_of(pid)
         .ok_or_else(|| "the spawned command's identity could not be recorded".to_owned())
         .and_then(|birth| {
-            store
-                .record_job_exec(&call.registration, ack_name(&call.ack))
+            call.record_reservation_started(&store)
+                .and_then(|()| store.record_job_exec(&call.registration, ack_name(&call.ack)))
                 .map(|()| format!("started {pid} {birth}"))
                 .map_err(|d| d.cause)
         });
     let line = started.as_deref().unwrap_or("unknown");
-    let written = ack.line(line);
+    let written = ack.line(line).and_then(|()| {
+        if started.is_ok()
+            && let Some(wait) = handoff_wait
+        {
+            ack.line(&format!("handoff-wait {}", serde_json::to_string(&wait)?))?;
+        }
+        Ok(())
+    });
     let trouble = started
         .err()
         .or_else(|| written.err().map(|e| e.to_string()));
@@ -343,6 +351,7 @@ struct Attached {
     child: Child,
     proof: ExecProof,
     resources: Resources,
+    handoff_wait: Option<super::HandoffWait>,
 }
 
 pub(super) struct Resources {
@@ -382,14 +391,23 @@ impl Call {
             return Ok(None);
         }
         let (child, pending) = self.spawn_gate(&resources, Some(opening))?;
+        let mut notes = StartNotes::new(ack, &self.ack, self.startup.memory.lane_cutoff());
         let grant = crate::bounded_io::within_cutoff(self.startup.memory.cutoff(), || {
-            self.grant(store, asked, ack, pending, deadline, &resources.scope_owner)
+            self.grant(
+                store,
+                asked,
+                &mut notes,
+                pending,
+                deadline,
+                &resources.scope_owner,
+            )
         });
         match grant {
             Ok(Some(proof)) => Ok(Some(Attached {
                 child,
                 proof,
                 resources,
+                handoff_wait: notes.handoff_wait(),
             })),
             outcome => {
                 super::handoff::stop(child);
@@ -483,24 +501,26 @@ impl Call {
         &self,
         store: &Store,
         asked: &Arc<AtomicBool>,
-        ack: &mut AckFile,
+        notes: &mut StartNotes<'_>,
         pending: Pending,
         deadline: Option<Instant>,
         scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<Option<ExecProof>, String> {
         let cutoff = self.startup.memory.lane_cutoff();
-        let mut notes = StartNotes::new(ack, &self.ack, cutoff);
         if let Some(cutoff) = cutoff {
-            return self.grant_lane(store, asked, pending, scope_owner, &mut notes, cutoff);
+            return self.grant_lane(store, asked, pending, scope_owner, notes, cutoff);
         }
         let wait = self.startup.memory != StartWindow::No;
         let check = super::check_start(
             deadline,
             wait,
             |deadline| {
-                let result = self.check_start(store, asked, deadline, scope_owner, &mut notes);
-                if wait && matches!(&result, Err(d) if d.code.id == code::WOULD_WAIT.id) {
-                    notes.publish(StartNote::Waiting)?;
+                let result = self.check_start(store, asked, deadline, scope_owner, notes);
+                if wait
+                    && let Err(d) = &result
+                    && d.code.id == code::WOULD_WAIT.id
+                {
+                    notes.blocked(&d.cause)?;
                 }
                 result
             },
@@ -528,6 +548,15 @@ impl Call {
             .memory
             .check_lane_cutoff()
             .map_err(|d| d.cause)?;
+        if self.tree != Tree::Child {
+            store
+                .move_reservation(&a, &self.registration, Move::Authorize, deadline)
+                .map_err(|d| d.cause)?;
+        }
+        super::check_time(deadline, None).map_err(|d| d.cause)?;
+        if asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         let proof = pending.authorize().map_err(|e| e.to_string())?;
         a.release().map_err(|e| e.to_string())?;
         Ok(Some(proof))
@@ -565,20 +594,35 @@ impl Call {
             ));
         }
         let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
-        let read = || {
-            if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
-                store.resources_allow_start(&self.registration, watch, &disk)?;
+        let read = |a: &Admission| {
+            if let Some(watch) = &inherited_watch {
+                return store.resources_allow_start(&self.registration, watch, &disk, true);
+            }
+            if let Some(watch) = &self.watch {
+                let selection = store.assess_handoff(&self.registration, watch, &disk)?;
+                if let Some(event) = selection.event {
+                    store.move_reservation(a, &self.registration, event, deadline)?;
+                }
+                if let Some(wait) = selection.wait {
+                    return Err(wait);
+                }
             }
             Ok(())
         };
-        read()?;
+        read(&a)?;
         notes.publish(StartNote::Authorizing)?;
         if launch.is_none() && gate.is_none() {
             return Ok(Some(a));
         }
 
+        let current = store.registered_launch(&self.registration)?;
+        let launch = if current != previous {
+            self.stage_attachment(store, &current, scope_owner, end)?
+        } else {
+            launch
+        };
         let launch = launch
-            .map(|file| store.commit_launch(&a, &self.registration, &previous, file))
+            .map(|file| store.commit_launch(&a, &self.registration, &current, file))
             .transpose()?;
         let gate = gate
             .map(|job| store.commit_open_handoff(&a, job))
@@ -600,6 +644,20 @@ impl Call {
             },
             read,
         )
+    }
+
+    fn record_reservation_started(&self, store: &Store) -> fast_gate_diag::Result<()> {
+        if self.tree == Tree::Child
+            || store
+                .registered_launch(&self.registration)?
+                .reservation
+                .is_none()
+        {
+            return Ok(());
+        }
+        let a = store.admission_for_start(None)?;
+        store.move_reservation(&a, &self.registration, Move::Started, None)?;
+        super::unlock_start(a, store)
     }
 
     fn start_registration(
@@ -681,13 +739,15 @@ impl Call {
             return Err("the registration does not own this launch".into());
         }
         let path = store.lease_path(&self.registration.run);
-        let holder = store
+        let lease = store
             .read_lease(&path)
             .map_err(|d| d.cause)?
             .filter(|lease| lease.ticket.registration() == self.registration)
-            .ok_or("the launch lease disappeared")?
-            .ticket
-            .who;
+            .ok_or("the launch lease disappeared")?;
+        store
+            .verify_child_authorization(&lease.ticket)
+            .map_err(|d| d.cause)?;
+        let holder = &lease.ticket.who;
         let alive = procs::running(holder.pid, holder.pid_start)
             .map_err(|why| format!("the starter could not be verified: {why}"))?;
         if !alive || crate::store::liveness(&path) != crate::store::Liveness::Alive {
@@ -778,11 +838,11 @@ impl Call {
 /// Keep the admission guard while checking a fresh sample after any attachment and receipt I/O.
 fn after_attachment<T>(
     attach: impl FnOnce() -> fast_gate_diag::Result<Option<T>>,
-    sample: impl FnOnce() -> fast_gate_diag::Result<()>,
+    sample: impl FnOnce(&T) -> fast_gate_diag::Result<()>,
 ) -> fast_gate_diag::Result<Option<T>> {
     let attached = attach()?;
-    if attached.is_some() {
-        sample()?;
+    if let Some(guard) = &attached {
+        sample(guard)?;
     }
     Ok(attached)
 }
@@ -814,7 +874,7 @@ mod tests {
                 available.set(5 << 30);
                 Ok(Some("attached gate"))
             },
-            sample,
+            |_| sample(),
         );
         let stopped = result.expect_err("the attached gate cannot be authorized");
         assert_eq!(stopped.code.id, code::WOULD_WAIT.id);

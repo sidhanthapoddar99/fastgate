@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 pub struct SliceClaim {
     name: String,
     nonce: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logical: Option<String>,
     #[serde(default)]
     phase: Phase,
 }
@@ -42,12 +44,14 @@ pub(super) enum Observed {
 }
 
 impl SliceClaim {
-    pub(super) fn new(name: &str) -> Result<Self, String> {
+    pub(super) fn new(name: &str, logical: Option<&str>) -> Result<Self, String> {
+        super::name::check(name, logical.unwrap_or(name))?;
         let nonce = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
             .map_err(|e| format!("could not name the runner slice claim: {e}"))?;
         let claim = Self {
             name: name.to_owned(),
             nonce: nonce.trim().to_owned(),
+            logical: logical.map(str::to_owned),
             phase: Phase::Pending,
         };
         claim.check()?;
@@ -71,8 +75,15 @@ impl SliceClaim {
         &self.name
     }
 
+    pub(super) fn logical(&self) -> Option<&str> {
+        self.logical.as_deref()
+    }
+
     pub(super) fn description(&self) -> String {
-        format!("fast-gate runner {}", self.nonce)
+        match &self.logical {
+            Some(logical) => format!("fast-gate runner {} {logical}", self.nonce),
+            None => format!("fast-gate runner {}", self.nonce),
+        }
     }
 
     pub(super) fn observe(&self, dir: &Path, deadline: Instant) -> Result<Observed, String> {

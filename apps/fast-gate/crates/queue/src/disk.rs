@@ -82,13 +82,22 @@ impl ProbeSet {
         own: Option<&'a Policy>,
         peers: impl Iterator<Item = &'a Policy>,
     ) -> Self {
+        Self::for_launch(reader, own, peers)
+    }
+
+    pub(crate) fn for_launch<'a>(
+        reader: &ProbeReader,
+        own: impl IntoIterator<Item = &'a Policy>,
+        peers: impl Iterator<Item = &'a Policy>,
+    ) -> Self {
         static PEERS: OnceLock<ProbeReader> = OnceLock::new();
         let end = disk_deadline();
-        let required = reader.submit_paths(own.into_iter().flat_map(|policy| &policy.paths), end);
+        let paths: BTreeSet<_> = own.into_iter().flat_map(|policy| &policy.paths).collect();
+        let required = reader.submit_paths(paths.iter().copied(), end);
         let other = PEERS.get_or_init(ProbeReader::default).submit_paths(
             peers
                 .flat_map(|peer| &peer.paths)
-                .filter(|path| own.is_none_or(|policy| !policy.paths.contains(*path))),
+                .filter(|path| !paths.contains(path)),
             end,
         );
         let mut paths: BTreeMap<_, _> = required
@@ -192,9 +201,10 @@ pub(crate) fn registered_policies<'a>(
 ) -> impl Iterator<Item = &'a Policy> {
     leases.iter().filter_map(|live| {
         let ticket = &live.lease.ticket;
-        (ticket.registration() == *registration || ticket.parent.as_ref() == Some(registration))
-            .then_some(ticket.disk.as_ref())
-            .flatten()
+        (ticket.registration() == *registration
+            || ticket.supplemental_parent() == Some(registration))
+        .then_some(ticket.disk.as_ref())
+        .flatten()
     })
 }
 

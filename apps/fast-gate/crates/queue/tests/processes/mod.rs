@@ -404,19 +404,7 @@ fn a_cancel_ends_the_command_through_its_scope_and_spares_the_starter() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let q = queue(dir.path());
-    let mut holder = spawn(dir.path(), Mode::Run, "r", "p", Class::Suite, 2);
-    await_file(dir.path(), "started-r");
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    let running = || {
-        q.store
-            .launch_record(&id("r"))
-            .expect("a readable record")
-            .is_some_and(|r| r.stage == fast_gate_queue::store::Stage::Running)
-    };
-    while !running() {
-        assert!(std::time::Instant::now() < end, "the command never started");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let mut holder = helper::running_command(dir.path(), 2);
     let c = q.cancel(&id("r")).expect("cancel");
     assert!(
         matches!(c.reached, fast_gate_queue::Reached::Scope { .. }),
@@ -424,7 +412,11 @@ fn a_cancel_ends_the_command_through_its_scope_and_spares_the_starter() {
     );
     let ended = await_file(dir.path(), "ended-r");
     assert!(ended.starts_with("Cancelled(Some("), "{ended}");
-    assert_eq!(holder.code(), Some(0), "the starter was not signalled");
+    assert_eq!(
+        holder.starter.code(),
+        Some(0),
+        "the starter was not signalled"
+    );
 }
 
 #[test]

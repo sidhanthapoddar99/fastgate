@@ -122,6 +122,9 @@ impl Queue {
     pub fn snapshot(&self) -> fast_gate_diag::Result<Snapshot> {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
+        let mut tickets = scan.tickets.clone();
+        tickets.extend(scan.returned_tickets());
+        self.store.sample_child_rooms(&mut scan, &tickets);
         let machine = self.measured(&admission, &mut scan)?;
         let served = self.store.served(&admission)?;
         drop(admission);
@@ -136,7 +139,7 @@ impl Queue {
             &self.limits,
             &machine,
             &scan,
-            scan.tickets.clone(),
+            tickets.clone(),
             &served,
             &disk,
         )?;
@@ -145,13 +148,12 @@ impl Queue {
         }
         let now = now_ms();
         let running: Vec<Running> = scan
-            .leases
-            .iter()
+            .charged_leases()
             .map(|l| running(&self.store, l, now, &disk, &scan.leases))
             .collect();
         let mut waiting: Vec<Waiting> = Vec::new();
         for (run, verdict) in &plan.entries {
-            if let Some(t) = scan.tickets.iter().find(|t| &t.run == run) {
+            if let Some(t) = tickets.iter().find(|t| &t.run == run) {
                 waiting.push(waiting_row(t, verdict, now));
             }
         }
@@ -177,6 +179,7 @@ impl Queue {
     fn ends(&self, leases: &[Live]) -> Vec<(Option<u64>, u32, u64)> {
         leases
             .iter()
+            .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
             .map(|l| {
                 let who = &l.lease.ticket.who;
                 let left = self
@@ -377,6 +380,7 @@ pub fn reason_text(r: &Reason) -> String {
             .collect::<Vec<_>>()
             .join(". "),
         Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
+        Reason::ParentGrant { run } => format!("the enclosing grant for {run} is unavailable"),
         Reason::ShareThreads { need, free } => {
             format!("it needs {need} threads and its project's share leaves {free}")
         }

@@ -98,6 +98,7 @@ fn external_cargo_source_cannot_certify_a_warm_handoff() {
         measured: None,
         left: 0,
         warnings: Vec::new(),
+        handoff_wait: None,
         temp: None,
         unmeasured: None,
     };
