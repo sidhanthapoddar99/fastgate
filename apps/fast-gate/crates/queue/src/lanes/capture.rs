@@ -128,10 +128,10 @@ struct Revision {
     object: (u64, u64),
     size: i64,
     mode: u32,
-    links: u64,
+    links: i128,
     owner: (u32, u32),
-    modified: (i64, u64),
-    changed: (i64, u64),
+    modified: (i64, i128),
+    changed: (i64, i128),
 }
 
 impl From<&Stat> for Revision {
@@ -140,10 +140,10 @@ impl From<&Stat> for Revision {
             object: (stat.st_dev, stat.st_ino),
             size: stat.st_size,
             mode: stat.st_mode,
-            links: stat.st_nlink,
+            links: i128::from(stat.st_nlink),
             owner: (stat.st_uid, stat.st_gid),
-            modified: (stat.st_mtime, stat.st_mtime_nsec),
-            changed: (stat.st_ctime, stat.st_ctime_nsec),
+            modified: (stat.st_mtime, i128::from(stat.st_mtime_nsec)),
+            changed: (stat.st_ctime, i128::from(stat.st_ctime_nsec)),
         }
     }
 }

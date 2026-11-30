@@ -102,19 +102,20 @@ fn final_credit_cannot_hide_a_wall_clock_rollback() {
 fn a_quarantine_between_candidate_lookup_and_credit_blocks_the_hit() {
     let f = Probe::new();
     let pass = f.candidate();
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                f.cache
-                    .record_failure(VerifiedFailure {
-                        key: f.key.clone(),
-                        domain: Some(f.cache.domain),
-                    })
-                    .unwrap();
-            })
-            .join()
-            .unwrap();
-    });
+    let peer = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "store::authorization::quarantine_fixture",
+            "--ignored",
+        ])
+        .env("FG_TEST_QUARANTINE_HOME", f.cache.home.root())
+        .output()
+        .unwrap();
+    assert!(
+        peer.status.success(),
+        "{}",
+        String::from_utf8_lossy(&peer.stdout)
+    );
     assert!(matches!(
         f.cache
             .authorize_before(
@@ -127,6 +128,27 @@ fn a_quarantine_between_candidate_lookup_and_credit_blocks_the_hit() {
             .unwrap(),
         Lookup::Miss("this result key recorded a failure")
     ));
+}
+
+#[test]
+#[ignore = "starts only as the explicitly supplied peer in an isolated cache home"]
+fn quarantine_fixture() {
+    let Some(path) = std::env::var_os("FG_TEST_QUARANTINE_HOME") else {
+        return;
+    };
+    let home = Home::open(&Located {
+        path: path.into(),
+        source: Source::Variable,
+    })
+    .unwrap();
+    let id = ProjectId::explicit("test-project").unwrap();
+    let cache = Cache::open(&home, &id).unwrap();
+    cache
+        .record_failure(VerifiedFailure {
+            key: Key([7; 32]),
+            domain: Some(cache.domain),
+        })
+        .unwrap();
 }
 
 #[test]

@@ -173,24 +173,60 @@ fn a_real_run_reuses_no_pass_when_an_untracked_name_changes_the_verdict() {
             std::fs::write(root.join(".gitignore"), b"/visible\n").unwrap();
         }
         std::fs::write(root.join("visible"), b"a harmless fixture").unwrap();
-        for _ in 0..2 {
+        for attempt in 0..2 {
             let (status, doc) = fixture.run();
             assert_eq!(status, 1, "{doc}");
             assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
             assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
+            assert_eq!(
+                doc.to_string()
+                    .contains("protected command for t exited with status 1"),
+                !ignored && attempt == 0,
+                "{doc}",
+            );
         }
     }
 }
 
 #[test]
 #[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_source_with_an_outside_hardlink() {
+    let fixture = LiveCommand::new("", "15s");
+    let outside = tempfile::tempdir().unwrap();
+    let private = outside.path().join("outside-synthetic-input");
+    std::fs::write(&private, b"synthetic bytes outside the checkout").unwrap();
+    std::fs::hard_link(private, fixture.work.path().join("visible-alias")).unwrap();
+    let (status, doc) = fixture.run();
+    assert_eq!(status, 0, "{doc}");
+    assert_eq!(doc["cache"][0]["decision"], "unkeyable");
+    let run_dir = Path::new(doc["run_dir"].as_str().unwrap());
+    let project = run_dir.parent().unwrap().file_name().unwrap();
+    assert!(
+        !fixture
+            .home
+            .path()
+            .join("cache")
+            .join(project)
+            .join("results/command-source")
+            .exists()
+    );
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
 fn a_real_run_reuses_no_pass_after_a_live_credit_input_changes() {
-    for edit in [
-        "printf '!' > input",
-        "chmod 644 command",
-        "sed -i 's/deterministic-apart-from-traced-inputs = true/deterministic-apart-from-traced-inputs = false/' fast-gate.toml",
+    for (edit, expected) in [
+        ("printf '!' > input", 1),
+        ("chmod 644 command", 3),
+        (
+            "printf '[target.t.audit]\\nstrict = false\\n' > fast-gate.local.toml",
+            0,
+        ),
     ] {
         let fixture = LiveCommand::new(", \"affinity\"", "15s");
+        let root = fixture.work.path();
+        std::fs::write(root.join(".git/info/exclude"), b"/fast-gate.local.toml\n").unwrap();
+        std::fs::write(root.join("fast-gate.local.toml"), b"").unwrap();
         fixture.wait_for_source();
         let (status, doc) = fixture.run();
         assert_eq!(
@@ -210,11 +246,8 @@ fn a_real_run_reuses_no_pass_after_a_live_credit_input_changes() {
             "the edit reached the live check"
         );
         assert_ne!(doc["cache"][0]["decision"], "hit", "{doc}");
-        if edit.starts_with("printf") {
-            assert_eq!(status, 1, "{doc}");
-        }
-        if edit.starts_with("sed") {
-            assert_eq!(status, 0, "{doc}");
+        assert_eq!(status, expected, "{doc}");
+        if expected == 0 {
             assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
         }
     }

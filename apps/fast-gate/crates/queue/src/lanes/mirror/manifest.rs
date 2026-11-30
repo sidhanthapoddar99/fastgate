@@ -14,6 +14,7 @@ pub enum Source<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Entry {
     Directory,
+    DirectoryMode(u16),
     File {
         digest: [u8; 32],
         size: u64,
@@ -26,6 +27,7 @@ impl Entry {
     pub(super) fn digest(&self) -> [u8; 32] {
         match self {
             Self::Directory => hash(b"directory", &[]),
+            Self::DirectoryMode(mode) => hash(b"directory mode", &[&mode.to_be_bytes()]),
             Self::File { digest, size, mode } => {
                 hash(b"file", &[&mode.to_be_bytes(), &size.to_be_bytes(), digest])
             }
@@ -37,6 +39,7 @@ impl Entry {
 #[derive(Clone)]
 pub struct MirrorManifest {
     pub(super) entries: BTreeMap<PathBuf, Entry>,
+    pub(super) root_mode: Option<u16>,
     digest: [u8; 32],
 }
 
@@ -44,17 +47,24 @@ impl MirrorManifest {
     pub(super) fn empty() -> Self {
         Self {
             entries: BTreeMap::new(),
+            root_mode: None,
             digest: DigestIndex::default().digest(),
         }
     }
 
-    fn from_entries(entries: BTreeMap<PathBuf, Entry>) -> Result<Self> {
+    fn from_entries(entries: BTreeMap<PathBuf, Entry>, root_mode: Option<u16>) -> Result<Self> {
         let mut index = DigestIndex::default();
+        if let Some(mode) = root_mode {
+            index
+                .put(Path::new(""), &Entry::DirectoryMode(mode).digest())
+                .map_err(|_| Errno::STALE)?;
+        }
         for (path, entry) in &entries {
             index.put(path, &entry.digest()).map_err(|_| Errno::STALE)?;
         }
         Ok(Self {
             entries,
+            root_mode,
             digest: index.digest(),
         })
     }
@@ -120,7 +130,7 @@ impl<'a> Snapshot<'a> {
             }
         }
         Ok(Self {
-            manifest: MirrorManifest::from_entries(entries).map_err(|error| {
+            manifest: MirrorManifest::from_entries(entries, None).map_err(|error| {
                 crate::store::io(Path::new("."), "indexed as a lane source", &error.into())
             })?,
             files,
@@ -129,6 +139,31 @@ impl<'a> Snapshot<'a> {
 
     pub fn manifest(&self) -> &MirrorManifest {
         &self.manifest
+    }
+
+    /// Publish explicit directory permissions while the hidden staging directories
+    /// retain their broker-owned modes.
+    pub fn with_directory_modes(
+        mut self,
+        root_mode: u16,
+        directories: impl IntoIterator<Item = (PathBuf, u16)>,
+    ) -> fast_gate_diag::Result<Self> {
+        let mut entries = std::mem::take(&mut self.manifest.entries);
+        for (path, mode) in directories {
+            match entries.get_mut(&path) {
+                Some(entry @ Entry::Directory) if mode & !0o777 == 0 => {
+                    *entry = Entry::DirectoryMode(mode);
+                }
+                _ => return Err(invalid_source_path(&path)),
+            }
+        }
+        if root_mode & !0o777 != 0 {
+            return Err(invalid_source_path(Path::new(".")));
+        }
+        self.manifest = MirrorManifest::from_entries(entries, Some(root_mode)).map_err(|why| {
+            crate::store::io(Path::new("."), "indexed with exact modes", &why.into())
+        })?;
+        Ok(self)
     }
 }
 

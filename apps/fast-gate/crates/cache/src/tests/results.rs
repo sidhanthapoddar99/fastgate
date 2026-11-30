@@ -143,6 +143,13 @@ fn a_verified_failure_permanently_blocks_the_same_key() {
     assert!(matches!(lookup(), Lookup::Hit(_)));
     fs::write(root.join("suite"), "A").unwrap();
     assert_eq!(lookup(), Lookup::Miss("this result key recorded a failure"));
+
+    fs::write(root.join("suite"), "C").unwrap();
+    cache
+        .record_failure(stage().bind(&cache).into_failure())
+        .unwrap();
+    assert!(cache.publish(stage(), later()).is_err());
+    assert_eq!(lookup(), Lookup::Miss("this result key recorded a failure"));
 }
 
 #[test]

@@ -261,10 +261,11 @@ impl Trace {
         };
         // A seccomp ERRNO rejection takes precedence over strace's seccomp event.
         // The protected producer must see those rejected calls as well.
-        [
-            STRACE,
-            "-f",
-            if protected { "-q" } else { "--seccomp-bpf" },
+        let mut prefix = vec![STRACE, "-f"];
+        if !protected {
+            prefix.push("--seccomp-bpf");
+        }
+        prefix.extend([
             "--kill-on-exit",
             "-q",
             "-s",
@@ -275,10 +276,8 @@ impl Trace {
             "-o",
             output,
             "--",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+        ]);
+        prefix.into_iter().map(str::to_owned).collect()
     }
 
     fn finish(self, until: Instant) -> io::Result<trace::Parsed> {

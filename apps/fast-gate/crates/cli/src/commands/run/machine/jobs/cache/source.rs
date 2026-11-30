@@ -8,7 +8,7 @@ use rustix::{
     fs::{self as unix, Mode, OFlags, ResolveFlags, Stat},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -18,6 +18,7 @@ pub(crate) struct Files {
     root: PathBuf,
     dir: OwnedFd,
     files: Vec<FileInput>,
+    modes: BTreeMap<PathBuf, u16>,
 }
 
 const INSIDE: ResolveFlags = ResolveFlags::BENEATH
@@ -63,10 +64,12 @@ impl Files {
             left -= file.bytes.len() as u64;
             files.push(file);
         }
+        let modes = directory_modes(&dir, &files, until)?;
         let captured = Self {
             root: root.to_owned(),
             dir,
             files,
+            modes,
         };
         captured.recheck(until)?;
         Ok(captured)
@@ -97,7 +100,7 @@ impl Files {
     }
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, Unkeyable> {
-        Snapshot::new(self.files.iter().map(|file| {
+        let snapshot = Snapshot::new(self.files.iter().map(|file| {
             (
                 file.path.clone(),
                 Source::FileMode {
@@ -106,7 +109,16 @@ impl Files {
                 },
             )
         }))
-        .map_err(|_| invalid_source())
+        .map_err(|_| invalid_source())?;
+        snapshot
+            .with_directory_modes(
+                self.modes[Path::new(".")],
+                self.modes
+                    .iter()
+                    .filter(|(path, _)| path.as_path() != Path::new("."))
+                    .map(|(path, mode)| (path.clone(), *mode)),
+            )
+            .map_err(|_| invalid_source())
     }
 
     pub(crate) fn inputs(&self, program: &Path) -> Result<BTreeSet<Input>, Unkeyable> {
@@ -208,6 +220,36 @@ impl Files {
             INSIDE,
         )
     }
+}
+
+fn directory_modes(
+    dir: &OwnedFd,
+    files: &[FileInput],
+    until: Instant,
+) -> Result<BTreeMap<PathBuf, u16>, Unkeyable> {
+    let mut directories = BTreeSet::from([Path::new(".")]);
+    directories.extend(
+        files
+            .iter()
+            .flat_map(|file| file.path.ancestors().skip(1))
+            .filter(|p| !p.as_os_str().is_empty()),
+    );
+    directories
+        .into_iter()
+        .map(|path| {
+            fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
+            let fd = unix::openat2(
+                dir,
+                path,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                INSIDE,
+            )
+            .map_err(|_| invalid_source())?;
+            let stat = unix::fstat(fd).map_err(|_| invalid_source())?;
+            Ok((path.to_owned(), (stat.st_mode & 0o7777) as u16))
+        })
+        .collect()
 }
 
 fn open_root(root: &Path) -> Result<OwnedFd, Unkeyable> {
