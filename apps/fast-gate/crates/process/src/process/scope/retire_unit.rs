@@ -21,7 +21,8 @@ pub enum RetirementStage {
     Kill,
     /// The manager refused Stop, or the request never left this process.
     Stop,
-    /// The request may have reached the manager, which may have queued the Stop job.
+    /// The request may have reached the manager, which may have queued the Stop job. Every failure
+    /// that is not a known refusal is this one.
     StopUnconfirmed,
     PopulationRead,
     UnlinkRead,
@@ -234,15 +235,19 @@ pub(super) fn request_stop(object: &str, deadline: Instant) -> Result<(), Retire
     ))
 }
 
-/// Only the manager's own answer, or a request that never left, rules out a queued Stop job.
-fn stop_outcome(result: Result<(ExitStatus, Vec<u8>), RunError>) -> Result<(), RetirementError> {
+/// Only the manager's own refusal, or a request that never left, rules out a queued Stop job.
+/// Every other failure may follow an accepted Stop, even one with no report: busctl prints the
+/// reply only after the call returned, and exits 1 when printing fails.
+pub fn stop_outcome(
+    result: Result<(ExitStatus, Vec<u8>), RunError>,
+) -> Result<(), RetirementError> {
     let (stage, why) = match result {
         Ok((status, _)) if status.success() => return Ok(()),
         Ok((status, stderr)) => {
-            let stage = if status.code().is_none() || reply_lost(&stderr) {
-                RetirementStage::StopUnconfirmed
-            } else {
+            let stage = if refused(status, &stderr) {
                 RetirementStage::Stop
+            } else {
+                RetirementStage::StopUnconfirmed
             };
             (stage, method_failure("Stop", status, &stderr))
         }
@@ -257,18 +262,45 @@ fn stop_outcome(result: Result<(ExitStatus, Vec<u8>), RunError>) -> Result<(), R
     Err(RetirementError::new(stage, why))
 }
 
-/// busctl names a call that left without an answer by the bus library's transport error, or by
-/// the bus's own report that the manager disconnected before it replied.
-fn reply_lost(stderr: &[u8]) -> bool {
-    const LOST: [&str; 3] = [
-        "Connection timed out",
-        "Connection reset by peer",
-        "disconnected",
-    ];
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("Call failed: "))
-        .any(|why| LOST.iter().any(|lost| why.contains(lost)))
+/// busctl exits 1 after a single `Call failed: <message>` line when the manager answers with an
+/// error. Each message accepted here comes from a check that systemd makes before it adds a job.
+fn refused(status: ExitStatus, stderr: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(stderr) else {
+        return false;
+    };
+    let mut lines = text.trim().lines();
+    match (lines.next(), lines.next()) {
+        (Some(line), None) if status.code() == Some(1) => line
+            .strip_prefix("Call failed: ")
+            .is_some_and(refusal_before_job),
+        _ => false,
+    }
+}
+
+/// The invocation's object no longer resolves, the unit is dead and failed to load, or the unit
+/// refuses a manual stop. systemd checks each before it builds a transaction.
+fn refusal_before_job(message: &str) -> bool {
+    let between = |prefix: &str, suffix: &str| {
+        message
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+    };
+    between("No unit with the specified invocation ID ", " known.").is_some_and(valid_invocation)
+        || between("Unit ", " not loaded.").is_some_and(unit_name)
+        || between(
+            "Operation refused, unit ",
+            " may be requested by dependency only (it is configured to refuse manual start/stop).",
+        )
+        .is_some_and(unit_name)
+}
+
+/// A systemd unit name uses only these characters, so any other word in its place is not one of
+/// the refusals above.
+fn unit_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":-_.\\@".contains(&b))
 }
 
 fn method_failure(method: &str, status: ExitStatus, stderr: &[u8]) -> String {
@@ -333,38 +365,66 @@ mod tests {
         stop_outcome(result).expect_err("failed Stop").stage
     }
 
+    fn failed(code: i32, stderr: &str) -> Result<(ExitStatus, Vec<u8>), RunError> {
+        Ok((exited(code), stderr.as_bytes().to_vec()))
+    }
+
     #[test]
     fn a_manager_refusal_or_an_unsent_stop_cannot_have_queued_a_job() {
-        let refused = (
-            exited(1),
-            b"Call failed: Unit fast-gate.slice not loaded.\n".to_vec(),
-        );
-        assert_eq!(stop_stage(Ok(refused)), RetirementStage::Stop);
-        assert_eq!(
-            stop_stage(Ok((exited(42), Vec::new()))),
-            RetirementStage::Stop
-        );
+        for stderr in [
+            "Call failed: No unit with the specified invocation ID 0123456789abcdef0123456789abcdef known.\n",
+            "Call failed: Unit fast-gate.slice not loaded.\n",
+            "Call failed: Operation refused, unit fast-gate-x@1.slice may be requested by dependency \
+             only (it is configured to refuse manual start/stop).\n",
+        ] {
+            assert_eq!(
+                stop_stage(failed(1, stderr)),
+                RetirementStage::Stop,
+                "{stderr}"
+            );
+        }
         let unsent = RunError::NotSpawned(std::io::Error::other("deadline elapsed"));
         assert_eq!(stop_stage(Err(unsent)), RetirementStage::Stop);
         assert_eq!(stop_outcome(Ok((exited(0), Vec::new()))), Ok(()));
     }
 
     #[test]
-    fn a_stop_without_a_confirmed_reply_may_have_queued_a_job() {
+    fn every_other_failed_stop_may_have_queued_a_job() {
         let lost = RunError::Unconfirmed(std::io::Error::other("deadline elapsed"));
         let error = stop_outcome(Err(lost)).expect_err("lost reply");
         assert!(error.stop_may_be_queued(), "{error}");
-        for stderr in [
-            "Call failed: Connection timed out\n",
-            "Call failed: Connection reset by peer\n",
-            "Call failed: Remote peer disconnected\n",
+        let refusal = "Call failed: Unit fast-gate.slice not loaded.\n";
+        let then_more = format!("{refusal}Failed to dump DBus message to JSON object\n");
+        for (code, stderr) in [
+            (42, ""),
+            (1, ""),
+            // busctl prints an accepted reply only after the call has returned.
+            (
+                1,
+                "Failed to dump DBus message to JSON object: Cannot allocate memory\n",
+            ),
+            (1, "Call failed: Connection timed out\n"),
+            (1, "Call failed: Connection reset by peer\n"),
+            (1, "Call failed: Remote peer disconnected\n"),
+            (1, "Call failed: Cannot allocate memory\n"),
+            (1, "Call failed: Access denied\n"),
+            (1, "Call failed: Unit fast gate.slice not loaded.\n"),
+            (
+                1,
+                "Call failed: No unit with the specified invocation ID old known.\n",
+            ),
+            (42, refusal),
+            (1, then_more.as_str()),
         ] {
-            let status = (exited(1), stderr.as_bytes().to_vec());
-            assert_eq!(stop_stage(Ok(status)), RetirementStage::StopUnconfirmed);
+            assert_eq!(
+                stop_stage(failed(code, stderr)),
+                RetirementStage::StopUnconfirmed,
+                "{code} {stderr}"
+            );
         }
         let killed = std::os::unix::process::ExitStatusExt::from_raw(9);
         assert_eq!(
-            stop_stage(Ok((killed, Vec::new()))),
+            stop_stage(Ok((killed, refusal.as_bytes().to_vec()))),
             RetirementStage::StopUnconfirmed
         );
     }

@@ -27,7 +27,9 @@ mod target_io;
 pub use claim::SliceClaim;
 use claim::{Identity, Observed};
 use retire_unit::stop_object;
-pub use retire_unit::{RetirementError, RetirementStage, StopSubmitted, retire_invocation};
+pub use retire_unit::{
+    RetirementError, RetirementStage, StopSubmitted, retire_invocation, stop_outcome,
+};
 
 /// The run's own slice, the parent of every target's.
 #[derive(Clone, Debug)]

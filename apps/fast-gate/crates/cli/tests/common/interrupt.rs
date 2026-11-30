@@ -56,6 +56,7 @@ pub fn active_store(path: &Path) -> fast_gate_queue::Store {
     legacy
 }
 
+/// Every Stop fails, so the slice stays linked until the test's own cleanup stops it.
 pub struct RefusedStop {
     pub sample: Sample,
     path: String,
@@ -63,16 +64,35 @@ pub struct RefusedStop {
 }
 
 impl RefusedStop {
+    /// Stop exits 42 with no report. fast-gate cannot tell that from an accepted Stop whose reply
+    /// was lost, so a caller that waits for the slice to unlink stops only when it is interrupted
+    /// or cancelled.
     pub fn new(sample: Sample) -> Self {
+        Self::with_stop(sample, "exit 42")
+    }
+
+    /// Stop fails as systemd refuses it, before it adds a job, so a caller waits only for the
+    /// short grace.
+    pub fn by_manager(sample: Sample) -> Self {
+        Self::with_stop(
+            sample,
+            "echo 'Call failed: Operation refused, unit fixture.slice may be requested by \
+             dependency only (it is configured to refuse manual start/stop).' >&2; exit 1",
+        )
+    }
+
+    fn with_stop(sample: Sample, stop: &str) -> Self {
         let shim = sample.dir.path().join("busctl");
         std::fs::write(
             &shim,
-            r#"#!/bin/sh
+            format!(
+                r#"#!/bin/sh
 case " $* " in
-  *' org.freedesktop.systemd1.Unit Stop '*) exit 42 ;;
+  *' org.freedesktop.systemd1.Unit Stop '*) {stop} ;;
 esac
 PATH="$FG_REAL_PATH" exec busctl "$@"
-"#,
+"#
+            ),
         )
         .expect("write Stop refusal shim");
         std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700))
