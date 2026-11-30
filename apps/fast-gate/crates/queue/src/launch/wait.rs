@@ -51,6 +51,14 @@ impl Startup {
             _ => None,
         }
     }
+
+    fn deadline(self) -> Option<Instant> {
+        match self {
+            Self::Opening(end) | Self::Authorizing(end) => Some(end),
+            Self::Memory(end) => end,
+            Self::Executed => None,
+        }
+    }
 }
 
 impl Started {
@@ -98,17 +106,44 @@ impl Started {
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<Finished> {
-        let (status, peak) = match self.poll(deadline, interrupted, observe) {
+        let (status, peak, startup_end) = match self.poll(deadline, interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
                 return Err(d);
             }
         };
+        let ack =
+            crate::bounded_io::within(deadline, || read_ack(&self.ack, self.registration.seq))
+                .map_err(|why| self.unknown(&why))?;
+        let startup_deadline = match ack.as_ref().map(|ack| &ack.start) {
+            Some(Start::Started(..)) => None,
+            _ => Some(startup_end),
+        };
+        if startup_deadline.is_some_and(|end| Instant::now() >= end) {
+            let wall_ms = self.began.elapsed().as_millis() as u64;
+            let outcome = ended(ack.as_ref(), status, |why| self.unknown(why))?;
+            // The terminal receipt proves the command did not start. Leave retirement and
+            // removal of the receipt to recovery, which has its own budget.
+            return Ok(self.report(ack, outcome, wall_ms, None));
+        }
+        let deadline = match (deadline, startup_deadline) {
+            (Some(caller), Some(startup)) => Some(caller.min(startup)),
+            (caller, startup) => caller.or(startup),
+        };
+        crate::bounded_io::within(deadline, || self.finish(status, peak, ack, deadline))
+    }
+
+    fn finish(
+        self,
+        status: std::process::ExitStatus,
+        peak: Option<u64>,
+        ack: Option<Ack>,
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let (used, kills, scope_oom) = self.settle()?;
-        let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
-        let a = self.store.admission()?;
+        let (used, kills, scope_oom) = self.settle(deadline)?;
+        let a = self.store.admission_for_start(deadline)?;
         let _registration = self.store.registered_launch(&self.registration)?;
         let result = ended(ack.as_ref(), status, |why| self.unknown(why));
         let ended = if scope_oom {
@@ -137,7 +172,17 @@ impl Started {
                 cpu_usec: u.cpu_usec,
                 wall_ms,
             });
-        Ok(Finished {
+        Ok(self.report(ack, ended, wall_ms, measured))
+    }
+
+    fn report(
+        self,
+        ack: Option<Ack>,
+        ended: Ended,
+        wall_ms: u64,
+        measured: Option<Measured>,
+    ) -> Finished {
+        Finished {
             ended,
             wall_ms,
             measured,
@@ -149,7 +194,7 @@ impl Started {
             }
             .filter(|_| measured.is_none()),
             warnings: self.warnings,
-        })
+        }
     }
 
     /// Waits for the launcher to exit, sampling the slice's memory. A launcher that has not
@@ -159,7 +204,7 @@ impl Started {
         deadline: Option<Instant>,
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&std::path::Path),
-    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let mut peak: Option<u64> = None;
         let mut startup = Startup::Opening(self.began + START_TIMEOUT);
@@ -186,7 +231,12 @@ impl Started {
                     .child
                     .wait()
                     .map_err(|e| io(&self.ack, "waited for", &e))?;
-                return Ok((status, peak));
+                let watchdog = startup.deadline().unwrap_or(self.began + START_TIMEOUT);
+                return Ok((
+                    status,
+                    peak,
+                    memory.map_or(watchdog, |end| end.min(watchdog)),
+                ));
             }
             if wait.is_zero() {
                 self.interrupt(&pidfd)?;
@@ -225,16 +275,21 @@ impl Started {
 
     /// Confirms the run's slice empty, giving it [`GRACE`] and then systemd's stop, and reads its
     /// usage first. A slice that still holds a process, or cannot be read, is an error.
-    fn settle(&self) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
+    pub(super) fn settle(
+        &self,
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
         let Some(slice) = &self.slice else {
             if self.owns {
-                let a = self.store.admission()?;
+                let a = self.store.admission_for_start(deadline)?;
                 let record = self.store.registered_launch(&self.registration)?;
                 let presence = record.presence();
                 drop(a);
                 match presence {
                     Presence::Absent => {}
-                    Presence::Present => return Err(self.unknown("its group still has processes")),
+                    Presence::Present | Presence::Retiring => {
+                        return Err(self.unknown("its group has not retired"));
+                    }
                     Presence::Unknown(why) => return Err(self.unknown(&why)),
                 }
             }
@@ -243,17 +298,15 @@ impl Started {
         let dir = slice.dir();
         let record = self.store.registered_launch(&self.registration)?;
         let planned = &record.slice_ownership;
-        let owned = slice.bind_ownership(planned).map_err(|why| {
-            // Nothing starts before the invocation is verified. Still reclaim a created
-            // monitor if the scope never attached to it.
-            slice.stop_owned(planned, true);
-            self.unknown(&why)
-        })?;
-        let _held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
-        let end = Instant::now() + GRACE;
+        let owned = slice
+            .bind_ownership(planned)
+            .map_err(|why| self.unknown(&why))?;
+        let held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
+        let grace = Instant::now() + GRACE;
+        let end = deadline.map_or(grace, |end| end.min(grace));
         let mut observation_error = None;
         loop {
-            match crate::store::populated(&dir) {
+            match crate::store::populated_owned(&dir, &held) {
                 Ok(false) => break,
                 Ok(true) => {}
                 Err(why) => {
@@ -263,18 +316,18 @@ impl Started {
             if Instant::now() >= end {
                 break;
             }
-            std::thread::sleep(POLL);
+            std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
         }
         let used = machine::usage(&dir);
         let kills = crate::scope::memory_kills(&dir);
         let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
         if !slice.stop_owned(&owned, false) {
-            return Err(self.unknown("systemd could not stop this run's owned slice"));
+            return Err(self.unknown("retirement was not proved for this run's owned slice"));
         }
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }
-        match crate::store::populated(&dir) {
+        match crate::store::populated_owned(&dir, &held) {
             Ok(false) => Ok((
                 used,
                 kills.map_err(|why| self.unknown(&why))?,

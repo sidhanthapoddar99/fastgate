@@ -3,7 +3,8 @@
 //!
 //! It asks the same question admission does: a run lives while its lease is locked or its slice
 //! holds a process, so a program that closes its descriptors still counts, and the broker never
-//! reclaims what a live run uses.
+//! reclaims what a live run uses. An empty slice with verified ownership stays unknown
+//! until the slice is removed.
 
 use crate::model::RunId;
 use crate::store::{Liveness, Store};
@@ -38,7 +39,7 @@ impl Store {
             match self.lease_liveness(&lease) {
                 Liveness::Alive => return Ok(TreeState::Running),
                 Liveness::Dead => return Ok(TreeState::Exited),
-                Liveness::Unknown(_) => return Ok(TreeState::Unknown),
+                Liveness::Retiring | Liveness::Unknown(_) => return Ok(TreeState::Unknown),
                 Liveness::Gone => {}
             }
             match std::fs::symlink_metadata(&retired) {

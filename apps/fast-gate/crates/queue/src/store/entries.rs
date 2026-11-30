@@ -3,7 +3,7 @@
 //! A ticket is alive while its waiter holds its lock. A lease is alive while any process holds its
 //! lock or its run's slice holds a process: the kernel keeps a slice populated for the whole
 //! process tree, whatever descriptors its programs close, and the lock covers a run with no slice.
-//! A lease is set aside only when both are gone.
+//! A lease with a verified slice also keeps its grant until the slice is gone.
 
 use super::marks::Holds;
 use super::open::{Opened, locked, open, read};
@@ -26,6 +26,8 @@ pub const STALL_MS: u64 = 5_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Liveness {
     Alive,
+    /// The starter has unlocked, and its empty, verified slice still holds its grant.
+    Retiring,
     Dead,
     /// The file is gone.
     Gone,
@@ -78,6 +80,8 @@ pub struct Scan {
     pub cancels: BTreeSet<RunId>,
     /// Entries whose holders have exited, to set aside.
     pub dead: Vec<PathBuf>,
+    /// Verified empty slices that still need to be collected.
+    pub(crate) retiring: Vec<PathBuf>,
 }
 
 impl Store {
@@ -93,6 +97,7 @@ impl Store {
     fn unlocked(&self, path: &Path) -> Liveness {
         match self.presence_of(path) {
             Presence::Present => Liveness::Alive,
+            Presence::Retiring => Liveness::Retiring,
             Presence::Absent => Liveness::Dead,
             Presence::Unknown(why) => Liveness::Unknown(why),
         }
@@ -192,6 +197,9 @@ impl Store {
                 Ok(false) => Liveness::Dead,
                 Err(d) => Liveness::Unknown(d.cause.clone()),
             };
+            if alive == Liveness::Retiring {
+                scan.retiring.push(path.clone());
+            }
             match alive {
                 Liveness::Dead => scan.dead.push(path),
                 Liveness::Unknown(ref why) => scan.damaged.push(damaged(&path, leases, why)),

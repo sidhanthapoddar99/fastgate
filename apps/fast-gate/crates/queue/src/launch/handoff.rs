@@ -1,18 +1,24 @@
 //! A little gate process waits for the final admission decision. Its close-on-exec socket
 //! tells the launcher when executable lookup and exec have finished.
 
-pub(super) use fast_gate_process::client::{spawn, stop};
+use fast_gate_process::client;
+pub(super) use fast_gate_process::client::stop;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 pub(super) const PAYLOAD: &str = "--fastgate-payload";
 pub(crate) const SPAWN_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(5);
+
+pub(super) fn spawn(cmd: Command, deadline: Option<Instant>) -> io::Result<Child> {
+    let limit = Instant::now() + SPAWN_TIMEOUT;
+    client::spawn(cmd, deadline.map_or(limit, |end| end.min(limit)))
+}
 
 pub(super) struct Handoff {
     listener: UnixListener,

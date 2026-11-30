@@ -47,14 +47,29 @@ fn floor_after_the_starter_is_gone(plain: bool) {
     assert_eq!(starter.code(), Some(0), "the starter is gone");
     assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Running);
     std::fs::write(&meminfo, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
+    let expected = if plain {
+        TreeState::Exited
+    } else {
+        TreeState::Unknown
+    };
     assert!(
-        await_tree(&q, "h", TreeState::Exited),
-        "plain {plain}: the launcher retired the run with no starter left"
+        await_tree(&q, "h", expected),
+        "plain {plain}: the launcher ended the payload with no starter left"
     );
     assert!(
         procs::start_of(pid).is_none(),
         "plain {plain}: the command is gone"
     );
+    if !plain {
+        let next = helper::request("after-retirement", "q", Class::Suite, 1);
+        let _lease = q
+            .admit(next, Wait::No, &mut |_| {})
+            .expect("another run fits");
+        assert!(
+            await_tree(&q, "h", TreeState::Exited),
+            "the cleaner removed the slice"
+        );
+    }
 }
 
 #[test]

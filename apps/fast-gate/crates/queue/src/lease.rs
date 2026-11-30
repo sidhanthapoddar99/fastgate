@@ -227,7 +227,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
                 format!("whether the enclosing run {run} still runs cannot be told: {why}"),
             )));
         }
-        Liveness::Dead | Liveness::Gone => return Ok(None),
+        Liveness::Dead | Liveness::Gone | Liveness::Retiring => return Ok(None),
     }
     let Some(launch) = store.launch_record(&run)? else {
         return Err(Box::new(fast_gate_diag::Diagnostic::error(
