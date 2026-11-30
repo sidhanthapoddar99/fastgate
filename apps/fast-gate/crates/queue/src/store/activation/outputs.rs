@@ -169,10 +169,16 @@ fn a_ready_tickets_stalled_flush_does_not_hold_admission() {
             .unwrap();
         (ask, ledger.ready_job(&run, &invocation).unwrap())
     };
-    let (other_request, other) = job("other", Duration::from_secs(10));
-    let (stalled_request, stalled) = job("stalled", Duration::from_millis(450));
-    let (result, held) = stalls::with(Point::StageFlush, || {
-        queue.submit_job(stalled_request, &stalled)
+    let ((result, stalled, other_request, other), held) = stalls::with(Point::StageFlush, || {
+        // Start the job's deadline once this test owns the shared stall fixture.
+        let (other_request, other) = job("other", Duration::from_secs(20));
+        let (request, stalled) = job("stalled", Duration::from_secs(2));
+        (
+            queue.submit_job(request, &stalled),
+            stalled,
+            other_request,
+            other,
+        )
     });
     let fault =
         result.expect_err("the caller must return while the filesystem worker is still stalled");

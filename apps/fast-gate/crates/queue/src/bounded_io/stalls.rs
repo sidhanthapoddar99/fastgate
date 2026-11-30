@@ -34,9 +34,13 @@ pub(crate) fn take(point: Point) -> Option<Stall> {
 pub(crate) fn hold(stall: Option<Stall>) {
     if let Some(stall) = stall {
         stall.entered.send(()).expect("report the blocked write");
+        let fixture_limit = match stall.point {
+            Point::StageFlush => Duration::from_secs(10),
+            _ => Duration::from_secs(3),
+        };
         stall
             .release
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(fixture_limit)
             .expect("release the write");
     }
 }
