@@ -69,6 +69,7 @@ fn queue_lease(store: &Store, writer: &Registration) -> LeaseFile {
         asked_at_ms: 0,
         seq: writer.seq,
         registered_tick: None,
+        deadline_tick: None,
         policy: None,
         parent: None,
         needs: Vec::new(),

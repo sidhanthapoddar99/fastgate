@@ -17,7 +17,7 @@ impl SourceGrant<'_> {
         setup: impl FnOnce(&mut Command),
         deadline: Instant,
     ) -> fast_gate_diag::Result<Launch> {
-        let budget = probe::remaining(deadline).map_err(|_| {
+        probe::remaining(deadline).map_err(|_| {
             Box::new(Diagnostic::error(
                 &COMMAND_NOT_RUN,
                 "the protected launch deadline expired",
@@ -33,7 +33,7 @@ impl SourceGrant<'_> {
             self.generation(),
             lease,
             argv,
-            StartWait::For(budget),
+            StartWait::Until(deadline),
             |command| {
                 // Keep the manager locator for the outer supervisor. The protected
                 // helper receives the sealed payload environment on its control socket.

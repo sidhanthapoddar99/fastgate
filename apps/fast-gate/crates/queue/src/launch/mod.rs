@@ -218,7 +218,7 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
     ) -> fast_gate_diag::Result<Launch> {
-        self.launch_with_gate(argv, wait, setup, create, None)
+        self.launch_with_gate(argv, wait, job_input, setup, create, None)
     }
 
     pub(crate) fn launch_lane(
@@ -229,16 +229,17 @@ impl Lease {
         gate: &mut LaneGate<'_>,
     ) -> fast_gate_diag::Result<Launch> {
         let wait = match wait {
-            StartWait::For(_) => wait,
+            StartWait::For(_) | StartWait::Until(_) => wait,
             StartWait::No | StartWait::Unlimited => StartWait::For(handoff::SPAWN_TIMEOUT),
         };
-        self.launch_with_gate(argv, wait, setup, Slice::create, Some(gate))
+        self.launch_with_gate(argv, wait, None, setup, Slice::create, Some(gate))
     }
 
     fn launch_with_gate(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
+        job_input: Option<&str>,
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
         gate: Option<&mut LaneGate<'_>>,
