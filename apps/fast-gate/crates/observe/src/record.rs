@@ -16,7 +16,8 @@ use std::{
 const STRACE: &str = "/usr/bin/strace";
 const SYSCALLS: &str = concat!(
     "%file,%process,mmap,mmap2,getdents,getdents64,read,readv,pread64,preadv,preadv2,",
-    "%network,sendfile,splice,copy_file_range,io_uring_setup,io_uring_enter,io_uring_register,",
+    "%network,%ipc,mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
+    "sendfile,splice,copy_file_range,io_uring_setup,io_uring_enter,io_uring_register,",
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,fstat,ioctl,",
     "ptrace,process_vm_readv,process_vm_writev,fanotify_init,inotify_add_watch,io_setup,io_submit,bpf"
 );
@@ -204,4 +205,39 @@ fn supported() -> bool {
                     out.status.success() && out.stdout.starts_with(b"strace -- version 7.0\n")
                 })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pinned_tracer_refuses_system_v_shared_memory() {
+        assert!(supported(), "the recorder requires strace 7.0");
+        let root = std::env::current_dir().expect("fixture working directory");
+        let trace = Trace::start(root, None).expect("trace pipe");
+        let prefix = trace.prefix();
+        let status = Command::new(&prefix[0])
+            .args(&prefix[1..])
+            .args([
+                "/usr/bin/perl",
+                "-e",
+                r"use IPC::SysV qw(IPC_PRIVATE IPC_RMID);
+                  my $id = shmget(IPC_PRIVATE, 4096, 0600);
+                  defined($id) or die 'private shmget failed';
+                  shmctl($id, IPC_RMID, 0) or die 'private shmctl IPC_RMID failed';",
+            ])
+            .status()
+            .expect("trace the private shared-memory fixture");
+        assert!(status.success(), "the shared-memory syscall must succeed");
+        let observed = trace.finish().expect("trace reader");
+        assert!(observed.matches_exit(Some(0)));
+        assert!(
+            observed
+                .faults
+                .contains(&Unkeyable::UnsupportedOperation("shmget".to_owned())),
+            "{:?}",
+            observed.faults
+        );
+    }
 }
