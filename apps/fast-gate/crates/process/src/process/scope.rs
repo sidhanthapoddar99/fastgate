@@ -11,8 +11,6 @@ use super::manager::{self, command as manager_command};
 use crate::cgroup;
 use crate::client;
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags, openat};
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -24,6 +22,7 @@ pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
 mod claim;
 mod retire_unit;
+mod target_io;
 pub use claim::SliceClaim;
 use claim::{Identity, Observed};
 use retire_unit::stop_object;
@@ -126,7 +125,11 @@ impl RunSlice {
         // The folder can appear before systemd writes the slice's limits, so the limit is read
         // until it holds; a read every 2 ms keeps the wait short.
         let path = self.dir.join("memory.swap.max");
-        let read = || std::fs::read_to_string(&path).map(|v| v.trim().to_owned());
+        let read = || {
+            let path = path.clone();
+            cgroup::within(deadline, move || std::fs::read_to_string(path))
+                .map(|v| v.trim().to_owned())
+        };
         if wait_until(deadline, Duration::from_millis(2), || {
             read().is_ok_and(|v| v == "0")
         }) {
@@ -316,60 +319,6 @@ impl Slice {
             )
         })
     }
-
-    /// The slice's cgroup folder, once a child has made it.
-    pub fn locate(&self) -> Option<&Path> {
-        self.dir.is_dir().then_some(self.dir.as_path())
-    }
-
-    /// The most memory the slice's processes held at once, in bytes.
-    pub fn peak_bytes(&self) -> Option<u64> {
-        read_number(&self.locate()?.join("memory.peak"))
-    }
-
-    /// Whether no process is left in the slice: its count reads 0, or its folder is known not to
-    /// exist. A folder that cannot be looked at, or a count that cannot be read, is not retired.
-    pub fn retired(&self) -> Result<bool, String> {
-        let path = self.dir.join("pids.current");
-        let fault = |why| format!("{} could not be read: {why}", path.display());
-        let group = self.group().map_err(fault)?;
-        let Some(group) = group else { return Ok(true) };
-        match cgroup::retirement_file(&group, "pids.current").map_err(fault)? {
-            None => Ok(true),
-            Some(text) => text
-                .trim()
-                .parse::<u64>()
-                .map(|n| n == 0)
-                .map_err(|e| format!("{} had no valid process count: {e}", path.display())),
-        }
-    }
-
-    /// Kills every process in the slice.
-    pub fn kill(&self) -> bool {
-        let Ok(Some(group)) = self.group() else {
-            return false;
-        };
-        openat(
-            &group,
-            "cgroup.kill",
-            OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .is_ok_and(|file| std::fs::File::from(file).write_all(b"1").is_ok())
-    }
-
-    fn group(&self) -> io::Result<Option<OwnedFd>> {
-        let parent = self
-            .parent
-            .as_ref()
-            .ok_or_else(|| io::Error::other("the run has no verified cgroup ownership"))?;
-        match cgroup::child(parent, &self.name) {
-            Ok(group) => Ok(Some(group)),
-            Err(rustix::io::Errno::NOENT) => Ok(None),
-            Err(rustix::io::Errno::NODEV) if cgroup::unlinked(parent) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
-    }
 }
 
 pub fn run_slice_name(run: &str) -> String {
@@ -448,7 +397,11 @@ pub fn wait(limit: Duration, done: impl FnMut() -> bool) -> bool {
 }
 
 /// Polls `done` every `step` until it holds or the deadline passes.
-fn wait_until(deadline: Instant, step: Duration, mut done: impl FnMut() -> bool) -> bool {
+pub(super) fn wait_until(
+    deadline: Instant,
+    step: Duration,
+    mut done: impl FnMut() -> bool,
+) -> bool {
     loop {
         if done() {
             return true;

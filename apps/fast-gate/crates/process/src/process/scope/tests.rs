@@ -1,6 +1,7 @@
 use super::start::start_with;
 use super::*;
 use crate::client::Capture;
+use std::io;
 use std::process::{Command, Stdio};
 
 fn run_slice(id: &str) -> RunSlice {
@@ -513,7 +514,7 @@ fn a_pending_claim_cannot_pin_a_replacement_after_the_manager_read() {
         .expect("the initial cgroup");
     let replacement = replace_runner(&owned.0);
     assert!(matches!(
-        pending.claim.pin(&pending.dir, &reading),
+        pending.claim.pin(&pending.dir, &reading, client::default_deadline()),
         Err(why) if why.contains("changed before pinning")
     ));
     replacement

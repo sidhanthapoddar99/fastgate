@@ -68,7 +68,10 @@ fn call(
 }
 
 pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> Result<(), String> {
-    if !empty(group) {
+    let group = group.try_clone().map_err(|e| e.to_string())?;
+    let empty = crate::cgroup::within(deadline, move || Ok(empty(&group)))
+        .map_err(|e| format!("could not read the runner cgroup: {e}"))?;
+    if !empty {
         let _ = call(object, UNIT, "Kill", &["si", "all", "9"], deadline);
     }
     call(object, UNIT, "Stop", &["s", "fail"], deadline).map(|_| ())

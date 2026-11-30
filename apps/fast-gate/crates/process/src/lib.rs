@@ -2,5 +2,6 @@
 
 pub mod cgroup;
 pub mod client;
+pub mod io_pool;
 pub mod process;
 pub mod scratch;

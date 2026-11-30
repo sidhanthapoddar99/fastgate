@@ -4,6 +4,16 @@ use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fstat, openat};
 use rustix::io::Errno;
 use std::io::{self, Read};
+use std::time::Instant;
+
+static IO: crate::io_pool::IoPool = crate::io_pool::IoPool::new("fast-gate-cgroup");
+
+pub(crate) fn within<T: Send + 'static>(
+    deadline: Instant,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    IO.run(deadline, work)
+}
 
 /// The manager's ID binds an activation to the linked inode, even when its pathname is reused.
 pub fn verify_id(group: &OwnedFd, manager_id: Option<&str>) -> Result<rustix::fs::Stat, String> {

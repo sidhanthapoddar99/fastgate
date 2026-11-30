@@ -2,42 +2,17 @@
 //! deadline before each nonblocking read. A small pool keeps stalled kernel calls out of the
 //! caller's deadline and bounds how many such operations can remain outstanding.
 
+use fast_gate_process::io_pool::IoPool;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BYTES: usize = 1 << 20;
 
-type Job = Box<dyn FnOnce() + Send>;
-type Readers = mpsc::SyncSender<Job>;
-
-fn readers() -> io::Result<&'static Readers> {
-    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
-    READERS
-        .get_or_init(|| {
-            let (send, receive) = mpsc::sync_channel::<Job>(32);
-            let receive = Arc::new(Mutex::new(receive));
-            for _ in 0..2 {
-                let receive = Arc::clone(&receive);
-                std::thread::Builder::new()
-                    .name("fast-gate-read".into())
-                    .spawn(move || {
-                        loop {
-                            let next = receive.lock().ok().and_then(|rx| rx.recv().ok());
-                            let Some(job) = next else { return };
-                            job();
-                        }
-                    })?;
-            }
-            Ok(send)
-        })
-        .as_ref()
-        .map_err(|e| io::Error::other(format!("queue readers could not be started: {e}")))
-}
+static READERS: IoPool = IoPool::new("fast-gate-read");
 
 thread_local! {
     static CALL_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -60,12 +35,6 @@ pub(crate) fn within<T>(end: Option<Instant>, work: impl FnOnce() -> T) -> T {
     work()
 }
 
-pub(crate) fn remaining(cap: Duration) -> Duration {
-    CALL_DEADLINE.get().map_or(cap, |end| {
-        end.saturating_duration_since(Instant::now()).min(cap)
-    })
-}
-
 pub(crate) fn call_deadline() -> Option<Instant> {
     CALL_DEADLINE.get()
 }
@@ -73,20 +42,8 @@ pub(crate) fn call_deadline() -> Option<Instant> {
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    let (send, receive) = mpsc::sync_channel(1);
-    let start = Instant::now();
-    let cap = remaining(READ_TIMEOUT);
-    let job = Box::new(move || {
-        if start.elapsed() < cap {
-            let _ = send.send(read());
-        }
-    });
-    readers()?
-        .try_send(job)
-        .map_err(|_| io::Error::other("queue readers are busy"))?;
-    receive
-        .recv_timeout(cap.saturating_sub(start.elapsed()))
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "read deadline elapsed"))?
+    let end = Instant::now() + READ_TIMEOUT;
+    READERS.run(call_deadline().map_or(end, |at| at.min(end)), read)
 }
 
 pub(crate) fn text(path: &Path) -> io::Result<String> {

@@ -2,18 +2,51 @@
 
 use super::scope::{self, Slice};
 use super::{Retire, tree};
-use std::time::Duration;
+use std::io;
+use std::time::{Duration, Instant};
 
 const KILL_WAIT: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(20);
 
 pub fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
+    slice_with(
+        grace,
+        KILL_WAIT,
+        |end| slice.retired_until(end),
+        |end| slice.kill_until(end),
+    )
+}
+
+fn slice_with(
+    grace: Duration,
+    kill_wait: Duration,
+    retired: impl Fn(Instant) -> io::Result<bool>,
+    kill: impl Fn(Instant) -> io::Result<bool>,
+) -> (Retire, Option<String>) {
     let mut fault = None;
-    if scope::wait(grace, || observe(slice.retired(), &mut fault)) {
+    let graceful = Instant::now() + grace;
+    let end = graceful + kill_wait;
+    let probe =
+        |at, fault: &mut Option<String>| observe(retired(at).map_err(|e| e.to_string()), fault);
+    let clean = if grace.is_zero() {
+        probe(end, &mut fault)
+    } else {
+        scope::wait_until(graceful, POLL, || {
+            Instant::now() < graceful && probe(graceful, &mut fault)
+        })
+    };
+    if clean {
         return (Retire::Clean, fault);
     }
-    let gone = scope::wait(KILL_WAIT, || {
-        slice.kill();
-        observe(slice.retired(), &mut fault)
+    let gone = scope::wait_until(end, POLL, || {
+        if Instant::now() >= end {
+            return false;
+        }
+        let _ = observe(
+            kill(end).map_err(|e| format!("could not kill the cgroup: {e}")),
+            &mut fault,
+        );
+        Instant::now() < end && probe(end, &mut fault)
     });
     (
         if gone {
@@ -114,6 +147,43 @@ pub(super) fn kill_adopted(fault: &mut Option<String>) -> bool {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn blocked_cgroup_reads_and_writes_leave_retirement_unknown_at_the_deadline() {
+        for block_read in [true, false] {
+            let (started, seen) = std::sync::mpsc::channel();
+            let (release, wait) = std::sync::mpsc::channel();
+            let work = std::cell::RefCell::new(Some((started, wait)));
+            let blocked = |deadline| {
+                let (started, wait) = work.borrow_mut().take().expect("one blocked operation");
+                crate::cgroup::within(deadline, move || {
+                    started.send(()).expect("record blocked operation");
+                    let _ = wait.recv_timeout(Duration::from_secs(3));
+                    Ok(true)
+                })
+            };
+            let began = Instant::now();
+            let result = slice_with(
+                Duration::ZERO,
+                Duration::from_millis(200),
+                |end| {
+                    crate::io_pool::check_time(end)?;
+                    if block_read { blocked(end) } else { Ok(false) }
+                },
+                |end| {
+                    crate::io_pool::check_time(end)?;
+                    assert!(!block_read);
+                    blocked(end)
+                },
+            );
+            let wall = began.elapsed();
+            seen.try_recv().expect("kernel operation was entered");
+            release.send(()).expect("worker is still blocked");
+            assert!(wall < Duration::from_secs(2), "{wall:?}");
+            assert_eq!(result.0, Retire::Unknown);
+            assert!(result.1.is_some_and(|why| why.contains("deadline elapsed")));
+        }
+    }
 
     #[test]
     fn an_empty_scan_cannot_prove_a_subreaper_has_no_children() {
