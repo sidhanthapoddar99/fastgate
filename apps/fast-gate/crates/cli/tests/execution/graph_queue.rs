@@ -575,3 +575,76 @@ if "$1" __output-view reader "$2" > wrong-role 2> wrong-role-error; then exit 9;
     ledger.retire_output(&generation).unwrap();
     ledger.drain_invocation(&invocation).unwrap();
 }
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn the_cli_publishes_before_two_readers_and_can_retire_the_output() {
+    let mut sample = common::Sample::new();
+    sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
+    let source = r#"
+[share]
+cpu = "4"
+
+[target.bundle]
+runner = "parts"
+parts = ["independent", "reader-a", "reader-b"]
+prepare-output = { root = "studio", bytes = 4194304 }
+
+[step.prepare]
+timeout = "15s"
+command = ["sh", "-ec", '''
+touch prepare.live
+until test -f independent.live; do sleep .02; done
+mkdir "$FASTGATE_RUN_DIR/studio"
+printf expected > "$FASTGATE_RUN_DIR/studio/witness"
+''']
+
+[target.independent]
+runner = "command"
+selection = "opt-in"
+timeout = "15s"
+command = ["sh", "-ec", '''
+touch independent.live
+until test -f prepare.live; do sleep .02; done
+''']
+
+[target.reader-a]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+timeout = "15s"
+command = ["sh", "-ec", '''
+test "$(cat "$FASTGATE_RUN_DIR/studio/witness")" = expected
+if (printf changed > "$FASTGATE_RUN_DIR/studio/witness") 2>/dev/null; then exit 7; fi
+test -n "$FASTGATE_OUTPUT_GENERATION"
+test "$FASTGATE_RUN_DIR" != "$FASTGATE_LOCAL_RUN_DIR"
+touch reader-a.ok
+''']
+
+[target.reader-b]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+timeout = "15s"
+command = ["sh", "-ec", '''
+test "$(cat "$FASTGATE_RUN_DIR/studio/witness")" = expected
+touch reader-b.ok
+''']
+"#;
+    let root = sample.dir.path();
+    std::fs::write(root.join("fast-gate.toml"), source).unwrap();
+    let (doc, out) = sample.json(&["run", "bundle"]);
+    assert_eq!(common::code(&out), 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    assert_eq!(doc["steps"][0]["name"], "prepare", "{doc}");
+    assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
+    assert!(root.join("reader-a.ok").is_file());
+    assert!(root.join("reader-b.ok").is_file());
+    assert_eq!(
+        std::fs::read_dir(root.join(".fastgate-outputs"))
+            .unwrap()
+            .count(),
+        0
+    );
+}

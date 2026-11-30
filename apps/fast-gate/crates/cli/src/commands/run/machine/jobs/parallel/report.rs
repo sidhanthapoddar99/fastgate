@@ -25,13 +25,37 @@ pub(super) fn render(
     let mut merged = Merge::default();
     let cause = batch.graph.stopped().map(|(_, reason)| reason);
     let trigger = batch.graph.stopped().map(|(id, _)| id);
+    let prepare = batch.results.remove(&JobId::Prepare);
+    match prepare {
+        Some(Settled::Unjudged(failure)) => {
+            merged.exit = 3;
+            merged.incomplete = true;
+            warnings.extend(failure.0);
+        }
+        Some(Settled::NotRun(_) | Settled::Stopped(_)) if trigger == Some(&JobId::Prepare) => {
+            merged.exit = 3;
+            merged.incomplete = true;
+        }
+        _ => {}
+    }
     for name in names {
         let id = JobId::Part {
             parent: target.into(),
             name: name.clone(),
         };
         let stopped_peer = trigger.is_some_and(|trigger| trigger != &id);
-        let result = batch.results.remove(&id);
+        let result = batch
+            .results
+            .remove(&id)
+            .or_else(|| match batch.graph.state(&id) {
+                Some(
+                    fast_gate_run::session::graph::State::Blocked(_)
+                    | fast_gate_run::session::graph::State::NotRun(_),
+                ) => Some(Settled::NotRun(
+                    "its graph stopped before submission".into(),
+                )),
+                _ => None,
+            });
         if result.is_none() && batch.graph.state(&id).is_some() {
             return Err(fault(format!("there is no receipt for part `{name}`")));
         }
@@ -80,7 +104,7 @@ pub(super) fn render(
         }],
         "cases": counts, "failures": reports::collect(&merged.packets, "failures")?,
         "diagnostics": reports::collect(&merged.packets, "diagnostics")?,
-        "steps": [],
+        "steps": batch.steps,
         "left_out": driver.work.picked.left_out.iter().map(|(target, why)|
             json!({"target": target, "why": why})).collect::<Vec<_>>(),
         "next": [],
@@ -207,6 +231,9 @@ impl Merge {
                 json!({"name": name, "status": "stopped", "reason": reason, "cases": null})
             }
             None => json!({"name": name, "status": "filtered", "cases": null}),
+            Some(Settled::Prepared(_) | Settled::StageComplete) => {
+                return Err(fault("a part was reported as preparation"));
+            }
         };
         let _ = writeln!(
             self.lines,
@@ -259,13 +286,15 @@ impl Merge {
     }
 
     fn stopped(&self, driver: &Driver<'_, '_>, target: &str, trigger: Option<&JobId>) -> Value {
-        let Some(JobId::Part { name, .. }) = trigger else {
-            return Value::Null;
+        let name = match trigger {
+            Some(JobId::Part { name, .. }) => name.as_str(),
+            Some(JobId::Prepare) => "",
+            _ => return Value::Null,
         };
         let mut stop = self
             .packets
             .iter()
-            .find(|p| p.worker.document["targets"][0]["parts"][0]["name"] == *name)
+            .find(|p| p.worker.document["targets"][0]["parts"][0]["name"] == name)
             .map(|p| p.worker.document["stopped"].clone())
             .unwrap_or_default();
         let rerun = format!("{} --no-fail-fast {target}", driver.work.rerun);

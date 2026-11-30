@@ -1,9 +1,27 @@
 //! The existing first-use order and selected readers of one shared staging directory.
 
-use super::Work;
+mod capture;
+mod provider;
+
+use super::{Driver, Failure, Leaf, Prepared, Work, fault, output_fault};
+use crate::frame::emit::{JOB_REPORT_LIMIT, JobPacket};
+use crate::frame::worker::StagingJob;
+use fast_gate_config::PrepareOutput;
 use fast_gate_config::{Config, JobId, RunKind};
+use fast_gate_queue::jobs::lifecycle::Verdict;
+use fast_gate_queue::jobs::output::{
+    GenerationId, JobOutputs, OutputCap, OutputManifest, ReaderRoom,
+};
+use fast_gate_queue::model::{Registration, RunId};
+use fast_gate_queue::{Ended, Request, store::OutputWriter};
 use fast_gate_run::session::graph::Graph;
+use provider::Provider;
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::io::{Read, Seek};
+use std::num::{NonZeroU32, NonZeroU64};
+use std::path::PathBuf;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Plan {
@@ -21,7 +39,9 @@ impl Plan {
         targets: &[String],
         nodes: impl Iterator<Item = &'a JobId>,
     ) -> Option<Self> {
-        let selected: BTreeSet<_> = nodes.filter(|id| !matches!(id, JobId::Step(_))).collect();
+        let selected: BTreeSet<_> = nodes
+            .filter(|id| !matches!(id, JobId::Step(_) | JobId::Prepare))
+            .collect();
         let mut plan = Self {
             steps: Vec::new(),
             readers: BTreeSet::new(),
@@ -66,6 +86,263 @@ fn insert<'a>(
     }
     plan.steps
         .extend(first.filter(|step| seen.insert(step)).cloned());
+}
+
+pub(super) struct Group {
+    generation: GenerationId,
+    plan: Plan,
+    readers: BTreeSet<RunId>,
+    output: PrepareOutput,
+    phase: Phase,
+}
+
+enum Phase {
+    Waiting,
+    Published(Box<Provider>),
+}
+
+#[derive(Clone)]
+pub(super) struct WriterPlan {
+    pub generation: GenerationId,
+    steps: Vec<String>,
+    readers: BTreeSet<RunId>,
+    root: PathBuf,
+}
+
+pub(super) struct Published {
+    provider: Box<Provider>,
+    pub steps: Vec<Value>,
+}
+
+impl Group {
+    pub fn new(
+        invocation: &Registration,
+        plan: Plan,
+        output: PrepareOutput,
+        ids: &BTreeMap<JobId, RunId>,
+    ) -> Self {
+        Self {
+            generation: GenerationId::planned(invocation.clone(), ids[&JobId::Prepare].clone()),
+            readers: plan.readers.iter().map(|id| ids[id].clone()).collect(),
+            plan,
+            output,
+            phase: Phase::Waiting,
+        }
+    }
+
+    pub fn assignment(&self, id: &JobId) -> Option<Box<StagingJob>> {
+        let assignment = if *id == JobId::Prepare {
+            StagingJob::Produce {
+                generation: self.generation.clone(),
+                steps: self.plan.steps.clone(),
+            }
+        } else if self.plan.readers.contains(id) {
+            StagingJob::Read {
+                generation: self.generation.clone(),
+                completed: self.plan.steps.iter().cloned().collect(),
+            }
+        } else {
+            return None;
+        };
+        Some(Box::new(assignment))
+    }
+
+    pub fn declare(
+        &self,
+        driver: &Driver<'_, '_>,
+        plans: &mut BTreeMap<JobId, (Request, Prepared)>,
+    ) -> Result<(), Failure> {
+        let reads = self.plan.readers.iter().map(|id| &plans[id].0.ask);
+        let memory = reads
+            .clone()
+            .map(|ask| ask.memory)
+            .max()
+            .and_then(NonZeroU64::new)
+            .ok_or_else(|| fault("the generated stage has no funded reader memory"))?;
+        let threads = reads
+            .map(|ask| ask.threads_min)
+            .max()
+            .and_then(NonZeroU32::new)
+            .ok_or_else(|| fault("the generated stage has no funded reader threads"))?;
+        let request = &mut plans.get_mut(&JobId::Prepare).expect("frozen stage").0;
+        let bytes = driver.queue.store.output_budget(
+            &request.project,
+            &request.target,
+            Some(self.output.bytes),
+        )?;
+        let id = driver.ledger.declare_output(
+            driver.invocation,
+            OutputManifest {
+                producer: request.run.clone(),
+                consumers: self.readers.clone(),
+                logical_root: self.output.root.clone(),
+                cap: OutputCap::Disk {
+                    bytes,
+                    backing: request.worktree.clone(),
+                },
+                reader: ReaderRoom { threads, memory },
+                provider_ram: bytes.get(),
+            },
+        )?;
+        if id != self.generation {
+            return Err(fault("the queue declared a different output generation"));
+        }
+        Ok(())
+    }
+
+    pub fn uses(&self, id: &JobId) -> JobOutputs<'_> {
+        JobOutputs {
+            produces: (*id == JobId::Prepare).then_some(&self.generation),
+            reads: if self.plan.readers.contains(id) {
+                std::slice::from_ref(&self.generation)
+            } else {
+                &[]
+            },
+        }
+    }
+
+    pub fn writer(&self, id: &JobId) -> Option<WriterPlan> {
+        (*id == JobId::Prepare).then(|| WriterPlan {
+            generation: self.generation.clone(),
+            steps: self.plan.steps.clone(),
+            readers: self.readers.clone(),
+            root: self.output.root.clone(),
+        })
+    }
+
+    pub fn published(&mut self, published: Published) -> Result<Vec<Value>, Failure> {
+        if !matches!(self.phase, Phase::Waiting) {
+            return Err(fault("the generated view was already published"));
+        }
+        self.phase = Phase::Published(published.provider);
+        Ok(published.steps)
+    }
+
+    pub fn reader_granted(&mut self, registration: &Registration) -> Result<(), Failure> {
+        if self.readers.contains(&registration.run) {
+            self.provider()?.start_reader(registration.clone())?;
+        }
+        Ok(())
+    }
+
+    pub fn reader_retired(&mut self, registration: &Registration) -> Result<(), Failure> {
+        if self.readers.contains(&registration.run) {
+            self.provider()?.reader_retired(registration)?;
+        }
+        Ok(())
+    }
+
+    pub fn reader_not_run(&mut self, run: &RunId) -> Result<(), Failure> {
+        if self.readers.contains(run) {
+            self.provider()?.reader_did_not_start(run)?;
+        }
+        Ok(())
+    }
+
+    fn provider(&mut self) -> Result<&mut Provider, Failure> {
+        match &mut self.phase {
+            Phase::Published(provider) => Ok(provider),
+            Phase::Waiting => Err(fault("the reader has no verified generated view")),
+        }
+    }
+
+    pub fn retire(
+        mut self,
+        driver: &Driver<'_, '_>,
+        blocked: impl IntoIterator<Item = RunId>,
+    ) -> Result<(), Failure> {
+        // Drain can prove the blocked jobs never ran while still reporting live output backing.
+        let _ = driver.ledger.drain_invocation(driver.invocation);
+        if matches!(self.phase, Phase::Published(_)) {
+            for run in blocked {
+                if self.readers.contains(&run) {
+                    let job = driver.ledger.job(&run, driver.invocation)?;
+                    if !matches!(job.result(), Some(Verdict::NotRun(_))) {
+                        return Err(fault("a blocked reader could not prove non-start"));
+                    }
+                    self.reader_not_run(&run)?;
+                }
+            }
+        }
+        if let Phase::Published(provider) = self.phase {
+            provider.retire()?;
+        }
+        driver.ledger.retire_output(&self.generation)?;
+        Ok(())
+    }
+}
+
+impl WriterPlan {
+    pub fn publish(
+        self,
+        leaf: Leaf,
+        output: OutputWriter,
+        registration: &Registration,
+        driver: &Driver<'_, '_>,
+    ) -> Result<Published, Failure> {
+        let steps = match self.steps(&leaf) {
+            Ok(steps) => steps,
+            Err(failure) => {
+                leaf.retired.finish(Verdict::Unjudged(
+                    "the prepare worker did not prove a pass".into(),
+                ))?;
+                return Err(failure);
+            }
+        };
+        let provider = Provider::publish(
+            leaf.retired,
+            output,
+            registration,
+            driver.work.project,
+            self.readers,
+            &self.root,
+        )?;
+        Ok(Published {
+            provider: Box::new(provider),
+            steps,
+        })
+    }
+
+    fn steps(&self, leaf: &Leaf) -> Result<Vec<Value>, Failure> {
+        let finish = leaf.retired.finished();
+        if !matches!(finish.ended, Ended::Exited(status) if status.success()) || finish.left != 0 {
+            return Err(fault(
+                "the generated output producer did not retire with a clean pass",
+            ));
+        }
+        let mut file = leaf.report.try_clone().map_err(output_fault)?;
+        file.rewind().map_err(output_fault)?;
+        let mut bytes = Vec::new();
+        file.take((JOB_REPORT_LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(output_fault)?;
+        if bytes.len() > JOB_REPORT_LIMIT {
+            return Err(fault("the prepare report exceeded its memory limit"));
+        }
+        let packet: JobPacket = serde_json::from_slice(&bytes).map_err(output_fault)?;
+        let doc = packet.document;
+        let exact = doc["command"] == "run"
+            && doc["run_id"] == leaf.run.as_str()
+            && doc["ok"] == true
+            && doc["exit_code"] == 0
+            && doc["targets"].as_array().is_some_and(Vec::is_empty);
+        let steps = doc["steps"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| fault("the producer has no prepare report"))?;
+        if !exact
+            || steps.len() != self.steps.len()
+            || steps
+                .iter()
+                .zip(&self.steps)
+                .any(|(row, name)| row["name"] != *name || row["passed"] != true)
+        {
+            return Err(fault(
+                "the producer did not prove its exact prepare selection",
+            ));
+        }
+        Ok(steps)
+    }
 }
 
 #[cfg(test)]

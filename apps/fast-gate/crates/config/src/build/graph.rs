@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum JobId {
     Step(String),
+    Prepare,
     Target(String),
     Part { parent: String, name: String },
 }

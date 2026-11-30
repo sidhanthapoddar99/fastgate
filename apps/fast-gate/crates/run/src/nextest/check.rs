@@ -273,6 +273,7 @@ slow-timeout = "10m"
 
     fn nextest(manifest: &str, secs: u64) -> Run {
         Run {
+            prepare_output: None,
             cwd: None,
             kind: RunKind::Nextest(fast_gate_config::Nextest {
                 build: fast_gate_config::RustBuild {

@@ -2,7 +2,7 @@
 
 mod report;
 
-use super::{Driver, Launching, Leaf, Prepared, fault, output_fault, reports};
+use super::{Driver, Launching, Leaf, Prepared, fault, output_fault, reports, staging};
 use crate::frame::{LogDirectory, TargetJob};
 use fast_gate_config::JobId;
 use fast_gate_diag::Diagnostic;
@@ -17,6 +17,7 @@ use fast_gate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation},
 };
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::thread;
@@ -31,6 +32,8 @@ struct Pending {
 }
 
 enum Settled {
+    Prepared(Box<staging::Published>),
+    StageComplete,
     Judged(Box<reports::Packet>),
     NotRun(String),
     Stopped(String),
@@ -40,6 +43,7 @@ enum Settled {
 impl Settled {
     fn completion(&self) -> Completion {
         match self {
+            Self::Prepared(_) | Self::StageComplete => Completion::Passed,
             Self::Judged(packet) if packet.exit == 0 => Completion::Passed,
             Self::Judged(packet) => match &packet.worker.evidence {
                 Some(evidence) if evidence.filter_missed => Completion::Filtered,
@@ -57,6 +61,9 @@ impl Settled {
 
 struct Batch {
     graph: Graph<Registration>,
+    frozen: BTreeMap<JobId, (Request, Prepared)>,
+    stage: Option<staging::Group>,
+    steps: Vec<Value>,
     registrations: BTreeMap<JobId, Registration>,
     waiting: BTreeMap<JobId, Pending>,
     results: BTreeMap<JobId, Settled>,
@@ -71,61 +78,99 @@ impl Driver<'_, '_> {
         warnings: Vec<Diagnostic>,
     ) -> Result<reports::Packet, Failure> {
         let started = Instant::now();
-        let graph = Graph::select(
+        let mut graph = Graph::select(
             &self.work.loaded.config.graph,
             &[parent.into()],
             self.work.filter,
             self.work.fail_fast,
         )
         .map_err(|name| fault(format!("the selected target {name} has no graph")))?;
+        let prepared = super::staged(self.work).and_then(|output| {
+            staging::Plan::select(self.work, &graph).map(|plan| (plan, output.clone()))
+        });
+        if prepared.is_some() {
+            graph
+                .group_prepares()
+                .map_err(|_| fault("the graph could not group its prepare jobs"))?;
+        }
+        let ids = graph
+            .nodes()
+            .map(|id| (id.clone(), RunId::generate()))
+            .collect();
+        let stage =
+            prepared.map(|(plan, output)| staging::Group::new(self.invocation, plan, output, &ids));
+        let mut frozen = self.freeze(parent, &ids, dir, stage.as_ref())?;
+        if let Some(stage) = &stage {
+            stage.declare(self, &mut frozen)?;
+        }
         let mut batch = Batch {
             graph,
+            frozen,
+            stage,
+            steps: Vec::new(),
             registrations: BTreeMap::new(),
             waiting: BTreeMap::new(),
             results: BTreeMap::new(),
         };
-        let frozen = self.freeze(&batch.graph, dir)?;
-        self.publish(&mut batch, frozen)?;
         self.drive(&mut batch)?;
+        let mut warnings = warnings;
+        if let Some(stage) = batch.stage.take()
+            && let Err(failure) = stage.retire(
+                self,
+                batch.frozen.values().map(|(_, plan)| plan.run.clone()),
+            )
+        {
+            warnings.extend(failure.0);
+            batch.results.insert(
+                JobId::Prepare,
+                Settled::Unjudged(fault("the generated view did not retire")),
+            );
+        }
         report::render(self, parent, parts, dir, batch, warnings, started.elapsed())
     }
 
     fn freeze(
         &self,
-        graph: &Graph<Registration>,
+        parent: &str,
+        ids: &BTreeMap<JobId, RunId>,
         dir: &Folder,
+        stage: Option<&staging::Group>,
     ) -> Result<BTreeMap<JobId, (Request, Prepared)>, Failure> {
         let mut plans = BTreeMap::new();
-        for id in graph.nodes() {
-            let JobId::Part { parent, name } = id else {
-                return Err(fault("a job was selected outside the independent parts"));
+        for (id, run) in ids {
+            let part = match id {
+                JobId::Prepare => None,
+                JobId::Part { name, .. } => Some(name.clone()),
+                _ => return Err(fault("the parts graph selected a foreign job")),
             };
             let plan = TargetJob {
                 selection: self.work.picked.targets.clone(),
-                target: parent.clone(),
-                part: Some(name.clone()),
-                staging: None,
+                target: parent.into(),
+                part,
+                staging: stage.and_then(|stage| stage.assignment(id)),
                 registration: self.invocation.clone(),
                 invocation: self.invocation.clone(),
                 logs: LogDirectory::Invocation(dir.identity()),
             };
-            let job = self.register(plan, RunId::generate(), Vec::new())?;
+            let job = self.register(plan, run.clone(), Vec::new())?;
             plans.insert(id.clone(), job);
         }
         Ok(plans)
     }
 
-    fn publish(
-        &self,
-        batch: &mut Batch,
-        mut plans: BTreeMap<JobId, (Request, Prepared)>,
-    ) -> Result<(), Failure> {
+    fn publish(&self, batch: &mut Batch) -> Result<(), Failure> {
         batch.graph.submit_ready(|id| {
-            let (request, plan) = plans
+            let (request, plan) = batch
+                .frozen
                 .remove(id)
                 .ok_or_else(|| fault("the ready part has no frozen job"))?;
             let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
-            let ticket = self.queue.submit_job(request, &ready)?;
+            let uses = batch
+                .stage
+                .as_ref()
+                .map(|stage| stage.uses(id))
+                .unwrap_or_default();
+            let ticket = self.queue.submit_job_with_outputs(request, &ready, uses)?;
             let registration = ticket.registration().clone();
             batch.registrations.insert(id.clone(), registration.clone());
             batch.waiting.insert(
@@ -143,12 +188,12 @@ impl Driver<'_, '_> {
     fn drive(&self, batch: &mut Batch) -> Result<(), Failure> {
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
-            self.drive_until_settled(batch, &receive, |id, prepared, job| {
+            self.drive_until_settled(batch, &receive, |id, prepared, job, writer| {
                 let send = send.clone();
                 thread::Builder::new()
                     .spawn_scoped(scope, move || {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            self.run_part(prepared, job)
+                            self.run_part(prepared, job, writer)
                         }))
                         .unwrap_or_else(|_| Err(fault("a part supervisor panicked")));
                         let _ = send.send((id, result));
@@ -170,28 +215,38 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         receive: &mpsc::Receiver<(JobId, Result<Settled, Failure>)>,
-        mut launch: impl FnMut(JobId, Prepared, AdmittedJob) -> Result<(), Failure>,
+        mut launch: impl FnMut(
+            JobId,
+            Prepared,
+            AdmittedJob,
+            Option<staging::WriterPlan>,
+        ) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
-        while batch.results.len() < batch.registrations.len() {
+        loop {
             self.observe_trigger(batch)?;
             for (id, result) in receive.try_iter() {
-                self.settle(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
+                self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
             }
+            self.publish(batch)?;
             self.poll_tickets(batch, &mut launch)?;
-            if batch.results.len() < batch.registrations.len() {
-                let delay = batch.next_poll();
-                if let Ok((id, result)) = receive.recv_timeout(delay) {
-                    self.settle(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
-                }
+            if batch.results.len() == batch.registrations.len() {
+                return Ok(());
+            }
+            if let Ok((id, result)) = receive.recv_timeout(batch.next_poll()) {
+                self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
             }
         }
-        Ok(())
     }
 
     fn poll_tickets(
         &self,
         batch: &mut Batch,
-        launch: &mut impl FnMut(JobId, Prepared, AdmittedJob) -> Result<(), Failure>,
+        launch: &mut impl FnMut(
+            JobId,
+            Prepared,
+            AdmittedJob,
+            Option<staging::WriterPlan>,
+        ) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let waiting = std::mem::take(&mut batch.waiting);
         for (id, mut pending) in waiting {
@@ -218,7 +273,13 @@ impl Driver<'_, '_> {
                     if job.grant().registration != batch.registrations[&id] {
                         return Err(fault("the queue granted a different part registration"));
                     }
-                    launch(id, pending.plan, job)?;
+                    let writer = if let Some(stage) = &mut batch.stage {
+                        stage.reader_granted(&batch.registrations[&id])?;
+                        stage.writer(&id)
+                    } else {
+                        None
+                    };
+                    launch(id, pending.plan, job, writer)?;
                 }
                 JobAdmission::NotRun(job) => {
                     if job.invocation() != self.invocation
@@ -229,6 +290,9 @@ impl Driver<'_, '_> {
                     let Some(Verdict::NotRun(reason)) = job.result() else {
                         return Err(fault("the closed ticket supplied no verdict"));
                     };
+                    if let Some(stage) = &mut batch.stage {
+                        stage.reader_not_run(job.id())?;
+                    }
                     self.settle(batch, id, Settled::NotRun(reason.clone()))?;
                 }
             }
@@ -236,11 +300,50 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    fn run_part(&self, prepared: Prepared, job: AdmittedJob) -> Result<Settled, Failure> {
-        match self.start(prepared, job)? {
-            Launching::Started(active) => self.retire(active)?.part(),
-            Launching::NotRun => Ok(Settled::NotRun("cancelled before launch".into())),
+    fn run_part(
+        &self,
+        prepared: Prepared,
+        job: AdmittedJob,
+        writer: Option<staging::WriterPlan>,
+    ) -> Result<Settled, Failure> {
+        let registration = job.grant().registration;
+        let output = writer
+            .map(|writer| {
+                let output = job.fund_output(&writer.generation)?;
+                Ok::<_, Failure>((writer, output))
+            })
+            .transpose()?;
+        let Launching::Started(active) = self.start(prepared, job)? else {
+            return Ok(Settled::NotRun("cancelled before launch".into()));
+        };
+        let leaf = self.retire(active)?;
+        if let Some((writer, output)) = output
+            && !matches!(leaf.retired.finished().ended, Ended::Cancelled(_))
+        {
+            return writer
+                .publish(leaf, output, &registration, self)
+                .map(|stage| Settled::Prepared(Box::new(stage)));
         }
+        leaf.part()
+    }
+
+    fn settle_grant(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
+        let result = if let Some(stage) = &mut batch.stage {
+            match result {
+                Settled::Prepared(published) => {
+                    batch.steps = stage.published(*published)?;
+                    Settled::StageComplete
+                }
+                Settled::Judged(_) | Settled::NotRun(_) | Settled::Stopped(_) => {
+                    stage.reader_retired(&batch.registrations[&id])?;
+                    result
+                }
+                _ => result,
+            }
+        } else {
+            result
+        };
+        self.settle(batch, id, result)
     }
 
     fn observe_trigger(&self, batch: &mut Batch) -> Result<(), Failure> {

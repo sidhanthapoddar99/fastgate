@@ -141,6 +141,31 @@ impl<H: Eq> Graph<H> {
         })
     }
 
+    /// Group the selected serial prepares into the sole producer of a shared generation.
+    pub fn group_prepares(&mut self) -> Result<(), EventError> {
+        if self
+            .jobs
+            .values()
+            .any(|node| !matches!(node.phase, Phase::Pending))
+            || self.jobs.contains_key(&JobId::Prepare)
+            || !self.jobs.keys().any(|id| matches!(id, JobId::Step(_)))
+        {
+            return Err(EventError::UnexpectedEvent);
+        }
+        self.jobs.retain(|id, _| !matches!(id, JobId::Step(_)));
+        for node in self.jobs.values_mut().filter(|node| !node.needs.is_empty()) {
+            node.needs = [JobId::Prepare].into();
+        }
+        self.jobs.insert(
+            JobId::Prepare,
+            Node {
+                needs: BTreeSet::new(),
+                phase: Phase::Pending,
+            },
+        );
+        Ok(())
+    }
+
     pub fn nodes(&self) -> impl Iterator<Item = &JobId> {
         self.jobs.keys()
     }

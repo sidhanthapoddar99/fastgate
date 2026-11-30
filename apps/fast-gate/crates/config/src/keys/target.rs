@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::de::{EnumAccess, Error, VariantAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 /// One check fast-gate can run.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -59,6 +59,9 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub parts: Option<Sourced<Vec<Sourced<String>>>>,
+    /// For a parts target: the generated directory shared by its preparation and readers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepare_output: Option<Sourced<PrepareOutputDef>>,
     /// For `runner = "command"`: the program and its arguments, run from the project root.
     /// Required for that runner.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,6 +162,17 @@ pub struct TargetDef {
     /// What the target checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+/// An explicit cold budget for a generated directory.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareOutputDef {
+    /// A directory relative to FASTGATE_RUN_DIR.
+    #[schemars(length(min = 1))]
+    pub root: Sourced<String>,
+    /// Bytes for the staged directory and its disk mirror.
+    pub bytes: Sourced<NonZeroU64>,
 }
 
 /// A step several targets share, such as staging a build their tests read. It runs from the

@@ -21,7 +21,39 @@ use std::fs::File;
 pub(super) fn independent(ctx: &Ctx<'_>, work: &Work<'_>) -> bool {
     ctx.path.as_slice() == ["run"]
         && !work.picked.targets.is_empty()
-        && serial_reason(work).is_none()
+        && (staged(work).is_some() || serial_reason(work).is_none())
+}
+
+fn staged<'a>(work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput> {
+    let [parent] = work.picked.targets.as_slice() else {
+        return None;
+    };
+    let config = &work.loaded.config;
+    let output = config.runs.get(parent)?.prepare_output.as_ref()?;
+    let graph = Graph::<Registration>::select(
+        &config.graph,
+        &work.picked.targets,
+        work.filter,
+        work.fail_fast,
+    )
+    .ok()?;
+    if has_external(config, &graph) || staging::Plan::select(work, &graph).is_none() {
+        return None;
+    }
+    Some(output)
+}
+
+fn has_external(config: &fast_gate_config::Config, graph: &Graph<Registration>) -> bool {
+    graph.nodes().any(|id| {
+        let name = match id {
+            JobId::Part { name, .. } | JobId::Target(name) => name,
+            JobId::Step(_) | JobId::Prepare => return false,
+        };
+        config
+            .external
+            .iter()
+            .any(|external| external.targets.contains(name))
+    })
 }
 
 pub(super) fn serial_reason(work: &Work<'_>) -> Option<String> {
@@ -35,16 +67,7 @@ pub(super) fn serial_reason(work: &Work<'_>) -> Option<String> {
             plan.steps.join(", ")
         ));
     }
-    if graph.nodes().any(|id| {
-        let name = match id {
-            JobId::Part { name, .. } | JobId::Target(name) => name,
-            JobId::Step(_) => return false,
-        };
-        config
-            .external
-            .iter()
-            .any(|external| external.targets.contains(name))
-    }) {
+    if has_external(config, &graph) {
         return Some("serial execution preserves the shared external resources".into());
     }
     None
@@ -59,6 +82,11 @@ pub(super) fn dispatch(
 ) -> Result<Outcome, Failure> {
     let interrupt = Interrupt::catch().map_err(output_fault)?;
     let ledger = queue.store.activate_jobs()?;
+    let ledger = if staged(work).is_some() {
+        ledger.activate_outputs()?
+    } else {
+        ledger
+    };
     let mut queue = queue.clone();
     queue.store = ledger.store()?;
     let checkout = super::project::checkout_root(work.loaded)?;
@@ -263,13 +291,21 @@ impl Driver<'_, '_> {
         };
         let timeout = work.loaded.config.runs[name].timeout;
         let deadline = StartWait::deadline_after(timeout)?;
-        let timing_key = plan
-            .part
-            .as_ref()
-            .map(|part| format!("run:part:{}::{part}", plan.target));
+        let timing_key = match (&plan.part, plan.staging.as_deref()) {
+            (Some(part), _) => Some(format!("run:part:{}::{part}", plan.target)),
+            (_, Some(crate::frame::worker::StagingJob::Produce { .. })) => {
+                Some(format!("run:prepare:{}", plan.target))
+            }
+            _ => None,
+        };
         let mut request = request(self.queue, &work, timing_key, &mut warnings)?;
         if plan.part.is_some() {
             request.ask.threads_max = part_width(&work.loaded.config.runs[name]);
+        } else if matches!(
+            plan.staging.as_deref(),
+            Some(crate::frame::worker::StagingJob::Produce { .. })
+        ) {
+            request.ask.threads_max = 1;
         }
         warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
         if self

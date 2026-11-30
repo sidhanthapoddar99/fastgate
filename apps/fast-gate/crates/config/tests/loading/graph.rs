@@ -88,3 +88,38 @@ parts = ['a']
         );
     }
 }
+
+#[test]
+fn a_prepare_output_names_a_relative_directory_and_a_positive_cold_bound() {
+    let config = r#"
+[step.prepare]
+command = ['true']
+[target.bundle]
+runner = 'parts'
+parts = ['part']
+needs = ['prepare']
+prepare-output = { root = 'studio', bytes = 4194304 }
+[target.part]
+runner = 'command'
+selection = 'opt-in'
+command = ['true']
+"#;
+    let loaded = load(config).unwrap();
+    let output = loaded.config.runs["bundle"]
+        .prepare_output
+        .as_ref()
+        .unwrap();
+    assert_eq!(output.root, std::path::Path::new("studio"));
+    assert_eq!(output.bytes.get(), 4194304);
+    for bad in ["/studio", "../studio"] {
+        let faults =
+            load(&config.replace("root = 'studio'", &format!("root = '{bad}'"))).unwrap_err();
+        assert!(
+            faults
+                .iter()
+                .any(|fault| fault.cause.contains("relative directory")),
+            "{faults:?}"
+        );
+    }
+    assert!(load(&config.replace("bytes = 4194304", "bytes = 0")).is_err());
+}
