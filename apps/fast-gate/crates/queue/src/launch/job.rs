@@ -143,6 +143,19 @@ impl RetiredJob {
         writer: crate::store::OutputWriter,
         source: &crate::lanes::SourceGrant<'_>,
     ) -> Result<Job> {
+        let store = self.job.0.store.clone();
+        let who = self.job.0.record().ticket.who.clone();
+        let (result, (peak, provider_ram)) = self.finish_output_measured(writer, source)?;
+        let _ = store.remember_output_peaks(&who.project, &who.target, peak, provider_ram);
+        Ok(result)
+    }
+
+    /// Return the verified output measurements to the caller that froze its workload history.
+    pub fn finish_output_measured(
+        self,
+        writer: crate::store::OutputWriter,
+        source: &crate::lanes::SourceGrant<'_>,
+    ) -> Result<(Job, (u64, u64))> {
         let registration = self.job.grant().registration;
         let store = &self.job.0.store;
         let result = if matches!(self.finished.ended, Ended::Exited(status) if status.success())
@@ -170,10 +183,9 @@ impl RetiredJob {
             prepared.commit,
         )?;
         let peak = prepared.peak;
-        let who = &self.job.0.record().ticket.who;
-        let _ = store.remember_output_peak(&who.project, &who.target, peak);
+        let provider_ram = prepared.provider_ram;
         super::wait::remove_receipt(&self.receipt, self.group);
-        self.job.release_after(result)
+        Ok((self.job.release_after(result)?, (peak, provider_ram)))
     }
 
     /// Record the judged worker report before returning the work grant to the queue.
@@ -193,6 +205,22 @@ impl RetiredJob {
 }
 
 impl Lease {
+    /// Fence new jobs while this already verified worker resolves its first failure.
+    pub fn close_after_case_failure(&self, invocation: &Registration) -> Result<()> {
+        let registration = self.record().ticket.registration();
+        if !self.is_inherited() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!("job {} is not an inherited worker", registration.run),
+            )
+            .into());
+        }
+        self.store.activate_jobs()?.close_invocation(
+            invocation,
+            crate::jobs::invocation::Close::FailFast(registration),
+        )
+    }
+
     /// The leaf worker must own this handoff in its real enclosing lease.
     pub fn verify_job_worker(
         &self,

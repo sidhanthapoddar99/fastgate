@@ -8,6 +8,10 @@ fn fixture() -> tempfile::TempDir {
         .expect("test root")
 }
 
+fn budget(grant: u64) -> TempBudget {
+    TempBudget::new(TempLimits::for_memory(grant), grant, None)
+}
+
 fn registration() -> Registration {
     Registration {
         run: crate::RunId::new("fixture").expect("ID"),
@@ -27,8 +31,7 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root,
         registration(),
         Owner::Slice(live_tree),
-        16 * MIB,
-        None,
+        budget(16 * MIB),
     )
     .expect("live claim");
     let live_path = live.path.clone();
@@ -40,8 +43,7 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        16 * MIB,
-        None,
+        budget(16 * MIB),
     )
     .expect("dead claim");
     let dead_path = dead.path.clone();
@@ -79,8 +81,7 @@ fn tmpdir_and_registered_scratch_have_separate_caps() {
         root,
         registration(),
         Owner::Slice(root.join("fake")),
-        8 * MIB,
-        None,
+        budget(8 * MIB),
     )
     .expect("claim");
     let scratch = root.join("runner");
@@ -131,7 +132,7 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     sweep(root).expect("finish an interrupted reservation");
     assert!(!path.exists() && !marker.exists());
 
-    let temp = TempRun::start(root, registration(), owner(), 8 * MIB, None).expect("bound run");
+    let temp = TempRun::start(root, registration(), owner(), budget(8 * MIB)).expect("bound run");
     let marker = root.join(claim::sidecar(temp.claim.name()));
     std::fs::remove_dir_all(&temp.path).expect("folder removed before sidecar");
     assert!(marker.exists());
@@ -149,8 +150,7 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        16 * MIB,
-        None,
+        budget(16 * MIB),
     )
     .expect("bound claim");
     let claimed = temp.path.clone();
@@ -200,8 +200,14 @@ fn an_unmeasured_scratch_root_keeps_its_first_path_and_cgroup_charge() {
         root,
         registration(),
         Owner::Slice(slice),
-        8 * MIB,
-        Some(7 * MIB),
+        TempBudget::new(
+            TempLimits {
+                tmpdir: 3 * MIB,
+                scratch: MIB / 2,
+            },
+            8 * MIB,
+            Some(7 * MIB),
+        ),
     )
     .expect("claim");
     let scratch = root.join("runner");
@@ -236,6 +242,7 @@ fn an_unmeasured_scratch_root_keeps_its_first_path_and_cgroup_charge() {
     let receipt = serde_json::to_value(usage).expect("receipt");
     assert_eq!(receipt["shmem_peak_bytes"], 12345);
     assert_eq!(receipt["scratch_peak_bytes"], MIB);
+    assert_eq!(receipt["scratch_limit_bytes"], MIB / 2);
     assert_eq!(
         receipt["unmeasured"],
         serde_json::json!([{

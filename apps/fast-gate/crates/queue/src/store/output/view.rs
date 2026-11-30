@@ -233,6 +233,7 @@ fn verify_provider_fd(fd: impl AsFd, expected: RootIdentity) -> std::io::Result<
 
 pub(crate) struct PreparedOutput {
     pub(crate) peak: u64,
+    pub(crate) provider_ram: u64,
     pub(crate) commit: OutputCommit,
 }
 
@@ -259,13 +260,15 @@ impl Store {
         else {
             return Err(refused(run, "the producer has no final measurement"));
         };
+        let provider_ram = source
+            .retained_bytes()
+            .filter(|bytes| *bytes <= record.manifest.provider_ram)
+            .and_then(|bytes| bytes.checked_mul(super::provider::PROVIDER_COPIES))
+            .ok_or_else(|| refused(run, "the protected provider exceeds its allowance"))?;
         if allocation.producer != *registration
             || source.registration() != registration
             || !source.owns_output_journal(control, registration)
             || allocation.path() != writer.path
-            || source
-                .retained_bytes()
-                .is_none_or(|bytes| bytes > record.manifest.provider_ram)
         {
             return Err(refused(
                 run,
@@ -312,6 +315,7 @@ impl Store {
         }
         Ok(PreparedOutput {
             peak: peak.max(combined),
+            provider_ram,
             commit: OutputCommit {
                 id: record.id,
                 producer: registration.clone(),

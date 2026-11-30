@@ -1,41 +1,169 @@
 //! Dispatch independent targets through their own leases in the original selection order.
 
+mod parallel;
 mod reports;
+mod staging;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
 use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
+use fast_gate_config::{JobId, RunKind};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_queue::history::{MeasuredRun, WorkloadHistory};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::launch::{Interrupt, RetiredJob, StartWait};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
+use fast_gate_run::session::graph::Graph;
+use sha2::{Digest, Sha256};
 use std::fs::File;
 
-pub(super) fn independent(ctx: &Ctx<'_>, work: &Work<'_>) -> bool {
-    let selected = &work.picked.targets;
-    if ctx.path.as_slice() != ["run"]
-        || selected.is_empty()
-        || (selected.len() > 1 && work.filter.is_some())
-    {
-        return false;
+fn digest(work: &Work<'_>, value: &impl serde::Serialize) -> Option<String> {
+    let value = serde_json::to_value(value).ok()?;
+    let redactor = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter);
+    let hidden = |text: &str| redactor.apply(text) != text;
+    if contains_secret(&value, &hidden) {
+        return None;
     }
+    serde_json::to_vec(&value).ok().map(|bytes| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    })
+}
+
+fn contains_secret(value: &serde_json::Value, hidden: &impl Fn(&str) -> bool) -> bool {
+    match value {
+        serde_json::Value::String(text) => hidden(text),
+        serde_json::Value::Array(items) => items.iter().any(|item| contains_secret(item, hidden)),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(name, item)| hidden(name) || contains_secret(item, hidden)),
+        _ => false,
+    }
+}
+
+fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
+    if let Some(crate::frame::worker::StagingJob::Produce { steps, .. }) = plan.staging.as_deref() {
+        return staging::plan_digest(work, &plan.target, steps);
+    }
+    let case = match &work.loaded.config.runs[name].kind {
+        RunKind::Command { junit: false, .. } => name,
+        RunKind::Nextest(_) | RunKind::CargoTest(_) => match work.filter {
+            Some(fast_gate_run::contract::Filter::Case(case)) => &case.0,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    digest(work, &[case])
+}
+
+pub(super) fn independent(ctx: &Ctx<'_>, home: &Home, work: &Work<'_>) -> bool {
+    ctx.path.as_slice() == ["run"]
+        && !work.picked.targets.is_empty()
+        && (staged(home, work).is_some() || serial_reason(home, work).is_none())
+}
+
+fn stage_candidate<'a>(work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput> {
+    let [parent] = work.picked.targets.as_slice() else {
+        return None;
+    };
     let config = &work.loaded.config;
+    let output = config.runs.get(parent)?.prepare_output.as_ref()?;
+    let graph = Graph::<Registration>::select(
+        &config.graph,
+        &work.picked.targets,
+        work.filter,
+        work.fail_fast,
+    )
+    .ok()?;
+    let plan = staging::Plan::select(work, &graph)?;
+    if has_external(config, &work.picked.targets, &graph)
+        || shared_step_write(config, &plan).is_some()
+    {
+        return None;
+    }
+    Some(output)
+}
+
+fn staged<'a>(home: &Home, work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput> {
+    let output = stage_candidate(work)?;
+    if work.prepare_audit || staging::proof::verified(home, work) {
+        return Some(output);
+    }
+    None
+}
+
+fn has_external(
+    config: &fast_gate_config::Config,
+    selected: &[String],
+    graph: &Graph<Registration>,
+) -> bool {
     selected
         .iter()
-        .flat_map(|target| config.execution_names(target))
-        .all(|name| {
+        .chain(graph.nodes().filter_map(|id| match id {
+            JobId::Part { name, .. } | JobId::Target(name) => Some(name),
+            JobId::Step(_) | JobId::Prepare => None,
+        }))
+        .any(|name| {
             config
-                .runs
-                .get(name)
-                .is_some_and(|run| run.needs.is_empty())
-                && !config
-                    .external
-                    .iter()
-                    .any(|external| external.targets.contains(name))
+                .external
+                .iter()
+                .any(|external| external.targets.contains(name))
         })
+}
+
+fn shared_step_write(config: &fast_gate_config::Config, plan: &staging::Plan) -> Option<String> {
+    // Step outputs are resolved relative to the checkout or its external roots.
+    // The funded root is separately declared and has no StepPath spelling.
+    plan.steps.iter().find_map(|name| {
+        let output = config.steps[name].outputs.first()?;
+        Some(format!(
+            "serial execution preserves prepare step `{name}` output `{}` outside the generation",
+            output.glob
+        ))
+    })
+}
+
+pub(super) fn serial_reason(home: &Home, work: &Work<'_>) -> Option<String> {
+    let selected = &work.picked.targets;
+    let config = &work.loaded.config;
+    let graph =
+        Graph::<Registration>::select(&config.graph, selected, work.filter, work.fail_fast).ok()?;
+    if has_external(config, selected, &graph) {
+        return Some("serial execution preserves the shared external resources".into());
+    }
+    if let Some(plan) = staging::Plan::select(work, &graph) {
+        if let Some(reason) = shared_step_write(config, &plan) {
+            return Some(reason);
+        }
+        if stage_candidate(work).is_some() && !staging::proof::verified(home, work) {
+            let audit = match work.filter {
+                Some(fast_gate_run::contract::Filter::Case(case)) => {
+                    format!(
+                        "fast-gate audit {} --prepare --case {}",
+                        selected[0],
+                        super::super::quote(
+                            &fast_gate_run::session::run_redactor(config, work.filter)
+                                .apply(&case.0)
+                        )
+                    )
+                }
+                _ => format!("fast-gate audit {} --prepare", selected[0]),
+            };
+            return Some(format!(
+                "serial execution until `{audit}` verifies this producer plan"
+            ));
+        }
+        return Some(format!(
+            "serial execution preserves the shared preparation for {}",
+            plan.steps.join(", ")
+        ));
+    }
+    None
 }
 
 pub(super) fn dispatch(
@@ -47,6 +175,11 @@ pub(super) fn dispatch(
 ) -> Result<Outcome, Failure> {
     let interrupt = Interrupt::catch().map_err(output_fault)?;
     let ledger = queue.store.activate_jobs()?;
+    let ledger = if staged(home, work).is_some() {
+        ledger.activate_outputs()?
+    } else {
+        ledger
+    };
     let mut queue = queue.clone();
     queue.store = ledger.store()?;
     let checkout = super::project::checkout_root(work.loaded)?;
@@ -67,8 +200,13 @@ pub(super) fn dispatch(
     let outcome = driver.run(warnings);
     match outcome {
         Ok(Delivery::Complete(outcome)) if !interrupt.requested() => {
-            ledger.drain_invocation(&invocation)?;
-            Ok(outcome)
+            match ledger.drain_invocation(&invocation) {
+                Ok(()) => Ok(outcome),
+                Err(diag) => {
+                    driver.close("the queue could not verify invocation retirement");
+                    record_unsettled(ctx, outcome, *diag)
+                }
+            }
         }
         Ok(Delivery::Incomplete(outcome)) => {
             driver.close("a target did not provide a settled result");
@@ -99,6 +237,25 @@ pub(super) fn dispatch(
     }
 }
 
+fn record_unsettled(ctx: &Ctx<'_>, outcome: Outcome, diag: Diagnostic) -> Result<Outcome, Failure> {
+    let mut printed = emit::result(ctx.json, "run", Ok(outcome));
+    printed.exit = 3;
+    if ctx.json {
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+        doc["ok"] = false.into();
+        doc["exit_code"] = 3.into();
+        reports::append_warnings(&mut doc, &mut printed.stderr, vec![diag])?;
+        printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
+        printed.stderr.clear();
+    } else {
+        printed
+            .stderr
+            .push_str(&fast_gate_diag::render::text(&diag));
+    }
+    Ok(Outcome::supervised(printed))
+}
+
 struct Driver<'a, 'run> {
     recipe: Recipe,
     ctx: &'a Ctx<'a>,
@@ -118,7 +275,23 @@ enum Delivery {
 impl Driver<'_, '_> {
     fn run(&self, warnings: Vec<Diagnostic>) -> Result<Delivery, Failure> {
         let targets = &self.work.picked.targets;
+        if self.work.prepare_audit {
+            let [target] = targets.as_slice() else {
+                return Err(fault("a prepare write audit needs one selected target"));
+            };
+            let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
+            return self
+                .audit_prepare(target, &root, warnings)
+                .map(Delivery::Complete);
+        }
         if let [target] = targets.as_slice() {
+            if let Some(parts) = self.parts(target) {
+                let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
+                return self
+                    .parallel(target, parts, &root, warnings)
+                    .and_then(|packet| packet.render(self.ctx.json))
+                    .map(Delivery::Complete);
+            }
             let leaf = self.leaf(
                 target,
                 self.invocation.run.clone(),
@@ -138,6 +311,10 @@ impl Driver<'_, '_> {
             warnings,
             || self.interrupt.requested(),
             |target| {
+                if let Some(parts) = self.parts(target) {
+                    let packet = self.parallel(target, parts, &root, Vec::new())?;
+                    return Ok(LeafOutcome::Report(packet));
+                }
                 self.leaf(
                     target,
                     RunId::generate(),
@@ -147,6 +324,13 @@ impl Driver<'_, '_> {
                 .packet(self.ctx, target)
             },
         )
+    }
+
+    fn parts(&self, target: &str) -> Option<&[String]> {
+        match &self.work.loaded.config.runs.get(target)?.kind {
+            RunKind::Parts(parts) => Some(parts),
+            _ => None,
+        }
     }
 
     fn close(&self, reason: &str) {
@@ -161,10 +345,42 @@ impl Driver<'_, '_> {
         target: &str,
         run: RunId,
         logs: LogDirectory,
-        mut warnings: Vec<Diagnostic>,
+        warnings: Vec<Diagnostic>,
     ) -> Result<Leaf, Failure> {
+        let plan = TargetJob {
+            selection: self.work.picked.targets.clone(),
+            target: target.into(),
+            part: None,
+            staging: None,
+            registration: self.invocation.clone(),
+            invocation: self.invocation.clone(),
+            logs,
+        };
+        let (request, prepared) = self.register(plan, run, warnings)?;
+        let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
+        let job = self
+            .queue
+            .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
+            .map_err(queue_fault)?;
+        match self.start(prepared, job)? {
+            Launching::Started(active) => self.retire(active),
+            Launching::NotRun => Err(Diagnostic::error(
+                &code::CANCELLED,
+                "the job was cancelled before launch",
+            )
+            .into()),
+        }
+    }
+
+    fn register(
+        &self,
+        plan: TargetJob,
+        run: RunId,
+        mut warnings: Vec<Diagnostic>,
+    ) -> Result<(fast_gate_queue::Request, Prepared), Failure> {
+        let name = plan.part.as_ref().unwrap_or(&plan.target);
         let picked = Picked {
-            targets: vec![target.into()],
+            targets: vec![name.clone()],
             header: self.work.picked.header.clone(),
             left_out: self.work.picked.left_out.clone(),
             selection: None,
@@ -175,9 +391,32 @@ impl Driver<'_, '_> {
             run_id: run.as_str(),
             ..*self.work
         };
-        let timeout = work.loaded.config.runs[target].timeout;
+        let timeout = work.loaded.config.runs[name].timeout;
         let deadline = StartWait::deadline_after(timeout)?;
-        let mut request = request(self.queue, &work, &mut warnings)?;
+        let timing_key = match (&plan.part, plan.staging.as_deref()) {
+            (Some(part), Some(crate::frame::worker::StagingJob::Read { .. })) => {
+                Some(format!("run:published-part:{}::{part}", plan.target))
+            }
+            (Some(part), _) => Some(format!("run:part:{}::{part}", plan.target)),
+            (_, Some(crate::frame::worker::StagingJob::Produce { .. })) => {
+                Some(format!("run:prepare:{}", plan.target))
+            }
+            _ => None,
+        };
+        let key = if work.prepare_audit {
+            None
+        } else {
+            workload(&work, name, &plan)
+        };
+        let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
+        if plan.part.is_some() {
+            request.ask.threads_max = part_width(&work.loaded.config.runs[name]);
+        } else if matches!(
+            plan.staging.as_deref(),
+            Some(crate::frame::worker::StagingJob::Produce { .. })
+        ) {
+            request.ask.threads_max = 1;
+        }
         warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
         if self
             .queue
@@ -186,43 +425,43 @@ impl Driver<'_, '_> {
         {
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
         }
-        let (project, timing, class) = (
-            request.project.clone(),
-            request.target.clone(),
-            request.class,
-        );
-        let mut plan = TargetJob {
-            selection: self.work.picked.targets.clone(),
-            target: target.into(),
-            registration: self.invocation.clone(),
-            invocation: self.invocation.clone(),
-            logs,
-        };
         let input = plan.input().map_err(output_fault)?;
         let report =
             rustix::fs::memfd_create(c"fast-gate-job-report", rustix::fs::MemfdFlags::CLOEXEC)
                 .map(File::from)
                 .map_err(output_fault)?;
         self.recipe.prepare_report(&report).map_err(output_fault)?;
-        let writer = report.try_clone().map_err(output_fault)?;
         self.ledger.register_job(
             run.clone(),
             self.invocation.clone(),
             input.clone(),
             deadline,
         )?;
-        let ready = self.ledger.ready_job(&run, self.invocation)?;
-        let mut job = self
-            .queue
-            .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
-            .map_err(queue_fault)?;
+        let prepared = Prepared {
+            plan,
+            run,
+            report,
+            input,
+            history,
+            warnings,
+        };
+        Ok((request, prepared))
+    }
+
+    fn start(
+        &self,
+        mut prepared: Prepared,
+        mut job: fast_gate_queue::jobs::lifecycle::AdmittedJob,
+    ) -> Result<Launching, Failure> {
         if self.interrupt.requested() {
             job.finish_unstarted("the coordinator was interrupted".into())?;
-            return Err(Diagnostic::error(&code::CANCELLED, "the run was interrupted").into());
+            return Ok(Launching::NotRun);
         }
-        plan.registration = job.grant().registration;
-        let args = crate::frame::worker_args(&WorkerPlan::Target(plan)).map_err(output_fault)?;
-        let start = job.launch(&input, &args, |cmd| {
+        prepared.plan.registration = job.grant().registration;
+        let args = crate::frame::worker_args(&WorkerPlan::Target(prepared.plan.clone()))
+            .map_err(output_fault)?;
+        let writer = prepared.report.try_clone().map_err(output_fault)?;
+        let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);
             if self.ctx.json {
                 cmd.stderr(std::process::Stdio::null());
@@ -230,39 +469,86 @@ impl Driver<'_, '_> {
         })?;
         let Launch::Started(started) = start else {
             job.finish_unstarted("the job was cancelled before launch".into())?;
-            return Err(
-                Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
-            );
+            return Ok(Launching::NotRun);
+        };
+        Ok(Launching::Started(Box::new(Active {
+            prepared,
+            job,
+            started,
+        })))
+    }
+
+    fn retire(&self, active: Box<Active>) -> Result<Leaf, Failure> {
+        let Active {
+            mut prepared,
+            job,
+            started,
+        } = *active;
+        let picked = Picked {
+            targets: vec![prepared.plan.target.clone()],
+            header: self.work.picked.header.clone(),
+            left_out: self.work.picked.left_out.clone(),
+            selection: None,
+            base: self.work.picked.base.clone(),
+        };
+        let work = Work {
+            picked: &picked,
+            run_id: prepared.run.as_str(),
+            ..*self.work
         };
         let mut peaks = [None];
         let retired = job.retire_observed(*started, self.interrupt, |slice| {
-            sample_peaks(slice, &work, &mut peaks)
+            sample_peaks(slice, &work, &mut peaks);
         })?;
         let receipt = retired.finished();
-        if matches!(receipt.ended, Ended::Exited(_))
-            && let Some(measured) = receipt.measured
-            && let Err(d) = self
-                .queue
-                .store
-                .record_run(&project, &timing, class, measured)
-        {
-            warnings.push(Diagnostic {
-                severity: fast_gate_diag::Severity::Warning,
-                ..*d
-            });
-        }
         if matches!(receipt.ended, Ended::Retired(_)) {
-            fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
+            if let Some(history) = &prepared.history {
+                history.invalidate()?;
+            }
+            fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
         Ok(Leaf {
-            run,
-            report,
+            run: prepared.run,
+            target: prepared.plan.target,
+            part: prepared.plan.part,
+            report: prepared.report,
+            history: prepared.history,
             retired,
             interrupted: self.interrupt.requested(),
-            warnings,
+            warnings: prepared.warnings,
             peak: peaks[0],
         })
     }
+}
+
+fn part_width(run: &fast_gate_config::Run) -> u32 {
+    let max = match &run.kind {
+        RunKind::Command { .. } => return 1,
+        RunKind::CargoTest(test) => test.threads,
+        RunKind::Nextest(test) => test.threads,
+        RunKind::Parts(_) => unreachable!("a part is a leaf"),
+    };
+    max.map_or(u32::MAX, std::num::NonZeroU32::get)
+}
+
+struct Prepared {
+    plan: TargetJob,
+    run: RunId,
+    report: File,
+    input: String,
+    history: Option<WorkloadHistory>,
+    warnings: Vec<Diagnostic>,
+}
+
+struct Active {
+    prepared: Prepared,
+    job: fast_gate_queue::jobs::lifecycle::AdmittedJob,
+    started: Box<fast_gate_queue::Started>,
+}
+
+enum Launching {
+    Started(Box<Active>),
+    NotRun,
 }
 
 enum LeafOutcome {
@@ -272,7 +558,10 @@ enum LeafOutcome {
 
 struct Leaf {
     run: RunId,
+    target: String,
+    part: Option<String>,
     report: File,
+    history: Option<WorkloadHistory>,
     retired: RetiredJob,
     interrupted: bool,
     warnings: Vec<Diagnostic>,
@@ -317,12 +606,28 @@ impl Leaf {
             self.warnings,
             receipt.temp.clone(),
         );
-        self.retired.finish(reports::verdict(&result))?;
+        let measured = MeasuredRun::exited(receipt);
+        let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;
+        record_verified(self.history, measured, &job, &packet);
         if packet.has_target() {
             Ok(LeafOutcome::Report(packet))
         } else {
             packet.render(ctx.json).map(LeafOutcome::Abort)
         }
+    }
+}
+
+fn record_verified(
+    history: Option<WorkloadHistory>,
+    measured: Option<MeasuredRun>,
+    job: &fast_gate_queue::jobs::lifecycle::Job,
+    packet: &reports::Packet,
+) {
+    if let (Some(history), Some(measured), Some(Verdict::Pass)) = (history, measured, job.result())
+        && packet.exit == 0
+        && packet.worker.document["cases"]["selected"] == 1
+    {
+        let _ = history.record_pass(measured, None);
     }
 }

@@ -83,6 +83,13 @@ impl Reserved {
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
     }
+
+    pub(super) fn close_after_case_failure(
+        &self,
+        invocation: &fast_gate_queue::model::Registration,
+    ) -> fast_gate_diag::Result<()> {
+        self.lease.close_after_case_failure(invocation)
+    }
 }
 
 struct ShareOf {
@@ -144,6 +151,10 @@ pub(super) struct Work<'a> {
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
     pub rerun: &'a str,
+    pub fail_fast: bool,
+    pub quiet: bool,
+    pub max_output: usize,
+    pub prepare_audit: bool,
 }
 
 pub(super) fn launch(
@@ -156,10 +167,16 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    if jobs::independent(ctx, &work) {
+    if work.prepare_audit || jobs::independent(ctx, home, &work) {
         return jobs::dispatch(ctx, home, queue, warnings, &work);
     }
-    let mut request = request(queue, &work, &mut warnings)?;
+    if let Some(why) = jobs::serial_reason(home, &work) {
+        warnings.push(Diagnostic::warning(
+            &fast_gate_diag::codes::run::SERIAL_PARTS,
+            why,
+        ));
+    }
+    let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -167,11 +184,6 @@ pub(super) fn launch(
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let (project, target, class) = (
-        request.project.clone(),
-        request.target.clone(),
-        request.class,
-    );
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |_| {})
         .map_err(queue_fault)?;
@@ -191,15 +203,6 @@ pub(super) fn launch(
             )));
         }
     };
-    if matches!(finished.0.ended, Ended::Exited(_))
-        && let Some(measured) = finished.0.measured
-        && let Err(d) = queue.store.record_run(&project, &target, class, measured)
-    {
-        warnings.push(Diagnostic {
-            severity: fast_gate_diag::Severity::Warning,
-            ..*d
-        });
-    }
     if matches!(finished.0.ended, Ended::Retired(_)) {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
@@ -215,8 +218,10 @@ pub(super) fn launch(
 fn request(
     queue: &Queue,
     work: &Work<'_>,
+    timing_key: Option<String>,
+    workload: Option<String>,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<Request, Failure> {
+) -> Result<(Request, Option<fast_gate_queue::history::WorkloadHistory>), Failure> {
     let project = work.project.as_str().to_owned();
     let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
         if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
@@ -230,38 +235,58 @@ fn request(
     } else {
         Class::Suite
     };
-    let target = match work.picked.targets.as_slice() {
+    let mut target = timing_key.unwrap_or_else(|| match work.picked.targets.as_slice() {
         [one] => format!("run:target:{one}"),
         _ => "run:targets".to_owned(),
-    };
+    });
+    if let [name] = work.picked.targets.as_slice() {
+        match work.loaded.config.runs[name].kind {
+            fast_gate_config::RunKind::Nextest(_) => target.push_str(":nextest"),
+            fast_gate_config::RunKind::CargoTest(_) => target.push_str(":cargo-test"),
+            _ => {}
+        }
+    }
+    let history = workload
+        .map(|digest| {
+            target.push(':');
+            target.push_str(&digest);
+            queue.store.workload_history(&project, &target, class)
+        })
+        .transpose()?;
     let budget = queue
         .limits
         .budget(&queue.machine()?)
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
-    let memory = queue
-        .store
-        .estimate(&project, &target, class)?
-        .map_or(FIRST_MEMORY, |e| e.memory.max(256 << 20))
-        .min(limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
-    Ok(Request {
-        run: RunId::new(work.run_id)?,
-        project,
-        target,
-        worktree: project::checkout_root(work.loaded)?,
-        class,
-        priority: Priority::Normal,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: u32::MAX,
-            memory,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
+    let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
+    let cold = FIRST_MEMORY.min(ceiling);
+    let (memory, temp) = history.as_ref().map_or(
+        (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
+        |history| history.resources(cold),
+    );
+    let memory = memory.max(256 << 20).min(ceiling);
+    Ok((
+        Request {
+            run: RunId::new(work.run_id)?,
+            project,
+            target,
+            worktree: project::checkout_root(work.loaded)?,
+            class,
+            priority: Priority::Normal,
+            ask: Ask {
+                threads_min: 1,
+                threads_max: u32::MAX,
+                memory,
+                temp: Some(temp),
+                slots: Default::default(),
+                locks: Default::default(),
+                alone: false,
+            },
+            cap,
+            checkout_cap,
         },
-        cap,
-        checkout_cap,
-    })
+        history,
+    ))
 }
 
 enum Supervised {
@@ -441,7 +466,7 @@ fn queue_fault(d: Box<Diagnostic>) -> Failure {
     }
 }
 
-fn fault(why: impl Into<String>) -> Failure {
+pub(super) fn fault(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
 }
 

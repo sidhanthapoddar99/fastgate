@@ -98,12 +98,15 @@ tests = true
 test = ["integration"]
 doc = false
 profile = "verification-native"
+reader-build-cache = ["target"]
 threads = 4
 selection = "opt-in"
 
 [target.mixed]
 runner = "parts"
 parts = ["cargo", "gateway-crates"]
+needs = ["stage-registry"]
+prepare-output = { root = "registry", bytes = 268435456, producer-private = ["logs/dev/test-build"], producer-private-files = ["logs/dev/test-build.lock"] }
 selection = "opt-in"
 
 [share]

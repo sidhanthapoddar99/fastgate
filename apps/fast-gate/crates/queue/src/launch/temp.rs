@@ -10,7 +10,7 @@ pub use usage::TempUsage;
 use usage::{ChargeSource, Root};
 
 use crate::machine::{self, procs};
-use crate::model::{FORMAT, Registration};
+use crate::model::{FORMAT, Registration, TempLimits};
 use crate::store::{Presence, populated};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
@@ -27,6 +27,7 @@ const DATA: &str = "data";
 const SCRATCH: &str = "scratch";
 const PREFIX: &str = "run-";
 pub(crate) const CONTROL_ENV: &str = "FG_TEMP_CONTROL";
+#[cfg(test)]
 const MIB: u64 = 1 << 20;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -51,6 +52,26 @@ impl Owner {
     }
 }
 
+pub(super) struct TempBudget {
+    limits: TempLimits,
+    charged_bytes: u64,
+    charge_source: ChargeSource,
+}
+
+impl TempBudget {
+    pub(super) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
+        let (charged_bytes, charge_source) = memory_max
+            .map_or((grant, ChargeSource::Lease), |max| {
+                (max, ChargeSource::MemoryMax)
+            });
+        Self {
+            limits,
+            charged_bytes,
+            charge_source,
+        }
+    }
+}
+
 pub(super) struct TempRun {
     path: PathBuf,
     root: OwnedFd,
@@ -58,8 +79,7 @@ pub(super) struct TempRun {
     _lock: File,
     claim: Claim,
     usage: TempUsage,
-    budget: u64,
-    memory_max: Option<u64>,
+    budget: TempBudget,
 }
 
 impl TempRun {
@@ -82,8 +102,7 @@ impl TempRun {
         root: &Path,
         registration: Registration,
         owner: Owner,
-        budget: u64,
-        memory_max: Option<u64>,
+        budget: TempBudget,
     ) -> io::Result<Self> {
         let handle = tree::open_dir(root)?;
         check_private(&handle)?;
@@ -99,10 +118,7 @@ impl TempRun {
         for name in [DATA, SCRATCH] {
             fs::mkdirat(&directory, name, Mode::RWXU)?;
         }
-        let usage = TempUsage::new(
-            (budget / 4).clamp(1, 2048 * MIB),
-            (budget / 10).clamp(1, 256 * MIB),
-        );
+        let usage = TempUsage::new(budget.limits.tmpdir, budget.limits.scratch);
         Ok(Self {
             path: root.join(claim.name()),
             root: handle,
@@ -111,7 +127,6 @@ impl TempRun {
             claim,
             usage,
             budget,
-            memory_max,
         })
     }
 
@@ -126,11 +141,8 @@ impl TempRun {
         let scratch =
             registered_usage(&self.directory, &self.path, self.usage.scratch_limit_bytes)?;
         self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(self.claim.owner.shmem());
-        let (charge, source) = self
-            .memory_max
-            .map_or((self.budget, ChargeSource::Lease), |max| {
-                (max, ChargeSource::MemoryMax)
-            });
+        let charge = self.budget.charged_bytes;
+        let source = self.budget.charge_source;
         // The existing reservation covers either root. A charge is not a measured cap breach.
         let tmp_over = self.usage.record(Root::Tmpdir, tmpdir, charge, source);
         let scratch_over = self

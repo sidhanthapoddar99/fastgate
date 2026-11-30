@@ -37,6 +37,7 @@ pub(crate) enum Move {
 pub enum Close {
     Stop(String),
     CoordinatorLost,
+    FailFast(Registration),
 }
 
 impl Invocation {
@@ -66,11 +67,23 @@ impl Invocation {
         &self.jobs
     }
 
+    pub fn stops(&self, job: &Registration) -> bool {
+        match &self.phase {
+            Phase::Open => false,
+            Phase::Closing(Close::FailFast(trigger)) => trigger != job,
+            Phase::Closing(_) | Phase::Drained => true,
+        }
+    }
+
     /// Returns whether the ledger changed.
     pub fn advance(&mut self, event: Move) -> bool {
         let next = match (&self.phase, event) {
             (Phase::Open, Move::Register(job)) => return self.jobs.insert(job),
             (Phase::Open, Move::Close(cause)) => Phase::Closing(cause),
+            (
+                Phase::Closing(Close::FailFast(_)),
+                Move::Close(cause @ (Close::Stop(_) | Close::CoordinatorLost)),
+            ) => Phase::Closing(cause),
             (Phase::Open | Phase::Closing(_), Move::Drained) => Phase::Drained,
             _ => return false,
         };

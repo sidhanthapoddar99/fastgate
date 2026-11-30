@@ -250,7 +250,16 @@ pub const AUDIT_INCOMPLETE: Code = Code {
     next: Some("fast-gate audit --help"),
 };
 
+pub const SERIAL_PARTS: Code = Code {
+    id: "FG6015",
+    exit: ExitClass::CouldNotRun,
+    title: "parts use the serial run",
+    explain: "Parts share one run when their preparation, resources or case selection require it.",
+    next: Some("fast-gate config show"),
+};
+
 pub const ALL: &[&Code] = &[
+    &SERIAL_PARTS,
     &UNKNOWN_STEP,
     &FOREIGN_KEY,
     &HEAVY_WITHOUT_BUDGET,

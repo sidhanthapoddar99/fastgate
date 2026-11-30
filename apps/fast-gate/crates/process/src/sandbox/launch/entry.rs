@@ -69,7 +69,11 @@ impl TraceSink {
 
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
-    if args.next()? != DISPATCH {
+    let role = args.next()?;
+    if role == super::writes::DISPATCH {
+        return Some(super::writes::enter(args));
+    }
+    if role != DISPATCH {
         return None;
     }
     let error = (|| {
@@ -202,7 +206,7 @@ fn report_root(
     Ok(())
 }
 
-fn clean_descriptors(directory: Dir) -> io::Result<()> {
+pub(super) fn clean_descriptors(directory: Dir) -> io::Result<()> {
     let scanning = directory.fd()?.as_raw_fd().to_string();
     for entry in directory {
         let entry = entry?;
@@ -221,7 +225,7 @@ fn verify_outputs() -> io::Result<()> {
     verify_null(std::io::stderr(), OFlags::WRONLY)
 }
 
-fn verify_null(fd: impl AsFd, access: OFlags) -> io::Result<()> {
+pub(super) fn verify_null(fd: impl AsFd, access: OFlags) -> io::Result<()> {
     let stat = fs::fstat(&fd)?;
     let flags = fs::fcntl_getfl(&fd)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::CharacterDevice

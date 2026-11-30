@@ -28,6 +28,7 @@ impl TraceReader {
         root: PathBuf,
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
+        record_writes: bool,
     ) -> io::Result<(OwnedFd, Self)> {
         let (rd, writer) = pipe2(OFlag::O_CLOEXEC)?;
         let (cancelled, cancel) = pipe2(OFlag::O_CLOEXEC)?;
@@ -37,7 +38,13 @@ impl TraceReader {
             cancelled,
         };
         let result = spawn("fast-gate trace", move || {
-            trace::read_payload(BufReader::new(source), &root, scratch, payload)
+            trace::decode(
+                BufReader::new(source),
+                &root,
+                scratch,
+                payload,
+                record_writes,
+            )
         })?;
         Ok((
             writer,

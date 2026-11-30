@@ -4,6 +4,7 @@ use super::activation::{durable, encode, publish_new};
 use super::job_record::refused;
 use super::{Admission, JobLedger, boot_id, check_dir, identity, identity_now, io, read_small};
 use crate::jobs::invocation::{Close, Invocation, Move, Phase};
+use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use fast_gate_diag::Result;
@@ -41,8 +42,43 @@ impl JobLedger {
 
     /// Commit a fence against grants and final handoffs. The fence does not prove retirement.
     pub fn close_invocation(&self, registration: &Registration, cause: Close) -> Result<()> {
+        let a = self.admission()?;
+        let mut invocation = self.invocation(registration)?;
+        if let Close::FailFast(trigger) = &cause
+            && invocation.phase() == &Phase::Open
+        {
+            self.verify_failure_trigger(&a, registration, trigger)?;
+        }
+        self.close_record(&mut invocation, cause)
+    }
+
+    /// Read the first verified failure fence while the triggering worker still owns its grant.
+    pub fn failure_trigger(&self, registration: &Registration) -> Result<Option<Registration>> {
         let _a = self.admission()?;
-        self.close_record(&mut self.invocation(registration)?, cause)
+        let invocation = self.invocation(registration)?;
+        Ok(match invocation.phase() {
+            Phase::Closing(Close::FailFast(trigger)) => Some(trigger.clone()),
+            _ => None,
+        })
+    }
+
+    fn verify_failure_trigger(
+        &self,
+        a: &Admission,
+        invocation: &Registration,
+        trigger: &Registration,
+    ) -> Result<()> {
+        let job = self.read_job(a, &trigger.run, invocation)?;
+        let record = self.store()?.registered_launch(trigger)?;
+        if !matches!(job.phase(), JobPhase::Running(grant) if grant.registration == *trigger)
+            || record.stage != super::Stage::Running
+        {
+            return Err(refused(
+                &trigger.run,
+                "the failure trigger never confirmed exec",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn register_member(
@@ -79,9 +115,9 @@ impl JobLedger {
     }
 
     /// Return whether the invocation still permits this already authorized registration to run.
-    pub(crate) fn stops_job(&self, invocation: &Registration) -> Result<bool> {
+    pub(crate) fn stops_job(&self, invocation: &Registration, job: &Registration) -> Result<bool> {
         let invocation = self.invocation(invocation)?;
-        if invocation.phase() != &Phase::Open || !self.coordinator_live(&invocation)? {
+        if invocation.stops(job) || !self.coordinator_live(&invocation)? {
             return Ok(true);
         }
         match Self::checkout_same(&invocation) {

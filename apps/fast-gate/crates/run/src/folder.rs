@@ -76,7 +76,7 @@ impl Folder {
     }
 
     /// Claims a directory beneath this run's verified folder.
-    pub(crate) fn claim_child(&self, name: &str) -> Result<Self, String> {
+    pub fn claim_child(&self, name: &str) -> Result<Self, String> {
         file_name(name)?;
         let dir = self.open()?;
         let path = self.path.join(name);

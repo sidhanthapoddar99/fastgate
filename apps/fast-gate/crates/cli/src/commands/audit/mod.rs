@@ -9,7 +9,7 @@ mod verification;
 use super::{load_args::load_args, run};
 use crate::frame::spec::{Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::runview;
-use clap::{Arg, Command};
+use clap::{Arg, ArgAction, Command};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_git::Repo;
@@ -33,6 +33,10 @@ pub const SPEC: Spec = Spec {
             Example {
                 run: "fast-gate audit t --config fast-gate.toml --tier fast --budget 1m",
                 does: "Run t under the input recorder and check the paths against its declarations",
+            },
+            Example {
+                run: "fast-gate audit bundle --prepare --case reader::reader --help",
+                does: "Show the flags for recording the prepare plan of one case",
             },
         ],
         failing: &[Example {
@@ -60,6 +64,19 @@ fn command() -> Command {
                 .value_name("TARGET")
                 .required(true)
                 .help("Record this named target, including opt-in targets and child processes"),
+        )
+        .arg(
+            Arg::new("prepare")
+                .long("prepare")
+                .action(ArgAction::SetTrue)
+                .help("Record the shared producer and verify its declared writes"),
+        )
+        .arg(
+            Arg::new("case")
+                .long("case")
+                .value_name("ID")
+                .requires("prepare")
+                .help("Verify only the prepare plan for this exact case"),
         )
         .args(load_args())
 }

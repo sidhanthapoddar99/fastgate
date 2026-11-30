@@ -8,7 +8,8 @@ pub use shm::SharedMemoryBaseline;
 
 use landlock::{
     ABI, Access, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, PathBeneath,
-    RestrictSelfAttr, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
+    RestrictSelfAttr, Ruleset, RulesetAttr, RulesetCreated, RulesetCreatedAttr, RulesetStatus,
+    Scope,
 };
 use rustix::fs::{FileType, fstat, makedev};
 use std::{io, os::fd::BorrowedFd};
@@ -29,6 +30,7 @@ pub struct Grant<'a> {
 pub enum AccessMode {
     ReadOnly,
     Scratch,
+    WriteFile,
     Null,
     Zero,
 }
@@ -37,15 +39,46 @@ pub enum AccessMode {
 /// leave some restrictions installed. In that case the producer must exit before the payload.
 pub fn enforce(grants: &[Grant<'_>]) -> io::Result<()> {
     let ipc = ipc::filter()?;
-    let mut rules = Ruleset::default()
+    let rules = Ruleset::default()
         .set_compatibility(CompatLevel::SoftRequirement)
         .handle_access(AccessFs::from_all(ABI))
         .and_then(|rules| rules.handle_access(AccessNet::from_all(ABI)))
         .and_then(|rules| rules.scope(Scope::from_all(ABI)))
         .and_then(Ruleset::create)
         .map_err(io::Error::other)?;
+    install(rules, grants, AccessFs::from_all(ABI))?;
+    seccompiler::apply_filter_all_threads(&ipc).map_err(io::Error::other)
+}
+
+/// Apply the shared Landlock installer with the writes-only policy for an ordinary checkout.
+fn enforce_writes(grants: &[Grant<'_>]) -> io::Result<()> {
+    let writes = AccessFs::WriteFile
+        | AccessFs::Truncate
+        | AccessFs::RemoveFile
+        | AccessFs::RemoveDir
+        | AccessFs::MakeDir
+        | AccessFs::MakeReg
+        | AccessFs::MakeSym
+        | AccessFs::MakeFifo
+        | AccessFs::MakeSock
+        | AccessFs::MakeBlock
+        | AccessFs::MakeChar
+        | AccessFs::Refer;
+    let rules = Ruleset::default()
+        .set_compatibility(CompatLevel::SoftRequirement)
+        .handle_access(writes)
+        .and_then(Ruleset::create)
+        .map_err(io::Error::other)?;
+    install(rules, grants, writes)
+}
+
+fn install(
+    mut rules: RulesetCreated,
+    grants: &[Grant<'_>],
+    handled: BitFlags<AccessFs>,
+) -> io::Result<()> {
     for grant in grants {
-        let rights = grant.rights()?;
+        let rights = grant.rights()? & handled;
         rules = rules
             .add_rule(PathBeneath::new(grant.fd, rights))
             .map_err(io::Error::other)?;
@@ -61,7 +94,7 @@ pub fn enforce(grants: &[Grant<'_>]) -> io::Result<()> {
             "the kernel could not enforce the full Landlock policy",
         ));
     }
-    seccompiler::apply_filter_all_threads(&ipc).map_err(io::Error::other)
+    Ok(())
 }
 
 impl Grant<'_> {
@@ -82,6 +115,13 @@ impl Grant<'_> {
                         | AccessFs::ResolveUnix,
                 );
                 Ok(rights)
+            }
+            AccessMode::WriteFile
+                if kind == FileType::RegularFile
+                    && meta.st_uid == rustix::process::geteuid().as_raw()
+                    && meta.st_nlink == 1 =>
+            {
+                Ok(AccessFs::WriteFile | AccessFs::Truncate)
             }
             AccessMode::Null
                 if kind == FileType::CharacterDevice && meta.st_rdev == makedev(1, 3) =>

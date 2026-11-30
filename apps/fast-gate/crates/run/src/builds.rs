@@ -195,6 +195,8 @@ mod tests {
 
     fn runner() -> Run {
         Run {
+            prepare_output: None,
+            reader_build_cache: Vec::new(),
             kind: RunKind::CargoTest(CargoTest {
                 build: RustBuild {
                     manifest: "Cargo.toml".into(),

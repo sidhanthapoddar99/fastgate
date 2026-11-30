@@ -4,6 +4,7 @@ mod ambient;
 mod control;
 mod entry;
 mod environment;
+pub mod writes;
 
 pub use ambient::DeclaredFacts;
 pub use entry::dispatch;

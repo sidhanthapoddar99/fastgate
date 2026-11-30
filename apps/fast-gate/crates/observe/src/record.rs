@@ -98,7 +98,12 @@ impl Recorder {
             .working_dir
             .as_ref()
             .unwrap_or(&self.classifier.policy.root);
-        match Trace::start(cwd.clone(), self.scratch.clone(), self.payload.clone()) {
+        match Trace::start(
+            cwd.clone(),
+            self.scratch.clone(),
+            self.payload.clone(),
+            false,
+        ) {
             Ok(trace) => {
                 self.started += 1;
                 Ok(Some(trace))
@@ -201,7 +206,14 @@ fn contradictory_presence(evidence: &Evidence) -> bool {
     })
 }
 
+/// Additional descriptor mutations are needed only for a prepare write audit.
+const WRITE_SYSCALLS: &str = concat!(
+    "fchmod,fchown,fsetxattr,fremovexattr,ftruncate,fallocate,",
+    "write,writev,pwrite64,pwritev,pwritev2,mount,move_mount"
+);
+
 pub struct Trace {
+    record_writes: bool,
     writer: OwnedFd,
     reader: bounded::TraceReader,
 }
@@ -211,13 +223,37 @@ impl Trace {
         root: PathBuf,
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
+        record_writes: bool,
     ) -> io::Result<Self> {
-        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload)?;
-        Ok(Self { writer, reader })
+        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload, record_writes)?;
+        Ok(Self {
+            writer,
+            reader,
+            record_writes,
+        })
+    }
+
+    pub fn writes(cwd: PathBuf, deadline: Option<Instant>) -> io::Result<Self> {
+        if !version::supported(STRACE, probe::deadline(deadline))? {
+            return Err(io::Error::other(
+                "the prepare audit requires the supported strace recorder",
+            ));
+        }
+        Self::start(cwd, None, None, true)
+    }
+
+    pub fn finish_writes(self, exit: Option<i32>) -> io::Result<trace::WriteEvidence> {
+        let parsed = self.finish(Instant::now() + FINALIZATION_BUDGET)?;
+        if parsed.faults.contains(&Unkeyable::IncompleteTrace) || !parsed.matches_exit(exit) {
+            return Err(io::Error::other("the prepare write trace is incomplete"));
+        }
+        parsed
+            .writes
+            .ok_or_else(|| io::Error::other("the trace did not record writes"))
     }
 
     pub fn prefix(&self) -> Vec<String> {
-        Self::prefix_to(&format!(
+        self.prefix_to(&format!(
             "/proc/{}/fd/{}",
             std::process::id(),
             self.writer.as_raw_fd()
@@ -226,10 +262,15 @@ impl Trace {
 
     /// The protected supervisor attaches this exact writer to strace's inherited stderr.
     pub fn inherited_output(&self) -> (BorrowedFd<'_>, Vec<String>) {
-        (self.writer.as_fd(), Self::prefix_to("/proc/self/fd/2"))
+        (self.writer.as_fd(), self.prefix_to("/proc/self/fd/2"))
     }
 
-    fn prefix_to(output: &str) -> Vec<String> {
+    fn prefix_to(&self, output: &str) -> Vec<String> {
+        let syscalls = if self.record_writes {
+            format!("trace={SYSCALLS},{WRITE_SYSCALLS}")
+        } else {
+            format!("trace={SYSCALLS}")
+        };
         [
             STRACE,
             "-f",
@@ -240,7 +281,7 @@ impl Trace {
             "0",
             "-yy",
             "-e",
-            &format!("trace={SYSCALLS}"),
+            &syscalls,
             "-o",
             output,
             "--",
@@ -251,7 +292,7 @@ impl Trace {
     }
 
     fn finish(self, until: Instant) -> io::Result<trace::Parsed> {
-        let Self { writer, reader } = self;
+        let Self { writer, reader, .. } = self;
         drop(writer);
         reader.finish(until)
     }

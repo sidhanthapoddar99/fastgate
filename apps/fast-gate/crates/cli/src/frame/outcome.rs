@@ -45,6 +45,7 @@ pub struct Outcome {
     field_errors: Vec<Diagnostic>,
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
+    pub(super) evidence: Option<super::worker::JobEvidence>,
 }
 
 #[derive(Debug)]
@@ -97,6 +98,11 @@ impl Outcome {
             Output::Supervised(printed) => relay(printed),
             Output::Text(_) => render(&self),
         }
+    }
+
+    pub fn job_evidence(mut self, evidence: super::worker::JobEvidence) -> Self {
+        self.evidence = Some(evidence);
+        self
     }
 
     /// One field of the JSON document. A value that cannot be serialized, or a key the envelope

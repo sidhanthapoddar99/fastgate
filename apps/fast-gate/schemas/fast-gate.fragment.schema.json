@@ -409,6 +409,18 @@
           "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
           "minItems": 1
         },
+        "prepare-output": {
+          "description": "For a parts target: the generated directory shared by its preparation and readers.",
+          "$ref": "#/$defs/PrepareOutputDef"
+        },
+        "reader-build-cache": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Checkout-relative build caches the reader's tool owns and coordinates.",
+          "default": []
+        },
         "command": {
           "type": "array",
           "items": {
@@ -643,6 +655,40 @@
         }
       ],
       "description": "How a target runs. Each runner arrives with the stage that builds it."
+    },
+    "PrepareOutputDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "A directory relative to FASTGATE_RUN_DIR.",
+          "minLength": 1
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "description": "Bytes for the staged directory and its disk mirror."
+        },
+        "producer-private": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Checkout-relative directories the producer may write besides its private output.",
+          "default": []
+        },
+        "producer-private-files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Exact checkout-relative lock files the producer may open for writing.",
+          "default": []
+        }
+      },
+      "description": "An explicit cold budget for a generated directory."
     },
     "RunIgnored": {
       "oneOf": [

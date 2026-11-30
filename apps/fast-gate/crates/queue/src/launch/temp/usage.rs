@@ -1,4 +1,5 @@
 use super::tree;
+use crate::model::TempLimits;
 use serde::{Deserialize, Serialize};
 
 /// Peaks sampled while the run owned its temporary files. The kernel's shmem value includes
@@ -100,7 +101,19 @@ impl TempUsage {
         })
     }
 
-    pub(in crate::launch) fn from_line(rest: &str) -> Option<Self> {
+    pub fn has_unmeasured_root(&self) -> bool {
+        !self.unmeasured.is_empty()
+    }
+
+    pub(crate) fn complete_peaks(&self) -> Option<TempLimits> {
+        // Learned caps need complete usage. The receipt may contain only a lower bound.
+        (!self.has_unmeasured_root()).then_some(TempLimits {
+            tmpdir: self.tmpdir_peak_bytes,
+            scratch: self.scratch_peak_bytes,
+        })
+    }
+
+    pub(crate) fn from_line(rest: &str) -> Option<Self> {
         let (counts, notes) = rest
             .find(" [")
             .map_or((rest, None), |at| (&rest[..at], Some(&rest[at + 1..])));
