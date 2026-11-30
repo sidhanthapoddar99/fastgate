@@ -3,20 +3,21 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
+mod launch;
 pub mod redact;
 pub use fast_gate_process::process::{Retire, guard, owned, scope, tree};
 use fast_gate_process::process::{drain, retire};
 
 use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_observe::Recorder;
 use redact::Redactor;
-use scope::{SLICE_ENV, Slice};
+use scope::Slice;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -51,6 +52,8 @@ pub struct Launcher {
     log_failed: AtomicBool,
     /// The children that exited, not yet reaped.
     exited: Mutex<Vec<Child>>,
+    recorder: Mutex<Option<Recorder>>,
+    isolated: bool,
 }
 
 /// The value behind `m`, even when a thread that held it panicked.
@@ -77,8 +80,6 @@ pub struct Ended {
     pub killed: bool,
     pub wall: Duration,
 }
-
-type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
 impl Launcher {
     /// A launcher whose children log to `log_path` and, when `slice` is given, run in it.
@@ -129,6 +130,8 @@ impl Launcher {
             unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
+            recorder: Mutex::new(None),
+            isolated: false,
         }
     }
 
@@ -212,8 +215,6 @@ impl Launcher {
             )));
         };
         let exec = self.wrap.first().unwrap_or(program);
-        let (full, marker, env) = self.command_line(argv, self.child_env(extra_env))?;
-        self.note(&format!("$ {program}"));
         let limits = drain::Limits {
             cap,
             grace: self.grace,
@@ -223,6 +224,10 @@ impl Launcher {
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
+        let env = self.child_env(extra_env);
+        let trace = self.begin_trace(&env, deadline)?;
+        let (full, marker, env) = self.command_line(argv, env, trace.as_ref())?;
+        self.note(&format!("$ {program}"));
         let child = self.spawn(&full, &env, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
@@ -250,7 +255,13 @@ impl Launcher {
             Ok(drained) => drained,
             Err(failed) => {
                 lock(&self.exited).push(failed.child);
-                let _ = self.freeze();
+                let retire = self.freeze();
+                let interrupted = Ended {
+                    exit: None,
+                    killed: true,
+                    wall: started.elapsed(),
+                };
+                self.stop_trace(trace, (retire == Ok(Retire::Clean)).then_some(&interrupted));
                 let _ = std::fs::remove_file(&marker);
                 return Err(Box::new(Diagnostic::error(&code::CANNOT_START, failed.why)));
             }
@@ -259,6 +270,7 @@ impl Launcher {
             lock(&self.exited).push(child);
         }
         let ended = self.ended(&drained, started);
+        self.stop_trace(trace, Some(&ended));
         self.started(&marker, exec)?;
         if drained.termination == drain::Termination::StartupCap {
             return Err(Box::new(Diagnostic::error(
@@ -394,123 +406,10 @@ impl Launcher {
     pub fn scoped(&self) -> bool {
         lock(&self.slice).is_some()
     }
-
-    /// The full command line, and with a slice, the marker its check leaves once the child is
-    /// seen inside the guard, named for this one start.
-    /// Every setting the command gets on top of fast-gate's own environment: the target's, the
-    /// runner's `extra`, and the slice's name.
-    fn child_env(&self, extra: &[(String, String)]) -> Vec<(String, String)> {
-        let mut env: Vec<(String, String)> = self
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .chain(extra.iter().cloned())
-            .collect();
-        if let Some(slice) = lock(&self.slice).as_ref() {
-            env.push((SLICE_ENV.to_owned(), slice.name.clone()));
-        }
-        if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
-            env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
-        }
-        env
-    }
-
-    /// The whole command line, the guard's marker, and the settings to start it with. Under a
-    /// guard, the settings are carried past the guard's own programs, which run with fast-gate's
-    /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
-    fn command_line(
-        &self,
-        argv: &[String],
-        env: Vec<(String, String)>,
-    ) -> fast_gate_diag::Result<ChildArgs> {
-        let n = self.starts.fetch_add(1, Ordering::Relaxed);
-        let marker = self.log_path.with_extension(format!("guard{n}"));
-        let slice = lock(&self.slice);
-        let (carried, mut env): (Vec<_>, Vec<_>) = env
-            .into_iter()
-            .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
-        let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
-        let mut full = scope::start_prefix(slice.as_ref(), &marker, &names).map_err(|why| {
-            if slice.is_some() {
-                crate::guard::unavailable(&why)
-            } else {
-                Box::new(Diagnostic::error(&code::CANNOT_START, why))
-            }
-        })?;
-        full.extend(self.wrap.iter().cloned());
-        full.extend(argv.iter().cloned());
-        // bash -p preserves non-shell Unix keys in the inherited environment. They cannot
-        // bind a variable in the guard-off acknowledgement shell.
-        env.extend(scope::guard_env(&carried));
-        Ok((full, marker, env))
-    }
-
-    fn spawn(
-        &self,
-        full: &[String],
-        env: &[(String, String)],
-        deadline: Option<Instant>,
-    ) -> fast_gate_diag::Result<Child> {
-        let mut cmd = Command::new(&full[0]);
-        cmd.args(&full[1..]);
-        cmd.current_dir(&self.root)
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        if let Some(check) = &self.work_check {
-            check(deadline)?;
-        }
-        owned::launch(|| cmd.spawn(), |pid| self.hold_producer(pid))
-            .map_err(|e| start_error(&full[0], &e))
-    }
-
-    fn hold_producer(&self, pid: u32) -> std::io::Result<()> {
-        let slice = lock(&self.slice);
-        if let (Some(hold), Some(slice)) = (self.hold_unit, slice.as_ref()) {
-            let scope = slice.producer_scope(pid).map_err(std::io::Error::other)?;
-            let parent = scope.parent().expect("verified producer slice");
-            let units = [hold(parent), hold(&scope)];
-            for unit in units {
-                lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
-            }
-        }
-        Ok(())
-    }
-
-    /// Kills the tree of the child `pid`: every process in the slice, or with no slice the
-    /// child's group and every other process of the targets' trees.
-    fn kill_tree(&self, pid: u32) {
-        if let Some(slice) = lock(&self.slice).as_ref()
-            && slice.kill()
-        {
-            return;
-        }
-        let _ = nix::sys::signal::killpg(
-            nix::unistd::Pid::from_raw(pid as i32),
-            nix::sys::signal::Signal::SIGKILL,
-        );
-        match tree::kill_all() {
-            Ok(true) => {}
-            Ok(false) => self.fault(Diagnostic::error(
-                &code::INTERRUPTED,
-                "the process tree outlived the kill grace",
-            )),
-            Err(why) => self.fault(Diagnostic::error(&code::INTERRUPTED, why)),
-        }
-    }
 }
 
 fn confirm_reaped(retired: Retire, all_reaped: bool) -> Retire {
     if all_reaped { retired } else { Retire::Unknown }
-}
-
-fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::CANNOT_START,
-        format!("`{program}` could not be started: {e}"),
-    ))
 }
 
 #[cfg(test)]

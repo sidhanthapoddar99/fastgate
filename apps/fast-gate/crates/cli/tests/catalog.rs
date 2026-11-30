@@ -167,11 +167,7 @@ fn a_leaf_lists_only_the_variables_it_reads() {
             .collect()
     };
     assert!(names("config show").contains(&"FASTGATE_CONFIG".to_owned()));
-    assert!(
-        names("config explain").is_empty(),
-        "{:?}",
-        names("config explain")
-    );
+    assert_eq!(names("config explain"), names("config show"));
     assert!(
         names("config schema").is_empty(),
         "{:?}",
@@ -182,7 +178,7 @@ fn a_leaf_lists_only_the_variables_it_reads() {
     assert!(all.iter().any(|v| v["name"] == "FASTGATE_CONFIG"));
     let s = Sample::new();
     let text = common::stdout(&s.run(&["config", "explain", "--help"]));
-    assert!(!text.contains("FASTGATE_"), "{text}");
+    assert!(text.contains("[env: FASTGATE_CONFIG]"), "{text}");
 }
 
 #[test]

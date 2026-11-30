@@ -1,12 +1,13 @@
 //! A little gate process waits for the final admission decision. Its close-on-exec socket
 //! tells the launcher when executable lookup and exec have finished.
 
+pub(super) use fast_gate_process::client::{spawn, stop};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(super) const PAYLOAD: &str = "--fastgate-payload";
@@ -38,9 +39,10 @@ impl Handoff {
         cmd
     }
 
-    pub(super) fn authorize(self, expected: u32) -> io::Result<ExecProof> {
-        let deadline = Instant::now() + SPAWN_TIMEOUT;
-        let mut stream = loop {
+    pub(super) fn peer(self, expected: u32, deadline: Option<Instant>) -> io::Result<Pending> {
+        let limit = Instant::now() + SPAWN_TIMEOUT;
+        let deadline = deadline.map_or(limit, |end| end.min(limit));
+        let stream = loop {
             match self.listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
@@ -58,8 +60,17 @@ impl Handoff {
         }
         stream.set_read_timeout(Some(SPAWN_TIMEOUT))?;
         stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
-        stream.write_all(b"y")?;
-        Ok(ExecProof(stream))
+        Ok(Pending(stream))
+    }
+}
+
+/// The verified gate is still waiting for a byte. Dropping it revokes the start.
+pub(super) struct Pending(UnixStream);
+
+impl Pending {
+    pub(super) fn authorize(mut self) -> io::Result<ExecProof> {
+        self.0.write_all(b"y")?;
+        Ok(ExecProof(self.0))
     }
 }
 
@@ -86,10 +97,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         Err(_) => return 3,
     };
     let mut grant = [0];
-    if proof.set_read_timeout(Some(SPAWN_TIMEOUT)).is_err()
-        || proof.read_exact(&mut grant).is_err()
-        || grant != *b"y"
-    {
+    if proof.read_exact(&mut grant).is_err() || grant != *b"y" {
         return 3;
     }
     let _ = Command::new(executable).args(argv).exec();
@@ -99,23 +107,6 @@ pub(super) fn run(args: &[OsString]) -> i32 {
 
 fn address(name: &OsStr) -> io::Result<SocketAddr> {
     SocketAddr::from_abstract_name(name.as_encoded_bytes())
-}
-
-pub(crate) fn spawn(mut cmd: Command, wait: Duration) -> io::Result<Child> {
-    let (send, recv) = std::sync::mpsc::sync_channel(0);
-    std::thread::Builder::new()
-        .name("fast-gate-spawn".into())
-        .spawn(move || {
-            if let Err(std::sync::mpsc::SendError(Ok(child))) = send.send(cmd.spawn()) {
-                stop(child);
-            }
-        })?;
-    recv.recv_timeout(wait).map_err(|_| timeout())?
-}
-
-pub(super) fn stop(mut child: Child) {
-    let _ = child.kill();
-    let _ = std::thread::Builder::new().spawn(move || child.wait());
 }
 
 fn timeout() -> io::Error {

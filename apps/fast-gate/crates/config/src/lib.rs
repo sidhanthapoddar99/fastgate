@@ -19,14 +19,15 @@ pub mod view;
 pub use build::amount::{self, Amount};
 pub use build::resolve::Config;
 pub use build::runs::{
-    CargoTest, CargoTestScope, DEFAULT_TIMEOUT, Nextest, Run, RunKind, RustBuild, RustTargets, Step,
+    CargoTest, CargoTestScope, DEFAULT_TIMEOUT, Nextest, Run, RunKind, RustBuild, RustTargets,
+    Step, StepPath,
 };
-pub use keys::options::{CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
+pub use keys::options::{CONFIG_DIR, CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
-    EXTRA_FILE, Find, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal, PROJECT_FILE, find,
-    load, load_global,
+    EXTRA_FILE, Find, LOCAL_FILE, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
+    MachineFolder, PROJECT_FILE, find, load, load_global,
 };
 pub use tree::source::Source;
 pub use view::{explain, schema, show};

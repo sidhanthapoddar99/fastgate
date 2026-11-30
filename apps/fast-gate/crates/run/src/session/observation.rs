@@ -1,0 +1,140 @@
+//! Chooses the execution and environment that are allowed to produce input evidence.
+
+use super::{Request, target};
+use fast_gate_config::{Run, RunKind};
+use fast_gate_observe::{Policy, Recorder, RunIdentity, Unkeyable, probe};
+use std::collections::BTreeMap;
+
+/// Targets selected for a fresh audit or a full, recordable execution.
+pub struct Observations {
+    pub policy: Policy,
+    pub targets: BTreeMap<String, Option<Vec<String>>>,
+    pub audit: bool,
+}
+
+pub(super) struct Watched {
+    pub recorder: Recorder,
+    pub environment: Option<BTreeMap<String, String>>,
+}
+
+pub(super) fn target(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+) -> fast_gate_diag::Result<Option<Watched>> {
+    let Some(plan) = req.observation else {
+        return Ok(None);
+    };
+    let (target, lane) = t
+        .part
+        .map_or((t.name, "whole"), |part| (part.parent, t.name));
+    let Some(allowed) = plan
+        .targets
+        .get(t.name)
+        .or_else(|| plan.targets.get(target))
+    else {
+        return Ok(None);
+    };
+    if !plan.audit && (t.filter.is_some() || t.part.is_some()) {
+        return Ok(None);
+    }
+    let environment = allowed
+        .as_ref()
+        .and_then(|names| scrubbed_environment(t.run, names));
+    if !plan.audit && environment.is_none() {
+        return Ok(None);
+    }
+    let identity = RunIdentity {
+        run_id: req.run_id.to_owned(),
+        target: target.to_owned(),
+        lane: lane.to_owned(),
+    };
+    let mut recorder = Recorder::new(plan.policy.clone(), identity);
+    recorder.scratch(req.scratch.path().to_owned());
+    if let Some(cwd) = &t.run.cwd {
+        recorder.working_dir(cwd.clone());
+    }
+    recorder.environment(allowed.iter().flatten().cloned());
+    let parent_steps = t.part.and_then(|part| req.config.runs.get(part.parent));
+    for step in t
+        .run
+        .needs
+        .iter()
+        .chain(parent_steps.into_iter().flat_map(|run| &run.needs))
+    {
+        recorder.refuse(Unkeyable::UnobservedStep(step.clone()));
+    }
+    if let Some(manifest) = manifest(t.run) {
+        let root = req.root.to_owned();
+        let manifest = manifest.to_owned();
+        let discovered = probe::within(probe::deadline(None), move || {
+            crate::nextest::workspace::root_of(&root, &manifest)
+        })
+        .map_err(|why| {
+            Box::new(fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::run::AUDIT_INCOMPLETE,
+                format!("audit Cargo workspace discovery could not complete: {why}"),
+            ))
+        })?;
+        match discovered {
+            Ok(root) => recorder.cargo_workspace(root),
+            Err(_) => recorder.refuse(Unkeyable::UnsupportedOperation(
+                "cargo-workspace".to_owned(),
+            )),
+        }
+    }
+    if environment.is_none() {
+        recorder.refuse(Unkeyable::InheritedEnvironment);
+    }
+    Ok(Some(Watched {
+        recorder,
+        environment,
+    }))
+}
+
+/// The same exact environment used for a simple command and for its cache lookup. Returns none
+/// when a runner requires a private report or staging environment that the key cannot model yet.
+pub fn scrubbed_environment(run: &Run, names: &[String]) -> Option<BTreeMap<String, String>> {
+    if !can_scrub(run, names) {
+        return None;
+    }
+    let mut env = run.env.clone();
+    for name in names {
+        if !env.contains_key(name)
+            && let Some(value) = std::env::var_os(name)
+        {
+            env.insert(name.clone(), value.into_string().ok()?);
+        }
+    }
+    env.insert("_".into(), "/usr/bin/strace".into());
+    Some(env)
+}
+
+/// Saved audits bind settings in the project stamp. Ambient variables belong to live runs only.
+pub fn has_persistent_environment(run: &Run, names: &[String]) -> bool {
+    can_scrub(run, names) && names.iter().all(|name| run.env.contains_key(name))
+}
+
+fn can_scrub(run: &Run, names: &[String]) -> bool {
+    if !matches!(run.kind, RunKind::Command { junit: false, .. }) || !run.needs.is_empty() {
+        return false;
+    }
+    names
+        .iter()
+        .chain(run.env.keys())
+        .all(|name| keyable_name(name))
+}
+
+fn keyable_name(name: &str) -> bool {
+    crate::process::scope::valid_name(name)
+        && !name.starts_with("LD_")
+        && !name.starts_with("FASTGATE_GUARD_")
+        && !matches!(name, "BASH_ENV" | "ENV" | "GLIBC_TUNABLES" | "LOCPATH")
+}
+
+fn manifest(run: &Run) -> Option<&str> {
+    match &run.kind {
+        RunKind::Nextest(run) => Some(&run.build.manifest),
+        RunKind::CargoTest(run) => Some(&run.build.manifest),
+        _ => None,
+    }
+}

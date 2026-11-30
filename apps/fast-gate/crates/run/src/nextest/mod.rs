@@ -21,7 +21,7 @@ mod list;
 mod period;
 mod script;
 mod stop;
-mod workspace;
+pub(crate) mod workspace;
 
 use crate::case::{CaseId, Reported};
 use crate::contract::{

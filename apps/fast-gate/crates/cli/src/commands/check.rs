@@ -77,6 +77,10 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         &loaded.root,
         &loaded.config.runs,
     ));
+    diagnostics.extend(match super::audit::check(&loaded) {
+        Ok(found) => found,
+        Err(Failure(found)) => found,
+    });
     Ok(Outcome::new()
         .text(format!(
             "config read: {} targets, {} groups, {} rules, from {}\n",

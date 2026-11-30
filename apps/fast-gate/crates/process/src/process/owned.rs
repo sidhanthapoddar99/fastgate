@@ -37,8 +37,8 @@ pub const STOPPED_EXIT: i32 = 130;
 
 #[derive(Default)]
 struct Owned {
-    /// The run's slice, by name and folder.
-    slice: Option<(String, PathBuf)>,
+    /// The run's slice, with the claim required to stop it.
+    slice: Option<scope::RunSlice>,
     /// The guard is off, so the trees are found through `/proc`.
     unguarded: bool,
 }
@@ -123,34 +123,85 @@ static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 /// so a stop that follows kills its group.
 pub fn launch(
     start: impl FnOnce() -> io::Result<Child>,
-    before_work: impl FnOnce(u32) -> io::Result<()>,
-) -> io::Result<Child> {
+    before_work: impl FnOnce(
+        u32,
+        &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>,
+    fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
+) -> fast_gate_diag::Result<Child> {
     let scratch = super::lock(&SCRATCH).clone();
-    let mut child = launch_checked(start, scratch.as_deref(), before_work)?;
+    let mut child = launching(|| stage(start, scratch.as_deref())).map_err(|e| fault(&e))?;
+    let pid = child.id();
+    let result = before_work(pid, &mut || {
+        let _held = super::lock(&LAUNCH);
+        if STOPPING.load(Ordering::SeqCst) || launches_blocked() {
+            return Err(fault(&io::ErrorKind::Interrupted.into()));
+        }
+        child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| fault(&io::Error::other("the producer has no gate pipe")))?
+            .write_all(b"start\n")
+            .map_err(|e| fault(&e))
+    });
     child.stdin.take();
+    if let Err(why) = result {
+        if let Err(cleanup) = reap(child) {
+            block_launches();
+            return Err(fault(&io::Error::other(format!(
+                "{}; {cleanup}",
+                why.cause
+            ))));
+        }
+        return Err(why);
+    }
     Ok(child)
+}
+
+fn refuse(mut child: Child, why: io::Error) -> io::Error {
+    drop(child.stdin.take());
+    if let Err(cleanup) = reap(child) {
+        block_launches();
+        return io::Error::other(format!("{why}; {cleanup}"));
+    }
+    why
 }
 
 pub(super) fn launch_in(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
 ) -> io::Result<Child> {
-    launch_checked(start, scratch, |_| Ok(()))
+    launching(|| {
+        let mut child = stage(start, scratch)?;
+        if let Some(pipe) = child.stdin.as_mut()
+            && let Err(why) = pipe.write_all(b"start\n")
+        {
+            return Err(refuse(child, why));
+        }
+        Ok(child)
+    })
 }
 
-fn launch_checked(
+fn stage(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
-    before_work: impl FnOnce(u32) -> io::Result<()>,
 ) -> io::Result<Child> {
-    launching(|| {
-        if launches_blocked() {
-            return Err(io::Error::other(
-                "an earlier producer's retirement could not be confirmed",
-            ));
-        }
-        acknowledge(start()?, scratch, before_work)
-    })
+    if launches_blocked() {
+        return Err(io::Error::other(
+            "an earlier producer's retirement could not be confirmed",
+        ));
+    }
+    let child = start()?;
+    let pid = child.id() as i32;
+    with_children(|c| {
+        c.insert(pid);
+    });
+    if child.stdin.is_some()
+        && let Err(why) = record_group(pid, scratch)
+    {
+        return Err(refuse(child, why));
+    }
+    Ok(child)
 }
 
 pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
@@ -160,30 +211,6 @@ pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
         hold_if_stopping();
     }
     work()
-}
-
-fn acknowledge(
-    mut child: Child,
-    scratch: Option<&std::path::Path>,
-    before_work: impl FnOnce(u32) -> io::Result<()>,
-) -> io::Result<Child> {
-    let pid = child.id() as i32;
-    with_children(|c| {
-        c.insert(pid);
-    });
-    if let Some(pipe) = child.stdin.as_mut()
-        && let Err(why) = record_group(pid, scratch)
-            .and_then(|()| before_work(pid as u32))
-            .and_then(|()| pipe.write_all(b"start\n"))
-    {
-        drop(child.stdin.take());
-        if let Err(cleanup) = reap(child) {
-            block_launches();
-            return Err(io::Error::other(format!("{why}; {cleanup}")));
-        }
-        return Err(why);
-    }
-    Ok(child)
 }
 
 fn record_group(pid: i32, scratch: Option<&std::path::Path>) -> io::Result<()> {
@@ -290,7 +317,7 @@ pub fn prepare_slice<E>(
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.
 pub fn own(slice: Option<&scope::RunSlice>) {
     if let Ok(mut o) = OWNED.lock() {
-        o.slice = slice.map(|s| (s.name.clone(), s.dir.clone()));
+        o.slice = slice.cloned();
         o.unguarded = slice.is_none();
     }
 }
@@ -315,7 +342,7 @@ fn stop_everything() -> bool {
         }
     };
     let ended = match o {
-        (Some((name, dir)), _) => scope::stop_named(&name, &dir),
+        (Some(slice), _) => slice.stop(),
         (None, true) => {
             let mut fault = None;
             let gone = super::retire::kill_adopted(&mut fault);

@@ -8,7 +8,50 @@ use crate::machine;
 use crate::model::now_ms;
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A memory receipt can extend startup while memory is unsafe. Once the launcher moves on, the
+/// short watchdog is armed again until it reports that the payload was executed.
+#[derive(Clone, Copy)]
+enum Startup {
+    Opening(Instant),
+    Memory(Option<Instant>),
+    Authorizing(Instant),
+    Executed,
+}
+
+impl Startup {
+    fn observe(self, start: Option<&Start>, memory: Option<Instant>, now: Instant) -> Self {
+        match (self, start) {
+            (Self::Executed, _) | (_, Some(Start::Started(..))) => Self::Executed,
+            (_, Some(Start::WaitingForMemory)) => {
+                Self::Memory(memory.and_then(|at| at.checked_add(HANDOFF_TIMEOUT)))
+            }
+            (Self::Opening(_) | Self::Memory(_), Some(_)) => {
+                Self::Authorizing(now + HANDOFF_TIMEOUT)
+            }
+            (current, _) => current,
+        }
+    }
+
+    fn overdue(self, now: Instant) -> Option<&'static str> {
+        match self {
+            Self::Opening(end) if now >= end => {
+                Some("its launcher did not acknowledge startup in time")
+            }
+            Self::Memory(Some(end)) if now >= end => {
+                Some("its launcher did not finish the memory wait in time")
+            }
+            Self::Authorizing(end) if now >= end => {
+                Some("its launcher did not finish payload authorization in time")
+            }
+            _ => None,
+        }
+    }
+}
 
 impl Started {
     /// The process ID of the launcher, the command's parent.
@@ -109,10 +152,10 @@ impl Started {
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
-        const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let mut peak: Option<u64> = None;
-        let mut acknowledged = false;
+        let mut startup = Startup::Opening(self.began + START_TIMEOUT);
+        let memory = self.start_window.deadline()?;
         loop {
             if interrupted() && self.owns && !self.store.cancelled(&self.registration)? {
                 let _admission = self.store.admission()?;
@@ -134,13 +177,14 @@ impl Started {
                     .map_err(|e| io(&self.ack, "waited for", &e))?;
                 return Ok((status, peak));
             }
-            if !acknowledged {
-                acknowledged = read_ack(&self.ack, self.registration.seq)
-                    .map_err(|why| self.unknown(&why))?
-                    .is_some();
-                if !acknowledged && self.began.elapsed() >= START_TIMEOUT {
+            if !matches!(startup, Startup::Executed) {
+                let ack =
+                    read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
+                let now = Instant::now();
+                startup = startup.observe(ack.as_ref().map(|a| &a.start), memory, now);
+                if let Some(why) = startup.overdue(now) {
                     self.cancel_stalled_start(&pidfd)?;
-                    return Err(self.unknown("its launcher did not acknowledge startup in time"));
+                    return Err(self.unknown(why));
                 }
             }
         }
@@ -178,6 +222,15 @@ impl Started {
             return Ok((None, 0, false));
         };
         let dir = slice.dir();
+        let record = self.store.registered_launch(&self.registration)?;
+        let planned = &record.slice_ownership;
+        let owned = slice.bind_ownership(planned).map_err(|why| {
+            // Nothing starts before the invocation is verified. Still reclaim a created
+            // monitor if the scope never attached to it.
+            slice.stop_owned(planned, true);
+            self.unknown(&why)
+        })?;
+        let _held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
         let end = Instant::now() + GRACE;
         let mut observation_error = None;
         loop {
@@ -195,8 +248,10 @@ impl Started {
         }
         let used = machine::usage(&dir);
         let kills = crate::scope::memory_kills(&dir);
-        let scope_oom = crate::scope::scope_killed(&slice.scope);
-        slice.stop();
+        let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
+        if !slice.stop_owned(&owned, false) {
+            return Err(self.unknown("systemd could not stop this run's owned slice"));
+        }
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }
@@ -271,6 +326,32 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_wait_has_its_own_limit_and_rearms_the_startup_watchdog() {
+        let now = Instant::now();
+        let first = Startup::Opening(now + START_TIMEOUT);
+        let memory = now + Duration::from_secs(90);
+        let waiting = first.observe(Some(&Start::WaitingForMemory), Some(memory), now);
+        assert!(waiting.overdue(now + START_TIMEOUT).is_none());
+        assert!(
+            waiting
+                .overdue(memory + HANDOFF_TIMEOUT)
+                .unwrap()
+                .contains("memory wait")
+        );
+        let authorizing = waiting.observe(Some(&Start::Authorizing), Some(memory), memory);
+        assert!(
+            authorizing
+                .overdue(memory + HANDOFF_TIMEOUT)
+                .unwrap()
+                .contains("authorization")
+        );
+        let again = authorizing.observe(Some(&Start::WaitingForMemory), Some(memory), now);
+        assert!(again.overdue(now + START_TIMEOUT).is_none());
+        let started = again.observe(Some(&Start::Started(7, 9)), Some(memory), memory);
+        assert!(started.overdue(memory + START_TIMEOUT).is_none());
+    }
 
     #[test]
     fn acknowledgement_trouble_and_uncertain_start_outrank_a_clean_status() {

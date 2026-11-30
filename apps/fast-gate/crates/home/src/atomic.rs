@@ -12,6 +12,11 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
+mod fenced;
+#[cfg(target_os = "linux")]
+pub use fenced::write_before;
+
 /// The start of every temporary name. Readers skip names that start with it.
 pub const TEMP_PREFIX: &str = ".fg-tmp-";
 
@@ -94,6 +99,14 @@ fn prepare(
     path: &Path,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> fast_gate_diag::Result<(PathBuf, tempfile::NamedTempFile)> {
+    prepare_with(path, fill, File::sync_all)
+}
+
+fn prepare_with(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+    sync_file: impl FnOnce(&File) -> io::Result<()>,
+) -> fast_gate_diag::Result<(PathBuf, tempfile::NamedTempFile)> {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -121,9 +134,7 @@ fn prepare(
             .map_err(|e| fail(path, "given its old permissions", e))?;
     }
     fill(temp.as_file_mut()).map_err(|e| fail(path, "written", e))?;
-    temp.as_file()
-        .sync_all()
-        .map_err(|e| fail(path, "flushed to disk", e))?;
+    sync_file(temp.as_file()).map_err(|e| fail(path, "flushed to disk", e))?;
     Ok((dir, temp))
 }
 

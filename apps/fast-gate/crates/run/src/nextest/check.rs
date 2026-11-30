@@ -273,9 +273,11 @@ slow-timeout = "10m"
 
     fn nextest(manifest: &str, secs: u64) -> Run {
         Run {
+            cwd: None,
             kind: RunKind::Nextest(fast_gate_config::Nextest {
                 build: fast_gate_config::RustBuild {
                     manifest: manifest.into(),
+                    manifest_declared: manifest.into(),
                     packages: Vec::new(),
                     features: Vec::new(),
                     target_dir: None,

@@ -53,6 +53,7 @@ enum Target {
         name: String,
         starting: bool,
         supervisor: Option<(u32, u64)>,
+        ownership: crate::scope::SliceOwnership,
     },
     Group {
         leader: u32,
@@ -250,6 +251,7 @@ impl Queue {
                         name,
                         starting,
                         supervisor: record.supervisor,
+                        ownership: record.slice_ownership,
                     },
                     (None, _, Some((leader, started))) => Target::Group {
                         leader,
@@ -304,6 +306,7 @@ fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
             name,
             starting,
             supervisor,
+            ownership,
         }) => {
             if Slice::from_dir(&dir).is_none_or(|s| s.name != name) {
                 return Err(unknown(&format!(
@@ -311,6 +314,7 @@ fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
                     dir.display()
                 )));
             }
+            let _held = ownership.pin(&dir).map_err(|why| unknown(&why))?;
             match crate::machine::members::signal(&dir, rustix::process::Signal::TERM, None) {
                 Ok(0) if starting => Reached::BeforeLaunch,
                 Ok(0) => Reached::Ended,

@@ -15,7 +15,6 @@
 
 mod ack;
 mod handoff;
-pub(crate) use handoff::spawn as spawn_bounded;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
@@ -25,13 +24,15 @@ mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
+use watch::StartWindow;
 pub(crate) use watch::start_block;
 pub use watch::{StartWait, Watch};
+pub(crate) use watch::{check_start, check_time};
 
 use crate::history::Measured;
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
-use crate::scope::{self, Slice};
+use crate::scope::{self, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::ffi::OsString;
@@ -108,6 +109,7 @@ pub struct Started {
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
+    start_window: StartWindow,
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
     pub warnings: Vec<String>,
@@ -160,6 +162,17 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_creator(argv, wait, setup, Slice::create)
+    }
+
+    fn launch_with_creator(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+    ) -> fast_gate_diag::Result<Launch> {
+        let wait = wait.begin()?;
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
@@ -167,10 +180,50 @@ impl Lease {
             Some(_) => Some(self.slice_cap()?),
             None => None,
         };
-        let ack = reserve_ack(&store, &registration)?;
+        let deadline = wait.deadline()?;
+        check_time(deadline, None)?;
+        let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
         let ack_name = ack_name(&ack);
-        if !self.mark_launching(slice.as_ref(), &registration, ack_name)? {
-            let _ = std::fs::remove_file(&ack);
+        let marked = crate::bounded_io::within(deadline, || {
+            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline)
+        });
+        match marked {
+            Ok(true) => {}
+            other => {
+                let _ = std::fs::remove_file(&ack);
+                check_time(deadline, None)?;
+                other?;
+                return Ok(Launch::Cancelled);
+            }
+        }
+        check_time(deadline, None)?;
+        // The claim is recoverable even if the manager commits the create without replying.
+        let created = crate::bounded_io::within(deadline, || {
+            slice
+                .as_ref()
+                .zip(cap)
+                .map_or(Ok(SliceOwnership::Unverified), |(slice, cap)| {
+                    create(
+                        slice,
+                        ack_name,
+                        cap,
+                        scope::weight(self.record().ticket.who.class),
+                    )
+                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why).into())
+                })
+        });
+        let slice_ownership = match created {
+            Ok(owned) => owned,
+            Err(d) => {
+                check_time(deadline, None)?;
+                return Err(d);
+            }
+        };
+        if let Some(slice) = &slice
+            && !crate::bounded_io::within(deadline, || {
+                self.confirm_slice(slice, &registration, ack_name, &slice_ownership, deadline)
+            })?
+        {
             return Ok(Launch::Cancelled);
         }
         let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup);
@@ -181,6 +234,9 @@ impl Lease {
                 if owns {
                     let a = store.admission()?;
                     store.end_launch(&a, &registration, ack_name)?;
+                }
+                if let Some(slice) = &slice {
+                    slice.stop_owned(&slice_ownership, true);
                 }
                 let _ = std::fs::remove_file(&ack);
                 return Err(d);
@@ -194,6 +250,7 @@ impl Lease {
             slice,
             ack,
             began: Instant::now(),
+            start_window: wait,
             warnings,
         })))
     }
@@ -204,34 +261,24 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        wait: StartWait,
+        wait: StartWindow,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
-        let mut warnings = Vec::new();
-        if let Some(s) = slice {
-            let weight = scope::weight(self.record().ticket.who.class);
-            if !s.weigh(weight) {
-                warnings.push(format!(
-                    "systemd did not take CPU weight {weight} for {}, so the run shares the CPU evenly",
-                    s.name
-                ));
-            }
-            if let Some(bytes) = cap {
-                s.cap(bytes)
-                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
-            }
-        }
+        let deadline = wait.deadline()?;
+        check_time(deadline, None)?;
         let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
-        let mut child =
-            handoff::spawn(cmd, handoff::SPAWN_TIMEOUT).map_err(|e| not_started(&program, &e))?;
+        let mut child = crate::bounded_io::within(deadline, || {
+            handoff::spawn(cmd, crate::bounded_io::remaining(handoff::SPAWN_TIMEOUT))
+        })
+        .map_err(|e| not_started(&program, &e))?;
         if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
             let _ = child.kill();
             let _ = std::thread::Builder::new().spawn(move || child.wait());
             return Err(crate::store::io(ack, "authorized", &e));
         }
-        Ok((child, warnings))
+        Ok((child, Vec::new()))
     }
 
     /// The command that starts the launcher, with the lease's variables.
@@ -241,7 +288,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        wait: StartWait,
+        wait: StartWindow,
     ) -> fast_gate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
             .map_err(|e| crate::store::io(self.store.root(), "resolved", &e))?;
@@ -259,7 +306,7 @@ impl Lease {
         );
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
-            Some(s) => s.command(&launcher, cap),
+            Some(s) => s.command_owned(&launcher, cap, ack_name(ack)),
             None => plain(&launcher, owns),
         };
         cmd.envs(self.env());
@@ -279,8 +326,10 @@ impl Lease {
         slice: Option<&Slice>,
         registration: &Registration,
         ack: &str,
+        deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<bool> {
-        let a = self.store.admission()?;
+        let a = self.store.admission_for_start(deadline)?;
+        check_time(deadline, None)?;
         self.store.check_pinned()?;
         let mut record = self.store.registered_launch(registration)?;
         if self.store.cancelled(registration)? {
@@ -294,12 +343,40 @@ impl Lease {
         }
         record.stage = Stage::Launching;
         record.ack = Some(ack.to_owned());
-        if let Some(s) = slice {
-            record.slice = Some(s.name.clone());
-            record.slice_dir = Some(s.dir());
-            record.scope = Some(s.scope.clone());
-        }
         self.store.write_launch(&a, self.run(), &record)?;
+        if let Some(slice) = slice {
+            self.store.claim_monitor(&a, registration, ack, slice)?;
+        }
+        a.release()
+            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
+        Ok(true)
+    }
+
+    fn confirm_slice(
+        &self,
+        slice: &Slice,
+        registration: &Registration,
+        ack: &str,
+        owned: &SliceOwnership,
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<bool> {
+        let a = self.store.admission_for_start(deadline)?;
+        check_time(deadline, None)?;
+        let mut record = self.store.registered_launch(registration)?;
+        if self.store.cancelled(registration)? {
+            return Ok(false);
+        }
+        if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack) {
+            return Err(launched_already(self.run(), record.stage));
+        }
+        record.slice = Some(slice.name.clone());
+        record.slice_dir = Some(slice.dir());
+        record.scope = Some(slice.scope.clone());
+        record.slice_ownership = owned.clone();
+        self.store.write_launch(&a, self.run(), &record)?;
+        self.store.confirm_monitor(&a, ack)?;
+        a.release()
+            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
         Ok(true)
     }
 }
@@ -394,3 +471,6 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
         format!("`{}` could not be started: {e}", program.to_string_lossy()),
     ))
 }
+
+#[cfg(test)]
+mod tests;

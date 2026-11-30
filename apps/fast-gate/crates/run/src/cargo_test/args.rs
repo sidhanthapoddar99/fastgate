@@ -64,6 +64,7 @@ mod tests {
         CargoTest {
             build: fast_gate_config::RustBuild {
                 manifest: "workspace/Cargo.toml".into(),
+                manifest_declared: "Cargo.toml".into(),
                 packages: vec!["service".into()],
                 features: vec!["portable".into(), "db".into()],
                 target_dir: Some("build/test".into()),

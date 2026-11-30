@@ -1,5 +1,5 @@
 # A project config that sets every key fast-gate.toml takes. Tests read it; keep it complete.
-
+config-dir = "."
 [project]
 id = "sample"
 include = []
@@ -37,6 +37,7 @@ description = "the Cargo workspace files every Rust crate reads"
 selects = ["web-frontend"]
 
 [target.platform-api]
+cwd = "."
 rung = "test"
 runner = "command"
 command = ["./ctl", "test", "platform-api"]
@@ -108,3 +109,20 @@ selection = "opt-in"
 [share]
 cpu = "50%"
 memory = "32GiB"
+
+[audit]
+max-age-seconds = 604800
+derived = { "logs/dev/test-build" = "stage-registry" }
+
+[audit.external.tools]
+root = "/usr"
+identity-file = "bin/sh"
+aliases = ["/bin", "/lib"]
+
+[target.platform-api.audit]
+strict = true
+environment = ["PATH"]
+
+[external.example]
+root = "."
+targets = ["platform-api"]

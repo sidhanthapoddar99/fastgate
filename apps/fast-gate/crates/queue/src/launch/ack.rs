@@ -18,6 +18,8 @@ const RECEIPT_POLL: Duration = Duration::from_millis(10);
 pub(super) enum Start {
     /// No payload yet. The launcher is waiting within the command's memory deadline.
     WaitingForMemory,
+    /// The final memory sample passed and the payload gate is being released.
+    Authorizing,
     /// The command started, as process `pid` with start time `start`.
     Started(u32, u64),
     Cancelled,
@@ -157,6 +159,46 @@ impl AckFile {
     }
 }
 
+/// Notices can alternate if memory drops during attachment or authorization.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartNote {
+    Opening,
+    Waiting,
+    Authorizing,
+}
+
+pub(super) struct StartNotes<'a> {
+    file: &'a mut AckFile,
+    path: &'a Path,
+    phase: StartNote,
+}
+
+impl<'a> StartNotes<'a> {
+    pub(super) fn new(file: &'a mut AckFile, path: &'a Path) -> Self {
+        Self {
+            file,
+            path,
+            phase: StartNote::Opening,
+        }
+    }
+
+    pub(super) fn publish(&mut self, next: StartNote) -> fast_gate_diag::Result<()> {
+        if self.phase == next {
+            return Ok(());
+        }
+        let line = match next {
+            StartNote::Waiting => "waiting-memory",
+            StartNote::Authorizing => "authorizing",
+            StartNote::Opening => unreachable!("the opening receipt is written at claim"),
+        };
+        self.file
+            .line(line)
+            .map_err(|e| crate::store::io(self.path, "marked with its startup state", &e))?;
+        self.phase = next;
+        Ok(())
+    }
+}
+
 fn poll_receipt(
     deadline: Instant,
     mut open: impl FnMut() -> std::io::Result<Option<AckFile>>,
@@ -200,14 +242,17 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         None => return Ok(None),
         _ => return Err(format!("{} was not claimed by a launcher", path.display())),
     }
-    let first = match lines.next() {
-        Some("waiting-memory") => lines.next().unwrap_or("waiting-memory"),
-        Some(first) => first,
-        None => return Ok(None),
+    let Some(mut first) = lines.next() else {
+        return Ok(None);
     };
+    while matches!(first, "waiting-memory" | "authorizing") {
+        let Some(next) = lines.next() else { break };
+        first = next;
+    }
     let odd = |line: &str| format!("{} holds `{line}`", path.display());
     let start = match first.split_once(' ') {
         None if first == "waiting-memory" => Start::WaitingForMemory,
+        None if first == "authorizing" => Start::Authorizing,
         None if first == "cancelled" => Start::Cancelled,
         None if first == "unknown" => Start::Uncertain,
         Some(("failed", why)) => Start::Failed(why.to_owned()),
@@ -251,6 +296,33 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_receipt_can_return_from_authorization_to_waiting_and_then_start() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("queue");
+        let reg = Registration {
+            run: crate::RunId::new("reserve-wait").expect("id"),
+            seq: 1,
+        };
+        let path = reserve_ack(&store, &reg).expect("reserve");
+        AckFile::authorize(&path, reg.seq).expect("authorize owner");
+        let mut ack = AckFile::claim(&path, reg.seq).expect("claim");
+        let mut notes = StartNotes::new(&mut ack, &path);
+        for (note, expected) in [
+            (StartNote::Waiting, Start::WaitingForMemory),
+            (StartNote::Authorizing, Start::Authorizing),
+            (StartNote::Waiting, Start::WaitingForMemory),
+            (StartNote::Authorizing, Start::Authorizing),
+        ] {
+            notes.publish(note).expect("state");
+            let seen = read_ack(&path, reg.seq).expect("receipt").expect("phase");
+            assert_eq!(seen.start, expected);
+        }
+        ack.line("started 7 12").expect("start");
+        let seen = read_ack(&path, reg.seq).expect("receipt").expect("start");
+        assert_eq!(seen.start, Start::Started(7, 12));
+    }
 
     #[test]
     fn inherited_launches_never_consume_each_others_acknowledgement() {

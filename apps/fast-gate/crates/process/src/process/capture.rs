@@ -5,7 +5,7 @@ use crate::scratch::Scratch;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,7 +38,7 @@ pub struct Session {
 
 type InputWriter = JoinHandle<io::Result<()>>;
 
-static SLICES: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
+static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
@@ -58,12 +58,7 @@ impl Session {
         );
         owned::install().map_err(Failed::Start)?;
         let scratch = Scratch::for_capture(&id).map_err(|d| Failed::Start(d.cause))?;
-        let slice = if manager::available().is_ok() {
-            Some(owned::launching(|| open_slice(&id, &scratch))?)
-        } else {
-            guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
-            None
-        };
+        let slice = guarded_slice(&id, &scratch)?;
         Ok(Self {
             scratch,
             slice,
@@ -107,15 +102,25 @@ impl Session {
         let marker = self.scratch.path().join(format!("ready-{index}"));
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
         let started = Instant::now();
-        let mut child =
-            owned::launch_in(|| command.spawn(), Some(self.scratch.path())).map_err(|error| {
-                if owned::launches_blocked() {
-                    self.scratch.retain_for_recovery();
-                }
+        let deadline = started + limit;
+        let spawn = || {
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            command.spawn()
+        };
+        let mut child = owned::launch_in(spawn, Some(self.scratch.path())).map_err(|error| {
+            if owned::launches_blocked() {
+                self.scratch.retain_for_recovery();
                 start(error)
-            })?;
+            } else if Instant::now() >= deadline {
+                Failed::Timeout(limit)
+            } else {
+                start(error)
+            }
+        })?;
         let pid = child.id() as i32;
-        let writer = match write_input(&mut child, input, started + limit) {
+        let writer = match write_input(&mut child, input, deadline) {
             Ok(writer) => writer,
             Err(why) => {
                 self.retire(child, slice, true)?;
@@ -169,16 +174,7 @@ impl Session {
         if let Some(why) = seen.unread.or(seen.unseen) {
             return Err(Failed::Incomplete(why));
         }
-        match seen.termination {
-            drain::Termination::WorkloadCap => return Err(Failed::Timeout(limit)),
-            drain::Termination::StartupCap => {
-                return Err(Failed::Start(
-                    "workload exec was not observed before the deadline".into(),
-                ));
-            }
-            drain::Termination::PipeGrace => return Err(leftovers()),
-            drain::Termination::Natural => {}
-        }
+        complete_within_limit(seen.termination, limit)?;
         if seen.abandoned || retire != Retire::Clean {
             return Err(leftovers());
         }
@@ -259,8 +255,20 @@ impl Drop for Session {
     }
 }
 
-fn open_slice(id: &str, scratch: &Scratch) -> Result<scope::RunSlice, Failed> {
-    let slice = scope::RunSlice::start(id, None, |name| {
+fn guarded_slice(id: &str, scratch: &Scratch) -> Result<Option<scope::RunSlice>, Failed> {
+    let Ok(manager) = manager::guarded() else {
+        guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
+        return Ok(None);
+    };
+    owned::launching(|| open_slice(id, scratch, manager)).map(Some)
+}
+
+fn open_slice(
+    id: &str,
+    scratch: &Scratch,
+    manager: manager::GuardedManager,
+) -> Result<scope::RunSlice, Failed> {
+    let slice = scope::RunSlice::start_guarded(id, None, manager, |name| {
         scratch.record_slice(name).map_err(|d| d.cause)
     })
     .map_err(|failure| match failure {
@@ -272,14 +280,14 @@ fn open_slice(id: &str, scratch: &Scratch) -> Result<scope::RunSlice, Failed> {
             Failed::Start(why)
         }
     })?;
-    lock(&SLICES).insert(slice.name.clone(), slice.dir.clone());
+    lock(&SLICES).insert(slice.name.clone(), slice.clone());
     Ok(slice)
 }
 
 pub(super) fn stop_scopes() {
     let slices = std::mem::take(&mut *lock(&SLICES));
-    for (name, path) in slices {
-        let _ = scope::stop_named(&name, &path);
+    for slice in slices.into_values() {
+        let _ = slice.stop();
     }
 }
 
@@ -370,6 +378,16 @@ fn text(bytes: Option<Vec<u8>>) -> Result<String, Failed> {
     .map_err(|_| Failed::Incomplete("tool output was not UTF-8".into()))
 }
 
+fn complete_within_limit(termination: drain::Termination, limit: Duration) -> Result<(), Failed> {
+    match termination {
+        drain::Termination::StartupCap | drain::Termination::WorkloadCap => {
+            Err(Failed::Timeout(limit))
+        }
+        drain::Termination::PipeGrace => Err(leftovers()),
+        drain::Termination::Natural => Ok(()),
+    }
+}
+
 fn leftovers() -> Failed {
     Failed::Incomplete("a process or its output survived the launcher".into())
 }
@@ -381,3 +399,6 @@ fn start(error: impl std::fmt::Display) -> Failed {
 fn incomplete(error: io::Error) -> Failed {
     Failed::Incomplete(error.to_string())
 }
+
+#[cfg(test)]
+mod tests;

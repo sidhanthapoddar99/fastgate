@@ -24,11 +24,16 @@ pub trait Machine {
 }
 
 /// Checks whether the queue can still start work for a held share.
-pub type WorkCheck = std::rc::Rc<dyn Fn(Option<std::time::Instant>) -> fast_gate_diag::Result<()>>;
+pub type WorkCheck = std::rc::Rc<
+    dyn Fn(
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>,
+>;
 
 /// Pin a unit before allowing work, then read its kill evidence after retirement.
 pub type UnitCheck = Box<dyn FnOnce() -> Result<(), String>>;
-pub type HoldUnit = fn(&std::path::Path) -> Result<UnitCheck, String>;
+pub type HoldUnit = fn(&std::path::Path, Option<std::time::Instant>) -> Result<UnitCheck, String>;
 
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {
