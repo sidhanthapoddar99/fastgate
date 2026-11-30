@@ -1,8 +1,9 @@
 mod files;
 
-use crate::{Input, Observation, Presence, ProtectedView, Unkeyable, ViewBinding};
+use crate::{Input, InputKind, Observation, Presence, ProtectedView, Unkeyable, ViewBinding};
 use fast_gate_home::CaseKeys;
 use fast_gate_observe::{RunIdentity, probe};
+use fast_gate_queue::lanes::DirectoryProjection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +15,7 @@ use std::time::{Instant, SystemTime};
 type Hash = [u8; 32];
 
 /// Bump when the strong key changes meaning or representation.
-pub const KEY_VERSION: u32 = 6;
+pub const KEY_VERSION: u32 = 7;
 
 /// Everything about the effective unit besides the project files. Tool and derived identities
 /// must name verified inputs. An unknown identity makes the caller decline to construct a key.
@@ -50,6 +51,7 @@ pub struct Snapshot {
     revisions: BTreeMap<Input, (Hash, Presence)>,
     recently_changed: bool,
     pub(crate) binding: Option<ViewBinding>,
+    pub(crate) directory_projection: Option<DirectoryProjection>,
 }
 
 struct Captured {
@@ -68,7 +70,7 @@ impl Snapshot {
     ) -> Result<Self, Unkeyable> {
         let root = files::Root::open(root)?;
         let captured = Self::capture(root, context.hash(), paths, now, None)?;
-        Ok(Self::signed(context, keys, captured, None))
+        Ok(Self::signed(context, keys, captured, None, None))
     }
 
     pub(crate) fn take_in(
@@ -90,6 +92,20 @@ impl Snapshot {
             b"logical root",
             view.stamp.logical_root.as_bytes(),
         );
+        let directory_projection = if paths.iter().any(|input| input.kind == InputKind::Directory) {
+            let proof = view.directory_projection.ok_or_else(|| {
+                Unkeyable("the directory listing has no verified stable projection".into())
+            })?;
+            feed(
+                &mut sink,
+                b"directory projection version",
+                &proof.version().to_le_bytes(),
+            );
+            feed(&mut sink, b"directory projection policy", &proof.digest());
+            Some(proof)
+        } else {
+            None
+        };
         let binding = view.binding.clone();
         let view = view.clone();
         let paths = paths.clone();
@@ -104,7 +120,13 @@ impl Snapshot {
         .map_err(|_| {
             Unkeyable("the protected snapshot could not finish before the deadline".into())
         })??;
-        Ok(Self::signed(context, keys, captured, Some(binding)))
+        Ok(Self::signed(
+            context,
+            keys,
+            captured,
+            Some(binding),
+            directory_projection,
+        ))
     }
 
     fn capture(
@@ -144,6 +166,7 @@ impl Snapshot {
         keys: &CaseKeys,
         captured: Captured,
         binding: Option<ViewBinding>,
+        directory_projection: Option<DirectoryProjection>,
     ) -> Self {
         Self {
             key: Key(keys.for_result(&captured.digest)),
@@ -152,6 +175,7 @@ impl Snapshot {
             revisions: captured.revisions,
             recently_changed: captured.recently_changed,
             binding,
+            directory_projection,
         }
     }
 

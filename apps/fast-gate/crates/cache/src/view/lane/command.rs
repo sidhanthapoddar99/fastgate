@@ -239,6 +239,7 @@ impl PreparedCommand<'_> {
         }
         let candidate = self.checked.stage(
             &recorder.finish_before(deadline),
+            authorized.entered().directory_projection(),
             finished.wall_ms,
             SystemTime::now(),
             deadline,

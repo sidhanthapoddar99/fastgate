@@ -2,6 +2,8 @@
         .text
         .globl _start
 _start:
+        cmpq $5, (%rsp)
+        je directory_probe
         cmpq $4, (%rsp)
         je statx_probe
         cmpq $2, (%rsp)
@@ -68,6 +70,24 @@ literal_probe:
         repe cmpsb
         jne error
         jmp open
+directory_probe:
+        movq 16(%rsp), %rsi
+        movl $257, %eax                 /* openat */
+        movl $-100, %edi                /* AT_FDCWD */
+        movl $0x10000, %edx             /* O_DIRECTORY */
+        syscall
+        testq %rax, %rax
+        js error
+        movl %eax, %edi
+        subq $256, %rsp
+        movq %rsp, %rsi
+        movl $256, %edx
+        movl $217, %eax                 /* getdents64 */
+        syscall
+        testq %rax, %rax
+        jle error
+        xorl %edi, %edi
+        jmp done
 statx_probe:
         subq $256, %rsp
         movl $332, %eax                 /* statx */

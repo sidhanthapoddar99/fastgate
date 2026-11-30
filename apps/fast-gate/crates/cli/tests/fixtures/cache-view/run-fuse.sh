@@ -10,10 +10,14 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
                 nextest)
                     env -u BASH_ENV "$compiler" test "$@" -p fast-gate-run --lib \
                         retained::tests::nextest_builds_once -- --ignored --nocapture ;;
+                listing)
+                    env -u BASH_ENV "$compiler" test "$@" -p fast-gate-cache --lib \
+                        projected_directory_keys_follow_content -- --ignored --nocapture ;;
                 provider)
                     env -u BASH_ENV "$compiler" test "$@" -p fast-gate-queue --lib \
                         lanes:: -- --ignored --nocapture \
-                        --skip publish_and_exit_fixture --skip check_source_in_entered_namespace ;;
+                        --skip publish_and_exit_fixture --skip check_source_in_entered_namespace \
+                        --skip hold_starter_after_mount_fixture ;;
                 *)
                     # The integration target also builds the real CLI used as the sealed helper.
                     env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate --test integration \

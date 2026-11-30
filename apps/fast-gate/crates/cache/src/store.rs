@@ -6,6 +6,7 @@ use crate::key::{Key, Snapshot, feed};
 use crate::{Input, Observation, Unkeyable, evidence};
 use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store};
 use fast_gate_observe::{Evidence, RunIdentity, probe};
+use fast_gate_queue::lanes::DirectoryProjection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -106,7 +107,7 @@ impl Candidate {
         recording: &Evidence,
         wall_ms: u64,
     ) -> Result<Self, Unkeyable> {
-        Self::stage_in(&before, &after, run, recording, wall_ms)
+        Self::stage_in(&before, &after, run, recording, None, wall_ms)
     }
 
     pub(crate) fn stage_in(
@@ -114,9 +115,13 @@ impl Candidate {
         after: &Snapshot,
         run: &RunIdentity,
         recording: &Evidence,
+        entered_projection: Option<DirectoryProjection>,
         wall_ms: u64,
     ) -> Result<Self, Unkeyable> {
-        let observed = evidence::observed(run, recording)?;
+        let projection = before
+            .directory_projection
+            .filter(|proof| Some(*proof) == entered_projection);
+        let observed = evidence::observed(run, recording, projection)?;
         if !before
             .binding
             .as_ref()

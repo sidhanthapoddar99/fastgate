@@ -1,6 +1,8 @@
 //! Bridge the queue's real source grant to cache lookup and live certification.
 
 mod command;
+#[cfg(test)]
+mod listing_tests;
 mod paths;
 
 pub use command::{CommandRecipe, PreparedCommand};
@@ -55,7 +57,7 @@ impl<'a> LaneSource<'a> {
         let name = request.provider().to_owned();
         let lane_name = format!("{}/{}", lane.project().as_str(), lane.slot());
         let sequence = generation.sequence();
-        let view = probe::within(deadline, move || {
+        let mut view = probe::within(deadline, move || {
             ProtectedView::entered(&name, stamp, provider, lane_name, sequence)
         })
         .map_err(unavailable)??;
@@ -67,6 +69,13 @@ impl<'a> LaneSource<'a> {
                 "the provider's backing root did not match".into(),
             ));
         }
+        let projection = verified.directory_projection();
+        if projection != grant.directory_projection() {
+            return Err(Unkeyable(
+                "the entered directory projection differs from the source grant".into(),
+            ));
+        }
+        view.directory_projection = projection.filter(|proof| proof.version() == 1);
         Ok(Self {
             grant,
             view,
@@ -106,6 +115,17 @@ impl ViewPin for LanePin<'_> {
             .grant
             .mount_request_before(self.0.shm, deadline)
             .map_err(unavailable)?;
+        if self
+            .0
+            .grant
+            .directory_projection()
+            .filter(|proof| proof.version() == 1)
+            != self.0.view.directory_projection
+        {
+            return Err(Unkeyable(
+                "the directory projection changed before reuse".into(),
+            ));
+        }
         self.0.view.recheck_before(deadline)
     }
 }

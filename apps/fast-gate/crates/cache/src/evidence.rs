@@ -1,4 +1,5 @@
 use fast_gate_observe::{Evidence, InputSource, RunIdentity};
+use fast_gate_queue::lanes::DirectoryProjection;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -41,6 +42,7 @@ pub struct Unkeyable(pub String);
 pub(crate) fn observed(
     expected: &RunIdentity,
     recording: &Evidence,
+    directory_projection: Option<DirectoryProjection>,
 ) -> Result<Vec<Observation>, Unkeyable> {
     if recording.identity() != expected {
         return Err(Unkeyable(
@@ -56,10 +58,17 @@ pub(crate) fn observed(
     if recording.reads_git() {
         return Err(Unkeyable("the recording reads live Git state".into()));
     }
-    recording.inputs().iter().map(observation).collect()
+    recording
+        .inputs()
+        .iter()
+        .map(|seen| observation(seen, directory_projection))
+        .collect()
 }
 
-fn observation(seen: &fast_gate_observe::Input) -> Result<Observation, Unkeyable> {
+fn observation(
+    seen: &fast_gate_observe::Input,
+    directory_projection: Option<DirectoryProjection>,
+) -> Result<Observation, Unkeyable> {
     if seen.source != InputSource::Project {
         return Err(Unkeyable(
             "the recording has an input outside the keyed project view".into(),
@@ -83,11 +92,12 @@ fn observation(seen: &fast_gate_observe::Input) -> Result<Observation, Unkeyable
             ));
         }
         fast_gate_observe::InputKind::Metadata => InputKind::Metadata,
-        fast_gate_observe::InputKind::DirectoryListing => {
+        fast_gate_observe::InputKind::DirectoryListing if directory_projection.is_none() => {
             return Err(Unkeyable(
                 "the directory listing has no verified stable projection".into(),
             ));
         }
+        fast_gate_observe::InputKind::DirectoryListing => InputKind::Directory,
         fast_gate_observe::InputKind::WorkingDirectory => InputKind::WorkingDirectory,
     };
     Ok(Observation {
@@ -112,7 +122,7 @@ mod tests {
             presence: fast_gate_observe::Presence::Present,
         };
         assert!(
-            observation(&seen)
+            observation(&seen, None)
                 .unwrap_err()
                 .0
                 .contains("stable projection")

@@ -1,5 +1,3 @@
-mod directory;
-
 use super::*;
 use fast_gate_cache::{CommandRecipe, LaneSource};
 use fast_gate_process::{
@@ -146,13 +144,27 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let mut reader = reserve(&queue, &f, &second);
     let reader_id = reader.registration();
     pins.start_reader(&generation, reader_id.clone()).unwrap();
+    let with_listing = keyed_inputs
+        .iter()
+        .cloned()
+        .chain([Input {
+            path: "assets".into(),
+            kind: InputKind::Directory,
+        }])
+        .collect();
+    let list_args = [
+        "assets".into(),
+        "list".into(),
+        "directory".into(),
+        "entries".into(),
+    ];
     verify_command(
         &f,
         &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),
         &second,
-        &keyed_inputs,
-        &recipe(&context, &helper, &argv(), &machine),
+        &with_listing,
+        &recipe(&context, &helper, &list_args, &machine),
         evaluated_at + Duration::from_secs(60),
     );
     assert!(!f.home.path(fast_gate_home::Area::Store).exists());
@@ -275,6 +287,13 @@ fn source(command: &[u8]) -> Snapshot<'_> {
             "input".into(),
             Source::File {
                 bytes: b"A",
+                executable: false,
+            },
+        ),
+        (
+            "assets/listed".into(),
+            Source::File {
+                bytes: b"listable",
                 executable: false,
             },
         ),

@@ -9,6 +9,7 @@ pub use lane::{CommandRecipe, LaneSource, PreparedCommand};
 use crate::{Cache, Candidate, Context, Input, Key, Lookup, Snapshot, Unkeyable};
 use fast_gate_home::CaseKeys;
 use fast_gate_observe::{Evidence, Policy, ReadOnlyRoot, RootIdentity, RunIdentity, probe};
+use fast_gate_queue::lanes::DirectoryProjection;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -42,6 +43,7 @@ pub struct ProtectedView {
     pub(crate) root: ReadOnlyRoot,
     pub(crate) stamp: ViewStamp,
     pub(crate) binding: ViewBinding,
+    pub(crate) directory_projection: Option<DirectoryProjection>,
 }
 
 impl ProtectedView {
@@ -64,6 +66,7 @@ impl ProtectedView {
             root,
             stamp,
             binding,
+            directory_projection: None,
         })
     }
 
@@ -255,13 +258,21 @@ impl<'a> Prepared<'a> {
     fn stage(
         &self,
         evidence: &Evidence,
+        entered_projection: Option<DirectoryProjection>,
         wall_ms: u64,
         now: SystemTime,
         deadline: Instant,
     ) -> Result<Candidate, Unkeyable> {
         let after = self.again(now, deadline)?;
-        Candidate::stage_in(&self.before, &after, self.run, evidence, wall_ms)
-            .map(|candidate| candidate.remember(self.selector.clone(), self.inputs.clone()))
+        Candidate::stage_in(
+            &self.before,
+            &after,
+            self.run,
+            evidence,
+            entered_projection,
+            wall_ms,
+        )
+        .map(|candidate| candidate.remember(self.selector.clone(), self.inputs.clone()))
     }
 
     fn again(&self, now: SystemTime, deadline: Instant) -> Result<Snapshot, Unkeyable> {

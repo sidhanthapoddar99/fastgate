@@ -110,7 +110,7 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
         path: ".".into(),
         kind: InputKind::Directory,
     };
-    let paths = BTreeSet::from([input.clone(), listing.clone()]);
+    let paths = BTreeSet::from([input.clone()]);
     let none = BTreeSet::new();
     let additional = BTreeSet::from([Input {
         path: "hidden".into(),
@@ -122,6 +122,17 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
     let a = RecipeFixture::at(mounts.join("stable"));
     let a_context = context(&a);
     let source = Mount::at(&a.checkout);
+    let unprojected = Prepared::start(
+        &source,
+        &first,
+        &a_context,
+        &BTreeSet::from([listing]),
+        cache.keys(),
+        now,
+    )
+    .err()
+    .expect("a plain read-only view cannot attest a raw listing");
+    assert!(unprojected.0.contains("stable projection"));
     let ready = Prepared::prepare(
         &source,
         &first,
@@ -136,10 +147,10 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
         ready.before,
         after,
         &first,
-        &[input, listing].map(|input| Observation {
+        &[Observation {
             input,
             presence: Presence::Present,
-        }),
+        }],
     )
     .unwrap()
     .bind(&cache)
@@ -148,7 +159,6 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
     for (slot, required, expected_hit) in [
         ("second", &none, true),
         ("changed", &none, false),
-        ("listing", &none, false),
         ("second", &additional, false),
     ] {
         let later = identity(slot);
