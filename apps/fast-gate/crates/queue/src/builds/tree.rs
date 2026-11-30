@@ -161,15 +161,7 @@ impl Target {
 
 const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"];
 
-pub(super) struct CargoLocks(Vec<(Identity, OwnedFd)>);
-
-impl Drop for CargoLocks {
-    fn drop(&mut self) {
-        for (_, lock) in &self.0 {
-            let _ = fs::flock(lock, FlockOperation::Unlock);
-        }
-    }
-}
+pub(super) struct CargoLocks(Vec<(Identity, fast_gate_home::flock::FileLock)>);
 
 fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
     let mut locked = false;
@@ -209,6 +201,7 @@ fn lock_cargo_file(dir: &OwnedFd, name: &str, locks: &mut CargoLocks) -> io::Res
     }
     if !locks.0.iter().any(|(held, _)| *held == id) {
         fs::flock(&file, FlockOperation::NonBlockingLockExclusive)?;
+        let file = fast_gate_home::flock::FileLock::from_locked(file.into());
         if identity(&node_stat(dir, OsStr::new(name))?) != id {
             return Err(Errno::STALE.into());
         }

@@ -3,6 +3,7 @@
 
 use super::{Admission, Store, io};
 use crate::model::{Lease, RunId, Ticket};
+use fast_gate_home::flock::FileLock;
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, statat, unlinkat};
 use std::fs::File;
 use std::io::{ErrorKind, Write};
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub struct TicketFile {
     path: PathBuf,
-    file: File,
+    file: FileLock,
     dir: File,
     identity: (u64, u64),
     monotonic: bool,
@@ -29,6 +30,7 @@ impl TicketFile {
             SystemTime::now()
         };
         self.file
+            .file()
             .set_modified(time)
             .map_err(|e| io(&self.path, "touched", &e))
     }
@@ -58,7 +60,7 @@ impl Drop for TicketFile {
 #[derive(Debug)]
 pub struct LeaseFile {
     pub(super) path: PathBuf,
-    pub(super) file: File,
+    pub(super) file: FileLock,
 }
 
 impl LeaseFile {
@@ -67,7 +69,7 @@ impl LeaseFile {
     }
 
     pub(crate) fn release(self) -> std::io::Result<()> {
-        self.file.unlock()
+        self.file.unlock().map(drop)
     }
 }
 
@@ -80,7 +82,7 @@ impl Store {
     ) -> fast_gate_diag::Result<TicketFile> {
         let dir = self.entry_dir("tickets")?;
         let (path, file) = self.place("tickets", &dir, &ticket.run, ticket)?;
-        let info = file.metadata().map_err(|e| io(&path, "read", &e))?;
+        let info = file.file().metadata().map_err(|e| io(&path, "read", &e))?;
         let held = TicketFile {
             path,
             file,
@@ -112,8 +114,8 @@ impl Store {
         prepared.check_parent(self.pinned("tickets"))?;
         let installed = prepared.install(false)?;
         let dir = installed.parent;
-        let file = installed.file;
-        let info = file.metadata().map_err(|e| io(&path, "read", &e))?;
+        let file = installed.lock.expect("a staged ticket is locked");
+        let info = file.file().metadata().map_err(|e| io(&path, "read", &e))?;
         let ticket = TicketFile {
             path,
             file,
@@ -168,7 +170,7 @@ impl Store {
         dir: &File,
         run: &RunId,
         value: &impl serde::Serialize,
-    ) -> fast_gate_diag::Result<(PathBuf, File)> {
+    ) -> fast_gate_diag::Result<(PathBuf, FileLock)> {
         let folder = self.dir(name);
         let tmp_name = format!(".new-{run}");
         let entry = format!("{run}.json");
@@ -186,10 +188,11 @@ impl Store {
         let mode = Mode::RUSR | Mode::WUSR;
         let fd = openat(dir, tmp_name.as_str(), flags, mode)
             .map_err(|e| io(&tmp, "created", &e.into()))?;
-        let mut file = File::from(fd);
-        let result = (|| {
-            file.lock().map_err(|e| io(&tmp, "locked", &e))?;
-            file.write_all(&text).map_err(|e| io(&tmp, "written", &e))?;
+        let result = (|| -> fast_gate_diag::Result<FileLock> {
+            let lock = FileLock::exclusive(File::from(fd)).map_err(|e| io(&tmp, "locked", &e))?;
+            lock.file()
+                .write_all(&text)
+                .map_err(|e| io(&tmp, "written", &e))?;
             renameat_with(
                 dir,
                 tmp_name.as_str(),
@@ -197,13 +200,13 @@ impl Store {
                 entry.as_str(),
                 RenameFlags::NOREPLACE,
             )
-            .map_err(|e| io(&path, "created", &e.into()))
+            .map_err(|e| io(&path, "created", &e.into()))?;
+            Ok(lock)
         })();
         if result.is_err() {
             let _ = unlinkat(dir, tmp_name.as_str(), AtFlags::empty());
         }
-        result?;
-        Ok((path, file))
+        Ok((path, result?))
     }
 }
 

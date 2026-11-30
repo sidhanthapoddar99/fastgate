@@ -1,9 +1,9 @@
 //! Reclaim retired artifacts while holding the same cache pin as their writers.
 
 use super::{Identity, Store, disk, journal, sum, tree};
-use rustix::fs::{self as rx, OFlags};
+use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -281,7 +281,7 @@ fn session(path: &Path) -> Option<(u64, PathBuf)> {
     Some((time, path.with_file_name(format!("s-{when}-{seed}.lock"))))
 }
 
-fn lock_session(path: &Path) -> io::Result<File> {
+fn lock_session(path: &Path) -> io::Result<fast_gate_home::flock::FileLock> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
@@ -291,8 +291,7 @@ fn lock_session(path: &Path) -> io::Result<File> {
             "the incremental lock is not a regular file",
         ));
     }
-    rx::flock(&file, super::FlockOperation::NonBlockingLockExclusive)?;
-    Ok(file)
+    Ok(fast_gate_home::flock::FileLock::try_exclusive(file)?)
 }
 
 fn read_receipt(bucket: &Path) -> io::Result<Vec<Binary>> {
