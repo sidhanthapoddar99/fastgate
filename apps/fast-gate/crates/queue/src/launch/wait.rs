@@ -168,7 +168,7 @@ impl Started {
         observe: impl FnMut(&std::path::Path),
         receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
-        let (status, sampled, startup_end) = match self.poll(cutoff, interrupted, observe) {
+        let (status, sampled, startup_end) = match self.poll(cutoff, &interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
@@ -196,7 +196,7 @@ impl Started {
             (caller, startup) => caller.or(startup),
         };
         crate::bounded_io::within(deadline, || {
-            self.finish(status, sampled, ack, deadline, receipt)
+            self.finish(status, sampled, ack, deadline, receipt, &interrupted)
         })
     }
 
@@ -207,10 +207,11 @@ impl Started {
         ack: Option<Ack>,
         deadline: Option<Instant>,
         receipt: ReceiptOwner,
+        asked: &dyn Fn() -> bool,
     ) -> fast_gate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
-        let retired = self.settle(deadline, sampled, interrupted(ack.as_ref(), status))?;
+        let retired = self.settle(deadline, sampled, interrupted(ack.as_ref(), status), asked)?;
         let (ended, memory) = self.verdict(retired, ack.as_ref(), status)?;
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
@@ -440,6 +441,7 @@ impl Started {
         deadline: Option<Instant>,
         sampled: Option<SampledSlice>,
         interrupted_receipt: Option<&Ack>,
+        asked: &dyn Fn() -> bool,
     ) -> fast_gate_diag::Result<Option<RetiredSlice>> {
         let Some(slice) = &self.slice else {
             return self.settle_without_slice(deadline);
@@ -451,7 +453,10 @@ impl Started {
         let oom = interrupted_receipt.map_or(Ok(None), |ack| {
             slice.launcher_oom(&owner, &pin, ack.scope_invocation.as_deref())
         });
-        owner.stop_pinned(pin).map_err(|mut error| {
+        // The caller's interrupt or a cancel mark ends the wait after a failed manager call. An
+        // unreadable mark keeps the wait going until its deadline.
+        let stopped = || asked() || self.store.cancelled(&self.registration).unwrap_or(false);
+        owner.stop_pinned(pin, &stopped).map_err(|mut error| {
             if let Some(observation_error) = observation_error {
                 error.detail = format!("{}. Earlier {observation_error}", error.detail);
             }
@@ -698,7 +703,7 @@ mod tests {
         drop(admission);
 
         owner
-            .stop_pinned(pin.try_clone().expect("second pin"))
+            .stop_pinned(pin.try_clone().expect("second pin"), &|| false)
             .expect("systemd collects the slice");
         assert!(
             !slice.dir().exists(),
@@ -720,6 +725,7 @@ mod tests {
                 Some(ack),
                 None,
                 ReceiptOwner::Waiter,
+                &|| false,
             )
             .expect("the verified terminal receipt keeps the original verdict");
         assert_eq!(finished.ended, Ended::Exited(ExitStatus::from_raw(0)));
@@ -798,7 +804,7 @@ mod tests {
         let missing = terminal_ack(&missing_path, registration.seq, None);
         let waiter = fixture_waiter(store, registration, slice, ack_path);
         let settled = waiter
-            .settle(None, Some(original), None)
+            .settle(None, Some(original), None, &|| false)
             .expect("the original descriptor was unlinked");
         let owner = settled.as_ref().map(|retired| &retired.owner);
         let fault = waiter
@@ -845,6 +851,7 @@ mod tests {
                 Some(ack),
                 None,
                 ReceiptOwner::Waiter,
+                &|| false,
             )
             .expect_err("neither the replacement nor an absent scope proves an OOM");
         assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);

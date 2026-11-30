@@ -90,14 +90,19 @@ impl SliceOwnership {
     }
 
     /// Dispose of the invocation using the same descriptor that this record pinned for settle.
-    pub(crate) fn stop_pinned(&self, group: OwnedFd) -> Result<(), RetirementError> {
+    /// After a failed manager call, `stopped` ends the wait for collection.
+    pub(crate) fn stop_pinned(
+        &self,
+        group: OwnedFd,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(), RetirementError> {
         let Self::Owned { invocation, .. } = self else {
             return Err(RetirementError::new(
                 RetirementStage::Pin,
                 "the slice has no verified invocation",
             ));
         };
-        retire::pinned(group, invocation, client::deadline(), true)
+        retire::pinned_unless(group, invocation, client::deadline(), true, stopped)
     }
 }
 

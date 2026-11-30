@@ -1,7 +1,7 @@
 //! Retirement calls address a systemd activation, even if its unit name is reused.
 
 use super::manager_command;
-use crate::client::{self, Capture, valid_invocation};
+use crate::client::{self, Capture, RunError, valid_invocation};
 use rustix::fd::OwnedFd;
 use serde::Deserialize;
 use std::fmt;
@@ -19,7 +19,10 @@ pub enum RetirementStage {
     InvocationLookup,
     Pin,
     Kill,
+    /// The manager refused Stop, or the request never left this process.
     Stop,
+    /// The request may have reached the manager, which may have queued the Stop job.
+    StopUnconfirmed,
     PopulationRead,
     UnlinkRead,
     UnlinkWait,
@@ -34,6 +37,7 @@ impl fmt::Display for RetirementStage {
             Self::Pin => "ownership pin",
             Self::Kill => "manager Kill",
             Self::Stop => "manager Stop",
+            Self::StopUnconfirmed => "manager Stop without a confirmed reply",
             Self::PopulationRead => "cgroup population read",
             Self::UnlinkRead => "pinned cgroup unlink read",
             Self::UnlinkWait => "wait for the pinned cgroup to unlink",
@@ -54,6 +58,11 @@ impl RetirementError {
             stage,
             detail: detail.into(),
         }
+    }
+
+    /// A Stop job may be queued, so collection can still unlink the cgroup until the cutoff.
+    pub fn stop_may_be_queued(&self) -> bool {
+        self.stage == RetirementStage::StopUnconfirmed
     }
 }
 
@@ -171,7 +180,7 @@ pub(super) fn retire_object_with(
     object: &str,
     deadline: Instant,
     kill: impl FnOnce(&str, Instant) -> KillAttempt,
-    stop: impl FnOnce(&str, Instant) -> Result<(), String>,
+    stop: impl FnOnce(&str, Instant) -> Result<(), RetirementError>,
 ) -> Result<StopSubmitted, RetirementError> {
     // Keep time in this same budget for Stop even if the kill helper stalls.
     let now = Instant::now();
@@ -186,12 +195,11 @@ pub(super) fn retire_object_with(
             ));
         }
     };
-    if let Err(why) = stop(object, deadline) {
-        let detail = match kill_error {
-            Some(error) => format!("{why}. Earlier {error}"),
-            None => why,
-        };
-        return Err(RetirementError::new(RetirementStage::Stop, detail));
+    if let Err(mut error) = stop(object, deadline) {
+        if let Some(kill) = kill_error {
+            error.detail = format!("{}. Earlier {kill}", error.detail);
+        }
+        return Err(error);
     }
     Ok(StopSubmitted { kill_error })
 }
@@ -216,15 +224,51 @@ fn unknown_kill_method(stderr: &[u8]) -> bool {
     })
 }
 
-pub(super) fn request_stop(object: &str, deadline: Instant) -> Result<(), String> {
+pub(super) fn request_stop(object: &str, deadline: Instant) -> Result<(), RetirementError> {
     let mut command = command(object, UNIT, "Stop", &["s", "fail"], deadline);
-    let (status, stderr) = client::run_until(&mut command, Capture::Stderr, deadline)
-        .map_err(|error| format!("busctl Stop: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(method_failure("Stop", status, &stderr))
-    }
+    command.env("LC_ALL", "C");
+    stop_outcome(client::run_tracked_until(
+        &mut command,
+        Capture::Stderr,
+        deadline,
+    ))
+}
+
+/// Only the manager's own answer, or a request that never left, rules out a queued Stop job.
+fn stop_outcome(result: Result<(ExitStatus, Vec<u8>), RunError>) -> Result<(), RetirementError> {
+    let (stage, why) = match result {
+        Ok((status, _)) if status.success() => return Ok(()),
+        Ok((status, stderr)) => {
+            let stage = if status.code().is_none() || reply_lost(&stderr) {
+                RetirementStage::StopUnconfirmed
+            } else {
+                RetirementStage::Stop
+            };
+            (stage, method_failure("Stop", status, &stderr))
+        }
+        Err(RunError::NotSpawned(error)) => {
+            (RetirementStage::Stop, format!("busctl Stop: {error}"))
+        }
+        Err(RunError::Unconfirmed(error)) => (
+            RetirementStage::StopUnconfirmed,
+            format!("busctl Stop: {error}"),
+        ),
+    };
+    Err(RetirementError::new(stage, why))
+}
+
+/// busctl names a call that left without an answer by the bus library's transport error, or by
+/// the bus's own report that the manager disconnected before it replied.
+fn reply_lost(stderr: &[u8]) -> bool {
+    const LOST: [&str; 3] = [
+        "Connection timed out",
+        "Connection reset by peer",
+        "disconnected",
+    ];
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Call failed: "))
+        .any(|why| LOST.iter().any(|lost| why.contains(lost)))
 }
 
 fn method_failure(method: &str, status: ExitStatus, stderr: &[u8]) -> String {
@@ -270,12 +314,59 @@ mod tests {
             },
             |object, _| {
                 assert_eq!(object, invocation);
-                Err("invocation-addressed Stop is unavailable".into())
+                Err(RetirementError::new(
+                    RetirementStage::Stop,
+                    "invocation-addressed Stop is unavailable",
+                ))
             },
         );
         let error = result.expect_err("retirement must remain unproved");
         assert_eq!(error.stage, RetirementStage::Stop);
         assert!(error.detail.contains("invocation-addressed Stop"));
+    }
+
+    fn exited(code: i32) -> ExitStatus {
+        std::os::unix::process::ExitStatusExt::from_raw(code << 8)
+    }
+
+    fn stop_stage(result: Result<(ExitStatus, Vec<u8>), RunError>) -> RetirementStage {
+        stop_outcome(result).expect_err("failed Stop").stage
+    }
+
+    #[test]
+    fn a_manager_refusal_or_an_unsent_stop_cannot_have_queued_a_job() {
+        let refused = (
+            exited(1),
+            b"Call failed: Unit fast-gate.slice not loaded.\n".to_vec(),
+        );
+        assert_eq!(stop_stage(Ok(refused)), RetirementStage::Stop);
+        assert_eq!(
+            stop_stage(Ok((exited(42), Vec::new()))),
+            RetirementStage::Stop
+        );
+        let unsent = RunError::NotSpawned(std::io::Error::other("deadline elapsed"));
+        assert_eq!(stop_stage(Err(unsent)), RetirementStage::Stop);
+        assert_eq!(stop_outcome(Ok((exited(0), Vec::new()))), Ok(()));
+    }
+
+    #[test]
+    fn a_stop_without_a_confirmed_reply_may_have_queued_a_job() {
+        let lost = RunError::Unconfirmed(std::io::Error::other("deadline elapsed"));
+        let error = stop_outcome(Err(lost)).expect_err("lost reply");
+        assert!(error.stop_may_be_queued(), "{error}");
+        for stderr in [
+            "Call failed: Connection timed out\n",
+            "Call failed: Connection reset by peer\n",
+            "Call failed: Remote peer disconnected\n",
+        ] {
+            let status = (exited(1), stderr.as_bytes().to_vec());
+            assert_eq!(stop_stage(Ok(status)), RetirementStage::StopUnconfirmed);
+        }
+        let killed = std::os::unix::process::ExitStatusExt::from_raw(9);
+        assert_eq!(
+            stop_stage(Ok((killed, Vec::new()))),
+            RetirementStage::StopUnconfirmed
+        );
     }
 
     #[test]
