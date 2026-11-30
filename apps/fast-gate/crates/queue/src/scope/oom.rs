@@ -1,5 +1,6 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
+use super::ownership::{property, valid_invocation};
 use super::{client, quiet, read_memory_limit, user_command};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
@@ -31,7 +32,7 @@ pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
 pub struct HeldUnit {
     dir: PathBuf,
     fd: OwnedFd,
-    scope: Option<String>,
+    scope: Option<(String, String)>,
 }
 
 impl HeldUnit {
@@ -48,10 +49,25 @@ impl HeldUnit {
             Mode::empty(),
         )
         .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))?;
-        let scope = unit.ends_with(".scope").then(|| unit.to_owned());
-        if scope.is_some() && read_memory_limit(dir, "memory.oom.group")? != 1 {
-            return Err(format!("{unit} did not apply OOMPolicy=kill"));
-        }
+        let scope = if unit.ends_with(".scope") {
+            if read_memory_limit(dir, "memory.oom.group")? != 1 {
+                return Err(format!("{unit} did not apply OOMPolicy=kill"));
+            }
+            let shown = properties(unit, &["ControlGroup", "InvocationID"])?;
+            let invocation = property(&shown, "InvocationID")
+                .filter(|id| valid_invocation(id))
+                .ok_or_else(|| format!("{unit} has no verified invocation"))?;
+            if property(&shown, "ControlGroup")
+                .map(crate::machine::cgroup_dir)
+                .as_deref()
+                != Some(dir)
+            {
+                return Err(format!("systemd reported a different cgroup for {unit}"));
+            }
+            Some((unit.to_owned(), invocation.to_owned()))
+        } else {
+            None
+        };
         Ok(Self {
             dir: dir.to_owned(),
             fd,
@@ -61,7 +77,9 @@ impl HeldUnit {
 
     /// Either oomd mark, or a retained oom-kill result, proves the unit must not pass.
     pub fn killed(&self) -> Result<bool, String> {
-        let result = self.scope.as_deref().map_or(Ok(false), scope_killed);
+        let result = self.scope.as_ref().map_or(Ok(false), |(unit, invocation)| {
+            scope_killed(unit, "InvocationID", invocation)
+        });
         let attempted = self.marked("user.oomd_ooms");
         let killed = self.marked("user.oomd_kill");
         if result == Ok(true) || attempted == Ok(true) || killed == Ok(true) {
@@ -85,7 +103,7 @@ impl HeldUnit {
     }
 }
 
-fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
+pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
     let mut cmd = user_command("systemctl");
     cmd.args(["--user", "show"]);
     for name in names {
@@ -121,11 +139,20 @@ pub(super) fn verify_monitor(unit: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn scope_killed(unit: &str) -> Result<bool, String> {
-    let output = properties(unit, &["LoadState", "ActiveState", "Result"])?;
+pub(crate) fn scope_killed_for_launch(unit: &str, ack: &str) -> Result<bool, String> {
+    scope_killed(unit, "Description", &super::description(ack))
+}
+
+fn scope_killed(unit: &str, identity: &str, expected: &str) -> Result<bool, String> {
+    let output = properties(unit, &["LoadState", "ActiveState", "Result", identity])?;
     if output.lines().any(|l| l == "LoadState=not-found") {
         // Default CollectMode keeps failed units. The held inode still supplies the oomd marks.
         return Ok(false);
+    }
+    if property(&output, identity) != Some(expected) {
+        return Err(format!(
+            "systemd no longer identifies {unit} as this run's scope"
+        ));
     }
     let result = output
         .lines()

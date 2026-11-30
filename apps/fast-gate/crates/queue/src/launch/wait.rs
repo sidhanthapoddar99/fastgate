@@ -222,6 +222,15 @@ impl Started {
             return Ok((None, 0, false));
         };
         let dir = slice.dir();
+        let record = self.store.registered_launch(&self.registration)?;
+        let planned = &record.slice_ownership;
+        let owned = slice.bind_ownership(planned).map_err(|why| {
+            // Nothing starts before the invocation is verified. Still reclaim a created
+            // monitor if the scope never attached to it.
+            slice.stop_owned(planned, true);
+            self.unknown(&why)
+        })?;
+        let _held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
         let end = Instant::now() + GRACE;
         let mut observation_error = None;
         loop {
@@ -239,8 +248,10 @@ impl Started {
         }
         let used = machine::usage(&dir);
         let kills = crate::scope::memory_kills(&dir);
-        let scope_oom = crate::scope::scope_killed(&slice.scope);
-        slice.stop();
+        let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
+        if !slice.stop_owned(&owned, false) {
+            return Err(self.unknown("systemd could not stop this run's owned slice"));
+        }
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }

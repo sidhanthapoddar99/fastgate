@@ -300,6 +300,7 @@ struct Attached {
 pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
     pub(super) units: Option<[HeldUnit; 2]>,
+    scope_owner: crate::scope::SliceOwnership,
 }
 
 impl Call {
@@ -319,7 +320,7 @@ impl Call {
             return Ok(None);
         };
         let (child, pending) = self.spawn_gate(&resources, deadline)?;
-        let grant = self.grant(store, asked, ack, pending, deadline);
+        let grant = self.grant(store, asked, ack, pending, deadline, &resources.scope_owner);
         match grant {
             Ok(Some(proof)) => Ok(Some(Attached {
                 child,
@@ -341,7 +342,7 @@ impl Call {
         deadline: Option<Instant>,
     ) -> Result<Option<Resources>, String> {
         let a = store.admission_for_start(deadline).map_err(|d| d.cause)?;
-        let Some(_) = self.start_registration(store, asked).map_err(|d| d.cause)? else {
+        let Some(record) = self.start_registration(store, asked).map_err(|d| d.cause)? else {
             return Ok(None);
         };
         let owner = self.prepare_owned(store)?;
@@ -355,15 +356,20 @@ impl Call {
             ),
             _ => return Err("private RAM temporary space was not prepared".into()),
         };
-        let units = match &self.tree {
-            Tree::Slice(dir) => Some(
-                Slice::from_dir(dir)
-                    .ok_or("invalid launch slice")?
-                    .hold_launcher_units()?,
-            ),
-            _ => None,
+        let (units, scope_owner) = match &self.tree {
+            Tree::Slice(dir) => {
+                let slice = Slice::from_dir(dir).ok_or("invalid launch slice")?;
+                let owner = slice.bind_ownership(&record.slice_ownership)?;
+                let units = slice.hold_launcher_units(&owner)?;
+                (Some(units), owner)
+            }
+            _ => (None, crate::scope::SliceOwnership::Unverified),
         };
-        Ok(Some(Resources { temp, units }))
+        Ok(Some(Resources {
+            temp,
+            units,
+            scope_owner,
+        }))
     }
 
     fn grant(
@@ -373,6 +379,7 @@ impl Call {
         ack: &mut AckFile,
         pending: Pending,
         deadline: Option<Instant>,
+        scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<Option<ExecProof>, String> {
         let check = super::check_start(
             deadline,
@@ -389,7 +396,7 @@ impl Call {
         ack.line("authorizing")
             .map_err(|e| format!("cannot record payload authorization: {e}"))?;
         if self.tree != Tree::Child {
-            self.attach(store, &a, record)?;
+            self.attach(store, &a, record, scope_owner)?;
         }
         super::check_time(deadline, None).map_err(|d| d.cause)?;
         if asked.load(Ordering::Relaxed) {
@@ -499,12 +506,21 @@ impl Call {
         Ok(())
     }
 
-    fn attach(&self, store: &Store, a: &Admission, mut record: LaunchRecord) -> Result<(), String> {
+    fn attach(
+        &self,
+        store: &Store,
+        a: &Admission,
+        mut record: LaunchRecord,
+        scope_owner: &crate::scope::SliceOwnership,
+    ) -> Result<(), String> {
         self.check_starter(store, &record)?;
         let supervisor = procs::this_process().map_err(|d| d.cause)?;
         record.supervisor = Some(supervisor);
         match &self.tree {
-            Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {}
+            Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {
+                let _owned = scope_owner.pin(dir)?;
+                record.slice_ownership = scope_owner.clone();
+            }
             Tree::Group if record.slice_dir.is_none() => record.group = Some(supervisor),
             _ => return Err("the launch record names another tree".into()),
         }

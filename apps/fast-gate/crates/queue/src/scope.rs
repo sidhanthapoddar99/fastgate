@@ -29,11 +29,14 @@ pub fn weight(class: crate::model::Class) -> u32 {
 /// The start of every unit name fast-gate makes.
 const PREFIX: &str = "fastgate_";
 /// Start monitoring a test's own descendants before the default global 60% threshold.
+#[cfg(test)]
 const OOMD_PRESSURE: &str = "40%";
 mod client;
 mod oom;
+mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::{memory_kills, scope_killed};
+pub(crate) use oom::{memory_kills, scope_killed_for_launch};
+pub(crate) use ownership::{SliceOwnership, description};
 
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +97,26 @@ impl Slice {
     /// outgrows its memory is stopped rather than slowing the whole machine, and a stop that gives
     /// up on a process that ignores SIGTERM after ten seconds. `memory_max`, when given, is the
     /// scope's memory limit.
+    #[cfg(test)]
     pub fn command(&self, launcher: &[OsString], memory_max: Option<u64>) -> Command {
+        self.command_with(launcher, memory_max, None)
+    }
+
+    pub(crate) fn command_owned(
+        &self,
+        launcher: &[OsString],
+        memory_max: Option<u64>,
+        ack: &str,
+    ) -> Command {
+        self.command_with(launcher, memory_max, Some(description(ack)))
+    }
+
+    fn command_with(
+        &self,
+        launcher: &[OsString],
+        memory_max: Option<u64>,
+        description: Option<String>,
+    ) -> Command {
         let mut cmd = user_command("systemd-run");
         cmd.args(["--user", "--scope", "--quiet"])
             .arg("--expand-environment=no")
@@ -111,6 +133,9 @@ impl Slice {
         if let Some(bytes) = memory_max {
             cmd.arg("-p").arg(format!("MemoryMax={bytes}"));
         }
+        if let Some(description) = description {
+            cmd.arg(format!("--description={description}"));
+        }
         keep_runtime(&mut cmd);
         cmd.arg("--").args(launcher);
         cmd
@@ -124,7 +149,8 @@ impl Slice {
     /// Gives the slice a CPU weight before the run starts in it, for this boot only. The kernel
     /// shares a busy CPU between sibling cgroups by weight, so a lighter suite yields to an edit run
     /// beside it. Returns whether systemd took it.
-    pub fn weigh(&self, weight: u32) -> bool {
+    #[cfg(test)]
+    fn weigh(&self, weight: u32) -> bool {
         quiet(
             user_command("systemctl")
                 .args(["--user", "set-property", "--runtime", &self.name])
@@ -133,7 +159,8 @@ impl Slice {
     }
 
     /// Enforce the grant and start reclaim a little below it, before any work starts.
-    pub(crate) fn cap(&self, bytes: u64) -> Result<(), String> {
+    #[cfg(test)]
+    fn cap(&self, bytes: u64) -> Result<(), String> {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
         let high = format!("MemoryHigh={}", high_for(bytes));
@@ -160,7 +187,11 @@ impl Slice {
     }
 
     /// Verify the manager's policy once, with the launcher in the direct child scope.
-    pub(crate) fn hold_launcher_units(&self) -> Result<[HeldUnit; 2], String> {
+    pub(crate) fn hold_launcher_units(
+        &self,
+        owned: &SliceOwnership,
+    ) -> Result<[HeldUnit; 2], String> {
+        let _monitor = owned.pin(&self.dir)?;
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(
@@ -174,7 +205,8 @@ impl Slice {
 
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
     /// its usage first.
-    pub fn stop(&self) {
+    #[cfg(test)]
+    fn stop(&self) {
         quiet(user_command("systemctl").args(["--user", "stop", &self.name]));
         self.revert();
         // systemd can leave the cgroup of a slice that went inactive before the stop. The kernel
@@ -182,19 +214,7 @@ impl Slice {
         let _ = std::fs::remove_dir(&self.dir);
     }
 
-    /// Asks systemd to stop the slice and drop its weight, without waiting for its processes.
-    /// Keep the cleanup record unless a subsequent lookup proves the slice's cgroup is gone.
-    pub fn stop_now(&self) -> bool {
-        match self.dir.symlink_metadata() {
-            Ok(_) => {}
-            Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
-        }
-        quiet(user_command("systemctl").args(["--user", "stop", "--no-block", &self.name]));
-        self.revert();
-        let _ = std::fs::remove_dir(&self.dir);
-        missing(&self.dir)
-    }
-
+    #[cfg(test)]
     fn revert(&self) {
         // Slice names are unique. Removing one unit's overrides needs no manager reload.
         quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", &self.name]));
