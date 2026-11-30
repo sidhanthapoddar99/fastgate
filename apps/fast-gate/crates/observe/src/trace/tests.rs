@@ -21,6 +21,12 @@ fn protected_tracing_requires_the_exact_payload_transition() {
     let end = "1 +++ exited with 0 +++\n";
     let okay = read(&format!("{setup}{payload}{end}"));
     assert!(okay.faults.is_empty());
+    let denied = "1 openat(AT_FDCWD</p>, \"input\", O_WRONLY) = -1 EROFS (Read-only file system)\n";
+    assert!(
+        read(&format!("{setup}{payload}{denied}{end}"))
+            .faults
+            .contains(&Unkeyable::SandboxDenied)
+    );
     assert!(
         okay.accesses
             .iter()

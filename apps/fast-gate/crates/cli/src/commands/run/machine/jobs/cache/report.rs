@@ -24,9 +24,11 @@ pub(super) struct Result {
     pub decision: Decision,
     pub why: &'static str,
     pub exit: u8,
+    pub payload_status: Option<i32>,
     pub wall_ms: u64,
     pub ran: bool,
     pub fallback: bool,
+    pub output: Vec<u8>,
 }
 
 impl Result {
@@ -35,9 +37,11 @@ impl Result {
             decision: Decision::Hit,
             why: "reused a verified passing result",
             exit: 0,
+            payload_status: None,
             wall_ms: pass.wall_ms.unwrap_or_default(),
             ran: false,
             fallback: false,
+            output: Vec::new(),
         }
     }
 
@@ -46,9 +50,11 @@ impl Result {
             decision: Decision::Unkeyable,
             why: "the checkout could not be revalidated",
             exit: 3,
+            payload_status: None,
             wall_ms: 0,
             ran: false,
             fallback: true,
+            output: Vec::new(),
         }
     }
 }
@@ -70,7 +76,10 @@ pub(super) fn deliver(
     let diagnostic = match result.exit {
         1 => Some(Diagnostic::error(
             &run::TARGET_FAILED,
-            format!("the protected command for {name} exited with status 1"),
+            format!(
+                "the protected command for {name} exited with status {}",
+                result.payload_status.unwrap_or(1),
+            ),
         )),
         3 => Some(Diagnostic::error(
             &run::CANNOT_START,
@@ -79,11 +88,14 @@ pub(super) fn deliver(
         _ => None,
     };
     let log = format!("{name}.log");
+    let masked = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter)
+        .apply(&String::from_utf8_lossy(&result.output));
     let log_text = if result.ran {
         "protected command retired\n"
     } else {
         "reused protected pass\n"
     };
+    let log_text = format!("{log_text}{masked}");
     dir.replace(&log, log_text.as_bytes())
         .map_err(|why| output_fault(std::io::Error::other(why)))?;
     let target = TargetReport {
@@ -93,7 +105,7 @@ pub(super) fn deliver(
             1 => TargetStatus::Failed,
             _ => TargetStatus::NotRun,
         },
-        cases: vec![case(name, &result)],
+        cases: vec![case(name, &result, masked)],
         skipped: 0,
         diagnostics: diagnostic.clone().into_iter().collect(),
         filter_missed: false,
@@ -153,7 +165,7 @@ pub(super) fn deliver(
         .map(LeafOutcome::Report)
 }
 
-fn case(name: &str, result: &Result) -> Judged {
+fn case(name: &str, result: &Result, output: String) -> Judged {
     let (reported, status, why) = match result.exit {
         0 => (Reported::Passed, CaseStatus::Passed, None),
         1 => (Reported::Failed, CaseStatus::Failed, Some(Why::Failed)),
@@ -167,7 +179,7 @@ fn case(name: &str, result: &Result) -> Judged {
             id: CaseId(name.into()),
             reported,
             duration: result.ran.then(|| Duration::from_millis(result.wall_ms)),
-            output: String::new(),
+            output,
             message: None,
             earlier: Vec::new(),
             whole: true,

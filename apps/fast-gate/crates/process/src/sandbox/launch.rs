@@ -8,7 +8,7 @@ mod environment;
 pub use ambient::DeclaredFacts;
 pub use entry::dispatch;
 
-use crate::deadline::MonotonicDeadline;
+use crate::{deadline::MonotonicDeadline, process::capture::OutputPipe};
 use control::Control;
 use entry::{DISPATCH, EXECUTE, READY, Setup, TraceSink};
 use environment::{Environment, Variables};
@@ -18,7 +18,7 @@ use std::{
     io::{self, IoSliceMut, Write},
     num::NonZeroU64,
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::Path,
@@ -46,6 +46,7 @@ pub struct Pending {
     argv: Vec<OsString>,
     child: Option<UnixStream>,
     trace_output: Option<OwnedFd>,
+    output: Option<OwnedFd>,
     supervisor: UnixStream,
     environment: Environment,
     helper_digest: [u8; 32],
@@ -74,6 +75,29 @@ impl Pending {
         trace: &[String],
         cutoff: MonotonicDeadline,
     ) -> io::Result<Self> {
+        Self::prepare(command, trace, cutoff, None)
+    }
+
+    /// Give the payload a bounded output pipe separate from the trace pipe.
+    pub fn with_output(
+        command: &Command<'_>,
+        trace: &[String],
+        cutoff: MonotonicDeadline,
+        bytes: usize,
+    ) -> io::Result<(Self, OutputPipe)> {
+        let (capture, output) = OutputPipe::open(bytes)?;
+        Ok((
+            Self::prepare(command, trace, cutoff, Some(output))?,
+            capture,
+        ))
+    }
+
+    fn prepare(
+        command: &Command<'_>,
+        trace: &[String],
+        cutoff: MonotonicDeadline,
+        output: Option<OwnedFd>,
+    ) -> io::Result<Self> {
         cutoff.time_left()?;
         if let Some(machine) = command.machine {
             machine.verify_env(command.environment)?;
@@ -90,6 +114,10 @@ impl Pending {
             shm_limit: command.private_shm_bytes,
             declare_machine: command.machine.is_some(),
             trace: trace_output.as_ref().map(TraceSink::identify).transpose()?,
+            output: output
+                .as_ref()
+                .map(|pipe| TraceSink::identify(pipe.as_fd()))
+                .transpose()?,
         })?;
         let mut argv: Vec<OsString> = [
             "/usr/bin/bwrap",
@@ -166,6 +194,7 @@ impl Pending {
             argv,
             child: Some(child),
             trace_output,
+            output,
             supervisor,
             environment,
             helper_digest: command.helper_digest,
@@ -190,6 +219,10 @@ impl Pending {
         self.trace_output
             .take()
             .map_or_else(Stdio::null, Stdio::from)
+    }
+
+    pub fn take_stdout(&mut self) -> Stdio {
+        self.output.take().map_or_else(Stdio::null, Stdio::from)
     }
 
     pub fn cutoff(&self) -> MonotonicDeadline {

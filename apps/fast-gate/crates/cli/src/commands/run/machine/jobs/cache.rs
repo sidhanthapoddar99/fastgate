@@ -257,7 +257,7 @@ impl Prepared {
             }
             Ok(Lookup::Miss(_)) => {}
         }
-        let Ok(recording) = prepared.begin_job(deadline) else {
+        let Ok(recording) = prepared.begin_job(deadline, 256 * 1024) else {
             return Ok(None);
         };
         let job = take_job(admitted);
@@ -290,9 +290,11 @@ impl Prepared {
                 "the protected command produced no reusable pass"
             },
             exit: result.exit,
+            payload_status: result.payload_status,
             wall_ms: result.wall_ms,
             ran: true,
             fallback: result.fallback,
+            output: result.output,
         }))
     }
 

@@ -31,6 +31,7 @@ pub(super) struct Setup {
     pub shm_limit: NonZeroU64,
     pub declare_machine: bool,
     pub trace: Option<TraceSink>,
+    pub output: Option<TraceSink>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -47,7 +48,7 @@ impl TraceSink {
             || flags & OFlags::ACCMODE != OFlags::WRONLY
         {
             return Err(io::Error::other(
-                "the trace descriptor is not a write-only pipe",
+                "the protected descriptor is not a write-only pipe",
             ));
         }
         Ok(Self {
@@ -56,13 +57,10 @@ impl TraceSink {
         })
     }
 
-    fn close_for_payload(self) -> io::Result<()> {
+    fn verify_trace(self) -> io::Result<()> {
         if self != Self::identify(std::io::stderr())? {
             return Err(io::Error::other("the trace descriptor changed before exec"));
         }
-        let null = File::options().write(true).open("/dev/null")?;
-        verify_null(&null, OFlags::WRONLY)?;
-        nix::unistd::dup2_stderr(null)?;
         Ok(())
     }
 }
@@ -87,10 +85,7 @@ pub fn dispatch() -> Option<ExitCode> {
 fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io::Result<()> {
     setup.cutoff.time_left()?;
     clean_descriptors(Dir::new(File::open("/proc/self/fd")?)?)?;
-    if let Some(trace) = setup.trace {
-        trace.close_for_payload()?;
-    }
-    verify_outputs()?;
+    prepare_outputs(setup)?;
     let scope = program
         .strip_prefix(&setup.root)
         .map_err(io::Error::other)?;
@@ -136,7 +131,7 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
     sandbox::replace_stdin(null.as_fd())?;
     drop((controller, root, shm, null));
     verify_null(std::io::stdin(), OFlags::RDONLY)?;
-    verify_outputs()?;
+    verify_outputs(setup.output)?;
     clean_descriptors(descriptors)?;
     let mut command = Command::new(program);
     command.args(argv).env_clear().envs(environment);
@@ -216,7 +211,34 @@ fn clean_descriptors(directory: Dir) -> io::Result<()> {
     Ok(())
 }
 
-fn verify_outputs() -> io::Result<()> {
+fn prepare_outputs(setup: &Setup) -> io::Result<()> {
+    if let Some(trace) = setup.trace {
+        trace.verify_trace()?;
+        if setup.output == Some(trace) {
+            return Err(io::Error::other("trace and output pipes must be distinct"));
+        }
+    }
+    if setup.output.is_some() {
+        nix::unistd::dup2_stderr(std::io::stdout())?;
+    } else if setup.trace.is_some() {
+        let null = File::options().write(true).open("/dev/null")?;
+        verify_null(&null, OFlags::WRONLY)?;
+        nix::unistd::dup2_stderr(null)?;
+    }
+    verify_outputs(setup.output)
+}
+
+fn verify_outputs(output: Option<TraceSink>) -> io::Result<()> {
+    if let Some(output) = output {
+        if TraceSink::identify(std::io::stdout())? != output
+            || TraceSink::identify(std::io::stderr())? != output
+        {
+            return Err(io::Error::other(
+                "the payload output descriptor changed before exec",
+            ));
+        }
+        return Ok(());
+    }
     verify_null(std::io::stdout(), OFlags::WRONLY)?;
     verify_null(std::io::stderr(), OFlags::WRONLY)
 }

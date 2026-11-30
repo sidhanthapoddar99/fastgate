@@ -21,6 +21,8 @@ _start:
         je visible_probe
         cmpb $101, (%rsi)              /* normal command failure with exit 2 */
         je error
+        cmpb $111, (%rsi)              /* write one line on each output stream */
+        je output_failure
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
@@ -72,6 +74,19 @@ error:
 done:
         movl $60, %eax                  /* exit */
         syscall
+output_failure:
+        movl $1, %eax                   /* write */
+        movl $1, %edi
+        leaq stdout_msg(%rip), %rsi
+        movl $stdout_end-stdout_msg, %edx
+        syscall
+        movl $1, %eax
+        movl $2, %edi
+        leaq stderr_msg(%rip), %rsi
+        movl $stderr_end-stderr_msg, %edx
+        syscall
+        movl $1, %edi
+        jmp done
 wait_for_retirement:
         jmp wait_for_retirement
 visible_probe:
@@ -155,3 +170,9 @@ test_locale_end:
 test_zone:
         .asciz "TZ=UTC0"
 test_zone_end:
+stdout_msg:
+        .ascii "protected stdout sample: synthetic-output-credential\n"
+stdout_end:
+stderr_msg:
+        .ascii "protected stderr sample: synthetic-output-credential\n"
+stderr_end:

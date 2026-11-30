@@ -129,6 +129,38 @@ fn a_real_run_reuses_no_pass_for_a_command_exiting_two() {
     assert_eq!(status, 1, "{doc}");
     assert_eq!(doc["targets"][0]["status"], "failed");
     assert_eq!(doc["cache"][0]["decision"], "unkeyable");
+    assert!(
+        doc.to_string()
+            .contains("protected command for t exited with status 2"),
+        "{doc}"
+    );
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_and_shows_both_sealed_failure_streams() {
+    let verify = |text: &str| {
+        assert!(text.contains("protected stdout sample"), "{text}");
+        assert!(text.contains("protected stderr sample"), "{text}");
+        assert!(!text.contains("synthetic-output-credential"));
+    };
+    let vars = [("FIXTURE_TEST_TOKEN", "synthetic-output-credential")];
+    let fixture = LiveCommand::new(", \"output\"", "15s");
+    let (status, doc) = fixture.run_env(&vars);
+    assert_eq!(status, 1, "{doc}");
+    assert!(
+        doc.to_string()
+            .contains("protected command for t exited with status 1"),
+        "{doc}"
+    );
+    verify(&doc.to_string());
+    let log = Path::new(doc["run_dir"].as_str().unwrap()).join("t.log");
+    verify(&std::fs::read_to_string(log).unwrap());
+
+    let fixture = LiveCommand::new(", \"output\"", "15s");
+    let text = fixture.invoke(&["run", "t"], &vars);
+    assert_eq!(code(&text), 1);
+    verify(&stdout(&text));
 }
 
 #[test]
@@ -196,7 +228,7 @@ fn git_credit_edit(edit: &str) -> tempfile::TempDir {
         r#"#!/bin/sh
 if [ "$1" = '-C' ] && [ "$3" = 'ls-files' ] && [ "$6" = '--others' ]; then
     n=$(cat "$0.count" 2>/dev/null || true)
-    n=$(([object Object] + 1))
+    n=$((n+1))
     printf '%s' "$n" > "$0.count"
     if [ "$n" = 3 ]; then
         (cd "$2" && {edit}) || exit 2
@@ -279,17 +311,16 @@ environment = []
     }
 
     fn run_env(&self, env: &[(&str, &str)]) -> (i32, Value) {
-        let mut vars = vec![("FASTGATE_GUARD", "required")];
-        vars.extend_from_slice(env);
-        let out = crate::common::fixture::run(
-            self.work.path(),
-            self.home.path(),
-            &["run", "t", "--json"],
-            &vars,
-        );
+        let out = self.invoke(&["run", "t", "--json"], env);
         let doc = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|why| panic!("{why}: {}", stdout(&out)));
         (code(&out), doc)
+    }
+
+    fn invoke(&self, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
+        let mut vars = vec![("FASTGATE_GUARD", "required")];
+        vars.extend_from_slice(env);
+        crate::common::fixture::run(self.work.path(), self.home.path(), args, &vars)
     }
 }
 
