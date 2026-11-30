@@ -53,6 +53,7 @@ fn cache_shortfall(verdict: &Verdict) -> u64 {
                     available,
                     floor,
                     need,
+                    ..
                 },
             ..
         } => floor.saturating_add(*need).saturating_sub(*available),

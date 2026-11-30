@@ -14,7 +14,7 @@ const GIB: u64 = 1 << 30;
 fn queue(dir: &Path, reserve: u64) -> Queue {
     let limits = Limits {
         reserve_cpu: Amount::Count(0),
-        reserve_memory: Amount::Count(reserve),
+        reserve_memory: Some(Amount::Count(reserve)),
         memory_floor: Amount::Count(GIB / 4),
         disk_floor: Amount::Count(0),
         edit_lane: 15,

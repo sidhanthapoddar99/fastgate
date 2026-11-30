@@ -1,5 +1,6 @@
 //! Dispatch the ready jobs of a selected invocation through their own leases.
 
+mod cache;
 mod parallel;
 mod reports;
 mod staging;
@@ -172,6 +173,7 @@ pub(super) fn dispatch(
     let _signal_fence = interrupt
         .close_invocation_on_signal(ledger.clone(), invocation.clone())
         .map_err(output_fault)?;
+    let handoff_waits = Mutex::default();
     let driver = Driver {
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
@@ -181,7 +183,7 @@ pub(super) fn dispatch(
         invocation: &invocation,
         interrupt: &interrupt,
         work,
-        handoff_waits: Mutex::default(),
+        handoff_waits: &handoff_waits,
     };
     let outcome = driver.run(selection, warnings);
     let settled = match outcome {
@@ -223,7 +225,7 @@ pub(super) fn dispatch(
             })
         }
     }?;
-    let waits = driver.handoff_waits.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let waits = handoff_waits.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     super::with_handoff_waits(ctx, settled, waits)
 }
 
@@ -260,7 +262,7 @@ struct Driver<'a, 'run> {
     invocation: &'a Registration,
     interrupt: &'a Interrupt,
     work: &'a Work<'run>,
-    handoff_waits: Mutex<BTreeMap<RunId, HandoffWait>>,
+    handoff_waits: &'a Mutex<BTreeMap<RunId, HandoffWait>>,
 }
 
 enum Delivery {
@@ -291,12 +293,13 @@ impl Driver<'_, '_> {
                 LogDirectory::Private,
                 warnings,
             )?;
-            return match leaf.packet(self.ctx, target)? {
+            return match leaf {
                 LeafOutcome::Report(packet) => packet.render(self.ctx.json).map(Delivery::Complete),
                 LeafOutcome::Abort(outcome) => Ok(Delivery::Incomplete(outcome)),
             };
         }
         let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
+        // A graph leaf has one registered ticket. Cache retries need a replacement ticket.
         self.parallel(selection, &root, warnings)
     }
 
@@ -320,7 +323,42 @@ impl Driver<'_, '_> {
         run: RunId,
         logs: LogDirectory,
         warnings: Vec<Diagnostic>,
-    ) -> Result<Leaf, Failure> {
+    ) -> Result<LeafOutcome, Failure> {
+        if let Some(outcome) = self.leaf_attempt(target, run, logs, warnings.clone())? {
+            return Ok(outcome);
+        }
+        let matches = self
+            .work
+            .matches
+            .ok_or_else(|| fault("the run arguments are missing"))?;
+        let fresh = crate::selection::load(matches)?;
+        if !fresh.config.runs.contains_key(target) {
+            return Err(fault(
+                "the selected target changed before ordinary execution",
+            ));
+        }
+        let work = Work {
+            loaded: &fresh,
+            result_reuse: false,
+            ..*self.work
+        };
+        let ordinary = Driver {
+            work: &work,
+            recipe: Recipe::new(&fresh, &self.queue.limits),
+            ..*self
+        };
+        ordinary
+            .leaf_attempt(target, RunId::generate(), logs, warnings)?
+            .ok_or_else(|| fault("the ordinary job did not settle"))
+    }
+
+    fn leaf_attempt(
+        &self,
+        target: &str,
+        run: RunId,
+        logs: LogDirectory,
+        warnings: Vec<Diagnostic>,
+    ) -> Result<Option<LeafOutcome>, Failure> {
         let plan = TargetJob {
             selection: self.work.picked.targets.clone(),
             target: target.into(),
@@ -334,10 +372,38 @@ impl Driver<'_, '_> {
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let job = self
             .queue
-            .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
+            .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
+                self.ctx.admission.observe(&prepared.run, target, verdict);
+            })
             .map_err(queue_fault)?;
+        let picked = Picked {
+            targets: vec![target.into()],
+            header: self.work.picked.header.clone(),
+            left_out: self.work.picked.left_out.clone(),
+            selection: None,
+            base: self.work.picked.base.clone(),
+        };
+        let work = Work {
+            picked: &picked,
+            run_id: prepared.run.as_str(),
+            ..*self.work
+        };
+        let mut admitted = Some(job);
+        match cache::attempt(
+            self,
+            &work,
+            &prepared.plan,
+            &prepared.input,
+            prepared.deadline,
+            &mut admitted,
+        )? {
+            cache::Attempt::Report(outcome) => return Ok(Some(*outcome)),
+            cache::Attempt::RetryOrdinary => return Ok(None),
+            cache::Attempt::Ordinary => {}
+        }
+        let job = admitted.expect("an uncached job retains its admitted lease");
         match self.start(prepared, job)? {
-            Launching::Started(active) => self.retire(active),
+            Launching::Started(active) => self.retire(active)?.packet(self.ctx, target).map(Some),
             Launching::NotRun => Err(Diagnostic::error(
                 &code::CANCELLED,
                 "the job was cancelled before launch",

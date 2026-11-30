@@ -243,14 +243,14 @@ fn a_missing_manager_leaves_no_pending_slice_record() {
 
 #[test]
 fn a_slice_client_with_open_stderr_releases_startup_at_the_deadline() {
-    let mut client = Command::new("sh");
-    client.args(["-c", "sleep 1 >&2 & exit 0"]);
-    let error = start_with(
+    let (mut client, holder) = client::fixture::pipe_holding_client();
+    let result = start_with(
         &mut client,
         "fixture.slice",
         Instant::now() + Duration::from_millis(100),
-    )
-    .expect_err("the helper's open stderr cannot keep the startup lock");
+    );
+    holder.release();
+    let error = result.expect_err("the helper's open stderr cannot keep the startup lock");
     let StartFailure::Uncertain(why) = error else {
         panic!("a submitted client may have created its slice");
     };

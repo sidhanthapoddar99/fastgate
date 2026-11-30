@@ -211,7 +211,7 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 pub const REFUSED_EXIT: i32 = 125;
 
 mod start;
-use start::{Environment, check_script, start_transient, wait_script};
+use start::{Descriptors, Environment, check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};
 
 /// The variables that carry `env`'s values through the guard's own programs to the command, under
@@ -255,7 +255,25 @@ pub fn start_recorded_prefix(
         Environment {
             isolated,
             removed: &[],
-            recorded: true,
+            descriptors: Descriptors::NullInput,
+        },
+    )
+}
+
+/// Keep the ordinary three pipes and pass only the explicit environment through the guard.
+pub fn start_explicit_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+) -> Result<Vec<String>, String> {
+    start_with_environment(
+        slice,
+        marker,
+        names,
+        Environment {
+            isolated: true,
+            removed: &[],
+            descriptors: Descriptors::Pipes,
         },
     )
 }
@@ -274,7 +292,7 @@ pub(super) fn start_prefix_with(
         Environment {
             isolated,
             removed,
-            recorded: false,
+            descriptors: Descriptors::Inherit,
         },
     )
 }

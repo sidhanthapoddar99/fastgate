@@ -95,6 +95,25 @@ fn the_sample_with_every_key_loads_its_options() {
 }
 
 #[test]
+fn native_result_reuse_requires_explicit_project_settings() {
+    let enabled = sample();
+    assert!(enabled.deterministic_apart_from_traced_inputs);
+    assert_eq!(
+        enabled.result_cache_clock_ttl,
+        Some(Duration::from_secs(300))
+    );
+
+    let dir = project(&[("fast-gate.toml", TARGET_ONLY)]);
+    let config = load(Find::Upward(dir.path().into())).unwrap().config;
+    assert!(!config.deterministic_apart_from_traced_inputs);
+    assert_eq!(config.result_cache_clock_ttl, None);
+
+    let invalid = format!("[project]\nresult-cache-clock-ttl = \"0s\"\n{TARGET_ONLY}");
+    let diagnostics = errors(&[("fast-gate.toml", &invalid)]);
+    assert_eq!(places(&diagnostics)[0].3, "project.result-cache-clock-ttl");
+}
+
+#[test]
 fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
     let c = sample();
     let RunKind::Nextest(rust) = &c.runs["cargo"].kind else {
@@ -257,8 +276,8 @@ fn every_rule_and_pattern_knows_its_place() {
     let m = sample().model;
     let first = &m.rules[0];
     assert_eq!(first.source.file, Path::new("fast-gate.toml"));
-    assert_eq!(first.source.line, Some(15));
-    assert_eq!(first.paths[0].source.line, Some(16));
+    assert_eq!(first.source.line, Some(17));
+    assert_eq!(first.paths[0].source.line, Some(18));
     assert_eq!(
         first.paths[0].source.key.as_deref(),
         Some("rule[0].paths[0]")
@@ -267,7 +286,7 @@ fn every_rule_and_pattern_knows_its_place() {
         m.rules[5].source.key.as_deref(),
         Some("target.platform-api.owns")
     );
-    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(48));
+    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(50));
 }
 
 fn names(list: &[Name]) -> Vec<&str> {

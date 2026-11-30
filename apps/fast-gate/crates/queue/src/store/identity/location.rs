@@ -81,7 +81,7 @@ fn unavailable(cause: &str) -> Box<Diagnostic> {
 }
 
 /// The kernel boot ID is constant for the process lifetime.
-pub(crate) fn boot_id() -> Result<&'static str> {
+pub fn boot_id() -> Result<&'static str> {
     const FILE: &str = "/proc/sys/kernel/random/boot_id";
     static ID: OnceLock<std::io::Result<String>> = OnceLock::new();
     let path = Path::new(FILE);

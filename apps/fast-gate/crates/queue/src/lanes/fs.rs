@@ -76,7 +76,8 @@ fn mount_stat(fd: impl AsFd, id: StatxFlags, extras: StatxFlags) -> Result<fs::S
 }
 
 impl RootIdentity {
-    pub(crate) fn read(fd: impl AsFd) -> Result<Self> {
+    /// Read the current descriptor identity, including the unique mount ID.
+    pub fn read(fd: impl AsFd) -> Result<Self> {
         let stat = fs::fstat(&fd)?;
         let mount = mount_stat(fd, MNT_ID_UNIQUE, StatxFlags::BTIME)?;
         Ok(Self {

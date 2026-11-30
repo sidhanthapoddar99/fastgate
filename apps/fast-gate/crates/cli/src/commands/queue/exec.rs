@@ -98,7 +98,19 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (wait, memory_wait) =
         queue.prepare_exec(m.get_flag("no-wait"), fast_gate_config::DEFAULT_TIMEOUT)?;
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
-    let mut lease = queue.admit(request, wait, &mut |_| {})?;
+    let run = request.run.clone();
+    let mut lease = queue
+        .admit(request, wait, &mut |verdict| {
+            ctx.admission.observe(&run, &target, verdict);
+        })
+        .map_err(|mut diagnostic| {
+            if diagnostic.code.id == code::NEVER_FITS.id {
+                diagnostic
+                    .notes
+                    .push("Reduce `--memory` or the requested minimum `--threads` to fit.".into());
+            }
+            diagnostic
+        })?;
     let argv: Vec<OsString> = m
         .get_many::<OsString>("command")
         .into_iter()
@@ -486,7 +498,7 @@ mod tests {
             Store::at(&dir.path().join("queue")).expect("queue"),
             Limits {
                 reserve_cpu: Amount::Count(0),
-                reserve_memory: Amount::Count(0),
+                reserve_memory: Some(Amount::Count(0)),
                 memory_floor: Amount::Count(1),
                 disk_floor: Amount::Count(0),
                 edit_lane: 0,

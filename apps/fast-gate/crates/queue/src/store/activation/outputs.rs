@@ -187,7 +187,7 @@ fn a_ready_tickets_stalled_flush_does_not_hold_admission() {
     let ((result, stalled, other_request, other), held) = stalls::with(Point::StageFlush, || {
         // Start the job's deadline once this test owns the shared stall fixture.
         let (other_request, other) = job("other", Duration::from_secs(20));
-        let (request, stalled) = job("stalled", Duration::from_secs(2));
+        let (request, stalled) = job("stalled", Duration::from_secs(1));
         (
             queue.submit_job(request, &stalled),
             stalled,
@@ -245,7 +245,7 @@ fn ready_grant_flush(point: crate::bounded_io::stalls::Point, installed: bool) {
     };
 
     let ((result, path, other), held) = stalls::with(point, || {
-        let stalled = submit("stalled", Duration::from_secs(2));
+        let stalled = submit("stalled", Duration::from_secs(1));
         let other = submit("other", Duration::from_secs(20));
         let path = queue.store.lease_path(&stalled.registration().run);
         (stalled.poll(), path, other)

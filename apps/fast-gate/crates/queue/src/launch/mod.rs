@@ -272,6 +272,7 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
         gate: &'gate mut LaneGate<'gate>,
+        job_input: Option<&'gate str>,
     ) -> fast_gate_diag::Result<Launch> {
         let wait = match wait {
             StartWait::For(_) | StartWait::Until(_) => wait,
@@ -284,6 +285,7 @@ impl Lease {
             Slice::create,
             LaunchBinding {
                 lane_gate: Some(gate),
+                job_input,
                 ..LaunchBinding::default()
             },
         )
@@ -359,6 +361,7 @@ impl Lease {
                 ack: ack_name,
                 slice,
                 cutoff,
+                job_input,
             })
         };
         let marked = match update() {

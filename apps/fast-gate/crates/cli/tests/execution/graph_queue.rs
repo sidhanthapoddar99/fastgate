@@ -49,7 +49,7 @@ impl Fixture {
         std::fs::write(root.join("fast-gate.toml"), source).unwrap();
         let mut limits = Limits::from_config(&Default::default()).unwrap();
         limits.reserve_cpu = Amount::Count(0);
-        limits.reserve_memory = Amount::Count(0);
+        limits.reserve_memory = Some(Amount::Count(0));
         limits.memory_floor = Amount::Count(0);
         limits.disk_floor = Amount::Count(0);
         limits.edit_lane = 0;
@@ -460,7 +460,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
         .unwrap();
     let mut limits = Limits::from_config(&Default::default()).unwrap();
     limits.reserve_cpu = Amount::Count(0);
-    limits.reserve_memory = Amount::Count(0);
+    limits.reserve_memory = Some(Amount::Count(0));
     limits.disk_floor = Amount::Count(0);
     limits.memory_floor = Amount::Count(0);
     limits.edit_lane = 0;
@@ -901,38 +901,54 @@ test "$(cat shared/value)" = "$FIXTURE_SIDE"
             .command()
             .args(["run", "bundle", "--json"])
             .env("FIXTURE_SIDE", side)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
+            .output()
             .unwrap()
     };
-    let first = start("first");
-    wait_until(|| root.join("first.reading").exists());
-    let held = std::fs::File::open(
-        common::scratch_runtime(sample.home.path()).join("fastgate/scratch/.shared-outputs.lock"),
-    );
-    let locked = held
-        .as_ref()
-        .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
-    drop(held);
-    let second = start("second");
-    // Release the first reader regardless of the assertion so the fixture drains.
-    std::thread::sleep(Duration::from_millis(750));
-    let replaced = root.join("second.wrote").exists();
-    std::fs::write(root.join("release"), []).unwrap();
+    let release = root.join("release");
+    let (first, second, locked, replaced) = std::thread::scope(|scope| {
+        let _on_unwind = ReleaseReader(&release);
+        let first = scope.spawn(|| start("first"));
+        wait_until(|| root.join("first.reading").exists());
+        let held = std::fs::File::open(
+            common::scratch_runtime(sample.home.path())
+                .join("fastgate/scratch/.shared-outputs.lock"),
+        );
+        let locked = held
+            .as_ref()
+            .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+        drop(held);
+        let second = scope.spawn(|| start("second"));
+        std::thread::sleep(Duration::from_millis(750));
+        let replaced = root.join("second.wrote").exists();
+        std::fs::write(&release, []).unwrap();
+        (
+            first.join().unwrap(),
+            second.join().unwrap(),
+            locked,
+            replaced,
+        )
+    });
     assert!(locked, "the serial reader must hold the shared output lock");
     assert!(
         !replaced,
         "a second prepare replaced a live reader's output"
     );
-    assert_serial_prepare_outcome(first.wait_with_output().unwrap());
-    let out = second.wait_with_output().unwrap();
-    if common::stdout(&out).contains("shared step outputs could not be locked") {
-        assert_eq!(common::code(&out), 3);
-        assert_serial_prepare_outcome(start("second").wait_with_output().unwrap());
+    assert_serial_prepare_outcome(first);
+    if common::stdout(&second).contains("shared step outputs could not be locked") {
+        assert_eq!(common::code(&second), 3);
+        assert_serial_prepare_outcome(start("second"));
     } else {
-        assert_serial_prepare_outcome(out);
+        assert_serial_prepare_outcome(second);
     }
     assert!(root.join("second.wrote").exists());
+}
+
+struct ReleaseReader<'a>(&'a Path);
+
+impl Drop for ReleaseReader<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::write(self.0, []);
+    }
 }
 
 fn assert_serial_prepare_outcome(out: std::process::Output) {
@@ -1169,8 +1185,10 @@ command = ["touch", "read"]
 "#,
     )
     .unwrap();
-    let (proof, code) = stage_command(
-        &sample,
+    let (proof, code) = run_stage(
+        sample
+            .command()
+            .env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1),
         disk.path(),
         &["audit", "bundle", "--prepare"],
         false,
@@ -1211,6 +1229,7 @@ fn stage_under_flock(sample: &common::Sample, queue: &Path) -> (serde_json::Valu
         .current_dir(sample.dir.path())
         .arg(sample.home.path().join("held-prepare.lock"))
         .arg(cli.get_program());
+    command.env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1);
     run_stage(&mut command, queue, &["run", "bundle"], false)
 }
 

@@ -124,9 +124,18 @@ impl Call {
             cutoff,
             move || snapshot.disk_observation(&registration),
         )?);
+        let deadline = cutoff
+            .instant()
+            .ok_or_else(super::super::watch::clock_limit)?;
+        crate::bounded_io::within_cutoff(Some(cutoff), || {
+            store.verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)
+        })?;
+        let job = store.stage_job_gate(&self.registration, ack_name(&self.ack), deadline)?;
         let a = store.lock_for_lane(cutoff)?;
-        let a = self.sample_lane_reservation(store, a, &disk, cutoff)?;
-        let (this, snapshot, asked, owner) = (
+        let Some(a) = self.sample_lane_reservation(store, a, &disk, asked, cutoff)? else {
+            return Ok(None);
+        };
+        let (this, snapshot, signal, owner) = (
             self.clone(),
             store.clone(),
             Arc::clone(asked),
@@ -137,10 +146,9 @@ impl Call {
             "checked under lane admission",
             cutoff,
             move || {
-                let Some(record) = this.start_registration(&snapshot, &asked)? else {
+                let Some(record) = this.start_registration(&snapshot, &signal)? else {
                     return Ok(None);
                 };
-                snapshot.check_lane_registration(&this.registration)?;
                 let attachment = if record.stage == Stage::Launching {
                     let running = this.attach_record(&snapshot, record, &owner)?;
                     Some(snapshot.launch_update(&this.registration.run, &running)?)
@@ -154,15 +162,29 @@ impl Call {
             return Ok(None);
         };
         notes.publish(StartNote::Authorizing)?;
-        let a = if let Some(update) = attachment {
+        let confirm = attachment.is_some();
+        let a = if confirm || job.is_some() {
             let (snapshot, ack) = (store.clone(), self.ack.clone());
-            lane_start::write_updates(store.root(), cutoff, [update], a, move |a| {
-                snapshot.confirm_monitor(a, ack_name(&ack))
-            })?
+            let (a, installed) =
+                lane_start::write_updates(store.root(), cutoff, attachment, a, move |a| {
+                    if confirm {
+                        snapshot.confirm_monitor(a, ack_name(&ack))?;
+                    }
+                    job.map(|job| snapshot.commit_open_handoff(a, job))
+                        .transpose()
+                })?;
+            if let Some(installed) = installed {
+                a.release()
+                    .map_err(|why| crate::store::io(store.root(), "unlocked", &why))?;
+                installed.sync()?;
+                store.lock_for_lane(cutoff)?
+            } else {
+                a
+            }
         } else {
             a
         };
-        Ok(Some(self.sample_lane_reservation(store, a, &disk, cutoff)?))
+        self.sample_lane_reservation(store, a, &disk, asked, cutoff)
     }
 
     fn sample_lane_reservation(
@@ -170,19 +192,37 @@ impl Call {
         store: &Store,
         a: lane_start::HeldAdmission,
         disk: &Arc<crate::disk::ProbeSet>,
+        asked: &Arc<AtomicBool>,
         cutoff: MonotonicDeadline,
-    ) -> GateResult<lane_start::HeldAdmission> {
-        let Some(watch) = self.watch.clone() else {
-            return Ok(a);
-        };
-        let (snapshot, registration, disk) =
-            (store.clone(), self.registration.clone(), Arc::clone(disk));
-        let selection = lane_start::read(
+    ) -> GateResult<Option<lane_start::HeldAdmission>> {
+        let (snapshot, this, disk, signal) = (
+            store.clone(),
+            self.clone(),
+            Arc::clone(disk),
+            Arc::clone(asked),
+        );
+        let checked = lane_start::read(
             store.root(),
             "sampled for lane handoff",
             cutoff,
-            move || snapshot.assess_handoff(&registration, &watch, &disk),
+            move || {
+                if this.start_registration(&snapshot, &signal)?.is_none() {
+                    return Ok(None);
+                }
+                let selection = this
+                    .watch
+                    .as_ref()
+                    .map(|watch| snapshot.assess_handoff(&this.registration, watch, &disk))
+                    .transpose()?;
+                Ok(Some(selection))
+            },
         )?;
+        let Some(selection) = checked else {
+            return Ok(None);
+        };
+        let Some(selection) = selection else {
+            return Ok(Some(a));
+        };
         let a = if let Some(event) = selection.event {
             self.update_lane_reservation(store, a, event, cutoff)?
         } else {
@@ -190,7 +230,7 @@ impl Call {
         };
         match selection.wait {
             Some(wait) => Err(wait),
-            None => Ok(a),
+            None => Ok(Some(a)),
         }
     }
 
@@ -216,6 +256,7 @@ impl Call {
         match update {
             Some(update) => {
                 lane_start::write_updates(store.root(), cutoff, [update], a, |_| Ok(()))
+                    .map(|(a, ())| a)
             }
             None => Ok(a),
         }

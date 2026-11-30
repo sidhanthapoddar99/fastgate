@@ -139,6 +139,7 @@ impl Spec {
 /// What every command may read about this invocation.
 #[derive(Debug, Clone)]
 pub struct Ctx<'a> {
+    pub(crate) admission: &'a super::admission::Waits,
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,
     /// This invocation is the worker of an outer run; it must already be inside a lease.

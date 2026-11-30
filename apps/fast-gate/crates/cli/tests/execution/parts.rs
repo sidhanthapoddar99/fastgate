@@ -317,7 +317,7 @@ fn run_with_part_barrier(sample: &Sample, args: &[&str]) -> (Value, std::process
         available.get() >= 2,
         "could not run the parallel parts fixture: slot wait needs 2 CPUs and only {available} are available"
     );
-    let (doc, output) = sample.json(args);
+    let (doc, output) = sample.json_env(args, &[crate::common::LIGHT_JOBS]);
     for (part, peer) in [("first", "second"), ("second", "first")] {
         if !sample.dir.path().join(format!("{part}.ready")).is_file() {
             let other_waited = sample.dir.path().join(format!("{peer}.ready")).is_file();

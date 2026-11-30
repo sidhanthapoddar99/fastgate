@@ -190,6 +190,10 @@ pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     execute(ctx, m, true)
 }
 
+fn result_reuse(m: &ArgMatches, audit: bool, guard: &Guard) -> bool {
+    !audit && matches!(guard, Guard::Required) && cache::bypass(m).is_none()
+}
+
 fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
@@ -295,6 +299,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         filter: filter.as_ref(),
                         run_id: &run_id,
                         rerun: &rerun,
+                        result_reuse: result_reuse(m, audit, &guard),
+                        matches: (!audit).then_some(m),
                         fail_fast,
                         quiet,
                         max_output,

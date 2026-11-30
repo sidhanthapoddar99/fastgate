@@ -1,6 +1,5 @@
 //! Printing: text for a person, or one JSON document. Under `--json` stdout holds the document and
-//! nothing else, and every diagnostic is inside it, so a reader that merges stderr into stdout still
-//! gets one document that parses.
+//! nothing else. Admission progress is written separately to stderr.
 
 use super::spec::{Failure, Outcome};
 use fast_gate_diag::{Diagnostic, codes::cli as code, render};
@@ -27,7 +26,7 @@ pub struct JobPacket {
     pub evidence: Option<super::worker::JobEvidence>,
 }
 
-pub(super) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
+pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
     let packed = match result {
         Ok(outcome) => outcome.into_output(
             |outcome| {

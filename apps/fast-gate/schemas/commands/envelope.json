@@ -34,6 +34,21 @@
         130
       ]
     },
+    "admission_waits": {
+      "type": "object",
+      "description": "Scheduler evidence keyed by waiting run ID. Sample times are milliseconds since this invocation began. The last check is kept even after the bounded sample history fills.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["target", "checks", "samples", "last", "omitted_samples"],
+        "properties": {
+          "target": { "type": "string" },
+          "checks": { "type": "integer", "minimum": 1 },
+          "samples": { "type": "array", "items": { "$ref": "#/$defs/admission_wait_sample" } },
+          "last": { "$ref": "#/$defs/admission_wait_sample" },
+          "omitted_samples": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
     "diagnostics": {
       "type": "array",
       "items": {
@@ -140,6 +155,20 @@
     }
   },
   "$defs": {
+    "admission_wait_sample": {
+      "type": "object",
+      "required": ["elapsed_ms", "place", "reason"],
+      "properties": {
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "place": { "type": "integer", "minimum": 0 },
+        "reason": {
+          "type": "object",
+          "description": "The blocking check and the values from that same scheduler decision. Memory amounts are bytes.",
+          "required": ["kind"],
+          "properties": { "kind": { "type": "string" } }
+        }
+      }
+    },
     "handoff_wait": {
       "type": "object",
       "additionalProperties": false,

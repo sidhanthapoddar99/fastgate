@@ -39,7 +39,10 @@ pub(super) fn reader(
     )
 }
 
-fn read_bytes(mut stream: impl Read, budget: &ByteBudget) -> Result<Vec<u8>, String> {
+pub(in crate::process) fn read_bytes(
+    mut stream: impl Read,
+    budget: &ByteBudget,
+) -> Result<Vec<u8>, String> {
     let mut chunk = [0; 8192];
     let mut output = Vec::new();
     loop {

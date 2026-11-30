@@ -10,7 +10,7 @@ use crate::jobs::output::{
 use crate::lanes::RootIdentity;
 use crate::model::{Registration, RunId};
 use fast_gate_diag::Result;
-use rustix::fd::OwnedFd;
+use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -42,6 +42,12 @@ pub struct OutputWriter {
 impl OutputWriter {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+impl AsFd for OutputWriter {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.fd.as_fd()
     }
 }
 

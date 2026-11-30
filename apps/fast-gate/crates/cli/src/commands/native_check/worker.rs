@@ -173,8 +173,11 @@ fn start(
     } else {
         Wait::yes()
     };
+    let (run, target) = (request.run.clone(), request.target.clone());
     let mut lease = queue
-        .admit(request, admit_wait, &mut |_| {})
+        .admit(request, admit_wait, &mut |verdict| {
+            ctx.admission.observe(&run, &target, verdict);
+        })
         .map_err(queue_fault)?;
     let mut stdout = report::Capture::new(report::LIMIT)?;
     let mut stderr = report::Capture::new(report::LIMIT)?;

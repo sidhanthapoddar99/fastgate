@@ -1,5 +1,6 @@
 //! Build lane primitives for the machine coordinator.
 
+pub mod capture;
 mod cargo;
 mod fs;
 mod journal;
@@ -11,6 +12,8 @@ pub(crate) use mirror::without_submounts;
 pub use cargo::{ApprovedCargo, CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
 pub use fs::RootIdentity;
 pub use journal::LaneJournal;
+#[cfg(feature = "test-machine")]
+pub use mirror::NoexecCheckout;
 pub use mirror::{
     CacheSourceUse, CachedSource, DirectoryProjection, EnteredSource, Mirror, MirrorManifest,
     MountIntent, PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange,

@@ -151,6 +151,8 @@ pub(super) struct Work<'a> {
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
     pub rerun: &'a str,
+    pub result_reuse: bool,
+    pub matches: Option<&'a clap::ArgMatches>,
     pub fail_fast: bool,
     pub quiet: bool,
     pub max_output: usize,
@@ -191,8 +193,11 @@ pub(super) fn launch(
         let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
         Wait::Until(std::time::Instant::now() + timeout)
     });
+    let (run, target) = (request.run.clone(), request.target.clone());
     let mut lease = queue
-        .admit(request, wait, &mut |_| {})
+        .admit(request, wait, &mut |verdict| {
+            ctx.admission.observe(&run, &target, verdict);
+        })
         .map_err(queue_fault)?;
     let output = rustix::fs::memfd_create(c"fast-gate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
@@ -272,10 +277,8 @@ fn request(
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
-    let cold = FIRST_MEMORY.min(ceiling);
-    // A cold child starts with a quarter of its enclosing budget so independently ready
-    // leaves can overlap. A measured estimate still asks for what the workload used.
-    let cold = queue.cold_memory_for_run(cold)?;
+    // A cold child leaves space for other ready leaves in its enclosing grant.
+    let cold = queue.cold_memory_for_run(cold_memory(queue).min(ceiling))?;
     let (memory, temp) = history.as_ref().map_or(
         (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
         |history| history.resources(cold),
@@ -303,6 +306,20 @@ fn request(
         },
         history,
     ))
+}
+
+/// Lightweight fixtures can exercise concurrent grants under a real cgroup cap.
+fn cold_memory(queue: &Queue) -> u64 {
+    if let fast_gate_queue::Probe::Fixed(_) = &queue.probe {
+        std::env::var("FG_TEST_COLD_MEMORY_MIB")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .and_then(|mib| mib.checked_mul(1 << 20))
+            .filter(|bytes| *bytes >= 256 << 20)
+            .unwrap_or(FIRST_MEMORY)
+    } else {
+        FIRST_MEMORY
+    }
 }
 
 enum Supervised {

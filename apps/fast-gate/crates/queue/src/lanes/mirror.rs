@@ -11,6 +11,8 @@ mod tree;
 pub(crate) use publication::without_submounts;
 
 pub use manifest::{MirrorManifest, Snapshot, Source};
+#[cfg(feature = "test-machine")]
+pub use publication::NoexecCheckout;
 pub(super) use publication::recover_mount;
 pub use publication::{
     CacheSourceUse, CachedSource, DirectoryProjection, EnteredSource, MountIntent,

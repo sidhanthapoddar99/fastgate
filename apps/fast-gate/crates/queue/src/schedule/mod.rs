@@ -121,6 +121,10 @@ pub enum Reason {
         available: u64,
         floor: u64,
         need: u64,
+        /// The kernel's MemAvailable before charging live and earlier grants.
+        machine_available: u64,
+        charged: u64,
+        reserve: u64,
     },
     /// A cgroup above the process that asked leaves less room than it needs, counting the runs
     /// already granted under it.

@@ -34,21 +34,21 @@ fn a_miss_beside_a_crashed_run_is_never_excused_by_a_passing_peer() {
     let cfg = config(
         &dir,
         "crash-peer.toml",
-        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\n\
+        "[share]\ncpu = \"1\"\n\n[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\n\
          [target.peer]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     );
     let out = fixture::run(
         &dir,
         home.path(),
         &[
-            "run", "all", "peer", "--config", &cfg, "--filter", "peer", "--json",
+            "run", "peer", "all", "--config", &cfg, "--filter", "peer", "--json",
         ],
         &[("PATH", &path)],
     );
     let doc = json(&out);
     assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
-    assert_eq!(doc["targets"][1]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["status"], "not_run", "{doc}");
     assert!(
         doc.to_string().contains("FG6022"),
         "the crash is named: {doc}"
@@ -71,19 +71,26 @@ fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
         ("a signal during the run", "kill -KILL $$"),
     ] {
         let tools = tempfile::tempdir().expect("temp");
+        let started = tools.path().join("nextest-started");
         let path = stand_in(
             tools.path(),
             &format!(
-                "[ \"$1 $2\" = 'nextest run' ] && {{ {run}; }}\n[ \"$1 $2\" = 'nextest list' ] && exit 101"
+                "[ \"$1 $2\" = 'nextest run' ] && {{ : > \"$FIXTURE_NEXTEST_STARTED\"; {run}; }}\n\
+                 [ \"$1 $2\" = 'nextest list' ] && exit 101"
             ),
         );
         let out = fixture::run(
             &dir,
             home.path(),
             &["run", "all", "--config", &cfg, "--json"],
-            &[("PATH", &path), ("FASTGATE_GUARD", "off")],
+            &[
+                ("PATH", &path),
+                ("FASTGATE_GUARD", "off"),
+                ("FIXTURE_NEXTEST_STARTED", started.to_str().unwrap()),
+            ],
         );
         let doc = json(&out);
+        assert!(started.is_file(), "{what}: nextest never started: {doc}");
         assert_eq!(code(&out), 3, "{what} stands beside the failed list: {doc}");
         assert!(doc["targets"][0]["wall_ms"].is_number(), "{what}: {doc}");
         assert!(
@@ -282,7 +289,7 @@ fn a_malformed_report_on_a_missed_target_cannot_hide_behind_its_peer() {
     let cfg = config(
         &dir,
         "broken-report-miss.toml",
-        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\
+        "[share]\ncpu = \"1\"\n\n[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\
          [target.peer]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     );
     let (home, _tools, path) = with_cargo(&format!(
@@ -292,14 +299,14 @@ fn a_malformed_report_on_a_missed_target_cannot_hide_behind_its_peer() {
         &dir,
         home.path(),
         &[
-            "run", "all", "peer", "--config", &cfg, "--filter", "peer", "--json",
+            "run", "peer", "all", "--config", &cfg, "--filter", "peer", "--json",
         ],
         &[("PATH", &path)],
     );
     let doc = json(&out);
     assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
-    assert_eq!(doc["targets"][1]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["status"], "not_run", "{doc}");
     assert!(doc.to_string().contains("FG6021"), "{doc}");
 }
 

@@ -129,7 +129,7 @@ fn an_expired_job_cannot_reserve_a_lock_while_its_waiter_is_stalled() {
             dir.path(),
         )
         .expect("register invocation");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(1);
     ledger
         .register_job(
             old_id.clone(),

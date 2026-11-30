@@ -13,7 +13,7 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub reserve_cpu: Amount,
-    pub reserve_memory: Amount,
+    pub reserve_memory: Option<Amount>,
     pub memory_floor: Amount,
     pub disk_floor: Amount,
     /// A percentage of fast-gate's budget.
@@ -33,7 +33,11 @@ impl Limits {
         let starve = &r.starve_after.value;
         Ok(Self {
             reserve_cpu: parse(&r.cpu.value, Unit::Threads, "reserve.cpu")?,
-            reserve_memory: parse(&r.memory.value, Unit::Memory, "reserve.memory")?,
+            reserve_memory: r
+                .memory
+                .as_ref()
+                .map(|setting| parse(&setting.value, Unit::Memory, "reserve.memory"))
+                .transpose()?,
             memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
             disk_floor: parse(&r.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
             edit_lane: lane,
@@ -42,12 +46,25 @@ impl Limits {
         })
     }
 
+    pub(crate) fn reserve_bytes(&self, total: u64) -> u64 {
+        const DEFAULT_CAP: u64 = 8 << 30;
+        self.reserve_memory.map_or_else(
+            || {
+                Amount::Percent(20)
+                    .of(total)
+                    .min(DEFAULT_CAP)
+                    .max(self.memory_floor.of(total))
+            },
+            |explicit| explicit.of(total),
+        )
+    }
+
     /// The budget these limits leave on `machine`. A reserve that leaves no thread or no memory,
     /// or an edit lane of the whole budget, is an error, because some run would wait forever.
     pub fn budget(&self, machine: &Machine) -> fast_gate_diag::Result<Budget> {
         let threads_total = u64::from(machine.threads);
         let reserve_threads = self.reserve_threads(threads_total);
-        let reserve_memory = self.reserve_memory.of(machine.memory_total);
+        let reserve_memory = self.reserve_bytes(machine.memory_total);
         let threads = threads_total - reserve_threads;
         let memory = machine.memory_total.saturating_sub(reserve_memory);
         if threads == 0 || memory == 0 {
@@ -229,7 +246,7 @@ mod tests {
     fn a_stricter_reserve_keeps_the_lanes_share_and_leaves_suites_theirs() {
         let limits = Limits {
             reserve_cpu: Amount::Count(0),
-            reserve_memory: Amount::Count(0),
+            reserve_memory: Some(Amount::Count(0)),
             memory_floor: Amount::Count(0),
             disk_floor: Amount::Count(0),
             edit_lane: 15,
@@ -262,7 +279,7 @@ mod tests {
         assert_eq!((b.threads, b.reserve_threads), (24, 8));
         assert_eq!(b.lane_threads, 4);
         assert_eq!(b.floor, 3 << 29);
-        assert!(b.memory < 123 << 30 && b.memory > 98 << 30, "{}", b.memory);
+        assert_eq!(b.memory, 115 << 30);
         assert_eq!(b.starve_after_ms, 600_000);
     }
 
@@ -297,17 +314,57 @@ mod tests {
             .budget(&machine(8, 16))
             .expect("a percentage keeps one thread");
         assert_eq!(b.threads, 1);
-        r.memory.value = "100%".into();
+        r.memory = Some(fast_gate_config::de::Sourced::default_value("100%".into()));
         let limits = Limits::from_config(&r).expect("parses");
         let d = limits.budget(&machine(8, 16)).expect_err("no memory left");
         assert_eq!(d.code.id, code::NO_BUDGET.id);
-        r.memory.value = "20%".into();
+        r.memory = Some(fast_gate_config::de::Sourced::default_value("20%".into()));
         r.cpu.value = "64".into();
         let d = Limits::from_config(&r)
             .expect("parses")
             .budget(&machine(8, 16))
             .expect_err("more than the machine");
         assert_eq!(d.code.id, code::NO_BUDGET.id);
+    }
+
+    #[test]
+    fn the_default_reserve_is_capped_and_still_honors_the_floor() {
+        const GIB: u64 = 1 << 30;
+        let mut reserve = Reserve::default();
+        let sizes = [(16, (16 * GIB).div_ceil(5)), (40, 8 * GIB), (128, 8 * GIB)];
+        for (total, expected) in sizes {
+            let limit = Limits::from_config(&reserve).unwrap();
+            assert_eq!(
+                limit.budget(&machine(32, total)).unwrap().reserve_memory,
+                expected
+            );
+        }
+        reserve.memory_floor.value = "10GiB".into();
+        let budget = Limits::from_config(&reserve)
+            .unwrap()
+            .budget(&machine(32, 128))
+            .unwrap();
+        assert_eq!((budget.reserve_memory, budget.floor), (10 * GIB, 10 * GIB));
+    }
+
+    #[test]
+    fn a_configured_twenty_percent_or_zero_remains_explicit() {
+        const GIB: u64 = 1 << 30;
+        let dir = tempfile::tempdir().unwrap();
+        for (value, expected) in [("20%", (128 * GIB).div_ceil(5)), ("0GiB", 0)] {
+            std::fs::write(
+                dir.path().join("config.toml"),
+                format!("[reserve]\nmemory = \"{value}\"\n"),
+            )
+            .unwrap();
+            let loaded = fast_gate_config::load_global(dir.path()).unwrap();
+            let budget = Limits::from_config(&loaded.global.reserve)
+                .unwrap()
+                .budget(&machine(32, 128))
+                .unwrap();
+            assert_eq!(budget.reserve_memory, expected);
+            assert_eq!(budget.floor, 3 * GIB / 2);
+        }
     }
 
     #[test]

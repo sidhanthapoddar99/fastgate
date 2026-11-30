@@ -23,6 +23,8 @@ pub struct Note<'a> {
 pub enum Decision {
     Bypassed,
     Unkeyable,
+    Hit,
+    Miss,
 }
 
 pub fn bypass(m: &ArgMatches) -> Option<&'static str> {
