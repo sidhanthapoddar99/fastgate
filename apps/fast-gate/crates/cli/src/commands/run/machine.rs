@@ -187,8 +187,12 @@ pub(super) fn launch(
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
+    let wait = queue.child_memory_budget().map_or_else(Wait::yes, |_| {
+        let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
+        Wait::Until(std::time::Instant::now() + timeout)
+    });
     let mut lease = queue
-        .admit(request, Wait::yes(), &mut |_| {})
+        .admit(request, wait, &mut |_| {})
         .map_err(queue_fault)?;
     let output = rustix::fs::memfd_create(c"fast-gate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
@@ -263,11 +267,14 @@ fn request(
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
     let cold = FIRST_MEMORY.min(ceiling);
+    // A cold child starts with a quarter of its enclosing budget so independently ready
+    // leaves can overlap. A measured estimate still asks for what the workload used.
+    let cold = queue.child_memory_budget().map_or(cold, |memory| cold.min((memory / 4).max(1)));
     let (memory, temp) = history.as_ref().map_or(
         (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
         |history| history.resources(cold),
     );
-    let memory = memory.max(256 << 20).min(ceiling);
+    let memory = memory.max(cold.min(256 << 20)).min(ceiling);
     Ok((
         Request {
             run: RunId::new(work.run_id)?,

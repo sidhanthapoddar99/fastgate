@@ -93,6 +93,7 @@
             "damaged",
             "stalled",
             "unprobed",
+            "parent-grant",
             "share-threads",
             "share-memory"
           ]

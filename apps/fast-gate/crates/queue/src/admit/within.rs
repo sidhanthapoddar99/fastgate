@@ -151,7 +151,7 @@ fn enclosing<'a>(
     scan.leases
         .iter()
         .map(|l| &l.lease)
-        .find(|l| l.run() == &parent.run && l.ticket.seq == parent.seq)
+        .find(|l| l.ticket.registration() == *parent)
         .ok_or_else(|| {
             Box::new(Diagnostic::error(
                 &code::UNREADABLE_ENTRY,
@@ -166,12 +166,12 @@ fn enclosing<'a>(
 fn parent_claims<'a>(scan: &'a Scan, parent: &'a Registration) -> impl Iterator<Item = &'a Ask> {
     scan.leases
         .iter()
-        .filter(move |l| l.lease.ticket.parent.as_ref() == Some(parent))
+        .filter(move |l| l.lease.ticket.supplemental_parent() == Some(parent))
         .map(|l| &l.lease.ticket.ask)
 }
 
 pub(super) fn project_claim(mut ticket: Ticket, scan: &Scan) -> fast_gate_diag::Result<Ticket> {
-    let Some(parent) = &ticket.parent else {
+    let Some(parent) = ticket.supplemental_parent() else {
         return Ok(ticket);
     };
     let outer = enclosing(scan, parent)?;

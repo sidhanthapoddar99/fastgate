@@ -109,6 +109,19 @@ impl JobLedger {
 
     /// Drain the old planner before enabling durable output accounting.
     pub fn activate_outputs(&self) -> Result<JobLedger> {
+        self.outputs(true)
+    }
+
+    /// Establish the current format before granting a new outer run. A nested prepare job
+    /// cannot replace a format while its own parent still holds a grant there.
+    pub fn outputs_for_outer_run(&self) -> Result<JobLedger> {
+        if super::private_runtime().is_some() {
+            return Ok(self.clone());
+        }
+        self.outputs(false)
+    }
+
+    fn outputs(&self, required: bool) -> Result<JobLedger> {
         let Activation::Active(jobs) = &self.active else {
             self.verify_active()?;
             return Ok(self.clone());
@@ -127,7 +140,15 @@ impl JobLedger {
         let bytes = encode(&paths.manifest, &ledger.active)?;
         let transition = super::staged::Prepared::new(paths.manifest.clone(), bytes, end, false)?;
         let a = self.admission_until(end)?;
-        self.require_idle_output_upgrade(&a)?;
+        if let Some(why) = self.output_upgrade_blocker(&a)? {
+            if required {
+                return Err(uncertain(&why));
+            }
+            return Ok(self.clone());
+        }
+        if !required && self.has_live_coordinator()? {
+            return Ok(self.clone());
+        }
         if Live::read(&self.legacy, ledger.root())? != ledger.live {
             return Err(uncertain("the staged output ledger was replaced"));
         }
@@ -146,20 +167,20 @@ impl JobLedger {
         Ok(ledger)
     }
 
-    fn require_idle_output_upgrade(&self, _: &Admission) -> Result<()> {
+    fn output_upgrade_blocker(&self, _: &Admission) -> Result<Option<String>> {
         let current = self.store()?;
         let scan = current.scan()?;
         if let Some(run) = scan.leases.first() {
-            return Err(uncertain(&format!(
+            return Ok(Some(format!(
                 "format 2 still holds the lease {}",
                 run.lease.run()
             )));
         }
         if !scan.retiring.is_empty() || scan.damaged.iter().any(|entry| entry.lease) {
-            return Err(uncertain("format 2 has a retiring or ambiguous lease"));
+            return Ok(Some("format 2 has a retiring or ambiguous lease".into()));
         }
         // Dead entries stay in the old fenced layout.
-        Ok(())
+        Ok(None)
     }
 
     pub(super) fn open_active(legacy: &Store) -> Result<Option<Self>> {

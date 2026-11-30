@@ -1,6 +1,7 @@
 //! Asking for a share of the machine: take a lease now if the plan grants one, else wait in the
 //! queue with a ticket until it does.
 
+mod child;
 mod estimate;
 mod job;
 mod pending;
@@ -111,6 +112,7 @@ pub struct Queue {
     pub cgroups: Vec<PathBuf>,
     /// Output locations known to the caller in addition to the queue and the checkout.
     pub disk_paths: Vec<PathBuf>,
+    parent: Option<child::Parent>,
 }
 
 impl Queue {
@@ -133,6 +135,7 @@ impl Queue {
             scopes: true,
             cgroups,
             disk_paths: Vec::new(),
+            parent: None,
         }
     }
 
@@ -210,10 +213,12 @@ impl Queue {
     ) -> fast_gate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         wait.check(&req.run)?;
-        match lease::inherited(self)? {
-            Some(outer) => self.within(outer, req, wait, waiting),
-            None => self.take(req, None, WaitFor::Run(wait), waiting),
+        if self.parent.is_none()
+            && let Some(outer) = lease::inherited(self)?
+        {
+            return self.within(outer, req, wait, waiting);
         }
+        self.take(req, None, WaitFor::Run(wait), waiting)
     }
 
     /// Registers `run` under the admission lock: refuses an ID already in the queue, and clears
@@ -377,7 +382,7 @@ impl Queue {
         floor: u64,
         started: Instant,
     ) -> fast_gate_diag::Result<Lease> {
-        let held = if let Some(parent) = &record.ticket.parent {
+        let held = if let Some(parent) = record.ticket.supplemental_parent() {
             let mut launch = self.store.registered_launch(parent)?;
             launch.registered = Some(record.ticket.seq);
             launch.ack = None;

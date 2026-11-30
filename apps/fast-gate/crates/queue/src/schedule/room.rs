@@ -7,7 +7,7 @@
 //!   the floor and the memory reserve after the ask. Independent usage reads cannot credit a
 //!   grant: the kernel may already have returned those bytes to available memory.
 
-use super::{Live, Reason};
+use super::{Live, Reason, child::Children};
 use crate::machine::Machine;
 use crate::model::{Budget, Cap, Class, LockMode, Registration, Ticket};
 use std::collections::BTreeMap;
@@ -46,6 +46,7 @@ pub struct Room {
     whole: (i64, i64, i64, i64),
     pressure: Option<f64>,
     projects: BTreeMap<String, ProjectShare>,
+    children: Children,
     slots: BTreeMap<String, (i64, i64)>,
     locks: BTreeMap<String, (u32, bool)>,
 }
@@ -84,10 +85,12 @@ impl Room {
     pub fn new(budget: &Budget, machine: &Machine, leases: &[Live]) -> Self {
         let held_threads: i64 = leases
             .iter()
+            .filter(|l| l.lease.ticket.allocation_parent().is_none())
             .map(|l| i64::from(l.lease.grant.threads))
             .sum();
         let held_memory = leases
             .iter()
+            .filter(|l| l.lease.ticket.allocation_parent().is_none())
             .map(Live::charged)
             .map(as_i64)
             .fold(0_i64, i64::saturating_add);
@@ -117,6 +120,7 @@ impl Room {
             ),
             pressure: machine.memory_full10,
             projects: BTreeMap::new(),
+            children: Children::from_live(leases),
             slots: BTreeMap::new(),
             locks: BTreeMap::new(),
         };
@@ -133,17 +137,27 @@ impl Room {
         threads: i64,
         memory: i64,
     ) {
-        self.threads = self.threads.saturating_sub(threads);
-        self.ledger_threads = self.ledger_threads.saturating_sub(threads);
-        self.memory = self.memory.saturating_sub(memory);
-        self.live = self.live.saturating_sub(memory);
+        let (project_covered, checkout_covered) = self
+            .children
+            .output_room(debit, threads, memory)
+            .unwrap_or_else(|| {
+                self.threads = self.threads.saturating_sub(threads);
+                self.ledger_threads = self.ledger_threads.saturating_sub(threads);
+                self.memory = self.memory.saturating_sub(memory);
+                self.live = self.live.saturating_sub(memory);
+                (false, false)
+            });
         let project = self.projects.entry(debit.project.clone()).or_default();
-        project.total.charge(threads, memory);
-        project
-            .checkouts
-            .entry(debit.checkout.clone())
-            .or_default()
-            .charge(threads, memory);
+        if !project_covered {
+            project.total.charge(threads, memory);
+        }
+        if !checkout_covered {
+            project
+                .checkouts
+                .entry(debit.checkout.clone())
+                .or_default()
+                .charge(threads, memory);
+        }
     }
 
     pub(super) fn build_memory_room(&self) -> u64 {
@@ -212,10 +226,23 @@ impl Room {
     pub(super) fn alone_blocks(&self, t: &Ticket) -> Option<Reason> {
         self.alone
             .as_ref()
-            .filter(|owner| t.parent.as_ref() != Some(owner))
+            .filter(|owner| !self.children.has_ancestor(t, owner))
             .map(|owner| Reason::BehindAlone {
                 run: owner.run.clone(),
             })
+    }
+
+    pub(super) fn fit_child(
+        &self,
+        t: &Ticket,
+        parent: &Registration,
+        hard_max: u64,
+    ) -> Result<u32, Reason> {
+        if let Some(reason) = self.alone_blocks(t) {
+            return Err(reason);
+        }
+        let threads = self.children.fit(t, parent, hard_max)?;
+        self.fit_claims(t, threads)
     }
 
     fn fit(&self, t: &Ticket, share_lane: bool) -> Result<u32, Reason> {
@@ -252,6 +279,10 @@ impl Room {
                 free: memory.max(0) as u64,
             });
         }
+        self.fit_claims(t, threads)
+    }
+
+    fn fit_claims(&self, t: &Ticket, threads: i64) -> Result<u32, Reason> {
         let threads = threads.min(self.share_fits(t)?);
         let threads = self.slot_threads(t, threads.min(i64::from(t.ask.threads_max)))?;
         self.claims_fit(t)?;
@@ -309,9 +340,14 @@ impl Room {
             .copied()
             .unwrap_or_default()
             .free(t.checkout_cap, &self.budget);
+        let credit = self.children.share_credit(t);
         let (threads, memory) = (
-            project_threads.min(local_threads),
-            project_memory.min(local_memory),
+            project_threads
+                .saturating_add(i64::from(credit.project.0))
+                .min(local_threads.saturating_add(i64::from(credit.checkout.0))),
+            project_memory
+                .saturating_add(as_i64(credit.project.1))
+                .min(local_memory.saturating_add(as_i64(credit.checkout.1))),
         );
         if threads < i64::from(t.ask.threads_min) {
             return Err(Reason::ShareThreads {
@@ -410,28 +446,37 @@ impl Room {
     /// when this room was made.
     pub fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
         self.busy |= !t.ask.claims_only();
-        if t.ask.alone {
+        let top = t.allocation_parent().is_none();
+        if t.ask.alone && top {
             self.alone = Some(t.registration());
         }
-        let (threads, memory) = (i64::from(threads), as_i64(memory));
+        let (project_covered, checkout_covered) = self.children.coverage(t);
         if new {
+            self.children.take(t, threads, memory);
+        }
+        let (threads, memory) = (i64::from(threads), as_i64(memory));
+        if new && top {
             self.threads -= threads;
             self.ledger_threads -= threads;
             self.memory -= memory;
             self.live -= memory;
         }
-        if t.who.class == Class::Edit {
+        if top && t.who.class == Class::Edit {
             self.lane_threads -= threads;
             self.lane_memory -= memory;
         }
         self.note_share(t);
         let project = self.projects.entry(t.who.project.clone()).or_default();
-        project.total.charge(threads, memory);
-        project
-            .checkouts
-            .entry(t.who.worktree.clone())
-            .or_default()
-            .charge(threads, memory);
+        if !project_covered {
+            project.total.charge(threads, memory);
+        }
+        if !checkout_covered {
+            project
+                .checkouts
+                .entry(t.who.worktree.clone())
+                .or_default()
+                .charge(threads, memory);
+        }
         for (name, slot) in &t.ask.slots {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
             s.0 += i64::from(slot.taken(threads as u32));
@@ -481,7 +526,11 @@ impl Room {
 /// seconds, never the one-minute load average, which lags and would let a reserve be
 /// overcommitted for a minute.
 fn others_threads(machine: &Machine, leases: &[Live]) -> i64 {
-    let ours: f64 = leases.iter().filter_map(|l| l.cpu_threads).sum();
+    let ours: f64 = leases
+        .iter()
+        .filter(|l| l.lease.ticket.allocation_parent().is_none())
+        .filter_map(|l| l.cpu_threads)
+        .sum();
     (machine.busy_threads - ours).max(0.0).ceil() as i64
 }
 

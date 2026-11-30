@@ -53,7 +53,8 @@ impl<'a> OutputRoom<'a> {
     }
 
     fn for_reader(reserve: &Reserve<'_>, waiter: &Waiter) -> bool {
-        reserve.debit.readers.contains(&waiter.ticket.run)
+        waiter.ticket.allocation_parent() == reserve.debit.parent.as_ref()
+            && reserve.debit.readers.contains(&waiter.ticket.run)
             && waiter.ticket.output_bindings.reads.first() == Some(&reserve.debit.generation)
     }
 

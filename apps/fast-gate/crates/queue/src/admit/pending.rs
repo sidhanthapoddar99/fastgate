@@ -83,6 +83,9 @@ impl Queue {
         let started = Instant::now();
         waiting_for.check(&req.run)?;
         let deadline = waiting_for.mode().deadline();
+        if parent.is_none() {
+            self.check_child_request(&req)?;
+        }
         let slice = match parent {
             Some(_) => None,
             None => crate::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
@@ -90,8 +93,22 @@ impl Queue {
         let mut own = crate::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
         own.parent = parent;
         own.output_bindings = outputs;
-        if own.parent.is_some() {
+        if own.supplemental_parent().is_some() {
             own.bounds.clear();
+        } else if let Some(parent) = &self.parent {
+            if !slice
+                .as_ref()
+                .is_some_and(|slice| slice.dir().starts_with(&parent.dir))
+            {
+                return Err(internal(
+                    "a child allocation requires a guarded slice beneath its grant",
+                ));
+            }
+            own.parent = Some(parent.registration.clone());
+            own.needs.push(model::CHILD_ALLOCATION.to_owned());
+            if !own.bounds.contains(&parent.dir) {
+                own.bounds.push(parent.dir.clone());
+            }
         }
         let disk_reader = crate::disk::ProbeReader::default();
         if let Some(policy) = &own.disk {
@@ -259,7 +276,11 @@ impl Queue {
         admission
             .release()
             .map_err(|error| internal(&error.to_string()))?;
-        let short = cache_shortfall(&reason);
+        let short = if pending.ticket.allocation_parent().is_none() {
+            cache_shortfall(&reason)
+        } else {
+            0
+        };
         if short > 0 && !*tried_reclaim {
             *tried_reclaim = true;
             if crate::builds::idle_for_admission(&self.store, short) {
@@ -289,6 +310,7 @@ impl Queue {
         if waiting_for.job().is_some() && self.store.read_ticket(&t.run)?.as_ref() != Some(t) {
             return Err(internal("the job's ticket changed before admission"));
         }
+        self.verify_child_ticket(t)?;
         // An enclosing limit can change after a ticket is published.
         if let Some(why) = above_bound(t)? {
             return Err(Box::new(Diagnostic::error(

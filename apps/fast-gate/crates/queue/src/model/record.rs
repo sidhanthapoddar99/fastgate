@@ -17,7 +17,9 @@ pub const FORMAT: u32 = 1;
 /// writer lists each one its record uses in `needs`; a reader that finds one it does not know reads
 /// the record as damaged, which holds every waiter, rather than plan without it. So a later version
 /// that adds a rule every admitter must keep can share the queue with this one safely.
-pub const KNOWN_NEEDS: &[&str] = &[ALONE, CHECKOUT_CAP, SHARE_PERCENT];
+pub const KNOWN_NEEDS: &[&str] = &[ALONE, CHECKOUT_CAP, SHARE_PERCENT, CHILD_ALLOCATION];
+
+pub(crate) const CHILD_ALLOCATION: &str = "child-allocation";
 
 pub(crate) const CHECKOUT_CAP: &str = "checkout-cap";
 pub(crate) const SHARE_PERCENT: &str = "share-percent";
@@ -299,7 +301,7 @@ pub struct Ticket {
     /// The budget this waiter is allowed to accept, even when a different caller is planning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<super::WaitingPolicy>,
-    /// A zero-width claim belongs to this enclosing registration.
+    /// The enclosing registration owns this claim or funds its separately launched allocation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<Registration>,
     /// The features its readers must know to plan with it, from [`KNOWN_NEEDS`] for this version.
@@ -308,6 +310,14 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    pub(crate) fn allocation_parent(&self) -> Option<&Registration> {
+        self.parent.as_ref().filter(|_| !self.ask.claims_only())
+    }
+
+    pub(crate) fn supplemental_parent(&self) -> Option<&Registration> {
+        self.parent.as_ref().filter(|_| self.ask.claims_only())
+    }
+
     /// Durable registration order. Older, unnumbered tickets precede numbered ones and use time
     /// among themselves.
     pub fn arrival(&self) -> (u64, u64, &RunId) {

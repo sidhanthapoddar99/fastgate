@@ -4,6 +4,7 @@
 //! Every waiting process runs [`plan`] on the same files under the admission lock, and starts only
 //! when the plan grants its own ticket, so the queue keeps one order with no daemon to hold it.
 
+mod child;
 mod order;
 mod outputs;
 mod room;
@@ -137,6 +138,10 @@ pub enum Reason {
     Unprobed {
         why: String,
     },
+    /// The registration whose own grant should fund this child is no longer available.
+    ParentGrant {
+        run: RunId,
+    },
     /// Its project's share leaves fewer threads than it needs.
     ShareThreads {
         need: u32,
@@ -246,7 +251,7 @@ fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
 }
 
 fn nested_claim(ticket: &Ticket) -> bool {
-    ticket.parent.is_some() && ticket.ask.claims_only()
+    ticket.parent.is_some()
 }
 
 /// A conflict that would remain after every live grant drains. Held or stalled tickets do not
@@ -324,8 +329,7 @@ pub(crate) fn plan_with_outputs(
         let mut adjusted;
         let w = match w
             .ticket
-            .parent
-            .as_ref()
+            .supplemental_parent()
             .and_then(|parent| claims.get(parent))
         {
             Some(previous) => {
@@ -356,13 +360,14 @@ pub(crate) fn plan_with_outputs(
         walk.share_edit_lane(w, starved, edits);
         let verdict = outputs.decide(&mut walk, w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
+            && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
             && let Some(p) = policy
         {
             kept.push(p.kept);
         }
         if matches!(verdict, Verdict::Granted { .. })
-            && let Some(parent) = &w.ticket.parent
+            && let Some(parent) = w.ticket.supplemental_parent()
         {
             claims
                 .entry(parent.clone())

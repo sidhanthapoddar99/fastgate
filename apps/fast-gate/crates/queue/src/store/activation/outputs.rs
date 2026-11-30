@@ -4,6 +4,20 @@ use crate::{Wait, model::Amount};
 use std::process::Command;
 
 #[test]
+fn an_outer_run_upgrades_the_layout_after_its_older_coordinators_have_drained() {
+    let dir = tempfile::tempdir().expect("private queue");
+    let v2 = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+    let invocation = v2
+        .register_invocation(RunId::new("preparing").unwrap(), dir.path())
+        .unwrap();
+    assert_eq!(v2.outputs(false).unwrap().root(), v2.root());
+    v2.drain_invocation(&invocation).unwrap();
+    let v3 = v2.outputs(false).unwrap();
+    assert!(v3.outputs_enabled());
+    assert!(v2.admission().is_err());
+}
+
+#[test]
 fn output_activation_drains_the_old_layout_and_fences_its_handles() {
     let dir = tempfile::tempdir().expect("private queue");
     let v1 = Store::at(dir.path()).expect("legacy layout");

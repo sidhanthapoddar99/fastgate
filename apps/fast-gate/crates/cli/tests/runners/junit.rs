@@ -11,18 +11,18 @@ fn run(s: &Sample, script: &str) -> (Value, i32) {
     (doc, exit)
 }
 
-fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32, Duration) {
+fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32, Option<Duration>) {
     let path = s.dir.path().join("junit.toml");
     let text = format!(
         "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"30s\"\n{keys}",
         script.replace('\\', "\\\\").replace('"', "\\\"")
     );
     std::fs::write(&path, text).expect("write");
-    let (out, took) = s.timed_run(
-        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-        &[],
-    );
-    let doc = serde_json::from_slice(&out.stdout).expect("run document");
+    let out = s.run(&["run", "--config", path.to_str().expect("UTF-8"), "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("run document");
+    let took = doc["targets"][0]["wall_ms"]
+        .as_f64()
+        .map(|ms| Duration::from_secs_f64(ms / 1_000.0));
     (doc, code(&out), took)
 }
 
@@ -168,7 +168,7 @@ fn a_command_stopped_at_its_timeout_is_never_green_whatever_its_report_says() {
     assert_eq!(exit, 3, "{doc}");
     assert_ne!(doc["targets"][0]["status"], "passed");
     assert!(
-        took < Duration::from_secs(20),
+        took.expect("the admitted target reported its wall time") < Duration::from_secs(20),
         "the timeout did not stop it"
     );
 }

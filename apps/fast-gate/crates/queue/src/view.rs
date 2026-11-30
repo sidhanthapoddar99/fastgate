@@ -177,6 +177,7 @@ impl Queue {
     fn ends(&self, leases: &[Live]) -> Vec<(Option<u64>, u32, u64)> {
         leases
             .iter()
+            .filter(|live| live.lease.ticket.allocation_parent().is_none())
             .map(|l| {
                 let who = &l.lease.ticket.who;
                 let left = self
@@ -376,6 +377,7 @@ pub fn reason_text(r: &Reason) -> String {
             .collect::<Vec<_>>()
             .join(". "),
         Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
+        Reason::ParentGrant { run } => format!("the enclosing grant for {run} is unavailable"),
         Reason::ShareThreads { need, free } => {
             format!("it needs {need} threads and its project's share leaves {free}")
         }

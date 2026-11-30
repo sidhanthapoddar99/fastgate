@@ -12,6 +12,10 @@ impl Queue {
     /// Lowers `req`'s memory ask, an estimate, to the most it could be granted here: its budget, its
     /// project's share, and every cgroup above this process. Returns the warning when it lowered it.
     pub fn fit_estimate(&self, req: &mut Request) -> fast_gate_diag::Result<Option<Diagnostic>> {
+        if self.parent.is_some() {
+            // A measured child request that exceeds its ancestor is a permanent refusal.
+            return Ok(None);
+        }
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (_, budget_max) = schedule::most(

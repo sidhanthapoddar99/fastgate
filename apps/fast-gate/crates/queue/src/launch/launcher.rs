@@ -681,13 +681,15 @@ impl Call {
             return Err("the registration does not own this launch".into());
         }
         let path = store.lease_path(&self.registration.run);
-        let holder = store
+        let lease = store
             .read_lease(&path)
             .map_err(|d| d.cause)?
             .filter(|lease| lease.ticket.registration() == self.registration)
-            .ok_or("the launch lease disappeared")?
-            .ticket
-            .who;
+            .ok_or("the launch lease disappeared")?;
+        store
+            .verify_child_authorization(&lease.ticket)
+            .map_err(|d| d.cause)?;
+        let holder = &lease.ticket.who;
         let alive = procs::running(holder.pid, holder.pid_start)
             .map_err(|why| format!("the starter could not be verified: {why}"))?;
         if !alive || crate::store::liveness(&path) != crate::store::Liveness::Alive {

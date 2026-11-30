@@ -160,6 +160,8 @@ pub(super) fn dispatch(
     let ledger = queue.store.activate_jobs()?;
     let ledger = if selection.prepare.is_some() {
         ledger.activate_outputs()?
+    } else if queue.child_memory_budget().is_none() {
+        ledger.outputs_for_outer_run()?
     } else {
         ledger
     };

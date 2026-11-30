@@ -33,10 +33,10 @@ pub(super) fn run(
 ) -> Result<Outcome, Failure> {
     let home = fast_gate_home::Home::open(&fast_gate_home::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
-    let (queue, mut warnings) = queue::open_for(&home)?;
+    let (mut queue, mut warnings) = queue::open_for(&home)?;
     warnings.extend(home.warnings().iter().cloned());
     let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
-    match queue.enclosing()? {
+    match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
             Ok(check(ctx.json, reference, loaded, pick, observed, &lease)?
@@ -166,8 +166,13 @@ fn start(
     seal: &str,
 ) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
     let warnings = queue.fit_estimate(&mut request).map_err(queue_fault)?;
+    let admit_wait = if queue.child_memory_budget().is_some() {
+        Wait::Until(std::time::Instant::now() + wait)
+    } else {
+        Wait::yes()
+    };
     let mut lease = queue
-        .admit(request, Wait::yes(), &mut |_| {})
+        .admit(request, admit_wait, &mut |_| {})
         .map_err(queue_fault)?;
     let mut stdout = report::Capture::new(report::LIMIT)?;
     let mut stderr = report::Capture::new(report::LIMIT)?;

@@ -20,6 +20,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
         };
         let sum = leases
             .iter()
+            .filter(|l| l.lease.ticket.allocation_parent().is_none())
             .filter(under)
             .map(Live::charged)
             .fold(0_u64, u64::saturating_add);
@@ -93,7 +94,11 @@ impl Walk {
 
     pub(super) fn decide_funded(&mut self, w: &Waiter, place: usize) -> Verdict {
         // The funded locks already belong to this generation. Other live grants still bind.
-        let result = bounds(w, &self.spent).and_then(|()| self.room.fits(&w.ticket));
+        let result = if let Some(parent) = w.ticket.allocation_parent() {
+            self.check_child(w, parent)
+        } else {
+            bounds(w, &self.spent).and_then(|()| self.room.fits(&w.ticket))
+        };
         self.finish(w, place, result, None)
     }
 
@@ -108,8 +113,10 @@ impl Walk {
         match check {
             Ok(threads) => {
                 self.room.take(t, threads, t.ask.memory, true);
-                for b in &w.bounds {
-                    *self.spent.entry(b.dir.clone()).or_default() += t.ask.memory;
+                if t.allocation_parent().is_none() {
+                    for b in &w.bounds {
+                        *self.spent.entry(b.dir.clone()).or_default() += t.ask.memory;
+                    }
                 }
                 Verdict::Granted {
                     threads,
@@ -197,7 +204,10 @@ impl Walk {
         let t = &w.ticket;
         // The nested pass sees live grants and the claims granted earlier in that pass.
         // An outside waiter owns nothing until the parent and its children can finish.
-        if super::nested_claim(t) {
+        if let Some(parent) = t.allocation_parent() {
+            return self.check_child(w, parent);
+        }
+        if t.supplemental_parent().is_some() {
             return self.room.fits(t);
         }
         bounds(w, &self.spent)?;
@@ -218,6 +228,17 @@ impl Walk {
             Some(lane) if !ahead.reserves(t) => Ok(lane),
             _ => Err(behind()),
         }
+    }
+
+    fn check_child(&self, w: &Waiter, parent: &crate::model::Registration) -> Result<u32, Reason> {
+        bounds(w, &BTreeMap::new())?;
+        let hard_max = w
+            .bounds
+            .iter()
+            .filter_map(|bound| bound.read.as_ref().ok().map(|m| m.max))
+            .min()
+            .unwrap_or(u64::MAX);
+        self.room.fit_child(&w.ticket, parent, hard_max)
     }
 
     /// Whether a run that asked earlier waits for a lock `t` asks for in a mode that conflicts:
@@ -248,7 +269,8 @@ impl Walk {
         let t = &w.ticket;
         let mut room = self.room.clone();
         room.set_budget(budget);
-        !t.ask.claims_only()
+        t.parent.is_none()
+            && !t.ask.claims_only()
             && room.fits_before_sharing(t).is_ok_and(|threads| {
                 ahead.is_none_or(|ahead| !ahead.reserves(t) && room.in_lane(t, threads).is_some())
             })

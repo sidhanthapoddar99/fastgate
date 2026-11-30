@@ -278,7 +278,7 @@ impl Store {
         ledger.stops_job(job.invocation(), registration)
     }
 
-    pub(super) fn granted_job(
+    pub(crate) fn granted_job(
         &self,
         registration: &Registration,
     ) -> Result<Option<(&JobLedger, Job)>> {

@@ -192,9 +192,10 @@ pub(crate) fn registered_policies<'a>(
 ) -> impl Iterator<Item = &'a Policy> {
     leases.iter().filter_map(|live| {
         let ticket = &live.lease.ticket;
-        (ticket.registration() == *registration || ticket.parent.as_ref() == Some(registration))
-            .then_some(ticket.disk.as_ref())
-            .flatten()
+        (ticket.registration() == *registration
+            || ticket.supplemental_parent() == Some(registration))
+        .then_some(ticket.disk.as_ref())
+        .flatten()
     })
 }
 
