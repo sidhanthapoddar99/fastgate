@@ -1,7 +1,7 @@
 //! Ticket publication and one planning attempt, shared by both admission APIs.
 
 use super::above_bound;
-use super::{Queue, Request, WaitFor, cancelled, internal, replan_after_cache, within, would_wait};
+use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
 use crate::model::{self, Grant, Registration, Ticket, now_ms};
 use crate::schedule::Verdict;
@@ -24,7 +24,7 @@ pub(super) enum Step {
 
 enum Planned {
     Grant(Box<Offer>),
-    Wait(Verdict, Duration),
+    Wait(Verdict),
 }
 
 #[derive(PartialEq, Eq)]
@@ -185,11 +185,19 @@ impl Queue {
         disk: &crate::disk::ProbeSet,
     ) -> Result<Step> {
         let run = &pending.ticket.run;
+        let mut tried_reclaim = false;
         loop {
             let a = waiting_for.admission(&self.store, run)?;
             let offer = match self.plan_step(&a, pending, waiting_for, disk)? {
                 Planned::Grant(offer) => offer,
-                Planned::Wait(reason, poll) => return Ok(Step::Waits(reason, poll)),
+                Planned::Wait(reason) => {
+                    if let Some(step) =
+                        self.after_wait(a, pending, waiting_for, reason, &mut tried_reclaim)?
+                    {
+                        return Ok(step);
+                    }
+                    continue;
+                }
             };
             let order = self.store.next_seq(&a)?;
             let record = offer.record(order);
@@ -209,7 +217,18 @@ impl Queue {
                     let disk = self.probe_waiter(pending)?.0;
                     let a = waiting_for.admission(&self.store, run)?;
                     match self.plan_step(&a, pending, waiting_for, &disk)? {
-                        Planned::Wait(reason, poll) => return Ok(Step::Waits(reason, poll)),
+                        Planned::Wait(reason) => {
+                            if let Some(step) = self.after_wait(
+                                a,
+                                pending,
+                                waiting_for,
+                                reason,
+                                &mut tried_reclaim,
+                            )? {
+                                return Ok(step);
+                            }
+                            continue;
+                        }
                         Planned::Grant(current) if current != offer => continue,
                         Planned::Grant(_) => {}
                     }
@@ -227,6 +246,34 @@ impl Queue {
             lease.slice = pending.slice.clone();
             return Ok(Step::Granted(Box::new(lease)));
         }
+    }
+
+    fn after_wait(
+        &self,
+        admission: Admission,
+        pending: &Pending,
+        waiting_for: WaitFor<'_>,
+        reason: Verdict,
+        tried_reclaim: &mut bool,
+    ) -> Result<Option<Step>> {
+        admission
+            .release()
+            .map_err(|error| internal(&error.to_string()))?;
+        let short = cache_shortfall(&reason);
+        if short > 0 && !*tried_reclaim {
+            *tried_reclaim = true;
+            if crate::builds::idle_for_admission(&self.store, short) {
+                return Ok(None);
+            }
+        }
+        let run = &pending.ticket.run;
+        waiting_for.check(run)?;
+        let poll = waiting_for
+            .mode()
+            .poll()
+            .ok_or_else(|| would_wait(run, &reason))?;
+        pending.file.touch()?;
+        Ok(Some(Step::Waits(reason, poll)))
     }
 
     fn plan_step(
@@ -249,7 +296,7 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let (scan, plan) = replan_after_cache(&self.store, a, t, || self.plan_with(a, t, disk))?;
+        let (scan, plan) = self.plan_with(a, t, disk)?;
         if scan.cancels.contains(&t.run) {
             if waiting_for.job().is_none() {
                 pending.file.remove();
@@ -283,13 +330,7 @@ impl Queue {
                         .max(),
                 })))
             }
-            Some(v @ Verdict::Waits { .. }) => {
-                let Some(poll) = waiting_for.mode().poll() else {
-                    return Err(would_wait(&t.run, &v));
-                };
-                pending.file.touch()?;
-                Ok(Planned::Wait(v, poll))
-            }
+            Some(v @ Verdict::Waits { .. }) => Ok(Planned::Wait(v)),
             None => Err(internal("the plan left out the run that asked")),
         }
     }

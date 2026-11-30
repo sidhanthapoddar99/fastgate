@@ -1,7 +1,8 @@
 //! Reclaim unpinned RAM while admission still owns the decision to grant a waiting run.
 
 use super::{Entry, State, Store, disk, state};
-use crate::store::Admission;
+use crate::bounded_io;
+use std::io;
 use std::path::{Path, PathBuf};
 
 struct Idle {
@@ -10,16 +11,23 @@ struct Idle {
     bytes: u64,
 }
 
-pub(crate) fn idle_for_admission(store: &Store, _admission: &Admission, needed: u64) -> bool {
+pub(crate) fn idle_for_admission(store: &Store, needed: u64) -> bool {
+    let store = store.clone();
+    bounded_io::cache_before(super::cache_cutoff(), move || reclaim(&store, needed))
+        .unwrap_or(false)
+}
+
+fn reclaim(store: &Store, needed: u64) -> io::Result<bool> {
     let root = disk::path(store);
     if !disk::exists(&root).unwrap_or(false) {
-        return false;
+        return Ok(false);
     }
+    let _catalogue = disk::lock_catalogue(&root)?;
     let Ok(boot) = crate::store::boot_id() else {
-        return false;
+        return Ok(false);
     };
     let Ok(buckets) = root.read_dir() else {
-        return false;
+        return Ok(false);
     };
     let mut idle: Vec<Idle> = buckets
         .flatten()
@@ -31,11 +39,12 @@ pub(crate) fn idle_for_admission(store: &Store, _admission: &Admission, needed: 
         .fold(0, u64::saturating_add)
         < needed
     {
-        return false;
+        return Ok(false);
     }
     idle.sort_by(|a, b| (a.entry.used_at, &a.path).cmp(&(b.entry.used_at, &b.path)));
     let mut recovered = 0u64;
     for cache in idle {
+        super::check_deadline()?;
         if let Ok(pin) = disk::pin(&cache.path)
             && disk::evict(&cache.path, &cache.entry, pin).is_ok()
         {
@@ -45,7 +54,7 @@ pub(crate) fn idle_for_admission(store: &Store, _admission: &Admission, needed: 
             }
         }
     }
-    recovered > 0
+    Ok(recovered > 0)
 }
 
 fn candidate(store: &Store, path: &Path, boot: &str) -> Option<Idle> {

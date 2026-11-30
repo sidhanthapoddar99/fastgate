@@ -1,9 +1,10 @@
 use clap::ArgMatches;
 use fast_gate_config::global::Builds;
 use fast_gate_home::Area;
-use fast_gate_queue::builds::{self, Inventory};
-use fast_gate_queue::{Limits, Store, machine};
+use fast_gate_queue::builds::{self, Budget, Holding, Inventory};
+use fast_gate_queue::{Limits, Store, bytes, machine};
 use serde::Serialize;
+use std::fmt::Write;
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
@@ -13,7 +14,10 @@ const FIRST_GRANT: u64 = 4 * GIB;
 pub(super) struct Report {
     pub mode: &'static str,
     pub configured_bytes: Option<u64>,
+    pub effective_bytes: Option<u64>,
+    pub budget_source: Option<&'static str>,
     pub occupied_bytes: Option<u64>,
+    pub checkouts: Vec<Holding>,
     pub retained_per_checkout_bytes: Option<u64>,
     pub active_grant_bytes: Option<u64>,
     pub requested_checkouts: u32,
@@ -33,7 +37,10 @@ impl Report {
                 "disk"
             },
             configured_bytes: None,
+            effective_bytes: None,
+            budget_source: None,
             occupied_bytes: None,
+            checkouts: Vec::new(),
             retained_per_checkout_bytes: None,
             active_grant_bytes: None,
             requested_checkouts: checkouts,
@@ -66,15 +73,12 @@ impl Report {
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
         let limits = Limits::from_config(&global.reserve).map_err(|d| d.cause)?;
-        self.configured_bytes = global.builds.budget_bytes(seen.memory_total);
-        self.mode = if self.configured_bytes.is_some() {
-            "configured"
-        } else {
-            "disk"
-        };
+        let budget = Budget::resolve(&global.builds, limits, &seen).map_err(|d| d.cause)?;
+        self.record_budget(budget);
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
-        let inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
+        let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
         self.occupied_bytes = Some(inventory.occupied_bytes);
+        self.checkouts = std::mem::take(&mut inventory.checkouts);
         let (retained, grant, source) = measurements(args, &inventory)
             .ok_or("provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation")?;
         self.retained_per_checkout_bytes = Some(retained);
@@ -115,8 +119,44 @@ impl Report {
         Ok(())
     }
 
+    fn record_budget(&mut self, budget: Budget) {
+        let (enabled_mode, source) = match budget {
+            Budget::Configured(value) => {
+                self.configured_bytes = Some(value);
+                ("configured", "config.toml")
+            }
+            Budget::MachineDefault(_) => ("automatic", "machine default"),
+        };
+        self.effective_bytes = Some(budget.bytes());
+        self.budget_source = Some(source);
+        self.mode = if budget.bytes() == 0 {
+            "disk"
+        } else {
+            enabled_mode
+        };
+    }
+
     pub(super) fn text(&self) -> String {
         let mut text = format!("RAM build cache: {}\n", self.mode);
+        if let Some((amount, source)) = self.effective_bytes.zip(self.budget_source) {
+            let _ = writeln!(
+                text,
+                "  {} machine-wide budget from {source}",
+                bytes(amount)
+            );
+        }
+        if let Some(used) = self.occupied_bytes {
+            let _ = writeln!(text, "  {} occupied", bytes(used));
+        }
+        for holder in &self.checkouts {
+            let _ = writeln!(
+                text,
+                "  {} retained · {} growth reserved · {}",
+                bytes(holder.retained_bytes),
+                bytes(holder.reserved_growth_bytes),
+                holder.checkout.display()
+            );
+        }
         if let Some(config) = &self.config {
             text.push_str(&format!(
                 "Proposed for {} checkout(s), allowing one active build:\n{config}\n",
@@ -180,8 +220,7 @@ mod tests {
         let mut view = Inventory {
             occupied_bytes: GIB,
             tmpfs_free_bytes: 10 * GIB,
-            recent_retained_bytes: None,
-            recent_peak_bytes: None,
+            ..Inventory::default()
         };
         assert_eq!(
             propose(3, 2 * GIB, 4 * GIB, GIB, &view, 7 * GIB),
