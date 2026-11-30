@@ -150,12 +150,20 @@ impl Call<'_> {
 
     fn fd_read(&self, trace: &mut Parsed, kind: Kind, idx: usize) -> Option<()> {
         let fd = self.arg(idx)?;
+        if !self.success() {
+            trace.faults.insert(Unkeyable::UnverifiedDescriptor);
+        }
         if let Some(path) = fd_path(fd) {
+            let presence = if self.success() {
+                Presence::Present
+            } else {
+                Presence::Unknown
+            };
             trace.access(Access {
                 kind,
                 path: path.clone(),
                 resolved: Some(path),
-                presence: Presence::Present,
+                presence,
             });
         } else if fd.contains("<TCP") || fd.contains("<UDP") || fd.contains("<UNIX") {
             trace.faults.insert(Unkeyable::Network);
@@ -204,8 +212,9 @@ impl Call<'_> {
         {
             return Some(());
         }
-        let kind = if !self.success()
-            || flags.contains("O_DIRECTORY")
+        let kind = if self.success() && flags.contains("O_DIRECTORY") {
+            Kind::DirectoryListing
+        } else if !self.success()
             || flags.contains("O_PATH")
             || flags.contains("O_WRONLY")
             || flags.contains("O_TRUNC")

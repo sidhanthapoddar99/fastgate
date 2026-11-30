@@ -1,5 +1,5 @@
 use super::{GenerationId, Phase, PublishedView, RootIdentity, Store, backing, boot_id, refused};
-use crate::bounded_io::{self, Deadline};
+use crate::bounded_io::{self, MonotonicDeadline};
 use crate::jobs::lifecycle::{Handoff, Phase as JobPhase};
 use crate::jobs::output::{OutputCommit, OutputRole, OutputView};
 use crate::model::Registration;
@@ -9,7 +9,6 @@ use rustix::fs::{self, Mode, OFlags, ResolveFlags, StatVfsMountFlags};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 impl Store {
     pub(crate) fn verify_output_view(
@@ -185,21 +184,21 @@ impl Store {
     }
 }
 
-fn output_deadline(job: &crate::jobs::lifecycle::Job) -> Result<Instant> {
+fn output_deadline(job: &crate::jobs::lifecycle::Job) -> Result<MonotonicDeadline> {
     job.deadline()
-        .map(|deadline| bounded_io::call_deadline().map_or(deadline, |bound| deadline.min(bound)))
+        .and_then(|end| bounded_io::cutoff_for(end).ok())
         .ok_or_else(|| refused(job.id(), "its shared output verification deadline expired"))
 }
 
 fn inspect_published(
     view: &PublishedView,
-    deadline: Instant,
+    deadline: MonotonicDeadline,
     content: Option<(PathBuf, u64)>,
 ) -> std::io::Result<()> {
     let view = view.clone();
     #[cfg(test)]
     let stall = bounded_io::stalls::take(bounded_io::stalls::Point::OutputProbe);
-    bounded_io::read_before(Deadline::Local(deadline), move || {
+    bounded_io::read_before(deadline, move || {
         #[cfg(test)]
         bounded_io::stalls::hold(stall);
         let fd = pinned_view(&view)?;
@@ -333,17 +332,17 @@ struct ProducerProbe {
 }
 
 impl ProducerProbe {
-    fn inspect(self, deadline: Instant) -> std::io::Result<(PublishedView, u64)> {
+    fn inspect(self, deadline: MonotonicDeadline) -> std::io::Result<(PublishedView, u64)> {
         #[cfg(test)]
         let stall = bounded_io::stalls::take(bounded_io::stalls::Point::ProducerProbe);
-        bounded_io::read_before(Deadline::Local(deadline), move || {
+        bounded_io::read_before(deadline, move || {
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
             self.inspect_now(deadline)
         })
     }
 
-    fn inspect_now(self, deadline: Instant) -> std::io::Result<(PublishedView, u64)> {
+    fn inspect_now(self, deadline: MonotonicDeadline) -> std::io::Result<(PublishedView, u64)> {
         let fd = &*self.fd;
         let provider = self
             .view
@@ -415,7 +414,7 @@ mod tests {
             cap: 100,
         };
         let (result, held) = stalls::with(Point::ProducerProbe, || {
-            probe.inspect(Instant::now() + Duration::from_millis(500))
+            probe.inspect(MonotonicDeadline::after(Duration::from_millis(500)).unwrap())
         });
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
         assert!(dir.path().is_dir());
@@ -435,7 +434,7 @@ mod tests {
         let (result, held) = stalls::with(Point::OutputProbe, || {
             inspect_published(
                 &view,
-                Instant::now() + Duration::from_millis(300),
+                MonotonicDeadline::after(Duration::from_millis(300)).unwrap(),
                 Some(("output".into(), 100)),
             )
         });

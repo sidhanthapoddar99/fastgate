@@ -2,6 +2,7 @@
 //! out, the project's home folder and ID, the slow-first order from history, the timings a run
 //! records, and the run's output.
 
+pub mod cache;
 pub mod failures;
 pub mod output;
 pub mod progress;

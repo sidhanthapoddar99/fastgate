@@ -9,8 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-mod clock;
-pub(crate) use clock::{Deadline, MonotonicDeadline, monotonic_now};
+pub(crate) use fast_gate_process::deadline::MonotonicDeadline;
 
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BYTES: usize = 1 << 20;
@@ -83,49 +82,74 @@ impl DiskWorkers {
 }
 
 thread_local! {
-    static CALL_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+    static CALL_CUTOFF: Cell<Option<MonotonicDeadline>> = const { Cell::new(None) };
+    static IN_READER: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Bound all queue reads in this synchronous operation, including its nested probes.
+/// Project a legacy local budget into the shared monotonic clock once at this boundary.
 pub(crate) fn within<T>(end: Option<Instant>, work: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Instant>);
+    within_cutoff(end.and_then(MonotonicDeadline::from_instant), work)
+}
+
+pub(crate) fn within_cutoff<T>(end: Option<MonotonicDeadline>, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<MonotonicDeadline>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            CALL_DEADLINE.set(self.0);
+            CALL_CUTOFF.set(self.0);
         }
     }
-    let previous = CALL_DEADLINE.get();
+    let previous = CALL_CUTOFF.get();
     let next = match (previous, end) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
-    let _restore = Restore(CALL_DEADLINE.replace(next));
+    let _restore = Restore(CALL_CUTOFF.replace(next));
     work()
 }
 
 pub(crate) fn remaining(cap: Duration) -> Duration {
-    CALL_DEADLINE.get().map_or(cap, |end| {
-        end.saturating_duration_since(Instant::now()).min(cap)
-    })
+    call_cutoff().map_or(cap, |end| end.remaining().min(cap))
+}
+
+pub(crate) fn call_cutoff() -> Option<MonotonicDeadline> {
+    CALL_CUTOFF.get()
 }
 
 pub(crate) fn call_deadline() -> Option<Instant> {
-    CALL_DEADLINE.get()
+    call_cutoff().and_then(|end| end.advisory(|| {}))
 }
 
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    let end = Instant::now() + READ_TIMEOUT;
-    let deadline = call_deadline().map_or(end, |at| at.min(end));
-    read_before(Deadline::Local(deadline), read)
+    let cap = MonotonicDeadline::after(READ_TIMEOUT).expect("bounded read window");
+    read_before(call_cutoff().map_or(cap, |cutoff| cutoff.min(cap)), read)
 }
 
 pub(crate) fn read_before<T: Send + 'static>(
-    deadline: Deadline,
+    deadline: MonotonicDeadline,
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    run(readers()?, &QUEUE_SPACE, deadline, read)
+    within_cutoff(Some(deadline), || {
+        let deadline = call_cutoff().expect("read cutoff");
+        if IN_READER.get() {
+            time_left(deadline)?;
+            let result = read();
+            time_left(deadline)?;
+            return result;
+        }
+        run(readers()?, &QUEUE_SPACE, deadline, move || {
+            struct Reset;
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    IN_READER.set(false);
+                }
+            }
+            IN_READER.set(true);
+            let _reset = Reset;
+            read()
+        })
+    })
 }
 
 /// A wedged lane write cannot occupy the workers that keep queue reads healthy. Use the caller's
@@ -134,36 +158,32 @@ pub(crate) fn write_before<T: Send + 'static>(
     deadline: MonotonicDeadline,
     write: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    submit_write(Deadline::Monotonic(deadline), write)
-}
-
-pub(crate) fn write_until<T: Send + 'static>(
-    deadline: Instant,
-    write: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
-    submit_write(Deadline::Local(deadline), write)
-}
-
-fn submit_write<T: Send + 'static>(
-    deadline: Deadline,
-    write: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
     static WRITERS: OnceLock<io::Result<Workers>> = OnceLock::new();
     static SPACE: Space = (Mutex::new(()), Condvar::new());
     let writers = pool(&WRITERS, "fast-gate-lane-write", Some(&SPACE))?;
-    run(writers, &SPACE, deadline, write)
+    run(writers, &SPACE, effective_cutoff(deadline), write)
+}
+
+pub(crate) fn effective_cutoff(deadline: MonotonicDeadline) -> MonotonicDeadline {
+    call_cutoff().map_or(deadline, |outer| deadline.min(outer))
+}
+
+pub(crate) fn cutoff_for(end: Instant) -> io::Result<MonotonicDeadline> {
+    MonotonicDeadline::from_instant(end)
+        .map(effective_cutoff)
+        .ok_or_else(read_timeout)
 }
 
 fn run<T: Send + 'static>(
     workers: &Workers,
     space: &Space,
-    deadline: Deadline,
+    deadline: MonotonicDeadline,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let (send, receive) = mpsc::sync_channel(1);
     let job = Box::new(move || {
         if !deadline.remaining().is_zero() {
-            let _ = send.send(work());
+            let _ = send.send(within_cutoff(Some(deadline), work));
         }
     });
     submit(workers, space, job, deadline)?;
@@ -175,7 +195,12 @@ fn run<T: Send + 'static>(
 }
 
 /// Wait for a worker slot using the same deadline as the operation itself.
-fn submit(workers: &Workers, space: &Space, mut job: Job, deadline: Deadline) -> io::Result<()> {
+fn submit(
+    workers: &Workers,
+    space: &Space,
+    mut job: Job,
+    deadline: MonotonicDeadline,
+) -> io::Result<()> {
     let (lock, available) = space;
     let mut space = lock
         .lock()
@@ -199,7 +224,7 @@ fn submit(workers: &Workers, space: &Space, mut job: Job, deadline: Deadline) ->
     }
 }
 
-fn time_left(deadline: Deadline) -> io::Result<Duration> {
+fn time_left(deadline: MonotonicDeadline) -> io::Result<Duration> {
     let left = deadline.remaining();
     if left.is_zero() {
         Err(read_timeout())
@@ -243,11 +268,12 @@ pub(crate) fn text_now(path: &Path) -> io::Result<String> {
 }
 
 pub(crate) fn bytes(mut source: impl Read, limit: usize, timeout: Duration) -> io::Result<Vec<u8>> {
-    let deadline = Instant::now() + timeout;
+    let cap = MonotonicDeadline::after(timeout).ok_or_else(read_timeout)?;
+    let deadline = call_cutoff().map_or(cap, |outer| cap.min(outer));
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
     loop {
-        if Instant::now() >= deadline {
+        if deadline.expired() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "read deadline elapsed",

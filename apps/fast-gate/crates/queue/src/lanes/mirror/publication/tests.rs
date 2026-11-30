@@ -313,6 +313,136 @@ fn managed_cargo_binds_the_cwd_and_manifest_to_its_granted_source() {
     published.retire(&mut pins).unwrap();
 }
 
+#[test]
+#[ignore = "requires a protected FUSE publication and a user systemd manager"]
+fn a_stalled_source_grant_start_spends_only_its_cutoff() {
+    use crate::bounded_io::stalls::Point;
+    stalled_source_grant_start(&[
+        Point::CapProbe,
+        Point::AckCreate,
+        Point::AckOwnerWrite,
+        Point::AdmissionIdentity,
+        Point::AdmissionCheck,
+        Point::StageWrite,
+        Point::SubmissionCheck,
+    ]);
+}
+
+#[test]
+#[ignore = "requires a protected FUSE publication and a user systemd manager"]
+fn a_stalled_source_grant_confirmation_releases_admission() {
+    stalled_source_grant_start(&[crate::bounded_io::stalls::Point::ConfirmCheck]);
+}
+
+fn stalled_source_grant_start(points: &[crate::bounded_io::stalls::Point]) {
+    use crate::lanes::SourceIntent;
+    let (temp, lane, _, _) = fixture();
+    let (store, mut lease, _) = crate::launch::tests::planned(temp.path());
+    use std::os::unix::fs::DirBuilderExt;
+    let lane_root = temp.path().join("lane");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&lane_root)
+        .unwrap();
+    let control = lane_root.join("control");
+    fs::create_dir(&control).unwrap();
+    let mut pins = LanePins::open(
+        lane,
+        crate::RunId::new("startup-stalls").unwrap(),
+        &control,
+        MountIntent::plan(&control).unwrap().parent_identity(),
+    )
+    .unwrap();
+    let owner = lease.registration();
+    let generation = pins.begin_write(owner.clone()).unwrap();
+    let root = File::open(&lane_root).unwrap();
+    let mut mirror = Mirror::create(
+        &mut pins,
+        (&generation, &owner),
+        &root,
+        OsStr::new("staging"),
+    )
+    .unwrap();
+    let snapshot = Snapshot::new([file("keep", b"proof")]).unwrap();
+    mirror.prepare(&generation, &snapshot).unwrap();
+    let plan = MountIntent::plan(&lane_root).unwrap();
+    pins.expect_source(
+        &generation,
+        &owner,
+        SourceIntent {
+            manifest: snapshot.manifest().digest(),
+            policy: [11; 32],
+            logical_root: VIEW.into(),
+        },
+    )
+    .unwrap();
+    let mut published = mirror
+        .publish(
+            &mut pins,
+            (&generation, &owner),
+            &plan,
+            Path::new(VIEW),
+            [11; 32],
+            CAP,
+        )
+        .unwrap();
+    let source = published.claim(&pins, &owner).unwrap();
+    for &point in points {
+        assert_start_stall(&source, &store, &mut lease, point);
+    }
+    drop(source);
+    pins.publish(&generation, &owner, []).unwrap();
+    published.retire(&mut pins).unwrap();
+    lease.release().unwrap();
+}
+
+fn assert_start_stall(
+    source: &SourceGrant<'_>,
+    store: &crate::store::Store,
+    lease: &mut crate::Lease,
+    point: crate::bounded_io::stalls::Point,
+) {
+    use crate::bounded_io::MonotonicDeadline;
+    use std::time::Instant;
+    let ready = store.root().join("stalled-launch-payload");
+    use crate::bounded_io::stalls::Point;
+    let confirm = point == Point::ConfirmCheck;
+    let budget = if confirm {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_millis(350)
+    };
+    let ((error, elapsed), resume) = crate::bounded_io::stalls::with(point, || {
+        let cutoff = MonotonicDeadline::after(budget).unwrap();
+        let started = Instant::now();
+        let error = source
+            .launch_before(
+                lease,
+                &["/usr/bin/touch".into(), ready.clone().into_os_string()],
+                |_| panic!("the stalled start reached launcher setup"),
+                cutoff,
+            )
+            .expect_err("decline the stalled start");
+        (error, started.elapsed())
+    });
+    assert!(error.cause.contains("deadline"), "{error:?}");
+    assert!(elapsed < budget + Duration::from_secs(1));
+    assert!(!ready.exists());
+    let admission = store
+        .admission_until(Instant::now() + Duration::from_millis(800))
+        .expect("the paused worker must leave unrelated admission available");
+    let record = store.launch_record(lease.run()).unwrap().unwrap();
+    let expected = if matches!(point, Point::SubmissionCheck | Point::ConfirmCheck) {
+        crate::store::Stage::Launching
+    } else {
+        crate::store::Stage::Admitted
+    };
+    assert_eq!(record.stage, expected);
+    assert!(record.slice.is_none());
+    admission.release().unwrap();
+    resume.release();
+}
+
 fn advance_and_evict(
     mirror: &mut Mirror,
     mut cached: CachedSource,
@@ -544,10 +674,10 @@ fn check_source_in_entered_namespace() {
     let file = File::open(root).unwrap();
     let paths = ["keep", "link", "change", "old", "sub", "sub/kept"].map(PathBuf::from);
     if std::env::var_os("FG_SOURCE_TEST_SUBSTITUTED").is_some() {
-        let error =
-            check_projection(&file, expected, paths.iter().map(PathBuf::as_path)).unwrap_err();
+        let error = check_projection(&file, expected, paths.iter().map(PathBuf::as_path), None)
+            .unwrap_err();
         assert_eq!(error.raw_os_error(), Some(Errno::XDEV.raw_os_error()));
-        check_projection(&file, expected, std::iter::empty()).unwrap();
+        check_projection(&file, expected, std::iter::empty(), None).unwrap();
         assert_eq!(
             projection::without_submounts(&file)
                 .unwrap_err()
@@ -556,7 +686,8 @@ fn check_source_in_entered_namespace() {
         );
         return;
     }
-    let actual = check_projection(&file, expected, paths.iter().map(PathBuf::as_path)).unwrap();
+    let actual =
+        check_projection(&file, expected, paths.iter().map(PathBuf::as_path), None).unwrap();
     projection::without_submounts(&file).unwrap();
     assert_ne!(actual.mount, 0);
     assert_eq!(fs::read(root.join("link")).unwrap(), b"A");

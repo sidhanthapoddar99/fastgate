@@ -1,6 +1,6 @@
 //! Flush immutable record bytes before the admission transaction. Its only write is a rename.
 
-use crate::bounded_io;
+use crate::bounded_io::{self, MonotonicDeadline};
 use fast_gate_diag::Result;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::fs::File;
@@ -15,7 +15,7 @@ pub(crate) struct Prepared {
     temp: tempfile::NamedTempFile,
     parent: File,
     path: PathBuf,
-    deadline: Instant,
+    deadline: MonotonicDeadline,
 }
 
 impl Prepared {
@@ -49,11 +49,13 @@ impl Prepared {
                 &io::Error::other("the queue record exceeds its limit"),
             ));
         }
+        let deadline = bounded_io::cutoff_for(deadline)
+            .map_err(|e| fault(&path, "staged durably before admission", &e))?;
         let name = path.clone();
         #[cfg(test)]
         let stall =
             stall.or_else(|| bounded_io::stalls::take(bounded_io::stalls::Point::StageFlush));
-        bounded_io::write_until(deadline, move || {
+        bounded_io::write_before(deadline, move || {
             let folder = name
                 .parent()
                 .ok_or_else(|| io::Error::other("the record has no parent"))?;
@@ -109,7 +111,7 @@ impl Prepared {
             path,
             deadline,
         } = self;
-        if Instant::now() >= deadline {
+        if deadline.expired() {
             return Err(fault(&path, "committed", &io::ErrorKind::TimedOut.into()));
         }
         let file_name = path.file_name().expect("a staged record has a name");
@@ -133,16 +135,22 @@ pub(crate) struct Installed {
     pub(super) file: File,
     pub(super) parent: File,
     path: PathBuf,
-    deadline: Instant,
+    deadline: MonotonicDeadline,
 }
 
 impl Installed {
     pub(crate) fn sync(&self) -> Result<()> {
-        sync(&self.parent, &self.path, self.deadline)
+        sync_before(&self.parent, &self.path, self.deadline)
     }
 }
 
 pub(super) fn sync(dir: &File, path: &Path, deadline: Instant) -> Result<()> {
+    let deadline =
+        bounded_io::cutoff_for(deadline).map_err(|e| fault(path, "synced after admission", &e))?;
+    sync_before(dir, path, deadline)
+}
+
+fn sync_before(dir: &File, path: &Path, deadline: MonotonicDeadline) -> Result<()> {
     let dir = dir
         .try_clone()
         .map_err(|e| fault(path, "pinned for flush", &e))?;
@@ -154,7 +162,7 @@ pub(super) fn sync(dir: &File, path: &Path, deadline: Instant) -> Result<()> {
     } else {
         None
     };
-    bounded_io::write_until(deadline, move || {
+    bounded_io::write_before(deadline, move || {
         #[cfg(test)]
         bounded_io::stalls::hold(stall);
         dir.sync_all()

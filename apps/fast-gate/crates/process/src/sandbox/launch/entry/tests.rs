@@ -1,0 +1,73 @@
+use super::*;
+use std::{io::Write, time::Duration};
+
+fn queue_permission(peer: &UnixStream, cutoff: MonotonicDeadline) {
+    let mut controller = Control {
+        stream: peer,
+        cutoff,
+    };
+    controller.write_all(&[EXECUTE]).unwrap();
+    super::super::environment::Environment::encode(&Default::default())
+        .unwrap()
+        .write(&mut controller)
+        .unwrap();
+}
+
+#[test]
+fn a_ready_helper_cannot_take_an_already_queued_frame_after_cutoff() {
+    let (supervisor, helper) = UnixStream::pair().unwrap();
+    let cutoff = MonotonicDeadline::after(Duration::from_millis(300)).unwrap();
+    let mut child = Control {
+        stream: &helper,
+        cutoff,
+    };
+    let root = File::open(".").unwrap();
+    report_root(&child, &root, [0; 32], [0; 32]).unwrap();
+    super::super::receive_root(&Control {
+        stream: &supervisor,
+        cutoff,
+    })
+    .unwrap();
+    queue_permission(&supervisor, cutoff);
+
+    std::thread::sleep(cutoff.remaining());
+    let error = receive_permission(&mut child).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+}
+
+#[test]
+fn a_decoded_permission_still_expires_at_the_exec_gate() {
+    const MARKER: &str = "FG_PROTECTED_CUTOFF_TEST_MARKER";
+    let Some(marker) = std::env::var_os(MARKER) else {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("payload-started");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "sandbox::launch::entry::tests::a_decoded_permission_still_expires_at_the_exec_gate"])
+            .env(MARKER, &marker)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(!marker.exists());
+        return;
+    };
+
+    let (supervisor, helper) = UnixStream::pair().unwrap();
+    let cutoff = MonotonicDeadline::after(Duration::from_millis(300)).unwrap();
+    queue_permission(&supervisor, cutoff);
+    receive_permission(&mut Control {
+        stream: &helper,
+        cutoff,
+    })
+    .unwrap();
+
+    // Hold after decoding the exact frame, when the helper would otherwise enter exec.
+    std::thread::sleep(cutoff.remaining());
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "printf started > \"$1\"", "fixture"])
+        .arg(marker);
+    assert_eq!(
+        exec_before(&mut command, cutoff).unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+}

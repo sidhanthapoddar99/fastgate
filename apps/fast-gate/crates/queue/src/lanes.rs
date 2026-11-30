@@ -14,7 +14,7 @@ pub use journal::LaneJournal;
 pub use mirror::{
     CacheSourceUse, CachedSource, DirectoryProjection, EnteredSource, Mirror, MirrorManifest,
     MountIntent, PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange,
-    SourceDelta, SourceGrant, SourceMount,
+    SourceDelta, SourceExecution, SourceGrant, SourceMount,
 };
 pub use pins::{Generation, LanePins, PinError, SourceIntent};
 

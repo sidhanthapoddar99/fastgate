@@ -5,10 +5,12 @@ mod dep_info;
 mod executable;
 pub use executable::interpreter as executable_interpreter;
 pub mod probe;
+mod readonly;
 mod record;
 mod trace;
 
 pub use classify::{External, Policy, forbidden};
+pub use readonly::{ReadOnlyRoot, RootIdentity};
 pub use record::{Recorder, Trace};
 
 use serde::{Deserialize, Serialize};
@@ -98,6 +100,8 @@ pub struct Evidence {
     unkeyable: BTreeSet<Unkeyable>,
     reads_git: bool,
     environment: BTreeSet<String>,
+    protected_root: Option<RootIdentity>,
+    producers_passed: bool,
 }
 
 impl Evidence {
@@ -108,6 +112,8 @@ impl Evidence {
             unkeyable: BTreeSet::new(),
             reads_git: false,
             environment: BTreeSet::new(),
+            protected_root: None,
+            producers_passed: false,
         }
     }
 
@@ -127,6 +133,15 @@ impl Evidence {
 
     pub fn identity(&self) -> &RunIdentity {
         &self.identity
+    }
+
+    pub fn protected_root(&self) -> Option<RootIdentity> {
+        self.protected_root
+    }
+
+    /// This alone does not prove the runner's full case verdict.
+    pub fn producers_passed(&self) -> bool {
+        self.producers_passed
     }
 
     pub fn inputs(&self) -> &BTreeSet<Input> {

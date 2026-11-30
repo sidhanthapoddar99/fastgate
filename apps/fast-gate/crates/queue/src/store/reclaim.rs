@@ -184,18 +184,29 @@ impl Store {
         slice: &Slice,
         ownership: SliceOwnership,
     ) -> fast_gate_diag::Result<()> {
-        self.write_cleanup(
-            &self.monitor_claim_path(ack),
-            &MonitorClaim {
-                registration: registration.clone(),
-                pending: Pending {
-                    slice: slice.name.clone(),
-                    dir: slice.dir(),
-                    boot_id: super::boot_id()?.to_owned(),
-                    ownership,
-                },
+        let (path, bytes) = self.monitor_update(registration, ack, slice, ownership)?;
+        Self::write_cleanup_bytes(&path, &bytes)
+    }
+
+    pub(crate) fn monitor_update(
+        &self,
+        registration: &crate::model::Registration,
+        ack: &str,
+        slice: &Slice,
+        ownership: crate::scope::SliceOwnership,
+    ) -> fast_gate_diag::Result<(PathBuf, Vec<u8>)> {
+        let path = self.monitor_claim_path(ack);
+        let claim = MonitorClaim {
+            registration: registration.clone(),
+            pending: Pending {
+                slice: slice.name.clone(),
+                dir: slice.dir(),
+                boot_id: super::boot_id()?.to_owned(),
+                ownership,
             },
-        )
+        };
+        let bytes = serde_json::to_vec(&claim).map_err(|e| io(&path, "written", &e.into()))?;
+        Ok((path, bytes))
     }
 
     pub(crate) fn confirm_monitor(&self, _: &Admission, ack: &str) -> fast_gate_diag::Result<()> {
@@ -242,13 +253,17 @@ impl Store {
 
     /// Publish the cleanup record by rename so a reader sees it whole.
     fn write_cleanup(&self, path: &Path, record: &impl Serialize) -> fast_gate_diag::Result<()> {
+        let bytes = serde_json::to_vec(record).map_err(|e| io(path, "written", &e.into()))?;
+        Self::write_cleanup_bytes(path, &bytes)
+    }
+
+    fn write_cleanup_bytes(path: &Path, bytes: &[u8]) -> fast_gate_diag::Result<()> {
         let tmp = path.with_file_name(format!(
             ".pend-{}-{:x}-{:x}",
             path.file_name().unwrap_or_default().to_string_lossy(),
             std::process::id(),
             now_ms()
         ));
-        let bytes = serde_json::to_vec(record).map_err(|e| io(path, "written", &e.into()))?;
         std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);

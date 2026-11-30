@@ -1,4 +1,4 @@
-use crate::bounded_io;
+use crate::bounded_io::{self, MonotonicDeadline};
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
 use sha2::{Digest, Sha256};
@@ -24,7 +24,8 @@ pub(super) fn staged_digest(
     bytes: u64,
     deadline: Instant,
 ) -> io::Result<[u8; 32]> {
-    bounded_io::read_before(bounded_io::Deadline::Local(deadline), move || {
+    let deadline = bounded_io::cutoff_for(deadline)?;
+    bounded_io::read_before(deadline, move || {
         hash_entered(&*root, &logical, bytes, deadline)
     })
 }
@@ -33,7 +34,7 @@ pub(super) fn hash_entered(
     root: impl AsFd,
     logical: &Path,
     bytes: u64,
-    end: Instant,
+    end: MonotonicDeadline,
 ) -> io::Result<[u8; 32]> {
     let path = fs::openat2(root, logical, READ_DIR, Mode::empty(), WITHIN)?;
     let mut cursor = HashTree {
@@ -49,13 +50,13 @@ pub(super) fn hash_entered(
 struct HashTree {
     remaining: u64,
     entries: usize,
-    end: Instant,
+    end: MonotonicDeadline,
     hash: Sha256,
 }
 
 impl HashTree {
     fn tick(&self) -> io::Result<()> {
-        if Instant::now() >= self.end {
+        if self.end.expired() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "shared output verification elapsed",

@@ -1,6 +1,6 @@
 //! One bounded allocated-block sample of an owned output root.
 
-use crate::bounded_io;
+use crate::bounded_io::{self, MonotonicDeadline};
 use crate::lanes::RootIdentity;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SAMPLE_LIMIT: Duration = Duration::from_millis(500);
 const MAX_DEPTH: usize = 128;
@@ -25,10 +25,9 @@ const CONFINED: ResolveFlags = ResolveFlags::BENEATH
 /// whole tree. Neither branch follows a symlink or opens a regular file for reading.
 pub(super) fn allocated(root: Arc<OwnedFd>, path: &Path, cap: u64) -> io::Result<u64> {
     let path = path.to_owned();
-    let end = Instant::now() + bounded_io::remaining(SAMPLE_LIMIT);
-    bounded_io::within(Some(end), || {
-        bounded_io::with_deadline(move || allocated_now(&*root, path, cap, None, end))
-    })
+    let cap_end = MonotonicDeadline::after(SAMPLE_LIMIT).ok_or(io::ErrorKind::TimedOut)?;
+    let end = bounded_io::effective_cutoff(cap_end);
+    bounded_io::read_before(end, move || allocated_now(&*root, path, cap, None, end))
 }
 
 pub(super) fn allocated_now(
@@ -36,7 +35,7 @@ pub(super) fn allocated_now(
     mut path: std::path::PathBuf,
     cap: u64,
     provider: Option<(std::path::PathBuf, RootIdentity)>,
-    end: Instant,
+    end: MonotonicDeadline,
 ) -> io::Result<u64> {
     let mut scan = Scan {
         end,
@@ -51,7 +50,7 @@ pub(super) fn allocated_now(
 }
 
 struct Scan {
-    end: Instant,
+    end: MonotonicDeadline,
     cap: u64,
     bytes: u64,
     remaining: usize,
@@ -64,7 +63,7 @@ impl Scan {
         self.remaining = self.remaining.checked_sub(1).ok_or_else(|| {
             io::Error::other("the output tree exceeds the measurement entry limit")
         })?;
-        if Instant::now() >= self.end {
+        if self.end.expired() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "output measurement elapsed",

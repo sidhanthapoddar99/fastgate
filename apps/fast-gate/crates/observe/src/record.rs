@@ -9,7 +9,7 @@ use classification::Classifier;
 use std::{
     collections::BTreeMap,
     io,
-    os::fd::{AsRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -29,8 +29,10 @@ pub struct Recorder {
     evidence: Evidence,
     started: usize,
     finished: usize,
+    passed: usize,
     scratch: Option<PathBuf>,
     working_dir: Option<PathBuf>,
+    payload: Option<(PathBuf, PathBuf)>,
 }
 
 impl Recorder {
@@ -39,8 +41,10 @@ impl Recorder {
             classifier: Classifier::new(policy),
             started: 0,
             finished: 0,
+            passed: 0,
             scratch: None,
             working_dir: None,
+            payload: None,
             evidence: Evidence::new(identity),
         }
     }
@@ -51,6 +55,11 @@ impl Recorder {
 
     pub fn working_dir(&mut self, cwd: PathBuf) {
         self.working_dir = Some(cwd);
+    }
+
+    /// The launcher must authenticate the helper before allowing it to exec the workload.
+    pub fn protected_payload(&mut self, helper: PathBuf, payload: PathBuf) {
+        self.payload = Some((helper, payload));
     }
 
     pub fn cargo_workspace(&mut self, root: PathBuf) {
@@ -89,7 +98,7 @@ impl Recorder {
             .working_dir
             .as_ref()
             .unwrap_or(&self.classifier.policy.root);
-        match Trace::start(cwd.clone(), self.scratch.clone()) {
+        match Trace::start(cwd.clone(), self.scratch.clone(), self.payload.clone()) {
             Ok(trace) => {
                 self.started += 1;
                 Ok(Some(trace))
@@ -103,7 +112,10 @@ impl Recorder {
 
     /// Called with the exit of the strace producer after its command and all output drained.
     pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) {
-        let until = Instant::now() + FINALIZATION_BUDGET;
+        self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET);
+    }
+
+    pub fn ended_before(&mut self, trace: Trace, exit: Option<i32>, killed: bool, until: Instant) {
         let parsed = match trace.finish(until) {
             Ok(parsed) => parsed,
             Err(why) => {
@@ -115,6 +127,9 @@ impl Recorder {
             self.refuse(Unkeyable::IncompleteTrace);
         }
         self.finished += 1;
+        if exit == Some(0) && !killed {
+            self.passed += 1;
+        }
         self.evidence.unkeyable.extend(parsed.faults);
         let classifier = self.classifier.clone();
         let evidence = Evidence::new(self.evidence.identity.clone());
@@ -151,13 +166,26 @@ impl Recorder {
         });
     }
 
-    pub fn finish(mut self) -> Evidence {
+    pub fn finish(self) -> Evidence {
+        self.finish_before(probe::deadline(None))
+    }
+
+    pub fn finish_before(mut self, deadline: Instant) -> Evidence {
         if self.finished != self.started || self.finished == 0 && self.evidence.unkeyable.is_empty()
         {
             self.refuse(Unkeyable::IncompleteTrace);
         }
         if contradictory_presence(&self.evidence) {
             self.refuse(Unkeyable::ContradictoryPresence);
+        }
+        self.evidence.producers_passed = self.started != 0 && self.started == self.passed;
+        if let Some(root) = self.classifier.policy.protected.clone() {
+            let identity = root.identity();
+            match probe::within(deadline, move || root.recheck()) {
+                Ok(Ok(())) => self.evidence.protected_root = Some(identity),
+                Ok(Err(_)) => self.refuse(Unkeyable::UnboundPath),
+                Err(why) => self.finalization_failed(why),
+            }
         }
         self.evidence
     }
@@ -179,17 +207,29 @@ pub struct Trace {
 }
 
 impl Trace {
-    fn start(root: PathBuf, scratch: Option<PathBuf>) -> io::Result<Self> {
-        let (writer, reader) = bounded::TraceReader::start(root, scratch)?;
+    fn start(
+        root: PathBuf,
+        scratch: Option<PathBuf>,
+        payload: Option<(PathBuf, PathBuf)>,
+    ) -> io::Result<Self> {
+        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload)?;
         Ok(Self { writer, reader })
     }
 
     pub fn prefix(&self) -> Vec<String> {
-        let output = format!(
+        Self::prefix_to(&format!(
             "/proc/{}/fd/{}",
             std::process::id(),
             self.writer.as_raw_fd()
-        );
+        ))
+    }
+
+    /// The protected supervisor attaches this exact writer to strace's inherited stderr.
+    pub fn inherited_output(&self) -> (BorrowedFd<'_>, Vec<String>) {
+        (self.writer.as_fd(), Self::prefix_to("/proc/self/fd/2"))
+    }
+
+    fn prefix_to(output: &str) -> Vec<String> {
         [
             STRACE,
             "-f",
@@ -202,7 +242,7 @@ impl Trace {
             "-e",
             &format!("trace={SYSCALLS}"),
             "-o",
-            &output,
+            output,
             "--",
         ]
         .into_iter()

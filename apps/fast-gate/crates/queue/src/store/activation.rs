@@ -64,6 +64,10 @@ impl JobLedger {
         Ok(a)
     }
 
+    pub(super) fn legacy_for_lock(&self) -> &Store {
+        &self.legacy
+    }
+
     pub(super) fn verify_active(&self) -> Result<()> {
         let paths = Paths::for_store(&self.legacy);
         if paths.read()?.as_ref() != Some(&self.active) {

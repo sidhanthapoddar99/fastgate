@@ -257,6 +257,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -297,9 +317,10 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "clap",
+ "fast-gate-cache",
  "fast-gate-config",
  "fast-gate-diag",
  "fast-gate-findings",
@@ -323,8 +344,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-gate-cache"
+version = "0.1.29"
+dependencies = [
+ "fast-gate-config",
+ "fast-gate-git",
+ "fast-gate-home",
+ "fast-gate-observe",
+ "fast-gate-process",
+ "fast-gate-queue",
+ "fast-gate-select",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "fast-gate-config"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-lint",
@@ -343,14 +382,14 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-diag"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "fast-gate-findings"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "jsonschema",
@@ -360,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-git"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "tempfile",
@@ -368,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-home"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -380,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-lint"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
@@ -399,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-observe"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-process",
  "nix 0.32.0",
@@ -409,25 +448,29 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-process"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
+ "landlock",
  "libc",
  "nix 0.32.0",
  "rustix",
+ "seccompiler",
  "serde",
  "serde_json",
+ "sha2",
  "signal-hook",
  "tempfile",
 ]
 
 [[package]]
 name = "fast-gate-queue"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
  "fast-gate-home",
+ "fast-gate-observe",
  "fast-gate-process",
  "fuser",
  "rustix",
@@ -440,12 +483,15 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-run"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
+ "fast-gate-cache",
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-home",
  "fast-gate-observe",
  "fast-gate-process",
+ "fast-gate-queue",
  "libc",
  "nix 0.32.0",
  "quick-xml",
@@ -461,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-select"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "globset",
@@ -469,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-testcode"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
@@ -488,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-timings"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-home",
@@ -721,6 +767,17 @@ dependencies = [
  "num-traits",
  "serde_json",
  "zmij",
+]
+
+[[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror",
 ]
 
 [[package]]
@@ -1172,6 +1229,15 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "serde"

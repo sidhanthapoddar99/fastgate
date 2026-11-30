@@ -334,6 +334,12 @@ impl Repo {
     /// walking the folders finds, because linters skip ignored files too. A tracked file deleted
     /// from disk is left out, because there is nothing to read.
     pub fn files(&self) -> fast_gate_diag::Result<Vec<String>> {
+        self.on_disk(self.file_candidates()?)
+    }
+
+    /// Tracked paths (including missing ones) and unignored untracked paths under the root.
+    /// The caller resolves these against the working tree without following unexpected links.
+    pub fn file_candidates(&self) -> fast_gate_diag::Result<Vec<String>> {
         let args = [
             "ls-files",
             "-z",
@@ -348,7 +354,7 @@ impl Repo {
             .collect();
         paths.sort();
         paths.dedup();
-        self.on_disk(paths)
+        Ok(paths)
     }
 
     /// `paths`, relative to the project root, without those with nothing on disk. A change can name

@@ -183,6 +183,10 @@ impl Lease {
         &self.record
     }
 
+    pub fn registration(&self) -> model::Registration {
+        self.record.ticket.registration()
+    }
+
     /// The record and the file of a lease this process was granted.
     pub(crate) fn into_parts(self) -> Option<(model::Lease, LeaseFile)> {
         Some((self.record, self.file?))
