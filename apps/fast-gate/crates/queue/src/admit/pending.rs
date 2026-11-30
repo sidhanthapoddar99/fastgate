@@ -93,8 +93,13 @@ impl Queue {
         let mut own = crate::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
         own.parent = parent;
         own.output_bindings = outputs;
-        if (self.application || waiting_for.job().is_some()) && !own.ask.claims_only() {
-            own.needs.push(model::APPLICATION_GRANT.to_owned());
+        if !own.ask.claims_only() {
+            let mode = if self.application || waiting_for.job().is_some() || self.parent.is_some() {
+                model::APPLICATION_GRANT
+            } else {
+                model::EXPLICIT_SHARE
+            };
+            own.needs.push(mode.to_owned());
         }
         if own.supplemental_parent().is_some() {
             own.bounds.clear();
@@ -323,7 +328,7 @@ impl Queue {
             return Err(cancelled(&t.run));
         }
         waiting_for.check(&t.run)?;
-        super::child::memory::check_waiter(&scan, t)?;
+        self.store.check_child_waiter(&scan, t)?;
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted { threads, memory }) => {
                 let ticket = within::project_claim(t.clone(), &scan)?;

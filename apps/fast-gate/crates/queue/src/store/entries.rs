@@ -89,6 +89,18 @@ pub struct Scan {
     pub(crate) output_recovery_due: bool,
 }
 
+impl Scan {
+    pub(crate) fn require_complete(&self) -> fast_gate_diag::Result<()> {
+        if let Some(damaged) = self.damaged.iter().find(|entry| entry.blocks_plan()) {
+            return Err(Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("run {} cannot be read: {}", damaged.run, damaged.why),
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl Store {
     /// Whether the lease at `path` is alive: its lock is held, or its run's slice holds a process.
     pub fn lease_liveness(&self, path: &Path) -> Liveness {

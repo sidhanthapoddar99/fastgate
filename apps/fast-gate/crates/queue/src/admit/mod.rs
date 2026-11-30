@@ -222,9 +222,10 @@ impl Queue {
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
         {
-            if outer.record().ticket.application_grant() {
-                return Err(internal(
-                    "an application grant requires an independently debited child allocation",
+            if !outer.record().ticket.explicit_share() {
+                return Err(child::refused(
+                    &outer.record().ticket.registration(),
+                    "the enclosing grant needs an independently debited child allocation",
                 ));
             }
             return self.within(outer, req, wait, waiting);
@@ -378,12 +379,7 @@ impl Queue {
             self.store.observe_pressure(machine.memory_full10)?;
         }
         let served = self.store.served(a)?;
-        if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
-            return Err(Box::new(Diagnostic::error(
-                &code::UNREADABLE_ENTRY,
-                format!("run {} cannot be read: {}", d.run, d.why),
-            )));
-        }
+        scan.require_complete()?;
         let plan = plan::plan_for(
             &self.limits,
             &machine,

@@ -27,24 +27,25 @@ impl Queue {
     /// coordinates child allocations. Explicit queue-exec inheritance keeps its old rules.
     pub fn enclosing_for_run(&mut self, worker: bool) -> Result<Option<crate::Lease>> {
         self.application = true;
-        self.route_nested(worker)
+        self.route_nested(worker, true)
     }
 
-    fn route_nested(&mut self, worker: bool) -> Result<Option<crate::Lease>> {
+    /// Route an explicit queue command through the same enclosing-grant discovery.
+    pub fn prepare_exec(&mut self) -> Result<()> {
+        self.route_nested(false, false).map(drop)
+    }
+
+    fn route_nested(
+        &mut self,
+        worker: bool,
+        account_for_fixture: bool,
+    ) -> Result<Option<crate::Lease>> {
         let enclosing = self.enclosing()?;
-        if let Some(lease) = &enclosing {
-            if worker {
-                lease.verify_worker()?;
-                return Ok(enclosing);
-            }
-            let ticket = &lease.record().ticket;
-            if !ticket.application_grant()
-                && self.store.granted_job(&ticket.registration())?.is_none()
-            {
-                return Ok(enclosing);
-            }
+        if worker && let Some(lease) = &enclosing {
+            lease.verify_worker()?;
+            return Ok(enclosing);
         }
-        self.attach_child_budget()?;
+        self.attach_child_budget_at(&crate::machine::cgroup::own()?, account_for_fixture)?;
         if worker {
             let lease = self.enclosing()?;
             if let Some(lease) = &lease {
@@ -52,23 +53,29 @@ impl Queue {
             }
             return Ok(lease);
         }
-        if let Some(lease) = &enclosing
-            && self.parent.is_none()
-        {
-            let parent = lease.record().ticket.registration();
-            return Err(refused(
-                &parent,
-                "an application grant needs a verified enclosing cgroup",
-            ));
+        if let Some(lease) = &enclosing {
+            let ticket = &lease.record().ticket;
+            let registration = ticket.registration();
+            if ticket.explicit_share()
+                && self
+                    .parent
+                    .as_ref()
+                    .is_none_or(|parent| parent.registration == registration)
+            {
+                self.parent = None;
+                return Ok(enclosing);
+            }
+            if self.parent.is_none() {
+                return Err(refused(
+                    &registration,
+                    "the enclosing grant needs a verified cgroup for child allocations",
+                ));
+            }
         }
         Ok(None)
     }
 
-    fn attach_child_budget(&mut self) -> Result<()> {
-        self.attach_child_budget_at(&crate::machine::cgroup::own()?)
-    }
-
-    fn attach_child_budget_at(&mut self, own: &Path) -> Result<()> {
+    fn attach_child_budget_at(&mut self, own: &Path, account_for_fixture: bool) -> Result<()> {
         let Some(candidate) = own
             .ancestors()
             .find(|dir| crate::scope::Slice::from_dir(dir).is_some())
@@ -78,10 +85,15 @@ impl Queue {
         let mut parent = discover(&self.store, own)?;
         if parent.is_none()
             && let Some(account) = self.store.account_for_child()?
-            && let Some(found) = discover(&account, own)?
         {
-            self.store = account;
-            parent = Some(found);
+            if !account_for_fixture {
+                // Test-only queue commands operate inside their fixture's isolated ledger.
+                return Ok(());
+            }
+            if let Some(found) = discover(&account, own)? {
+                self.store = account;
+                parent = Some(found);
+            }
         }
         self.parent = Some(parent.ok_or_else(|| {
             Diagnostic::error(
@@ -105,7 +117,7 @@ impl Queue {
         let Some(parent) = &self.parent else {
             return Ok(preferred);
         };
-        let room = self.store.current_child_room(&parent.registration)?;
+        let room = self.store.child_request_limit(&parent.registration)?;
         if room == 0 {
             return Err(refused(
                 &parent.registration,
@@ -133,10 +145,13 @@ impl Queue {
             )
         } else if request.ask.alone && !lease.ticket.ask.alone {
             "it asks to run alone and its enclosing grant does not hold exclusivity".into()
-        } else if let Some(reason) = claims::conflict(&self.store, &request.ask, lease)? {
-            reason
         } else {
-            let room = self.store.current_child_room(&parent.registration)?;
+            let scan = self.store.scan()?;
+            scan.require_complete()?;
+            claims::check(&scan, &request.ask, &parent.registration, &request.run)?;
+            let room = self
+                .store
+                .permanent_child_limit(&scan, &parent.registration)?;
             return memory::check_request(
                 &parent.registration,
                 &request.run,
@@ -144,14 +159,7 @@ impl Queue {
                 room,
             );
         };
-        Err(Diagnostic::error(
-            &code::NEVER_FITS,
-            format!(
-                "run {} under {} can never start: {why}",
-                request.run, parent.registration.run
-            ),
-        )
-        .into())
+        Err(impossible(&parent.registration, &request.run, &why))
     }
 
     pub(super) fn verify_child_ticket(&self, ticket: &Ticket) -> Result<()> {
@@ -281,7 +289,18 @@ impl Store {
     }
 }
 
-fn refused(registration: &Registration, why: &str) -> Box<Diagnostic> {
+fn impossible(registration: &Registration, run: &crate::RunId, why: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::NEVER_FITS,
+        format!(
+            "run {run} under {} can never start: {why}",
+            registration.run
+        ),
+    )
+    .into()
+}
+
+pub(super) fn refused(registration: &Registration, why: &str) -> Box<Diagnostic> {
     Diagnostic::error(
         &code::COMMAND_NOT_RUN,
         format!("cannot borrow from run {}: {why}", registration.run),
@@ -302,7 +321,7 @@ mod tests {
         let own = Path::new(
             "/sys/fs/cgroup/app-fastgate_missing_300_123456789abcd_0.slice/producer.scope",
         );
-        let why = queue.attach_child_budget_at(own).unwrap_err();
+        let why = queue.attach_child_budget_at(own, true).unwrap_err();
         assert_eq!(why.code.id, code::COMMAND_NOT_RUN.id);
         assert!(why.cause.contains("fastgate_missing") && why.cause.contains("no verified grant"));
     }

@@ -23,10 +23,12 @@ pub const KNOWN_NEEDS: &[&str] = &[
     SHARE_PERCENT,
     CHILD_ALLOCATION,
     APPLICATION_GRANT,
+    EXPLICIT_SHARE,
 ];
 
 pub(crate) const CHILD_ALLOCATION: &str = "child-allocation";
 pub(crate) const APPLICATION_GRANT: &str = "application-grant";
+pub(crate) const EXPLICIT_SHARE: &str = "explicit-lease-share";
 
 pub(crate) const CHECKOUT_CAP: &str = "checkout-cap";
 pub(crate) const SHARE_PERCENT: &str = "share-percent";
@@ -317,9 +319,10 @@ pub struct Ticket {
 }
 
 impl Ticket {
-    pub(crate) fn application_grant(&self) -> bool {
-        self.allocation_parent().is_some()
-            || self.needs.iter().any(|need| need == APPLICATION_GRANT)
+    pub(crate) fn explicit_share(&self) -> bool {
+        self.parent.is_none()
+            && !self.needs.iter().any(|need| need == APPLICATION_GRANT)
+            && self.needs.iter().any(|need| need == EXPLICIT_SHARE)
     }
 
     pub(crate) fn allocation_parent(&self) -> Option<&Registration> {

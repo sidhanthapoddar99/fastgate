@@ -2,12 +2,49 @@
 
 use crate::machine::cgroup;
 use crate::model::{Registration, Ticket};
-use crate::store::{Scan, Store};
+use crate::store::{LaunchRecord, Scan, Store};
 use fast_gate_diag::Result;
+use rustix::fd::OwnedFd;
+use std::path::PathBuf;
 
 impl Store {
-    pub(super) fn current_child_room(&self, parent: &Registration) -> Result<u64> {
-        self.child_room(&self.scan()?, parent)
+    pub(super) fn child_request_limit(&self, parent: &Registration) -> Result<u64> {
+        let scan = self.scan()?;
+        scan.require_complete()?;
+        self.permanent_child_limit(&scan, parent)
+    }
+
+    pub(super) fn permanent_child_limit(&self, scan: &Scan, parent: &Registration) -> Result<u64> {
+        let (grant, launch, pin) = self.enclosing_memory(scan, parent)?;
+        let dir = launch.slice_dir.as_deref().expect("pinned enclosing slice");
+        let own = cgroup::own()?;
+        let relative = own
+            .strip_prefix(dir)
+            .map_err(|_| super::refused(parent, "the caller is outside the enclosing cgroup"))?;
+        let scope = launch.scope.filter(|name| {
+            crate::scope::Slice::from_dir(dir).is_some_and(|slice| slice.scope == *name)
+        });
+        cgroup::child_upper_bound(pin, grant, relative.to_path_buf(), scope.map(PathBuf::from))
+            .map_err(|why| super::refused(parent, &why.to_string()))
+    }
+
+    fn enclosing_memory(
+        &self,
+        scan: &Scan,
+        parent: &Registration,
+    ) -> Result<(u64, LaunchRecord, OwnedFd)> {
+        let lease = live(scan, parent)
+            .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
+        let launch = self.registered_launch(parent)?;
+        let dir = launch
+            .slice_dir
+            .as_ref()
+            .ok_or_else(|| super::refused(parent, "the enclosing cgroup is missing"))?;
+        let pin = launch
+            .slice_ownership
+            .pin(dir)
+            .map_err(|why| super::refused(parent, &why))?;
+        Ok((lease.grant.memory, launch, pin))
     }
 
     pub(crate) fn sample_child_rooms(&self, scan: &mut Scan, tickets: &[Ticket]) {
@@ -24,12 +61,18 @@ impl Store {
         scan: &Scan,
         registration: &Registration,
     ) -> Result<()> {
-        let mut registration = registration.clone();
-        while let Some(lease) = live(scan, &registration) {
-            let Some(parent) = lease.ticket.allocation_parent() else {
-                break;
-            };
-            if parent.seq >= registration.seq {
+        let mut lease = live(scan, registration).ok_or_else(|| {
+            super::refused(
+                registration,
+                "the starting registration is absent from the live inventory",
+            )
+        })?;
+        if lease.ticket.allocation_parent().is_none() {
+            return Ok(());
+        }
+        scan.require_complete()?;
+        while let Some(parent) = lease.ticket.allocation_parent() {
+            if parent.seq >= lease.ticket.seq {
                 return Err(super::refused(
                     parent,
                     "the enclosing grants are out of order",
@@ -38,23 +81,24 @@ impl Store {
             let room = self.child_room(scan, parent)?;
             let claims = claims_for(scan, parent);
             check_room(parent, claims, room)?;
-            registration = parent.clone();
+            lease = live(scan, parent)
+                .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
         }
         Ok(())
     }
 
+    pub(in crate::admit) fn check_child_waiter(&self, scan: &Scan, ticket: &Ticket) -> Result<()> {
+        let Some(parent) = ticket.allocation_parent() else {
+            return Ok(());
+        };
+        super::claims::check(scan, &ticket.ask, parent, &ticket.run)?;
+        let room = self.permanent_child_limit(scan, parent)?;
+        check_request(parent, &ticket.run, ticket.ask.memory, room)
+    }
+
     fn child_room(&self, scan: &Scan, parent: &Registration) -> Result<u64> {
-        let lease = live(scan, parent)
-            .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
-        let launch = self.registered_launch(parent)?;
-        let dir = launch
-            .slice_dir
-            .as_ref()
-            .ok_or_else(|| super::refused(parent, "the enclosing cgroup is missing"))?;
-        let pin = launch
-            .slice_ownership
-            .pin(dir)
-            .map_err(|why| super::refused(parent, &why))?;
+        let (grant, launch, pin) = self.enclosing_memory(scan, parent)?;
+        let dir = launch.slice_dir.as_deref().expect("pinned enclosing slice");
         let children = scan
             .leases
             .iter()
@@ -73,7 +117,7 @@ impl Store {
                 Some((child, lease.grant.memory, distance + 1))
             })
             .collect();
-        cgroup::child_capacity(pin, lease.grant.memory, children)
+        cgroup::child_capacity(pin, grant, children)
             .map_err(|error| super::refused(parent, &error.to_string()))
     }
 }
@@ -99,21 +143,10 @@ pub(super) fn check_request(
     Ok(())
 }
 
-pub(in crate::admit) fn check_waiter(scan: &Scan, ticket: &Ticket) -> Result<()> {
-    let Some(parent) = ticket.allocation_parent() else {
-        return Ok(());
-    };
-    match scan.child_rooms.get(parent) {
-        Some(Ok(room)) => check_request(parent, &ticket.run, ticket.ask.memory, *room),
-        Some(Err(why)) => Err(super::refused(parent, why)),
-        None => Err(super::refused(
-            parent,
-            "the enclosing memory room could not be sampled",
-        )),
-    }
-}
-
-fn live<'a>(scan: &'a Scan, registration: &Registration) -> Option<&'a crate::model::Lease> {
+pub(super) fn live<'a>(
+    scan: &'a Scan,
+    registration: &Registration,
+) -> Option<&'a crate::model::Lease> {
     scan.leases
         .iter()
         .map(|entry| &entry.lease)
@@ -205,6 +238,61 @@ mod tests {
         cap(6 << 30);
         let error = store.check_child_capacity(&scan, &starter).unwrap_err();
         assert!(error.cause.contains("8.0 GiB") && error.cause.contains("6.0 GiB"));
+    }
+
+    #[test]
+    fn child_handoff_requires_the_exact_starter_and_an_intact_sibling_inventory() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let parent = grant("parent", 1, 400, None).ticket.registration();
+        let sibling = grant("sibling", 2, 200, Some(&parent));
+        let starter = grant("starter", 3, 200, Some(&parent));
+        let id = starter.ticket.registration();
+        let admission = store.admission().unwrap();
+        let _sibling = store.write_lease(&admission, &sibling).unwrap();
+        let scan = store.scan().unwrap();
+        let missing = store.check_child_capacity(&scan, &id).unwrap_err();
+        assert!(missing.cause.contains("starting registration"));
+        let _starter = store.write_lease(&admission, &starter).unwrap();
+        std::fs::write(store.lease_path(sibling.run()), "unreadable live claim").unwrap();
+        let scan = store.scan().unwrap();
+        let damaged = store.check_child_capacity(&scan, &id).unwrap_err();
+        assert_eq!(
+            damaged.code.id,
+            fast_gate_diag::codes::queue::UNREADABLE_ENTRY.id
+        );
+        assert!(damaged.cause.contains("sibling"));
+    }
+
+    #[test]
+    fn only_a_positive_share_marker_can_authorize_inheritance() {
+        let mut record = grant("previous-binary", 1, 400, None);
+        assert!(
+            !record.ticket.explicit_share(),
+            "old records carry no sharing permission"
+        );
+        record
+            .ticket
+            .needs
+            .push(crate::model::EXPLICIT_SHARE.to_owned());
+        assert!(record.ticket.explicit_share());
+        record
+            .ticket
+            .needs
+            .push(crate::model::APPLICATION_GRANT.to_owned());
+        assert!(
+            !record.ticket.explicit_share(),
+            "managed grants remain independent"
+        );
+        record
+            .ticket
+            .needs
+            .retain(|need| need != crate::model::APPLICATION_GRANT);
+        record.ticket.parent = Some(grant("outside", 0, 400, None).ticket.registration());
+        assert!(
+            !record.ticket.explicit_share(),
+            "independent children may not share"
+        );
     }
 
     #[test]

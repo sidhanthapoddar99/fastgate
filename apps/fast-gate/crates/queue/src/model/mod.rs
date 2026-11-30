@@ -11,7 +11,9 @@ pub use record::{
     ALONE, Ask, Cap, Class, FORMAT, Grant, KNOWN_NEEDS, Kept, Lease, LockMode, POOL_PREFIX,
     Priority, Registration, Slot, TempLimits, Ticket, Who, connection_pool,
 };
-pub(crate) use record::{APPLICATION_GRANT, CHECKOUT_CAP, CHILD_ALLOCATION, SHARE_PERCENT};
+pub(crate) use record::{
+    APPLICATION_GRANT, CHECKOUT_CAP, CHILD_ALLOCATION, EXPLICIT_SHARE, SHARE_PERCENT,
+};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

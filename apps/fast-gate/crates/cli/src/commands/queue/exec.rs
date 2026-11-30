@@ -14,6 +14,7 @@ use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::deadline::MonotonicDeadline;
 use fast_gate_queue::history::Measured;
 use fast_gate_queue::launch::{Interrupt, StartWait};
 use fast_gate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Request, RunId, Wait, bytes};
@@ -93,10 +94,19 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .disk_paths
         .extend(fast_gate_run::builds::output_env(&cwd, |_| None));
     queue.disk_paths.push(cwd);
-    let wait = if m.get_flag("no-wait") {
-        Wait::No
+    queue.prepare_exec()?;
+    let (wait, memory_wait) = if m.get_flag("no-wait") {
+        (Wait::No, StartWait::No)
+    } else if queue.child_memory_budget().is_some() {
+        let cutoff = MonotonicDeadline::after(fast_gate_config::DEFAULT_TIMEOUT);
+        let (cutoff, deadline) = cutoff
+            .and_then(|cutoff| cutoff.instant().map(|deadline| (cutoff, deadline)))
+            .ok_or_else(|| {
+                Diagnostic::error(&code::COMMAND_NOT_RUN, "the child admission deadline overflowed")
+            })?;
+        (Wait::Until(deadline), StartWait::Until(cutoff))
     } else {
-        Wait::yes()
+        (Wait::yes(), StartWait::Unlimited)
     };
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
     let mut lease = queue.admit(request, wait, &mut |_| {})?;
@@ -128,11 +138,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 &mut lease,
                 &argv,
                 log,
-                if wait == Wait::No {
-                    StartWait::No
-                } else {
-                    StartWait::Unlimited
-                },
+                memory_wait,
                 &interrupt,
                 std::os::unix::net::UnixStream::try_clone,
             )

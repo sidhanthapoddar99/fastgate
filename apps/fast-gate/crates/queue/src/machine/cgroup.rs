@@ -51,6 +51,18 @@ pub(crate) fn child_capacity(
     crate::bounded_io::with_deadline(move || memory_sample::capacity(&parent, grant, &children))
 }
 
+/// The largest independent request the parent can fit after sibling grants retire.
+pub(crate) fn child_upper_bound(
+    parent: rustix::fd::OwnedFd,
+    grant: u64,
+    caller: PathBuf,
+    supervisor_scope: Option<PathBuf>,
+) -> std::io::Result<u64> {
+    crate::bounded_io::with_deadline(move || {
+        memory_sample::upper_bound(&parent, grant, &caller, supervisor_scope.as_deref())
+    })
+}
+
 /// Reject a grant that no longer fits the current maximum of a recorded ancestor.
 pub(crate) fn verify_grant(bounds: &[PathBuf], grant: u64) -> fast_gate_diag::Result<()> {
     for path in bounds {
