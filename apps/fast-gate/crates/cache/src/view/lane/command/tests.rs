@@ -105,7 +105,11 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
         path: "input".into(),
         kind: InputKind::Content,
     };
-    let paths = BTreeSet::from([input.clone()]);
+    let listing = Input {
+        path: ".".into(),
+        kind: InputKind::Directory,
+    };
+    let paths = BTreeSet::from([input.clone(), listing.clone()]);
     let none = BTreeSet::new();
     let additional = BTreeSet::from([Input {
         path: "hidden".into(),
@@ -131,10 +135,10 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
         ready.before,
         after,
         &first,
-        &[Observation {
+        &[input, listing].map(|input| Observation {
             input,
             presence: Presence::Present,
-        }],
+        }),
     )
     .unwrap()
     .bind(&cache)
@@ -143,6 +147,7 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
     for (slot, required, expected_hit) in [
         ("second", &none, true),
         ("changed", &none, false),
+        ("listing", &none, false),
         ("second", &additional, false),
     ] {
         let later = identity(slot);

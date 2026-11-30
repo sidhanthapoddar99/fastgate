@@ -14,7 +14,7 @@ use std::time::{Instant, SystemTime};
 type Hash = [u8; 32];
 
 /// Bump when the strong key changes meaning or representation.
-pub const KEY_VERSION: u32 = 5;
+pub const KEY_VERSION: u32 = 6;
 
 /// Everything about the effective unit besides the project files. Tool and derived identities
 /// must name verified inputs. An unknown identity makes the caller decline to construct a key.

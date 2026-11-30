@@ -63,9 +63,11 @@ impl Root {
         let meta = fs::fstat(&fd).map_err(|_| unavailable())?;
         let file_revision = revision(&meta);
         let mut hash = Sha256::new();
-        feed(&mut hash, b"mode", &meta.st_mode.to_le_bytes());
-        feed(&mut hash, b"uid", &meta.st_uid.to_le_bytes());
-        feed(&mut hash, b"gid", &meta.st_gid.to_le_bytes());
+        if input.kind != InputKind::Directory {
+            feed(&mut hash, b"mode", &meta.st_mode.to_le_bytes());
+            feed(&mut hash, b"uid", &meta.st_uid.to_le_bytes());
+            feed(&mut hash, b"gid", &meta.st_gid.to_le_bytes());
+        }
         match input.kind {
             InputKind::Content | InputKind::Executable => file(&mut hash, &fd, &meta)?,
             InputKind::Directory => directory(&mut hash, &fd)?,
@@ -204,16 +206,22 @@ fn directory(hash: &mut Sha256, fd: &OwnedFd) -> Result<(), Unkeyable> {
         Mode::empty(),
     )
     .map_err(unreadable)?;
-    for entry in Dir::new(opened).map_err(unreadable)? {
-        let entry = entry.map_err(unreadable)?;
-        feed(hash, b"name", entry.file_name().to_bytes());
-        feed(hash, b"inode", &entry.ino().to_le_bytes());
-        feed(hash, b"offset", &entry.offset().to_le_bytes());
-        feed(
-            hash,
-            b"type",
-            &entry.file_type().as_raw_mode().to_le_bytes(),
-        );
+    let mut entries = Dir::new(opened)
+        .map_err(unreadable)?
+        .map(|entry| {
+            entry.map(|entry| {
+                (
+                    entry.file_name().to_bytes().to_vec(),
+                    entry.file_type().as_raw_mode(),
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(unreadable)?;
+    entries.sort_unstable();
+    for (name, kind) in entries {
+        feed(hash, b"name", &name);
+        feed(hash, b"type", &kind.to_le_bytes());
     }
     Ok(())
 }
