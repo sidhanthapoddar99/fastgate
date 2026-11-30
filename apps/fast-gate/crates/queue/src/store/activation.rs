@@ -33,6 +33,13 @@ impl JobLedger {
         &self.root
     }
 
+    pub(crate) fn root_id(&self) -> &str {
+        match &self.active {
+            Activation::Installing(binding) | Activation::Active(binding) => &binding.nonce,
+            Activation::Outputs(binding) => &binding.outputs.nonce,
+        }
+    }
+
     pub(super) fn shared_root(&self) -> &Path {
         self.legacy.root()
     }

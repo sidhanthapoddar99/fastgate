@@ -767,7 +767,11 @@ mod tests {
         let store = Store::at(&root.path().join("queue")).expect("store");
         let run = RunId::new("monitor-phase").expect("run");
         let slice = Slice::for_run(&run);
-        let registration = Registration { run, seq: 1 };
+        let registration = Registration {
+            run,
+            seq: 1,
+            ledger_root: None,
+        };
         let ack = "monitor-phase+1.ack";
         let path = store.monitor_claim_path(ack);
         store

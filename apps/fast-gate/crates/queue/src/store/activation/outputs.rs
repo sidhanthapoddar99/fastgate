@@ -90,3 +90,53 @@ fn old_plan(binary: &std::ffi::OsStr, root: &Path, marker: &str) -> std::process
         .output()
         .unwrap()
 }
+
+#[test]
+fn an_exported_v2_token_cannot_close_or_cancel_its_v3_namesake() {
+    let dir = tempfile::tempdir().expect("private queue");
+    let legacy = Store::at(dir.path()).unwrap();
+    let v2 = legacy.activate_jobs().unwrap();
+    let (old_invocation, old_queue, old) = queued_job(&v2, dir.path());
+    let exported = serde_json::to_vec(old.registration()).unwrap();
+    let old_registration: crate::model::Registration = serde_json::from_slice(&exported).unwrap();
+
+    let v3 = v2.activate_outputs().unwrap();
+    assert!(old_queue.store.admission().is_err());
+    let (new_invocation, new_queue, new) = queued_job(&v3, dir.path());
+    assert_eq!(old_invocation.seq, new_invocation.seq);
+    assert_eq!(old_registration.seq, new.registration().seq);
+    assert_eq!(old_registration.run, new.registration().run);
+    assert_ne!(old_registration.ledger_root, new.registration().ledger_root);
+    assert!(
+        v3.close_invocation(&old_invocation, crate::jobs::invocation::Close::Stop)
+            .is_err()
+    );
+    assert!(new_queue.cancel_job(&old_registration).is_err());
+
+    let crate::JobAdmission::Granted(grant) = new.poll().unwrap() else {
+        panic!("the stale token did not cancel the waiting job");
+    };
+    assert!(new_queue.cancel_job(&old_registration).is_err());
+    assert!(grant.finish_unstarted("fixture finished".into()).is_ok());
+}
+
+fn queued_job(
+    ledger: &JobLedger,
+    root: &Path,
+) -> (crate::model::Registration, crate::Queue, crate::QueuedJob) {
+    let mut queue = super::tests::legacy_queue(&ledger.store().unwrap());
+    queue.limits.disk_floor = Amount::Count(0);
+    let invocation = ledger
+        .register_invocation(RunId::new("invocation").unwrap(), root)
+        .unwrap();
+    let run = RunId::new("job").unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    ledger
+        .register_job(run.clone(), invocation.clone(), "proof".into(), deadline)
+        .unwrap();
+    let ready = ledger.ready_job(&run, &invocation).unwrap();
+    let ticket = queue
+        .submit_job(super::tests::request(run, root), &ready)
+        .unwrap();
+    (invocation, queue, ticket)
+}

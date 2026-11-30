@@ -76,6 +76,7 @@ impl Queue {
         }
         // The run arrives now, under the lock, in the order every run arrives in.
         own.seq = self.store.next_seq(&admission)?;
+        own.ledger_root = self.store.jobs().map(|ledger| ledger.root_id().to_owned());
         own.registered_tick = Some(model::boot_ms());
         own.deadline_tick = waiting_for
             .job()

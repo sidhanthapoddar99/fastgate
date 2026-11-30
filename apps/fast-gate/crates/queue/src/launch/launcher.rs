@@ -96,7 +96,7 @@ pub(super) fn args(
     watch: Option<&Watch>,
     slice: Option<&Path>,
     own_group: bool,
-    seq: u64,
+    registration: Registration,
     startup: StartTimers,
 ) -> Vec<OsString> {
     let tree = match (slice, own_group) {
@@ -110,7 +110,11 @@ pub(super) fn args(
         watch.map_or(0, |w| w.floor).to_string().into(),
         watch.map_or_else(|| "-".into(), |w| w.meminfo.clone().into_os_string()),
         tree.arg(),
-        seq.to_string().into(),
+        match registration.ledger_root {
+            Some(root) => format!("{}@{root}", registration.seq),
+            None => registration.seq.to_string(),
+        }
+        .into(),
         match startup.memory {
             StartWindow::No => "-".into(),
             StartWindow::Until(cap) => stamp(cap).into(),
@@ -168,9 +172,14 @@ impl Call {
         let floor: u64 = floor.to_str()?.parse().ok()?;
         let ack = PathBuf::from(ack);
         let (run, _) = ack_name(&ack).split_once('+')?;
+        let (seq, root) = match seq.to_str()?.split_once('@') {
+            Some((seq, root)) => (seq, Some(root.to_owned())),
+            None => (seq.to_str()?, None),
+        };
         let registration = Registration {
             run: RunId::new(run).ok()?,
-            seq: seq.to_str()?.parse().ok()?,
+            seq: seq.parse().ok()?,
+            ledger_root: root,
         };
         Some(Self {
             ack,

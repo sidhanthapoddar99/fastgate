@@ -315,7 +315,7 @@ impl Store {
         match (lease, record) {
             (Some(l), Some(r))
                 if r.on_this_boot()?
-                    && l.ticket.seq == registration.seq
+                    && l.ticket.registration() == *registration
                     && r.registered.is_none_or(|seq| seq == registration.seq) =>
             {
                 Ok(r)

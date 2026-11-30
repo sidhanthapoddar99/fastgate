@@ -30,6 +30,7 @@ fn owner() -> Owner {
         writer: Registration {
             run: RunId::new("lane-writer").unwrap(),
             seq: 7,
+            ledger_root: None,
         },
     }
 }
@@ -68,6 +69,7 @@ fn queue_lease(store: &Store, writer: &Registration) -> LeaseFile {
         disk: None,
         asked_at_ms: 0,
         seq: writer.seq,
+        ledger_root: None,
         registered_tick: None,
         deadline_tick: None,
         policy: None,
@@ -104,6 +106,7 @@ fn archived_successor(store: &Store, writer: &Registration) -> LeaseFile {
         &Registration {
             run: writer.run.clone(),
             seq: writer.seq + 1,
+            ledger_root: None,
         },
     )
 }
@@ -117,6 +120,7 @@ fn replay_stays_pinned_after_archive_and_run_name_reuse() {
     let reader = Registration {
         run: RunId::new("actual-reader").unwrap(),
         seq: 8,
+        ledger_root: None,
     };
     let _new_writer = archived_successor(&store, &owner.writer);
     let _new_reader = archived_successor(&store, &reader);
@@ -433,6 +437,7 @@ fn abandoned_published_mount_is_recovered_from_another_process() {
     let successor = Registration {
         run: owner.writer.run,
         seq: owner.writer.seq + 1,
+        ledger_root: None,
     };
     assert!(reopened.begin_write(successor).is_ok());
 }

@@ -63,6 +63,7 @@ fn lease() -> Lease {
             disk: None,
             asked_at_ms: 1_000,
             seq: 0,
+            ledger_root: None,
             registered_tick: None,
             deadline_tick: None,
             policy: None,

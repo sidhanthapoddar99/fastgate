@@ -583,7 +583,7 @@ impl Lease {
             watch,
             dir.as_deref(),
             owns,
-            self.record().ticket.seq,
+            self.record().ticket.registration(),
             startup,
         );
         if let Some(foreground) = foreground {

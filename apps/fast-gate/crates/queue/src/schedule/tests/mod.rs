@@ -52,6 +52,7 @@ fn ticket(
         disk: None,
         asked_at_ms: at,
         seq: 0,
+        ledger_root: None,
         registered_tick: None,
         deadline_tick: None,
         policy: None,

@@ -432,6 +432,7 @@ mod tests {
                 disk: None,
                 asked_at_ms: 0,
                 seq: 0,
+                ledger_root: None,
                 registered_tick: None,
                 deadline_tick: None,
                 policy: None,

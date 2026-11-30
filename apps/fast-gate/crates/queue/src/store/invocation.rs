@@ -24,6 +24,7 @@ impl JobLedger {
         let registration = Registration {
             run,
             seq: self.store()?.next_seq(&a)?,
+            ledger_root: Some(self.root_id().to_owned()),
         };
         let inode = identity(&checkout)?;
         let path = self.invocation_path(&registration.run);

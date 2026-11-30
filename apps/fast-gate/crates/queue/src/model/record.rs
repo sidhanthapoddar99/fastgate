@@ -259,6 +259,8 @@ pub struct Ticket {
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.
     #[serde(default)]
     pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger_root: Option<String>,
     /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered_tick: Option<u64>,
@@ -288,18 +290,22 @@ impl Ticket {
     }
 }
 
-/// The ID and durable sequence identify one registration, even when its ID is reused.
+/// The ledger root, run and sequence identify one registration.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Registration {
     pub run: RunId,
     pub seq: u64,
+    // Format 1 and imported jobs from older format 2 writers have no explicit root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger_root: Option<String>,
 }
 
 impl Ticket {
-    pub(crate) fn registration(&self) -> Registration {
+    pub fn registration(&self) -> Registration {
         Registration {
             run: self.run.clone(),
             seq: self.seq,
+            ledger_root: self.ledger_root.clone(),
         }
     }
 }

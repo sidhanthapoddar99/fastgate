@@ -133,6 +133,7 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
     let reader = Registration {
         run: crate::RunId::new("reader").unwrap(),
         seq: 3,
+        ledger_root: None,
     };
     pins.publish(&first, &grant, [reader.run.clone()]).unwrap();
     assert!(pub_a.claim(&pins, &reader).is_err());
