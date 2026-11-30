@@ -2,6 +2,7 @@
 
 mod coverage;
 pub(crate) mod policy;
+mod providers;
 pub(crate) mod store;
 
 use super::{load_args::load_args, run};
@@ -103,7 +104,7 @@ pub(super) fn finish(
                 "the repository HEAD was missing or changed during the audit",
             )
         })?;
-    let inventory = coverage::Inventory::read(&repo)?;
+    let inventory = coverage::Inventory::read(&repo, loaded)?;
     let (mut all, unkeyable) = findings(loaded, &inventory, target);
     let clean_source = clean_at_start && source_is_clean(&repo, &commit);
     if !clean_source {
@@ -181,7 +182,7 @@ pub(super) fn check(loaded: &Loaded) -> Result<Vec<Diagnostic>, Failure> {
     }
     let project = runview::project_id(loaded)?;
     let repo = Repo::open(&loaded.root)?;
-    let inventory = coverage::Inventory::read(&repo)?;
+    let inventory = coverage::Inventory::read(&repo, loaded)?;
     let rules = store::stamp(loaded);
     let source = repo.head()?.filter(|commit| source_is_clean(&repo, commit));
     let mut findings = Vec::new();

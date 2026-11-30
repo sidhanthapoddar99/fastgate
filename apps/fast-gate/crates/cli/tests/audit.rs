@@ -323,3 +323,68 @@ environment = []
         "{audit:#}"
     );
 }
+
+#[test]
+fn external_aliases_are_distinct_and_checked_again_after_an_audit() {
+    let sample = Sample::new();
+    let external = sample.home.path().join("provider");
+    let (left, right) = (external.join("left"), external.join("right"));
+    let (a, b) = (
+        sample.home.path().join("alias-a"),
+        sample.home.path().join("alias-b"),
+    );
+    for directory in [&left, &right] {
+        std::fs::create_dir_all(directory).unwrap();
+        std::fs::write(directory.join("input"), "").unwrap();
+    }
+    std::fs::write(external.join("version"), "v1").unwrap();
+    std::os::unix::fs::symlink(&left, &a).unwrap();
+    std::os::unix::fs::symlink(&right, &b).unwrap();
+    let config = format!(
+        r#"{}
+[audit.external.fixtures]
+root = {external:?}
+identity-file = "version"
+aliases = [{a:?}, {b:?}]
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", 'test -f "$1/input" && test -f "$2/input"', "sh", {a:?}, {b:?}]
+[target.t.audit]
+strict = true
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    let root = sample.dir.path();
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    common::git(root, &["commit", "-qam", "external providers"]);
+
+    let (audit, _) = sample.json(&["audit", "t"]);
+    let providers: std::collections::BTreeSet<_> = audit["audit"]["runs"][0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|input| input["path"] == "input")
+        .filter_map(|input| input["source"]["external"]["provider"].as_str())
+        .collect();
+    assert_eq!(providers.len(), 2, "{audit:#}");
+    std::fs::remove_file(&a).unwrap();
+    std::os::unix::fs::symlink(&right, &a).unwrap();
+
+    let (check, out) = sample.json(&["check"]);
+    assert_eq!(out.status.code(), Some(3), "{check:#}");
+    assert!(
+        check["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic["code"] == "FG6050"
+                    && diagnostic["cause"].as_str().is_some_and(|cause| {
+                        cause.contains("external provider `fixtures:alias:")
+                            && cause.contains("changed")
+                    })
+            }),
+        "{check:#}"
+    );
+}

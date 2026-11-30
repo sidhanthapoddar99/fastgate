@@ -4,15 +4,19 @@ use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_observe::{Input, InputKind, InputSource, Presence, Unkeyable};
 use fast_gate_select::{Compiled, Fate, reach};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub(super) struct Inventory {
     files: BTreeSet<String>,
     directories: BTreeSet<String>,
+    external: BTreeMap<String, String>,
 }
 
 impl Inventory {
-    pub fn read(repo: &fast_gate_git::Repo) -> fast_gate_diag::Result<Self> {
+    pub fn read(repo: &fast_gate_git::Repo, loaded: &Loaded) -> fast_gate_diag::Result<Self> {
         let files: BTreeSet<_> = repo.files()?.into_iter().collect();
         let directories = files
             .iter()
@@ -24,7 +28,21 @@ impl Inventory {
                     .map(str::to_owned)
             })
             .collect();
-        Ok(Self { files, directories })
+        let external = super::policy::resolve(loaded, repo).map_or_else(
+            |_| BTreeMap::new(),
+            |policy| {
+                policy
+                    .external
+                    .into_iter()
+                    .map(|provider| (provider.provider, provider.identity))
+                    .collect()
+            },
+        );
+        Ok(Self {
+            files,
+            directories,
+            external,
+        })
     }
 
     pub fn issues(
@@ -42,7 +60,15 @@ impl Inventory {
     fn missing(&self, loaded: &Loaded, target: &str, input: &Input) -> Option<Diagnostic> {
         let path = input.path.to_str()?;
         match &input.source {
-            InputSource::External { .. } => return None,
+            InputSource::External { provider, identity } => {
+                if self.external.get(provider) == Some(identity) {
+                    return None;
+                }
+                return Some(Diagnostic::error(
+                    &code::AUDIT_INCOMPLETE,
+                    format!("target `{target}`: external provider `{provider}` changed or could not be verified"),
+                ).next(format!("fast-gate audit {target}")));
+            }
             InputSource::Derived { producer } => {
                 let configured = loaded.config.runs.get(target)?;
                 if !configured.needs.contains(producer) {
