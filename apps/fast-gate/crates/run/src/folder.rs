@@ -45,6 +45,26 @@ impl Folder {
         Self::claimed(path.to_owned(), &fd)
     }
 
+    /// Reopen a coordinator-owned directory by the identity recorded when it was claimed.
+    pub fn reopen_claim(path: &Path, identity: (u64, u64)) -> Result<Self, String> {
+        let fd = Self::open_path(path)?;
+        let st = stat_of(&fd, path)?;
+        if (st.st_dev, st.st_ino) != identity
+            || st.st_uid != rustix::process::geteuid().as_raw()
+            || st.st_mode & 0o077 != 0
+        {
+            return Err(format!(
+                "{} is no longer this invocation's private folder",
+                path.display()
+            ));
+        }
+        Self::claimed(path.to_owned(), &fd)
+    }
+
+    pub fn identity(&self) -> (u64, u64) {
+        (self.dev, self.ino)
+    }
+
     fn claimed(path: PathBuf, fd: &OwnedFd) -> Result<Self, String> {
         let st = stat_of(fd, &path)?;
         Ok(Self {

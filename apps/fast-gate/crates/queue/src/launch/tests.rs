@@ -134,6 +134,7 @@ fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
     let result = lease.launch_with_creator(
         &["true".into()],
         StartWait::No,
+        None,
         |_| panic!("the launcher must not spawn after a lost reply"),
         |planned, ack, cap, weight| {
             pending = Some(check_claim(&store, &id, planned, ack));
@@ -160,6 +161,7 @@ fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
         .launch_with_creator(
             &["true".into()],
             StartWait::For(timeout),
+            None,
             |_| std::thread::sleep(timeout),
             |planned, ack, cap, weight| {
                 pending = Some(check_claim(&store, &id, planned, ack));
@@ -244,6 +246,7 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
         let _ = lease.launch_with_creator(
             &["true".into()],
             StartWait::No,
+            None,
             |_| panic!("the launcher must not be spawned"),
             |planned, ack, cap, weight| {
                 let pending = check_claim(&store, &id, planned, ack);
@@ -281,6 +284,7 @@ fn the_old_planner_admits_across_an_uncertain_monitor_creation() {
         .launch_with_creator(
             &["true".into()],
             StartWait::No,
+            None,
             |_| panic!("the unconfirmed launcher cannot start"),
             |planned, ack, cap, weight| {
                 let pending = check_claim(&store, &id, planned, ack);

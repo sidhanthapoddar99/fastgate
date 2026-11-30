@@ -84,3 +84,14 @@ fn a_log_can_only_be_created_at_an_unused_name() {
     assert!(folder.new_file("new.log").is_err());
     assert_eq!(folder.read("new.log").unwrap().unwrap(), b"first");
 }
+
+#[test]
+fn an_invocation_worker_cannot_reopen_a_replaced_report_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("logs");
+    let claimed = Folder::claim(&path).unwrap();
+    assert!(Folder::reopen_claim(&path, claimed.identity()).is_ok());
+    std::fs::rename(&path, dir.path().join("previous")).unwrap();
+    let _replacement = Folder::claim(&path).unwrap();
+    assert!(Folder::reopen_claim(&path, claimed.identity()).is_err());
+}

@@ -15,6 +15,8 @@
 
 mod ack;
 mod handoff;
+mod job;
+mod job_interrupt;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
@@ -23,6 +25,8 @@ mod wait;
 mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
+pub use job::RetiredJob;
+pub use job_interrupt::InvocationInterrupt;
 pub use launcher::launcher;
 use watch::StartWindow;
 pub(crate) use watch::start_block;
@@ -50,17 +54,19 @@ pub struct Interrupt {
     signals: Vec<signal_hook::SigId>,
 }
 
+const STOP_SIGNALS: [std::ffi::c_int; 3] = [
+    signal_hook::consts::SIGTERM,
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGHUP,
+];
+
 impl Interrupt {
     pub fn catch() -> std::io::Result<Self> {
         let mut flag = Self {
             asked: Default::default(),
             signals: Vec::new(),
         };
-        for signal in [
-            signal_hook::consts::SIGTERM,
-            signal_hook::consts::SIGINT,
-            signal_hook::consts::SIGHUP,
-        ] {
+        for signal in STOP_SIGNALS {
             let id = signal_hook::flag::register(signal, flag.asked.clone())?;
             flag.signals.push(id);
         }
@@ -162,13 +168,14 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
-        self.launch_with_creator(argv, wait, setup, Slice::create)
+        self.launch_with_creator(argv, wait, None, setup, Slice::create)
     }
 
     fn launch_with_creator(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
+        job_input: Option<&str>,
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
     ) -> fast_gate_diag::Result<Launch> {
@@ -185,7 +192,7 @@ impl Lease {
         let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
         let ack_name = ack_name(&ack);
         let marked = crate::bounded_io::within(deadline, || {
-            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline)
+            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input)
         });
         match marked {
             Ok(true) => {}
@@ -311,6 +318,7 @@ impl Lease {
         registration: &Registration,
         ack: &str,
         deadline: Option<Instant>,
+        job_input: Option<&str>,
     ) -> fast_gate_diag::Result<bool> {
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
@@ -325,6 +333,8 @@ impl Lease {
         if record.stage != Stage::Admitted {
             return Err(launched_already(self.run(), record.stage));
         }
+        self.store
+            .reserve_job_launch(&a, registration, job_input, ack)?;
         record.stage = Stage::Launching;
         record.ack = Some(ack.to_owned());
         self.store.write_launch(&a, self.run(), &record)?;

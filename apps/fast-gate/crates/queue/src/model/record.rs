@@ -262,6 +262,9 @@ pub struct Ticket {
     /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered_tick: Option<u64>,
+    /// A job's absolute deadline in boot milliseconds, in the fenced v2 queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_tick: Option<u64>,
     /// The budget this waiter is allowed to accept, even when a different caller is planning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<super::WaitingPolicy>,

@@ -57,12 +57,12 @@ impl Placed {
 impl Store {
     /// Places a hold. Placing one twice is the same as once.
     pub fn hold(&self, mark: &Mark) -> fast_gate_diag::Result<()> {
-        self.place_mark("holds", &mark.file_name(), None)
+        self.place_mark(&self.hold_dir(mark), &mark.file_name(), None)
     }
 
     /// Removes a hold. Whether one was there is returned.
     pub fn release(&self, mark: &Mark) -> fast_gate_diag::Result<bool> {
-        let path = self.dir("holds").join(mark.file_name());
+        let path = self.hold_dir(mark).join(mark.file_name());
         let was = path.exists();
         remove(&path)?;
         Ok(was)
@@ -74,7 +74,7 @@ impl Store {
     }
 
     pub(crate) fn mark_cancel(&self, run: &RunId, seq: Option<u64>) -> fast_gate_diag::Result<()> {
-        self.place_mark("cancel", &format!("{run}.json"), seq)
+        self.place_mark(&self.dir("cancel"), &format!("{run}.json"), seq)
     }
 
     /// Where the cancel for `run` is placed.
@@ -92,7 +92,7 @@ impl Store {
         self.check_pinned()?;
         let path = self.cancel_path(&registration.run);
         let Some(bytes) = super::open::read_small(&path)? else {
-            return Ok(false);
+            return self.job_cancelled(registration);
         };
         let placed: Placed =
             serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
@@ -104,7 +104,10 @@ impl Store {
             ));
         }
         // A numberless older mark was protected by the same lock and cleared on registration.
-        Ok(placed.on_this_boot()? && placed.registered.is_none_or(|seq| seq == registration.seq))
+        if placed.on_this_boot()? && placed.registered.is_none_or(|seq| seq == registration.seq) {
+            return Ok(true);
+        }
+        self.job_cancelled(registration)
     }
 
     /// Removes any hold or cancel left for `run` by an earlier run with its ID, which was killed
@@ -120,18 +123,26 @@ impl Store {
         remove(&self.dir("cancel").join(format!("{run}.json")))
     }
 
+    fn hold_dir(&self, mark: &Mark) -> PathBuf {
+        match mark {
+            Mark::Run(_) => self.dir("holds"),
+            Mark::Project(_) => self.shared_root().join("holds"),
+        }
+    }
+
     pub(crate) fn holds(&self) -> fast_gate_diag::Result<Holds> {
         let mut holds = Holds::default();
         for path in list(&self.dir("holds"))? {
-            if !super::entries::is_json(&path) || !current_mark(&path)? {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if let Some(run) = stem.strip_prefix("run-").and_then(|r| RunId::new(r).ok()) {
+            if let Some(run) = hold_name(&path, "run-").and_then(|r| RunId::new(r).ok())
+                && current_mark(&path)?
+            {
                 holds.runs.insert(run);
-            } else if let Some(project) = stem.strip_prefix("project-") {
+            }
+        }
+        for path in list(&self.shared_root().join("holds"))? {
+            if let Some(project) = hold_name(&path, "project-")
+                && current_mark(&path)?
+            {
                 holds.projects.insert(project.to_owned());
             }
         }
@@ -167,11 +178,10 @@ impl Store {
 
     fn place_mark(
         &self,
-        dir: &str,
+        dir: &std::path::Path,
         name: &str,
         registered: Option<u64>,
     ) -> fast_gate_diag::Result<()> {
-        let dir: PathBuf = self.dir(dir);
         let tmp = dir.join(format!(".mark-{}-{name}", std::process::id()));
         let path = dir.join(name);
         let placed = Placed {
@@ -185,6 +195,13 @@ impl Store {
         std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
+}
+
+fn hold_name<'a>(path: &'a std::path::Path, prefix: &str) -> Option<&'a str> {
+    if !super::entries::is_json(path) {
+        return None;
+    }
+    path.file_stem()?.to_str()?.strip_prefix(prefix)
 }
 
 fn current_mark(path: &std::path::Path) -> fast_gate_diag::Result<bool> {

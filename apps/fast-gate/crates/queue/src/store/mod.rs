@@ -27,11 +27,16 @@
 //! `v1/`: its writer also writes `v1/` while any supported version reads only that, and every
 //! version takes the one `admit.lock`. The plan's order is part of the format, because two versions
 //! that order differently could each keep room for the other's runs.
+//! Job activation leaves a boot-neutral fence in `v1/` before opening `v2/`. Legacy planners
+//! refuse grants at that fence because they cannot account for retained job outputs.
 
+mod activation;
 mod cpu;
 mod entries;
 mod files;
 mod identity;
+mod invocation;
+mod job_record;
 mod launch;
 mod marks;
 mod memory;
@@ -41,6 +46,7 @@ pub(crate) use open::read_small;
 mod reclaim;
 mod turns;
 
+pub use activation::JobLedger;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
 pub(crate) use identity::boot_id;
@@ -75,6 +81,7 @@ const KEPT: [&str; 2] = ["peaks", "output"];
 /// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]
 pub struct Store {
+    kind: StoreKind,
     root: PathBuf,
     lock: PathBuf,
     kept: PathBuf,
@@ -86,6 +93,12 @@ pub struct Store {
     kept_pin: Option<(u64, u64)>,
 }
 
+#[derive(Debug, Clone)]
+enum StoreKind {
+    Legacy,
+    Jobs(Box<JobLedger>),
+}
+
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
@@ -95,7 +108,7 @@ impl Store {
         {
             make_dir(parent)?;
         }
-        Self::split(&live, &home.path(Area::Queue))
+        Self::split(&live, &home.path(Area::Queue))?.routed()
     }
 
     /// The user's queue for a command that only reads, or `None` when it has none yet; `kept` is
@@ -115,18 +128,40 @@ impl Store {
         }
         local(&queue)?;
         layout(&root)?;
-        Ok(Some(Self {
+        Self {
+            kind: StoreKind::Legacy,
             lock: queue.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: None,
             root,
             kept: kept.join(GENERATION),
-        }))
+        }
+        .routed()
+        .map(Some)
     }
 
     /// Attach a launcher to existing live state. An old launcher may never recreate a queue
     /// that disappeared before it could attach.
     pub(crate) fn for_launcher(root: &Path) -> fast_gate_diag::Result<Self> {
+        if root
+            .file_name()
+            .is_some_and(|name| name == activation::LEDGER)
+        {
+            let parent = root
+                .parent()
+                .ok_or_else(|| io(root, "opened", &std::io::ErrorKind::InvalidInput.into()))?;
+            let legacy = Self::for_launcher(&parent.join(GENERATION))?;
+            let ledger = JobLedger::open_active(&legacy)?.ok_or_else(|| {
+                io(
+                    root,
+                    "opened",
+                    &std::io::Error::other("the job queue is not active"),
+                )
+            })?;
+            let mut store = ledger.store()?;
+            store.kept = root.to_path_buf();
+            return Ok(store);
+        }
         let queue = root
             .parent()
             .filter(|_| root.file_name().is_some_and(|n| n == GENERATION))
@@ -136,6 +171,7 @@ impl Store {
         local(queue)?;
         layout(root)?;
         Ok(Self {
+            kind: StoreKind::Legacy,
             lock: queue.join(LOCK),
             pinned: pin(root)?,
             root: root.to_path_buf(),
@@ -165,6 +201,7 @@ impl Store {
             make_dir(&dir)?;
         }
         Ok(Self {
+            kind: StoreKind::Legacy,
             lock: live.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: Some(identity(&kept)?),
@@ -173,8 +210,18 @@ impl Store {
         })
     }
 
+    fn routed(self) -> fast_gate_diag::Result<Self> {
+        match JobLedger::open_active(&self)? {
+            Some(ledger) => ledger.store(),
+            None => Ok(self),
+        }
+    }
+
     /// Checks that the live folders are the ones the queue opened.
     pub(crate) fn check_pinned(&self) -> fast_gate_diag::Result<()> {
+        if let StoreKind::Jobs(ledger) = &self.kind {
+            return ledger.verify_active();
+        }
         if pin(&self.root)? == self.pinned {
             return Ok(());
         }
@@ -203,6 +250,14 @@ impl Store {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The address of machine-wide state that does not change with the job protocol.
+    pub(crate) fn shared_root(&self) -> &Path {
+        match &self.kind {
+            StoreKind::Legacy => self.root(),
+            StoreKind::Jobs(ledger) => ledger.shared_root(),
+        }
     }
 
     pub(crate) fn dir(&self, name: &str) -> PathBuf {
@@ -335,15 +390,7 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
 }
 
 /// The filesystem types allowed to hold the machine queue.
-const LOCAL_FS: [&[u8]; 7] = [
-    b"ext4",
-    b"xfs",
-    b"btrfs",
-    b"tmpfs",
-    b"zfs",
-    b"f2fs",
-    b"bcachefs",
-];
+const LOCAL_FS: [&[u8]; 6] = [b"ext4", b"xfs", b"btrfs", b"tmpfs", b"f2fs", b"bcachefs"];
 
 /// Prove the filesystem is local before any operation that relies on boot IDs or file locks.
 fn local(dir: &Path) -> fast_gate_diag::Result<()> {
@@ -385,6 +432,12 @@ fn require_local_mount(
         {
             let kind = mount_kind(rest)
                 .ok_or_else(|| filesystem_refused(dir, "its mount entry has no filesystem type"))?;
+            if kind == b"zfs" {
+                return Err(filesystem_refused(
+                    dir,
+                    "filesystem type zfs is not supported for the queue store",
+                ));
+            }
             if !LOCAL_FS.contains(&kind) {
                 return Err(filesystem_refused(
                     dir,
@@ -455,8 +508,22 @@ mod tests {
     }
 
     #[test]
+    fn the_queue_refuses_zfs_at_the_mount_check() {
+        let table = b"10 1 0:5 / / rw - ext4 /dev/part1 rw\n\
+                      11 10 0:6 / /queue rw - zfs pool/queue rw\n";
+        let error = require_local_mount(Path::new("/queue"), 11, &table[..])
+            .expect_err("a ZFS dataset cannot hold the queue");
+        assert_eq!(error.code.id, "FG8022");
+        assert_eq!(error.exit_code(), 3);
+        assert!(
+            error.cause.contains("filesystem type zfs is not supported"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn only_the_listed_mount_types_can_hold_the_queue() {
-        for kind in ["ext4", "xfs", "btrfs", "tmpfs", "zfs", "f2fs", "bcachefs"] {
+        for kind in ["ext4", "xfs", "btrfs", "tmpfs", "f2fs", "bcachefs"] {
             let table = format!("12 1 0:6 / /path\\040here rw shared:2 - {kind} /dev/part2 rw\n");
             require_local_mount(Path::new("/path here"), 12, table.as_bytes())
                 .expect("listed kind");
