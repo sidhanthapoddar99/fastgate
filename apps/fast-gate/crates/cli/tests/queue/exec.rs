@@ -543,19 +543,20 @@ fn exec_shows_what_its_run_measured_and_the_next_run_keeps_its_declared_ask() {
 #[test]
 fn json_output_stays_one_document_and_the_commands_output_goes_to_its_log() {
     let s = sample();
+    // Give the launcher room under load so this fixture exercises output routing.
     let out = s.run(&[
         "queue",
         "exec",
         "--json",
         "--edit",
         "--memory",
-        "8MiB",
+        "32MiB",
         "--",
         "sh",
         "-c",
         "echo to-out; echo to-err >&2",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).expect("stdout is one document");
     conforms(&s, &["queue", "exec"], &doc);
     assert!(!stderr(&out).contains("to-err"), "{}", stderr(&out));
