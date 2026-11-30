@@ -61,6 +61,7 @@ pub struct Input {
 pub enum Unkeyable {
     TracerUnavailable,
     IncompleteTrace,
+    FinalizationTimedOut,
     UnboundPath,
     UnknownPresence,
     ContradictoryPresence,
@@ -97,6 +98,26 @@ pub struct Evidence {
 }
 
 impl Evidence {
+    fn new(identity: RunIdentity) -> Self {
+        Self {
+            identity,
+            inputs: BTreeSet::new(),
+            unkeyable: BTreeSet::new(),
+            reads_git: false,
+            environment: BTreeSet::new(),
+        }
+    }
+
+    fn record_environment(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            if valid_environment_name(&name) {
+                self.environment.insert(name);
+            } else {
+                self.unkeyable.insert(Unkeyable::InvalidEnvironmentName);
+            }
+        }
+    }
+
     pub fn version(&self) -> u32 {
         VERSION
     }
