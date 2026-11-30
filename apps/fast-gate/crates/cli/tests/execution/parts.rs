@@ -173,7 +173,11 @@ fn a_preexisting_link_at_the_parent_log_cannot_truncate_a_project_file() {
     let sample = Sample::new();
     let keep = sample.dir.path().join("keep");
     fs::write(&keep, "keep").expect("project fixture");
-    let config_text = PARTS.replace("[target.mix]", "[target.mix]\nneeds = ['plant']")
+    // All leaves use one serial recipe so the first step can plant the parent log
+    // link before the runner opens it.
+    let config_text = PARTS
+        .replace("[target.mix]", "[target.mix]\nneeds = ['plant', 'prepare']")
+        .replace("needs = [\"prepare\"]\n", "")
         + r#"
 [step.plant]
 command = ["sh", "-ec", 'echo log-link-ready; until test -f link-planted; do sleep .02; done']
