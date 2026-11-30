@@ -14,9 +14,11 @@ path = "src/main.rs"
 clap.workspace = true
 fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
-fast-gate-observe.workspace = true
 fast-gate-git.workspace = true
 fast-gate-home.workspace = true
+fast-gate-lint.workspace = true
+fast-gate-observe.workspace = true
+fast-gate-process.workspace = true
 fast-gate-findings.workspace = true
 fast-gate-testcode.workspace = true
 fast-gate-queue.workspace = true
@@ -25,8 +27,8 @@ fast-gate-select.workspace = true
 fast-gate-timings.workspace = true
 rustix.workspace = true
 serde.workspace = true
-sha2.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
 strsim.workspace = true
 tempfile.workspace = true
 

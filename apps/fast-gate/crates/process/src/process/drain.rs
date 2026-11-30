@@ -12,6 +12,7 @@
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 mod reader;
+use super::capture::ByteBudget;
 use reader::{Reading, reader};
 use std::io;
 use std::process::Child;
@@ -120,7 +121,7 @@ pub(super) fn capture(
     child: Child,
     limits: &Limits,
     started: Instant,
-    bytes: usize,
+    bytes: ByteBudget,
     kill: &mut dyn FnMut() -> bool,
 ) -> Result<Drained, MonitorFailed> {
     monitor(
@@ -165,7 +166,7 @@ fn monitor(
     err: &mut dyn FnMut(&str),
     kill: &mut dyn FnMut() -> bool,
     spawn: &mut Spawner<'_>,
-    bytes: Option<usize>,
+    bytes: Option<ByteBudget>,
 ) -> Result<Drained, MonitorFailed> {
     let (tx, rx) = mpsc::channel();
     let open = usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some());
@@ -210,10 +211,13 @@ fn readers(
     tx: &Sender<Msg>,
     pipes: &Arc<Mutex<Pipes>>,
     spawn: &mut Spawner<'_>,
-    bytes: Option<usize>,
+    bytes: Option<ByteBudget>,
 ) -> Result<(), String> {
-    let mode = |index, wrap| match bytes {
-        Some(bytes) => Reading::Bytes { index, bytes },
+    let mode = |index, wrap| match &bytes {
+        Some(bytes) => Reading::Bytes {
+            index,
+            budget: bytes.clone(),
+        },
         None => Reading::Lines(wrap),
     };
     if let Some(stdout) = child.stdout.take() {

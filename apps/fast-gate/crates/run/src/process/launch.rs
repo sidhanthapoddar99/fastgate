@@ -133,17 +133,16 @@ impl Launcher {
             .stderr(Stdio::piped())
             .process_group(0);
         if let Some(check) = &self.work_check {
-            check(deadline, &mut || Ok(()))?;
+            check(owned::WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
         let fault = |e: &std::io::Error| start_error(&full[0], e);
         owned::launch(
             || cmd.spawn(),
-            |pid, authorize| {
-                self.hold_producer(pid, deadline).map_err(|e| fault(&e))?;
-                match &self.work_check {
-                    Some(check) => check(deadline, authorize),
-                    None => authorize(),
-                }
+            deadline,
+            |pid| self.hold_producer(pid, deadline).map_err(|e| fault(&e)),
+            |authorize| match &self.work_check {
+                Some(check) => check(owned::WorkPhase::Handoff, deadline, authorize),
+                None => authorize(),
             },
             fault,
         )

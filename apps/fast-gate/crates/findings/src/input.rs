@@ -44,7 +44,7 @@ pub fn regular(root: &Path, relative: &Path) -> io::Result<bool> {
 }
 
 /// Linux file identity and change times. A restored timestamp leaves ctime evidence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Identity {
     device: u64,
     inode: u64,

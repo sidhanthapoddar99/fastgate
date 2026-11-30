@@ -25,6 +25,7 @@ commands! {
     schema,
     check,
     audit,
+    lint,
     lint_tests,
     config,
     doctor,

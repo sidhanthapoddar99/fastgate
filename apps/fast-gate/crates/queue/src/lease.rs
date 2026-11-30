@@ -118,6 +118,7 @@ impl Lease {
     pub fn work_check(
         &self,
     ) -> impl Fn(
+        bool,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fast_gate_diag::Result<()>,
     ) -> fast_gate_diag::Result<()>
@@ -125,10 +126,10 @@ impl Lease {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
-        move |deadline, authorize| {
+        move |wait_for_memory, deadline, authorize| {
             let admission = crate::launch::check_start(
                 deadline,
-                true,
+                wait_for_memory,
                 |deadline| {
                     let disk = store.disk_observation(&registration)?;
                     let admission = store.admission_for_start(deadline)?;

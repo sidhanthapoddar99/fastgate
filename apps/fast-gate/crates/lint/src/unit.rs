@@ -28,7 +28,92 @@ pub struct Unit {
     pub args: Vec<String>,
 }
 
+/// A configuration error in a field shared by the loader and the engine.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Invalid {
+    pub key: &'static str,
+    pub reason: String,
+}
+
 impl Unit {
+    /// Whether these units invoke the same native check, apart from their reporting names.
+    pub fn same_invocation(&self, other: &Self) -> bool {
+        let Self {
+            name: _,
+            tool,
+            root,
+            paths,
+            launcher,
+            executable,
+            version,
+            project_file,
+            args,
+        } = self;
+        *tool == other.tool
+            && *root == other.root
+            && *paths == other.paths
+            && *launcher == other.launcher
+            && *executable == other.executable
+            && *version == other.version
+            && *project_file == other.project_file
+            && *args == other.args
+    }
+
+    /// Validate the invocation words before any tool can start.
+    pub fn validate(&self) -> Vec<Invalid> {
+        use crate::tool::{Discovery, is_version, refused_launcher, refused_unit_args};
+        use std::path::Path;
+
+        let mut invalid = Vec::new();
+        let mut record = |key, result: Result<(), String>| {
+            if let Err(reason) = result {
+                invalid.push(Invalid { key, reason });
+            }
+        };
+        let fail = |why: Option<String>| why.map_or(Ok(()), Err);
+        record("root", crate::inputs::normalize(&self.root).map(drop));
+        record("paths", crate::inputs::validate_paths(self));
+        record(
+            "launcher",
+            fail(refused_launcher(self.tool, &self.launcher)),
+        );
+        record("args", fail(refused_unit_args(self.tool, &self.args)));
+        record(
+            "version",
+            fail((!is_version(&self.version)).then(|| "expected an exact tool version".into())),
+        );
+        if let Some(file) = &self.project_file {
+            let file = crate::inputs::normalize(file);
+            record(
+                "project-file",
+                match file {
+                    Ok(file)
+                        if self.tool.discovery() == Discovery::ProjectFile && !file.is_empty() =>
+                    {
+                        Ok(())
+                    }
+                    _ => Err(
+                        "project-file must name a TypeScript config file relative to the unit root"
+                            .into(),
+                    ),
+                },
+            );
+        }
+        if let Some(path) = &self.executable {
+            record(
+                "executable",
+                fail(
+                    (path.starts_with('-')
+                        || Path::new(path)
+                            .file_name()
+                            .is_none_or(|name| name != self.tool.name()))
+                    .then(|| "executable path must end with the tool name".into()),
+                ),
+            );
+        }
+        invalid
+    }
+
     /// The folder the tool runs in, absolute.
     pub fn cwd(&self, project_root: &std::path::Path) -> PathBuf {
         if self.root.is_empty() {

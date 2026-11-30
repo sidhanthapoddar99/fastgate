@@ -201,7 +201,8 @@
             "full-run",
             "unverified-input",
             "tracked-link-changed",
-            "follows"
+            "follows",
+            "tool-config"
           ]
         },
         "rule": {

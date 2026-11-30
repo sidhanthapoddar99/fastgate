@@ -85,10 +85,14 @@ struct ShareOf {
 
 impl Machine for Reserved {
     fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>> {
+        use fast_gate_process::process::owned::WorkPhase;
+        let check = self.lease.work_check();
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
             slice: self.slice.clone(),
-            work_check: std::rc::Rc::new(self.lease.work_check()),
+            work_check: std::rc::Rc::new(move |phase, deadline, allow| {
+                check(phase == WorkPhase::Preflight, deadline, allow)
+            }),
         }))
     }
 }
@@ -244,12 +248,7 @@ fn supervised(
     work: &Work<'_>,
     peaks: &mut [Option<u64>],
 ) -> Result<(fast_gate_queue::Finished, bool), Failure> {
-    let exe = std::env::current_exe().map_err(output_fault)?;
-    let selected = serde_json::to_string(&work.picked.targets).map_err(output_fault)?;
-    let args: Vec<_> = std::iter::once(exe.into_os_string())
-        .chain(["__run".into(), selected.into()])
-        .chain(std::env::args_os().skip(1))
-        .collect();
+    let args = crate::frame::worker_args(&work.picked.targets).map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = work

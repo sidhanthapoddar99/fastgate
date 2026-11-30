@@ -11,7 +11,7 @@ pub fn run(command: &mut Command, label: &str, expected: i32) -> Result<Output, 
         .and_then(|session| session.run(command, false, Vec::new(), DEADLINE, MAX_OUTPUT))
         .map_err(|error| {
             let reason = match error {
-                Failed::Start(_) => "could not start",
+                Failed::Start(_) | Failed::Refused(_) => "could not start",
                 Failed::Timeout(_) => "passed its deadline",
                 Failed::Incomplete(_) => "did not return bounded, complete output",
             };

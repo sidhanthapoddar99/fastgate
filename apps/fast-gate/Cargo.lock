@@ -305,7 +305,9 @@ dependencies = [
  "fast-gate-findings",
  "fast-gate-git",
  "fast-gate-home",
+ "fast-gate-lint",
  "fast-gate-observe",
+ "fast-gate-process",
  "fast-gate-queue",
  "fast-gate-run",
  "fast-gate-select",
@@ -325,6 +327,7 @@ name = "fast-gate-config"
 version = "0.1.17"
 dependencies = [
  "fast-gate-diag",
+ "fast-gate-lint",
  "fast-gate-select",
  "globset",
  "jsonc-parser",
