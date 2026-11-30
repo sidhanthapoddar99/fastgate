@@ -35,6 +35,7 @@ fn planned(root: &Path) -> (Store, Lease, Slice) {
                     alone: false,
                 },
                 cap: Cap::default(),
+                checkout_cap: Cap::default(),
             },
             Wait::No,
             &mut |_| {},
