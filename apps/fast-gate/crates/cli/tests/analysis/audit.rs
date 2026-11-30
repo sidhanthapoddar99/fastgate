@@ -809,3 +809,36 @@ environment = []
         "{check:#}"
     );
 }
+
+#[test]
+fn audit_text_shows_the_failed_cases_cause_and_rerun() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            r#"{}
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", 'printf "audit fixture failed\\n"; exit 1']
+"#,
+            common::audit_system_roots()
+        ),
+    )
+    .unwrap();
+    let out = sample.run(&["audit", "t"]);
+    let text = common::stdout(&out);
+    assert_eq!(common::code(&out), 1, "{text}\n{}", common::stderr(&out));
+    assert!(text.contains("FAIL t t"), "{text}");
+    assert!(text.contains("the command exited 1"), "{text}");
+    let log = text
+        .lines()
+        .find_map(|line| line.strip_prefix("log: "))
+        .expect("run log");
+    assert!(
+        std::fs::read_to_string(log)
+            .unwrap()
+            .contains("audit fixture failed")
+    );
+    assert!(text.contains("rerun: fast-gate run t"), "{text}");
+}

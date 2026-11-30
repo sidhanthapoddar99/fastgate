@@ -24,7 +24,7 @@ use emit::Printed;
 use fast_gate_diag::{Diagnostic, codes::cli as code};
 pub use worker::{LogDirectory, TargetJob, WorkerPlan};
 
-use events::{Mode, Stream};
+use events::{Foreground, Mode};
 use spec::{Ctx, Failure};
 use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe};
 
@@ -122,7 +122,7 @@ fn invoke(
     args: &[OsString],
     run_worker: Option<WorkerPlan>,
     address: Option<&events::worker::Address>,
-    stream: &OnceCell<Stream>,
+    stream: &OnceCell<Foreground>,
 ) -> Printed {
     use crate::commands::queue::output_view;
     if run_worker.is_none() && args.get(1).is_some_and(|arg| arg == output_view::NAME) {
@@ -143,7 +143,7 @@ fn invoke(
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             if let (Some(run), None) = (run, &run_worker) {
                 let max = run.get_one::<usize>("max-output").copied().unwrap_or(30);
-                stream.get_or_init(|| Stream::start(run_mode(run, json), max));
+                stream.get_or_init(|| Foreground::start(run_mode(run, json), max));
             }
             panic::set_json(json);
             dispatch(&root, &m, json, run_worker, address, stream.get())
@@ -172,7 +172,7 @@ fn parse_mode(
     error: &clap::Error,
     path: &[String],
     words: &[String],
-    stream: &OnceCell<Stream>,
+    stream: &OnceCell<Foreground>,
 ) -> bool {
     let json = panic::json();
     if path != ["run"]
@@ -195,7 +195,7 @@ fn parse_mode(
     } else {
         Mode::Quiet
     };
-    stream.get_or_init(|| Stream::start(mode, 30));
+    stream.get_or_init(|| Foreground::start(mode, 30));
     mode.json()
 }
 
@@ -205,7 +205,7 @@ fn dispatch(
     json: bool,
     run_worker: Option<WorkerPlan>,
     address: Option<&events::worker::Address>,
-    stream: Option<&Stream>,
+    stream: Option<&Foreground>,
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);

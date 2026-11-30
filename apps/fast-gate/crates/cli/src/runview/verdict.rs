@@ -74,7 +74,11 @@ pub fn add(
     let first_failure = first_failure(doc, observed);
     let diagnostic = diagnostic(doc);
     let reason = reason(&state, doc, first_failure.as_ref(), diagnostic);
-    let action = action(&state, first_failure.as_ref(), diagnostic, &reason);
+    let action = action(&state, first_failure.as_ref(), doc, diagnostic, &reason);
+    let next_action = action.as_ref().map(|action| json!(action));
+    let next_line = (!mode.json())
+        .then(|| action.map(|action| action.text()))
+        .flatten();
     doc["verdict"] = json!({
         "state": state,
         "reason": reason,
@@ -82,13 +86,13 @@ pub fn add(
         "elapsed_ms": elapsed_ms,
         "first_failure": first_failure,
     });
-    if let Some(action) = &action {
-        doc["next_action"] = json!(action);
+    if let Some(action) = next_action {
+        doc["next_action"] = action;
     }
     if !mode.json() {
         let mut summary = headline(&state, &reason, &counts, elapsed_ms);
-        if let Some(action) = action {
-            summary.push_str(&format!("next: {}\n", single_line(&action.text())));
+        if let Some(next_line) = next_line {
+            summary.push_str(&format!("next: {}\n", single_line(&next_line)));
         }
         printed.stdout.insert_str(0, &summary);
         if mode == Mode::Text {
@@ -186,12 +190,16 @@ fn reason(state: &State, doc: &Value, failure: Option<&Failure>, diagnostic: &Va
 fn action<'a>(
     state: &State,
     failure: Option<&'a Failure>,
+    doc: &'a Value,
     diagnostic: &Value,
     reason: &'a str,
 ) -> Option<Action<'a>> {
     match state {
         State::Green | State::NoWork => None,
         State::Red if failure.is_some() => failure.map(Action::failure),
+        State::Red if diagnostic["code"] != fast_gate_diag::codes::run::NO_TESTS.id => {
+            failed_build_action(doc)
+        }
         _ => diagnostic["next"]
             .as_str()
             .map(str::to_owned)
@@ -202,6 +210,16 @@ fn action<'a>(
             })
             .map(|command| Action::Setup { reason, command }),
     }
+}
+
+fn failed_build_action(doc: &Value) -> Option<Action<'_>> {
+    let target = doc["targets"]
+        .as_array()?
+        .iter()
+        .find(|target| target["status"] == "failed")?;
+    Some(Action::Fix {
+        location: target["log"].as_str()?,
+    })
 }
 
 fn headline(state: &State, reason: &str, c: &Counts, elapsed_ms: u64) -> String {

@@ -390,7 +390,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
     if audit && !prepare_audit {
-        let exit = worst(&report);
         return Ok(super::audit::finish(
             &loaded,
             &home,
@@ -398,7 +397,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             commit,
             clean_at_start,
             report,
-            exit,
+            &rerun,
         )?
         .diagnostics(diags));
     }
@@ -495,7 +494,7 @@ fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Opti
 }
 
 /// The run's exit from its targets alone, the worst of them, which the diagnostics can only raise.
-fn worst(report: &Report) -> Exit {
+pub(super) fn worst(report: &Report) -> Exit {
     match report.exit() {
         0 => Exit::Passed,
         1 => Exit::Failed,

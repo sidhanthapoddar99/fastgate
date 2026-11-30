@@ -1,8 +1,10 @@
 //! Only the outer frame writes public events. Wait and case callbacks enqueue bounded evidence
 //! without waiting for stdout or holding the machine's admission lock.
 
+mod foreground;
 mod wire;
 pub(crate) mod worker;
+pub(super) use foreground::Foreground;
 
 use super::emit::{self, Printed};
 use crate::runview::{

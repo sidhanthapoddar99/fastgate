@@ -1,3 +1,5 @@
+mod review;
+
 use crate::common::{self, LIGHT_JOBS, Sample, code, fixture, stdout};
 use serde_json::Value;
 use std::{
