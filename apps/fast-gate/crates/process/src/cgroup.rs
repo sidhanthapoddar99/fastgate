@@ -45,6 +45,34 @@ pub fn unlinked(group: &OwnedFd) -> bool {
 
 /// Kill the tree of this pinned inode. The caller waits for this operation on a bounded worker.
 pub fn kill_pinned(group: &OwnedFd, deadline: Instant) -> io::Result<()> {
+    kill_checked(group, deadline, || Ok(()))
+}
+
+/// Fallback for a manager without the invocation-scoped kill method. The fd's invocation
+/// attribute must still agree immediately before writing the already-open kill file.
+pub(super) fn kill_pinned_invocation(
+    group: &OwnedFd,
+    invocation: &str,
+    deadline: Instant,
+) -> io::Result<()> {
+    kill_checked(group, deadline, || {
+        let mut value = [0_u8; 32];
+        let len = rustix::fs::fgetxattr(group, "user.invocation_id", &mut value[..])?;
+        if len != value.len() || !value.eq_ignore_ascii_case(invocation.as_bytes()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the pinned cgroup belongs to another invocation",
+            ));
+        }
+        Ok(())
+    })
+}
+
+fn kill_checked(
+    group: &OwnedFd,
+    deadline: Instant,
+    verify: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     crate::io_pool::check_time(deadline)?;
     let file = openat(
         group,
@@ -52,6 +80,7 @@ pub fn kill_pinned(group: &OwnedFd, deadline: Instant) -> io::Result<()> {
         OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
+    verify()?;
     crate::io_pool::check_time(deadline)?;
     std::fs::File::from(file).write_all(b"1")
 }
@@ -88,4 +117,35 @@ pub(crate) fn retirement_read<T>(
 fn removal_error(error: &io::Error) -> bool {
     let code = error.raw_os_error();
     code == Some(Errno::NODEV.raw_os_error()) || code == Some(Errno::NOENT.raw_os_error())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fallback_write_requires_the_pinned_invocation_xattr() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let kill = dir.path().join("cgroup.kill");
+        std::fs::write(&kill, "0").expect("fixture kill file");
+        let group: OwnedFd = std::fs::File::open(dir.path())
+            .expect("pinned group")
+            .into();
+        let expected = "0123456789abcdef0123456789abcdef";
+        let next = "1123456789abcdef0123456789abcdef";
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        assert!(kill_pinned_invocation(&group, expected, deadline).is_err());
+        assert_eq!(std::fs::read_to_string(&kill).unwrap(), "0");
+        rustix::fs::fsetxattr(
+            &group,
+            "user.invocation_id",
+            next.as_bytes(),
+            rustix::fs::XattrFlags::empty(),
+        )
+        .expect("store the changed invocation on the same inode");
+        assert!(kill_pinned_invocation(&group, expected, deadline).is_err());
+        assert_eq!(std::fs::read_to_string(&kill).unwrap(), "0");
+        kill_pinned_invocation(&group, next, deadline).expect("matching invocation");
+        assert_eq!(std::fs::read_to_string(&kill).unwrap(), "1");
+    }
 }

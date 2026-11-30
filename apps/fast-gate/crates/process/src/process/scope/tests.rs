@@ -310,6 +310,38 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
 }
 
 #[test]
+fn a_failed_fallback_kill_write_still_collects_the_empty_invocation() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let fixture = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let pin = fixture.0.pin.as_ref().expect("verified group");
+    let deadline = client::default_deadline();
+    let fields = fixture
+        .0
+        .claim
+        .manager_fields(deadline)
+        .expect("manager fields");
+    let id = client::property(&fields, "InvocationID").expect("bound invocation");
+    let events = cgroup::retirement_file(pin, "cgroup.events").expect("live cgroup");
+    assert!(events.is_some_and(|events| events.lines().any(|line| line == "populated 0")));
+    let failed = std::cell::Cell::new(false);
+    retire_unit::retire_invocation_with(
+        pin,
+        id,
+        deadline,
+        |_, _| retire_unit::KillAttempt::Unavailable,
+        |held, invocation, _| {
+            assert_eq!(invocation, id);
+            assert!(!cgroup::unlinked(held));
+            failed.set(true);
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        },
+    )
+    .expect("Stop still submitted for the verified invocation");
+    assert!(failed.get(), "fallback returned a write error");
+    assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)));
+}
+
+#[test]
 fn failed_start_cleanup_does_not_renew_an_expired_start_budget() {
     let root = tempfile::tempdir().expect("scratch root");
     let id = fixture_name(root.path());
