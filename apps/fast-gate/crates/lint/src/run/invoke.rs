@@ -70,13 +70,22 @@ pub(super) struct Checked {
 
 /// The tool run over `paths` in the context's mode, its report read whole.
 pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
+    check_with_warnings(unit, ctx, argv, paths, Warnings::of(unit.tool, &unit.args))
+}
+
+pub(super) fn check_with_warnings(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    paths: &[String],
+    warnings: Warnings,
+) -> Result<Checked> {
     let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,
         cwd: &cwd,
     };
-    let warnings = Warnings::of(unit.tool, &unit.args);
     let report = parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
         .map_err(|why| unreadable(unit, &why))?;
     let exit = match out.code.map(|code| meaning(unit.tool, ctx.mode, code)) {

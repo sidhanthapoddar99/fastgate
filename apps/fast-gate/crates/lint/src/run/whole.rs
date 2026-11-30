@@ -41,11 +41,12 @@ fn check_selected(
 ) -> invoke::Result<invoke::Checked> {
     let batches = by_file::chunks(files);
     if ctx.mode != Mode::Check || batches.len() == 1 {
-        return check_native(unit, ctx, argv, &words(unit, files), files);
+        return check_native(unit, ctx, argv, files, Warnings::of(unit.tool, &unit.args));
     }
+    let warnings = warning_policy(unit, ctx, argv, &files[0])?;
     let mut report = Report::default();
     for batch in batches {
-        let checked = check_native(unit, ctx, argv, &words(unit, batch), batch)?;
+        let checked = check_native(unit, ctx, argv, batch, warnings)?;
         verify_count(unit, batch, &checked.report)?;
         findings_fit(batch, batch.len(), &checked.report.findings)
             .map_err(|why| invoke::unreadable(unit, why))?;
@@ -57,7 +58,6 @@ fn check_selected(
                 finding.file.is_some() || finding.rule.as_deref() != Some("max-warnings")
             }));
     }
-    let warnings = Warnings::of(unit.tool, &unit.args);
     report.findings.extend(warnings.over(&report.findings));
     let exit = if report
         .findings
@@ -69,6 +69,35 @@ fn check_selected(
         InvocationExit::Clean
     };
     Ok(invoke::Checked { report, exit })
+}
+
+fn warning_policy(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    first: &str,
+) -> invoke::Result<Warnings> {
+    if unit.tool != Tool::Oxlint {
+        return Ok(Warnings::default());
+    }
+    let sample = unit
+        .from_root(first)
+        .ok_or_else(|| invoke::unreadable(unit, "cannot name a file for the warning policy"))?;
+    let args: Vec<_> = ["--print-config".to_owned()]
+        .into_iter()
+        .chain(unit.args.iter().cloned())
+        .chain(argv.threads.iter().cloned())
+        .chain([inputs::word(sample)])
+        .collect();
+    let out = invoke::call(unit, ctx, &args, &argv.env)?;
+    if out.code != Some(0) || !out.stderr.is_empty() {
+        return Err(invoke::unreadable(
+            unit,
+            "could not verify its effective warning policy",
+        ));
+    }
+    Warnings::printed_oxlint(&out.stdout)
+        .map_err(|_| invoke::unreadable(unit, "did not print a valid effective warning policy"))
 }
 
 fn words(unit: &Unit, files: &[String]) -> Vec<String> {
@@ -83,10 +112,10 @@ fn check_native(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
-    given: &[String],
     files: &[String],
+    warnings: Warnings,
 ) -> invoke::Result<invoke::Checked> {
-    let checked = invoke::check(unit, ctx, argv, given)?;
+    let checked = invoke::check_with_warnings(unit, ctx, argv, &words(unit, files), warnings)?;
     if unit.tool == Tool::Ruff {
         verify_ruff(unit, ctx, files, &checked.report.sources)?;
     }

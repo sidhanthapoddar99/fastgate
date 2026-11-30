@@ -551,3 +551,36 @@ fn a_large_oxlint_glob_keeps_one_warning_budget_across_batches() {
         .count();
     assert_eq!(warnings, 1);
 }
+
+#[test]
+fn oxlint_batches_keep_the_warning_limit_from_native_config() {
+    let mut p = Project::new(Tool::Oxlint, &[]);
+    for index in 0..480 {
+        let path = format!("app/src/{index:03}{}.ts", "a".repeat(210));
+        p.put(
+            &path,
+            if index == 0 || index == 479 {
+                "warn"
+            } else {
+                "let x = 1;"
+            },
+        );
+    }
+    p.set(".oxlintrc.json", r#"{"options":{"maxWarnings":1}}"#);
+    let r = p.run(&p.unit(Tool::Oxlint, &["src/*.ts"], &[]));
+    assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
+    assert_eq!(r.checked(), 480);
+    assert!(
+        r.findings()
+            .iter()
+            .any(|finding| finding.rule.as_deref() == Some("max-warnings"))
+    );
+    let calls = p.calls();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.contains("-f json"))
+            .count(),
+        2
+    );
+}
