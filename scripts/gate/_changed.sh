@@ -41,10 +41,14 @@ parity_path_dependencies() (
   '
 )
 parity_paths=$(parity_path_dependencies 2>/dev/null) || parity_paths=
+# parity_version_only <path> — 0 only when <path> differs from the base in the workspace version
+# alone: the version line of [workspace.package] in the workspace manifest, or the version of the
+# `fast-gate` CLI crate's row in the workspace lockfile, each matching the workspace version on its
+# own side. The CLI crate is the only crate that takes the workspace version; every library crate
+# keeps a fixed one, so any other changed line, a library row included, is not a version raise.
 parity_version_only() (
   cd "$CTL_ROOT" || exit
   python3 - "$CHANGED_BASE" "$1" <<'PY'
-import json
 import re
 from pathlib import Path
 import stat
@@ -53,6 +57,7 @@ import sys
 import tomllib
 base, path = sys.argv[1:]
 workspace = "apps/fast-gate/Cargo.toml"
+cli = "fast-gate"
 def git(*args):
     return subprocess.check_output(["git", *args])
 prefix = git("rev-parse", "--show-prefix").decode().removesuffix("\n")
@@ -74,13 +79,18 @@ def manifest(data, value):
     if version(normalized) != "0.0.0":
         raise ValueError("missing workspace version field")
     return normalized
-def lock(data, value, names):
+def lock(data, value):
+    versions = []
     def package(match):
         entry = tomllib.loads(match[0].decode())["package"][0]
-        if entry["name"] in names and entry["version"] == value and "source" not in entry:
-            return field(match[0], value)
-        return match[0]
-    return re.sub(rb"(?ms)^\[\[package\]\]\n.*?(?=^\[|\Z)", package, data)
+        if entry["name"] != cli or "source" in entry:
+            return match[0]
+        versions.append(entry["version"])
+        return field(match[0], value)
+    normalized = re.sub(rb"(?ms)^\[\[package\]\]\n.*?(?=^\[|\Z)", package, data)
+    if versions != [value]:
+        raise ValueError("the lockfile holds no single CLI row at the workspace version")
+    return normalized
 entry = git("ls-tree", "-z", base, "--", path)
 mode = Path(path).lstat().st_mode
 if not stat.S_ISREG(mode) or entry.split(b" ", 1)[0] != (b"100755" if mode & stat.S_IXUSR else b"100644"):
@@ -94,14 +104,7 @@ new = Path(path).read_bytes()
 if path == workspace:
     left, right = manifest(old, old_version), manifest(new, new_version)
 else:
-    metadata = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"
-    ], cwd="apps/fast-gate"))
-    names = {pkg["name"] for pkg in metadata["packages"]
-             if pkg["id"] in metadata["workspace_members"] and pkg["source"] is None
-             and (pkg["name"] == "fast-gate" or pkg["name"].startswith("fast-gate-"))
-             and pkg["version"] == new_version}
-    left, right = lock(old, old_version, names), lock(new, new_version, names)
+    left, right = lock(old, old_version), lock(new, new_version)
 sys.exit(not (old != new and left == right))
 PY
 )
