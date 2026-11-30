@@ -8,7 +8,7 @@ use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod pin;
 mod retire;
@@ -156,6 +156,50 @@ impl Slice {
                 .ok_or_else(|| format!("systemd did not realize the owned slice {}", self.name)),
             SliceOwnership::Unverified => Err("the slice has no creation receipt".into()),
         }
+    }
+
+    /// A successful submission can leave a start job queued ahead of cgroup realization.
+    /// Wait inside the same budget before deciding whether an unstarted slice can retire.
+    pub(crate) fn unstarted_ownership(
+        &self,
+        owned: &SliceOwnership,
+    ) -> Result<Option<SliceOwnership>, String> {
+        let SliceOwnership::Created { claim } = owned else {
+            return self.bind_ownership(owned).map(Some);
+        };
+        let deadline = client::deadline();
+        crate::bounded_io::within(Some(deadline), || {
+            let mut fields = CREATED_PROPERTIES.to_vec();
+            fields.extend(["LoadState", "ActiveState", "Job"]);
+            loop {
+                let output = super::oom::properties(&self.name, &fields)?;
+                if inactive_without_job(&output) && super::missing(&self.dir) {
+                    return Ok(None);
+                }
+                if property(&output, "Description") != Some(claim) {
+                    return Err(format!(
+                        "systemd reported a different owner for {}",
+                        self.name
+                    ));
+                }
+                let group_id = property(&output, "ControlGroupId")
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .unwrap_or(0);
+                if group_id != 0
+                    && let Some((bound, _)) = self.created_from(claim, &output)?
+                {
+                    return Ok(Some(bound));
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(format!(
+                        "systemd did not realize the owned slice {}",
+                        self.name
+                    ));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(20)));
+            }
+        })
     }
 
     fn created(&self, claim: &str) -> Result<Option<(SliceOwnership, OwnedFd)>, String> {

@@ -361,14 +361,19 @@ impl Lease {
     ) -> fast_gate_diag::Result<()> {
         // Publish the verified inode before asking the manager. A refusal must leave its
         // charge behind even though a closed startup gate proves the payload never ran.
-        let bound = slice.bind_ownership(ownership);
-        if let Ok(bound) = &bound {
+        let bound = slice.unstarted_ownership(ownership).map_err(|why| {
+            Diagnostic::error(&code::COMMAND_NOT_RUN, why).note("retirement was not proved")
+        })?;
+        let Some(bound) = bound else {
+            return Ok(());
+        };
+        {
             let a = self.store.admission()?;
             let mut record = self.store.registered_launch(registration)?;
             record.slice_ownership = bound.clone();
             self.store.write_launch(&a, &registration.run, &record)?;
         }
-        if !slice.stop_owned(bound.as_ref().unwrap_or(ownership), false) {
+        if !slice.stop_owned(&bound, false) {
             return Err(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
                 "retirement was not proved for the unstarted run's slice",
