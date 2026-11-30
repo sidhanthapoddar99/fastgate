@@ -37,7 +37,7 @@ fn remove_root(
         (None, None) => return Ok(()),
         (Some(_), Some(_)) => return Err(Errno::STALE.into()),
     };
-    let identity = RootIdentity::read(&root)?;
+    let identity = RootIdentity::durable(&root)?;
     let stat = fs::fstat(&root)?;
     if intent.bound != Some(identity) || stat.st_uid != rustix::process::geteuid().as_raw() {
         return Err(Errno::STALE.into());
@@ -46,7 +46,7 @@ fn remove_root(
     for (path, identity) in files.into_iter().rev() {
         crate::lanes::mirror::recover_unlink(&root, &path, identity)?;
     }
-    if RootIdentity::read(entry(&parent, OsStr::new(name))?)? != identity {
+    if RootIdentity::durable(entry(&parent, OsStr::new(name))?)? != identity {
         return Err(Errno::STALE.into());
     }
     fs::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
@@ -100,7 +100,7 @@ fn inspect(
                 return Err(Errno::STALE.into());
             }
             let fd = entry(&at, name)?;
-            let identity = RootIdentity::read(&fd)?;
+            let identity = RootIdentity::durable(&fd)?;
             let file_type = FileType::from_raw_mode(fs::fstat(fd)?.st_mode);
             if !inventory.get(&next).is_some_and(|expected| {
                 expected.previous == Some(identity)

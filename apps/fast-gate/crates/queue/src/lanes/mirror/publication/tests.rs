@@ -543,9 +543,9 @@ fn check_source_in_entered_namespace() {
         let error =
             check_projection(&file, expected, paths.iter().map(PathBuf::as_path)).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(Errno::XDEV.raw_os_error()));
-        let root = check_projection(&file, expected, std::iter::empty()).unwrap();
+        check_projection(&file, expected, std::iter::empty()).unwrap();
         assert_eq!(
-            projection::without_submounts(root.mount)
+            projection::without_submounts(&file)
                 .unwrap_err()
                 .raw_os_error(),
             Some(Errno::XDEV.raw_os_error())
@@ -553,7 +553,7 @@ fn check_source_in_entered_namespace() {
         return;
     }
     let actual = check_projection(&file, expected, paths.iter().map(PathBuf::as_path)).unwrap();
-    projection::without_submounts(actual.mount).unwrap();
+    projection::without_submounts(&file).unwrap();
     assert_ne!(actual.mount, 0);
     assert_eq!(fs::read(root.join("link")).unwrap(), b"A");
     assert_eq!(

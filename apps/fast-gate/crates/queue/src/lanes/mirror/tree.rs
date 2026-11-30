@@ -128,7 +128,7 @@ fn check_file(
         Mode::empty(),
         WITHIN,
     )?;
-    if RootIdentity::read(&readable)? != identity {
+    if RootIdentity::durable(&readable)? != identity {
         return Err(Errno::STALE);
     }
     let mut hasher = Sha256::new();
@@ -225,7 +225,7 @@ pub(super) fn fill_claimed(
             Mode::empty(),
             WITHIN,
         )?;
-        if claim.identity != Some(RootIdentity::read(&fd)?)
+        if claim.identity != Some(RootIdentity::durable(&fd)?)
             || FileType::from_raw_mode(fs::fstat(&fd)?.st_mode) != FileType::RegularFile
         {
             return Err(Errno::STALE);
@@ -309,14 +309,14 @@ fn allocate_entry(
 }
 
 fn remember(inventory: &mut Inventory, path: &Path, fd: &OwnedFd) -> Result<()> {
-    let identity = RootIdentity::read(fd)?;
+    let identity = RootIdentity::durable(fd)?;
     inventory.insert(path.to_owned(), identity);
     Ok(())
 }
 
 fn checked_entry(parent: &OwnedFd, name: &OsStr, identity: RootIdentity) -> Result<OwnedFd> {
     let fd = entry(parent, name)?;
-    if RootIdentity::read(&fd)? != identity {
+    if RootIdentity::durable(&fd)? != identity {
         return Err(Errno::STALE);
     }
     Ok(fd)

@@ -329,3 +329,30 @@ fn assert_old_admits(old: &std::ffi::OsStr, root: &Path, run: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn stalled_lane_counter_refuses_startup() {
+    use crate::scope::with_stalled_counter;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    std::fs::write(dir.join("cgroup.events"), "populated 1\n").unwrap();
+    let stat = rustix::fs::stat(dir).unwrap();
+    let owned = SliceOwnership::Owned {
+        device: stat.st_dev,
+        inode: stat.st_ino,
+        invocation: "fixture".into(),
+    };
+    let started = Instant::now();
+    let result = with_stalled_counter(|| {
+        crate::bounded_io::within(Some(started + Duration::from_millis(200)), || {
+            bound_lane_scope(dir, &owned)
+        })
+    });
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("read deadline elapsed")
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

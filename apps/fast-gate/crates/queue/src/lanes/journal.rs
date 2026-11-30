@@ -40,7 +40,7 @@ pub(super) struct Object {
     pub name: String,
     pub kind: Kind,
     pub bound: Option<RootIdentity>,
-    pub provider: Option<RootIdentity>,
+    pub provider: Option<u64>,
     pub temporary_name: Option<String>,
 }
 
@@ -102,10 +102,18 @@ pub struct LaneJournal {
     fenced: bool,
 }
 
+impl Drop for LaneJournal {
+    fn drop(&mut self) {
+        // An unrelated child can still be between fork and exec with a CLOEXEC alias.
+        // Release the controller's lock explicitly when its last handle retires.
+        let _ = fs::flock(&self.root, FlockOperation::Unlock);
+    }
+}
+
 impl LaneJournal {
     pub fn open(path: &Path, expected: RootIdentity, lane: &super::LaneId) -> io::Result<Self> {
         let root = open_parent(path)?;
-        if RootIdentity::read(&root)? != expected {
+        if RootIdentity::durable(&root)? != expected {
             return Err(Errno::STALE.into());
         }
         fs::flock(&root, FlockOperation::NonBlockingLockExclusive)?;
@@ -113,7 +121,7 @@ impl LaneJournal {
         let project = lane.project().to_string();
         let slot = lane.slot();
         let record = read(&root, RECORD)?.unwrap_or_else(|| Record {
-            version: 2,
+            version: 3,
             boot: boot.into(),
             project: project.clone(),
             slot,
@@ -124,7 +132,7 @@ impl LaneJournal {
             readers: BTreeSet::new(),
             scopes: Vec::new(),
         });
-        if record.version != 2
+        if record.version != 3
             || record.boot != boot
             || record.project != project
             || record.slot != slot
@@ -179,10 +187,12 @@ impl LaneJournal {
             return Ok(BTreeMap::new());
         }
         let inventory = read::<StageInventory>(&self.root, STAGE_INVENTORY)?;
-        Ok(inventory
+        let children = inventory
             .filter(|stored| stored.claim == object.nonce)
             .map(|stored| stored.children)
-            .unwrap_or_default())
+            .unwrap_or_default();
+        check_birth_times(&children)?;
+        Ok(children)
     }
 
     pub(super) fn begin(&mut self, previous: Option<&Owner>, owner: Owner) -> io::Result<()> {
@@ -276,9 +286,7 @@ impl LaneJournal {
         identity: RootIdentity,
     ) -> io::Result<()> {
         self.check(owner)?;
-        if identity.birth.is_none() {
-            return Err(Errno::OPNOTSUPP.into());
-        }
+        identity.require_birth()?;
 
         self.change(|record| {
             let object = record.claims.get_mut(id).ok_or(Errno::STALE)?;
@@ -313,7 +321,7 @@ impl LaneJournal {
             {
                 return Err(Errno::STALE.into());
             }
-            object.provider = Some(provider);
+            object.provider = Some(provider.mount);
             Ok(())
         })
     }
@@ -324,16 +332,7 @@ impl LaneJournal {
         children: BTreeMap<PathBuf, Child>,
     ) -> io::Result<()> {
         self.check(owner)?;
-        if children.values().any(|child| {
-            child.previous.is_some_and(|id| id.birth.is_none())
-                || child
-                    .create
-                    .as_ref()
-                    .and_then(|claim| claim.identity)
-                    .is_some_and(|id| id.birth.is_none())
-        }) {
-            return Err(Errno::OPNOTSUPP.into());
-        }
+        check_birth_times(&children)?;
 
         let stage = self.object(owner, "stage")?;
         if stage.kind != Kind::Stage || stage.bound.is_none() || stage.temporary_name.is_some() {
@@ -458,11 +457,26 @@ impl LaneJournal {
     }
 }
 
+fn check_birth_times(children: &BTreeMap<PathBuf, Child>) -> io::Result<()> {
+    for child in children.values() {
+        for expected in [
+            child.previous,
+            child.create.as_ref().and_then(|claim| claim.identity),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            expected.require_birth()?;
+        }
+    }
+    Ok(())
+}
+
 impl Object {
-    fn open_parent(&self) -> io::Result<File> {
+    pub(super) fn open_parent(&self) -> io::Result<File> {
         let parent = open_parent(&self.parent)?;
         let stat = fs::fstat(&parent)?;
-        if RootIdentity::read(&parent)? != self.parent_identity
+        if RootIdentity::durable(&parent)? != self.parent_identity
             || stat.st_uid != rustix::process::geteuid().as_raw()
             || stat.st_mode & 0o022 != 0
         {
@@ -472,6 +486,10 @@ impl Object {
     }
 
     fn validate(&self) -> io::Result<()> {
+        self.parent_identity.require_birth()?;
+        if let Some(bound) = self.bound {
+            bound.require_birth()?;
+        }
         valid_name(&self.name)?;
         if let Some(alias) = &self.temporary_name {
             valid_name(alias)?;

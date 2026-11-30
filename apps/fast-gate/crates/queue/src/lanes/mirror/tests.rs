@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(super) fn fixture() -> (
+pub(in crate::lanes) fn fixture() -> (
     tempfile::TempDir,
     LaneId,
     crate::lanes::LanePins,

@@ -20,8 +20,8 @@ pub(super) fn claim_root(pins: &LanePins, parent: impl AsFd, name: &OsStr) -> Re
     let parent = parent.as_fd();
     let path =
         std::fs::read_link(format!("/proc/self/fd/{}", parent.as_raw_fd())).map_err(errno)?;
-    let parent_identity = RootIdentity::read(parent)?;
-    if RootIdentity::read(open_parent(&path).map_err(errno)?)? != parent_identity {
+    let parent_identity = RootIdentity::durable(parent)?;
+    if RootIdentity::durable(open_parent(&path).map_err(errno)?)? != parent_identity {
         return Err(Errno::STALE);
     }
     let nonce = fresh_nonce().map_err(errno)?;

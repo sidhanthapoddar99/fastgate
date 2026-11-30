@@ -296,8 +296,9 @@ impl SourceGrant<'_> {
     /// The launcher's in-namespace check. Verify mount topology instead of touching every
     /// source entry. The caller opens the logical root inside the final, controlled namespace.
     pub fn verify_current_namespace(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
+        let root = root.as_fd();
         let actual = check_projection(root, self.provider_root(), std::iter::empty())?;
-        projection::without_submounts(actual.mount)?;
+        projection::without_submounts(root)?;
         Ok(EnteredSource {
             identity: actual,
             grant: self,

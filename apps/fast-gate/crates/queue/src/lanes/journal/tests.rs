@@ -6,6 +6,8 @@ use std::ffi::OsStr;
 use std::num::NonZeroU64;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
+mod birth;
+
 fn private_tempdir() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
@@ -125,7 +127,7 @@ fn replay_stays_pinned_after_archive_and_run_name_reuse() {
     std::fs::write(path.join("cgroup.events"), "populated 1\n").unwrap();
     live.change(|record| {
         record.scopes.push(liveness::ScopePin {
-            registration: reader,
+            registration: reader.clone(),
             path: path.clone(),
             ownership: crate::scope::SliceOwnership::Owned {
                 device: identity.device,
@@ -136,6 +138,16 @@ fn replay_stays_pinned_after_archive_and_run_name_reuse() {
         Ok(())
     })
     .unwrap();
+    for count in [1, 0] {
+        std::fs::write(path.join("cgroup.events"), format!("populated {count}\n")).unwrap();
+        assert_eq!(
+            live.reader(&owner, &reader, false)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(Errno::BUSY.raw_os_error())
+        );
+    }
+    std::fs::write(path.join("cgroup.events"), "populated 1\n").unwrap();
     drop(live);
     let mut replay = journal(control.path());
     assert_eq!(
@@ -143,6 +155,23 @@ fn replay_stays_pinned_after_archive_and_run_name_reuse() {
         Some(Errno::BUSY.raw_os_error())
     );
     std::fs::write(path.join("cgroup.events"), "populated 0\n").unwrap();
+    let stalled = crate::scope::with_stalled_counter(|| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+        crate::bounded_io::within(Some(deadline), || replay.recover())
+    });
+    assert!(
+        stalled
+            .unwrap_err()
+            .to_string()
+            .contains("read deadline elapsed")
+    );
+    assert!(replay.active().is_some());
+    assert_eq!(
+        replay.recover().unwrap_err().raw_os_error(),
+        Some(Errno::BUSY.raw_os_error())
+    );
+    std::fs::remove_file(path.join("cgroup.events")).unwrap();
+    std::fs::remove_dir(path).unwrap();
     replay.recover().unwrap();
     assert!(replay.active().is_none());
 }

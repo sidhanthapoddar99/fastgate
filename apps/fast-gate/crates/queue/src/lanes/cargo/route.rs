@@ -188,6 +188,6 @@ fn open_root(path: &Path) -> Result<(OwnedFd, RootIdentity)> {
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )?;
-    let identity = RootIdentity::read(&fd)?;
+    let identity = RootIdentity::durable(&fd)?;
     Ok((fd, identity))
 }
