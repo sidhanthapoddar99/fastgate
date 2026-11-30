@@ -50,6 +50,7 @@ fn request(run: &str, threads: u32, memory: u64) -> Request {
             threads_min: threads,
             threads_max: threads,
             memory,
+            temp: None,
             slots: Default::default(),
             locks: Default::default(),
             alone: false,

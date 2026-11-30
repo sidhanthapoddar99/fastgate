@@ -484,6 +484,7 @@ mod tests {
             threads_min: 2,
             threads_max: 4,
             memory: 1,
+            temp: None,
             slots: Default::default(),
             locks: Default::default(),
             alone: false,

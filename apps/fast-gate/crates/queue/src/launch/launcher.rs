@@ -410,8 +410,8 @@ impl Call {
         }
         let temp = match (owner, temp_root) {
             (None, None) => None,
-            (Some((owner, budget)), Some(root)) => Some(
-                TempRun::start(root, self.registration.clone(), owner, budget).map_err(|e| {
+            (Some((owner, limits)), Some(root)) => Some(
+                TempRun::start(root, self.registration.clone(), owner, limits).map_err(|e| {
                     format!("private RAM temporary space could not be claimed: {e}")
                 })?,
             ),
@@ -573,7 +573,10 @@ impl Call {
         Ok(Some(Watch::for_lease(&parent)))
     }
 
-    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, u64)>, String> {
+    fn prepare_owned(
+        &self,
+        store: &Store,
+    ) -> Result<Option<(Owner, crate::model::TempLimits)>, String> {
         let owner = match &self.tree {
             Tree::Child => return Ok(None),
             Tree::Group => {
@@ -591,7 +594,12 @@ impl Call {
         if let Tree::Slice(dir) = &self.tree {
             crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
         }
-        Ok(Some((owner, lease.grant.memory)))
+        let limits = lease
+            .ticket
+            .ask
+            .temp
+            .unwrap_or_else(|| crate::model::TempLimits::for_memory(lease.grant.memory));
+        Ok(Some((owner, limits)))
     }
 
     fn check_starter(&self, store: &Store, record: &LaunchRecord) -> Result<(), String> {

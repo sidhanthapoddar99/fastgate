@@ -59,6 +59,7 @@ pub(super) fn run(
                     threads_min: 1,
                     threads_max: u32::MAX,
                     memory: FIRST_MEMORY.min(limit.memory.unwrap_or(u64::MAX)),
+                    temp: None,
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,

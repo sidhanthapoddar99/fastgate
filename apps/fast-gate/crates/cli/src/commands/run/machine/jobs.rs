@@ -292,6 +292,9 @@ impl Driver<'_, '_> {
         let timeout = work.loaded.config.runs[name].timeout;
         let deadline = StartWait::deadline_after(timeout)?;
         let timing_key = match (&plan.part, plan.staging.as_deref()) {
+            (Some(part), Some(crate::frame::worker::StagingJob::Read { .. })) => {
+                Some(format!("run:published-part:{}::{part}", plan.target))
+            }
             (Some(part), _) => Some(format!("run:part:{}::{part}", plan.target)),
             (_, Some(crate::frame::worker::StagingJob::Produce { .. })) => {
                 Some(format!("run:prepare:{}", plan.target))
@@ -393,15 +396,12 @@ impl Driver<'_, '_> {
             sample_peaks(slice, &work, &mut peaks);
         })?;
         let receipt = retired.finished();
-        if matches!(receipt.ended, Ended::Exited(_))
-            && let Some(measured) = receipt.measured
-            && let Err(d) = self.queue.store.record_run(
-                &prepared.project,
-                &prepared.timing,
-                prepared.class,
-                measured,
-            )
-        {
+        if let Err(d) = self.queue.store.record_finished_run(
+            &prepared.project,
+            &prepared.timing,
+            prepared.class,
+            receipt,
+        ) {
             prepared.warnings.push(Diagnostic {
                 severity: fast_gate_diag::Severity::Warning,
                 ..*d

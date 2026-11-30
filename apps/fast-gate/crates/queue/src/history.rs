@@ -9,7 +9,8 @@
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
 use crate::bounded_io::MAX_BYTES;
-use crate::model::{Class, FORMAT};
+use crate::launch::{Ended, Finished};
+use crate::model::{Class, FORMAT, TempLimits};
 use crate::store::{Store, io, make_dir, read_small};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,8 @@ struct Peaks {
 struct Sample {
     #[serde(flatten)]
     measured: Measured,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temp_peaks: Option<TempLimits>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -68,6 +71,38 @@ impl Store {
         class: Class,
         m: Measured,
     ) -> fast_gate_diag::Result<()> {
+        self.record_sample(project, target, class, m, None)
+    }
+
+    /// Record actual peaks only after the payload exits and the tree retires.
+    pub fn record_finished_run(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+        finished: &Finished,
+    ) -> fast_gate_diag::Result<()> {
+        let Some(measured) = finished
+            .measured
+            .filter(|_| matches!(finished.ended, Ended::Exited(_)) && finished.left == 0)
+        else {
+            return Ok(());
+        };
+        let temp_peaks = finished.temp.map(|usage| TempLimits {
+            tmpdir: usage.tmpdir_peak_bytes,
+            scratch: usage.scratch_peak_bytes,
+        });
+        self.record_sample(project, target, class, measured, temp_peaks)
+    }
+
+    fn record_sample(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+        m: Measured,
+        temp_peaks: Option<TempLimits>,
+    ) -> fast_gate_diag::Result<()> {
         let path = self.peaks_file(project, target, class);
         if m.peak == 0 {
             return Err(io(
@@ -83,6 +118,7 @@ impl Store {
         peaks.format = FORMAT;
         peaks.runs.push(Sample {
             measured: m,
+            temp_peaks,
             rest: Map::new(),
         });
         let excess = peaks.runs.len().saturating_sub(KEEP);
@@ -106,6 +142,35 @@ impl Store {
             let samples: Vec<_> = p.runs.into_iter().map(|s| s.measured).collect();
             estimate(&samples)
         }))
+    }
+
+    /// Allocate each temporary area from its own observed peak. Legacy samples carry
+    /// only process memory and cannot shrink either temporary limit.
+    pub fn run_resources(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+        cold_memory: u64,
+    ) -> fast_gate_diag::Result<(u64, TempLimits)> {
+        let Some(peaks) = read(&self.peaks_file(project, target, class))? else {
+            return Ok((cold_memory, TempLimits::COLD));
+        };
+        let measured: Vec<_> = peaks.runs.iter().map(|s| s.measured).collect();
+        let memory = estimate(&measured).map_or(cold_memory, |e| e.memory);
+        let temp = peaks
+            .runs
+            .into_iter()
+            .filter_map(|s| s.temp_peaks)
+            .reduce(|a, b| TempLimits {
+                tmpdir: a.tmpdir.max(b.tmpdir),
+                scratch: a.scratch.max(b.scratch),
+            })
+            .map_or(TempLimits::COLD, |peak| TempLimits {
+                tmpdir: with_headroom(peak.tmpdir).max(1 << 20),
+                scratch: with_headroom(peak.scratch).max(1 << 20),
+            });
+        Ok((memory.max(temp.tmpdir.saturating_add(temp.scratch)), temp))
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
@@ -204,6 +269,10 @@ pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
     })
 }
 
+fn with_headroom(bytes: u64) -> u64 {
+    bytes.saturating_add(bytes.div_ceil(4))
+}
+
 /// A name as one file name: letters, digits, `-`, `_` and `.` kept, anything else as `_`, and a
 /// hash of the whole name after it, so two names that map alike still differ.
 fn safe(name: &str) -> String {
@@ -235,6 +304,65 @@ mod tests {
             cpu_usec: None,
             wall_ms,
         }
+    }
+
+    #[test]
+    fn each_route_learns_its_temporary_peaks_only_from_an_exited_run() {
+        use std::os::unix::process::ExitStatusExt;
+        const MIB: u64 = 1 << 20;
+        const COLD: u64 = 4096 * MIB;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let class = Class::Suite;
+        let route = "published-part";
+        store.record_run("p", route, class, m(64 * MIB, 1)).unwrap();
+        assert_eq!(
+            store.run_resources("p", route, class, COLD).unwrap().1,
+            TempLimits::COLD
+        );
+        let mut finished = Finished {
+            ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
+            wall_ms: 2,
+            measured: Some(m(64 * MIB, 2)),
+            left: 0,
+            warnings: Vec::new(),
+            temp: Some(crate::launch::TempUsage {
+                tmpdir_peak_bytes: 4 * MIB,
+                scratch_peak_bytes: 32 * MIB,
+                shmem_peak_bytes: None,
+                tmpdir_limit_bytes: TempLimits::COLD.tmpdir,
+                scratch_limit_bytes: TempLimits::COLD.scratch,
+            }),
+            unmeasured: None,
+        };
+        store
+            .record_finished_run("p", route, class, &finished)
+            .unwrap();
+        let resources = store.run_resources("p", route, class, COLD).unwrap();
+        assert_eq!(resources.0, 80 * MIB);
+        assert_eq!(
+            resources.1,
+            TempLimits {
+                tmpdir: 5 * MIB,
+                scratch: 40 * MIB
+            }
+        );
+        finished.ended = Ended::Retired("runner scratch memory cap exceeded".into());
+        finished.temp.as_mut().unwrap().scratch_peak_bytes = MIB;
+        store
+            .record_finished_run("p", route, class, &finished)
+            .unwrap();
+        assert_eq!(
+            store.run_resources("p", route, class, COLD).unwrap(),
+            resources
+        );
+        assert_eq!(store.estimate("p", route, class).unwrap().unwrap().runs, 2);
+        assert_eq!(
+            store
+                .run_resources("p", "ordinary-part", class, COLD)
+                .unwrap(),
+            (COLD, TempLimits::COLD)
+        );
     }
 
     #[test]
@@ -483,8 +611,7 @@ fn output_budget(
     read_output_peak(path)?
         .and_then(|peak| {
             // Filesystem allocation and archive lengths can drift between runs.
-            let bytes = peak.get();
-            std::num::NonZeroU64::new(bytes.saturating_add(bytes.div_ceil(4)))
+            std::num::NonZeroU64::new(with_headroom(peak.get()))
         })
         .or(configured)
         .ok_or_else(|| {

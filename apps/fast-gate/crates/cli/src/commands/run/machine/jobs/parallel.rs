@@ -338,6 +338,13 @@ impl Driver<'_, '_> {
                     stage.reader_retired(&batch.registrations[&id])?;
                     result
                 }
+                Settled::Unjudged(_) => {
+                    let registration = &batch.registrations[&id];
+                    if self.ledger.job(&registration.run, self.invocation)?.result().is_some() {
+                        stage.reader_retired(registration)?;
+                    }
+                    result
+                }
                 _ => result,
             }
         } else {
@@ -428,6 +435,7 @@ impl Leaf {
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),
             Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),
             Ended::NotRun(reason) => Settled::NotRun(reason.clone()),
+            Ended::Retired(reason) => Settled::Unjudged(fault(reason)),
             _ => Settled::Unjudged(fault("the part has no verified worker report")),
         };
         self.retired

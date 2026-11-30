@@ -105,6 +105,7 @@ impl Fixture {
                         threads_min: 1,
                         threads_max: 1,
                         memory: ASK,
+                        temp: None,
                         slots: Default::default(),
                         locks: Default::default(),
                         alone: false,
@@ -499,6 +500,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
             threads_min: 1,
             threads_max: 1,
             memory: ASK,
+            temp: None,
             locks: Default::default(),
             slots: Default::default(),
             alone: false,
@@ -621,6 +623,8 @@ test "$(wc -c < "$FASTGATE_RUN_DIR/studio/payload")" = 524288
 if (printf changed > "$FASTGATE_RUN_DIR/studio/witness") 2>/dev/null; then exit 7; fi
 test -n "$FASTGATE_OUTPUT_GENERATION"
 test "$FASTGATE_RUN_DIR" != "$FASTGATE_LOCAL_RUN_DIR"
+dd if=/dev/zero of="$FASTGATE_LOCAL_RUN_DIR/projection" bs=1M count=32 status=none
+sleep .35
 touch reader-a.ok
 ''']
 

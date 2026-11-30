@@ -23,6 +23,7 @@ fn ask() -> Ask {
         threads_min: 2,
         threads_max: 8,
         memory: 4 << 30,
+        temp: None,
         slots: Default::default(),
         locks: Default::default(),
         alone: false,

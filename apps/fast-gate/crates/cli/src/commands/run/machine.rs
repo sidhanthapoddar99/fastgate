@@ -201,10 +201,7 @@ pub(super) fn launch(
             )));
         }
     };
-    if matches!(finished.0.ended, Ended::Exited(_))
-        && let Some(measured) = finished.0.measured
-        && let Err(d) = queue.store.record_run(&project, &target, class, measured)
-    {
+    if let Err(d) = queue.store.record_finished_run(&project, &target, class, &finished.0) {
         warnings.push(Diagnostic {
             severity: fast_gate_diag::Severity::Warning,
             ..*d
@@ -250,10 +247,11 @@ fn request(
         .budget(&queue.machine()?)
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
-    let memory = queue
+    let (memory, temp) = queue
         .store
-        .estimate(&project, &target, class)?
-        .map_or(FIRST_MEMORY, |e| e.memory.max(256 << 20))
+        .run_resources(&project, &target, class, FIRST_MEMORY)?;
+    let memory = memory
+        .max(256 << 20)
         .min(limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
     Ok(Request {
         run: RunId::new(work.run_id)?,
@@ -266,6 +264,7 @@ fn request(
             threads_min: 1,
             threads_max: u32::MAX,
             memory,
+            temp: Some(temp),
             slots: Default::default(),
             locks: Default::default(),
             alone: false,

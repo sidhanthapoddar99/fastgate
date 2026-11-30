@@ -151,6 +151,7 @@ mod recovery {
                     threads_min: 1,
                     threads_max: 1,
                     memory: 1 << 30,
+                    temp: None,
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,

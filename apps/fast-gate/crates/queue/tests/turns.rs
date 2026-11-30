@@ -40,6 +40,7 @@ fn request(run: &str, project: &str) -> Request {
             threads_min: 6,
             threads_max: 6,
             memory: GIB,
+            temp: None,
             slots: Default::default(),
             locks: Default::default(),
             alone: false,
