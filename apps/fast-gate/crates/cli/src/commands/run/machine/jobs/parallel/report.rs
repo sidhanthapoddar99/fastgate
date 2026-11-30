@@ -1,7 +1,7 @@
 //! Assemble a compound target from the verified outcome of each selected part.
 
 use super::super::{Delivery, Driver, Failure, fault, output_fault, reports};
-use super::{Batch, Settled};
+use super::{Batch, Publication, Settled};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket};
 use crate::runview::{failures, record};
 use fast_gate_config::JobId;
@@ -9,6 +9,7 @@ use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use fast_gate_run::folder::Folder;
 use fast_gate_run::session::StopReason;
 use fast_gate_timings::{CaseRow, Completion, TargetRow};
+use reports::Absence;
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::time::Duration;
@@ -30,42 +31,47 @@ pub(super) fn render_selection(
     }
     warnings.extend(crate::runview::cache::retain(dir, driver.work.cache_notes));
     let steps = std::mem::take(&mut batch.steps);
+    let publication = match &mut batch.publication {
+        Publication::Complete => None,
+        Publication::Incomplete { id, failure, .. } => {
+            let (target, part) = label(id, producer)?;
+            for diagnostic in &mut failure.0 {
+                if stop
+                    .as_ref()
+                    .is_some_and(|(_, reason)| *reason == StopReason::CaseFailure)
+                    || driver.interrupt.requested()
+                {
+                    diagnostic.severity = Severity::Warning;
+                }
+            }
+            warnings.append(&mut failure.0);
+            Some(json!({"status": "incomplete", "target": target, "part": part}))
+        }
+    };
     let mut reports = reports::Reports::new(driver.work);
     for target in &driver.work.picked.targets {
         if let Some(parts) = driver.parts(target) {
-            match render(driver, target, parts, dir, &mut batch, wall)? {
-                Some(packet) => reports.push(packet),
-                None => reports.untouched(target),
-            }
-            continue;
-        }
-        let id = JobId::Target(target.clone());
-        let is_peer = stop.as_ref().is_some_and(|(trigger, _)| *trigger != id);
-        match batch.take(&id)? {
-            Some(Settled::Judged(packet)) if packet.has_target() => reports.push(*packet),
-            Some(Settled::Judged(packet)) => reports.refused(target, *packet),
-            Some(Settled::Stopped(why)) if is_peer => reports.stopped(target, &why),
-            Some(Settled::NotRun(why)) => {
+            let packet = render(driver, target, parts, dir, &mut batch, wall)?;
+            if packet.worker.document["targets"][0]["state"]
+                .as_str()
+                .is_some_and(|state| {
+                    matches!(
+                        state,
+                        "blocked" | "not_started" | "fail_fast_before_exec" | "expired_before_exec"
+                    )
+                })
+            {
                 reports.untouched(target);
-                if !is_peer {
-                    warnings.push(Diagnostic::error(
-                        &code::CANNOT_START,
-                        format!("target `{target}`: {why}"),
-                    ));
-                }
             }
-            Some(Settled::Unjudged(failure)) => {
-                warnings.extend(failure.0);
-                reports.unjudged(target);
-            }
-            Some(Settled::Stopped(why)) => {
-                reports.unjudged(target);
-                warnings.push(Diagnostic::error(
-                    &code::CANNOT_START,
-                    format!("target `{target}`: {why}"),
-                ));
-            }
-            _ => return Err(fault(format!("there is no worker result for `{target}`"))),
+            reports.push(packet);
+        } else {
+            add_leaf(
+                &mut reports,
+                target,
+                &mut batch,
+                stop.as_ref(),
+                &mut warnings,
+            )?;
         }
     }
     let stop = stop.as_ref().map(|(id, reason)| {
@@ -79,8 +85,81 @@ pub(super) fn render_selection(
         return Err(fault("the receipts do not cover the exact selection"));
     }
     reports
-        .finish(driver.ctx, dir.path(), warnings, steps, stop)
+        .finish(driver.ctx, dir.path(), warnings, steps, stop, publication)
         .map(Delivery::Complete)
+}
+
+fn label<'a>(
+    id: &'a JobId,
+    producer: Option<&'a str>,
+) -> Result<(&'a str, Option<&'a str>), Failure> {
+    match id {
+        JobId::Target(name) => Ok((name, None)),
+        JobId::Part { parent, name } => Ok((parent, Some(name))),
+        JobId::Prepare => producer
+            .map(|target| (target, None))
+            .ok_or_else(|| fault("the prepare has no owning target")),
+        JobId::Step(_) => Err(fault("the report has an ungrouped prepare")),
+    }
+}
+
+fn add_leaf(
+    reports: &mut reports::Reports<'_>,
+    target: &str,
+    batch: &mut Batch,
+    stop: Option<&(JobId, StopReason)>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<(), Failure> {
+    let id = JobId::Target(target.into());
+    let fail_fast =
+        stop.is_some_and(|(trigger, reason)| *trigger != id && *reason == StopReason::CaseFailure);
+    match batch.take(&id)? {
+        Some(Settled::Judged(packet)) if packet.has_target() => reports.push(*packet),
+        Some(Settled::Judged(packet)) => reports.refused(target, *packet),
+        Some(result) => {
+            if let Settled::Unjudged(failure) = result {
+                warnings.extend(failure.0);
+                reports.missing(target, Absence::Unjudged);
+            } else {
+                let absence = missing(&result, fail_fast)?;
+                reports.missing(target, absence);
+                if matches!(absence, Absence::Expired | Absence::Stopped)
+                    || (absence == Absence::NotStarted
+                        && stop.is_none_or(|(trigger, _)| *trigger == id))
+                {
+                    warnings.push(Diagnostic::error(
+                        &code::CANNOT_START,
+                        missing_note(target, &result, absence),
+                    ));
+                }
+            }
+        }
+        None => return Err(fault(format!("there is no worker result for `{target}`"))),
+    }
+    Ok(())
+}
+
+fn missing(result: &Settled, fail_fast: bool) -> Result<Absence<'_>, Failure> {
+    Ok(match result {
+        Settled::Blocked(need) => Absence::Blocked(match need {
+            JobId::Prepare => "prepare",
+            JobId::Step(name) | JobId::Target(name) | JobId::Part { name, .. } => name,
+        }),
+        Settled::Expired => Absence::Expired,
+        Settled::NotRun(_) if fail_fast => Absence::CancelledBeforeExec,
+        Settled::NotRun(_) => Absence::NotStarted,
+        Settled::Stopped(_) if fail_fast => Absence::CancelledAfterExec,
+        Settled::Stopped(_) => Absence::Stopped,
+        _ => return Err(fault("an unavailable leaf supplied an incompatible result")),
+    })
+}
+
+fn missing_note(name: &str, result: &Settled, absence: Absence<'_>) -> String {
+    let why = match result {
+        Settled::NotRun(why) | Settled::Stopped(why) => why.as_str(),
+        _ => absence.description(),
+    };
+    format!("`{name}`: {why}")
 }
 
 fn render(
@@ -90,7 +169,7 @@ fn render(
     dir: &Folder,
     batch: &mut Batch,
     wall: Duration,
-) -> Result<Option<reports::Packet>, Failure> {
+) -> Result<reports::Packet, Failure> {
     let mut warnings = Vec::new();
     let mut merged = Merge::default();
     let stop = batch
@@ -107,15 +186,10 @@ fn render(
         let stopped_peer = trigger.is_some_and(|trigger| trigger != &id);
         merged.add(name, batch.take(&id)?, stopped_peer, cause, &mut warnings)?;
     }
-    if !merged.untouched.is_empty()
-        && merged
-            .rows
-            .iter()
-            .all(|row| matches!(row["status"].as_str(), Some("not_run" | "filtered")))
-    {
-        return Ok(None);
-    }
-    let filter_missed = merged.packets.is_empty() && !merged.incomplete && merged.exit == 0;
+    let filter_missed = merged.packets.is_empty()
+        && !merged.incomplete
+        && merged.untouched.is_empty()
+        && merged.exit == 0;
     if filter_missed {
         merged.exit = 2;
         warnings.push(Diagnostic::error(
@@ -161,6 +235,20 @@ fn render(
             json!({"target": target, "why": why})).collect::<Vec<_>>(),
         "next": [],
     });
+    if merged.packets.iter().all(|packet| !packet.has_target()) && !filter_missed {
+        document["targets"][0]["cases"] = Value::Null;
+        let mut absent = merged.rows.iter().filter(|row| row["state"].is_string());
+        if let Some(first) = absent.next()
+            && absent.all(|row| {
+                row["state"] == first["state"] && row["blocked_by"] == first["blocked_by"]
+            })
+        {
+            document["targets"][0]["state"] = first["state"].clone();
+            if first["blocked_by"].is_string() {
+                document["targets"][0]["blocked_by"] = first["blocked_by"].clone();
+            }
+        }
+    }
     reports::merge_measurements(&mut document, &merged.packets)?;
     reports::bound_failures(&mut document, &merged.packets)?;
     let target_row = TargetRow {
@@ -225,7 +313,7 @@ fn render(
         .map(|p| p.worker.diagnostics.as_str())
         .collect::<String>();
     reports::append_warnings(&mut document, &mut diagnostics, warnings)?;
-    Ok(Some(reports::Packet {
+    Ok(reports::Packet {
         worker: JobPacket {
             document,
             text,
@@ -239,7 +327,7 @@ fn render(
         exit: merged.exit,
         bytes: merged.bytes,
         temp: None,
-    }))
+    })
 }
 
 #[derive(Default)]
@@ -270,28 +358,40 @@ impl Merge {
                 self.exit = self.exit.max(packet.exit);
                 self.incomplete = true;
                 self.packets.push(packet.with_unknown_case_counts());
-                json!({"name": name, "status": "unjudged", "reason": "could_not_run", "cases": null})
+                json!({"name": name, "status": "unjudged", "state": "unjudged", "reason": "could_not_run", "cases": null})
             }
 
             Some(Settled::Unjudged(fault)) => {
                 self.exit = 3;
                 self.incomplete = true;
                 warnings.extend(fault.0);
-                json!({"name": name, "status": "unjudged", "reason": "could_not_run", "cases": null})
-            }
-            Some(Settled::NotRun(why)) => {
-                self.untouched.push(name.into());
-                record_stop(name, &why, sibling, &mut self.exit, warnings);
-                json!({"name": name, "status": "not_run", "reason": reason, "cases": null})
-            }
-            Some(Settled::Stopped(why)) => {
-                self.incomplete = true;
-                record_stop(name, &why, sibling, &mut self.exit, warnings);
-                json!({"name": name, "status": "stopped", "reason": reason, "cases": null})
+                json!({"name": name, "status": "unjudged", "state": "unjudged", "reason": "could_not_run", "cases": null})
             }
             None => json!({"name": name, "status": "filtered", "cases": null}),
-            Some(Settled::Prepared(_) | Settled::StageComplete) => {
-                return Err(fault("a part was reported as preparation"));
+            Some(result) => {
+                let fail_fast = sibling && cause == Some(StopReason::CaseFailure);
+                let absence = missing(&result, fail_fast)?;
+                let status = match absence {
+                    Absence::Stopped | Absence::CancelledAfterExec => {
+                        self.incomplete = true;
+                        "stopped"
+                    }
+                    _ => {
+                        self.untouched.push(name.into());
+                        "not_run"
+                    }
+                };
+                if absence == Absence::Expired || !sibling {
+                    self.exit = 3;
+                    warnings.push(Diagnostic::error(
+                        &code::CANNOT_START,
+                        missing_note(name, &result, absence),
+                    ));
+                }
+                let mut row =
+                    json!({"name": name, "status": status, "reason": reason, "cases": null});
+                absence.apply(&mut row);
+                row
             }
         };
         let _ = writeln!(
@@ -299,6 +399,13 @@ impl Merge {
             "  {:<10} {name}",
             row["status"].as_str().unwrap_or("unjudged")
         );
+        if let Some(state) = row["state"].as_str() {
+            let _ = write!(self.lines, "             {state}");
+            if let Some(blocked) = row["blocked_by"].as_str() {
+                let _ = write!(self.lines, " by {blocked}");
+            }
+            self.lines.push('\n');
+        }
         self.rows.push(row);
         Ok(())
     }
@@ -409,22 +516,6 @@ impl Merge {
     }
 }
 
-fn record_stop(
-    name: &str,
-    why: &str,
-    sibling: bool,
-    exit: &mut u8,
-    warnings: &mut Vec<Diagnostic>,
-) {
-    if !sibling {
-        *exit = 3;
-        warnings.push(Diagnostic::error(
-            &code::CANNOT_START,
-            format!("part `{name}`: {why}"),
-        ));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -479,6 +570,7 @@ mod tests {
             waiting: Default::default(),
             results: Default::default(),
             report_bytes: 0,
+            publication: Publication::Complete,
         };
         let mut first = part(0, false, 1);
         first.bytes = JOB_REPORT_LIMIT;

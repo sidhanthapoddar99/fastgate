@@ -209,7 +209,83 @@ command = ["touch", "untouched.ran"]
         json!(["untouched"]),
         "{doc}"
     );
+    assert_eq!(doc["targets"][1]["state"], "fail_fast_after_exec", "{doc}");
+    assert_eq!(doc["targets"][2]["state"], "fail_fast_before_exec", "{doc}");
+    assert!(doc["targets"][1]["cases"].is_null());
+    assert!(doc["targets"][2]["cases"].is_null());
     assert!(root.join("peer.live").exists());
     assert!(!root.join("peer.finished").exists());
     assert!(!root.join("untouched.ran").exists());
+}
+
+#[test]
+fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+    use std::process::Stdio;
+
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"
+[share]
+cpu = "2"
+
+[target.passed]
+runner = "command"
+command = ["true"]
+
+[target.hold]
+runner = "command"
+timeout = "15s"
+command = ["sh", "-c", 'touch held; sleep 12']
+"#,
+    )
+    .unwrap();
+    let mut child = sample
+        .command()
+        .args(["run", "passed", "hold", "--json"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !root.join("held").exists() || !has_verified_pass(&sample, "passed") {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the run left before interruption"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the peer did not retire before the deadline"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pidfd = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).unwrap();
+    pidfd_send_signal(pidfd, Signal::INT).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(code(&out), 130, "{doc}");
+    assert_eq!(doc["exit_code"], 130, "{doc}");
+    assert_eq!(doc["targets"][0]["name"], "passed", "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["name"], "hold", "{doc}");
+    assert_eq!(doc["targets"][1]["state"], "stopped", "{doc}");
+    assert!(doc["targets"][1]["cases"].is_null());
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+}
+
+fn has_verified_pass(sample: &Sample, target: &str) -> bool {
+    sample
+        .queue_entries("")
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("job-"))
+        .filter_map(|entry| {
+            serde_json::from_slice::<Value>(&std::fs::read(entry.path()).ok()?).ok()
+        })
+        .any(|record| {
+            record["phase"]["detail"]["verdict"] == "pass"
+                && record["input"]
+                    .as_str()
+                    .and_then(|input| serde_json::from_str::<Value>(input).ok())
+                    .is_some_and(|input| input[1] == target)
+        })
 }

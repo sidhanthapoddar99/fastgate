@@ -182,12 +182,14 @@ pub(super) fn dispatch(
     };
     let outcome = driver.run(selection, warnings);
     match outcome {
-        Ok(Delivery::Complete(outcome)) if !interrupt.requested() => {
+        Ok(Delivery::Complete(outcome)) => {
+            let exit = if interrupt.requested() { 130 } else { 3 };
             match ledger.drain_invocation(&invocation) {
+                Ok(()) if exit == 130 => record_status(ctx, outcome, exit, None),
                 Ok(()) => Ok(outcome),
                 Err(diag) => {
                     driver.close("the queue could not verify invocation retirement");
-                    record_unsettled(ctx, outcome, *diag)
+                    record_status(ctx, outcome, exit, Some(*diag))
                 }
             }
         }
@@ -220,18 +222,23 @@ pub(super) fn dispatch(
     }
 }
 
-fn record_unsettled(ctx: &Ctx<'_>, outcome: Outcome, diag: Diagnostic) -> Result<Outcome, Failure> {
+fn record_status(
+    ctx: &Ctx<'_>,
+    outcome: Outcome,
+    exit: u8,
+    diag: Option<Diagnostic>,
+) -> Result<Outcome, Failure> {
     let mut printed = emit::result(ctx.json, "run", Ok(outcome));
-    printed.exit = 3;
+    printed.exit = exit;
     if ctx.json {
         let mut doc: serde_json::Value =
             serde_json::from_str(&printed.stdout).map_err(output_fault)?;
         doc["ok"] = false.into();
-        doc["exit_code"] = 3.into();
-        reports::append_warnings(&mut doc, &mut printed.stderr, vec![diag])?;
+        doc["exit_code"] = exit.into();
+        reports::append_warnings(&mut doc, &mut printed.stderr, diag.into_iter().collect())?;
         printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
         printed.stderr.clear();
-    } else {
+    } else if let Some(diag) = diag {
         printed
             .stderr
             .push_str(&fast_gate_diag::render::text(&diag));
@@ -354,6 +361,19 @@ impl Driver<'_, '_> {
             ..*self.work
         };
         let timeout = work.loaded.config.runs[name].timeout;
+        let timeout = match plan.staging.as_deref() {
+            Some(crate::frame::worker::StagingJob::Produce { steps, .. }) => {
+                let producer = steps
+                    .iter()
+                    .map(|step| work.loaded.config.steps[step].timeout)
+                    .fold(
+                        std::time::Duration::ZERO,
+                        std::time::Duration::saturating_add,
+                    );
+                timeout.max(producer)
+            }
+            _ => timeout,
+        };
         let deadline = StartWait::deadline_after(timeout)?;
         let timing_key = match (&plan.part, plan.staging.as_deref()) {
             (Some(part), Some(crate::frame::worker::StagingJob::Read { .. })) => {
@@ -400,6 +420,7 @@ impl Driver<'_, '_> {
             run,
             report,
             input,
+            deadline,
             history,
             warnings,
         };
@@ -494,6 +515,7 @@ struct Prepared {
     run: RunId,
     report: File,
     input: String,
+    deadline: std::time::Instant,
     history: Option<WorkloadHistory>,
     warnings: Vec<Diagnostic>,
 }

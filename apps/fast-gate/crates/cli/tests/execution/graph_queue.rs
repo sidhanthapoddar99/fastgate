@@ -1199,3 +1199,112 @@ command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test -e "$FASTGA
     );
     assert!(output_backing_empty(disk.path()));
 }
+
+#[test]
+#[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
+fn failed_prepare_reports_every_blocked_part_with_its_dependency() {
+    let (sample, disk) = coverage_fixture(
+        r#"
+[step.prepare]
+command = ["sh", "-ec", 'test ! -e refuse-prepare; mkdir -p "$FASTGATE_RUN_DIR/studio"; touch "$FASTGATE_RUN_DIR/studio/witness"']
+
+[target.bundle]
+runner = "parts"
+parts = ["first", "second"]
+needs = ["prepare"]
+prepare-output = { root = "studio", bytes = 4194304 }
+
+[target.first]
+runner = "command"
+selection = "opt-in"
+command = ["false"]
+
+[target.second]
+runner = "command"
+selection = "opt-in"
+command = ["false"]
+"#,
+    );
+    coverage_audit(&sample, disk.path(), "bundle");
+    std::fs::write(sample.dir.path().join("refuse-prepare"), []).unwrap();
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "peer", "bundle"], false);
+    assert_eq!(code, 3, "{doc}");
+    let row = &doc["targets"][1];
+    assert_eq!(row["name"], "bundle", "{doc}");
+    assert_eq!(row["state"], "blocked", "{doc}");
+    assert!(row["cases"].is_null(), "{doc}");
+    for (part, name) in row["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["first", "second"])
+    {
+        assert_eq!(part["name"], name, "{doc}");
+        assert_eq!(part["state"], "blocked", "{doc}");
+        assert_eq!(part["blocked_by"], "prepare", "{doc}");
+        assert!(part["cases"].is_null(), "{doc}");
+    }
+    assert_eq!(row["parts"].as_array().unwrap().len(), 2, "{doc}");
+}
+
+#[test]
+#[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
+fn a_dependent_expired_before_publication_keeps_the_completed_peer_receipt() {
+    let (sample, disk) = coverage_fixture(
+        r#"
+[step.prepare]
+timeout = "12s"
+command = ["sh", "-ec", '''
+if test -e slow-prepare; then sleep 3; fi
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+touch "$FASTGATE_RUN_DIR/studio/witness"
+''']
+
+[target.dependent]
+runner = "command"
+needs = ["prepare"]
+prepare-output = { root = "studio", bytes = 4194304 }
+timeout = "2s"
+command = ["touch", "dependent-ran"]
+"#,
+    );
+    coverage_audit(&sample, disk.path(), "dependent");
+    std::fs::write(sample.dir.path().join("slow-prepare"), []).unwrap();
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "peer", "dependent"], false);
+    assert_eq!(code, 3, "{doc}");
+    assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
+    assert_eq!(doc["targets"][0]["name"], "peer", "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["name"], "dependent", "{doc}");
+    assert_eq!(doc["targets"][1]["state"], "expired_before_exec", "{doc}");
+    assert!(doc["targets"][1]["cases"].is_null());
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    assert_eq!(
+        doc["publication"],
+        serde_json::json!({"status": "incomplete", "target": "dependent", "part": null}),
+        "{doc}"
+    );
+    assert!(!sample.dir.path().join("dependent-ran").exists());
+    assert!(output_backing_empty(disk.path()));
+}
+
+fn coverage_fixture(config: &str) -> (common::Sample, tempfile::TempDir) {
+    let mut sample = common::Sample::new();
+    sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let root = sample.dir.path();
+    common::git(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            "[share]\ncpu = '3'\n[target.peer]\nrunner = 'command'\ncommand = ['true']\n{config}"
+        ),
+    )
+    .unwrap();
+    (sample, disk)
+}
+
+fn coverage_audit(sample: &common::Sample, disk: &Path, target: &str) {
+    let (proof, code) = stage_command(sample, disk, &["audit", "peer", target, "--prepare"], false);
+    assert_eq!(code, 0, "{proof}");
+}

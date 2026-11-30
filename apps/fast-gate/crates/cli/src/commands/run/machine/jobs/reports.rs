@@ -122,6 +122,29 @@ impl Packet {
         self
     }
 
+    fn with_absence(mut self, target: &str, absence: Absence<'_>) -> Self {
+        use std::fmt::Write;
+        let mut row = json!({
+            "name": target, "status": "not_run", "tool": null, "wall_ms": 0,
+            "peak_bytes": null, "peak_scope": "none", "write_bytes": null,
+            "write_source": "unknown", "write_reason": "no verified execution",
+            "build_placement": null, "build_placement_reason": null,
+            "log": null, "cases": null,
+        });
+        absence.apply(&mut row);
+        let _ = write!(
+            self.worker.text,
+            "  not_run  {target} ({})",
+            absence.state()
+        );
+        if let Absence::Blocked(need) = absence {
+            let _ = write!(self.worker.text, " by {need}");
+        }
+        self.worker.text.push('\n');
+        self.worker.document["targets"] = json!([row]);
+        self
+    }
+
     pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
         if json {
             return Ok(Outcome::supervised(Printed {
@@ -166,6 +189,50 @@ fn valid_pass(doc: &Value) -> bool {
             .all(|status| counts[*status] == 0)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Absence<'a> {
+    Blocked(&'a str),
+    NotStarted,
+    Expired,
+    CancelledBeforeExec,
+    CancelledAfterExec,
+    Stopped,
+    Unjudged,
+}
+
+impl Absence<'_> {
+    pub(super) fn state(self) -> &'static str {
+        match self {
+            Self::Blocked(_) => "blocked",
+            Self::NotStarted => "not_started",
+            Self::Expired => "expired_before_exec",
+            Self::CancelledBeforeExec => "fail_fast_before_exec",
+            Self::CancelledAfterExec => "fail_fast_after_exec",
+            Self::Stopped => "stopped",
+            Self::Unjudged => "unjudged",
+        }
+    }
+
+    pub(super) fn description(self) -> &'static str {
+        match self {
+            Self::Blocked(_) => "blocked",
+            Self::NotStarted => "not started",
+            Self::Expired => "expired before exec",
+            Self::CancelledBeforeExec => "cancelled by fail-fast before exec",
+            Self::CancelledAfterExec => "cancelled by fail-fast after exec",
+            Self::Stopped => "stopped after exec",
+            Self::Unjudged => "unjudged",
+        }
+    }
+
+    pub(super) fn apply(self, row: &mut Value) {
+        row["state"] = json!(self.state());
+        if let Self::Blocked(name) = self {
+            row["blocked_by"] = json!(name);
+        }
+    }
+}
+
 pub(super) struct Reports<'a> {
     work: &'a Work<'a>,
     packets: Vec<Packet>,
@@ -191,40 +258,42 @@ impl<'a> Reports<'a> {
 
     pub(super) fn refused(&mut self, target: &str, leaf: Packet) {
         self.unsettled.push(target.into());
-        self.push(leaf.with_unknown_case_counts());
+        self.push(
+            leaf.with_unknown_case_counts()
+                .with_absence(target, Absence::Unjudged),
+        );
+    }
+
+    pub(super) fn missing(&mut self, target: &str, absence: Absence<'_>) {
+        match absence {
+            Absence::Unjudged => self.unsettled.push(target.into()),
+            Absence::Stopped | Absence::CancelledAfterExec => self.stopped.push(target.into()),
+            _ => self.untouched.push(target.into()),
+        }
+        self.push(
+            Packet {
+                worker: JobPacket {
+                    document: json!({
+                        "cases": empty_counts(),
+                        "failures": [],
+                        "width": 0,
+                        "machine": {"load_max": null, "over_full": false},
+                        "diagnostics": [],
+                    }),
+                    diagnostics: String::new(),
+                    text: String::new(),
+                    evidence: None,
+                },
+                exit: 0,
+                bytes: 0,
+                temp: None,
+            }
+            .with_absence(target, absence),
+        );
     }
 
     pub(super) fn untouched(&mut self, target: &str) {
         self.untouched.push(target.into());
-    }
-
-    pub(super) fn unjudged(&mut self, target: &str) {
-        self.unsettled.push(target.into());
-    }
-
-    pub(super) fn stopped(&mut self, target: &str, why: &str) {
-        self.stopped.push(target.into());
-        let diagnostic = Diagnostic::warning(
-            &fast_gate_diag::codes::queue::CANCELLED,
-            format!("target `{target}`: {why}; case results are unknown"),
-        );
-        self.push(Packet {
-            worker: JobPacket {
-                document: json!({
-                    "cases": empty_counts(),
-                    "failures": [],
-                    "width": 0,
-                    "machine": {"load_max": null, "over_full": false},
-                    "diagnostics": [fast_gate_diag::render::json(&diagnostic)],
-                }),
-                diagnostics: fast_gate_diag::render::text(&diagnostic),
-                text: String::new(),
-                evidence: None,
-            },
-            exit: 0,
-            bytes: 0,
-            temp: None,
-        });
     }
 
     pub(super) fn finish(
@@ -234,6 +303,7 @@ impl<'a> Reports<'a> {
         warnings: Vec<Diagnostic>,
         steps: Vec<Value>,
         stop: Option<(&str, StopReason)>,
+        publication: Option<Value>,
     ) -> Result<Outcome, Failure> {
         self.normalize_filter_misses()?;
         let floor = match stop {
@@ -251,6 +321,9 @@ impl<'a> Reports<'a> {
             .max(floor)
             .max(fast_gate_diag::exit_code(&warnings));
         let mut doc = self.document(dir, steps)?;
+        if let Some(publication) = publication {
+            doc["publication"] = publication;
+        }
         doc["ok"] = json!(exit == 0);
         doc["exit_code"] = json!(exit);
         self.merge_stop(&mut doc, stop);
@@ -278,10 +351,9 @@ impl<'a> Reports<'a> {
 
     fn normalize_filter_misses(&mut self) -> Result<(), Failure> {
         if self.work.filter.is_some()
-            && self
-                .packets
-                .iter()
-                .any(|packet| packet.has_target() && !packet.filter_missed())
+            && self.packets.iter().any(|packet| {
+                packet.worker.document["targets"][0]["cases"].is_object() && !packet.filter_missed()
+            })
         {
             for packet in self
                 .packets
@@ -424,6 +496,13 @@ impl<'a> Reports<'a> {
                 }
             }
         }
+        if let Some(target) = doc["publication"]["target"].as_str() {
+            let _ = write!(out, "queue ticket publication incomplete for {target}");
+            if let Some(part) = doc["publication"]["part"].as_str() {
+                let _ = write!(out, "::{part}");
+            }
+            out.push('\n');
+        }
         if let Some(names) = doc["stopped"]["untouched_targets"]
             .as_array()
             .filter(|list| !list.is_empty())
@@ -469,7 +548,7 @@ impl<'a> Reports<'a> {
             self.work.picked.targets.len(),
             count("passed"),
             count("failed"),
-            count("not_run") + self.untouched.len() + self.stopped.len() + self.unsettled.len(),
+            count("not_run"),
             count("no_tests"),
             c["selected"],
             c["passed"],

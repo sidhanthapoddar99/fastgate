@@ -784,10 +784,17 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(!root.join("ran-changed").exists());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_changed_recipe_report(&report);
+}
+
+fn assert_changed_recipe_report(report: &Value) {
     assert_eq!(report["ok"], false);
-    assert_eq!(report["targets"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["targets"].as_array().unwrap().len(), 2, "{report}");
     assert_eq!(report["targets"][0]["name"], "first");
     assert_eq!(report["targets"][0]["status"], "passed");
+    assert_eq!(report["targets"][1]["name"], "second");
+    assert_eq!(report["targets"][1]["state"], "unjudged");
+    assert!(report["targets"][1]["cases"].is_null());
     assert_eq!(report["next"][0], "fast-gate run second");
 }
 

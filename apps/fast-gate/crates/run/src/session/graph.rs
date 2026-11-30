@@ -216,27 +216,29 @@ impl<H: Eq> Graph<H> {
     pub fn submit_ready<E>(
         &mut self,
         mut submit: impl FnMut(&JobId) -> Result<H, E>,
-    ) -> Result<(), E> {
+    ) -> Result<(), (JobId, E)> {
         let ready: Vec<_> = self
             .nodes()
             .filter(|id| self.state(id) == Some(State::Ready))
             .cloned()
             .collect();
         for id in ready {
-            let phase = &mut self.jobs.get_mut(&id).expect("a selected job").phase;
-            let result = submit(&id);
-            let event = match result {
-                Ok(handle) => Move::Submit(handle),
-                Err(error) => {
-                    phase
-                        .advance(Move::SubmitFailed)
-                        .expect("a ready job is pending");
-                    self.stop(&id, StopReason::CouldNotRun);
-                    return Err(error);
-                }
-            };
-            phase.advance(event).expect("a ready job is pending");
+            let handle = submit(&id).map_err(|error| (id.clone(), error))?;
+            self.jobs
+                .get_mut(&id)
+                .expect("a selected job")
+                .phase
+                .advance(Move::Submit(handle))
+                .expect("a ready job is pending");
         }
+        Ok(())
+    }
+
+    /// Stop after reconciling a failed submission with the queue's invocation fence.
+    pub fn reject_submission(&mut self, id: &JobId) -> Result<(), EventError> {
+        let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
+        node.phase.advance(Move::SubmitFailed)?;
+        self.stop(id, StopReason::CouldNotRun);
         Ok(())
     }
 

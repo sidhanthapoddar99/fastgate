@@ -39,11 +39,23 @@ enum Settled {
     StageComplete,
     Judged(Box<reports::Packet>),
     NotRun(String),
+    Expired,
+    Blocked(JobId),
     Stopped(String),
     Unjudged(Failure),
 }
 
 impl Settled {
+    fn without_exec(reason: String) -> Self {
+        if reason.ends_with("the admission deadline expired")
+            || reason.starts_with("the start deadline expired")
+        {
+            Self::Expired
+        } else {
+            Self::NotRun(reason)
+        }
+    }
+
     fn completion(&self) -> Completion {
         match self {
             Self::Prepared(_) | Self::StageComplete => Completion::Passed,
@@ -65,7 +77,7 @@ impl Settled {
                 _ => Completion::Unjudged,
             },
             Self::Unjudged(_) => Completion::Unjudged,
-            Self::NotRun(_) => Completion::NotRun,
+            Self::NotRun(_) | Self::Expired | Self::Blocked(_) => Completion::NotRun,
             Self::Stopped(_) => Completion::Stopped,
         }
     }
@@ -80,6 +92,16 @@ struct Batch {
     waiting: BTreeMap<JobId, Pending>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
+    publication: Publication,
+}
+
+enum Publication {
+    Complete,
+    Incomplete {
+        id: JobId,
+        expired: bool,
+        failure: Failure,
+    },
 }
 
 impl Driver<'_, '_> {
@@ -203,6 +225,7 @@ impl Driver<'_, '_> {
             waiting: BTreeMap::new(),
             results: BTreeMap::new(),
             report_bytes: 0,
+            publication: Publication::Complete,
         };
         self.drive(&mut batch)?;
         let mut warnings = warnings;
@@ -215,6 +238,7 @@ impl Driver<'_, '_> {
         {
             warnings.extend(failure.0);
         }
+        self.reconcile_publication(&mut batch)?;
         report::render_selection(
             self,
             dir,
@@ -267,10 +291,10 @@ impl Driver<'_, '_> {
     }
 
     fn publish(&self, batch: &mut Batch) -> Result<(), Failure> {
-        batch.graph.submit_ready(|id| {
+        let result = batch.graph.submit_ready(|id| {
             let (request, plan) = batch
                 .frozen
-                .remove(id)
+                .get(id)
                 .ok_or_else(|| fault("the ready node has no frozen job"))?;
             let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
             let uses = batch
@@ -278,8 +302,11 @@ impl Driver<'_, '_> {
                 .as_ref()
                 .map(|stage| stage.uses(id))
                 .unwrap_or_default();
-            let ticket = self.queue.submit_job_with_outputs(request, &ready, uses)?;
+            let ticket = self
+                .queue
+                .submit_job_with_outputs(request.clone(), &ready, uses)?;
             let registration = ticket.registration().clone();
+            let (_, plan) = batch.frozen.remove(id).expect("a frozen job");
             batch.registrations.insert(id.clone(), registration.clone());
             batch.waiting.insert(
                 id.clone(),
@@ -290,7 +317,49 @@ impl Driver<'_, '_> {
                 },
             );
             Ok(registration)
-        })
+        });
+        if let Err((id, failure)) = result {
+            if let Some(registration) = self.ledger.fence_refused_publication(self.invocation)? {
+                self.observe_failure(batch, registration)?;
+            }
+            let expired = batch.graph.stopped().is_none()
+                && !self.interrupt.requested()
+                && batch
+                    .frozen
+                    .get(&id)
+                    .is_some_and(|(_, plan)| Instant::now() >= plan.deadline);
+            batch
+                .graph
+                .reject_submission(&id)
+                .map_err(|_| fault("the refused publication was not pending"))?;
+            batch.publication = Publication::Incomplete {
+                id,
+                expired,
+                failure,
+            };
+        }
+        Ok(())
+    }
+
+    fn reconcile_publication(&self, batch: &mut Batch) -> Result<(), Failure> {
+        let Publication::Incomplete {
+            id,
+            expired,
+            failure,
+        } = &mut batch.publication
+        else {
+            return Ok(());
+        };
+        let _ = self.ledger.drain_invocation(self.invocation);
+        let plan = &batch.frozen[id].1;
+        let verdict = self.ledger.job(&plan.run, self.invocation);
+        let result = match verdict.as_ref().ok().and_then(|job| job.result()) {
+            Some(Verdict::NotRun(_)) if *expired => Settled::Expired,
+            Some(Verdict::NotRun(why)) => Settled::NotRun(why.clone()),
+            _ => Settled::Unjudged(Failure(std::mem::take(&mut failure.0))),
+        };
+        batch.results.insert(id.clone(), result);
+        Ok(())
     }
 
     fn drive(&self, batch: &mut Batch) -> Result<(), Failure> {
@@ -401,7 +470,7 @@ impl Driver<'_, '_> {
                     if let Some(stage) = &mut batch.stage {
                         stage.reader_not_run(job.id())?;
                     }
-                    self.settle(batch, id, Settled::NotRun(reason.clone()))?;
+                    self.settle(batch, id, Settled::without_exec(reason.clone()))?;
                 }
             }
         }
@@ -442,7 +511,10 @@ impl Driver<'_, '_> {
                     batch.steps = stage.published(*published)?;
                     Settled::StageComplete
                 }
-                Settled::Judged(_) | Settled::NotRun(_) | Settled::Stopped(_) => {
+                Settled::Judged(_)
+                | Settled::NotRun(_)
+                | Settled::Expired
+                | Settled::Stopped(_) => {
                     stage.reader_retired(&batch.registrations[&id])?;
                     result
                 }
@@ -470,9 +542,17 @@ impl Driver<'_, '_> {
         if batch.graph.stopped().is_some() {
             return Ok(());
         }
-        let Some(registration) = self.ledger.failure_trigger(self.invocation)? else {
-            return Ok(());
-        };
+        if let Some(registration) = self.ledger.failure_trigger(self.invocation)? {
+            self.observe_failure(batch, registration)?;
+        }
+        Ok(())
+    }
+
+    fn observe_failure(
+        &self,
+        batch: &mut Batch,
+        registration: Registration,
+    ) -> Result<(), Failure> {
         let id = batch
             .registrations
             .iter()
@@ -525,7 +605,8 @@ impl Batch {
         }
         match self.graph.state(id) {
             None => Ok(None),
-            Some(State::Blocked(_) | State::NotRun(_)) => Ok(Some(Settled::NotRun(
+            Some(State::Blocked(need)) => Ok(Some(Settled::Blocked(need.clone()))),
+            Some(State::NotRun(_)) => Ok(Some(Settled::NotRun(
                 "the graph stopped before submission".into(),
             ))),
             Some(_) => Err(fault(format!("there is no receipt for {id:?}"))),
@@ -587,7 +668,7 @@ impl Leaf {
             }
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),
             Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),
-            Ended::NotRun(reason) => Settled::NotRun(reason.clone()),
+            Ended::NotRun(reason) => Settled::without_exec(reason.clone()),
             Ended::Retired(reason) => Settled::Unjudged(fault(reason)),
             _ => Settled::Unjudged(fault("the job has no verified worker report")),
         };
