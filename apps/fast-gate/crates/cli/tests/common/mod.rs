@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod fixture;
+pub mod interrupt;
 
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;

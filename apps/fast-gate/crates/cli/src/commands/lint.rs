@@ -46,6 +46,7 @@ pub const SPEC: Spec = Spec {
                 "a config or usage error, including an unknown base or unit",
             ),
             (3, "a selected check could not run"),
+            (130, "the foreground user interrupted lint"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/lint.json")),
         env: None,

@@ -6,7 +6,7 @@ use super::super::queue;
 use super::pick::Pick;
 use super::probe::Observation;
 use crate::frame::emit::Printed;
-use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_lint::{Control, Mode, ReportBudget, run_jobs};
@@ -156,8 +156,18 @@ fn start(
             Diagnostic::error(&code::CANCELLED, "lint was cancelled before it started").into(),
         );
     };
-    let finished = started.wait_observed(&interrupt, |_| {})?;
-    let exit = worker_exit(finished, interrupt.requested())?;
+    let finished = started.wait_observed(&interrupt, |_| {});
+    if interrupt.requested() {
+        let mut outcome = super::comparison(reference, Some(&pick.base), "")
+            .exit(Exit::Interrupted)
+            .diagnostics(warnings)
+            .diagnostic(Diagnostic::error(&code::CANCELLED, "lint was interrupted"));
+        if let Err(fault) = finished {
+            outcome = outcome.diagnostic((*fault).note("retirement was not proved"));
+        }
+        return Ok(outcome);
+    }
+    let exit = worker_exit(finished?)?;
     let printed = Printed {
         exit,
         stdout: stdout.read()?,
@@ -173,17 +183,17 @@ fn start(
     .map(Outcome::supervised)
 }
 
-fn worker_exit(finished: Finished, interrupted: bool) -> Result<u8, Failure> {
+fn worker_exit(finished: Finished) -> Result<u8, Failure> {
     match finished.ended {
-        Ended::Exited(status) if finished.left == 0 && !interrupted => status
+        Ended::Exited(status) if finished.left == 0 => status
             .code()
             .and_then(|n| u8::try_from(n).ok())
             .filter(|n| *n <= 3)
             .ok_or_else(|| fault(format!("the lint worker ended with {status}"))),
-        Ended::Exited(_) if !interrupted => Err(fault(
+        Ended::Exited(_) => Err(fault(
             "the lint worker left processes that had to be stopped",
         )),
-        Ended::Exited(_) | Ended::Cancelled(_) => {
+        Ended::Cancelled(_) => {
             Err(Diagnostic::error(&code::CANCELLED, "lint was cancelled").into())
         }
         Ended::NotRun(why) => Err(fault(why)),
