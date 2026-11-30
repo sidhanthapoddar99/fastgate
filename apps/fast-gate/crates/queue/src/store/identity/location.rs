@@ -57,9 +57,9 @@ fn choose_path(
 fn account_home() -> Result<PathBuf> {
     let uid = rustix::process::geteuid().as_raw();
     crate::bounded_io::with_deadline(move || {
-        let output = std::process::Command::new("/usr/bin/getent")
-            .args(["passwd", &uid.to_string()])
-            .output()?;
+        let output = fast_gate_process::process::reaper::output(
+            std::process::Command::new("/usr/bin/getent").args(["passwd", &uid.to_string()]),
+        )?;
         let home = output.stdout.split(|&b| b == b':').nth(5);
         let home = home.map(|bytes| Path::new(std::ffi::OsStr::from_bytes(bytes)));
         match home {

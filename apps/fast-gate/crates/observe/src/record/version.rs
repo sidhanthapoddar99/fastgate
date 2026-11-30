@@ -1,7 +1,10 @@
 //! A version check owns its process group until both the exit and the output are known.
 
 use crate::probe;
-use fast_gate_process::{client::signal_child, process::tree::kill_child_session};
+use fast_gate_process::{
+    client::signal_child,
+    process::{reaper, tree::kill_child_session},
+};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_setfl},
@@ -36,14 +39,15 @@ fn check(program: &str, args: &[&str], until: Instant) -> io::Result<bool> {
     probe::remaining(until)?;
     // This child inherits the parent's group, so setsid starts the private session and
     // execs the probe in place. A descendant holding the pipe cannot outlive cleanup.
-    let mut child = Command::new("/usr/bin/setsid")
-        .env_clear()
-        .args(["--", program])
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .stdin(Stdio::null())
-        .spawn()?;
+    let mut child = reaper::spawn(
+        Command::new("/usr/bin/setsid")
+            .env_clear()
+            .args(["--", program])
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .stdin(Stdio::null()),
+    )?;
     let collected = collect(&mut child, until);
     let retired = kill_child_session(&child);
     if retired.is_err() {

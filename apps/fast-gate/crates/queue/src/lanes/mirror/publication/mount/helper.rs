@@ -1,6 +1,7 @@
 //! Linux sends the mounted FUSE session descriptor over the private helper socket. Invoke the
 //! trusted system helper with a scrubbed environment, independently of the invoking shell.
 
+use fast_gate_process::process::reaper;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, FileType};
@@ -29,23 +30,24 @@ pub(super) fn mount_noexec(path: &Path, label: &str) -> io::Result<OwnedFd> {
 fn mount_with_options(path: &Path, label: &str, extra: &str) -> io::Result<OwnedFd> {
     let (receive, send) = UnixStream::pair()?;
     receive.set_read_timeout(Some(DEADLINE))?;
-    let mut child = command()?
-        .stdin(Stdio::from(OwnedFd::from(send)))
-        .env("_FUSE_COMMFD", "0")
-        .arg("-o")
-        .arg(format!(
-            "ro,nodev,nosuid,noatime,default_permissions,fsname={label}{extra}"
-        ))
-        .arg("--")
-        .arg(path)
-        .spawn()?;
+    let mut child = reaper::spawn(
+        command()?
+            .stdin(Stdio::from(OwnedFd::from(send)))
+            .env("_FUSE_COMMFD", "0")
+            .arg("-o")
+            .arg(format!(
+                "ro,nodev,nosuid,noatime,default_permissions,fsname={label}{extra}"
+            ))
+            .arg("--")
+            .arg(path),
+    )?;
     let result = receive_device(&receive);
     wait_for_helper(&mut child)?;
     result
 }
 
 pub(super) fn unmount(path: &Path) -> io::Result<()> {
-    let mut child = command()?.args(["-u", "--"]).arg(path).spawn()?;
+    let mut child = reaper::spawn(command()?.args(["-u", "--"]).arg(path))?;
     wait_for_helper(&mut child)
 }
 
