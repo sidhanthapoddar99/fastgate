@@ -389,7 +389,7 @@ impl Store {
             return false;
         };
         if !matches!(pending.ownership, SliceOwnership::Submitting { .. }) {
-            return slice.stop_owned(&pending.ownership, true);
+            return slice.stop_owned(&pending.ownership, true).is_ok();
         }
         // An uncertain submission with no unit can still arrive. Once bound, save that proof
         // before trying to retire it, so a lost Stop reply can be checked on the next sweep.
@@ -403,7 +403,8 @@ impl Store {
                 ..pending.clone()
             },
         };
-        self.write_cleanup(path, &claim).is_ok() && slice.stop_owned(&claim.pending.ownership, true)
+        self.write_cleanup(path, &claim).is_ok()
+            && slice.stop_owned(&claim.pending.ownership, true).is_ok()
     }
 
     fn unlocked_monitor(
@@ -456,7 +457,7 @@ impl Store {
         pending.boot_id != boot
             || Slice::from_dir(&pending.dir)
                 .filter(|slice| slice.name == pending.slice)
-                .is_some_and(|slice| slice.stop_owned(&pending.ownership, true))
+                .is_some_and(|slice| slice.stop_owned(&pending.ownership, true).is_ok())
     }
 
     /// Try the verified retention cleanup once before a disk-blocked run queues.

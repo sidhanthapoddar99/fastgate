@@ -11,7 +11,7 @@
 //! could not be read or signalled, `left <n>` for processes ended after the command exited, and
 //! last `end <wait status>`. A missing `end` means the command's end is not known.
 
-use super::ack::{AckFile, StartNote, StartNotes};
+use super::ack::{AckFile, StartNote, StartNotes, started_line};
 use super::handoff::{ExecProof, Handoff, Pending};
 mod lane;
 
@@ -327,7 +327,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         .and_then(|birth| {
             call.record_reservation_started(&store)
                 .and_then(|()| store.record_job_exec(&call.registration, ack_name(&call.ack)))
-                .map(|()| format!("started {pid} {birth}"))
+                .map(|()| started_line(pid, birth, resources.scope_invocation()))
                 .map_err(|d| d.cause)
         });
     let line = started.as_deref().unwrap_or("unknown");
@@ -358,7 +358,16 @@ pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
     pub(super) units: Option<[HeldUnit; 2]>,
     pub(super) output: Option<crate::store::OutputWatch>,
-    scope_owner: crate::scope::SliceOwnership,
+    pub(super) scope_owner: crate::scope::SliceOwnership,
+}
+
+impl Resources {
+    /// The launcher scope's activation, which systemd keeps a result for after the scope ends.
+    fn scope_invocation(&self) -> Option<&str> {
+        self.units
+            .as_ref()
+            .and_then(|[_, scope]| scope.invocation())
+    }
 }
 
 impl Call {

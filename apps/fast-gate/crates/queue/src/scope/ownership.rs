@@ -6,6 +6,7 @@ use fast_gate_process::cgroup;
 use fast_gate_process::client::{
     Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
 };
+use fast_gate_process::process::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -86,6 +87,22 @@ impl SliceOwnership {
             }
             Ok(fd)
         })
+    }
+
+    /// Dispose of the invocation using the same descriptor that this record pinned for settle.
+    /// After a failed manager call, `stopped` ends the wait for collection.
+    pub(crate) fn stop_pinned(
+        &self,
+        group: OwnedFd,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(), RetirementError> {
+        let Self::Owned { invocation, .. } = self else {
+            return Err(RetirementError::new(
+                RetirementStage::Pin,
+                "the slice has no verified invocation",
+            ));
+        };
+        retire::pinned_unless(group, invocation, client::deadline(), true, stopped)
     }
 }
 
@@ -168,14 +185,20 @@ impl Slice {
     /// A successful create queues the unit's job. Verify the realized cgroup once the launcher
     /// is placed, or when the starter settles a failed placement.
     pub(crate) fn bind_ownership(&self, owned: &SliceOwnership) -> Result<SliceOwnership, String> {
+        self.bind_pinned(owned).map(|(bound, _)| bound)
+    }
+
+    pub(crate) fn bind_pinned(
+        &self,
+        owned: &SliceOwnership,
+    ) -> Result<(SliceOwnership, OwnedFd), String> {
         match owned {
             SliceOwnership::Owned { .. } => {
-                let _held = owned.pin(&self.dir)?;
-                Ok(owned.clone())
+                let held = owned.pin(&self.dir)?;
+                Ok((owned.clone(), held))
             }
             SliceOwnership::Submitting { claim } | SliceOwnership::Created { claim } => self
                 .created(claim)?
-                .map(|(owned, _pin)| owned)
                 .ok_or_else(|| format!("systemd did not realize the owned slice {}", self.name)),
             SliceOwnership::Claimed { .. } | SliceOwnership::Unverified => {
                 Err("the slice has no creation receipt".into())
@@ -270,7 +293,11 @@ impl Slice {
         .map_err(|e| e.to_string())
     }
 
-    pub(crate) fn stop_owned(&self, owned: &SliceOwnership, now: bool) -> bool {
+    pub(crate) fn stop_owned(
+        &self,
+        owned: &SliceOwnership,
+        now: bool,
+    ) -> Result<(), RetirementError> {
         self.stop_with(owned, now, retire::pinned)
     }
 
@@ -279,7 +306,7 @@ impl Slice {
         &self,
         owned: &SliceOwnership,
         after_pin: impl FnOnce(),
-    ) -> bool {
+    ) -> Result<(), RetirementError> {
         self.stop_with(owned, true, |group, invocation, deadline, wait| {
             after_pin();
             retire::pinned(group, invocation, deadline, wait)
@@ -290,47 +317,92 @@ impl Slice {
         &self,
         owned: &SliceOwnership,
         now: bool,
-        retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> bool,
-    ) -> bool {
+        retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> Result<(), RetirementError>,
+    ) -> Result<(), RetirementError> {
         if matches!(owned, SliceOwnership::Claimed { .. }) {
-            return true;
+            return Ok(());
         }
         let deadline = client::deadline();
         crate::bounded_io::within(Some(deadline), || {
             let mut fields = CREATED_PROPERTIES.to_vec();
             fields.extend(["LoadState", "ActiveState", "Job"]);
-            let Ok(output) = super::oom::properties(&self.name, &fields) else {
-                return false;
-            };
-            let unsettled = matches!(owned, SliceOwnership::Submitting { .. });
-            if inactive_without_job(&output) {
-                return !unsettled && super::missing(&self.dir);
-            }
-            let Some((SliceOwnership::Owned { invocation, .. }, group)) =
-                self.pin_for_stop(owned, &output)
-            else {
-                return false;
-            };
-            // A lost create reply needs positive evidence of retirement before dropping the claim.
-            retire(group, &invocation, deadline, !now || unsettled)
+            let output = super::oom::properties(&self.name, &fields)
+                .map_err(|why| RetirementError::new(RetirementStage::ManagerQuery, why))?;
+            self.stop_from(owned, &output, deadline, now, retire)
         })
+    }
+
+    fn stop_from(
+        &self,
+        owned: &SliceOwnership,
+        output: &str,
+        deadline: Instant,
+        now: bool,
+        retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> Result<(), RetirementError>,
+    ) -> Result<(), RetirementError> {
+        let unsettled = matches!(owned, SliceOwnership::Submitting { .. });
+        if inactive_without_job(output) {
+            if unsettled || owned.unverified() {
+                return Err(RetirementError::new(
+                    RetirementStage::Submission,
+                    "an absent unit does not settle an unproved submission",
+                ));
+            }
+            let missing = crate::bounded_io::missing(&self.dir).map_err(|why| {
+                RetirementError::new(RetirementStage::UnlinkRead, why.to_string())
+            })?;
+            return if missing {
+                Ok(())
+            } else {
+                Err(RetirementError::new(
+                    RetirementStage::UnlinkWait,
+                    "the cgroup is still linked",
+                ))
+            };
+        }
+        let (SliceOwnership::Owned { invocation, .. }, group) = self.pin_for_stop(owned, output)?
+        else {
+            return Err(RetirementError::new(
+                RetirementStage::Pin,
+                "the manager did not bind the slice to an invocation",
+            ));
+        };
+        // A lost create reply needs positive evidence of retirement before dropping the claim.
+        retire(group, &invocation, deadline, !now || unsettled)
     }
 
     fn pin_for_stop(
         &self,
         owned: &SliceOwnership,
         output: &str,
-    ) -> Option<(SliceOwnership, OwnedFd)> {
+    ) -> Result<(SliceOwnership, OwnedFd), RetirementError> {
         match owned {
-            SliceOwnership::Claimed { .. } | SliceOwnership::Unverified => None,
-            SliceOwnership::Submitting { claim } | SliceOwnership::Created { claim } => {
-                self.created_from(claim, output).ok().flatten()
+            SliceOwnership::Claimed { .. } | SliceOwnership::Unverified => {
+                Err(RetirementError::new(
+                    RetirementStage::Submission,
+                    "there is no verified create claim",
+                ))
             }
+            SliceOwnership::Submitting { claim } | SliceOwnership::Created { claim } => self
+                .created_from(claim, output)
+                .map_err(|why| RetirementError::new(RetirementStage::Pin, why))?
+                .ok_or_else(|| {
+                    RetirementError::new(
+                        RetirementStage::Pin,
+                        "the manager did not identify the cgroup created for this claim",
+                    )
+                }),
             SliceOwnership::Owned { invocation, .. } => {
                 if property(output, "InvocationID") != Some(invocation) {
-                    return None;
+                    return Err(RetirementError::new(
+                        RetirementStage::Pin,
+                        "the manager reported a different invocation",
+                    ));
                 }
-                owned.pin(&self.dir).ok().map(|fd| (owned.clone(), fd))
+                let pin = owned
+                    .pin(&self.dir)
+                    .map_err(|why| RetirementError::new(RetirementStage::Pin, why))?;
+                Ok((owned.clone(), pin))
             }
         }
     }

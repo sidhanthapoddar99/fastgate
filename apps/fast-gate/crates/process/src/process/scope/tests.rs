@@ -354,7 +354,7 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
     let events = cgroup::retirement_file(pin, "cgroup.events").expect("live cgroup");
     assert!(events.is_some_and(|events| events.lines().any(|line| line == "populated 0")));
     let object = retire_unit::object(id, deadline).expect("invocation-addressed unit");
-    retire_unit::retire_object_with(
+    let submitted = retire_unit::retire_object_with(
         &object,
         deadline,
         |address, deadline| {
@@ -365,11 +365,15 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
             );
             assert!(!cgroup::unlinked(pin));
             assert_eq!(address, object);
-            retire_unit::KillAttempt::Addressed
+            retire_unit::KillAttempt::Failed("fixture rejected the old activation".into())
         },
         retire_unit::request_stop,
     )
     .expect("Stop still submitted for the verified invocation");
+    assert_eq!(
+        submitted.kill_error.expect("recorded Kill failure").stage,
+        RetirementStage::Kill
+    );
     assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)));
 }
 

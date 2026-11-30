@@ -104,6 +104,8 @@ impl Slice {
             target.claim.invocation().expect("bound target invocation"),
             deadline,
         )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
     }
 
     fn counter(&self, key: &'static str, deadline: Instant) -> io::Result<Option<u64>> {

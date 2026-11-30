@@ -279,7 +279,9 @@ impl Store {
         victim: &Registration,
         record: &LaunchRecord,
     ) -> std::result::Result<Orphan, String> {
-        self.retire_orphan_with(victim, record, |slice, owner| slice.stop_owned(owner, true))
+        self.retire_orphan_with(victim, record, |slice, owner| {
+            slice.stop_owned(owner, true).is_ok()
+        })
     }
 
     #[cfg(test)]
@@ -291,7 +293,7 @@ impl Store {
     ) -> bool {
         matches!(
             self.retire_orphan_with(victim, record, |slice, owner| {
-                slice.stop_owned_after_pin(owner, after_pin)
+                slice.stop_owned_after_pin(owner, after_pin).is_ok()
             }),
             Ok(Orphan::Retiring)
         )

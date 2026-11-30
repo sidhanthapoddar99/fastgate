@@ -212,7 +212,7 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
     if guard_off() {
         return;
     }
-    let fx = RefusedStop::new(Sample::new());
+    let fx = RefusedStop::by_manager(Sample::new());
     let s = &fx.sample;
     let threads = fast_gate_queue::machine::own_threads().expect("caller width");
     std::fs::create_dir_all(s.home.path().join("fastgate")).expect("home");

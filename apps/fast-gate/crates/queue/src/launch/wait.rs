@@ -7,8 +7,10 @@ use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
 use crate::model::now_ms;
+use crate::scope::{LauncherOom, Slice, SliceMemory, SliceOwnership};
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::process::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -67,6 +69,26 @@ impl Startup {
 enum ReceiptOwner {
     Waiter,
     Job,
+}
+
+pub(super) struct SampledSlice {
+    owner: SliceOwnership,
+    pin: OwnedFd,
+    peak: Option<u64>,
+}
+
+impl SampledSlice {
+    fn sample(&mut self) {
+        if let Some(used) = machine::usage_from_pin(&self.pin) {
+            self.peak = self.peak.max(Some(used.memory));
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct RetiredSlice {
+    owner: SliceOwnership,
+    oom: Option<LauncherOom>,
 }
 
 pub(super) fn remove_receipt(ack: &Path, group: bool) {
@@ -146,7 +168,7 @@ impl Started {
         observe: impl FnMut(&std::path::Path),
         receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
-        let (status, peak, startup_end) = match self.poll(cutoff, interrupted, observe) {
+        let (status, sampled, startup_end) = match self.poll(cutoff, &interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
@@ -174,30 +196,25 @@ impl Started {
             (caller, startup) => caller.or(startup),
         };
         crate::bounded_io::within(deadline, || {
-            self.finish(status, peak, ack, deadline, receipt)
+            self.finish(status, sampled, ack, deadline, receipt, &interrupted)
         })
     }
 
     fn finish(
         self,
         status: std::process::ExitStatus,
-        peak: Option<u64>,
+        sampled: Option<SampledSlice>,
         ack: Option<Ack>,
         deadline: Option<Instant>,
         receipt: ReceiptOwner,
+        asked: &dyn Fn() -> bool,
     ) -> fast_gate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let (used, kills, scope_oom) = self.settle(deadline)?;
+        let peak = sampled.as_ref().and_then(|sample| sample.peak);
+        let retired = self.settle(deadline, sampled, interrupted(ack.as_ref(), status), asked)?;
+        let (ended, memory) = self.verdict(retired, ack.as_ref(), status)?;
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
-        let result = ended(ack.as_ref(), status, |why| self.unknown(why));
-        let ended = if scope_oom {
-            Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
-        } else if kills != 0 && result.is_err() {
-            memory_outcome(Ended::Exited(status), kills)
-        } else {
-            memory_outcome(result?, kills)
-        };
         if self.owns {
             let ack = ack_name(&self.ack);
             if record.pending_creation() && matches!(ended, Ended::Cancelled(None)) {
@@ -211,7 +228,7 @@ impl Started {
         if receipt == ReceiptOwner::Waiter {
             remove_receipt(&self.ack, self.owns && self.slice.is_none());
         }
-        let measured = used
+        let measured = memory
             .filter(|_| matches!(ended, Ended::Exited(_) | Ended::Retired(_)))
             .and_then(|u| Some((u, peak_of(peak)?)))
             .map(|(u, peak)| Measured {
@@ -221,6 +238,32 @@ impl Started {
                 wall_ms,
             });
         Ok(self.report(ack, ended, wall_ms, measured))
+    }
+
+    fn verdict<'a>(
+        &self,
+        retired: Option<RetiredSlice>,
+        ack: Option<&'a Ack>,
+        status: std::process::ExitStatus,
+    ) -> fast_gate_diag::Result<(Ended, Option<&'a SliceMemory>)> {
+        if let Some(oom) = retired.as_ref().and_then(|retired| retired.oom.as_ref()) {
+            let ended = match oom {
+                LauncherOom::Kernel(kills) => memory_outcome(Ended::Exited(status), *kills),
+                LauncherOom::Scope => {
+                    Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
+                }
+            };
+            return Ok((ended, None));
+        }
+        let memory = self.terminal_memory(retired.as_ref().map(|retired| &retired.owner), ack)?;
+        let kills = memory.map_or(0, |memory| memory.kills);
+        let result = ended(ack, status, |why| self.unknown(why));
+        let ended = if kills != 0 && result.is_err() {
+            memory_outcome(Ended::Exited(status), kills)
+        } else {
+            memory_outcome(result?, kills)
+        };
+        Ok((ended, memory))
     }
 
     fn report(
@@ -253,7 +296,7 @@ impl Started {
         cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&Path),
-    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let result = bounded_io::within_cutoff(cutoff, || {
             self.poll_launcher(&pidfd, cutoff, interrupted, observe)
@@ -274,8 +317,8 @@ impl Started {
         cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&Path),
-    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
-        let mut peak: Option<u64> = None;
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
+        let mut sampled = None;
         let opening = self.startup.opening_deadline()?;
         let mut startup = Startup::Opening(opening);
         let memory = self.startup.memory.deadline()?;
@@ -305,11 +348,8 @@ impl Started {
             if self.foreground.is_none()
                 && let Some(slice) = &self.slice
             {
-                let dir = slice.dir();
-                observe(&dir);
-                if let Some(used) = machine::usage(&dir) {
-                    peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
-                }
+                observe(&slice.dir());
+                self.sample_slice(slice, startup, &mut sampled);
             }
             self.check_poll_cutoff(cutoff)?;
             let wait = cutoff.map_or(POLL, |end| end.remaining().min(POLL));
@@ -327,7 +367,7 @@ impl Started {
                 let watchdog = startup.deadline().unwrap_or(opening);
                 return Ok((
                     status,
-                    peak,
+                    sampled,
                     memory.map_or(watchdog, |end| end.min(watchdog)),
                 ));
             }
@@ -344,6 +384,24 @@ impl Started {
                     return Err(self.unknown(why));
                 }
             }
+        }
+    }
+
+    fn sample_slice(&self, slice: &Slice, startup: Startup, sampled: &mut Option<SampledSlice>) {
+        if sampled.is_none()
+            && matches!(startup, Startup::Authorizing(_) | Startup::Executed)
+            && let Ok(record) = self.store.registered_launch(&self.registration)
+            && matches!(record.slice_ownership, SliceOwnership::Owned { .. })
+            && let Ok((owner, pin)) = slice.bind_pinned(&record.slice_ownership)
+        {
+            *sampled = Some(SampledSlice {
+                owner,
+                pin,
+                peak: None,
+            });
+        }
+        if let Some(sampled) = sampled {
+            sampled.sample();
         }
     }
 
@@ -376,69 +434,110 @@ impl Started {
         }
     }
 
-    /// Confirms the run's slice empty, giving it [`GRACE`] and then systemd's stop, and reads its
-    /// usage first. A slice that still holds a process, or cannot be read, is an error.
+    /// Gives the run's slice [`GRACE`] and then proves the pinned cgroup was removed.
+    /// Return the identity used to check the launcher's terminal counters, and for a launcher
+    /// that died before writing them, any OOM that the kernel or systemd recorded for this slice.
     pub(super) fn settle(
         &self,
         deadline: Option<Instant>,
-    ) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
+        sampled: Option<SampledSlice>,
+        interrupted_receipt: Option<&Ack>,
+        asked: &dyn Fn() -> bool,
+    ) -> fast_gate_diag::Result<Option<RetiredSlice>> {
         let Some(slice) = &self.slice else {
-            if self.owns {
-                let a = self.store.admission_for_start(deadline)?;
-                let record = self.store.registered_launch(&self.registration)?;
-                let presence = record.presence();
-                drop(a);
-                match presence {
-                    Presence::Absent => {}
-                    Presence::Present | Presence::Retiring => {
-                        return Err(self.unknown("its group has not retired"));
-                    }
-                    Presence::Unknown(why) => return Err(self.unknown(&why)),
-                }
-            }
-            return Ok((None, 0, false));
+            return self.settle_without_slice(deadline);
         };
         let dir = slice.dir();
-        let record = self.store.registered_launch(&self.registration)?;
-        let planned = &record.slice_ownership;
-        let owned = slice
-            .bind_ownership(planned)
-            .map_err(|why| self.unknown(&why))?;
-        let held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
-        let grace = Instant::now() + GRACE;
-        let end = deadline.map_or(grace, |end| end.min(grace));
-        let mut observation_error = None;
-        loop {
-            match crate::store::populated_owned(&dir, &held) {
-                Ok(false) => break,
-                Ok(true) => {}
-                Err(why) => {
-                    observation_error.get_or_insert(why);
+        let SampledSlice { owner, pin, .. } = self.pinned_sample(slice, sampled)?;
+        let observation_error = wait_for_empty(&dir, &pin, deadline);
+        // Read before the stop, which collects the slice and with it the counters.
+        let oom = interrupted_receipt.map_or(Ok(None), |ack| {
+            slice.launcher_oom(&owner, &pin, ack.scope_invocation.as_deref())
+        });
+        // The caller's interrupt or a cancel mark ends the wait after a failed manager call. An
+        // unreadable mark keeps the wait going until its deadline.
+        let stopped = || asked() || self.store.cancelled(&self.registration).unwrap_or(false);
+        owner.stop_pinned(pin, &stopped).map_err(|mut error| {
+            if let Some(observation_error) = observation_error {
+                error.detail = format!("{}. Earlier {observation_error}", error.detail);
+            }
+            self.unproved_retirement(error)
+        })?;
+        let oom = oom.map_err(|why| self.unknown(&why))?;
+        Ok(Some(RetiredSlice { owner, oom }))
+    }
+
+    fn settle_without_slice(
+        &self,
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<Option<RetiredSlice>> {
+        if self.owns {
+            let a = self.store.admission_for_start(deadline)?;
+            let record = self.store.registered_launch(&self.registration)?;
+            let presence = record.presence();
+            drop(a);
+            match presence {
+                Presence::Absent => {}
+                Presence::Present | Presence::Retiring => {
+                    return Err(self.unknown("its group has not retired"));
                 }
+                Presence::Unknown(why) => return Err(self.unknown(&why)),
             }
-            if Instant::now() >= end {
-                break;
-            }
-            std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
         }
-        let used = machine::usage(&dir);
-        let kills = crate::scope::memory_kills(&dir);
-        let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
-        if !slice.stop_owned(&owned, false) {
-            return Err(self.unknown("retirement was not proved for this run's owned slice"));
+        Ok(None)
+    }
+
+    fn pinned_sample(
+        &self,
+        slice: &Slice,
+        sampled: Option<SampledSlice>,
+    ) -> fast_gate_diag::Result<SampledSlice> {
+        if let Some(sampled) = sampled {
+            return Ok(sampled);
         }
-        if let Some(why) = observation_error {
-            return Err(self.unknown(&why));
+        let record = self.store.registered_launch(&self.registration)?;
+        let (owner, pin) = slice.bind_pinned(&record.slice_ownership).map_err(|why| {
+            self.unproved_retirement(RetirementError::new(RetirementStage::Pin, why))
+        })?;
+        Ok(SampledSlice {
+            owner,
+            pin,
+            peak: None,
+        })
+    }
+
+    fn terminal_memory<'a>(
+        &self,
+        owner: Option<&SliceOwnership>,
+        ack: Option<&'a Ack>,
+    ) -> fast_gate_diag::Result<Option<&'a SliceMemory>> {
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        let ack =
+            ack.ok_or_else(|| self.unknown("the launcher did not acknowledge the command"))?;
+        if ack.end.is_none() && matches!(ack.start, Start::Cancelled | Start::Failed(_)) {
+            return Ok(None);
         }
-        match crate::store::populated_owned(&dir, &held) {
-            Ok(false) => Ok((
-                used,
-                kills.map_err(|why| self.unknown(&why))?,
-                scope_oom.map_err(|why| self.unknown(&why))?,
-            )),
-            Ok(true) => Err(self.unknown("its slice still holds a process after it was stopped")),
-            Err(why) => Err(self.unknown(&why)),
+        let memory = ack.memory.as_ref().ok_or_else(|| {
+            self.unknown(
+                ack.trouble
+                    .as_deref()
+                    .unwrap_or("the launcher left no final OOM evidence"),
+            )
+        })?;
+        if &memory.owner != owner {
+            return Err(
+                self.unknown("the final OOM evidence belongs to a different slice invocation")
+            );
         }
+        Ok(Some(memory))
+    }
+
+    fn unproved_retirement(&self, error: RetirementError) -> Box<Diagnostic> {
+        self.unknown(&format!(
+            "retirement was not proved for this run's owned slice at {error}"
+        ))
     }
 
     /// The run's end cannot be told.
@@ -451,6 +550,39 @@ impl Started {
             ),
         ))
     }
+}
+
+/// The receipt of a launcher that started the command and then failed before writing its end.
+fn interrupted(ack: Option<&Ack>, status: std::process::ExitStatus) -> Option<&Ack> {
+    ack.filter(|ack| {
+        !status.success() && matches!(ack.start, Start::Started(..)) && ack.end.is_none()
+    })
+}
+
+fn wait_for_empty(
+    dir: &Path,
+    held: &OwnedFd,
+    deadline: Option<Instant>,
+) -> Option<RetirementError> {
+    let grace = Instant::now() + GRACE;
+    let end = deadline.map_or(grace, |end| end.min(grace));
+    let mut observation_error = None;
+    loop {
+        match crate::store::populated_owned(dir, held) {
+            Ok(false) => break,
+            Ok(true) => {}
+            Err(why) => {
+                observation_error.get_or_insert_with(|| {
+                    RetirementError::new(RetirementStage::PopulationRead, why)
+                });
+            }
+        }
+        if Instant::now() >= end {
+            break;
+        }
+        std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
+    }
+    observation_error
 }
 
 /// How the run ended, after validating the launcher's record and exit together.
@@ -501,7 +633,231 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch::ack::{AckFile, reserve_ack};
+    use crate::launch::tests::{Monitor, planned};
     use crate::launch::watch::OPENING_TIMEOUT;
+    use crate::model::Registration;
+    use crate::store::Store;
+    use std::os::unix::process::ExitStatusExt;
+    use std::path::PathBuf;
+    use std::process::ExitStatus;
+
+    fn fixture_waiter(
+        store: Store,
+        registration: Registration,
+        slice: Slice,
+        ack: PathBuf,
+    ) -> Started {
+        let mut child = std::process::Command::new("/bin/true")
+            .spawn()
+            .expect("fixture launcher");
+        child.wait().expect("launcher exited");
+        Started {
+            child,
+            store,
+            registration,
+            owns: true,
+            slice: Some(slice),
+            ack,
+            began: Instant::now(),
+            startup: crate::launch::StartTimers::begin(crate::launch::StartWindow::No),
+            foreground: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn terminal_ack(path: &Path, seq: u64, evidence: Option<&SliceMemory>) -> Ack {
+        AckFile::authorize(path, seq, None).expect("authorize");
+        let mut receipt = AckFile::claim(path, seq, None).expect("claim terminal receipt");
+        receipt.line("started 7 12").expect("record start");
+        receipt
+            .end(ExitStatus::from_raw(0), evidence)
+            .expect("record end");
+        drop(receipt);
+        read_ack(path, seq).expect("read receipt").expect("started")
+    }
+
+    #[test]
+    fn a_verified_terminal_sample_survives_collection_before_settle() {
+        let root = tempfile::tempdir().expect("fixture");
+        let (store, lease, slice) = planned(root.path());
+        let registration = lease.record().ticket.registration();
+        let ack_path = reserve_ack(&store, &registration).expect("reserve");
+        let monitor = Monitor::accepted(&slice, ack_name(&ack_path), 256 << 20, 100);
+        let (owner, pin) = slice
+            .bind_pinned(&monitor.owner)
+            .expect("pin the actual slice");
+        let evidence = slice
+            .final_memory(&owner, &pin)
+            .expect("verify before collection");
+        let ack = terminal_ack(&ack_path, registration.seq, Some(&evidence));
+        assert_eq!(ack.memory.as_ref(), Some(&evidence));
+        let mut record = store
+            .registered_launch(&registration)
+            .expect("launch record");
+        record.ack = Some(ack_name(&ack_path).into());
+        record.slice_ownership = owner.clone();
+        let admission = store.admission().expect("admission");
+        store
+            .write_launch(&admission, &registration.run, &record)
+            .expect("publish owner");
+        drop(admission);
+
+        owner
+            .stop_pinned(pin.try_clone().expect("second pin"), &|| false)
+            .expect("systemd collects the slice");
+        assert!(
+            !slice.dir().exists(),
+            "the waiter cannot query the old counters"
+        );
+        assert!(
+            slice.final_memory(&owner, &pin).is_err(),
+            "the original counters are gone"
+        );
+        let waiter = fixture_waiter(store, registration, slice.clone(), ack_path);
+        let finished = waiter
+            .finish(
+                ExitStatus::from_raw(0),
+                Some(SampledSlice {
+                    owner,
+                    pin,
+                    peak: Some(4096),
+                }),
+                Some(ack),
+                None,
+                ReceiptOwner::Waiter,
+                &|| false,
+            )
+            .expect("the verified terminal receipt keeps the original verdict");
+        assert_eq!(finished.ended, Ended::Exited(ExitStatus::from_raw(0)));
+    }
+
+    /// A slice whose original cgroup was collected and whose path now holds a live replacement
+    /// that reports seven OOM kills.
+    struct Replaced {
+        store: Store,
+        registration: Registration,
+        slice: Slice,
+        dir: PathBuf,
+        original: SampledSlice,
+        replacement: SliceMemory,
+    }
+
+    fn replaced_slice(root: &Path) -> Replaced {
+        let (store, lease, slice) = planned(root);
+        let registration = lease.record().ticket.registration();
+        let dir = root.join("slice");
+        let slice = slice.at_fixture_dir(dir.clone());
+        let invocation = "123456789abcdef0123456789abcdef0";
+        let (pin, owner) = fixture_group(&dir, 0, invocation);
+        std::fs::remove_dir_all(&dir).expect("systemd collects the original slice");
+        let invocation = "abcdef0123456789abcdef0123456789";
+        let (_live, replacement) = fixture_group(&dir, 7, invocation);
+        std::fs::write(dir.join("cgroup.events"), "populated 1\n").expect("replacement is live");
+        let original = SampledSlice {
+            owner,
+            pin,
+            peak: Some(4096),
+        };
+        let replacement = SliceMemory {
+            owner: replacement,
+            kills: 7,
+            cpu_usec: None,
+        };
+        Replaced {
+            store,
+            registration,
+            slice,
+            dir,
+            original,
+            replacement,
+        }
+    }
+
+    fn fixture_group(dir: &Path, kills: u64, invocation: &str) -> (OwnedFd, SliceOwnership) {
+        std::fs::create_dir(dir).expect("fixture cgroup");
+        let events = format!("oom_kill {kills}\n");
+        std::fs::write(dir.join("memory.events"), events).expect("fixture OOM count");
+        let pin = OwnedFd::from(std::fs::File::open(dir).expect("pin fixture cgroup"));
+        let stat = rustix::fs::fstat(&pin).expect("fixture cgroup identity");
+        let owner = SliceOwnership::Owned {
+            device: stat.st_dev,
+            inode: stat.st_ino,
+            invocation: invocation.to_owned(),
+        };
+        (pin, owner)
+    }
+
+    #[test]
+    fn settling_an_unlinked_slice_cannot_take_oom_evidence_from_its_replacement() {
+        let root = tempfile::tempdir().expect("fixture");
+        let Replaced {
+            store,
+            registration,
+            slice,
+            dir,
+            original,
+            replacement,
+        } = replaced_slice(root.path());
+        let ack_path = reserve_ack(&store, &registration).expect("reserve");
+        let ack = terminal_ack(&ack_path, registration.seq, Some(&replacement));
+        let missing_path = reserve_ack(&store, &registration).expect("reserve missing evidence");
+        let missing = terminal_ack(&missing_path, registration.seq, None);
+        let waiter = fixture_waiter(store, registration, slice, ack_path);
+        let settled = waiter
+            .settle(None, Some(original), None, &|| false)
+            .expect("the original descriptor was unlinked");
+        let owner = settled.as_ref().map(|retired| &retired.owner);
+        let fault = waiter
+            .terminal_memory(owner, Some(&ack))
+            .expect_err("replacement counters cannot supply a verdict");
+        assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+        assert_eq!(fault.code.exit.code(), 3);
+        assert!(
+            fault.cause.contains("different slice invocation"),
+            "{fault:?}"
+        );
+        let fault = waiter
+            .terminal_memory(owner, Some(&missing))
+            .expect_err("missing counters cannot supply a verdict");
+        assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("memory.events")).unwrap(),
+            "oom_kill 7\n"
+        );
+    }
+
+    #[test]
+    fn a_killed_launcher_cannot_take_oom_evidence_from_a_replacement_slice() {
+        let root = tempfile::tempdir().expect("fixture");
+        let fixture = replaced_slice(root.path());
+        let ack_path = reserve_ack(&fixture.store, &fixture.registration).expect("reserve");
+        AckFile::authorize(&ack_path, fixture.registration.seq, None).expect("authorize");
+        let mut receipt =
+            AckFile::claim(&ack_path, fixture.registration.seq, None).expect("claim receipt");
+        let invocation = "0123456789abcdef0123456789abcdef";
+        let line = crate::launch::ack::started_line(7, 12, Some(invocation));
+        receipt.line(&line).expect("record start");
+        drop(receipt);
+        let ack = read_ack(&ack_path, fixture.registration.seq)
+            .expect("read receipt")
+            .expect("started");
+        assert_eq!(ack.scope_invocation.as_deref(), Some(invocation));
+        assert!(ack.end.is_none(), "the launcher died before its sample");
+        let waiter = fixture_waiter(fixture.store, fixture.registration, fixture.slice, ack_path);
+        let fault = waiter
+            .finish(
+                ExitStatus::from_raw(9),
+                Some(fixture.original),
+                Some(ack),
+                None,
+                ReceiptOwner::Waiter,
+                &|| false,
+            )
+            .expect_err("neither the replacement nor an absent scope proves an OOM");
+        assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+        assert!(fault.cause.contains("no final OOM evidence"), "{fault:?}");
+    }
 
     #[test]
     fn memory_wait_has_its_own_limit_and_rearms_the_startup_watchdog() {
@@ -537,6 +893,7 @@ mod tests {
         let zero = std::process::ExitStatus::from_raw(0);
         let mut ack = Ack {
             start: Start::Started(7, 19),
+            scope_invocation: None,
             retired: None,
             temp: None,
             handoff_wait: None,
@@ -544,6 +901,7 @@ mod tests {
             trouble: Some("tree unavailable".to_owned()),
             left: 0,
             end: Some(zero),
+            memory: None,
         };
         let unknown = |why: &str| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
         let err = ended(Some(&ack), zero, unknown).expect_err("supervision failed");

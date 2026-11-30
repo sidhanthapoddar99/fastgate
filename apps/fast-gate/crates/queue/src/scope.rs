@@ -36,7 +36,7 @@ mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::{memory_kills, scope_killed_for_launch};
+pub(crate) use oom::{LauncherOom, SliceMemory};
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{
@@ -149,6 +149,12 @@ impl Slice {
         self.dir.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn at_fixture_dir(mut self, dir: PathBuf) -> Self {
+        self.dir = dir;
+        self
+    }
+
     /// Gives the slice a CPU weight before the run starts in it, for this boot only. The kernel
     /// shares a busy CPU between sibling cgroups by weight, so a lighter suite yields to an edit run
     /// beside it. Returns whether systemd took it.
@@ -196,7 +202,7 @@ impl Slice {
         deadline: Instant,
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<[HeldUnit; 2]>, String> {
-        let _monitor = owned.pin(&self.dir)?;
+        let monitor = owned.pin(&self.dir)?;
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(
@@ -205,7 +211,7 @@ impl Slice {
             ));
         }
         oom::verify_monitor(&self.name)?;
-        let slice = HeldUnit::hold_until(&self.dir, Some(deadline))?;
+        let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
     }
 

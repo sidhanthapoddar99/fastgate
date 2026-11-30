@@ -102,7 +102,10 @@ PATH="$FG_TEST_REAL_PATH" exec systemctl "$@"
             &busctl,
             r#"#!/bin/sh
 case " $* " in
-  *' org.freedesktop.systemd1.Unit Stop '*) touch stop-refused; exit 42 ;;
+  *' org.freedesktop.systemd1.Unit Stop '*)
+    touch stop-refused
+    echo 'Call failed: Operation refused, unit fixture.slice may be requested by dependency only (it is configured to refuse manual start/stop).' >&2
+    exit 1 ;;
 esac
 PATH="$FG_TEST_REAL_PATH" exec busctl "$@"
 "#,
