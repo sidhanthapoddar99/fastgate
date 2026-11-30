@@ -13,8 +13,7 @@ use serde_json::{Map, Value};
 pub struct Explanation {
     /// The key as asked for, with any target or group name replaced by `<name>`.
     pub key: String,
-    /// The files that take it: `fast-gate.toml` (and its includes and extra JSON), the global
-    /// `config.toml`, or both.
+    /// The project, checkout-local, or global files that take the key.
     pub files: Vec<&'static str>,
     pub description: String,
     /// The kind of value, such as `string`, `array of strings`, `table` or `one of`.
@@ -48,6 +47,7 @@ pub fn explain(key: &str) -> fast_gate_diag::Result<Explanation> {
     })?;
     let found: Vec<(&'static str, Found)> = [
         ("fast-gate.toml", schema::project()),
+        ("fast-gate.local.toml", schema::fragment()),
         ("config.toml (global)", schema::global()),
     ]
     .into_iter()
@@ -62,8 +62,12 @@ pub fn explain(key: &str) -> fast_gate_diag::Result<Explanation> {
     };
     let dotted = first.key.join(".");
     let opt = option(&dotted);
+    let mut files: Vec<_> = found.iter().map(|(f, _)| *f).collect();
+    if dotted == crate::CONFIG_DIR.key || dotted == "share" || dotted.starts_with("share.") {
+        files.push(crate::LOCAL_FILE);
+    }
     Ok(Explanation {
-        files: found.iter().map(|(f, _)| *f).collect(),
+        files,
         description: unwrap(first.description.as_deref().unwrap_or("")),
         kind: first.kind.clone(),
         allowed: first.allowed.clone(),
@@ -218,7 +222,14 @@ mod tests {
     #[test]
     fn an_option_names_its_default_variable_and_flag() {
         let e = explain("defaults.tier").expect("known");
-        assert_eq!(e.files, ["fast-gate.toml", "config.toml (global)"]);
+        assert_eq!(
+            e.files,
+            [
+                "fast-gate.toml",
+                "fast-gate.local.toml",
+                "config.toml (global)"
+            ]
+        );
         assert_eq!(e.kind, "one of");
         assert_eq!(e.default, Some(Value::from("fast")));
         assert_eq!(e.env, Some("FASTGATE_TIER"));
@@ -275,7 +286,7 @@ mod tests {
         ] {
             let e = explain(key).expect(key);
             assert_eq!(e.key, "target.<name>.selection");
-            assert_eq!(e.files, ["fast-gate.toml"]);
+            assert_eq!(e.files, ["fast-gate.toml", "fast-gate.local.toml"]);
             assert_eq!(e.default, Some(Value::from("default")));
             let opt_in = e
                 .allowed

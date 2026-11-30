@@ -1,0 +1,122 @@
+use super::*;
+
+#[test]
+fn a_capture_cap_before_or_after_exec_is_a_timeout() {
+    let limit = Duration::from_millis(100);
+    for termination in [
+        drain::Termination::StartupCap,
+        drain::Termination::WorkloadCap,
+    ] {
+        let result = complete_within_limit(termination, limit);
+        assert!(
+            matches!(result, Err(Failed::Timeout(actual)) if actual == limit),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn an_older_manager_leaves_no_runner_slice_or_claim() {
+    const FIXTURE: &str = "FG_TEST_MANAGER_WITHOUT_CGROUP_ID";
+    if let Some(root) = std::env::var_os(FIXTURE) {
+        assert_refusal(Path::new(&root));
+        return;
+    }
+
+    let fixture = tempfile::tempdir().expect("older user manager fixture");
+    let root = fixture.path();
+    std::fs::write(root.join("bus"), "").expect("reachable manager");
+    write_client(
+        root,
+        "systemctl",
+        r#"test "$*" = '--user show -p ControlGroupId -- -.slice' || exit 1
+printf 'probe\n' >> "$FG_TEST_MANAGER_WITHOUT_CGROUP_ID/probes"
+# An older manager has no ControlGroupId property in the reply.
+exit 0"#,
+    );
+    write_client(
+        root,
+        "busctl",
+        r#"case "$*" in
+  *StartTransientUnit*)
+    printf 'accepted\n' >> "$FG_TEST_MANAGER_WITHOUT_CGROUP_ID/submissions" ;;
+  *) exit 1 ;;
+esac"#,
+    );
+
+    let test = std::env::current_exe().expect("current test executable");
+    let out = Command::new(test)
+        .args([
+            "--exact",
+            "process::capture::tests::an_older_manager_leaves_no_runner_slice_or_claim",
+        ])
+        .env("PATH", root)
+        .env("XDG_RUNTIME_DIR", root)
+        .env(FIXTURE, root)
+        .output()
+        .expect("run the fixture with its own manager clients");
+    assert!(!root.join("submissions").exists(), "zero slice submissions");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let probes = std::fs::read_to_string(root.join("probes")).expect("capability probes");
+    assert_eq!(probes.lines().count(), 6, "probe once per guarded attempt");
+}
+
+fn write_client(root: &Path, name: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = root.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("fake manager client");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).expect("executable");
+}
+
+fn assert_refusal(root: &Path) {
+    let dir = root.join("scratch");
+    std::fs::create_dir(&dir).expect("private scratch root");
+    for attempt in 0..2 {
+        let id = format!("old-manager-{}-{attempt}", std::process::id());
+        let scratch = Scratch::for_test(&dir, &id);
+        let required = scope::RunSlice::start(&id, None, |claim| {
+            scratch.record_slice(claim).map_err(|d| d.cause)
+        });
+        assert!(
+            matches!(
+                required,
+                Err(scope::StartFailure::Unsubmitted(why)) if why.contains("systemd 251 or newer")
+            ),
+            "required guard must refuse before submission"
+        );
+        assert!(
+            !scratch.path().join("scope").exists(),
+            "no required-guard claim"
+        );
+
+        let leased = guarded_slice(&id, &scratch, Placement::Leased(Some(root)));
+        assert!(
+            matches!(leased, Err(Failed::Start(why)) if why.contains("systemd 251 or newer")),
+            "a capture with an enclosing slice must use it or refuse"
+        );
+        assert_no_swap_fallback(&id, &scratch, Placement::Independent);
+        assert_no_swap_fallback(&id, &scratch, Placement::Leased(None));
+        assert!(!scratch.path().join("scope").exists(), "no capture claim");
+        drop(scratch);
+        assert!(!dir.join(id).exists(), "no retained scratch");
+    }
+}
+
+fn assert_no_swap_fallback(id: &str, scratch: &Scratch, placement: Placement<'_>) {
+    let fallback = guarded_slice(id, scratch, placement);
+    match guard::verify_no_swap() {
+        Ok(_) => assert!(
+            matches!(fallback, Ok(None)),
+            "capture uses the no-swap fallback"
+        ),
+        Err(expected) => assert!(
+            matches!(fallback, Err(Failed::Start(why)) if why == expected.cause),
+            "capture refuses when no swap cannot be proved"
+        ),
+    }
+}

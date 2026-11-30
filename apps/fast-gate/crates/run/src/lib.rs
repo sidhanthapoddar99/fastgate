@@ -5,6 +5,7 @@
 //! any [`contract::Runner`] and gathers its evidence; [`verdict::decide`], the one place a verdict
 //! is decided, turns that evidence into one status per case and per target.
 
+pub mod builds;
 pub mod cargo_test;
 pub mod case;
 pub mod command;

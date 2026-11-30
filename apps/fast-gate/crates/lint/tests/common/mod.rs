@@ -108,6 +108,7 @@ impl Project {
                 mode: Mode::Check,
                 threads: 1,
                 limit,
+                control: Default::default(),
             },
         )
     }
@@ -120,6 +121,7 @@ impl Project {
             mode,
             threads: cores,
             limit: Duration::from_secs(30),
+            control: Default::default(),
         };
         run_all(std::slice::from_ref(unit), ctx, cores).remove(0)
     }

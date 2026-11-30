@@ -20,8 +20,9 @@ pub use model::{
     Tier,
 };
 pub use plan::{
-    Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
+    Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef,
+    UnverifiedInput, Why,
 };
-pub use rung::for_rung;
-pub use select::{explain, full, select, trace};
+pub use rung::{for_rung, for_rung_with_inputs, for_rung_with_inputs_and_configs};
+pub use select::{explain, for_changed_link, full, select, select_checks, trace};
 pub use tree::check_tree;

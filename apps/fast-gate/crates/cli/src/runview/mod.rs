@@ -34,7 +34,7 @@ pub struct Picked {
 
 /// The targets named on the command line, each checked against the config.
 pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
-    let known: Vec<String> = loaded.config.model.targets.keys().cloned().collect();
+    let known: Vec<String> = loaded.config.runs.keys().cloned().collect();
     let mut faults = Vec::new();
     for n in names.iter().filter(|n| !known.contains(n)) {
         let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no target is named `{n}`"));
@@ -198,7 +198,12 @@ pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     }
     let compiled = &loaded.compiled;
     if let Some(reference) = m.get_one::<String>("changed") {
-        let made = crate::commands::plan::changed(loaded, compiled, reference)?;
+        let made = crate::commands::plan::changed(
+            loaded,
+            compiled,
+            reference,
+            fast_gate_select::Rung::Test,
+        )?;
         return Ok(from_plan(loaded, &made.plan, made.header, made.base));
     }
     let plan = fast_gate_select::full(compiled)?;

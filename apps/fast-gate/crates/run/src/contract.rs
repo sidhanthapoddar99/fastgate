@@ -57,9 +57,17 @@ pub struct RunCtx<'a> {
     pub priorities: &'a [(CaseId, i32)],
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
+    pub(crate) cargo_placement: Option<&'a crate::builds::Placement>,
 }
 
 impl RunCtx<'_> {
+    pub(crate) fn cargo_command(&self, args: Vec<String>) -> Vec<String> {
+        match self.cargo_placement {
+            Some(placement) => placement.cargo_command(args),
+            None => args,
+        }
+    }
+
     /// The hard cap of one case: three times its budget, never past the target's timeout, and the
     /// timeout itself with no budget, so no case runs without a limit.
     pub fn case_cap(&self) -> Option<Duration> {

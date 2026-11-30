@@ -5,6 +5,7 @@
 //! the index, to the working tree, and the untracked files, with both ends of a rename. A union can
 //! only select more, and a staged file whose working copy is gone is still in the commit.
 
+mod diff;
 mod inherited;
 mod run;
 
@@ -36,6 +37,8 @@ pub struct Changed {
     pub paths: Vec<String>,
     /// Changed paths outside the project root, relative to the top level, sorted and unique.
     pub outside: Vec<String>,
+    /// A changed tracked symlink, relative to the Git top level, when there is one.
+    pub tracked_link: Option<String>,
     /// Untracked paths left out because the project ignores them when untracked.
     pub skipped_untracked: usize,
 }
@@ -64,6 +67,18 @@ impl Repo {
             top,
             prefix: value(prefix.stdout, "the project's path in the work tree")?,
         })
+    }
+
+    /// Worktree paths registered with this repository. Git's nul format preserves unusual paths.
+    pub fn worktrees(&self) -> fast_gate_diag::Result<Vec<PathBuf>> {
+        use std::os::unix::ffi::OsStrExt;
+        let ran = git(&self.top, &["worktree", "list", "--porcelain", "-z"], &[])?;
+        Ok(ran
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter_map(|field| field.strip_prefix(b"worktree "))
+            .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+            .collect())
     }
 
     /// The commit checked out, or `None` on a branch with no commit yet.
@@ -118,10 +133,16 @@ impl Repo {
     ) -> fast_gate_diag::Result<Changed> {
         let base = self.merge_base(reference)?;
         let (tracked, untracked) = self.changed_paths(&base)?;
+        let tracked_link = tracked
+            .iter()
+            .filter(|change| change.symlink)
+            .map(|change| &change.path)
+            .min()
+            .cloned();
         let mut inside = BTreeSet::new();
         let mut outside = BTreeSet::new();
         let mut skipped_untracked = 0;
-        for path in tracked {
+        for diff::Change { path, .. } in tracked {
             match self.relative(&path) {
                 Some(rel) => inside.insert(rel.to_string()),
                 None => outside.insert(path),
@@ -142,29 +163,54 @@ impl Repo {
             base,
             paths: inside.into_iter().collect(),
             outside: outside.into_iter().collect(),
+            tracked_link,
             skipped_untracked,
         })
     }
 
     /// The tracked paths that differ from `base` in the index or the working tree, and the
     /// untracked paths, relative to the top level, read from a copy of the index.
-    fn changed_paths(&self, base: &str) -> fast_gate_diag::Result<(Vec<String>, Vec<String>)> {
+    fn changed_paths(
+        &self,
+        base: &str,
+    ) -> fast_gate_diag::Result<(Vec<diff::Change>, Vec<String>)> {
         let scratch = self.scratch_index()?;
-        let read = |args: &[&str]| {
-            let ran = git_with(&self.top, args, &[], Some(&scratch.path().join("index")))?;
-            nul_paths(&ran.stdout)
-        };
-        let diff = |cached: &[&str]| -> fast_gate_diag::Result<Vec<String>> {
+        let index = scratch.path().join("index");
+        let read =
+            |args: &[&str]| git_with(&self.top, args, &[], Some(&index)).map(|ran| ran.stdout);
+        // A sparse checkout can clear the bit when an entry happens to be present on disk.
+        // Inspect the copied index with that adjustment disabled, before running either diff.
+        diff::require_complete_index(&read(&[
+            "-c",
+            "core.sparseCheckout=false",
+            "ls-files",
+            "-v",
+            "-z",
+        ])?)?;
+        let diff = |cached: &[&str]| {
             // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
-            let mut args = vec!["diff", "--name-only", "--no-renames", "--no-relative"];
+            // Compare the actual file type, even if Git is configured to stand in for symlinks.
+            let mut args = vec![
+                "-c",
+                "core.symlinks=true",
+                "diff",
+                "--raw",
+                "--no-renames",
+                "--no-relative",
+            ];
             args.extend(["--no-ext-diff", "--ignore-submodules=none", "-z"]);
             args.extend(cached);
             args.extend([base, "--"]);
-            read(&args)
+            diff::parse(&read(&args)?)
         };
         let mut tracked = diff(&["--cached"])?;
         tracked.extend(diff(&[])?);
-        let untracked = read(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+        let untracked = nul_paths(&read(&[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ])?)?;
         Ok((tracked, untracked))
     }
 
@@ -178,6 +224,35 @@ impl Repo {
         paths.sort();
         paths.dedup();
         Ok(paths)
+    }
+
+    /// Verifies that the whole checkout still represents this commit. Callers can refuse
+    /// paths before Git compares working bytes, including paths tracked only at HEAD.
+    pub fn clean_at(
+        &self,
+        commit: &str,
+        allowed: impl Fn(&Path) -> bool,
+    ) -> fast_gate_diag::Result<bool> {
+        if !allowed(&self.top) || self.head()?.as_deref() != Some(commit) {
+            return Ok(false);
+        }
+        let tracked = self.git(&["ls-files", "-v", "-z"], &[])?;
+        let committed = self.git(&["ls-tree", "-r", "--name-only", "-z", commit], &[])?;
+        if !nul_paths(&tracked.stdout)?.iter().all(|entry| {
+            entry
+                .strip_prefix("H ")
+                .is_some_and(|path| allowed(Path::new(path)))
+        }) || !nul_paths(&committed.stdout)?
+            .iter()
+            .all(|path| allowed(Path::new(path)))
+        {
+            return Ok(false);
+        }
+        let changed = self.changed(commit, |_| false)?;
+        Ok(changed.base == commit
+            && changed.paths.is_empty()
+            && changed.outside.is_empty()
+            && self.head()?.as_deref() == Some(commit))
     }
 
     /// The canonical Git directory shared by linked worktrees.

@@ -3,8 +3,8 @@
 //! is an error, because a key that is read by nothing is a setting that silently does nothing.
 
 use super::duration;
+use super::paths::Paths;
 use super::resolve::location;
-use super::rules::patterns;
 use super::values::command_fault;
 use crate::de::Sourced;
 use crate::keys::target::{self, Runner, StepDef, TargetDef};
@@ -13,12 +13,14 @@ use fast_gate_select::Pattern;
 use fast_gate_select::matcher::PatternSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub kind: RunKind,
+    pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
     /// Variables set for every child.
@@ -54,6 +56,7 @@ pub enum RunKind {
 pub struct Nextest {
     /// The `Cargo.toml` to test, relative to the project root.
     pub manifest: String,
+    pub manifest_declared: PathBuf,
     pub packages: Vec<String>,
     pub features: Vec<String>,
     /// A nextest filterset.
@@ -67,6 +70,7 @@ pub struct Nextest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoTest {
     pub manifest: String,
+    pub manifest_declared: PathBuf,
     pub packages: Vec<String>,
     pub features: Vec<String>,
     pub run_ignored: target::RunIgnored,
@@ -92,12 +96,21 @@ pub enum CargoTestSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub argv: Vec<String>,
-    pub inputs: Vec<Pattern>,
-    pub outputs: Vec<Pattern>,
+    pub inputs: Vec<StepPath>,
+    pub outputs: Vec<StepPath>,
     pub wrap: Vec<String>,
     pub env: BTreeMap<String, String>,
     /// The step's time limit.
     pub timeout: Duration,
+}
+
+/// One filesystem pattern and the spelling by which Git can see its links change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepPath {
+    pub glob: String,
+    pub declared: PathBuf,
+    pub(crate) spelling: String,
+    pub source: fast_gate_diag::Location,
 }
 
 /// The run of one target. `fast_budget` is `defaults.budget`, which a fast-tier target takes when
@@ -106,16 +119,22 @@ pub(super) fn run_of(
     target: &Sourced<TargetDef>,
     heavy: bool,
     fast_budget: Duration,
+    paths: &Paths<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Run> {
     let def = &target.value;
     let before = faults.len();
     foreign_keys(target, faults);
+    let cwd = def
+        .cwd
+        .as_ref()
+        .and_then(|path| resolved(path, paths.literal(path), faults));
     let kind = match def.runner {
         Runner::Command => command_kind(target, faults),
-        Runner::Nextest => Some(nextest_kind(def)),
-        Runner::CargoTest => Some(cargo_test_kind(def, faults)),
+        Runner::Nextest => nextest_kind(target, cwd.is_some(), paths, faults),
+        Runner::CargoTest => cargo_test_kind(target, cwd.is_some(), paths, faults),
         Runner::Parts => parts_kind(target, faults),
+        _ => unreachable!("tool runners resolve as checks"),
     };
     let per_case = !matches!(
         &kind,
@@ -125,6 +144,7 @@ pub(super) fn run_of(
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let run = Run {
         kind: kind?,
+        cwd,
         wrap,
         env: values(&def.env),
         budget,
@@ -138,15 +158,24 @@ pub(super) fn run_of(
 pub(super) fn step_of(
     name: &str,
     step: &Sourced<StepDef>,
+    paths: &Paths<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Step> {
     let def = &step.value;
     let before = faults.len();
     faults.extend(command_fault(&def.command));
-    let inputs = patterns(&def.inputs, faults);
-    let outputs = patterns(&def.outputs, faults);
-    let _ = PatternSet::new(&inputs, &format!("the `inputs` of step `{name}`"), faults);
-    let _ = PatternSet::new(&outputs, &format!("the `outputs` of step `{name}`"), faults);
+    let inputs = step_paths(
+        paths,
+        &def.inputs,
+        &format!("the inputs of step {name}"),
+        faults,
+    );
+    let outputs = step_paths(
+        paths,
+        &def.outputs,
+        &format!("the outputs of step {name}"),
+        faults,
+    );
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let _ = location(step, faults);
     let made = Step {
@@ -256,6 +285,7 @@ pub(super) fn check_parts(
             let why = match targets.get(&part.value) {
                 None => "has no target declaration",
                 Some(t) if t.value.runner == Runner::Parts => "is itself a target with parts",
+                Some(t) if t.value.runner.tool().is_some() => "is a native check tool",
                 Some(t) if t.value.selection != target::Selection::OptIn => {
                     "must have `selection = \"opt-in\"`"
                 }
@@ -270,28 +300,99 @@ pub(super) fn check_parts(
     }
 }
 
-fn nextest_kind(def: &TargetDef) -> RunKind {
-    RunKind::Nextest(Nextest {
-        manifest: manifest(def),
+fn nextest_kind(
+    target: &Sourced<TargetDef>,
+    different_cwd: bool,
+    paths: &Paths<'_>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<RunKind> {
+    let def = &target.value;
+    let (manifest, manifest_declared, target_dir) =
+        cargo_paths(target, different_cwd, paths, faults)?;
+    Some(RunKind::Nextest(Nextest {
+        manifest,
+        manifest_declared,
         packages: strings(&def.packages),
         features: strings(&def.features),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         run_ignored: def.run_ignored.unwrap_or_default(),
-        target_dir: def.target_dir.as_ref().map(|t| t.value.clone()),
-    })
+        target_dir,
+    }))
+}
+
+fn resolved<T>(
+    key: &Sourced<String>,
+    result: Result<T, String>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<T> {
+    result
+        .inspect_err(|why| faults.push(key.diagnostic(&codes::config::BAD_VALUE, why.clone())))
+        .ok()
+}
+
+fn step_paths(
+    paths: &Paths<'_>,
+    values: &[Sourced<String>],
+    what: &str,
+    faults: &mut Vec<Diagnostic>,
+) -> Vec<StepPath> {
+    let patterns: Vec<_> = values
+        .iter()
+        .filter_map(|value| {
+            Some(StepPath {
+                glob: resolved(value, paths.glob(&value.value), faults)?,
+                declared: resolved(value, paths.written(value), faults)?,
+                spelling: value.value.clone(),
+                source: location(value, faults),
+            })
+        })
+        .collect();
+    let relative: Vec<_> = patterns
+        .iter()
+        .map(|pattern| Pattern {
+            glob: pattern.glob.trim_start_matches('/').to_owned(),
+            source: pattern.source.clone(),
+        })
+        .collect();
+    PatternSet::new(&relative, what, faults);
+    patterns
 }
 
 fn strings(list: &[Sourced<String>]) -> Vec<String> {
     list.iter().map(|s| s.value.clone()).collect()
 }
 
-fn manifest(def: &TargetDef) -> String {
-    def.manifest
+fn cargo_paths(
+    target: &Sourced<TargetDef>,
+    different_cwd: bool,
+    paths: &Paths<'_>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<(String, PathBuf, Option<String>)> {
+    let def = &target.value;
+    let default = Sourced {
+        value: "Cargo.toml".into(),
+        key: format!("{}.manifest", target.key),
+        source: target.source.clone(),
+    };
+    let key = def.manifest.as_ref().unwrap_or(&default);
+    let manifest = resolved(key, paths.runner_path(key, different_cwd), faults)?;
+    let manifest_declared = resolved(key, paths.written(key), faults)?;
+    let target_dir = def
+        .target_dir
         .as_ref()
-        .map_or_else(|| "Cargo.toml".to_owned(), |m| m.value.clone())
+        .and_then(|key| resolved(key, paths.runner_path(key, different_cwd), faults));
+    Some((manifest, manifest_declared, target_dir))
 }
 
-fn cargo_test_kind(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> RunKind {
+fn cargo_test_kind(
+    target: &Sourced<TargetDef>,
+    different_cwd: bool,
+    paths: &Paths<'_>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<RunKind> {
+    let def = &target.value;
+    let (manifest, manifest_declared, target_dir) =
+        cargo_paths(target, different_cwd, paths, faults)?;
     let lib = def.lib.as_ref().is_some_and(|v| v.value);
     let bins = def.bins.as_ref().is_some_and(|v| v.value);
     let tests = def.tests.as_ref().is_some_and(|v| v.value);
@@ -311,23 +412,24 @@ fn cargo_test_kind(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> RunKind {
             named: strings(&def.test),
         }
     };
-    RunKind::CargoTest(CargoTest {
-        manifest: manifest(def),
+    Some(RunKind::CargoTest(CargoTest {
+        manifest,
+        manifest_declared,
         packages: strings(&def.packages),
         features: strings(&def.features),
         run_ignored: def.run_ignored.unwrap_or_default(),
-        target_dir: def.target_dir.as_ref().map(|v| v.value.clone()),
+        target_dir,
         profile: def.profile.as_ref().map(|v| v.value.clone()),
         threads: def.threads.as_ref().map(|v| v.value),
         selection,
-    })
+    }))
 }
 
 /// The case budget: the target's own, else `defaults.budget` for a fast-tier target whose runner
 /// reports cases. A heavy target that reports cases must set its own, because the fast budget
 /// would fail it and no other number is written down.
 /// A `timeout` key's value, or the default; a value that does not parse is a fault.
-fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnostic>) -> Duration {
+pub(super) fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnostic>) -> Duration {
     let Some(t) = key else {
         return DEFAULT_TIMEOUT;
     };
@@ -412,11 +514,13 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
                 ("run-ignored", def.run_ignored.is_some()),
                 ("target-dir", def.target_dir.is_some()),
                 ("wrap", def.wrap.is_some()),
+                ("cwd", def.cwd.is_some()),
                 ("env", !def.env.is_empty()),
                 ("budget", def.budget.is_some()),
                 ("timeout", def.timeout.is_some()),
             ],
         ),
+        _ => unreachable!("tool runners resolve as checks"),
     };
     let plain_cargo = [
         ("lib", def.lib.is_some()),
@@ -429,6 +533,7 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
     ];
     let foreign = set
         .into_iter()
+        .chain(super::checks::keys(def))
         .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
         .chain(
             plain_cargo

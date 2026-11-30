@@ -19,6 +19,7 @@ pub fn queue(root: &Path) -> Queue {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Amount::Count(0),
         memory_floor: Amount::Count(GIB),
+        disk_floor: Amount::Count(0),
         edit_lane: 25,
         starve_after: Duration::from_secs(600),
     };
@@ -71,6 +72,7 @@ pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request 
             alone: false,
         },
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
     }
 }
 
@@ -97,6 +99,7 @@ pub enum Mode {
     /// Start a descendant in its own session.
     Detached,
     ManagerAppears,
+    WaitMemory,
 }
 
 /// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
@@ -201,9 +204,21 @@ pub fn kill9(kid: &mut Kid) {
 }
 
 /// The child's side. Runs only when `FGQ_MODE` is set.
+fn lower_memory_at_handoff(args: &[OsString]) {
+    if args.first().is_some_and(|arg| arg == "--fastgate-payload")
+        && let Some(path) = std::env::var_os("FGQ_LOWER_MEMORY_AT_HANDOFF")
+    {
+        let path = PathBuf::from(path);
+        let next = path.with_extension("low");
+        std::fs::write(&next, "MemAvailable: 524288 kB\n").expect("lower reading");
+        std::fs::rename(next, path).expect("publish lower reading");
+    }
+}
+
 pub fn run_helper() {
     let args: Vec<OsString> = std::env::args_os().collect();
     if let Some(at) = args.iter().position(|a| a == "fgq-launch") {
+        lower_memory_at_handoff(&args[at + 1..]);
         std::process::exit(fast_gate_queue::launch::launcher(&args[at + 1..]));
     }
     if let Some(at) = args.iter().position(|a| a == "fgq-allocate") {
@@ -226,6 +241,23 @@ pub fn run_helper() {
     let req = request(&run, &var("FGQ_PROJECT"), class, threads);
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).expect("signal");
     match mode.as_str() {
+        "WaitMemory" => {
+            let mut lease = q.admit(req, Wait::No, &mut |_| {}).expect("admitted");
+            let result = lease
+                .launch_with_memory_wait(
+                    &[
+                        "touch".into(),
+                        root.join("payload-started").into_os_string(),
+                    ],
+                    fast_gate_queue::launch::StartWait::Unlimited,
+                    |_| {},
+                )
+                .expect("staged");
+            let fast_gate_queue::Launch::Started(started) = result else {
+                panic!("unexpected cancellation");
+            };
+            let _ = started.wait();
+        }
         "Admission" => {
             let _lock = q.store.admission().expect("admission");
             write(&format!("ready-{run}"), "");

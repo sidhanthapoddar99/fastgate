@@ -6,7 +6,21 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 pub fn listed(tool: Tool, stdout: &str, place: Place<'_>) -> Result<Vec<String>, String> {
-    listed_records(tool, stdout.lines().filter(|line| !line.is_empty()), place)
+    listed_matching(tool, stdout, place, |_| true)
+}
+
+pub(crate) fn listed_matching(
+    tool: Tool,
+    stdout: &str,
+    place: Place<'_>,
+    includes: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    filtered(
+        tool,
+        stdout.lines().filter(|line| !line.is_empty()),
+        place,
+        includes,
+    )
 }
 
 pub(crate) fn listed_records<'a>(
@@ -14,9 +28,18 @@ pub(crate) fn listed_records<'a>(
     records: impl IntoIterator<Item = &'a str>,
     place: Place<'_>,
 ) -> Result<Vec<String>, String> {
+    filtered(tool, records, place, |_| true)
+}
+
+fn filtered<'a>(
+    tool: Tool,
+    records: impl IntoIterator<Item = &'a str>,
+    place: Place<'_>,
+    includes: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
     let mut files = BTreeSet::new();
     for line in records {
-        if let Some(file) = one(tool, line, place)?
+        if let Some(file) = one(tool, line, place, &includes)?
             && !files.insert(file)
         {
             return Err(format!("{} listed an input more than once", tool.name()));
@@ -25,7 +48,12 @@ pub(crate) fn listed_records<'a>(
     Ok(files.into_iter().collect())
 }
 
-fn one(tool: Tool, line: &str, place: Place<'_>) -> Result<Option<String>, String> {
+fn one(
+    tool: Tool,
+    line: &str,
+    place: Place<'_>,
+    includes: &impl Fn(&str) -> bool,
+) -> Result<Option<String>, String> {
     let joined = place.cwd.join(line);
     if line.len() > 4096
         || line.is_empty()
@@ -42,8 +70,12 @@ fn one(tool: Tool, line: &str, place: Place<'_>) -> Result<Option<String>, Strin
     }
     let relative =
         relative.map_err(|_| format!("{} listed a path outside the project", tool.name()))?;
+    let shown = slashed(relative);
+    if !includes(&shown) {
+        return Ok(None);
+    }
     match fast_gate_findings::input::metadata(place.root, relative) {
-        Ok(Some(entry)) if entry.is_file() => Ok(Some(slashed(relative))),
+        Ok(Some(entry)) if entry.is_file() => Ok(Some(shown)),
         Ok(Some(_)) => Err(format!("`{}` is not a regular file", slashed(relative))),
         Err(e) if e.kind() == std::io::ErrorKind::Other => {
             Err(format!("`{}`: {e}", slashed(relative)))

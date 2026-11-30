@@ -2,6 +2,17 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "target": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TargetDef"
+      },
+      "description": "The checks fast-gate can run, by name.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
     "step": {
       "type": "object",
       "additionalProperties": {
@@ -29,18 +40,25 @@
         "ignore-untracked": []
       }
     },
-    "share": {
-      "$ref": "#/$defs/ShareSection",
-      "description": "The most of fast-gate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
-      "default": {}
+    "audit": {
+      "$ref": "#/$defs/Audit",
+      "description": "Settings for auditing a target's observed inputs.",
+      "default": {
+        "max-age-seconds": 604800,
+        "external": {},
+        "derived": {}
+      }
     },
-    "rule": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/RuleDef"
+    "external": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ExternalDef"
       },
-      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
-      "default": []
+      "description": "Named filesystem trees that can be read by targets outside Git's change list.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
     },
     "group": {
       "type": "object",
@@ -53,16 +71,13 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "target": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/TargetDef"
+    "rule": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleDef"
       },
-      "description": "The checks fast-gate can run, by name.",
-      "default": {},
-      "propertyNames": {
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-      }
+      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
+      "default": []
     },
     "$schema": {
       "type": "string",
@@ -86,7 +101,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of more TOML files merged into this one in path\norder, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`\nlists join, this file's rules first.",
+          "description": "Globs of more TOML files merged in path order, such as `fast-gate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
           "default": []
         }
       }
@@ -135,6 +150,76 @@
           "default": []
         }
       }
+    },
+    "Audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max-age-seconds": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "How many seconds an audit can seed a candidate input inventory.",
+          "default": 604800
+        },
+        "external": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/External"
+          },
+          "description": "External roots that a provider can identify and whose observed paths are keyed separately.",
+          "default": {}
+        },
+        "derived": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Project-relative roots produced by one of the project's named steps.",
+          "default": {}
+        }
+      }
+    },
+    "External": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "The absolute root containing the provider's files."
+        },
+        "identity-file": {
+          "type": "string",
+          "description": "A regular file under the root that identifies the installed provider."
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absolute aliases, each resolving beneath the identified root.",
+          "default": []
+        }
+      }
+    },
+    "ExternalDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Directory relative to the project root, absolute, or prefixed with ~/ for the user's home."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets that must run when the tree's earlier contents cannot be established.",
+          "minItems": 1
+        }
+      },
+      "description": "An explicitly named filesystem tree, with the targets that read its files."
     },
     "ShareSection": {
       "type": "object",
@@ -234,6 +319,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "audit": {
+          "$ref": "#/$defs/TargetAudit",
+          "description": "Settings for capturing and checking this target's observed inputs.",
+          "default": {
+            "strict": false
+          }
+        },
         "rung": {
           "$ref": "#/$defs/Rung",
           "description": "The gate rung this target belongs to.",
@@ -242,6 +334,58 @@
         "runner": {
           "$ref": "#/$defs/Runner",
           "description": "How the target runs."
+        },
+        "root": {
+          "type": "string",
+          "description": "For a tool runner: the working folder relative to the project root."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner: files, directories or globs relative to its working folder.",
+          "default": []
+        },
+        "launcher": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner: wrapper words before fast-gate appends the tool.",
+          "default": []
+        },
+        "executable": {
+          "type": "string",
+          "description": "For a tool runner: path to the tool binary."
+        },
+        "version": {
+          "type": "string",
+          "description": "For a tool runner: the exact version the project accepts."
+        },
+        "project-file": {
+          "type": "string",
+          "description": "For tsc: the TypeScript project file, relative to the tool's working folder."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Extra options for tools that report per-file coverage.",
+          "default": []
+        },
+        "follows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
+          "default": []
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for this target. Defaults to the project root."
         },
         "parts": {
           "type": "array",
@@ -427,6 +571,25 @@
       },
       "description": "One check fast-gate can run."
     },
+    "TargetAudit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strict": {
+          "type": "boolean",
+          "description": "Fail check on an undeclared read or a missing, incomplete or stale audit for this target.",
+          "default": false
+        },
+        "environment": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "If set, inherit exactly these variables for a recorded command. An empty list inherits none."
+        }
+      }
+    },
     "Rung": {
       "type": "string",
       "enum": [
@@ -439,6 +602,16 @@
     },
     "Runner": {
       "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ruff",
+            "oxlint",
+            "oxfmt",
+            "mypy",
+            "tsc"
+          ]
+        },
         {
           "type": "string",
           "const": "command",
@@ -525,7 +698,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step reads.",
+          "description": "Globs of files the step reads, rooted in the project or a declared external tree.",
           "default": []
         },
         "outputs": {
@@ -533,7 +706,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step writes.",
+          "description": "Globs of files the step writes, rooted in the project or a declared external tree.",
           "default": []
         },
         "timeout": {

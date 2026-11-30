@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Project, codes};
-use fast_gate_lint::{Status, Tool};
+use fast_gate_lint::{Control, Ctx, Mode, ReportBudget, Status, Tool};
 
 #[test]
 fn the_formatter_checks_every_kind_it_formats_not_a_fixed_list() {
@@ -492,4 +492,172 @@ fn a_typescript_manifest_in_extends_must_have_a_complete_chain() {
             .contains("config watch is incomplete")
     );
     assert!(p.calls().is_empty());
+}
+
+#[test]
+fn explicit_files_and_glob_prefixes_keep_unrelated_folders_out_of_discovery() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    let unrelated = p.root().join("app/unrelated");
+    fs::create_dir(&unrelated).expect("unrelated fixture");
+    fs::set_permissions(&unrelated, fs::Permissions::from_mode(0o000)).expect("hide folder");
+    let measured: Vec<_> = ["pkg/a.py", "pkg/*.py"]
+        .into_iter()
+        .map(|path| {
+            p.clear_calls();
+            let result = p.run(&p.unit(Tool::Ruff, &[path], &[]));
+            (result, p.calls())
+        })
+        .collect();
+    fs::set_permissions(unrelated, fs::Permissions::from_mode(0o700)).expect("restore folder");
+    for ((result, calls), operand) in measured.into_iter().zip(["pkg/a.py", "pkg"]) {
+        assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+        assert!(
+            calls
+                .lines()
+                .any(|line| line.contains("--show-files") && line.ends_with(operand)),
+            "{calls}"
+        );
+    }
+}
+
+#[test]
+fn a_large_oxlint_glob_keeps_one_warning_budget_across_batches() {
+    let mut p = Project::new(Tool::Oxlint, &[]);
+    for index in 0..480 {
+        let path = format!("app/src/{index:03}{}.ts", "a".repeat(210));
+        let input = if index == 0 || index == 479 {
+            "warn"
+        } else {
+            "let x = 1;"
+        };
+        p.put(&path, input);
+    }
+    let r = p.run(&p.unit(Tool::Oxlint, &["src/*.ts"], &["--max-warnings=1"]));
+    assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
+    assert_eq!(r.checked(), 480);
+    let calls = p.calls();
+    let reports = calls
+        .lines()
+        .filter(|line| line.contains("-f json"))
+        .count();
+    assert_eq!(reports, 2);
+    let warnings = r
+        .findings()
+        .iter()
+        .filter(|f| f.rule.as_deref() == Some("max-warnings"))
+        .count();
+    assert_eq!(warnings, 1);
+}
+
+#[test]
+fn oxlint_batches_keep_the_warning_limit_from_native_config() {
+    let mut p = Project::new(Tool::Oxlint, &[]);
+    for index in 0..480 {
+        let path = format!("app/src/{index:03}{}.ts", "a".repeat(210));
+        p.put(
+            &path,
+            if index == 0 || index == 479 {
+                "warn"
+            } else {
+                "let x = 1;"
+            },
+        );
+    }
+    p.set(".oxlintrc.json", r#"{"options":{"maxWarnings":1}}"#);
+    let r = p.run(&p.unit(Tool::Oxlint, &["src/*.ts"], &[]));
+    assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
+    assert_eq!(r.checked(), 480);
+    assert!(
+        r.findings()
+            .iter()
+            .any(|finding| finding.rule.as_deref() == Some("max-warnings"))
+    );
+    let calls = p.calls();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.contains("-f json"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_single_oxlint_batch_uses_native_warnings_and_refuses_an_unreadable_report() {
+    let p = Project::new(Tool::Oxlint, &[("app/src/a.ts", "warn\n")]);
+    p.set(".oxlintrc.json", r#"{"options":{"maxWarnings":0}}"#);
+    let unit = p.unit(Tool::Oxlint, &["src"], &[]);
+    let report = p.run(&unit);
+    assert_eq!(report.status(), Status::Failed, "{:?}", report.problems());
+    assert_eq!(report.checked(), 1);
+    assert_eq!(
+        p.calls()
+            .lines()
+            .filter(|line| line.contains("-f json"))
+            .count(),
+        1
+    );
+    assert!(
+        report
+            .findings()
+            .iter()
+            .any(|f| f.rule.as_deref() == Some("max-warnings"))
+    );
+
+    p.set(
+        "fake.sh",
+        r#"
+case "$1" in
+  --version) echo 'Version: 1.95.0' ;;
+  --print-config) echo '{"rules":{},"options":{"maxWarnings":0}}' ;;
+  *) case "$*" in *--debug=files*) echo src/a.ts ;; *) echo '{}' ;; esac ;;
+esac
+"#,
+    );
+    let incomplete = p.run(&unit);
+    assert_eq!(incomplete.status(), Status::NotRun);
+    assert_eq!(codes(&incomplete), ["FG9004"]);
+}
+
+#[test]
+fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
+    let mut p = Project::new(Tool::Oxlint, &[]);
+    for index in 0..1_440 {
+        let path = format!("app/src/{index:04}{}.ts", "a".repeat(210));
+        let text = if index % 460 == 0 {
+            "warn"
+        } else {
+            "let x = 1;"
+        };
+        p.put(&path, text);
+    }
+    let budget = ReportBudget::new(1 << 20, 2);
+    let result = fast_gate_lint::run::run(
+        &p.unit(Tool::Oxlint, &["src/*.ts"], &[]),
+        Ctx {
+            root: p.root(),
+            project_files: &p.files,
+            tracked_files: &p.files,
+            mode: Mode::Check,
+            threads: 1,
+            limit: std::time::Duration::from_secs(30),
+            control: Control {
+                report_budget: Some(&budget),
+                ..Control::default()
+            },
+        },
+    );
+    assert_eq!(result.status(), Status::NotRun, "{:?}", result.problems());
+    assert_eq!(codes(&result), ["FG9015"]);
+    assert_eq!(
+        p.calls()
+            .lines()
+            .filter(|line| line.contains("-f json"))
+            .count(),
+        3
+    );
+    assert!(result.findings().is_empty());
 }

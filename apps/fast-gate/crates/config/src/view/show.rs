@@ -119,7 +119,7 @@ fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
         .layers
         .iter()
         .rev()
-        .filter(|l| l.kind != LayerKind::Global || shared)
+        .filter(|l| !matches!(l.kind, LayerKind::Global | LayerKind::Reserve) || shared)
         .filter_map(|l| node_at(&l.tree, path))
         .filter(|n| &n.source != winner)
         .map(|n| Shadow {

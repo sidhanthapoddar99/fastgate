@@ -3,9 +3,10 @@
 //! Globs are globset's, with `/` as a literal separator, the same engine the rules use. Each glob
 //! walks only the folder its literal prefix names. A symlinked folder is never entered, so a link
 //! loop cannot trap the walk; each one skipped is a warning, so no part is dropped silently.
-//! Every match is resolved and must sit under the resolved project root, so no link reaches
-//! outside it.
+//! Relative includes stay under the project root. Absolute and home-prefixed includes name
+//! their own external folder. A matched link may only resolve within that include's root.
 
+use super::path;
 use crate::de::Sourced;
 use fast_gate_diag::{Diagnostic, Severity, codes};
 use globset::{GlobBuilder, GlobMatcher};
@@ -19,6 +20,7 @@ pub fn resolve(
     root: &Path,
     project_file: &Path,
     globs: &[Sourced<String>],
+    home: Option<&Path>,
 ) -> (Vec<PathBuf>, Vec<Diagnostic>) {
     let (real_root, real_main) = match (real(root), real(project_file)) {
         (Ok(r), Ok(m)) => (r, m),
@@ -28,26 +30,26 @@ pub fn resolve(
     let mut found = BTreeMap::new();
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
     for g in globs {
-        match matches(root, g) {
-            Ok((paths, links)) => {
-                // A skipped link already says why a glob may have matched nothing.
-                if links.is_empty() {
-                    found_or_warn(paths, g, &mut found, &mut warnings);
-                } else {
-                    warnings.extend(links.iter().map(|l| skipped_link(root, g, l)));
-                    paths.into_iter().for_each(|p| {
-                        found.entry(p).or_insert(g);
-                    });
+        match matches(root, &real_root, g, home) {
+            Ok(matched) => {
+                if matched.paths.is_empty() && matched.links.is_empty() {
+                    empty_warning(g, &mut warnings);
+                }
+                warnings.extend(matched.links.iter().map(|link| skipped_link(root, g, link)));
+                for path in matched.paths {
+                    found
+                        .entry(path)
+                        .or_insert_with(|| (g, matched.anchor.clone()));
                 }
             }
             Err(e) => errors.push(*e),
         }
     }
-    // Every file sits under the root, so path order is the order of the paths under the root.
-    // Two paths that resolve to one file are one part: the first in that order stays.
+    // Two paths that resolve to one file are one part. Absolute path order is deterministic
+    // for both project and external parts.
     let mut seen = BTreeSet::new();
     let mut files = Vec::new();
-    for (path, g) in found {
+    for (path, (g, anchor)) in found {
         let resolved = match real(&path) {
             Ok(r) => r,
             Err(e) => {
@@ -60,41 +62,49 @@ pub fn resolve(
             .unwrap_or(&path)
             .display()
             .to_string();
-        if !resolved.starts_with(&real_root) {
+        if !resolved.starts_with(&anchor) {
+            let base = if anchor == real_root {
+                "the project root"
+            } else {
+                "its external include folder"
+            };
             let why = format!(
-                "`{shown}` resolves outside the project root, to {}",
+                "`{shown}` resolves outside {base}, to {}",
                 resolved.display()
             );
             errors.push(g.diagnostic(&codes::config::BAD_INCLUDE, why));
         } else if resolved == real_main {
             let why = format!("`{shown}` is the project file itself");
             errors.push(g.diagnostic(&codes::config::BAD_INCLUDE, why));
-        } else if resolved.is_file() && seen.insert(resolved) {
-            files.push(path);
+        } else {
+            match resolved.metadata() {
+                Ok(meta) if meta.is_file() => {
+                    if seen.insert(resolved) {
+                        files.push(path);
+                    }
+                }
+                Ok(_) => errors.push(g.diagnostic(
+                    &codes::config::BAD_INCLUDE,
+                    format!("`{shown}` is not a regular configuration file"),
+                )),
+                Err(error) => errors.push(g.diagnostic(
+                    &codes::config::BAD_INCLUDE,
+                    format!("`{shown}` could not be read: {error}"),
+                )),
+            }
         }
     }
     errors.extend(warnings);
     (files, errors)
 }
 
-/// Adds a glob's matches, each with the first glob that found it, or warns that it found none.
-fn found_or_warn<'g>(
-    paths: Vec<PathBuf>,
-    g: &'g Sourced<String>,
-    found: &mut BTreeMap<PathBuf, &'g Sourced<String>>,
-    warnings: &mut Vec<Diagnostic>,
-) {
-    if paths.is_empty() {
-        let mut w = g.diagnostic(
-            &codes::config::EMPTY_INCLUDE,
-            format!("`{}` matches no file", g.value),
-        );
-        w.severity = Severity::Warning;
-        warnings.push(w);
-    }
-    for p in paths {
-        found.entry(p).or_insert(g);
-    }
+fn empty_warning(g: &Sourced<String>, warnings: &mut Vec<Diagnostic>) {
+    let mut warning = g.diagnostic(
+        &codes::config::EMPTY_INCLUDE,
+        format!("`{}` matches no file", g.value),
+    );
+    warning.severity = Severity::Warning;
+    warnings.push(warning);
 }
 
 /// The warning for a symlinked folder a glob did not enter.
@@ -121,66 +131,168 @@ fn real(path: &Path) -> fast_gate_diag::Result<PathBuf> {
     })
 }
 
-/// The files one glob matches, and the symlinked folders it did not enter. A glob with no
-/// wildcard must match its file.
+struct Matches {
+    paths: Vec<PathBuf>,
+    links: Vec<PathBuf>,
+    anchor: PathBuf,
+}
+
+/// One include's paths. The fixed folder before its first wildcard bounds an external walk.
 fn matches(
     root: &Path,
+    real_root: &Path,
     g: &Sourced<String>,
-) -> fast_gate_diag::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    home: Option<&Path>,
+) -> fast_gate_diag::Result<Matches> {
     let bad = |why: String| Box::new(g.diagnostic(&codes::config::BAD_INCLUDE, why));
-    if let Some(why) = outside_root(&g.value) {
-        return Err(bad(why));
+    let expanded = path::expand(root, home, &g.value).map_err(|why| bad(why.into()))?;
+    if Path::new(&g.value)
+        .components()
+        .any(|c| c == Component::ParentDir)
+    {
+        return Err(bad(
+            "an include with a parent component needs an explicit absolute folder".into(),
+        ));
     }
-    let matcher: GlobMatcher = GlobBuilder::new(&g.value)
+    let parts: Vec<_> = g.value.split('/').collect();
+    let literal = parts.iter().take_while(|p| !path::is_glob(p)).count();
+    if literal == parts.len() {
+        match expanded.metadata() {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Err(bad(format!("`{}` is not a file", g.value))),
+            Err(error) => {
+                return Err(bad(format!("`{}` could not be read: {error}", g.value)));
+            }
+        }
+        let parent = expanded.parent().unwrap_or(root);
+        return Ok(Matches {
+            anchor: anchor(root, real_root, parent)?,
+            paths: vec![expanded],
+            links: Vec::new(),
+        });
+    }
+    let base = glob_base(root, home, &g.value, &parts[..literal], &bad)?;
+    match_glob(root, real_root, &base, &parts[literal..], &bad)
+}
+
+fn glob_base(
+    root: &Path,
+    home: Option<&Path>,
+    value: &str,
+    fixed: &[&str],
+    bad: &impl Fn(String) -> Box<Diagnostic>,
+) -> fast_gate_diag::Result<PathBuf> {
+    let prefix = fixed.join("/");
+    let base = if prefix.is_empty() {
+        if value.starts_with('/') {
+            PathBuf::from("/")
+        } else {
+            root.to_path_buf()
+        }
+    } else {
+        path::expand(root, home, &prefix).map_err(|why| bad(why.into()))?
+    };
+    if base == Path::new("/") {
+        return Err(bad(
+            "an external include glob needs a fixed folder below /".into()
+        ));
+    }
+    Ok(base)
+}
+
+fn anchor(root: &Path, real_root: &Path, folder: &Path) -> fast_gate_diag::Result<PathBuf> {
+    if folder.starts_with(root) {
+        Ok(real_root.to_path_buf())
+    } else {
+        real(folder)
+    }
+}
+
+fn match_glob(
+    root: &Path,
+    real_root: &Path,
+    base: &Path,
+    parts: &[&str],
+    bad: &impl Fn(String) -> Box<Diagnostic>,
+) -> fast_gate_diag::Result<Matches> {
+    let matcher = matcher(parts, bad)?;
+    let mut paths = Vec::new();
+    let mut links = Vec::new();
+    let check_from = if base.starts_with(root) {
+        root
+    } else {
+        Path::new("/")
+    };
+    if let Some(link) = linked_folder(check_from, base) {
+        links.push(link);
+    } else {
+        let depth = if parts.contains(&"**") {
+            usize::MAX
+        } else {
+            parts.len()
+        };
+        walk(base, depth, &mut paths, &mut links)
+            .map_err(|(path, e)| bad(format!("{} could not be read: {e}", path.display())))?;
+    }
+    paths.retain(|p| p.strip_prefix(base).is_ok_and(|rel| matcher.is_match(rel)));
+    let anchor = if paths.is_empty() {
+        real_root.to_path_buf()
+    } else {
+        anchor(root, real_root, base)?
+    };
+    Ok(Matches {
+        paths,
+        links,
+        anchor,
+    })
+}
+
+pub(crate) fn names_path(
+    root: &Path,
+    home: Option<&Path>,
+    declared: &Sourced<String>,
+    path: &Path,
+) -> fast_gate_diag::Result<bool> {
+    let bad = |why: String| Box::new(declared.diagnostic(&codes::config::BAD_INCLUDE, why));
+    let parts: Vec<_> = declared.value.split('/').collect();
+    let literal = parts.iter().take_while(|part| !path::is_glob(part)).count();
+    let path = root.join(path);
+    if literal == parts.len() {
+        return Ok(
+            path::expand(root, home, &declared.value).map_err(|why| bad(why.into()))? == path,
+        );
+    }
+    let base = glob_base(root, home, &declared.value, &parts[..literal], &bad)?;
+    let pattern = matcher(&parts[literal..], &bad)?;
+    Ok(path
+        .strip_prefix(base)
+        .is_ok_and(|rel| pattern.is_match(rel)))
+}
+
+fn matcher(
+    parts: &[&str],
+    bad: &impl Fn(String) -> Box<Diagnostic>,
+) -> fast_gate_diag::Result<GlobMatcher> {
+    let pattern = parts.join("/");
+    GlobBuilder::new(&pattern)
         .literal_separator(true)
         .build()
-        .map_err(|e| bad(format!("`{}` is not a valid glob: {}", g.value, e.kind())))?
-        .compile_matcher();
-    let parts: Vec<&str> = g.value.split('/').collect();
-    let literal = parts.iter().take_while(|p| !is_glob(p)).count();
-    if literal == parts.len() {
-        let path = root.join(&g.value);
-        return match std::fs::metadata(&path) {
-            Ok(m) if m.is_file() => Ok((vec![path], Vec::new())),
-            Ok(_) => Err(bad(format!("`{}` is not a file", g.value))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err(bad(format!("`{}` names no file", g.value)))
-            }
-            Err(e) => Err(bad(format!("`{}` could not be read: {e}", g.value))),
-        };
-    }
-    if let Some(link) = linked_folder(root, &parts[..literal]) {
-        return Ok((Vec::new(), vec![link]));
-    }
-    let base = root.join(parts[..literal].join("/"));
-    let depth = if parts[literal..].contains(&"**") {
-        usize::MAX
-    } else {
-        parts.len() - literal
-    };
-    let (mut out, mut links) = (Vec::new(), Vec::new());
-    walk(&base, depth, &mut out, &mut links)
-        .map_err(|(path, e)| bad(format!("{} could not be read: {e}", path.display())))?;
-    out.retain(|p| p.strip_prefix(root).is_ok_and(|rel| matcher.is_match(rel)));
-    Ok((out, links))
+        .map(|glob| glob.compile_matcher())
+        .map_err(|e| bad(format!("`{pattern}` is not a valid glob: {}", e.kind())))
 }
 
 /// The first of a glob's fixed folders that is a link to a folder. A glob enters no linked
 /// folder, whether the link is a fixed part of it or one its walk meets.
-fn linked_folder(root: &Path, fixed: &[&str]) -> Option<PathBuf> {
+fn linked_folder(root: &Path, fixed: &Path) -> Option<PathBuf> {
     let mut path = root.to_path_buf();
-    for part in fixed {
-        path.push(part);
+    for part in fixed.strip_prefix(root).ok()?.components() {
+        path.push(part.as_os_str());
         let is_link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
         if is_link && path.is_dir() {
             return Some(path);
         }
     }
     None
-}
-
-fn is_glob(part: &str) -> bool {
-    part.contains(['*', '?', '[', '{'])
 }
 
 /// Every file under `dir`, at most `depth` levels down. A missing base folder has no files; any
@@ -207,23 +319,10 @@ fn walk(
             walk(&path, depth - 1, out, links)?;
         } else if kind.is_symlink() && path.is_dir() {
             links.push(path);
-        } else if kind.is_file() || kind.is_symlink() {
-            // A link to a file, or to nothing, is matched like a file and resolved later.
+        } else {
+            // Match each leaf before validating its file type or resolving its link.
             out.push(path);
         }
     }
     Ok(())
-}
-
-/// Why a glob could reach outside the root, if it could.
-fn outside_root(glob: &str) -> Option<String> {
-    let path = Path::new(glob);
-    if path.is_absolute() {
-        return Some(format!(
-            "`{glob}` is absolute; includes are relative to the project root"
-        ));
-    }
-    path.components()
-        .any(|c| matches!(c, Component::ParentDir))
-        .then(|| format!("`{glob}` leaves the project root"))
 }

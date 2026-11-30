@@ -6,13 +6,45 @@
 //! the run.
 
 use super::{Queue, Request, Wait};
+use crate::disk::Policy;
 use crate::lease::Lease;
 use crate::model::{self, Ask, Cap, LockMode, Registration, RunId, Slot, Ticket};
 use crate::schedule::Verdict;
 use crate::store::Scan;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use std::path::Path;
 
 impl Queue {
+    /// Check and retain new destinations before an inherited runner can start producers.
+    pub fn retain_outputs(&self, outer: Lease, worktree: &Path) -> fast_gate_diag::Result<Lease> {
+        let requested = self.disk_policy(worktree)?;
+        if !needs_outputs(&outer, requested.as_ref()) {
+            return Ok(outer);
+        }
+        let who = &outer.record().ticket.who;
+        let request = Request {
+            run: RunId::generate(),
+            project: who.project.clone(),
+            worktree: worktree.to_path_buf(),
+            target: "run:outputs".into(),
+            class: who.class,
+            priority: who.priority,
+            ask: Ask {
+                threads_min: 0,
+                threads_max: 0,
+                memory: 0,
+                slots: Default::default(),
+                locks: Default::default(),
+                alone: false,
+            },
+            cap: Cap::default(),
+            checkout_cap: Cap::default(),
+        };
+        // The enclosing command already has a grant. A changed output policy must not hold it
+        // forever before the worker's bounded producer startup begins.
+        self.within(outer, request, Wait::No, &mut |_| {})
+    }
+
     pub(super) fn within(
         &self,
         mut outer: Lease,
@@ -23,6 +55,7 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
+        outer.verify_share(&req.project, &req.worktree, req.cap, req.checkout_cap)?;
         if req.ask.alone && !outer.record().ticket.ask.alone {
             return Err(asks_more(&req, &outer, "the machine to itself"));
         }
@@ -33,7 +66,9 @@ impl Queue {
             .collect();
         let missing = uncovered(&held, &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
-        if missing.slots.is_empty() && missing.locks.is_empty() {
+        let own_disk = self.disk_policy(&req.worktree)?;
+        let needs_disk = needs_outputs(&outer, own_disk.as_ref());
+        if missing.slots.is_empty() && missing.locks.is_empty() && !needs_disk {
             outer.set_covered_claims(seen);
             return Ok(outer);
         }
@@ -59,6 +94,40 @@ impl Queue {
     }
 }
 
+fn needs_outputs(outer: &Lease, requested: Option<&Policy>) -> bool {
+    requested.is_some_and(|policy| {
+        outer
+            .record()
+            .ticket
+            .disk
+            .as_ref()
+            .is_none_or(|held| !held.covers(policy))
+    })
+}
+
+impl Lease {
+    /// Inheritance can use only the project and checkout scopes already charged by the queue.
+    pub fn verify_share(
+        &self,
+        project: &str,
+        checkout: &std::path::Path,
+        cap: Cap,
+        checkout_cap: Cap,
+    ) -> fast_gate_diag::Result<()> {
+        let enclosing = &self.record().ticket;
+        let reason = if project != enclosing.who.project || checkout != enclosing.who.worktree {
+            "a run cannot inherit a share across a project or checkout boundary"
+        } else if enclosing.cap.strictest(cap) != enclosing.cap
+            || enclosing.checkout_cap.strictest(checkout_cap) != enclosing.checkout_cap
+        {
+            "a run cannot inherit a lease that omits its configured share"
+        } else {
+            return Ok(());
+        };
+        Err(Diagnostic::error(&code::ASKS_MORE, format!("{reason} (lease {})", self.run())).into())
+    }
+}
+
 fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
     let who = &outer.record().ticket.who;
     Request {
@@ -70,6 +139,7 @@ fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
         priority: who.priority,
         ask,
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
     }
 }
 

@@ -17,7 +17,10 @@ pub const FORMAT: u32 = 1;
 /// writer lists each one its record uses in `needs`; a reader that finds one it does not know reads
 /// the record as damaged, which holds every waiter, rather than plan without it. So a later version
 /// that adds a rule every admitter must keep can share the queue with this one safely.
-pub const KNOWN_NEEDS: &[&str] = &[ALONE];
+pub const KNOWN_NEEDS: &[&str] = &[ALONE, CHECKOUT_CAP, SHARE_PERCENT];
+
+pub(crate) const CHECKOUT_CAP: &str = "checkout-cap";
+pub(crate) const SHARE_PERCENT: &str = "share-percent";
 
 /// The run runs alone: nothing starts beside it.
 pub const ALONE: &str = "alone";
@@ -166,11 +169,53 @@ pub struct Ask {
     pub alone: bool,
 }
 
-/// The most a project's runs may hold at once, resolved against the machine when the run asked.
+/// Resource ceilings. A percentage stays relative until the admission plan chooses its budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Cap {
     pub threads: Option<u32>,
     pub memory: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_percent: Option<u8>,
+}
+
+impl Cap {
+    pub fn strictest(self, other: Self) -> Self {
+        fn minimum<T: Ord>(left: Option<T>, right: Option<T>) -> Option<T> {
+            left.into_iter().chain(right).min()
+        }
+        Self {
+            threads: minimum(self.threads, other.threads),
+            memory: minimum(self.memory, other.memory),
+            threads_percent: minimum(self.threads_percent, other.threads_percent),
+            memory_percent: minimum(self.memory_percent, other.memory_percent),
+        }
+    }
+
+    /// Resolve every percentage against the same effective CPU and memory budget.
+    pub fn resolved(self, budget: &super::Budget) -> Self {
+        use fast_gate_config::amount::Amount;
+        let threads = self
+            .threads_percent
+            .map(|p| Amount::Percent(p.min(100)).of(u64::from(budget.threads)) as u32);
+        let memory = self
+            .memory_percent
+            .map(|p| Amount::Percent(p.min(100)).of(budget.memory));
+        Self {
+            threads: self.threads.into_iter().chain(threads).min(),
+            memory: self.memory.into_iter().chain(memory).min(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn needs_percentage(&self) -> bool {
+        self.threads_percent.is_some() || self.memory_percent.is_some()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.threads.is_none() && self.memory.is_none() && !self.needs_percentage()
+    }
 }
 
 /// Who asks: shown by `fast-gate queue`, and used to take turns between projects.
@@ -199,10 +244,16 @@ pub struct Ticket {
     pub ask: Ask,
     #[serde(default)]
     pub cap: Cap,
+    /// A tighter limit shared by runs in the same checkout.
+    #[serde(default, skip_serializing_if = "Cap::is_empty")]
+    pub checkout_cap: Cap,
     /// The cgroups above the asking process that limit its memory, deepest first. The room each
     /// leaves is read again at every plan, never kept here, because it changes as runs come and go.
     #[serde(default)]
     pub bounds: Vec<PathBuf>,
+    /// Filesystems this run can write to. Old tickets leave this unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<crate::disk::Policy>,
     pub asked_at_ms: u64,
     /// Where the run registered among all runs, counted under the admission lock, so two runs that
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.

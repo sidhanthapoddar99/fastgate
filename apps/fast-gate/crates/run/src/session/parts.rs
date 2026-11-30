@@ -106,7 +106,7 @@ impl Selection {
 }
 
 enum Part {
-    Observed(TargetReport),
+    Observed(Box<TargetReport>),
     Filtered(String),
     Halted { name: String, reason: StopReason },
 }
@@ -173,15 +173,18 @@ fn collect(
                     name,
                     run,
                     filter,
-                    part: Some((name, offset)),
+                    part: Some(target::Part {
+                        parent: parent.name,
+                        index: offset,
+                    }),
                     ..*parent
                 };
-                one(req, &part, watch, done, progress, phase)
+                one(req, &part, parent.run, watch, done, progress, phase)
             }
             None => target::Leaf::blocked(target::unknown(req, name)),
         };
         admission.advance(name, leaf.outcome, req.fail_fast);
-        parts.push(Part::Observed(leaf.report));
+        parts.push(Part::Observed(Box::new(leaf.report)));
     }
     if let (Admission::Halted { part, .. }, Phase::Around(_)) = (admission, &*phase) {
         phase.advance(Move::Part {
@@ -202,6 +205,7 @@ fn collect(
 fn one(
     req: &Request<'_>,
     part: &target::In<'_>,
+    parent: &fast_gate_config::Run,
     watch: &LoadWatch,
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),
@@ -210,6 +214,9 @@ fn one(
     if let Some((step, why)) = steps::run_needed(req, part.run, done, part.slice, part.share) {
         let report = steps::blocked(req, part.name, &step, why.as_deref());
         return target::Leaf::blocked(report);
+    }
+    if let Some((step, why)) = steps::verify_needed(req, parent) {
+        return target::Leaf::blocked(steps::blocked(req, part.name, &step, Some(&why)));
     }
     target::run(req, part, watch, progress, phase)
 }
@@ -230,9 +237,12 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
+        build_placement: crate::builds::Placement::Disk("no workload started".into()),
+        writes: Err("no workload started"),
         peak_scope: "none",
         log: PathBuf::new(),
         parts: Vec::new(),
+        observations: Vec::new(),
     };
     let exit = merge_parts(&mut combined, records);
     combined.status = match exit {
@@ -256,11 +266,26 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
     for record in records {
         let part = match record {
             Part::Observed(mut leaf) => {
+                combined.observations.append(&mut leaf.observations);
                 if !combined.filter_missed {
                     spare_filter_miss(&mut leaf);
                 }
+                if exit.is_none() {
+                    combined.build_placement = leaf.build_placement.clone();
+                } else if combined.build_placement.name() != leaf.build_placement.name() {
+                    combined.build_placement = crate::builds::Placement::Mixed;
+                }
+                combined.writes = if exit.is_none() {
+                    leaf.writes
+                } else {
+                    combined.writes.and_then(|before| {
+                        before.combine(leaf.writes?).ok_or(
+                            "the parts used different write counters or the total overflowed",
+                        )
+                    })
+                };
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
-                merge(combined, leaf)
+                merge(combined, *leaf)
             }
             Part::Halted { name, reason } => PartReport::NotRun { name, reason },
             Part::Filtered(name) => PartReport::Filtered { name },

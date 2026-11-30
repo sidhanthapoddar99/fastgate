@@ -2,32 +2,47 @@
 //! deadline before each nonblocking read. A small pool keeps stalled kernel calls out of the
 //! caller's deadline and bounds how many such operations can remain outstanding.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BYTES: usize = 1 << 20;
+const READER_THREADS: usize = 2;
+const BACKLOG: usize = 32;
 
 type Job = Box<dyn FnOnce() + Send>;
 type Readers = mpsc::SyncSender<Job>;
+type ReadSpace = (Mutex<()>, Condvar);
+static QUEUE_SPACE: ReadSpace = (Mutex::new(()), Condvar::new());
 
-fn readers() -> io::Result<&'static Readers> {
-    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
-    READERS
+fn pool<'a>(
+    storage: &'a OnceLock<io::Result<Readers>>,
+    name: &str,
+    space: Option<&'static ReadSpace>,
+) -> io::Result<&'a Readers> {
+    storage
         .get_or_init(|| {
-            let (send, receive) = mpsc::sync_channel::<Job>(32);
+            let (send, receive) = mpsc::sync_channel::<Job>(BACKLOG);
             let receive = Arc::new(Mutex::new(receive));
-            for _ in 0..2 {
+            for _ in 0..READER_THREADS {
                 let receive = Arc::clone(&receive);
                 std::thread::Builder::new()
-                    .name("fast-gate-read".into())
+                    .name(name.into())
                     .spawn(move || {
                         loop {
                             let next = receive.lock().ok().and_then(|rx| rx.recv().ok());
                             let Some(job) = next else { return };
+                            if let Some((lock, available)) = space {
+                                // Coordinate the notification with the predicate check in submit_read.
+                                let _space = lock
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                available.notify_all();
+                            }
                             job();
                         }
                     })?;
@@ -38,22 +53,112 @@ fn readers() -> io::Result<&'static Readers> {
         .map_err(|e| io::Error::other(format!("queue readers could not be started: {e}")))
 }
 
+fn readers() -> io::Result<&'static Readers> {
+    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
+    pool(&READERS, "fast-gate-read", Some(&QUEUE_SPACE))
+}
+
+/// A bounded pool owned by one disk observer. Admission never shares these workers with peers.
+#[derive(Default)]
+pub(crate) struct DiskWorkers(OnceLock<io::Result<Readers>>);
+
+impl DiskWorkers {
+    pub(crate) fn submit(
+        &self,
+        end: Instant,
+        work: impl FnOnce() + Send + 'static,
+    ) -> io::Result<()> {
+        let read = Box::new(move || {
+            if Instant::now() < end {
+                work();
+            }
+        });
+        pool(&self.0, "fast-gate-disk", None)?
+            .try_send(read)
+            .map_err(|_| io::Error::other("disk readers are busy"))
+    }
+}
+
+thread_local! {
+    static CALL_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Bound all queue reads in this synchronous operation, including its nested probes.
+pub(crate) fn within<T>(end: Option<Instant>, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CALL_DEADLINE.set(self.0);
+        }
+    }
+    let previous = CALL_DEADLINE.get();
+    let next = match (previous, end) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let _restore = Restore(CALL_DEADLINE.replace(next));
+    work()
+}
+
+pub(crate) fn remaining(cap: Duration) -> Duration {
+    CALL_DEADLINE.get().map_or(cap, |end| {
+        end.saturating_duration_since(Instant::now()).min(cap)
+    })
+}
+
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let (send, receive) = mpsc::sync_channel(1);
-    let start = Instant::now();
+    let deadline = Instant::now() + remaining(READ_TIMEOUT);
     let job = Box::new(move || {
-        if start.elapsed() < READ_TIMEOUT {
+        if Instant::now() < deadline {
             let _ = send.send(read());
         }
     });
-    readers()?
-        .try_send(job)
-        .map_err(|_| io::Error::other("queue readers are busy"))?;
+    submit_read(job, deadline)?;
     receive
-        .recv_timeout(READ_TIMEOUT.saturating_sub(start.elapsed()))
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "read deadline elapsed"))?
+        .recv_timeout(time_left(deadline)?)
+        .map_err(|_| read_timeout())?
+}
+
+/// Wait for a bounded queue slot and use the same deadline for the read itself.
+fn submit_read(mut job: Job, deadline: Instant) -> io::Result<()> {
+    let readers = readers()?;
+    let (lock, available) = &QUEUE_SPACE;
+    let mut space = lock
+        .lock()
+        .map_err(|_| io::Error::other("queue reader capacity could not be checked"))?;
+    loop {
+        let left = time_left(deadline)?;
+        match readers.try_send(job) {
+            Ok(()) => return Ok(()),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "queue readers stopped",
+                ));
+            }
+            Err(mpsc::TrySendError::Full(pending)) => job = pending,
+        }
+        space = available
+            .wait_timeout(space, left)
+            .map_err(|_| io::Error::other("queue reader capacity could not be checked"))?
+            .0;
+    }
+}
+
+fn time_left(deadline: Instant) -> io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err(read_timeout())
+    } else {
+        Ok(left)
+    }
+}
+
+fn read_timeout() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "read deadline elapsed")
 }
 
 pub(crate) fn text(path: &Path) -> io::Result<String> {
@@ -107,6 +212,96 @@ pub(crate) fn bytes(mut source: impl Read, limit: usize, timeout: Duration) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_reader_queue_preserves_concurrent_peak_samples() {
+        // Saturate only this fixture's process-wide pool. Other tests keep their own readers.
+        const CHILD: &str = "FG_READER_LOAD_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test program"))
+                .args([
+                    "--exact",
+                    "bounded_io::tests::a_full_reader_queue_preserves_concurrent_peak_samples",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("isolated reader fixture");
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().expect("private store");
+        let store = crate::Store::at(dir.path()).expect("store");
+        use crate::model::Class;
+        let readers = readers().expect("pool");
+        let release = Arc::new(std::sync::Barrier::new(READER_THREADS + 1));
+        let (ready, started) = mpsc::sync_channel(READER_THREADS);
+        for _ in 0..READER_THREADS {
+            let (blocked, ready) = (Arc::clone(&release), ready.clone());
+            readers
+                .try_send(Box::new(move || {
+                    ready.send(()).expect("started receiver");
+                    blocked.wait();
+                }))
+                .expect("occupy a reader");
+        }
+        for _ in 0..READER_THREADS {
+            started.recv_timeout(READ_TIMEOUT).expect("reader occupied");
+        }
+        for _ in 0..BACKLOG {
+            readers.try_send(Box::new(|| {})).expect("fill the queue");
+        }
+        let ready = std::sync::Barrier::new(5);
+        std::thread::scope(|scope| {
+            let (ready, store) = (&ready, &store);
+            let writers: Vec<_> = (1..=4u64)
+                .map(|peak| {
+                    scope.spawn(move || {
+                        ready.wait();
+                        store.record_run(
+                            "project",
+                            "target",
+                            Class::Suite,
+                            crate::history::Measured {
+                                at_ms: peak,
+                                peak: peak << 20,
+                                cpu_usec: None,
+                                wall_ms: 1,
+                            },
+                        )
+                    })
+                })
+                .collect();
+            ready.wait();
+            let expired = within(Some(Instant::now() + Duration::from_millis(100)), || {
+                with_deadline(|| -> io::Result<()> {
+                    panic!("a read past the deadline must never start")
+                })
+            });
+            release.wait();
+            for writer in writers {
+                writer
+                    .join()
+                    .expect("writer")
+                    .expect("save peak despite the full reader queue");
+            }
+            assert_eq!(
+                expired.expect_err("the queue stayed full").kind(),
+                io::ErrorKind::TimedOut
+            );
+        });
+        let history = store
+            .estimate("project", "target", Class::Suite)
+            .expect("read saved samples")
+            .expect("history");
+        assert_eq!(history.runs, 4);
+        assert_eq!(history.memory, 5 << 20);
+    }
 
     #[test]
     fn a_read_does_not_retry_past_its_deadline() {

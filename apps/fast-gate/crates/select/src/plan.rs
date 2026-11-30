@@ -65,6 +65,8 @@ pub struct RuleRef {
 /// Why one target is in a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
+    /// A native tool configuration file changed.
+    ToolConfig,
     /// The target's `reads` matched the path, whatever the path's owner.
     Reads { pattern: Pattern },
     /// The path's owner is the target, or reaches it. `via` is each `reaches` step after the owner,
@@ -93,10 +95,21 @@ pub enum Why {
         rule: RuleRef,
         owner: Option<String>,
     },
+    /// An input cannot be compared with a previous run, so its consumers must run.
+    UnverifiedInput,
+    /// A tracked symbolic link changed, so every automatic target on the rung is selected.
+    TrackedLinkChanged,
     /// No change set was given: the full run is every default target.
     FullRun,
     /// The target is a check unit that follows `name`, which the changes selected or reached.
     Follows { name: String },
+}
+
+/// A path or input label with no earlier state and the targets that consume it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnverifiedInput {
+    pub label: String,
+    pub targets: BTreeSet<String>,
 }
 
 /// One reason: a changed path, when there is one, and why it led here.
@@ -182,6 +195,7 @@ pub struct Plan {
     pub run: Vec<Planned>,
     /// Selected targets that do not run, because a covering target runs.
     pub covered: Vec<Covered>,
+    pub(crate) fallback: Vec<Reason>,
     /// Every changed path, in the order given, with its fate.
     pub paths: Vec<PathTrace>,
     /// Every target and group a changed path reached, with the paths that reached it: each owner,

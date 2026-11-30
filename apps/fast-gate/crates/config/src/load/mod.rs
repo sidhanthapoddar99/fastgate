@@ -1,5 +1,5 @@
 //! Finds and loads a project's config from every layer, lowest first: built-in defaults, the
-//! global config, the project file and its includes, `fast-gate.extra.json`, `FASTGATE_*`
+//! global config, the project file and its includes, `fast-gate.extra.json`, `fast-gate.local.toml`, `FASTGATE_*`
 //! variables and flags. Each layer is a tree with the source of every value; the layers merge
 //! into one tree, and the typed config is read from that.
 
@@ -7,10 +7,13 @@ mod discover;
 mod include;
 mod layers;
 mod lenient;
+mod machine;
+pub(crate) mod path;
 pub mod process;
 
 pub use discover::find;
-use layers::{Found, global_layer, project_layers};
+use layers::{Found, MachineRole, global_layer, project_layers};
+pub use machine::MachineFolder;
 
 use crate::build::check;
 use crate::build::read::read_project;
@@ -31,6 +34,9 @@ pub const PROJECT_FILE: &str = "fast-gate.toml";
 
 /// The extra JSON's name, beside the project file.
 pub const EXTRA_FILE: &str = "fast-gate.extra.json";
+
+/// The checkout-local TOML override, beside the project file.
+pub const LOCAL_FILE: &str = "fast-gate.local.toml";
 
 /// Where the project file is: walked up to from a folder, or named outright.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,9 +75,11 @@ impl LoadOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayerKind {
     Global,
+    Reserve,
     Project,
     Include,
     Extra,
+    Local,
     Env,
     Flags,
 }
@@ -90,10 +98,13 @@ pub struct Layer {
 pub struct Loaded {
     /// The folder that holds the project file, the root of every path in it.
     pub root: PathBuf,
+    pub machine_folder: Option<MachineFolder>,
     /// The project file, absolute.
     pub file: PathBuf,
     /// Every layer that set something, lowest first.
     pub layers: Vec<Layer>,
+    /// Every resolved include, even when its file contributes no keys.
+    pub includes: Vec<PathBuf>,
     /// All layers merged: every value in force, each with its source.
     pub tree: Node,
     /// The typed file read from `tree`, with defaults filled in.
@@ -104,22 +115,55 @@ pub struct Loaded {
     pub warnings: Vec<Diagnostic>,
 }
 
+impl Loaded {
+    /// Could a changed project-relative path belong to an include, even if it was deleted?
+    pub fn declares_include(&self, path: &Path) -> fast_gate_diag::Result<bool> {
+        for declared in &self.project.project.include {
+            if include::names_path(&self.root, std::env::home_dir().as_deref(), declared, path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The aggregate project's share and the checkout's independent cap, from their direct files.
+    pub fn shares(&self) -> (crate::project::ShareSection, crate::project::ShareSection) {
+        let share = |kind| {
+            self.layers
+                .iter()
+                .find(|layer| layer.kind == kind)
+                .and_then(|layer| layer.tree.at(&["share"]))
+                .and_then(|node| crate::de::read(node, "share", &Sink::default()))
+                .unwrap_or_default()
+        };
+        (share(LayerKind::Project), share(LayerKind::Local))
+    }
+}
+
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let (root, file) = find(&options.find).map_err(|d| vec![*d])?;
     let mut found = Found::default();
-    let layers = gather(options, &root, &file, &mut found);
+    let user_home = std::env::home_dir();
+    let Gathered {
+        layers,
+        machine_folder,
+        includes,
+    } = gather(options, &root, &file, user_home.as_deref(), &mut found);
     let warnings = found.warnings;
-    let (tree, project, config) = check_and_resolve(&layers, found.faults)
-        .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    let (tree, project, config) =
+        check_and_resolve(&layers, &root, user_home.as_deref(), found.faults)
+            .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     // The checks that need the whole model: every name, glob and cover. A model that fails them
     // cannot select, so no command gets it.
     let compiled = fast_gate_select::Compiled::new(config.model.clone())
         .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     Ok(Loaded {
         root,
+        machine_folder,
         file,
         layers,
+        includes,
         tree,
         project,
         config,
@@ -144,7 +188,7 @@ pub struct LoadedGlobal {
 pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let file = home.join(GLOBAL_FILE);
     let mut found = Found::default();
-    let layer = global_layer(&file, &mut found);
+    let layer = global_layer(&file, MachineRole::Home, &mut found);
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
     if let Some(layer) = layer {
@@ -171,27 +215,87 @@ pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     }
 }
 
-/// Every layer that sets something, lowest first.
-fn gather(options: &LoadOptions, root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
-    let mut layers = Vec::new();
-    if let Some(home) = &options.home {
-        layers.extend(global_layer(&home.join(GLOBAL_FILE), found));
-    }
-    layers.extend(project_layers(root, file, found));
-    layers.push(Layer {
+struct Gathered {
+    layers: Vec<Layer>,
+    machine_folder: Option<MachineFolder>,
+    includes: Vec<PathBuf>,
+}
+
+/// Every layer that sets something, lowest first, and the full include membership.
+fn gather(
+    options: &LoadOptions,
+    root: &Path,
+    file: &Path,
+    user_home: Option<&Path>,
+    found: &mut Found,
+) -> Gathered {
+    let project = layers::project_layer(root, file, found);
+    let local = layers::local_layer(root, file, found);
+    let env = Layer {
         kind: LayerKind::Env,
         file: None,
         tree: env_layer(&options.env),
-    });
-    match flag_layer(&options.flags) {
-        Ok(tree) => layers.push(Layer {
+    };
+    let flags = flag_layer(&options.flags)
+        .inspect_err(|d| found.faults.push(*d.clone()))
+        .ok()
+        .map(|tree| Layer {
             kind: LayerKind::Flags,
             file: None,
             tree,
-        }),
-        Err(d) => found.faults.push(*d),
-    }
+        });
+    let home = options.home.as_deref();
+    let folder = machine::choose(
+        root,
+        home,
+        user_home,
+        [flags.as_ref(), Some(&env), local.as_ref(), project.as_ref()]
+            .into_iter()
+            .flatten(),
+        found,
+    );
+    let mut layers = machine_layers(folder.as_ref(), home, found);
+    layers.extend(project_layers(root, file, project, local, user_home, found));
+    let includes = layers
+        .iter()
+        .filter(|layer| layer.kind == LayerKind::Include)
+        .filter_map(|layer| layer.file.clone())
+        .collect();
+    layers::check_roles(&layers, found);
+    layers.extend([Some(env), flags].into_iter().flatten());
     layers.retain(|l| !is_empty(&l.tree));
+    Gathered {
+        layers,
+        machine_folder: folder,
+        includes,
+    }
+}
+
+fn machine_layers(
+    folder: Option<&MachineFolder>,
+    home: Option<&Path>,
+    found: &mut Found,
+) -> Vec<Layer> {
+    let Some(folder) = folder else {
+        return Vec::new();
+    };
+    let is_home = home.is_some_and(|path| {
+        path == folder.path || path.canonicalize().ok().as_ref() == Some(&folder.path)
+    });
+    let role = if is_home {
+        MachineRole::Home
+    } else {
+        MachineRole::Settings
+    };
+    let mut layers = Vec::new();
+    if !is_home && let Some(home) = home {
+        layers.extend(global_layer(
+            &home.join(GLOBAL_FILE),
+            MachineRole::Reserve,
+            found,
+        ));
+    }
+    layers.extend(global_layer(&folder.path.join(GLOBAL_FILE), role, found));
     layers
 }
 
@@ -202,6 +306,8 @@ fn gather(options: &LoadOptions, root: &Path, file: &Path, found: &mut Found) ->
 /// it follows from that fault. Every fault comes back once.
 fn check_and_resolve(
     layers: &[Layer],
+    root: &Path,
+    user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
 ) -> Result<(Node, ProjectFile, Config), Vec<Diagnostic>> {
     add_new(&mut faults, layers.iter().flat_map(check_layer).collect());
@@ -214,7 +320,7 @@ fn check_and_resolve(
         .filter(|d| !follows(d, &faults))
         .collect();
     add_new(&mut faults, fresh);
-    match resolve(&project) {
+    match resolve(&project, root, user_home) {
         Ok(config) if faults.is_empty() => Ok((tree, project, config)),
         Ok(_) => Err(faults),
         Err(more) => {
@@ -247,7 +353,7 @@ fn follows(d: &Diagnostic, faults: &[Diagnostic]) -> bool {
 
 fn check_layer(layer: &Layer) -> Vec<Diagnostic> {
     match layer.kind {
-        LayerKind::Global => check::global_layer(&layer.tree),
+        LayerKind::Global | LayerKind::Reserve => check::global_layer(&layer.tree),
         _ => check::project_layer(&layer.tree),
     }
 }
@@ -293,9 +399,12 @@ fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
     for layer in layers {
         match layer.kind {
             LayerKind::Global => over(shared(&layer.tree)),
+            LayerKind::Reserve => {}
             LayerKind::Project => over(project.clone()),
             LayerKind::Include => {}
-            LayerKind::Extra | LayerKind::Env | LayerKind::Flags => over(layer.tree.clone()),
+            LayerKind::Extra | LayerKind::Local | LayerKind::Env | LayerKind::Flags => {
+                over(layer.tree.clone());
+            }
         }
     }
     tree

@@ -37,8 +37,8 @@ pub const STOPPED_EXIT: i32 = 130;
 
 #[derive(Default)]
 struct Owned {
-    /// The run's slice, by name and folder.
-    slice: Option<(String, PathBuf)>,
+    /// The run's slice, with the claim required to stop it.
+    slice: Option<scope::RunSlice>,
     /// The guard is off, so the trees are found through `/proc`.
     unguarded: bool,
 }
@@ -118,39 +118,118 @@ fn clean_scratch(keep_records: bool) {
 
 static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 
+/// Preflight can wait for resources. The final handoff takes a fresh reading once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkPhase {
+    Preflight,
+    Handoff,
+}
+
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
 /// thread to end the process, and starts nothing. The child is known from the moment it starts,
 /// so a stop that follows kills its group.
 pub fn launch(
     start: impl FnOnce() -> io::Result<Child>,
-    before_work: impl FnOnce(u32) -> io::Result<()>,
-) -> io::Result<Child> {
+    deadline: Option<std::time::Instant>,
+    prepare: impl FnOnce(u32) -> fast_gate_diag::Result<()>,
+    before_work: impl FnOnce(
+        &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>,
+    fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
+) -> fast_gate_diag::Result<Child> {
     let scratch = super::lock(&SCRATCH).clone();
-    let mut child = launch_checked(start, scratch.as_deref(), before_work)?;
+    let mut child = launch_in(
+        start,
+        scratch.as_deref(),
+        deadline,
+        prepare,
+        before_work,
+        fault,
+    )?;
     child.stdin.take();
     Ok(child)
 }
 
+/// Stage a producer, then open its payload gate through the caller's final authorization.
+/// Captures retain the pipe, since some producers also receive framed input after the gate.
 pub(super) fn launch_in(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
-) -> io::Result<Child> {
-    launch_checked(start, scratch, |_| Ok(()))
+    deadline: Option<std::time::Instant>,
+    prepare: impl FnOnce(u32) -> fast_gate_diag::Result<()>,
+    before_work: impl FnOnce(
+        &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>,
+    fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
+) -> fast_gate_diag::Result<Child> {
+    let mut child = launching(|| stage(start, scratch)).map_err(|e| fault(&e))?;
+    let pid = child.id();
+    let result = prepare(pid).and_then(|()| {
+        let _held = super::lock(&LAUNCH);
+        can_authorize(deadline).map_err(|e| fault(&e))?;
+        before_work(&mut || {
+            can_authorize(deadline).map_err(|e| fault(&e))?;
+            child
+                .stdin
+                .as_mut()
+                .ok_or_else(|| fault(&io::Error::other("the producer has no gate pipe")))?
+                .write_all(b"start\n")
+                .map_err(|e| fault(&e))
+        })
+    });
+    if let Err(why) = result {
+        child.stdin.take();
+        if let Err(cleanup) = reap(child) {
+            block_launches();
+            return Err(fault(&io::Error::other(format!(
+                "{}; {cleanup}",
+                why.cause
+            ))));
+        }
+        return Err(why);
+    }
+    Ok(child)
 }
 
-fn launch_checked(
+fn can_authorize(deadline: Option<std::time::Instant>) -> io::Result<()> {
+    if STOPPING.load(Ordering::SeqCst) || launches_blocked() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if deadline.is_some_and(|at| std::time::Instant::now() >= at) {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(())
+}
+
+fn refuse(mut child: Child, why: io::Error) -> io::Error {
+    drop(child.stdin.take());
+    if let Err(cleanup) = reap(child) {
+        block_launches();
+        return io::Error::other(format!("{why}; {cleanup}"));
+    }
+    why
+}
+
+fn stage(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
-    before_work: impl FnOnce(u32) -> io::Result<()>,
 ) -> io::Result<Child> {
-    launching(|| {
-        if launches_blocked() {
-            return Err(io::Error::other(
-                "an earlier producer's retirement could not be confirmed",
-            ));
-        }
-        acknowledge(start()?, scratch, before_work)
-    })
+    if launches_blocked() {
+        return Err(io::Error::other(
+            "an earlier producer's retirement could not be confirmed",
+        ));
+    }
+    let child = start()?;
+    let pid = child.id() as i32;
+    with_children(|c| {
+        c.insert(pid);
+    });
+    if child.stdin.is_some()
+        && let Err(why) = record_group(pid, scratch)
+    {
+        return Err(refuse(child, why));
+    }
+    Ok(child)
 }
 
 pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
@@ -160,30 +239,6 @@ pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
         hold_if_stopping();
     }
     work()
-}
-
-fn acknowledge(
-    mut child: Child,
-    scratch: Option<&std::path::Path>,
-    before_work: impl FnOnce(u32) -> io::Result<()>,
-) -> io::Result<Child> {
-    let pid = child.id() as i32;
-    with_children(|c| {
-        c.insert(pid);
-    });
-    if let Some(pipe) = child.stdin.as_mut()
-        && let Err(why) = record_group(pid, scratch)
-            .and_then(|()| before_work(pid as u32))
-            .and_then(|()| pipe.write_all(b"start\n"))
-    {
-        drop(child.stdin.take());
-        if let Err(cleanup) = reap(child) {
-            block_launches();
-            return Err(io::Error::other(format!("{why}; {cleanup}")));
-        }
-        return Err(why);
-    }
-    Ok(child)
 }
 
 fn record_group(pid: i32, scratch: Option<&std::path::Path>) -> io::Result<()> {
@@ -238,22 +293,24 @@ pub fn reap(mut child: Child) -> Result<(), String> {
     let pid = child.id() as i32;
     let mut result = Ok(());
     let gone = scope::wait(std::time::Duration::from_secs(5), || {
-        with_children(|children| match child.try_wait() {
-            Ok(Some(_)) => {
-                children.remove(&pid);
-                true
-            }
-            Ok(None) => {
-                if let Err(e) = child.kill() {
-                    result = Err(format!("child {pid} could not be stopped: {e}"));
+        with_children(
+            |children| match super::writes::reaping(|| child.try_wait()) {
+                Ok(Some(_)) => {
+                    children.remove(&pid);
+                    true
                 }
-                false
-            }
-            Err(e) => {
-                result = Err(format!("child {pid} could not be reaped: {e}"));
-                true
-            }
-        })
+                Ok(None) => {
+                    if let Err(e) = child.kill() {
+                        result = Err(format!("child {pid} could not be stopped: {e}"));
+                    }
+                    false
+                }
+                Err(e) => {
+                    result = Err(format!("child {pid} could not be reaped: {e}"));
+                    true
+                }
+            },
+        )
     });
     if !gone {
         return Err(format!(
@@ -290,7 +347,7 @@ pub fn prepare_slice<E>(
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.
 pub fn own(slice: Option<&scope::RunSlice>) {
     if let Ok(mut o) = OWNED.lock() {
-        o.slice = slice.map(|s| (s.name.clone(), s.dir.clone()));
+        o.slice = slice.cloned();
         o.unguarded = slice.is_none();
     }
 }
@@ -315,7 +372,7 @@ fn stop_everything() -> bool {
         }
     };
     let ended = match o {
-        (Some((name, dir)), _) => scope::stop_named(&name, &dir),
+        (Some(slice), _) => slice.stop(),
         (None, true) => {
             let mut fault = None;
             let gone = super::retire::kill_adopted(&mut fault);
@@ -338,5 +395,88 @@ fn stop_everything() -> bool {
             );
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+    use fast_gate_diag::{Diagnostic, codes};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc::sync_channel;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn pressure_during_the_launch_lock_wait_refuses_the_payload() {
+        let scratch = tempfile::tempdir().expect("private launch scratch");
+        let marker = scratch.path().join("payload-ran");
+        let pressure = AtomicBool::new(false);
+        let (staged, ready) = sync_channel(0);
+        let (resume, move_to_gate) = sync_channel(0);
+        let (released, previous_lock_released) = sync_channel(0);
+        let fault = |error: &io::Error| {
+            Box::new(Diagnostic::error(
+                &codes::run::CANNOT_START,
+                error.to_string(),
+            ))
+        };
+        std::thread::scope(|scope| {
+            let marker = &marker;
+            let pressure = &pressure;
+            let scratch = scratch.path();
+            let start = scope.spawn(move || {
+                launch_in(
+                    || {
+                        Command::new("sh")
+                            .args([
+                                "-c",
+                                "read -r word && test \"$word\" = start && : > \"$1\"",
+                                "fixture",
+                            ])
+                            .arg(marker)
+                            .process_group(0)
+                            .stdin(Stdio::piped())
+                            .spawn()
+                    },
+                    Some(scratch),
+                    Some(Instant::now() + Duration::from_secs(10)),
+                    |_| {
+                        assert!(!pressure.load(Ordering::Relaxed), "room at preflight");
+                        staged.send(()).unwrap();
+                        move_to_gate.recv().unwrap();
+                        Ok(())
+                    },
+                    |allow| {
+                        previous_lock_released.recv().unwrap();
+                        assert!(
+                            LAUNCH.try_lock().is_err(),
+                            "the final read must be inside the gate"
+                        );
+                        if pressure.load(Ordering::Relaxed) {
+                            Err(Box::new(Diagnostic::error(
+                                &codes::queue::FLOOR_BROKEN,
+                                "fixture reserve fell",
+                            )))
+                        } else {
+                            allow()
+                        }
+                    },
+                    fault,
+                )
+            });
+            ready.recv().unwrap();
+            let held = super::super::lock(&LAUNCH);
+            resume.send(()).unwrap();
+            pressure.store(true, Ordering::Relaxed);
+            drop(held);
+            released.send(()).unwrap();
+            let why = start
+                .join()
+                .unwrap()
+                .expect_err("pressure refuses the gated producer");
+            assert_eq!(why.code.id, codes::queue::FLOOR_BROKEN.id);
+            assert!(!marker.exists(), "a producer ran after admission changed");
+        });
     }
 }

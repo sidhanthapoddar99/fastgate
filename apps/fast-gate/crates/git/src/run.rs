@@ -130,15 +130,17 @@ pub fn nul_paths(bytes: &[u8]) -> fast_gate_diag::Result<Vec<String>> {
     bytes
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
-        .map(|p| {
-            String::from_utf8(p.to_vec()).map_err(|_| {
-                fail(
-                    &codes::git::PATH_NOT_UTF8,
-                    format!("`{}` is not UTF-8", String::from_utf8_lossy(p)),
-                )
-            })
-        })
+        .map(path_string)
         .collect()
+}
+
+pub fn path_string(path: &[u8]) -> fast_gate_diag::Result<String> {
+    String::from_utf8(path.to_vec()).map_err(|_| {
+        fail(
+            &codes::git::PATH_NOT_UTF8,
+            format!("`{}` is not UTF-8", String::from_utf8_lossy(path)),
+        )
+    })
 }
 
 /// The first line of a command's output, without its newline.

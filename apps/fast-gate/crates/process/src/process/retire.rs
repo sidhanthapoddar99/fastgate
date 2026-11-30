@@ -7,13 +7,29 @@ use std::time::Duration;
 const KILL_WAIT: Duration = Duration::from_secs(5);
 
 pub fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
+    slice_reaping(slice, grace, || Ok(()))
+}
+
+/// Drain adopted children before polling a guarded subtree. A scope can remain
+/// populated until the subreaper waits for a process that has already exited.
+pub fn slice_reaping(
+    slice: &Slice,
+    grace: Duration,
+    mut sweep: impl FnMut() -> Result<(), String>,
+) -> (Retire, Option<String>) {
     let mut fault = None;
-    if scope::wait(grace, || observe(slice.retired(), &mut fault)) {
+    let mut retired = || {
+        if let Err(why) = sweep() {
+            fault.get_or_insert(why);
+        }
+        observe(slice.retired(), &mut fault)
+    };
+    if scope::wait(grace, &mut retired) {
         return (Retire::Clean, fault);
     }
     let gone = scope::wait(KILL_WAIT, || {
         slice.kill();
-        observe(slice.retired(), &mut fault)
+        retired()
     });
     (
         if gone {

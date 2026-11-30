@@ -10,6 +10,7 @@ mod capture;
 use super::open;
 use super::project::{Project, project};
 use super::show::duration;
+use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -33,6 +34,7 @@ pub fn command() -> Command {
              behind are stopped a few seconds after it exits. Under --json its output goes to a \
              log file the report names. The project is the one around the current folder.",
         )
+        .arg(config_file_arg())
         .arg(Arg::new("threads").long("threads").value_name("N|MIN-MAX").default_value("1")
             .help("Threads to ask for: a count, or a range to take as many as fit"))
         .arg(Arg::new("memory").long("memory").value_name("SIZE")
@@ -78,9 +80,19 @@ struct Report {
 }
 
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (home, queue, mut warnings) = open()?;
-    let project = project(&queue, &home, &mut warnings)?;
+    let (_home, mut queue, mut warnings) = open()?;
+    let project = project(&queue, m, &mut warnings)?;
     let request = request(&project, m)?;
+    let cwd = std::env::current_dir().map_err(|error| {
+        Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            format!("the current directory is unreadable: {error}"),
+        )
+    })?;
+    queue
+        .disk_paths
+        .extend(fast_gate_run::builds::output_env(&cwd, |_| None));
+    queue.disk_paths.push(cwd);
     let wait = if m.get_flag("no-wait") {
         Wait::No
     } else {
@@ -99,7 +111,11 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         &mut lease,
         &argv,
         output.as_deref(),
-        if wait == Wait::No { StartWait::No } else { StartWait::Unlimited },
+        if wait == Wait::No {
+            StartWait::No
+        } else {
+            StartWait::Unlimited
+        },
         std::os::unix::net::UnixStream::try_clone,
     )?;
     // The log is kept for a week from now, when its run is known to have ended.
@@ -285,6 +301,7 @@ fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
             alone: false,
         },
         cap: project.cap,
+        checkout_cap: project.checkout_cap,
     })
 }
 
@@ -399,6 +416,7 @@ mod tests {
                 reserve_cpu: Amount::Count(0),
                 reserve_memory: Amount::Count(0),
                 memory_floor: Amount::Count(1),
+                disk_floor: Amount::Count(0),
                 edit_lane: 0,
                 starve_after: std::time::Duration::from_secs(600),
             },
@@ -423,6 +441,7 @@ mod tests {
                         alone: false,
                     },
                     cap: Default::default(),
+                    checkout_cap: Default::default(),
                 },
                 Wait::No,
                 &mut |_| {},
@@ -430,9 +449,13 @@ mod tests {
             .expect("admitted");
         let marker = dir.path().join("ran");
         let argv = ["touch".into(), marker.clone().into_os_string()];
-        let d = launch(&mut lease, &argv, Some(&dir.path().join("out")), StartWait::No, |_| {
-            Err(std::io::Error::other("duplicate descriptor failed"))
-        })
+        let d = launch(
+            &mut lease,
+            &argv,
+            Some(&dir.path().join("out")),
+            StartWait::No,
+            |_| Err(std::io::Error::other("duplicate descriptor failed")),
+        )
         .expect_err("log duplication must fail before spawn");
         assert_eq!(d.0[0].code.id, code::QUEUE_IO.id);
         assert!(d.0[0].cause.contains("duplicate descriptor failed"));

@@ -11,10 +11,10 @@
 //! could not be read or signalled, `left <n>` for processes ended after the command exited, and
 //! last `end <wait status>`. A missing `end` means the command's end is not known.
 
-use super::ack::AckFile;
-use super::handoff::{ExecProof, Handoff};
+use super::ack::{AckFile, StartNote, StartNotes};
+use super::handoff::{ExecProof, Handoff, Pending};
 use super::temp::{self, Owner, TempRun};
-use super::{StartWait, Watch, ack_name};
+use super::{StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use crate::scope::{HeldUnit, Slice};
@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Where the run's processes are, which decides what the launcher signals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub(super) fn args(
     slice: Option<&Path>,
     own_group: bool,
     seq: u64,
-    wait: StartWait,
+    wait: StartWindow,
 ) -> Vec<OsString> {
     let tree = match (slice, own_group) {
         (Some(dir), _) => Tree::Slice(dir.to_path_buf()),
@@ -112,9 +112,9 @@ pub(super) fn args(
         tree.arg(),
         seq.to_string().into(),
         match wait {
-            StartWait::No => "-".into(),
-            StartWait::For(cap) => format!("{}:{}", cap.as_secs(), cap.subsec_nanos()).into(),
-            StartWait::Unlimited => "+".into(),
+            StartWindow::No => "-".into(),
+            StartWindow::Until(cap) => format!("{}:{}", cap.as_secs(), cap.subsec_nanos()).into(),
+            StartWindow::Unlimited => "+".into(),
         },
     ]
 }
@@ -126,7 +126,7 @@ pub(super) struct Call {
     pub(super) registration: Registration,
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
-    wait: StartWait,
+    wait: StartWindow,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
@@ -178,17 +178,17 @@ impl Call {
     }
 }
 
-fn start_wait(arg: &str) -> Option<StartWait> {
+fn start_wait(arg: &str) -> Option<StartWindow> {
     Some(match arg {
-        "-" => StartWait::No,
-        "+" => StartWait::Unlimited,
+        "-" => StartWindow::No,
+        "+" => StartWindow::Unlimited,
         cap => {
             let (seconds, nanos) = cap.split_once(':')?;
             let nanos = nanos.parse().ok()?;
             if nanos >= 1_000_000_000 {
                 return None;
             }
-            StartWait::For(Duration::new(seconds.parse().ok()?, nanos))
+            StartWindow::Until(Duration::new(seconds.parse().ok()?, nanos))
         }
     })
 }
@@ -300,6 +300,7 @@ struct Attached {
 pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
     pub(super) units: Option<[HeldUnit; 2]>,
+    scope_owner: crate::scope::SliceOwnership,
 }
 
 impl Call {
@@ -312,60 +313,147 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
-        let check = self.wait.check(
-            || self.check_start(store, asked),
-            || {
-                ack.line("waiting-memory")
-                    .map_err(|e| crate::store::io(&self.ack, "marked as waiting for memory", &e))
-            },
-        );
-        let Some((a, record)) = check.map_err(|d| d.cause)? else {
+        let deadline = self.wait.deadline().map_err(|d| d.cause)?;
+        let prepared =
+            crate::bounded_io::within(deadline, || self.prepare(store, asked, temp_root, deadline));
+        let Some(resources) = prepared.map_err(|why| timed_why(deadline, why))? else {
             return Ok(None);
         };
-        let temp = match (&self.tree, temp_root) {
-            (Tree::Child, None) => None,
-            (tree, Some(root)) => {
-                let owner = match tree {
-                    Tree::Slice(dir) => Owner::Slice(dir.clone()),
-                    Tree::Group => {
-                        let (pid, birth) = procs::this_process().map_err(|d| d.cause)?;
-                        Owner::Group(pid, birth)
-                    }
-                    Tree::Child => return Err("an inherited launch has its own temp root".into()),
-                };
-                let budget = self.attach(store, &a, record)?;
-                Some(
-                    TempRun::start(root, self.registration.clone(), owner, budget).map_err(
-                        |e| format!("private RAM temporary space could not be claimed: {e}"),
-                    )?,
-                )
+        let (child, pending) = self.spawn_gate(&resources, deadline)?;
+        let grant = self.grant(store, asked, ack, pending, deadline, &resources.scope_owner);
+        match grant {
+            Ok(Some(proof)) => Ok(Some(Attached {
+                child,
+                proof,
+                resources,
+            })),
+            outcome => {
+                super::handoff::stop(child);
+                outcome.map(|_| None)
             }
+        }
+    }
+
+    fn prepare(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+        temp_root: Option<&Path>,
+        deadline: Option<Instant>,
+    ) -> Result<Option<Resources>, String> {
+        let a = store.admission_for_start(deadline).map_err(|d| d.cause)?;
+        let Some(record) = self.start_registration(store, asked).map_err(|d| d.cause)? else {
+            return Ok(None);
+        };
+        let owner = self.prepare_owned(store)?;
+        a.release().map_err(|e| e.to_string())?;
+        let temp = match (owner, temp_root) {
+            (None, None) => None,
+            (Some((owner, budget)), Some(root)) => Some(
+                TempRun::start(root, self.registration.clone(), owner, budget).map_err(|e| {
+                    format!("private RAM temporary space could not be claimed: {e}")
+                })?,
+            ),
             _ => return Err("private RAM temporary space was not prepared".into()),
         };
-        let units = match &self.tree {
-            Tree::Slice(dir) => Some(
-                Slice::from_dir(dir)
-                    .ok_or("invalid launch slice")?
-                    .hold_launcher_units()?,
-            ),
-            _ => None,
+        let (units, scope_owner) = match &self.tree {
+            Tree::Slice(dir) => {
+                let slice = Slice::from_dir(dir).ok_or("invalid launch slice")?;
+                let owner = slice.bind_ownership(&record.slice_ownership)?;
+                let units = slice.hold_launcher_units(&owner)?;
+                (Some(units), owner)
+            }
+            _ => (None, crate::scope::SliceOwnership::Unverified),
         };
-        let attached = self.spawn_payload(Resources { temp, units })?;
-        drop(a);
-        Ok(Some(attached))
+        Ok(Some(Resources {
+            temp,
+            units,
+            scope_owner,
+        }))
+    }
+
+    fn grant(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+        ack: &mut AckFile,
+        pending: Pending,
+        deadline: Option<Instant>,
+        scope_owner: &crate::scope::SliceOwnership,
+    ) -> Result<Option<ExecProof>, String> {
+        let mut notes = StartNotes::new(ack, &self.ack);
+        let wait = self.wait != StartWindow::No;
+        let check = super::check_start(
+            deadline,
+            wait,
+            |deadline| {
+                let result = self.check_start(store, asked, deadline, scope_owner, &mut notes);
+                if wait && matches!(&result, Err(d) if d.code.id == code::WOULD_WAIT.id) {
+                    notes.publish(StartNote::Waiting)?;
+                }
+                result
+            },
+            || Ok(()),
+        );
+        let Some(a) = check.map_err(|d| d.cause)? else {
+            return Ok(None);
+        };
+        super::check_time(deadline, None).map_err(|d| d.cause)?;
+        if asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        // The final authorization byte and the memory/cancel decision share admission.
+        let proof = pending.authorize().map_err(|e| e.to_string())?;
+        a.release().map_err(|e| e.to_string())?;
+        Ok(Some(proof))
     }
 
     fn check_start(
         &self,
         store: &Store,
         asked: &AtomicBool,
-    ) -> fast_gate_diag::Result<Option<(Admission, LaunchRecord)>> {
-        let a = store.admission()?;
+        deadline: Option<Instant>,
+        scope_owner: &crate::scope::SliceOwnership,
+        notes: &mut StartNotes<'_>,
+    ) -> fast_gate_diag::Result<Option<Admission>> {
+        // Probe outside admission on each attempt. The post-attach check refreshes memory
+        // while keeping the same bounded disk evidence under this authorization lock.
+        let disk = store.disk_observation(&self.registration)?;
+        let a = store.admission_for_start(deadline)?;
+        let Some(record) = self.start_registration(store, asked)? else {
+            return Ok(None);
+        };
+        let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
+        let read = || {
+            if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
+                store.resources_allow_start(&self.registration, watch, &disk)?;
+            }
+            Ok(())
+        };
+        read()?;
+        after_attachment(
+            || {
+                notes.publish(StartNote::Authorizing)?;
+                if self.tree != Tree::Child && record.stage == Stage::Launching {
+                    self.attach(store, &a, record, scope_owner)
+                        .map_err(start_fault)?;
+                }
+                Ok(a)
+            },
+            read,
+        )
+        .map(Some)
+    }
+
+    fn start_registration(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+    ) -> fast_gate_diag::Result<Option<LaunchRecord>> {
         store.check_pinned()?;
         let run = &self.registration.run;
-        let fault = |why: String| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
         if store.cancel_path(run) != self.cancel {
-            return Err(fault(
+            return Err(start_fault(
                 "the cancel path does not belong to this registration".into(),
             ));
         }
@@ -373,16 +461,11 @@ impl Call {
         if store.cancelled(&self.registration)? || asked.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        self.tree.confirm().map_err(fault)?;
-        let inherited_watch = self.inherited_watch(store, &record).map_err(fault)?;
-        if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref())
-            && let Err(fault) = store.memory_allows_start(&self.registration, watch)
-        {
-            a.release()
-                .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
-            return Err(fault);
+        self.tree.confirm().map_err(start_fault)?;
+        if self.tree != Tree::Child {
+            self.check_starter(store, &record).map_err(start_fault)?;
         }
-        Ok(Some((a, record)))
+        Ok(Some(record))
     }
 
     fn inherited_watch(
@@ -402,30 +485,17 @@ impl Call {
         Ok(Some(Watch::for_lease(&parent)))
     }
 
-    fn attach(
-        &self,
-        store: &Store,
-        a: &crate::store::Admission,
-        mut record: crate::store::LaunchRecord,
-    ) -> Result<u64, String> {
-        let run = &self.registration.run;
-        if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack_name(&self.ack)) {
-            return Err("the registration does not own this launch".into());
-        }
-        if crate::store::liveness(&store.lease_path(run)) != crate::store::Liveness::Alive {
-            return Err("the starter no longer holds the lease".into());
-        }
-        let supervisor = procs::this_process().map_err(|d| d.cause)?;
-        record.supervisor = Some(supervisor);
-        match &self.tree {
-            Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {}
-            Tree::Group if record.slice_dir.is_none() => {
-                record.group = Some(supervisor);
+    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, u64)>, String> {
+        let owner = match &self.tree {
+            Tree::Child => return Ok(None),
+            Tree::Group => {
+                let (pid, birth) = procs::this_process().map_err(|d| d.cause)?;
+                Owner::Group(pid, birth)
             }
-            _ => return Err("the launch record names another tree".into()),
-        }
+            Tree::Slice(dir) => Owner::Slice(dir.clone()),
+        };
         let lease = store
-            .read_lease(&store.lease_path(run))
+            .read_lease(&store.lease_path(&self.registration.run))
             .map_err(|d| d.cause)?
             .ok_or_else(|| "the launch lease disappeared".to_owned())?;
         crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
@@ -433,14 +503,64 @@ impl Call {
         if let Tree::Slice(dir) = &self.tree {
             crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
         }
-        // Publish the attached tree before forking the command. If this process dies
-        // between the write and spawn, recovery will observe an empty tree.
-        record.stage = Stage::Running;
-        store.write_launch(a, run, &record).map_err(|d| d.cause)?;
-        Ok(lease.grant.memory)
+        Ok(Some((owner, lease.grant.memory)))
     }
 
-    fn spawn_payload(&self, resources: Resources) -> Result<Attached, String> {
+    fn check_starter(&self, store: &Store, record: &LaunchRecord) -> Result<(), String> {
+        let owns_attachment = record.stage == Stage::Running
+            && procs::this_process().is_ok_and(|here| record.supervisor == Some(here));
+        if !(record.stage == Stage::Launching || owns_attachment)
+            || record.ack.as_deref() != Some(ack_name(&self.ack))
+        {
+            return Err("the registration does not own this launch".into());
+        }
+        let path = store.lease_path(&self.registration.run);
+        let holder = store
+            .read_lease(&path)
+            .map_err(|d| d.cause)?
+            .filter(|lease| lease.ticket.registration() == self.registration)
+            .ok_or("the launch lease disappeared")?
+            .ticket
+            .who;
+        let alive = procs::running(holder.pid, holder.pid_start)
+            .map_err(|why| format!("the starter could not be verified: {why}"))?;
+        if !alive || crate::store::liveness(&path) != crate::store::Liveness::Alive {
+            return Err("the starter no longer holds the lease".into());
+        }
+        Ok(())
+    }
+
+    fn attach(
+        &self,
+        store: &Store,
+        a: &Admission,
+        mut record: LaunchRecord,
+        scope_owner: &crate::scope::SliceOwnership,
+    ) -> Result<(), String> {
+        self.check_starter(store, &record)?;
+        let supervisor = procs::this_process().map_err(|d| d.cause)?;
+        record.supervisor = Some(supervisor);
+        match &self.tree {
+            Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {
+                let _owned = scope_owner.pin(dir)?;
+                record.slice_ownership = scope_owner.clone();
+            }
+            Tree::Group if record.slice_dir.is_none() => record.group = Some(supervisor),
+            _ => return Err("the launch record names another tree".into()),
+        }
+        // Publish the verified tree before the gated child can start its command.
+        record.stage = Stage::Running;
+        store
+            .write_launch(a, &self.registration.run, &record)
+            .map_err(|d| d.cause)
+    }
+
+    fn spawn_gate(
+        &self,
+        resources: &Resources,
+        deadline: Option<Instant>,
+    ) -> Result<(Child, Pending), String> {
+        super::check_time(deadline, None).map_err(|d| d.cause)?;
         let handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
         let mut cmd = handoff.command(&self.executable, &self.command);
         if let Some(temp) = &resources.temp {
@@ -453,20 +573,18 @@ impl Call {
             rustix::process::set_child_subreaper(Some(pid))
                 .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;
         }
-        let child =
-            super::handoff::spawn(cmd, super::handoff::SPAWN_TIMEOUT).map_err(|e| e.to_string())?;
-        let proof = match handoff.authorize(child.id()) {
-            Ok(proof) => proof,
+        let timeout = super::handoff::SPAWN_TIMEOUT;
+        let remaining = deadline.map_or(timeout, |end| {
+            end.saturating_duration_since(Instant::now()).min(timeout)
+        });
+        let child = super::handoff::spawn(cmd, remaining).map_err(|e| timed_why(deadline, e))?;
+        match handoff.peer(child.id(), deadline) {
+            Ok(pending) => Ok((child, pending)),
             Err(e) => {
                 super::handoff::stop(child);
-                return Err(e.to_string());
+                Err(timed_why(deadline, e))
             }
-        };
-        Ok(Attached {
-            child,
-            proof,
-            resources,
-        })
+        }
     }
 
     fn confirm_inherited(record: &crate::store::LaunchRecord) -> Result<(), String> {
@@ -480,9 +598,48 @@ impl Call {
     }
 }
 
+/// Keep the admission guard while checking a fresh sample after any attachment and receipt I/O.
+fn after_attachment<T>(
+    attach: impl FnOnce() -> fast_gate_diag::Result<T>,
+    sample: impl FnOnce() -> fast_gate_diag::Result<()>,
+) -> fast_gate_diag::Result<T> {
+    let attached = attach()?;
+    sample()?;
+    Ok(attached)
+}
+
+fn start_fault(why: String) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why))
+}
+
+fn timed_why(deadline: Option<Instant>, fault: impl std::fmt::Display) -> String {
+    super::check_time(deadline, None)
+        .err()
+        .map_or_else(|| fault.to_string(), |d| d.cause)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_in_available_memory_during_attachment_keeps_the_gate_closed() {
+        let available = std::cell::Cell::new(20 << 30);
+        let sample = || match super::super::start_block(available.get(), 10 << 30, None) {
+            Some(why) => Err(Box::new(Diagnostic::error(&code::WOULD_WAIT, why))),
+            None => Ok(()),
+        };
+        assert!(sample().is_ok(), "the preliminary sample allows startup");
+        let result = after_attachment(
+            || {
+                available.set(5 << 30);
+                Ok("attached gate")
+            },
+            sample,
+        );
+        let stopped = result.expect_err("the attached gate cannot be authorized");
+        assert_eq!(stopped.code.id, code::WOULD_WAIT.id);
+    }
 
     #[test]
     fn a_launcher_outside_its_tree_says_so() {
@@ -510,7 +667,7 @@ mod tests {
             Some(Path::new("/sys/x")),
             true,
             1,
-            StartWait::No,
+            StartWindow::No,
         );
         v.extend(["1", "/bin/true", "--", "true"].map(Into::into));
         let call = Call::parse(&v).expect("parses");

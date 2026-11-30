@@ -1,8 +1,7 @@
 //! The floor while a run works: its command is ended when available memory falls below the floor,
 //! or cannot be read, after the run was admitted.
 
-use super::{helper, id, serial};
-use fast_gate_queue::store::Stage;
+use super::{helper, serial};
 use fast_gate_queue::{Class, Ended, Launch, Wait};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -16,28 +15,33 @@ fn run_then(dir: &Path, change: impl FnOnce(&Path) + Send + 'static) -> (Ended, 
     q.meminfo = meminfo.clone();
     let request = helper::request("r", "p", Class::Suite, 1);
     let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("a lease");
-    let began = Instant::now();
-    let Launch::Started(started) = lease
-        .launch(&["sleep".into(), "30".into()], |_| {})
-        .expect("launch")
-    else {
+    let ready = dir.join("payload-started");
+    let payload = [
+        "sh".into(),
+        "-c".into(),
+        r#": > "$1" && exec sleep 30"#.into(),
+        "floor-fixture".into(),
+        ready.clone().into_os_string(),
+    ];
+    let Launch::Started(started) = lease.launch(&payload, |_| {}).expect("launch") else {
         panic!("no cancel was asked for");
     };
-    let store = q.store.clone();
     let watcher = std::thread::spawn(move || {
-        let end = Instant::now() + Duration::from_secs(10);
-        while store
-            .launch_record(&id("r"))
-            .expect("a readable record")
-            .is_none_or(|r| r.stage != Stage::Running)
-        {
-            assert!(Instant::now() < end, "the command never started");
+        // The launch record can say Running while the payload is still gated.
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ready.is_file() {
+            assert!(
+                Instant::now() < end,
+                "the payload never wrote its start marker"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
+        let began = Instant::now();
         change(&meminfo);
+        began
     });
     let finished = started.wait().expect("the run ends");
-    watcher.join().expect("the watcher");
+    let began = watcher.join().expect("the watcher");
     (finished.ended, began.elapsed())
 }
 

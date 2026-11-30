@@ -11,6 +11,8 @@
 
 pub mod admit;
 mod bounded_io;
+pub mod builds;
+pub mod disk;
 pub mod history;
 pub mod lanes;
 pub mod launch;

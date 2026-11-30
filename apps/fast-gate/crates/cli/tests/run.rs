@@ -36,6 +36,23 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
 }
 
 #[test]
+fn a_target_reports_the_source_and_value_of_its_write_charge() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let target = &doc["targets"][0];
+    assert!(
+        matches!(
+            target["write_source"].as_str(),
+            Some("getrusage" | "io.stat")
+        ),
+        "{doc}",
+    );
+    assert!(target["write_bytes"].is_u64(), "{doc}");
+    assert!(target["write_reason"].is_null(), "{doc}");
+}
+
+#[test]
 fn one_queue_lease_covers_build_and_test() {
     let s = Sample::new();
     let config = r#"
@@ -572,6 +589,7 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
     assert!(
         std::fs::read_dir(root)
             .expect("scratch root")
-            .all(|entry| !entry.expect("entry").file_type().expect("type").is_dir())
+            .all(|entry| !entry.expect("entry").file_type().expect("type").is_dir()),
+        "{doc}"
     );
 }

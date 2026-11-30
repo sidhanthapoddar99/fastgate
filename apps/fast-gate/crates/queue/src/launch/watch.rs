@@ -13,59 +13,99 @@ pub enum StartWait {
     Unlimited,
 }
 
-impl StartWait {
-    pub(crate) fn until(deadline: Option<Instant>) -> Self {
-        match deadline {
-            Some(at) => Self::For(at.saturating_duration_since(Instant::now())),
-            None => Self::Unlimited,
-        }
-    }
+/// A timeout stamped by the starter, carried unchanged across exec on the monotonic clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartWindow {
+    No,
+    Until(Duration),
+    Unlimited,
+}
 
-    /// Checks under the caller's admission transaction. That transaction must be released
-    /// before returning a memory wait, so cancellations and other runs can use it.
-    pub(crate) fn check<T>(
-        self,
-        mut check: impl FnMut() -> GateResult<T>,
-        notify: impl FnOnce() -> GateResult<()>,
-    ) -> GateResult<T> {
-        let began = Instant::now();
-        let mut fault = match check() {
-            Err(d) if d.code.id == code::WOULD_WAIT.id => d,
-            done => return done,
-        };
-        let deadline = match self {
-            Self::No => return Err(fault),
-            Self::Unlimited => None,
-            Self::For(cap) => Some(began.checked_add(cap).ok_or_else(|| {
-                Diagnostic::error(&code::COMMAND_NOT_RUN, "the memory wait limit is too large")
-            })?),
-        };
-        notify()?;
-        loop {
-            let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
-            std::thread::sleep(left.map_or(crate::Wait::POLL, |d| d.min(crate::Wait::POLL)));
-            if deadline.is_some_and(|at| Instant::now() >= at) {
-                return Err(memory_deadline(&fault));
+impl StartWait {
+    pub(super) fn begin(self) -> GateResult<StartWindow> {
+        let window = match self {
+            Self::No => StartWindow::No,
+            Self::For(cap) => {
+                StartWindow::Until(monotonic().checked_add(cap).ok_or_else(clock_limit)?)
             }
-            match check() {
-                Err(d) if d.code.id == code::WOULD_WAIT.id => fault = d,
-                Ok(_) if deadline.is_some_and(|at| Instant::now() >= at) => {
-                    return Err(memory_deadline(&fault));
-                }
-                done => return done,
-            }
+            Self::Unlimited => StartWindow::Unlimited,
+        };
+        window.deadline()?;
+        Ok(window)
+    }
+}
+
+impl StartWindow {
+    pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
+        let now = Instant::now();
+        match self {
+            Self::Until(at) => now
+                .checked_add(at.saturating_sub(monotonic()))
+                .map(Some)
+                .ok_or_else(clock_limit),
+            Self::No | Self::Unlimited => Ok(None),
         }
     }
 }
 
-fn memory_deadline(fault: &Diagnostic) -> Box<Diagnostic> {
+fn clock_limit() -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::COMMAND_NOT_RUN,
-        format!(
-            "the start deadline expired while waiting for memory: {}",
-            fault.cause
-        ),
+        "the start time limit is too large for the monotonic clock",
     ))
+}
+
+fn monotonic() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+
+/// Poll without holding admission between attempts. Each attempt checks the remaining time
+/// before obtaining permission and must check again immediately before authorizing its payload.
+pub(crate) fn check_start<T>(
+    deadline: Option<Instant>,
+    wait: bool,
+    mut check: impl FnMut(Option<Instant>) -> GateResult<T>,
+    notify: impl FnOnce() -> GateResult<()>,
+) -> GateResult<T> {
+    let mut why = None;
+    let mut notify = Some(notify);
+    loop {
+        check_time(deadline, why.as_deref())?;
+        let result = crate::bounded_io::within(deadline, || check(deadline));
+        if let Err(d) = &result
+            && d.code.id == code::WOULD_WAIT.id
+        {
+            if !wait {
+                return result;
+            }
+            why = Some(d.cause.clone());
+        }
+        check_time(deadline, why.as_deref())?;
+        if !matches!(&result, Err(d) if d.code.id == code::WOULD_WAIT.id) {
+            return result;
+        }
+        if let Some(notify) = notify.take() {
+            notify()?;
+        }
+        let poll = deadline.map_or(crate::Wait::POLL, |end| {
+            end.saturating_duration_since(Instant::now())
+                .min(crate::Wait::POLL)
+        });
+        std::thread::sleep(poll);
+    }
+}
+
+pub(crate) fn check_time(deadline: Option<Instant>, why: Option<&str>) -> GateResult<()> {
+    if deadline.is_none_or(|end| Instant::now() < end) {
+        return Ok(());
+    }
+    let mut cause = "the start deadline expired while waiting for resources".to_owned();
+    if let Some(why) = why {
+        cause.push_str(": ");
+        cause.push_str(why);
+    }
+    Err(Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, cause)))
 }
 
 /// The memory gate for new work that already has its share.
@@ -171,31 +211,39 @@ mod tests {
             Some(why) => Err(Box::new(Diagnostic::error(&code::WOULD_WAIT, why))),
             None => Ok("the payload may start"),
         };
-        let started = StartWait::For(Duration::from_secs(5))
-            .check(ready, || {
+        let started = check_start(
+            StartWait::For(Duration::from_secs(5))
+                .begin()
+                .expect("window")
+                .deadline()
+                .expect("deadline"),
+            true,
+            |_| ready(),
+            || {
                 assert!(ready().expect_err("blocked").cause.contains("12.95%"));
                 pressure.set(Some(0.0));
                 Ok(())
-            })
-            .expect("pressure recovered");
+            },
+        )
+        .expect("pressure recovered");
         assert_eq!(started, "the payload may start");
     }
 
     #[test]
     fn a_memory_wait_at_its_deadline_returns_exit_three_with_the_reason() {
-        let fault = StartWait::For(Duration::ZERO)
-            .check(
-                || {
-                    Err::<(), _>(Box::new(Diagnostic::error(
-                        &code::WOULD_WAIT,
-                        "still blocked",
-                    )))
-                },
-                || Ok(()),
-            )
-            .expect_err("expired");
+        let fault = check_start::<()>(
+            StartWait::For(Duration::ZERO)
+                .begin()
+                .expect("window")
+                .deadline()
+                .expect("deadline"),
+            true,
+            |_| panic!("an expired first sample must not run"),
+            || panic!("an expired first sample must not wait"),
+        )
+        .expect_err("expired");
         assert_eq!(fault.exit_code(), 3);
-        assert!(fault.cause.contains("deadline expired") && fault.cause.contains("still blocked"));
+        assert!(fault.cause.contains("start deadline expired"));
     }
 
     #[test]

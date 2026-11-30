@@ -25,15 +25,21 @@ fn claim_helper() {
         locks: Default::default(),
         alone: false,
     };
+    let repo = fast_gate_git::Repo::open(&std::env::current_dir().expect("working directory"))
+        .expect("the enclosing checkout");
+    let project = fast_gate_home::ProjectId::from_git_common_dir(
+        &repo.common_dir().expect("the repository's common folder"),
+    );
     let request = Request {
         run: RunId::generate(),
-        project: "p".into(),
-        worktree: home.clone(),
+        project: project.as_str().to_owned(),
+        worktree: repo.top,
         target: "db".into(),
         class: Class::Edit,
         priority: Priority::Normal,
         ask: ask.connections("pg-test", 2, 4).expect("a pool"),
         cap: Cap::default(),
+        checkout_cap: Default::default(),
     };
     let code = match queue.admit(request, Wait::No, &mut |_| {}) {
         Ok(lease) => {
@@ -56,6 +62,7 @@ fn helper_queue(home: &std::path::Path) -> fast_gate_queue::Queue {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Amount::Count(0),
         memory_floor: Amount::Count(1),
+        disk_floor: Amount::Count(0),
         edit_lane: 99,
         starve_after: Duration::from_secs(600),
     };
@@ -155,4 +162,126 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
         .filter_map(|d| d["code"].as_str())
         .collect();
     assert!(codes.contains(&"FG8020"), "{doc:#}");
+}
+
+#[test]
+fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = sample();
+    let root = s.dir.path();
+    fs::write(
+        s.home.path().join("fastgate/config.toml"),
+        format!("{GLOBAL}disk-floor = '1MiB'\n"),
+    )
+    .expect("disk floor");
+    fs::create_dir(root.join(".cargo")).expect("Cargo configuration");
+    // The proc mount supplies a deterministic zero-capacity destination. The fake Cargo would
+    // create output only in this test directory if an unguarded producer starts.
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[build]\ntarget-dir = '/proc'\n",
+    )
+    .expect("volume");
+    fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
+    let tool = root.join("cargo");
+    fs::write(
+        &tool,
+        "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexit 1\n",
+    )
+    .expect("tool");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("executable");
+    fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            r#"
+[target.rust-fixture]
+runner = "cargo-test"
+manifest = "Cargo.toml"
+env = {{ PATH = {:?} }}
+"#,
+            root
+        ),
+    )
+    .expect("runner");
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--memory",
+        "32MiB",
+        "--",
+        env!("CARGO_BIN_EXE_fast-gate"),
+        "run",
+        "rust-fixture",
+    ]);
+    assert_ne!(code(&out), 0, "nested run was blocked");
+    let diagnostic = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+    assert!(
+        diagnostic.contains("/proc") && diagnostic.contains("disk floor"),
+        "{diagnostic}"
+    );
+    assert!(!root.join("cargo-producer-started").exists());
+}
+
+#[test]
+fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = sample();
+    let root = s.dir.path();
+    fs::write(
+        s.home.path().join("fastgate/config.toml"),
+        format!("{GLOBAL}disk-floor = '1MiB'\n"),
+    )
+    .expect("disk floor");
+    fs::create_dir(root.join(".cargo")).expect("Cargo config");
+    fs::create_dir(root.join("src")).expect("native source");
+    fs::write(root.join("src/lib.rs"), "#[test] fn example() {}\n").expect("native test");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = 'tmpdir-fixture'\nedition = '2024'\n",
+    )
+    .expect("manifest");
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[env.TMPDIR]\nvalue = '/proc'\nforce = true\n",
+    )
+    .expect("destination with no usable bytes");
+    let path = std::env::join_paths(std::iter::once(root.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
+    ))
+    .expect("tool path");
+    let tool = root.join("cargo");
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexec \"{}\" \"$@\"\n",
+            env!("CARGO")
+        ),
+    )
+    .expect("Cargo start marker");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("executable");
+    fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            r#"
+[target.rust-fixture]
+runner = "cargo-test"
+manifest = "Cargo.toml"
+env = {{ PATH = {:?}, TMPDIR = "/tmp" }}
+"#,
+            path.to_str().expect("UTF-8 path")
+        ),
+    )
+    .expect("native runner");
+    let (doc, out) = s.json(&["run", "rust-fixture"]);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    let diagnosis = doc["diagnostics"].to_string();
+    assert!(
+        diagnosis.contains("/proc") && diagnosis.contains("disk floor"),
+        "{doc:#}"
+    );
+    assert!(!root.join("cargo-producer-started").exists());
 }

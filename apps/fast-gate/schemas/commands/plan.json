@@ -199,7 +199,10 @@
             "outside-root",
             "no-target-reached",
             "full-run",
-            "follows"
+            "unverified-input",
+            "tracked-link-changed",
+            "follows",
+            "tool-config"
           ]
         },
         "rule": {

@@ -18,6 +18,18 @@ use std::path::{Path, PathBuf};
 
 const FIRST_MEMORY: u64 = 4 << 30;
 
+pub(super) fn verify_scope(
+    queue: &Queue,
+    lease: &Lease,
+    loaded: &Loaded,
+    id: &ProjectId,
+) -> Result<PathBuf, Failure> {
+    let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
+    let checkout = project::checkout_root(loaded)?;
+    lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?;
+    Ok(checkout)
+}
+
 pub(super) fn unleased() -> Failure {
     fault("the runner could not verify its enclosing lease")
 }
@@ -39,6 +51,27 @@ impl Reserved {
         Ok(Self { lease, slice })
     }
 
+    pub(super) fn build_cache(
+        &self,
+        home: &Path,
+    ) -> Result<fast_gate_queue::builds::Cache, String> {
+        let global = fast_gate_config::load_global(home).map_err(|faults| {
+            faults.first().map_or_else(
+                || "machine configuration is unreadable".into(),
+                |fault| fault.cause.clone(),
+            )
+        })?;
+        let config = global.global.builds;
+        if config.ram_budget.is_none() {
+            return Err("no machine RAM build budget is set".into());
+        }
+        let machine = fast_gate_queue::machine::probe().map_err(|d| d.cause)?;
+        let budget = config
+            .budget_bytes(machine.memory_total)
+            .ok_or("the machine RAM build budget is zero")?;
+        self.lease.ram_builds(budget)
+    }
+
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
     }
@@ -52,10 +85,14 @@ struct ShareOf {
 
 impl Machine for Reserved {
     fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>> {
+        use fast_gate_process::process::owned::WorkPhase;
+        let check = self.lease.work_check();
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
             slice: self.slice.clone(),
-            work_check: std::rc::Rc::new(self.lease.work_check()),
+            work_check: std::rc::Rc::new(move |phase, deadline, allow| {
+                check(phase == WorkPhase::Preflight, deadline, allow)
+            }),
         }))
     }
 }
@@ -75,8 +112,8 @@ impl Share for ShareOf {
 
     fn hold_unit(&self) -> Option<fast_gate_run::machine::HoldUnit> {
         self.slice.as_ref()?;
-        Some(|dir| {
-            let unit = fast_gate_queue::scope::HeldUnit::hold(dir)?;
+        Some(|dir, deadline| {
+            let unit = fast_gate_queue::scope::HeldUnit::hold_until(dir, deadline)?;
             let name = dir.display().to_string();
             Ok(Box::new(move || {
                 if unit.killed()? {
@@ -110,8 +147,14 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    let mut request = request(queue, &work)?;
+    let mut request = request(queue, &work, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    if queue
+        .disk_policy(&request.worktree)?
+        .is_some_and(|policy| policy.needs_reclamation())
+    {
+        fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
+    }
     let (project, target, class) = (
         request.project.clone(),
         request.target.clone(),
@@ -146,9 +189,13 @@ pub(super) fn launch(
     )
 }
 
-fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
+fn request(
+    queue: &Queue,
+    work: &Work<'_>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Request, Failure> {
     let project = work.project.as_str().to_owned();
-    let cap = project::cap(queue, work.loaded).map_err(|failure| {
+    let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
         if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
             fault(&diag.cause)
         } else {
@@ -164,16 +211,21 @@ fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
         [one] => format!("run:target:{one}"),
         _ => "run:targets".to_owned(),
     };
+    let budget = queue
+        .limits
+        .budget(&queue.machine()?)
+        .map_err(queue_fault)?;
+    let limit = cap.strictest(checkout_cap).resolved(&budget);
     let memory = queue
         .store
         .estimate(&project, &target, class)?
         .map_or(FIRST_MEMORY, |e| e.memory.max(256 << 20))
-        .min(cap.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
+        .min(limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
     Ok(Request {
         run: RunId::new(work.run_id)?,
         project,
         target,
-        worktree: work.loaded.root.clone(),
+        worktree: project::checkout_root(work.loaded)?,
         class,
         priority: Priority::Normal,
         ask: Ask {
@@ -185,6 +237,7 @@ fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
             alone: false,
         },
         cap,
+        checkout_cap,
     })
 }
 
@@ -195,12 +248,7 @@ fn supervised(
     work: &Work<'_>,
     peaks: &mut [Option<u64>],
 ) -> Result<(fast_gate_queue::Finished, bool), Failure> {
-    let exe = std::env::current_exe().map_err(output_fault)?;
-    let selected = serde_json::to_string(&work.picked.targets).map_err(output_fault)?;
-    let args: Vec<_> = std::iter::once(exe.into_os_string())
-        .chain(["__run".into(), selected.into()])
-        .chain(std::env::args_os().skip(1))
-        .collect();
+    let args = crate::frame::worker_args(&work.picked.targets).map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = work
@@ -209,12 +257,13 @@ fn supervised(
         .first()
         .and_then(|name| work.loaded.config.runs.get(name))
         .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
-    let Launch::Started(started) = lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
-        cmd.stdout(out);
-        if ctx.json {
-            cmd.stderr(std::process::Stdio::null());
-        }
-    })?
+    let Launch::Started(started) =
+        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
+            }
+        })?
     else {
         return Err(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
@@ -271,7 +320,12 @@ fn finish<'a>(
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
     if exit == 130 || interrupted {
-        return Ok(Outcome::supervised(emit::failed(ctx.json, "run", &[], 130)));
+        return Ok(Outcome::supervised(emit::failed(
+            ctx.json,
+            &ctx.path[0],
+            &[],
+            130,
+        )));
     }
     let mut stdout = String::new();
     file.rewind()
@@ -285,11 +339,12 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(ctx.json, printed, warnings, finished.temp).map(Outcome::supervised)
+    relay(ctx.json, &ctx.path[0], printed, warnings, finished.temp).map(Outcome::supervised)
 }
 
 fn relay(
     json: bool,
+    command: &str,
     mut printed: Printed,
     warnings: Vec<Diagnostic>,
     temp: Option<fast_gate_queue::launch::TempUsage>,
@@ -305,7 +360,7 @@ fn relay(
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
     if doc["exit_code"] != printed.exit
         || doc["ok"] != (printed.exit == 0)
-        || doc["command"] != "run"
+        || doc["command"] != command
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
