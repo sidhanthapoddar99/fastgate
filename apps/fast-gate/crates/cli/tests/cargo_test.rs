@@ -6,6 +6,7 @@ use common::{Sample, code, fixture, stdout};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::{Mutex, PoisonError};
 
 const CONFIG: &str = "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'rust'\n";
 const NEXTEST: &str = "[target.rust]\nrunner = 'rust'\n";
@@ -79,6 +80,14 @@ fn ignored_case() {}
 "#;
 
 fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
+    // Each test has its own queue. On one CPU they need a shared turn to run Cargo so
+    // competing fixture builds do not exhaust a real queue read deadline.
+    static SINGLE_CPU: Mutex<()> = Mutex::new(());
+    let single_cpu = std::thread::available_parallelism()
+        .expect("fixture CPU allowance")
+        .get()
+        == 1;
+    let _turn = single_cpu.then(|| SINGLE_CPU.lock().unwrap_or_else(PoisonError::into_inner));
     let command = ["run", "rust", "--json"]
         .into_iter()
         .chain(args.iter().copied())
