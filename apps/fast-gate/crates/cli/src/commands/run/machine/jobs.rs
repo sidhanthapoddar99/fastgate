@@ -131,32 +131,22 @@ impl Driver<'_, '_> {
             };
         }
         let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
-        let mut reports = reports::Reports::new(self.work);
-        for (index, target) in targets.iter().enumerate() {
-            let output = self
-                .leaf(
+        reports::assemble(
+            self.ctx,
+            self.work,
+            root.path(),
+            warnings,
+            || self.interrupt.requested(),
+            |target| {
+                self.leaf(
                     target,
                     RunId::generate(),
                     LogDirectory::Invocation(root.identity()),
                     Vec::new(),
-                )
-                .and_then(|leaf| leaf.packet(self.ctx, target));
-            let leaf = match output {
-                Ok(LeafOutcome::Report(leaf)) => leaf,
-                Ok(LeafOutcome::Abort(outcome)) => {
-                    return self.partial(reports, root.path(), warnings, Ok(outcome));
-                }
-                Err(failure) => {
-                    return self.partial(reports, root.path(), warnings, Err(failure));
-                }
-            };
-            if reports.push(leaf, &targets[index + 1..])? {
-                break;
-            }
-        }
-        reports
-            .finish(self.ctx, root.path(), warnings, None)
-            .map(Delivery::Complete)
+                )?
+                .packet(self.ctx, target)
+            },
+        )
     }
 
     fn close(&self, reason: &str) {
@@ -164,28 +154,6 @@ impl Driver<'_, '_> {
             .ledger
             .close_invocation(self.invocation, Close::Stop(reason.into()));
         let _ = self.ledger.drain_invocation(self.invocation);
-    }
-
-    fn partial(
-        &self,
-        reports: reports::Reports<'_>,
-        dir: &std::path::Path,
-        warnings: Vec<Diagnostic>,
-        stopped: Result<Outcome, Failure>,
-    ) -> Result<Delivery, Failure> {
-        let stopped = if self.interrupt.requested() {
-            emit::failed(
-                self.ctx.json,
-                "run",
-                &stopped.err().map(|failure| failure.0).unwrap_or_default(),
-                130,
-            )
-        } else {
-            emit::result(self.ctx.json, "run", stopped)
-        };
-        reports
-            .finish(self.ctx, dir, warnings, Some(stopped))
-            .map(Delivery::Incomplete)
     }
 
     fn leaf(

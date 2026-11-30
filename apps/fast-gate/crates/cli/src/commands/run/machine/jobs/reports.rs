@@ -1,6 +1,8 @@
 //! Validate the per-leaf documents and assemble one report for the original selection.
 
-use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
+use super::{
+    Ctx, Delivery, Diagnostic, Failure, LeafOutcome, Outcome, RunId, Work, fault, output_fault,
+};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, Printed};
 use crate::frame::usage_error::quote;
 use fast_gate_queue::jobs::lifecycle::Verdict;
@@ -123,14 +125,54 @@ fn valid_pass(doc: &Value) -> bool {
             .all(|status| counts[*status] == 0)
 }
 
-pub(super) struct Reports<'a> {
+/// Collect verified leaves until the selection ends or only a partial report can be shown.
+pub(super) fn assemble(
+    ctx: &Ctx<'_>,
+    work: &Work<'_>,
+    dir: &Path,
+    warnings: Vec<Diagnostic>,
+    interrupted: impl Fn() -> bool,
+    mut next_leaf: impl FnMut(&str) -> Result<LeafOutcome, Failure>,
+) -> Result<Delivery, Failure> {
+    let mut reports = Reports::new(work);
+    let targets = &work.picked.targets;
+    for (index, target) in targets.iter().enumerate() {
+        let stopped = match next_leaf(target) {
+            Ok(LeafOutcome::Report(leaf)) => match reports.push(leaf, &targets[index + 1..]) {
+                Ok(true) => break,
+                Ok(false) => continue,
+                Err(failure) => Err(failure),
+            },
+            Ok(LeafOutcome::Abort(outcome)) => Ok(outcome),
+            Err(failure) => Err(failure),
+        };
+        let printed = if interrupted() {
+            emit::failed(
+                ctx.json,
+                "run",
+                &stopped.err().map(|failure| failure.0).unwrap_or_default(),
+                130,
+            )
+        } else {
+            emit::result(ctx.json, "run", stopped)
+        };
+        return reports
+            .finish(ctx, dir, warnings, Some(printed))
+            .map(Delivery::Incomplete);
+    }
+    reports
+        .finish(ctx, dir, warnings, None)
+        .map(Delivery::Complete)
+}
+
+struct Reports<'a> {
     work: &'a Work<'a>,
     packets: Vec<Packet>,
     bytes: usize,
 }
 
 impl<'a> Reports<'a> {
-    pub(super) fn new(work: &'a Work<'a>) -> Self {
+    fn new(work: &'a Work<'a>) -> Self {
         Self {
             work,
             packets: Vec::new(),
@@ -138,7 +180,7 @@ impl<'a> Reports<'a> {
         }
     }
 
-    pub(super) fn push(&mut self, mut leaf: Packet, remaining: &[String]) -> Result<bool, Failure> {
+    fn push(&mut self, mut leaf: Packet, remaining: &[String]) -> Result<bool, Failure> {
         self.bytes = self
             .bytes
             .checked_add(leaf.bytes)
@@ -162,7 +204,7 @@ impl<'a> Reports<'a> {
         Ok(stopped)
     }
 
-    pub(super) fn finish(
+    fn finish(
         self,
         ctx: &Ctx<'_>,
         dir: &Path,
@@ -311,7 +353,7 @@ impl<'a> Reports<'a> {
             let _ = writeln!(out, "run the remaining selection with {rerun}");
         }
         if !unsettled.is_empty() {
-            let _ = writeln!(out, "no verified result for {}", unsettled.join(", "));
+            let _ = writeln!(out, "no result shown for {}", unsettled.join(", "));
             if let Some(rerun) = doc["next"][0].as_str() {
                 let _ = writeln!(out, "rerun: {rerun}");
             }
@@ -421,53 +463,4 @@ fn bound_failures(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-
-    #[test]
-    fn a_single_text_target_cannot_pass_with_another_jobs_receipt() {
-        let mut doc = passing_document();
-        doc["run_id"] = json!("another-job");
-        assert_refused(doc, false);
-    }
-
-    #[test]
-    fn a_single_json_target_cannot_pass_with_a_mismatched_row_or_count() {
-        let mut foreign = passing_document();
-        foreign["targets"][0]["name"] = json!("another-target");
-        assert_refused(foreign, true);
-
-        let mut counts = passing_document();
-        counts["targets"][0]["cases"]["selected"] = json!(2);
-        assert_refused(counts, true);
-    }
-
-    fn passing_document() -> Value {
-        let counts = json!({
-            "selected": 1, "passed": 1, "failed": 0, "not_run": 0, "unjudged": 0, "skipped": 0,
-        });
-        json!({
-            "command": "run", "ok": true, "exit_code": 0, "run_id": "job",
-            "targets": [{"name": "target", "status": "passed", "cases": counts}],
-            "cases": counts,
-            "failures": [],
-            "diagnostics": [],
-        })
-    }
-
-    fn assert_refused(document: Value, json: bool) {
-        let mut file = tempfile::tempfile().unwrap();
-        let worker = JobPacket {
-            document,
-            text: "summary: passed\n".into(),
-            diagnostics: String::new(),
-        };
-        file.write_all(&serde_json::to_vec(&worker).unwrap())
-            .unwrap();
-        let checked = Packet::read(file, &RunId::new("job").unwrap(), "target", 0, vec![], None);
-        assert!(matches!(verdict(&checked), Verdict::Unjudged(_)));
-        let result = checked.and_then(|report| report.render(json));
-        assert!(matches!(result, Err(refusal) if refusal.exit_code() == 3));
-    }
-}
+mod tests;
