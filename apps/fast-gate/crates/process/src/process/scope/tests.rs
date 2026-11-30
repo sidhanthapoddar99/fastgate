@@ -5,10 +5,10 @@ use std::io;
 use std::process::{Command, Stdio};
 
 fn run_slice(id: &str) -> RunSlice {
-    let name = format!("fastgate_{}.slice", clean(id));
+    let name = name::slice_unit(None, &name::component('r', id));
     RunSlice {
         dir: PathBuf::from("/sys/fs/cgroup/x").join(&name),
-        claim: SliceClaim::new(&name).expect("claim"),
+        claim: SliceClaim::new(&name, Some(id)).expect("claim"),
         pin: None,
         name,
     }
@@ -17,34 +17,64 @@ fn run_slice(id: &str) -> RunSlice {
 #[test]
 fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
     let run = run_slice("20261129-0830-ab");
-    assert_eq!(run.name, "fastgate_20261129_0830_ab.slice");
     let s = run.target(3);
-    assert_eq!(s.name, "fastgate_20261129_0830_ab-3.slice");
-    assert!(
-        s.dir
-            .ends_with("fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
-    );
+    assert_eq!(s.name.len() - run.name.len(), 13);
+    assert!(s.dir.ends_with(Path::new(&run.name).join(&s.name)));
     let a = s.prefix(Path::new("/m"), &[]).expect("prefix");
     let b = s.prefix(Path::new("/m"), &[]).expect("prefix");
     assert_ne!(a, b, "two scopes never share a unit name");
+    let scope = a.iter().find_map(|x| x.strip_prefix("--unit=")).unwrap();
+    assert!(name::is_component(scope, 'w'), "{a:?}");
     assert!(
         a.iter()
-            .any(|x| x == "--unit=fastgate_20261129_0830_ab_3_0"),
-        "{a:?}"
+            .any(|x| x == "--description=fast-gate 20261129-0830-ab/3")
     );
-    assert_eq!(
-        a.last().map(String::as_str),
-        Some("/x/fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
+    assert_eq!(a.last().unwrap(), &format!("/x/{}/{}", run.name, s.name));
+}
+
+#[test]
+fn a_deep_capture_refuses_by_logical_name_before_recording_or_submitting() {
+    let manager = Path::new("/sys/fs/cgroup/user-manager");
+    let mut dir = manager.to_path_buf();
+    let mut unit = None;
+    for index in 0..19 {
+        let next = name::slice_unit(unit.as_deref(), &name::component('q', &index.to_string()));
+        dir.push(&next);
+        unit = Some(next);
+        if index == 17 {
+            let ready = RunSlice::prepared(
+                "tool_last_level",
+                Some(&dir),
+                || Ok(manager.to_path_buf()),
+                |_| Ok(()),
+            )
+            .expect("the nineteenth level fits");
+            assert_eq!(ready.name.len(), 252);
+            assert!(ready.claim.description().ends_with(" tool_last_level"));
+            let fault = ready.target(0).prefix(Path::new("/m"), &[]).unwrap_err();
+            assert!(fault.contains("tool_last_level/0") && fault.contains("255"));
+        }
+    }
+    let outcome = RunSlice::prepared(
+        "tool_too_deep",
+        Some(&dir),
+        || Ok(manager.to_path_buf()),
+        |_| panic!("an invalid unit must not record any ownership"),
     );
+    assert!(matches!(
+        outcome,
+        Err(StartFailure::Unsubmitted(why)) if why.contains("tool_too_deep") && why.contains("255")
+    ));
 }
 
 #[test]
 fn a_leased_composite_target_reports_the_highest_peak_of_its_parts() {
     let dir = tempfile::tempdir().expect("fixture");
     let lease = dir.path().join("lease.slice");
-    let run = lease.join("lease-fastgate_fixture.slice");
+    let name = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
+    let run = lease.join(&name);
     for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
-        let path = run.join(format!("lease-fastgate_fixture-{suffix}.slice"));
+        let path = run.join(target_unit(&name, suffix));
         std::fs::create_dir_all(&path).expect("part slice");
         std::fs::write(path.join("memory.peak"), peak).expect("peak");
     }
@@ -181,7 +211,7 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
     let session = format!("0::/user.slice/user-{uid}.slice/session-123.scope");
     let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
     let name = format!("fastgate_login_probe_{}.slice", std::process::id());
-    let claim = SliceClaim::new(&name).expect("claim");
+    let claim = SliceClaim::new(&name, None).expect("claim");
     start_transient(&claim, client::default_deadline()).expect("real StartTransientUnit call");
     let slice = RunSlice {
         dir: dir.join(&name),
@@ -390,7 +420,7 @@ fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
     let id = fixture_name(root);
     let pending = pending_runner(root, &id);
     let foreign = LiveRunner::create(RunSlice {
-        claim: SliceClaim::new(&pending.name).expect("another owner"),
+        claim: SliceClaim::new(&pending.name, pending.claim.logical()).expect("another owner"),
         ..pending.clone()
     });
     let inode = || {
@@ -428,7 +458,8 @@ fn replace_runner(original: &RunSlice) -> LiveRunner {
     // The fixture owns both activations and deliberately reuses their name.
     stop_fixture_by_name(original);
     LiveRunner::create(RunSlice {
-        claim: SliceClaim::new(&original.name).expect("replacement owner"),
+        claim: SliceClaim::new(&original.name, original.claim.logical())
+            .expect("replacement owner"),
         ..original.clone()
     })
 }

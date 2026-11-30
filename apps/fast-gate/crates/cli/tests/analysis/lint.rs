@@ -137,6 +137,14 @@ fn a_working_tree_change_checks_only_its_file_under_the_lease() {
     assert!(check.contains("a.py") && !check.contains("b.py"), "{calls}");
 }
 
+fn fixture_cgroup(text: &str) -> &std::path::Path {
+    std::path::Path::new(
+        text.lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .unwrap(),
+    )
+}
+
 #[test]
 fn a_one_file_capture_uses_the_lease_and_retires_a_detached_child() {
     let sample = fixture();
@@ -156,7 +164,26 @@ fi
     let (doc, out) = sample.json(&["lint"]);
     assert_eq!(code(&out), 0, "{doc}");
     let scope = fs::read_to_string(root.join(".git/cgroup")).unwrap();
-    assert!(!scope.contains("fastgate_tool_"), "{scope}");
+    let scope = fixture_cgroup(&scope);
+    let caller = fs::read_to_string("/proc/self/cgroup").unwrap();
+    let caller = fixture_cgroup(&caller);
+    // The caller's scope and new lease can be siblings under the caller's deepest slice.
+    let added = scope
+        .components()
+        .zip(caller.components())
+        .take_while(|(actual, outer)| actual == outer)
+        .count();
+    for entry in scope.components().skip(added) {
+        let name = entry.as_os_str().to_str().unwrap();
+        if let Some(stem) = name.strip_suffix(".slice") {
+            let component = stem.rsplit('-').next().unwrap();
+            assert!(
+                !fast_gate_process::process::scope::name::is_component(component, 'r')
+                    && !component.starts_with("fastgate_tool_"),
+                "{scope:?} adds a capture slice beyond {caller:?}"
+            );
+        }
+    }
 
     fs::write(root.join(".git-fixture-home/detach"), "").unwrap();
     let (doc, out) = sample.json(&["lint"]);
@@ -548,7 +575,7 @@ fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {
             r#"#!/bin/sh
 set -eu
 case "$*" in
-  *StartTransientUnit*fastgate_tool_*)
+  *StartTransientUnit*"fast-gate runner "*\ tool_*)
     printf 'changed during capture setup\n' > "$FG_LINT_RACE_FILE"
     ;;
 esac

@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
 mod claim;
+pub mod name;
 mod retire_unit;
 mod target_io;
 pub use claim::SliceClaim;
@@ -103,7 +104,7 @@ impl RunSlice {
         record: impl FnOnce(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let manager = manager().map_err(StartFailure::Unsubmitted)?;
-        let unit = run_slice_name(run_id);
+        let id = name::component('r', run_id);
         let (name, dir) = match parent {
             Some(parent) => {
                 let stem = parent
@@ -114,12 +115,15 @@ impl RunSlice {
                     .ok_or_else(|| {
                         StartFailure::Unsubmitted("the queue slice is invalid".into())
                     })?;
-                let name = format!("{stem}-{unit}");
+                let name = name::slice_unit(Some(stem), &id);
                 (name.clone(), parent.join(name))
             }
-            None => (unit.clone(), manager.join(unit)),
+            None => {
+                let name = name::slice_unit(None, &id);
+                (name.clone(), manager.join(name))
+            }
         };
-        let claim = SliceClaim::new(&name).map_err(StartFailure::Unsubmitted)?;
+        let claim = SliceClaim::new(&name, Some(run_id)).map_err(StartFailure::Unsubmitted)?;
         record(&claim).map_err(StartFailure::Unsubmitted)?;
         Ok(Self {
             dir,
@@ -164,10 +168,12 @@ impl RunSlice {
     }
 
     fn child(&self, suffix: &str) -> Slice {
-        let name = format!("{}-{suffix}.slice", self.name.trim_end_matches(".slice"));
+        let name = target_unit(&self.name, suffix);
+        let logical = format!("{}/{suffix}", self.claim.logical().unwrap_or(&self.name));
         Slice {
             dir: self.dir.join(&name),
             name,
+            logical,
             scopes: AtomicU32::new(0),
             parent: self.pin.clone(),
             activation: OnceLock::new(),
@@ -299,6 +305,7 @@ pub struct Slice {
     /// The slice's cgroup folder, which exists from the first child's start until the run's slice
     /// stops.
     dir: PathBuf,
+    logical: String,
     scopes: AtomicU32,
     parent: Option<Arc<OwnedFd>>,
     activation: OnceLock<Result<RunSlice, String>>,
@@ -322,8 +329,9 @@ impl Slice {
         environment: Environment<'_>,
         collect: bool,
     ) -> Result<Vec<String>, String> {
+        name::check(&self.name, &self.logical)?;
         let n = self.scopes.fetch_add(1, Ordering::Relaxed);
-        let unit = self.name.trim_end_matches(".slice").replace('-', "_");
+        let unit = name::component('w', &format!("{}/{n}", self.name));
         let want = self.dir.strip_prefix(CGROUP_ROOT).map_or_else(
             |_| self.dir.to_string_lossy().into_owned(),
             |p| format!("/{}", p.to_string_lossy()),
@@ -336,7 +344,8 @@ impl Slice {
             "-p".into(),
             "OOMPolicy=kill".into(),
             "--expand-environment=no".into(),
-            format!("--unit={unit}_{n}"),
+            format!("--unit={unit}"),
+            format!("--description=fast-gate {}", self.logical),
             format!("--slice={}", self.name),
             "--".into(),
             "bash".into(),
@@ -390,20 +399,21 @@ pub fn io_available() -> bool {
         .is_some_and(|controllers| controllers.split_whitespace().any(|name| name == "io"))
 }
 
-pub fn run_slice_name(run: &str) -> String {
-    format!("fastgate_{}.slice", clean(run))
+fn target_unit(run: &str, suffix: &str) -> String {
+    name::slice_unit(Some(run), &name::component('t', suffix))
 }
 
 /// Reads a target's kernel peak while its slice still belongs to this leased run.
 pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize) -> Option<u64> {
-    let parent = lease.file_name()?.to_str()?.strip_suffix(".slice")?;
-    let run = run_slice_name(run_id);
-    let name = format!("{parent}-{}", run.strip_suffix(".slice")?);
-    let root = lease.join(format!("{name}.slice"));
+    let parent = lease.file_name()?.to_str()?;
+    let unit = name::slice_unit(Some(parent), &name::component('r', run_id));
+    let root = lease.join(&unit);
     // Parts run one at a time in sibling slices. The highest part peak is the target's peak.
     std::iter::once(index.to_string())
         .chain((0..parts).map(|part| format!("{index}p{part}")))
-        .filter_map(|suffix| read_number(&root.join(format!("{name}-{suffix}.slice/memory.peak"))))
+        .filter_map(|suffix| {
+            read_number(&root.join(target_unit(&unit, &suffix)).join("memory.peak"))
+        })
         .max()
 }
 
@@ -423,7 +433,11 @@ fn recover_with(
     let claim: SliceClaim = serde_json::from_str(record)
         .map_err(|_| "scratch has no verified runner slice ownership claim")?;
     let name = claim.name();
-    let own = run_slice_name(run);
+    let own = match claim.logical() {
+        Some(logical) if logical == run => name::slice_unit(None, &name::component('r', run)),
+        None => format!("fastgate_{}.slice", clean(run)),
+        Some(_) => return Err("scratch contains a claim for another run".into()),
+    };
     let manager = manager::manager_dir()?;
     if name == own {
         return claim.recover(&manager.join(name), deadline, stop);
@@ -436,7 +450,7 @@ fn recover_with(
             }) && stem
                 .rsplit('-')
                 .next()
-                .is_some_and(|p| p.starts_with("fastgate_"))
+                .is_some_and(|p| p.starts_with("fastgate_") || name::is_component(p, 'q'))
         })
         .ok_or("scratch contains an invalid scope name")?;
     let mut dir = manager;

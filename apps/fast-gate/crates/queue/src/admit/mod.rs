@@ -192,7 +192,11 @@ impl Queue {
     fn choose_slice(&self, run: &RunId) -> fast_gate_diag::Result<Option<crate::scope::Slice>> {
         if self.scopes && crate::scope::available() {
             let own = machine::cgroup::own()?;
-            Ok(Some(crate::scope::Slice::for_run_at(run, Some(&own))))
+            let slice = crate::scope::Slice::for_run_at(run, Some(&own));
+            slice
+                .validate(run)
+                .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
+            Ok(Some(slice))
         } else {
             Ok(None)
         }
