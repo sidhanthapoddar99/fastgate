@@ -48,16 +48,23 @@ impl Inventory {
     pub fn issues(
         &self,
         loaded: &Loaded,
+        parent: &str,
         target: &str,
         inputs: &BTreeSet<Input>,
     ) -> Vec<Diagnostic> {
         inputs
             .iter()
-            .filter_map(|input| self.missing(loaded, target, input))
+            .filter_map(|input| self.missing(loaded, parent, target, input))
             .collect()
     }
 
-    fn missing(&self, loaded: &Loaded, target: &str, input: &Input) -> Option<Diagnostic> {
+    fn missing(
+        &self,
+        loaded: &Loaded,
+        parent: &str,
+        target: &str,
+        input: &Input,
+    ) -> Option<Diagnostic> {
         let path = input.path.to_str()?;
         match &input.source {
             InputSource::External { provider, identity } => {
@@ -71,7 +78,12 @@ impl Inventory {
             }
             InputSource::Derived { producer } => {
                 let configured = loaded.config.runs.get(target)?;
-                if !configured.needs.contains(producer) {
+                let parent_needs = loaded
+                    .config
+                    .runs
+                    .get(parent)
+                    .is_some_and(|run| run.needs.contains(producer));
+                if !configured.needs.contains(producer) && !parent_needs {
                     return Some(undeclared(
                         target,
                         path,

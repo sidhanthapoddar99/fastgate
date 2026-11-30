@@ -173,7 +173,10 @@ fn collect(
                     name,
                     run,
                     filter,
-                    part: Some((name, offset)),
+                    part: Some(target::Part {
+                        parent: parent.name,
+                        index: offset,
+                    }),
                     ..*parent
                 };
                 one(req, &part, watch, done, progress, phase)

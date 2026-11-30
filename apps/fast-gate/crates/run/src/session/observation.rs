@@ -21,7 +21,7 @@ pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
     let plan = req.observation?;
     let (target, lane) = t
         .part
-        .map_or((t.name, "whole"), |(parent, _)| (parent, t.name));
+        .map_or((t.name, "whole"), |part| (part.parent, t.name));
     let allowed = plan
         .targets
         .get(t.name)
@@ -43,7 +43,7 @@ pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
     let mut recorder = Recorder::new(plan.policy.clone(), identity);
     recorder.scratch(req.scratch.path().to_owned());
     recorder.environment(allowed.iter().flatten().cloned());
-    let parent_steps = t.part.and_then(|(parent, _)| req.config.runs.get(parent));
+    let parent_steps = t.part.and_then(|part| req.config.runs.get(part.parent));
     for step in t
         .run
         .needs

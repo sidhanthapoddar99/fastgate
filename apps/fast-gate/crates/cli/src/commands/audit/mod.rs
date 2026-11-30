@@ -165,12 +165,27 @@ fn findings(
     }
     for evidence in &target.observations {
         let lane = &evidence.identity().lane;
-        let name = if lane == "whole" { &target.name } else { lane };
-        inputs.extend(inventory.issues(loaded, name, evidence.inputs()));
+        let Some(name) = observed_target(loaded, &target.name, lane) else {
+            incomplete.push(need_audit(
+                &target.name,
+                "the recording names an unknown part",
+            ));
+            continue;
+        };
+        inputs.extend(inventory.issues(loaded, &target.name, name, evidence.inputs()));
         let strict = loaded.project.target[&target.name].value.audit.strict;
         incomplete.extend(coverage::unkeyable(name, evidence.unkeyable(), strict));
     }
     (inputs, incomplete)
+}
+
+fn observed_target<'a>(loaded: &Loaded, target: &'a str, lane: &'a str) -> Option<&'a str> {
+    match &loaded.config.runs.get(target)?.kind {
+        fast_gate_config::RunKind::Parts(parts) => {
+            parts.iter().any(|part| part == lane).then_some(lane)
+        }
+        _ => (lane == "whole").then_some(target),
+    }
 }
 
 fn environment_fault(loaded: &Loaded, name: &str) -> Option<Diagnostic> {
@@ -253,13 +268,11 @@ fn check_target(
     };
     let mut findings: Vec<_> = environment_fault(loaded, name).into_iter().collect();
     for run in &audit.runs {
-        let lane = &run.identity.lane;
-        let target = if lane == "whole" { name } else { lane };
-        if !loaded.project.target.contains_key(target) {
+        let Some(target) = observed_target(loaded, name, &run.identity.lane) else {
             findings.push(need_audit(name, "the audit names an unknown part"));
             continue;
-        }
-        findings.extend(inventory.issues(loaded, target, &run.inputs));
+        };
+        findings.extend(inventory.issues(loaded, name, target, &run.inputs));
         findings.extend(coverage::unkeyable(target, &run.unkeyable, strict));
     }
     if !audit.passed && findings.is_empty() {

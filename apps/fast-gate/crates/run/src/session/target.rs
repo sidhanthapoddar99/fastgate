@@ -30,7 +30,13 @@ pub struct In<'a> {
     pub slice: Option<&'a OwnedSlice>,
     pub dir: &'a Folder,
     pub filter: Option<&'a Filter>,
-    pub part: Option<(&'a str, usize)>,
+    pub part: Option<Part<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Part<'a> {
+    pub parent: &'a str,
+    pub index: usize,
 }
 
 pub(super) struct Leaf {
@@ -109,7 +115,7 @@ pub(super) fn run(
         around::mask(phase, &ctx);
     }
     let key = |raw: &str| match t.part {
-        Some((part, _)) => (req.case_key)(&super::parts::case_name(part, raw)),
+        Some(_) => (req.case_key)(&super::parts::case_name(t.name, raw)),
         None => (req.case_key)(raw),
     };
     let outcome = outcome(&pass);
@@ -198,7 +204,7 @@ fn launcher(
         .claim_child(t.name)
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = t.slice.map(|s| match t.part {
-        Some((_, part)) => s.part(t.index, part),
+        Some(part) => s.part(t.index, part.index),
         None => s.target(t.index),
     });
     let watched = super::observation::target(req, t);

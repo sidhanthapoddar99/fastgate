@@ -384,6 +384,80 @@ environment = []
 }
 
 #[test]
+fn composite_observations_name_the_parent_and_include_its_untraced_step() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::create_dir(root.join("out")).unwrap();
+    std::fs::write(root.join(".gitignore"), "/out/\n").unwrap();
+    std::fs::write(root.join("hidden"), "fixture\n").unwrap();
+    let mut config = format!(
+        r#"{}
+[audit.derived]
+out = "prepare"
+[step.prepare]
+command = ["/bin/sh", "-c", 'read value < hidden && printf "%s\n" "$value" > out/result']
+outputs = ["out/**"]
+[target.t]
+runner = "parts"
+parts = ["first", "whole"]
+needs = ["prepare"]
+[target.t.audit]
+strict = true
+"#,
+        common::audit_system_roots()
+    );
+    for leaf in ["first", "whole"] {
+        config.push_str(&format!(
+            r#"
+[target.{leaf}]
+runner = "command"
+selection = "opt-in"
+command = ["/bin/sh", "-c", "read result < out/result"]
+[target.{leaf}.audit]
+environment = []
+"#
+        ));
+    }
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    common::git(root, &["add", "-A"]);
+    common::git(root, &["commit", "-qm", "composite fixture"]);
+
+    let (audit, out) = sample.json(&["audit", "t"]);
+    assert_eq!(out.status.code(), Some(3), "{audit:#}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("out/result")).unwrap(),
+        "fixture\n"
+    );
+    let runs = audit["audit"]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "{audit:#}");
+    for (record, lane) in runs.iter().zip(["first", "whole"]) {
+        assert_eq!(record["identity"]["target"], "t", "{audit:#}");
+        assert_eq!(record["identity"]["lane"], lane, "{audit:#}");
+        assert!(
+            record["unkeyable"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reason| { reason["unobserved-step"] == "prepare" }),
+            "{audit:#}"
+        );
+    }
+    let (check, out) = sample.json(&["check"]);
+    assert_eq!(out.status.code(), Some(3), "{check:#}");
+    let findings = check["diagnostics"].as_array().unwrap();
+    for leaf in ["first", "whole"] {
+        assert!(
+            findings.iter().any(|finding| {
+                finding["cause"].as_str().is_some_and(|why| {
+                    why.contains(&format!("target `{leaf}`")) && why.contains("UnobservedStep")
+                })
+            }),
+            "{check:#}"
+        );
+    }
+}
+
+#[test]
 fn external_aliases_are_distinct_and_checked_again_after_an_audit() {
     let sample = Sample::new();
     let external = sample.home.path().join("provider");
