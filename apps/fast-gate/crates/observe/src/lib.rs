@@ -12,7 +12,7 @@ pub use record::{Recorder, Trace};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunIdentity {
@@ -31,6 +31,15 @@ pub enum InputKind {
     WorkingDirectory,
 }
 
+/// The state witnessed by the operation, independent of its later snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Presence {
+    Present,
+    Missing,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum InputSource {
@@ -44,6 +53,7 @@ pub struct Input {
     pub kind: InputKind,
     pub path: PathBuf,
     pub source: InputSource,
+    pub presence: Presence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -52,6 +62,8 @@ pub enum Unkeyable {
     TracerUnavailable,
     IncompleteTrace,
     UnboundPath,
+    UnknownPresence,
+    ContradictoryPresence,
     UnsupportedOperation(String),
     UnknownRoot(PathBuf),
     ForbiddenPath,

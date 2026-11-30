@@ -2,7 +2,7 @@
 
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use fast_gate_observe::{Input, InputKind, InputSource, Unkeyable};
+use fast_gate_observe::{Input, InputKind, InputSource, Presence, Unkeyable};
 use fast_gate_select::{Compiled, Fate, reach};
 use std::{collections::BTreeSet, path::Path};
 
@@ -69,6 +69,19 @@ impl Inventory {
             }
             InputSource::Project => {}
         }
+        if input.presence == Presence::Missing
+            && !loaded
+                .root
+                .join(path)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Some(undeclared(
+                target,
+                path,
+                "the observed missing path no longer has a verified missing state",
+            ));
+        }
         if path == "."
             && matches!(
                 input.kind,
@@ -87,13 +100,7 @@ impl Inventory {
         if self.files.contains(path) || self.directories.contains(path) {
             return None;
         }
-        if input.kind == InputKind::Metadata
-            && loaded
-                .root
-                .join(path)
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
+        if input.kind == InputKind::Metadata && input.presence == Presence::Missing {
             return None;
         }
         Some(undeclared(

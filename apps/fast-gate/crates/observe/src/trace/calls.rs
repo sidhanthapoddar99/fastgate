@@ -1,7 +1,7 @@
 //! Each supported syscall either records what it can read or supplies proof it is housekeeping.
 
 use super::{Access, Parsed, fields};
-use crate::{InputKind as Kind, Unkeyable};
+use crate::{InputKind as Kind, Presence, Unkeyable};
 use std::path::PathBuf;
 
 pub(super) fn record(
@@ -110,6 +110,16 @@ impl Call<'_> {
         !self.result.starts_with('-') && !self.result.starts_with('?')
     }
 
+    fn presence(&self) -> Presence {
+        if self.success() {
+            Presence::Present
+        } else if self.result.starts_with("-1 ENOENT ") {
+            Presence::Missing
+        } else {
+            Presence::Unknown
+        }
+    }
+
     fn path(&self, trace: &Parsed, dir: Option<usize>, idx: usize) -> Option<PathBuf> {
         let path = PathBuf::from(fields::quoted(self.arg(idx)?)?);
         if path.is_absolute() {
@@ -133,6 +143,7 @@ impl Call<'_> {
             kind,
             path: self.path(trace, dir, idx)?,
             resolved: None,
+            presence: self.presence(),
         });
         Some(())
     }
@@ -144,6 +155,7 @@ impl Call<'_> {
                 kind,
                 path: path.clone(),
                 resolved: Some(path),
+                presence: Presence::Present,
             });
         } else if fd.contains("<TCP") || fd.contains("<UDP") || fd.contains("<UNIX") {
             trace.faults.insert(Unkeyable::Network);
@@ -172,6 +184,7 @@ impl Call<'_> {
                 kind: Kind::Metadata,
                 path,
                 resolved: None,
+                presence: self.presence(),
             });
         }
         Some(())
@@ -206,6 +219,7 @@ impl Call<'_> {
             kind,
             path,
             resolved,
+            presence: self.presence(),
         });
         Some(())
     }
@@ -233,6 +247,7 @@ impl Call<'_> {
             kind,
             path,
             resolved,
+            presence: self.presence(),
         });
         Some(())
     }
@@ -262,6 +277,7 @@ impl Call<'_> {
             kind,
             path,
             resolved,
+            presence: self.presence(),
         });
         Some(())
     }

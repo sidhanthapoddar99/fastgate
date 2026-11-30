@@ -3,7 +3,7 @@
 mod calls;
 mod fields;
 
-use crate::{InputKind, Unkeyable};
+use crate::{InputKind, Presence, Unkeyable};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, BufRead},
@@ -19,6 +19,7 @@ pub(crate) struct Access {
     pub kind: InputKind,
     pub path: PathBuf,
     pub resolved: Option<PathBuf>,
+    pub presence: Presence,
 }
 
 #[derive(Default)]

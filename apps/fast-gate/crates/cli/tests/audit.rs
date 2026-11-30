@@ -168,3 +168,52 @@ environment = []
             .contains(&Value::from("unbound-path"))
     );
 }
+
+#[test]
+fn an_ignored_file_that_was_present_cannot_be_credited_as_missing() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(root.join(".gitignore"), "planted\n").unwrap();
+    std::fs::write(root.join("planted"), "").unwrap();
+    let config = format!(
+        r#"{}
+[[rule]]
+paths = ["*"]
+owner = "fixture"
+[group.fixture]
+selects = ["t"]
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", "test -f planted && /usr/bin/rm planted"]
+[target.t.audit]
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+
+    let (audit, _) = sample.json(&["audit", "t"]);
+    assert!(!root.join("planted").exists());
+    let record = &audit["audit"]["runs"][0];
+    assert!(
+        record["inputs"].as_array().unwrap().iter().any(|input| {
+            input["path"] == "planted"
+                && input["kind"] == "metadata"
+                && input["presence"] == "present"
+        }),
+        "{audit:#}"
+    );
+    assert!(
+        audit["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic["code"] == "FG6014"
+                    && diagnostic["cause"]
+                        .as_str()
+                        .is_some_and(|cause| cause.contains("`planted`"))
+            }),
+        "{audit:#}"
+    );
+}

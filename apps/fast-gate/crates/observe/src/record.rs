@@ -1,9 +1,9 @@
 //! Sends strace output through a private anonymous pipe and keeps only parsed observations.
 
-use crate::{Evidence, InputKind, Policy, RunIdentity, Unkeyable, dep_info, trace};
+use crate::{Evidence, InputKind, Policy, Presence, RunIdentity, Unkeyable, dep_info, trace};
 use nix::{fcntl::OFlag, unistd::pipe2};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, BufReader},
     os::fd::{AsRawFd, OwnedFd},
@@ -132,6 +132,7 @@ impl Recorder {
                     kind,
                     path,
                     resolved: None,
+                    presence: Presence::Unknown,
                 },
             );
         }
@@ -142,8 +143,21 @@ impl Recorder {
         {
             self.refuse(Unkeyable::IncompleteTrace);
         }
+        if contradictory_presence(&self.evidence) {
+            self.refuse(Unkeyable::ContradictoryPresence);
+        }
         self.evidence
     }
+}
+
+fn contradictory_presence(evidence: &Evidence) -> bool {
+    let mut known = BTreeMap::new();
+    evidence.inputs.iter().any(|input| {
+        input.presence != Presence::Unknown
+            && known
+                .insert((&input.source, &input.path), input.presence)
+                .is_some_and(|before| before != input.presence)
+    })
 }
 
 pub struct Trace {
@@ -210,6 +224,37 @@ fn supported() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contradictory_or_unknown_presence_cannot_supply_a_key() {
+        let mut recorder = Recorder::new(
+            Policy::project("/fixture".into()),
+            RunIdentity {
+                run_id: "run".into(),
+                target: "target".into(),
+                lane: "whole".into(),
+            },
+        );
+        for presence in [Presence::Present, Presence::Missing, Presence::Unknown] {
+            recorder.policy.record(
+                &mut recorder.evidence,
+                trace::Access {
+                    kind: InputKind::Metadata,
+                    path: "/fixture/input".into(),
+                    resolved: None,
+                    presence,
+                },
+            );
+        }
+        let evidence = recorder.finish();
+        assert_eq!(evidence.inputs().len(), 3);
+        assert!(
+            evidence
+                .unkeyable()
+                .contains(&Unkeyable::ContradictoryPresence)
+        );
+        assert!(evidence.unkeyable().contains(&Unkeyable::UnknownPresence));
+    }
 
     #[test]
     fn the_pinned_tracer_refuses_system_v_shared_memory() {

@@ -20,23 +20,46 @@ fn children_and_resumed_syscalls_keep_each_kind() {
         "1 +++ exited with 1 +++\n",
     ));
     assert!(parsed.matches_exit(Some(1)));
-    let observed = |kind, path, resolved: Option<&str>| {
+    let observed = |kind, path, resolved: Option<&str>, presence| {
         parsed.accesses.contains(&Access {
             kind,
             path: PathBuf::from(path),
             resolved: resolved.map(PathBuf::from),
+            presence,
         })
     };
-    assert!(observed(InputKind::Content, "/p/link", Some("/p/content")));
-    assert!(observed(InputKind::Content, "/p/mapped", Some("/p/mapped")));
-    assert!(observed(InputKind::Metadata, "/p/missing", None));
+    use Presence::{Missing, Present};
+    assert!(observed(
+        InputKind::Content,
+        "/p/link",
+        Some("/p/content"),
+        Present
+    ));
+    assert!(observed(
+        InputKind::Content,
+        "/p/mapped",
+        Some("/p/mapped"),
+        Present
+    ));
+    assert!(observed(InputKind::Metadata, "/p/missing", None, Missing));
     assert!(observed(
         InputKind::DirectoryListing,
         "/p/a,b",
-        Some("/p/a,b")
+        Some("/p/a,b"),
+        Present
     ));
-    assert!(observed(InputKind::WorkingDirectory, "/p/nested", None));
-    assert!(observed(InputKind::Executable, "/usr/bin/example", None));
+    assert!(observed(
+        InputKind::WorkingDirectory,
+        "/p/nested",
+        None,
+        Present
+    ));
+    assert!(observed(
+        InputKind::Executable,
+        "/usr/bin/example",
+        None,
+        Present
+    ));
 }
 
 #[test]

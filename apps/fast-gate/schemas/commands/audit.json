@@ -13,7 +13,7 @@
       "type": "object",
       "required": ["version", "commit", "rules", "recorded_at", "passed", "runs"],
       "properties": {
-        "version": { "const": 2 },
+        "version": { "const": 3 },
         "commit": { "type": "string" },
         "rules": { "type": "string" },
         "recorded_at": { "type": "integer", "minimum": 0 },
@@ -37,11 +37,12 @@
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "required": ["kind", "path", "source"],
+                  "required": ["kind", "path", "source", "presence"],
                   "properties": {
                     "kind": { "enum": ["content", "executable", "metadata", "directory-listing", "working-directory"] },
                     "path": { "type": "string" },
-                    "source": { "type": ["string", "object"] }
+                    "source": { "type": ["string", "object"] },
+                    "presence": { "enum": ["present", "missing", "unknown"] }
                   }
                 }
               },

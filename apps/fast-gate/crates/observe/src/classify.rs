@@ -1,6 +1,8 @@
 //! Classifies actual paths. A relative key never turns an unknown host path into a project input.
 
-use crate::{Evidence, Input, InputKind, InputSource, Unkeyable, executable, trace::Access};
+use crate::{
+    Evidence, Input, InputKind, InputSource, Presence, Unkeyable, executable, trace::Access,
+};
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
@@ -39,14 +41,14 @@ impl Policy {
     fn record_access(&self, evidence: &mut Evidence, access: Access, depth: u32) {
         let Some(path) = access.resolved else {
             evidence.unkeyable.insert(Unkeyable::UnboundPath);
-            self.add(evidence, access.path, access.kind);
+            self.add(evidence, access.path, access.kind, access.presence);
             return;
         };
         if access.path != path {
             // The descriptor shows the object path at the syscall. The original spelling
             // can suggest a link input, but does not identify the links it traversed.
             evidence.unkeyable.insert(Unkeyable::UnboundPath);
-            self.add(evidence, access.path, InputKind::Metadata);
+            self.add(evidence, access.path, InputKind::Metadata, access.presence);
         }
         if access.kind == InputKind::Executable {
             if path.file_name().is_some_and(|name| name == "docker") {
@@ -54,7 +56,7 @@ impl Policy {
             }
             self.interpreter(evidence, &path, depth);
         }
-        self.add(evidence, path, access.kind);
+        self.add(evidence, path, access.kind, access.presence);
     }
 
     fn interpreter(&self, evidence: &mut Evidence, path: &Path, depth: u32) {
@@ -69,6 +71,7 @@ impl Policy {
                     kind: InputKind::Executable,
                     path: interpreter,
                     resolved: None,
+                    presence: Presence::Present,
                 },
                 depth + 1,
             ),
@@ -79,7 +82,10 @@ impl Policy {
         }
     }
 
-    fn add(&self, evidence: &mut Evidence, path: PathBuf, kind: InputKind) {
+    fn add(&self, evidence: &mut Evidence, path: PathBuf, kind: InputKind, presence: Presence) {
+        if presence == Presence::Unknown {
+            evidence.unkeyable.insert(Unkeyable::UnknownPresence);
+        }
         if forbidden(&path) {
             evidence.unkeyable.insert(Unkeyable::ForbiddenPath);
             return;
@@ -106,7 +112,12 @@ impl Policy {
         }
         match self.classify(&path) {
             Some((path, source)) => {
-                evidence.inputs.insert(Input { kind, path, source });
+                evidence.inputs.insert(Input {
+                    kind,
+                    path,
+                    source,
+                    presence,
+                });
             }
             None => {
                 evidence.unkeyable.insert(Unkeyable::UnknownRoot(path));
