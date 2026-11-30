@@ -8,25 +8,33 @@ use std::time::Duration;
 #[test]
 fn exec_passes_the_lease_width_down() {
     let s = sample();
+    let width = waiter_width();
     let line =
         "echo $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $FASTGATE_LEASE_THREADS $FASTGATE_LEASE";
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--edit",
-        "--run",
-        "w",
-        "--threads",
-        "2",
-        "--memory",
-        "8MiB",
-        "--",
-        "sh",
-        "-c",
-        line,
-    ]);
+    let out = s.run_env(
+        &[
+            "queue",
+            "exec",
+            "--edit",
+            "--run",
+            "w",
+            "--threads",
+            &width,
+            "--memory",
+            "8MiB",
+            "--",
+            "sh",
+            "-c",
+            line,
+        ],
+        &[("CARGO_BUILD_JOBS", "99"), ("NEXTEST_TEST_THREADS", "99")],
+    );
     assert_eq!(code(&out), 0, "{}", stderr(&out));
-    assert!(stdout(&out).starts_with("2 2 2 w\n"), "{}", stdout(&out));
+    assert!(
+        stdout(&out).starts_with(&format!("{width} {width} {width} w\n")),
+        "{}",
+        stdout(&out)
+    );
 }
 
 #[test]
@@ -157,11 +165,12 @@ fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
 fn a_run_inside_a_lease_takes_no_second_share() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fast-gate");
+    // Give both CLI processes room to start. This fixture measures lease inheritance.
     let out = s.run(&[
-        "queue", "exec", "--edit", "--run", "outer", "--memory", "8MiB", "--", bin, "queue",
-        "exec", "--json", "--run", "inner", "--memory", "8MiB", "--", "true",
+        "queue", "exec", "--edit", "--run", "outer", "--memory", "64MiB", "--", bin, "queue",
+        "exec", "--json", "--run", "inner", "--memory", "64MiB", "--", "true",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}\n{}", stderr(&out), stdout(&out));
     let inner: Value = serde_json::Deserializer::from_slice(&out.stdout)
         .into_iter()
         .next()
@@ -178,7 +187,7 @@ fn a_run_inside_a_lease_takes_no_second_share() {
 #[test]
 fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let s = sample();
-    let full = fill(&s);
+    let mut full = fill(&s);
     let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
     let named = Instant::now() + Duration::from_secs(10);
     let slice = loop {
@@ -198,9 +207,23 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     }
     assert!(slice.exists(), "{}", slice.display());
     full.crash();
-    // Admission schedules retirement after the processes exit. The slice still holds the
-    // old charge until the manager removes it.
-    let out = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
+    assert!(
+        slice.exists(),
+        "the crash left its registered slice for recovery"
+    );
+    // The next ask needs room in the full lane. Admission cannot grant it until retirement
+    // releases the old charge.
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--threads",
+        &waiter_width(),
+        "--memory",
+        "8MiB",
+        "--",
+        "true",
+    ]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let end = Instant::now() + Duration::from_secs(3);
     while slice.exists() && Instant::now() < end {

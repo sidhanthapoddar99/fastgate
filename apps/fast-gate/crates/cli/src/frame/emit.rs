@@ -15,6 +15,72 @@ pub use bounded::Bounded;
 /// client could depend on, so the shape may still change under 1.
 pub const SCHEMA_VERSION: u32 = 1;
 
+pub const JOB_REPORT_LIMIT: usize = 4 << 20;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobPacket {
+    pub document: Value,
+    pub text: String,
+    pub diagnostics: String,
+}
+
+pub(super) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
+    let packed = match result {
+        Ok(outcome) => outcome.into_output(
+            |outcome| {
+                pack_job(
+                    render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
+                    render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
+                )
+            },
+            |_| {
+                Err(io::Error::other(
+                    "the leaf delegated its result to another worker",
+                ))
+            },
+        ),
+        Err(failure) => {
+            let diags = failure.diagnostics();
+            let exit = failure.exit_code();
+            pack_job(
+                failed(false, command, &diags, exit),
+                failed(true, command, &diags, exit),
+            )
+        }
+    };
+    packed.unwrap_or_else(|e| {
+        failed(
+            true,
+            command,
+            &[Diagnostic::error(
+                &code::INTERNAL,
+                format!("the leaf report could not be encoded: {e}"),
+            )],
+            3,
+        )
+    })
+}
+
+fn pack_job(text: Printed, json: Printed) -> io::Result<Printed> {
+    if text.exit != json.exit {
+        return Err(io::Error::other(
+            "the text and structured leaf reports disagree",
+        ));
+    }
+    let packet = JobPacket {
+        document: serde_json::from_str(&json.stdout).map_err(io::Error::other)?,
+        text: text.stdout,
+        diagnostics: text.stderr,
+    };
+    let value = serde_json::to_value(packet).map_err(io::Error::other)?;
+    Ok(Printed {
+        stdout: bounded_json(&value, JOB_REPORT_LIMIT)?,
+        stderr: String::new(),
+        exit: json.exit,
+    })
+}
+
 /// What the frame prints for one invocation.
 #[derive(Debug)]
 pub struct Printed {

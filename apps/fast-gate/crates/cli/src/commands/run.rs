@@ -166,11 +166,16 @@ pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
-    let picked = runview::pick(&loaded, m)?;
+    let mut picked = runview::pick(&loaded, m)?;
+    let target_job = ctx
+        .run_worker
+        .as_ref()
+        .and_then(crate::frame::WorkerPlan::target);
     if ctx
         .run_worker
         .as_ref()
-        .is_some_and(|targets| *targets != picked.targets)
+        .is_some_and(|plan| !plan.matches(&picked.targets))
+        || (audit && target_job.is_some())
     {
         return Err(Diagnostic::error(
             &code::CANNOT_START,
@@ -178,6 +183,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         )
         .into());
     }
+    if let Some(job) = target_job {
+        picked.targets.retain(|name| name == &job.target);
+    }
+    let rerun = rerun_of(m);
     let filter = if audit { None } else { filter_of(m) };
     let quiet = audit || m.get_flag("quiet");
     let (home, project) = runview::home_and_project(&loaded)?;
@@ -190,6 +199,18 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             .extend(disk_outputs(&loaded, &picked.targets)?);
         match queue.enclosing()? {
             Some(lease) => {
+                if let Some(job) = target_job {
+                    let input = job.input().map_err(machine::output_fault)?;
+                    lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
+                    crate::frame::worker::Recipe::new(&loaded, &queue.limits)
+                        .verify_report()
+                        .map_err(|_| {
+                            Diagnostic::error(
+                                &code::CANNOT_START,
+                                "the job could not verify the coordinator's execution recipe",
+                            )
+                        })?;
+                }
                 let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();
@@ -211,6 +232,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         picked: &picked,
                         filter: filter.as_ref(),
                         run_id: &run_id,
+                        rerun: &rerun,
                     },
                 );
             }
@@ -218,7 +240,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     } else {
         None
     };
-    let run_dir = run_dir(&home, &project, &run_id)?;
+    let run_dir = report_directory(&home, &project, &run_id, target_job)?;
     let (commit, clean_at_start) = if audit {
         super::audit::source_at_start(&loaded.root)?
     } else {
@@ -291,7 +313,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         run_dir: run_dir.path(),
         max_output: m.get_one::<usize>("max-output").copied().unwrap_or(30),
         quiet,
-        rerun: &rerun_of(m),
+        rerun: &rerun,
     };
     Ok(output::outcome(&shown)
         .field("root", &loaded.root)
@@ -496,6 +518,22 @@ fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Fai
     let (runs, _) = home.project_dir(Area::Runs, project)?;
     Folder::claim(&runs.join(run_id))
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
+}
+
+fn report_directory(
+    home: &Home,
+    project: &ProjectId,
+    run_id: &str,
+    worker: Option<&crate::frame::TargetJob>,
+) -> Result<Folder, Failure> {
+    if let Some(worker) = worker
+        && let crate::frame::LogDirectory::Invocation(identity) = worker.logs
+    {
+        let (runs, _) = home.project_dir(Area::Runs, project)?;
+        return Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
+    }
+    run_dir(home, project, run_id)
 }
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID.
