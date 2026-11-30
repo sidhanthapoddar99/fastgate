@@ -83,8 +83,22 @@ impl Mirror {
 
     /// Reconcile the snapshot against the previously verified tree. Keep identical entries
     /// untouched. A failed update invalidates the generation and leaves recovery to the broker.
-    pub fn prepare(&mut self, generation: &Generation, snapshot: &Snapshot<'_>) -> Result<()> {
+    pub fn prepare(
+        &mut self,
+        generation: &Generation,
+        snapshot: &Snapshot<'_>,
+    ) -> fast_gate_diag::Result<()> {
+        for path in snapshot.manifest().entries.keys() {
+            manifest::require_utf8(path)?;
+        }
         self.prepare_with(generation, snapshot, |_| Ok(()))
+            .map_err(|error| {
+                crate::store::io(
+                    Path::new(&self.root.name),
+                    "prepared as a lane source",
+                    &error.into(),
+                )
+            })
     }
 
     fn prepare_with(

@@ -129,7 +129,10 @@ fn unexpected_entry_and_escaping_link_withhold_verification() {
     let mut escape = Mirror::create_unclaimed(lane, &parent, OsStr::new("escape")).unwrap();
     let link = Snapshot::new([("alias".into(), Source::Symlink(Path::new("../outside")))]).unwrap();
     fs::write(temp.path().join("outside"), b"outside").unwrap();
-    assert_eq!(escape.prepare(&generation, &link), Err(Errno::XDEV));
+    assert_eq!(
+        escape.prepare_with(&generation, &link, |_| Ok(())),
+        Err(Errno::XDEV)
+    );
     assert!(escape.verify(&generation).is_err());
     assert!(escape.prepare(&generation, &snapshot).is_err());
 }
