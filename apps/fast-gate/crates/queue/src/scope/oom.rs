@@ -1,6 +1,7 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
-use super::{client, quiet, user_command};
+use super::{Slice, SliceOwnership, client, quiet, user_command};
+use crate::machine::{self, Usage};
 use fast_gate_process::cgroup;
 use fast_gate_process::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
@@ -11,21 +12,61 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
-    let file = dir.join("memory.events");
-    let text = crate::bounded_io::text(&file)
-        .map_err(|e| format!("{} could not be read: {e}", file.display()))?;
-    let count = |key: &str| crate::machine::parse::keyed(&text, key);
-    let killed =
-        count("oom_kill").ok_or_else(|| format!("{} has no oom_kill counter", file.display()))?;
+impl Slice {
+    pub(crate) fn final_memory(
+        &self,
+        owner: &SliceOwnership,
+        pin: &OwnedFd,
+    ) -> Result<(Option<Usage>, u64), String> {
+        let usage = machine::usage_from_pin(pin);
+        let pin = pin.try_clone().map_err(|e| e.to_string())?;
+        let path = self.dir.join("memory.events");
+        let events = crate::bounded_io::with_deadline(move || {
+            cgroup::retirement_file(&pin, "memory.events")?
+                .ok_or_else(|| io::Error::other("the original cgroup was removed"))
+        })
+        .map_err(|e| {
+            format!(
+                "{} could not be read from the owned cgroup: {e}",
+                path.display()
+            )
+        })?;
+        // The pin was bound to this activation before sampling. Seeing the same invocation
+        // and inode after the read rules out a restart that retained the inode.
+        self.verify_sample_owner(owner)?;
+        Ok((
+            usage,
+            memory_kills(&events).map_err(|e| format!("{} {e}", path.display()))?,
+        ))
+    }
+
+    fn verify_sample_owner(&self, owner: &SliceOwnership) -> Result<(), String> {
+        let SliceOwnership::Owned {
+            inode, invocation, ..
+        } = owner
+        else {
+            return Err("no verified slice owner for the memory counters".into());
+        };
+        let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
+        let manager_inode = property(&shown, "ControlGroupId").and_then(|id| id.parse().ok());
+        if property(&shown, "InvocationID") != Some(invocation) || manager_inode != Some(*inode) {
+            return Err(format!(
+                "the original invocation no longer owns the memory counters for {}",
+                self.name
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn memory_kills(text: &str) -> Result<u64, String> {
+    let count = |key: &str| machine::parse::keyed(text, key);
+    let killed = count("oom_kill").ok_or("has no oom_kill counter")?;
     // Older kernels supplied only oom_kill. A fresh lease cgroup starts at zero.
     let grouped = match count("oom_group_kill") {
         Some(n) => n,
         None if text.lines().any(|line| line.starts_with("oom_group_kill ")) => {
-            return Err(format!(
-                "{} has an unreadable oom_group_kill counter",
-                file.display()
-            ));
+            return Err("has an unreadable oom_group_kill counter".into());
         }
         None => 0,
     };
@@ -250,18 +291,14 @@ mod tests {
 
     #[test]
     fn hierarchical_kernel_kills_and_group_kills_are_both_evidence() {
-        let dir = tempfile::tempdir().expect("fixture");
-        let file = dir.path().join("memory.events");
         for (reading, expected) in [
             ("oom_kill 0\noom_group_kill 1\n", Ok(1)),
             ("oom_kill 2\n", Ok(2)),
             ("oom_kill 0\noom_group_kill 0\n", Ok(0)),
         ] {
-            std::fs::write(&file, reading).expect("fixture counters");
-            assert_eq!(memory_kills(dir.path()), expected);
+            assert_eq!(memory_kills(reading), expected);
         }
-        std::fs::write(file, "oom_kill 0\noom_group_kill unknown\n").expect("invalid counter");
-        assert!(memory_kills(dir.path()).is_err());
+        assert!(memory_kills("oom_kill 0\noom_group_kill unknown\n").is_err());
     }
 
     #[test]

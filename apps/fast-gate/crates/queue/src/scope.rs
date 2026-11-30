@@ -35,7 +35,7 @@ mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::{memory_kills, scope_killed_for_launch};
+pub(crate) use oom::scope_killed_for_launch;
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{
@@ -148,6 +148,12 @@ impl Slice {
     /// The slice's cgroup folder.
     pub fn dir(&self) -> PathBuf {
         self.dir.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_fixture_dir(mut self, dir: PathBuf) -> Self {
+        self.dir = dir;
+        self
     }
 
     /// Gives the slice a CPU weight before the run starts in it, for this boot only. The kernel

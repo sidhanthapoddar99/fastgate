@@ -7,6 +7,7 @@ use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
 use crate::model::now_ms;
+use crate::scope::{Slice, SliceOwnership};
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_process::process::scope::{RetirementError, RetirementStage};
@@ -68,6 +69,20 @@ impl Startup {
 enum ReceiptOwner {
     Waiter,
     Job,
+}
+
+pub(super) struct SampledSlice {
+    owner: SliceOwnership,
+    pin: OwnedFd,
+    peak: Option<u64>,
+}
+
+impl SampledSlice {
+    fn sample(&mut self) {
+        if let Some(used) = machine::usage_from_pin(&self.pin) {
+            self.peak = self.peak.max(Some(used.memory));
+        }
+    }
 }
 
 pub(super) fn remove_receipt(ack: &Path, group: bool) {
@@ -147,7 +162,7 @@ impl Started {
         observe: impl FnMut(&std::path::Path),
         receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
-        let (status, peak, startup_end) = match self.poll(cutoff, interrupted, observe) {
+        let (status, sampled, startup_end) = match self.poll(cutoff, interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
@@ -175,20 +190,21 @@ impl Started {
             (caller, startup) => caller.or(startup),
         };
         crate::bounded_io::within(deadline, || {
-            self.finish(status, peak, ack, deadline, receipt)
+            self.finish(status, sampled, ack, deadline, receipt)
         })
     }
 
     fn finish(
         self,
         status: std::process::ExitStatus,
-        peak: Option<u64>,
+        sampled: Option<SampledSlice>,
         ack: Option<Ack>,
         deadline: Option<Instant>,
         receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let (used, kills, scope_oom) = self.settle(deadline)?;
+        let peak = sampled.as_ref().and_then(|sample| sample.peak);
+        let (used, kills, scope_oom) = self.settle(deadline, sampled)?;
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
         let result = ended(ack.as_ref(), status, |why| self.unknown(why));
@@ -253,7 +269,7 @@ impl Started {
         cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&Path),
-    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let result = bounded_io::within_cutoff(cutoff, || {
             self.poll_launcher(&pidfd, cutoff, interrupted, observe)
@@ -274,8 +290,8 @@ impl Started {
         cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&Path),
-    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
-        let mut peak: Option<u64> = None;
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
+        let mut sampled = None;
         let opening = self.startup.opening_deadline()?;
         let mut startup = Startup::Opening(opening);
         let memory = self.startup.memory.deadline()?;
@@ -305,11 +321,8 @@ impl Started {
             if self.foreground.is_none()
                 && let Some(slice) = &self.slice
             {
-                let dir = slice.dir();
-                observe(&dir);
-                if let Some(used) = machine::usage(&dir) {
-                    peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
-                }
+                observe(&slice.dir());
+                self.sample_slice(slice, startup, &mut sampled);
             }
             self.check_poll_cutoff(cutoff)?;
             let wait = cutoff.map_or(POLL, |end| end.remaining().min(POLL));
@@ -327,7 +340,7 @@ impl Started {
                 let watchdog = startup.deadline().unwrap_or(opening);
                 return Ok((
                     status,
-                    peak,
+                    sampled,
                     memory.map_or(watchdog, |end| end.min(watchdog)),
                 ));
             }
@@ -344,6 +357,23 @@ impl Started {
                     return Err(self.unknown(why));
                 }
             }
+        }
+    }
+
+    fn sample_slice(&self, slice: &Slice, startup: Startup, sampled: &mut Option<SampledSlice>) {
+        if sampled.is_none()
+            && matches!(startup, Startup::Executed)
+            && let Ok(record) = self.store.registered_launch(&self.registration)
+            && let Ok((owner, pin)) = slice.bind_pinned(&record.slice_ownership)
+        {
+            *sampled = Some(SampledSlice {
+                owner,
+                pin,
+                peak: None,
+            });
+        }
+        if let Some(sampled) = sampled {
+            sampled.sample();
         }
     }
 
@@ -381,6 +411,7 @@ impl Started {
     pub(super) fn settle(
         &self,
         deadline: Option<Instant>,
+        sampled: Option<SampledSlice>,
     ) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
         let Some(slice) = &self.slice else {
             if self.owns {
@@ -399,27 +430,32 @@ impl Started {
             return Ok((None, 0, false));
         };
         let dir = slice.dir();
-        let record = self.store.registered_launch(&self.registration)?;
-        let planned = &record.slice_ownership;
-        let (owned, held) = slice.bind_pinned(planned).map_err(|why| {
-            self.unproved_retirement(RetirementError::new(RetirementStage::Pin, why))
-        })?;
-        let observation_error = wait_for_empty(&dir, &held, deadline);
-        let used = machine::usage(&dir);
-        let kills = crate::scope::memory_kills(&dir);
+        let SampledSlice { owner, pin, .. } = match sampled {
+            Some(sampled) => sampled,
+            None => {
+                let record = self.store.registered_launch(&self.registration)?;
+                let (owner, pin) = slice.bind_pinned(&record.slice_ownership).map_err(|why| {
+                    self.unproved_retirement(RetirementError::new(RetirementStage::Pin, why))
+                })?;
+                SampledSlice {
+                    owner,
+                    pin,
+                    peak: None,
+                }
+            }
+        };
+        let observation_error = wait_for_empty(&dir, &pin, deadline);
+        let memory = slice.final_memory(&owner, &pin);
         let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
-        owned.stop_pinned(held).map_err(|mut error| {
+        owner.stop_pinned(pin).map_err(|mut error| {
             if let Some(observation_error) = observation_error {
                 error.detail = format!("{}. Earlier {observation_error}", error.detail);
             }
             self.unproved_retirement(error)
         })?;
         // The original cgroup has been unlinked. A further population read adds no proof.
-        Ok((
-            used,
-            kills.map_err(|why| self.unknown(&why))?,
-            scope_oom.map_err(|why| self.unknown(&why))?,
-        ))
+        let (used, kills) = memory.map_err(|why| self.unknown(&why))?;
+        Ok((used, kills, scope_oom.map_err(|why| self.unknown(&why))?))
     }
 
     fn unproved_retirement(&self, error: RetirementError) -> Box<Diagnostic> {
@@ -515,6 +551,64 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::launch::watch::OPENING_TIMEOUT;
+
+    #[test]
+    fn settling_an_unlinked_slice_cannot_take_oom_evidence_from_its_replacement() {
+        use std::fs;
+        let root = tempfile::tempdir().expect("fixture");
+        let (store, lease, slice) = crate::launch::tests::planned(root.path());
+        let registration = lease.record().ticket.registration();
+        let dir = root.path().join("slice");
+        let slice = slice.at_fixture_dir(dir.clone());
+        fs::create_dir(&dir).expect("original slice");
+        fs::write(dir.join("memory.events"), "oom_kill 0\n").expect("original OOM count");
+        let pin = OwnedFd::from(fs::File::open(&dir).expect("pin original slice"));
+        let stat = rustix::fs::fstat(&pin).expect("original cgroup identity");
+        let owner = SliceOwnership::Owned {
+            device: stat.st_dev,
+            inode: stat.st_ino,
+            invocation: "123456789abcdef0123456789abcdef0".to_owned(),
+        };
+        fs::remove_dir_all(&dir).expect("systemd collects the original slice");
+        fs::create_dir(&dir).expect("replacement slice");
+        fs::write(dir.join("memory.events"), "oom_kill 7\n").expect("replacement OOM count");
+        fs::write(dir.join("cgroup.events"), "populated 1\n").expect("replacement is live");
+        let mut child = std::process::Command::new("/bin/true")
+            .spawn()
+            .expect("fixture launcher");
+        child.wait().expect("launcher exited");
+        let started = Started {
+            child,
+            store,
+            registration,
+            owns: true,
+            slice: Some(slice),
+            ack: root.path().join("fixture.ack"),
+            began: Instant::now(),
+            startup: crate::launch::StartTimers::begin(crate::launch::StartWindow::No),
+            foreground: None,
+            warnings: Vec::new(),
+        };
+        let settled = started.settle(
+            None,
+            Some(SampledSlice {
+                owner,
+                pin,
+                peak: Some(4096),
+            }),
+        );
+        let fault = settled.expect_err("replacement counters cannot supply a verdict");
+        assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+        assert_eq!(fault.code.exit.code(), 3);
+        assert!(
+            fault.cause.contains("the original cgroup was removed"),
+            "{fault:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("memory.events")).unwrap(),
+            "oom_kill 7\n"
+        );
+    }
 
     #[test]
     fn memory_wait_has_its_own_limit_and_rearms_the_startup_watchdog() {

@@ -136,19 +136,31 @@ pub struct Usage {
 
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
-    let current = dir.join("memory.current");
-    let before = parse::count(&crate::bounded_io::text(&current).ok()?)?;
-    let inactive = parse::keyed(
-        &crate::bounded_io::text(&dir.join("memory.stat")).ok()?,
-        "inactive_file",
-    )?;
-    let after = parse::count(&crate::bounded_io::text(&current).ok()?)?;
+    usage_with(|name| crate::bounded_io::text(&dir.join(name)).ok())
+}
+
+/// The caller holds the cgroup identity. A lost optional sample is discarded.
+pub(crate) fn usage_from_pin(group: &rustix::fd::OwnedFd) -> Option<Usage> {
+    let group = group.try_clone().ok()?;
+    crate::bounded_io::with_deadline(move || {
+        Ok(usage_with(|name| {
+            fast_gate_process::cgroup::retirement_file(&group, name)
+                .ok()
+                .flatten()
+        }))
+    })
+    .ok()
+    .flatten()
+}
+
+fn usage_with(read: impl Fn(&str) -> Option<String>) -> Option<Usage> {
+    let before = parse::count(&read("memory.current")?)?;
+    let inactive = parse::keyed(&read("memory.stat")?, "inactive_file")?;
+    let after = parse::count(&read("memory.current")?)?;
     // If memory grew or shrank while reading the cache, keep the larger observation.
     let memory = before.max(after).saturating_sub(inactive);
-    let peak = crate::bounded_io::text(&dir.join("memory.peak"))
-        .ok()
-        .and_then(|t| parse::count(&t));
-    let cpu_usec = cpu_usage(dir);
+    let peak = read("memory.peak").and_then(|t| parse::count(&t));
+    let cpu_usec = read("cpu.stat").and_then(|t| parse::cpu_usage_usec(&t));
     Some(Usage {
         memory,
         peak,

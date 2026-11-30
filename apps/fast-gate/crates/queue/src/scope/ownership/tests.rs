@@ -157,7 +157,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     record.slice_dir = Some(slice.dir());
     record.slice_ownership = old.clone();
     let keeper = CgroupKeeper::new(&slice.dir);
-    let retired = slice.stop_with(&old, false, |pin, invocation, deadline, wait| {
+    let retired = slice.stop_with(&old, true, |pin, invocation, deadline, wait| {
         let mut replacement = None;
         let pending = store.orphan_retirement_pending(&victim, &record, || {
             // Both stop paths have verified and pinned the original activation.
@@ -181,6 +181,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
             replacement = Some((new, start_payload(&slice)));
         });
         let (new, mut payload) = replacement.expect("orphan recovery pinned the original");
+        let sampled = slice.final_memory(&old, &pin);
         let retired = retire::pinned(pin, invocation, deadline, wait);
         let alive = payload.try_wait().expect("payload status").is_none();
         drop(keeper);
@@ -193,6 +194,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
             pending,
             "orphan recovery must keep the old retirement pending"
         );
+        assert!(matches!(sampled, Err(why) if why.contains("original invocation no longer owns")));
         assert!(
             alive,
             "stale stop and orphan recovery must leave the new payload running"

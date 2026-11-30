@@ -14,7 +14,14 @@ pub(super) fn pinned(
     deadline: Instant,
     wait: bool,
 ) -> Result<(), RetirementError> {
-    pinned_with(group, invocation, deadline, wait, retire_invocation)
+    pinned_with(
+        group,
+        invocation,
+        deadline,
+        wait,
+        retire_invocation,
+        unlinked,
+    )
 }
 
 fn pinned_with(
@@ -23,49 +30,56 @@ fn pinned_with(
     deadline: Instant,
     wait: bool,
     request: impl FnOnce(&str, Instant) -> Result<StopSubmitted, RetirementError>,
+    mut probe: impl FnMut(&Arc<OwnedFd>) -> Result<bool, RetirementError>,
 ) -> Result<(), RetirementError> {
     let group = Arc::new(group);
     bounded_io::within(Some(deadline), || {
-        if unlinked(&group)? {
+        let first = probe(&group);
+        if matches!(first, Ok(true)) {
             return Ok(());
         }
-        let request = request(invocation, deadline);
-        let manager_error = match &request {
-            Ok(submitted) => submitted.kill_error.as_ref(),
+        if Instant::now() >= deadline {
+            return Err(first.err().unwrap_or_else(linked));
+        }
+        let manager_error = match request(invocation, deadline) {
+            Ok(submitted) => submitted.kill_error,
             Err(error) => Some(error),
         };
-        if unlinked(&group).map_err(|error| with_manager_error(error, manager_error))? {
-            return Ok(());
-        }
-        let submitted = request?;
-        if !wait {
-            let error =
-                RetirementError::new(RetirementStage::UnlinkWait, "the cgroup is still linked");
-            return Err(with_manager_error(error, submitted.kill_error.as_ref()));
-        }
-        wait_for_unlink(&group, deadline, submitted.kill_error.as_ref())
+        verify_unlink(deadline, wait, manager_error, first.err(), || probe(&group))
     })
 }
 
-fn wait_for_unlink(
-    group: &Arc<OwnedFd>,
+fn verify_unlink(
     deadline: Instant,
-    manager_error: Option<&RetirementError>,
+    wait: bool,
+    manager_error: Option<RetirementError>,
+    mut read_error: Option<RetirementError>,
+    mut probe: impl FnMut() -> Result<bool, RetirementError>,
 ) -> Result<(), RetirementError> {
     loop {
+        match probe() {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) => read_error = Some(error),
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            let error = RetirementError::new(
-                RetirementStage::UnlinkWait,
-                "the cgroup stayed linked until the deadline",
-            );
-            return Err(with_manager_error(error, manager_error));
+        if !wait || remaining.is_zero() {
+            break;
         }
         std::thread::sleep(remaining.min(Duration::from_millis(20)));
-        if unlinked(group).map_err(|error| with_manager_error(error, manager_error))? {
-            return Ok(());
+        if Instant::now() >= deadline {
+            break;
         }
     }
+    Err(match manager_error {
+        Some(mut error) => {
+            if let Some(read) = read_error {
+                error.detail = format!("{}. Also {read}", error.detail);
+            }
+            error
+        }
+        None => read_error.unwrap_or_else(linked),
+    })
 }
 
 fn unlinked(group: &Arc<OwnedFd>) -> Result<bool, RetirementError> {
@@ -74,14 +88,8 @@ fn unlinked(group: &Arc<OwnedFd>) -> Result<bool, RetirementError> {
         .map_err(|error| RetirementError::new(RetirementStage::UnlinkRead, error.to_string()))
 }
 
-fn with_manager_error(
-    mut error: RetirementError,
-    manager_error: Option<&RetirementError>,
-) -> RetirementError {
-    if let Some(manager_error) = manager_error {
-        error.detail = format!("{}. Earlier {manager_error}", error.detail);
-    }
-    error
+fn linked() -> RetirementError {
+    RetirementError::new(RetirementStage::UnlinkWait, "the cgroup is still linked")
 }
 
 #[cfg(test)]
@@ -104,16 +112,23 @@ mod tests {
     fn a_failed_stop_can_prove_the_original_pin_retired_during_collection() {
         let (_root, path, pin) = fixture();
         let deadline = Instant::now() + Duration::from_secs(3);
-        let retired = pinned_with(pin, INVOCATION, deadline, true, |invocation, cutoff| {
-            assert_eq!(invocation, INVOCATION);
-            assert_eq!(cutoff, deadline);
-            fs::remove_dir(&path).expect("another collector removes the old inode");
-            fs::create_dir(&path).expect("a different inode reuses the name");
-            Err(RetirementError::new(
-                RetirementStage::Stop,
-                "old invocation gone",
-            ))
-        });
+        let retired = pinned_with(
+            pin,
+            INVOCATION,
+            deadline,
+            true,
+            |invocation, cutoff| {
+                assert_eq!(invocation, INVOCATION);
+                assert_eq!(cutoff, deadline);
+                fs::remove_dir(&path).expect("another collector removes the old inode");
+                fs::create_dir(&path).expect("a different inode reuses the name");
+                Err(RetirementError::new(
+                    RetirementStage::Stop,
+                    "old invocation gone",
+                ))
+            },
+            unlinked,
+        );
         retired.expect("unlink of the original pin proves retirement");
         assert!(path.is_dir(), "the new inode remains linked");
     }
@@ -121,16 +136,81 @@ mod tests {
     #[test]
     fn a_failed_stop_keeps_the_error_when_the_original_pin_remains_linked() {
         let (_root, path, pin) = fixture();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let error = pinned_with(pin, INVOCATION, deadline, true, |_, _| {
-            Err(RetirementError::new(
-                RetirementStage::Stop,
-                "manager refused Stop",
-            ))
-        })
+        let deadline = Instant::now() + Duration::from_millis(80);
+        let error = pinned_with(
+            pin,
+            INVOCATION,
+            deadline,
+            true,
+            |_, _| {
+                Err(RetirementError::new(
+                    RetirementStage::Stop,
+                    "manager refused Stop",
+                ))
+            },
+            unlinked,
+        )
         .expect_err("a linked original inode is not retired");
         assert_eq!(error.stage, RetirementStage::Stop);
-        assert_eq!(error.detail, "manager refused Stop");
+        assert!(error.detail.starts_with("manager refused Stop"));
         assert!(path.is_dir());
+    }
+
+    #[test]
+    fn a_failed_stop_waits_past_the_first_linked_observation() {
+        let (_root, path, pin) = fixture();
+        let cutoff = Instant::now() + Duration::from_secs(2);
+        let mut count = 0;
+        pinned_with(
+            pin,
+            INVOCATION,
+            cutoff,
+            true,
+            |_, _| {
+                Err(RetirementError::new(
+                    RetirementStage::Stop,
+                    "Stop lost its reply",
+                ))
+            },
+            |group| {
+                count += 1;
+                if count == 3 {
+                    fs::remove_dir(&path).expect("systemd collects on the next observation");
+                }
+                unlinked(group)
+            },
+        )
+        .expect("later unlink proves retirement despite the failed Stop");
+        assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn an_unreadable_first_probe_still_dispatches_retirement() {
+        let (_root, path, pin) = fixture();
+        let cutoff = Instant::now() + Duration::from_secs(2);
+        let mut first = true;
+        pinned_with(
+            pin,
+            INVOCATION,
+            cutoff,
+            true,
+            |invocation, end| {
+                assert_eq!(invocation, INVOCATION);
+                assert_eq!(end, cutoff);
+                fs::remove_dir(&path).expect("the manager removed the original cgroup");
+                Ok(StopSubmitted { kill_error: None })
+            },
+            |group| {
+                if std::mem::take(&mut first) {
+                    Err(RetirementError::new(
+                        RetirementStage::UnlinkRead,
+                        "reader timed out",
+                    ))
+                } else {
+                    unlinked(group)
+                }
+            },
+        )
+        .expect("the verified request ran and subsequent unlink was proved");
     }
 }
