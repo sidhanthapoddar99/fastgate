@@ -55,8 +55,8 @@ fn a_lease_lasts_until_its_last_descendant_exits() {
     let dir = tempfile::tempdir().expect("temp");
     let q = queue(dir.path());
     let mut holder = spawn(dir.path(), Mode::HoldChild, "h", "p", Class::Suite, 6);
-    let pid = await_file(dir.path(), "child-h");
-    assert_eq!(holder.code(), Some(0));
+    assert_eq!(holder.code(), Some(0), "the starter confirmed the child");
+    let pid = std::fs::read_to_string(dir.path().join("child-h")).expect("the child's PID");
     assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Running);
     let d = q
         .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})

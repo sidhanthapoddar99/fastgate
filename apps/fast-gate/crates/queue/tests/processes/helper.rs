@@ -336,15 +336,38 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
         // The command must outlive this helper, so it is never waited on.
         "HoldChild" => {
             let argv = ["sleep", "600"].map(OsString::from);
-            let pid = match lease.launch(&argv, |_| {}).expect("launches") {
-                fast_gate_queue::Launch::Started(started) => command_pid(&started),
+            let started = match lease.launch(&argv, |_| {}).expect("launches") {
+                fast_gate_queue::Launch::Started(started) => started,
                 fast_gate_queue::Launch::Cancelled => std::process::exit(3),
             };
-            write(&format!("child-{run}"), &pid.to_string());
+            write(
+                &format!("child-{run}"),
+                &await_descendant(*started).to_string(),
+            );
         }
         _ => {}
     }
     let _ = root;
+}
+
+/// Confirm the descendant or report the launch result if the launcher ended first.
+fn await_descendant(started: fast_gate_queue::Started) -> u32 {
+    use fast_gate_queue::machine::procs::{exited_within, pin};
+
+    let launcher = pin(started.pid()).expect("pin launcher");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(pid) = started.command_pid() {
+            return pid;
+        }
+        if exited_within(&launcher, Duration::from_millis(10)).expect("poll launcher") {
+            panic!(
+                "launcher ended before the child started: {:?}",
+                started.wait()
+            );
+        }
+        assert!(Instant::now() < deadline, "launcher never reported a child");
+    }
 }
 
 /// The started command's own process ID, once its launcher has written it.
