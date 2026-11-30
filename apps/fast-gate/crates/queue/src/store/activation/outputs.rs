@@ -143,3 +143,46 @@ fn queued_job(
         .unwrap();
     (invocation, queue, ticket)
 }
+
+#[test]
+fn a_ready_tickets_stalled_flush_does_not_hold_admission() {
+    use crate::bounded_io::stalls::{self, Point};
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+    let mut queue = super::tests::legacy_queue(&ledger.store().unwrap());
+    queue.limits.disk_floor = Amount::Count(0);
+    let invocation = ledger
+        .register_invocation(RunId::new("flush-proof").unwrap(), dir.path())
+        .unwrap();
+
+    let job = |name, duration| {
+        let run = RunId::new(name).unwrap();
+        let ask = super::tests::request(run.clone(), dir.path());
+        ledger
+            .register_job(
+                run.clone(),
+                invocation.clone(),
+                "proof".into(),
+                Instant::now() + duration,
+            )
+            .unwrap();
+        (ask, ledger.ready_job(&run, &invocation).unwrap())
+    };
+    let (other_request, other) = job("other", Duration::from_secs(10));
+    let (stalled_request, stalled) = job("stalled", Duration::from_millis(450));
+    let (result, held) = stalls::with(Point::StageFlush, || {
+        queue.submit_job(stalled_request, &stalled)
+    });
+    let fault =
+        result.expect_err("the caller must return while the filesystem worker is still stalled");
+    assert!(fault.cause.contains("staged durably"), "{fault}");
+    assert!(queue.store.state(stalled.id()).unwrap().is_none());
+    let other = queue.submit_job(other_request, &other).unwrap();
+    let crate::JobAdmission::Granted(grant) = other.poll().unwrap() else {
+        panic!("another ready job can grant with the first flush still held");
+    };
+    grant.finish_unstarted("fixture finished".into()).unwrap();
+    held.release();
+    assert!(queue.store.state(stalled.id()).unwrap().is_none());
+}

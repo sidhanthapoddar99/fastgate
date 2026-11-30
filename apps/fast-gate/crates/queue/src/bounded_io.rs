@@ -134,10 +134,24 @@ pub(crate) fn write_before<T: Send + 'static>(
     deadline: MonotonicDeadline,
     write: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
+    submit_write(Deadline::Monotonic(deadline), write)
+}
+
+pub(crate) fn write_until<T: Send + 'static>(
+    deadline: Instant,
+    write: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    submit_write(Deadline::Local(deadline), write)
+}
+
+fn submit_write<T: Send + 'static>(
+    deadline: Deadline,
+    write: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
     static WRITERS: OnceLock<io::Result<Workers>> = OnceLock::new();
     static SPACE: Space = (Mutex::new(()), Condvar::new());
     let writers = pool(&WRITERS, "fast-gate-lane-write", Some(&SPACE))?;
-    run(writers, &SPACE, Deadline::Monotonic(deadline), write)
+    run(writers, &SPACE, deadline, write)
 }
 
 fn run<T: Send + 'static>(

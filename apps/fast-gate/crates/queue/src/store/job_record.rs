@@ -89,6 +89,38 @@ impl JobLedger {
         self.read_job(&a, id, invocation)
     }
 
+    pub(super) fn move_staged_job(
+        &self,
+        previous: Job,
+        event: Move<'_>,
+        verify: impl FnOnce(&Admission) -> Result<()>,
+    ) -> Result<Job> {
+        let end = super::staged::deadline();
+        let mut next = previous.clone();
+        if !next.advance(event, boot_ms()) {
+            return Err(refused(
+                previous.id(),
+                "its exact job refused the staged transition",
+            ));
+        }
+        let path = self.job_path(previous.id());
+        let bytes = encode(&path, &next)?;
+        let prepared = super::staged::Prepared::new(path, bytes, end, false)?;
+        crate::bounded_io::within(Some(end), || {
+            let a = self.admission_until(end)?;
+            if self.stored_job(previous.id())?.as_ref() != Some(&previous) {
+                return Err(refused(previous.id(), "its job changed during staging"));
+            }
+            verify(&a)?;
+            prepared.check_parent(Some(super::identity(self.root())?))?;
+            let installed = prepared.install(true)?;
+            a.release()
+                .map_err(|error| io(self.root(), "unlocked after job commit", &error))?;
+            installed.sync()?;
+            Ok(next)
+        })
+    }
+
     pub(super) fn read_job(
         &self,
         _: &Admission,
@@ -438,7 +470,18 @@ impl Store {
         receipt: &str,
         event: Move<'_>,
     ) -> Result<Job> {
-        let a = self.admission()?;
+        let (ledger, previous) = self.settling_job(registration, receipt)?;
+        ledger.move_staged_job(previous, event, |_| {
+            self.settling_job(registration, receipt)?;
+            Ok(())
+        })
+    }
+
+    fn settling_job(
+        &self,
+        registration: &Registration,
+        receipt: &str,
+    ) -> Result<(&JobLedger, Job)> {
         let Some((ledger, job)) = self.granted_job(registration)? else {
             return Err(refused(&registration.run, "its job record disappeared"));
         };
@@ -449,7 +492,7 @@ impl Store {
                 "the retirement proof does not own this launch",
             ));
         }
-        ledger.move_record(&a, job, event)
+        Ok((ledger, job))
     }
 
     /// Bind the exact registration and resolved grant while admission still owns the lease.

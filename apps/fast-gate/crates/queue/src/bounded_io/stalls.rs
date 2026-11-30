@@ -8,6 +8,7 @@ pub(crate) enum Point {
     ScopeFlush,
     StartupAck,
     OutputProbe,
+    StageFlush,
 }
 
 pub(crate) struct Stall {

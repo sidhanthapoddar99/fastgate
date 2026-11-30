@@ -40,9 +40,10 @@ impl OutputWatch {
             deadline,
         )
         .map_err(|error| format!("retired output could not be sealed: {error}"))?;
-        store
-            .record_output_measure(&self.id, registration, self.peak, bytes, content)
-            .map_err(|error| error.cause)
+        crate::bounded_io::within(Some(deadline), || {
+            store.record_output_measure(&self.id, registration, self.peak, bytes, content)
+        })
+        .map_err(|error| error.cause)
     }
 
     fn measure(&mut self) -> Result<u64, String> {

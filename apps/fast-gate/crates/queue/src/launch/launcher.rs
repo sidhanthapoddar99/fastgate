@@ -770,7 +770,11 @@ mod tests {
             None,
             Some(Path::new("/sys/x")),
             true,
-            1,
+            Registration {
+                run: RunId::new("r").unwrap(),
+                seq: 1,
+                ledger_root: Some("root-id".into()),
+            },
             startup,
         );
         v.extend(["1", "/bin/true", "--", "true"].map(Into::into));

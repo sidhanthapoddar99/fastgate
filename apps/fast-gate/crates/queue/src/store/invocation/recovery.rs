@@ -77,7 +77,7 @@ impl JobLedger {
         Ok(())
     }
 
-    pub(in crate::store) fn settle_member(
+    fn settle_member(
         &self,
         a: &Admission,
         store: &Store,

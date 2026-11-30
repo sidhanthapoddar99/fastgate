@@ -1,8 +1,8 @@
 //! The durable output claim belongs to the same ledger as its job and invocation.
 
-use super::activation::{durable, encode, identity::Filesystem, publish_new};
+use super::activation::{encode, identity::Filesystem};
 use super::job_record::refused;
-use super::{Admission, JobLedger, Store, boot_id, io, read_small};
+use super::{Admission, JobLedger, Store, boot_id, io, read_small, staged};
 use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::jobs::output::{
     GenerationId, OutputCap, OutputCommit, OutputManifest, SealedOutput as PublishedView,
@@ -41,7 +41,7 @@ impl OutputWriter {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Generation {
     id: GenerationId,
@@ -51,7 +51,7 @@ struct Generation {
     phase: Phase,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "kebab-case", deny_unknown_fields)]
 enum Phase {
     Declared,
@@ -307,12 +307,14 @@ impl JobLedger {
             manifest,
             phase: Phase::Declared,
         };
-        let path = self.output_path(&id);
-        let bytes = encode(&path, &claim)?;
-        if bytes.len() > crate::bounded_io::MAX_BYTES {
-            return Err(refused(id.producer(), "the output manifest is too large"));
-        }
-        publish_new(&path, &bytes)?;
+        a.release()
+            .map_err(|e| io(self.root(), "unlocked to stage", &e))?;
+        self.commit_output(None, &claim, |a| {
+            if self.output_deadline(a, &id, &claim.manifest)? != deadline {
+                return Err(refused(id.producer(), "the frozen output deadline changed"));
+            }
+            Ok(())
+        })?;
         Ok(id)
     }
 
@@ -416,16 +418,51 @@ impl JobLedger {
         Ok(Some(record))
     }
 
-    fn move_output(&self, _: &Admission, mut claim: Generation, event: Move) -> Result<()> {
-        let path = self.output_path(&claim.id);
-        if !claim.advance(event) {
+    fn move_output(&self, claim: Generation, event: Move) -> Result<()> {
+        self.move_output_checked(claim, event, |_| Ok(()))
+    }
+
+    fn move_output_checked(
+        &self,
+        current: Generation,
+        event: Move,
+        verify: impl FnOnce(&Admission) -> Result<()>,
+    ) -> Result<()> {
+        let mut next = current.clone();
+        if !next.advance(event) {
             return Err(refused(
-                claim.id.producer(),
+                current.id.producer(),
                 "its output phase refused the transition",
             ));
         }
-        let bytes = encode(&path, &claim)?;
-        durable(&path, fast_gate_home::atomic::write(&path, &bytes)?)
+        self.commit_output(Some(&current), &next, verify)
+    }
+
+    fn commit_output(
+        &self,
+        before: Option<&Generation>,
+        after: &Generation,
+        verify: impl FnOnce(&Admission) -> Result<()>,
+    ) -> Result<()> {
+        let end = staged::deadline();
+        let path = self.output_path(&after.id);
+        let bytes = encode(&path, after)?;
+        let prepared = staged::Prepared::new(path, bytes, end, false)?;
+        crate::bounded_io::within(Some(end), || {
+            let a = self.admission_until(end)?;
+            if self.read_output(after.id.producer())?.as_ref() != before {
+                return Err(refused(
+                    after.id.producer(),
+                    "its output changed while staging a transition",
+                ));
+            }
+            verify(&a)?;
+            prepared.check_parent(Some(super::identity(self.root())?))?;
+            let installed = prepared.install(before.is_some())?;
+            a.release()
+                .map_err(|error| io(self.root(), "unlocked after output commit", &error))?;
+            installed.sync()
+        })
     }
 }
 
@@ -447,12 +484,49 @@ impl Store {
             .ok_or_else(|| refused(run, "the producer's output grant is missing"))?;
         let allocation = backing::prepare(&claim.manifest.cap, registration, &lease.ticket.who)?;
         let disk = self.output_disk_space(registration, &allocation, &claim.manifest.cap)?;
-        let a = self.admission()?;
         let (ledger, job) = self
             .granted_job(registration)?
-            .filter(|(_, job)| job.invocation() == id.invocation() && job.live())
+            .filter(|(_, job)| job.invocation() == id.invocation())
             .ok_or_else(|| refused(run, "no live exact grant can fund its output"))?;
-        ledger.require_open(&a, id.invocation())?;
+        let end = job
+            .deadline()
+            .ok_or_else(|| refused(run, "its output deadline expired"))?;
+        crate::bounded_io::within(Some(end), || {
+            ledger.move_output_checked(claim.clone(), Move::Reserve(allocation.clone()), |a| {
+                self.check_funding(a, &claim, registration)?;
+                if let Some(space) = &disk {
+                    debit::check_room(self, run, space, claim.manifest.cap.bytes())?;
+                }
+                Ok(())
+            })?;
+            let created = backing::create(&allocation)?;
+            let backing::Created::Bound(path, root) = created else {
+                self.change_output(id, Move::Collision(registration.clone()))?;
+                return Err(refused(
+                    run,
+                    "its output generation name already belongs to another directory",
+                ));
+            };
+            self.change_output(id, Move::Bind(registration.clone(), root))?;
+            Ok(OutputWriter {
+                id: id.clone(),
+                path,
+            })
+        })
+    }
+
+    fn check_funding(
+        &self,
+        a: &Admission,
+        claim: &Generation,
+        registration: &Registration,
+    ) -> Result<()> {
+        let run = &registration.run;
+        let (ledger, job) = self
+            .granted_job(registration)?
+            .filter(|(_, job)| job.invocation() == claim.id.invocation() && job.live())
+            .ok_or_else(|| refused(run, "no live exact grant can fund its output"))?;
+        ledger.require_open(a, claim.id.invocation())?;
         if !matches!(
             job.phase(),
             JobPhase::Admitted {
@@ -462,27 +536,7 @@ impl Store {
         ) {
             return Err(refused(run, "its output must be funded before launch"));
         }
-        self.check_output_allowance(&claim, &a, registration)?;
-        if let Some(space) = &disk {
-            debit::check_room(self, run, space, claim.manifest.cap.bytes())?;
-        }
-        self.change_output(&a, id, Move::Reserve(allocation.clone()))?;
-        a.release()
-            .map_err(|error| io(&allocation.parent, "unlocked", &error))?;
-        let created = backing::create(&allocation)?;
-        let a = self.admission()?;
-        let backing::Created::Bound(path, root) = created else {
-            self.change_output(&a, id, Move::Collision(registration.clone()))?;
-            return Err(refused(
-                run,
-                "its output generation name already belongs to another directory",
-            ));
-        };
-        self.change_output(&a, id, Move::Bind(registration.clone(), root))?;
-        Ok(OutputWriter {
-            id: id.clone(),
-            path,
-        })
+        self.check_output_allowance(claim, a, registration)
     }
 
     fn output_disk_space(
@@ -594,12 +648,7 @@ impl Store {
         bytes: u64,
         seal: [u8; 32],
     ) -> Result<()> {
-        let a = self.admission()?;
-        self.change_output(
-            &a,
-            id,
-            Move::Measure(registration.clone(), peak, bytes, seal),
-        )
+        self.change_output(id, Move::Measure(registration.clone(), peak, bytes, seal))
     }
 
     fn output_claim(&self, run: &RunId) -> Result<Option<Generation>> {
@@ -609,7 +658,7 @@ impl Store {
         }
     }
 
-    fn change_output(&self, a: &Admission, id: &GenerationId, event: Move) -> Result<()> {
+    fn change_output(&self, id: &GenerationId, event: Move) -> Result<()> {
         let run = id.producer();
         let ledger = self
             .jobs()
@@ -618,7 +667,7 @@ impl Store {
             .read_output(run)?
             .filter(|record| &record.id == id)
             .ok_or_else(|| refused(run, "its output claim is missing"))?;
-        ledger.move_output(a, record, event)
+        ledger.move_output(record, event)
     }
 }
 

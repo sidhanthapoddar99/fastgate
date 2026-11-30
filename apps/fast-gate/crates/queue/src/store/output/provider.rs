@@ -50,8 +50,10 @@ impl Store {
         fs::fsync(&parent)
             .and_then(|()| fs::fsync(&fd))
             .map_err(|error| io(&path, "synced", &error.into()))?;
-        let a = self.admission()?;
-        self.change_output(&a, &claim.id, Move::Protect(registration.clone(), identity))?;
+        let end = self.job_deadline(registration)?;
+        crate::bounded_io::within(Some(end), || {
+            self.change_output(&claim.id, Move::Protect(registration.clone(), identity))
+        })?;
         Ok(OutputProviderRoot {
             control,
             identity,

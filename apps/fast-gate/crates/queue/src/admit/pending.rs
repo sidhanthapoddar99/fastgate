@@ -85,13 +85,30 @@ impl Queue {
             .map(crate::jobs::lifecycle::Job::deadline_tick);
         own.asked_at_ms = now_ms();
         waiting_for.check(&run)?;
-        let file = self.store.write_ticket(&admission, &own)?;
-        if waiting_for.job().is_some() {
-            file.sync()?;
-        }
-        admission
-            .release()
-            .map_err(|error| internal(&error.to_string()))?;
+        let file = if let Some(job) = waiting_for.job() {
+            let end = deadline.expect("every job has a deadline");
+            admission
+                .release()
+                .map_err(|error| internal(&error.to_string()))?;
+            let prepared = self.store.stage_ticket(&own, end)?;
+            let admission = waiting_for.admission(&self.store, &run)?;
+            self.store
+                .check_job_wait(&admission, &run, &own.who.worktree, Some(job))?;
+            self.register(&admission, &run)?;
+            waiting_for.check(&run)?;
+            let file = self.store.commit_ticket(&admission, &own, prepared)?;
+            admission
+                .release()
+                .map_err(|error| internal(&error.to_string()))?;
+            file.sync(end)?;
+            file
+        } else {
+            let file = self.store.write_ticket(&admission, &own)?;
+            admission
+                .release()
+                .map_err(|error| internal(&error.to_string()))?;
+            file
+        };
         Ok(Pending {
             ticket: own,
             file,
