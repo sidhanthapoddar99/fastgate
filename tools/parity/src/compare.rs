@@ -259,6 +259,17 @@ fn extra(case: &Case, target: &str, oracle: &Answer, plan: &Plan) -> Extra {
 
 /// Runs every case through both tools and reports.
 pub fn compare(name: &str, studio: &Studio, compiled: &Compiled, cases: &[Case]) -> Report {
+    compare_with_workers(name, studio, compiled, cases, 1)
+}
+
+/// Runs the independent oracle cases with up to the supplied number of workers.
+pub fn compare_with_workers(
+    name: &str,
+    studio: &Studio,
+    compiled: &Compiled,
+    cases: &[Case],
+    workers: usize,
+) -> Report {
     let paths: Vec<Vec<String>> = cases
         .iter()
         .map(|c| {
@@ -270,7 +281,7 @@ pub fn compare(name: &str, studio: &Studio, compiled: &Compiled, cases: &[Case])
                 .collect()
         })
         .collect();
-    let answers = oracle::run_cases(&studio.root, &paths);
+    let answers = oracle::run_cases_with_workers(&studio.root, &paths, workers);
     let mut report = Report::new(name, studio);
     for (case, oracle) in cases.iter().zip(&answers) {
         let (fast_gate, plan) = side::answer(compiled, &case.changes);

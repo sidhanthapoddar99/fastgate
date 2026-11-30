@@ -107,6 +107,7 @@ fn require_selection<T>(result: Result<T, protocol::Failure>) -> T {
 fn invoke_cases<T>(
     leading: &[&OsStr],
     cases: &[Vec<String>],
+    offset: usize,
     parse: impl Fn(Output, usize) -> Result<T, protocol::Failure>,
 ) -> Vec<T> {
     let oracle = Oracle::new();
@@ -114,7 +115,7 @@ fn invoke_cases<T>(
         .iter()
         .enumerate()
         .map(|(index, paths)| {
-            let case = index + 1;
+            let case = offset + index + 1;
             assert!(
                 paths.iter().all(|p| path_field(p) && !p.contains('\0')),
                 "Studio oracle case {case} has an invalid input path"
@@ -132,13 +133,51 @@ pub fn run_cases(studio: &Path, cases: &[Vec<String>]) -> Vec<Answer> {
 
 /// As [run_cases], sourcing a replacement targets.sh when one is supplied.
 pub fn run_cases_with(studio: &Path, targets: Option<&Path>, cases: &[Vec<String>]) -> Vec<Answer> {
+    run_tests(studio, targets, cases, 1)
+}
+
+pub(crate) fn run_cases_with_workers(
+    studio: &Path,
+    cases: &[Vec<String>],
+    workers: usize,
+) -> Vec<Answer> {
+    run_tests(studio, None, cases, workers)
+}
+
+fn run_tests(
+    studio: &Path,
+    targets: Option<&Path>,
+    cases: &[Vec<String>],
+    workers: usize,
+) -> Vec<Answer> {
     let mut args = Vec::new();
     if let Some(t) = targets {
         args.extend(["--targets".as_ref(), t.as_os_str()]);
     }
     args.extend(["--tests".as_ref(), studio.as_os_str()]);
-    invoke_cases(&args, cases, |output, case| {
-        protocol::tests(&output, case, false).map(|(answer, _)| answer)
+    let parse =
+        |output: Output, case| protocol::tests(&output, case, false).map(|(answer, _)| answer);
+    if workers <= 1 || cases.len() <= 1 {
+        return invoke_cases(&args, cases, 0, parse);
+    }
+
+    let chunk_size = cases.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = cases
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(index, chunk)| {
+                let args = &args;
+                scope.spawn(move || invoke_cases(args, chunk, index * chunk_size, parse))
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| match thread.join() {
+                Ok(answers) => answers,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
     })
 }
 
@@ -147,6 +186,7 @@ pub fn run_checks(studio: &Path, rung: &str, cases: &[Vec<String>]) -> Vec<BTree
     invoke_cases(
         &["--checks".as_ref(), studio.as_os_str(), rung.as_ref()],
         cases,
+        0,
         |output, case| protocol::checks(&output, case),
     )
 }
@@ -206,6 +246,29 @@ mod tests {
                 limit,
             )
         }
+    }
+
+    #[test]
+    fn parallel_oracle_cases_keep_the_same_answers_in_order() {
+        let fixture = Fixture::new(
+            r#"
+DEFAULT_TEST_TARGETS=(known other)
+changed_test_targets() {
+    printf '%s\n' "${ORACLE_PATHS[0]}"
+}
+"#,
+        );
+        let root = fixture.0.path();
+        let targets = root.join("targets.sh");
+        let cases: Vec<_> = [
+            "known", "other", "known", "other", "other", "known", "other",
+        ]
+        .map(|path| vec![path.to_owned()])
+        .into();
+        let serial = run_cases_with(root, Some(&targets), &cases);
+        assert_eq!(serial.len(), cases.len());
+        assert_ne!(serial[0], serial[1]);
+        assert_eq!(run_tests(root, Some(&targets), &cases, 3), serial);
     }
 
     #[test]

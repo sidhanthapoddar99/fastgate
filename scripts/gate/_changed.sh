@@ -24,9 +24,87 @@
 #
 # [ADAPT] GATE_REACHES, and the rules in changed_owner, when one app's change can break another.
 # A narrower rule is the repo's choice to record; a missing rule only costs time.
-# The parity harness imports fast-gate's config, diag, select and git crates, so a change there can
-# break it while fast-gate itself still builds.
-declare -A GATE_REACHES=([fast-gate]="parity")
+# Shared inputs return "everything", which reaches both fast-gate and parity.
+declare -A GATE_REACHES=()
+parity_path_dependencies() (
+  set -o pipefail
+  cd "$CTL_ROOT/tools/parity" || exit
+  cargo metadata --locked --offline --format-version 1 | jq -er --arg root "$CTL_ROOT/" '
+    .resolve.root as $harness
+    | if $harness == null then error("missing parity root") else . end
+    | .packages[]
+    | select(.source == null and .id != $harness)
+    | .manifest_path
+    | if startswith($root) and endswith("/Cargo.toml") and . != ($root + "Cargo.toml") and (contains("\n") | not)
+      then ltrimstr($root) | rtrimstr("/Cargo.toml")
+      else error("parity dependency outside the checkout") end
+  '
+)
+parity_paths=$(parity_path_dependencies 2>/dev/null) || parity_paths=
+parity_version_only() (
+  cd "$CTL_ROOT" || exit
+  python3 - "$CHANGED_BASE" "$1" <<'PY'
+import json
+import re
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tomllib
+base, path = sys.argv[1:]
+workspace = "apps/fast-gate/Cargo.toml"
+def git(*args):
+    return subprocess.check_output(["git", *args])
+prefix = git("rev-parse", "--show-prefix").decode().removesuffix("\n")
+def before(name):
+    return git("cat-file", "blob", f"{base}:{prefix}{name}")
+def version(data):
+    value = tomllib.loads(data.decode())["workspace"]["package"]["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
+        raise ValueError("unrecognized workspace version")
+    return value
+def field(data, value):
+    return re.sub(rb'(?m)^(version = ")' + re.escape(value.encode()) + rb'("$)',
+                  rb'\g<1>0.0.0\2', data, count=1)
+def manifest(data, value):
+    sections = re.split(rb"(?m)(?=^\[)", data)
+    normalized = b"".join(field(section, value)
+                          if section.startswith(b"[workspace.package]\n") else section
+                          for section in sections)
+    if version(normalized) != "0.0.0":
+        raise ValueError("missing workspace version field")
+    return normalized
+def lock(data, value, names):
+    def package(match):
+        entry = tomllib.loads(match[0].decode())["package"][0]
+        if entry["name"] in names and entry["version"] == value and "source" not in entry:
+            return field(match[0], value)
+        return match[0]
+    return re.sub(rb"(?ms)^\[\[package\]\]\n.*?(?=^\[|\Z)", package, data)
+entry = git("ls-tree", "-z", base, "--", path)
+mode = Path(path).lstat().st_mode
+if not stat.S_ISREG(mode) or entry.split(b" ", 1)[0] != (b"100755" if mode & stat.S_IXUSR else b"100644"):
+    sys.exit(1)
+old_version = version(before(workspace))
+new_version = version(Path(workspace).read_bytes())
+if old_version == new_version:
+    sys.exit(1)
+old = before(path)
+new = Path(path).read_bytes()
+if path == workspace:
+    left, right = manifest(old, old_version), manifest(new, new_version)
+else:
+    metadata = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"
+    ], cwd="apps/fast-gate"))
+    names = {pkg["name"] for pkg in metadata["packages"]
+             if pkg["id"] in metadata["workspace_members"] and pkg["source"] is None
+             and (pkg["name"] == "fast-gate" or pkg["name"].startswith("fast-gate-"))
+             and pkg["version"] == new_version}
+    left, right = lock(old, old_version, names), lock(new, new_version, names)
+sys.exit(not (old != new and left == right))
+PY
+)
 
 GATE_LIST_MAX=40   # the changed paths a real run prints; --dry-run prints every one
 
@@ -38,6 +116,28 @@ changed_owner() {
     .mise.toml|mise.toml)    echo "everything|the toolchains"; return ;;
     apps/packages/*)         echo "everything|a shared package; every app that imports it"; return ;;
   esac
+  case "$1" in
+    apps/fast-gate/Cargo.toml|apps/fast-gate/Cargo.lock|tools/parity/Cargo.lock)
+      if [[ -n $parity_paths ]] && parity_version_only "$1" 2>/dev/null; then
+        echo "fast-gate|only the workspace version changed"
+      elif [[ $1 == tools/parity/Cargo.lock ]]; then
+        echo "parity|the parity lockfile"
+      else
+        echo "everything|workspace manifest or lockfile used by parity"
+      fi
+      return ;;
+    apps/fast-gate/rust-toolchain|apps/fast-gate/rust-toolchain.toml|apps/fast-gate/schemas/fast-gate.schema.json)
+      echo "everything|toolchain or schema used by parity"; return ;;
+    apps/fast-gate/*)
+      if [[ -z $parity_paths ]]; then
+        echo "everything|could not resolve parity's offline Cargo dependencies"; return
+      fi ;;
+  esac
+  while IFS= read -r dependency; do
+    if [[ -n $dependency && $1 == "$dependency/"* ]]; then
+      echo "everything|a parity Cargo path dependency"; return
+    fi
+  done <<<"$parity_paths"
   case "$1" in
     AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|LICENSE-*)
                              echo "check|documentation; only the check rung reads it"; return ;;
