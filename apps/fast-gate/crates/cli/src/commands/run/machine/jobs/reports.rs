@@ -2,6 +2,7 @@
 
 use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, Printed};
+use crate::frame::usage_error::quote;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::launch::TempUsage;
 use serde_json::{Value, json};
@@ -145,7 +146,17 @@ impl<'a> Reports<'a> {
             .ok_or_else(|| fault("the selected jobs exceeded the combined report memory limit"))?;
         let stopped = !leaf.worker.document["stopped"].is_null();
         if stopped {
-            leaf.worker.document["stopped"]["untouched_targets"] = json!(remaining);
+            let doc = &mut leaf.worker.document;
+            doc["stopped"]["untouched_targets"] = json!(remaining);
+            if !remaining.is_empty() {
+                let base = doc["stopped"]["rerun"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("{} --no-fail-fast", self.work.rerun));
+                let rerun = with_targets(base, remaining);
+                doc["stopped"]["rerun"] = json!(rerun);
+                doc["next"] = json!([rerun]);
+            }
         }
         self.packets.push(leaf);
         Ok(stopped)
@@ -156,12 +167,20 @@ impl<'a> Reports<'a> {
         ctx: &Ctx<'_>,
         dir: &Path,
         warnings: Vec<Diagnostic>,
+        stopped: Option<Printed>,
     ) -> Result<Outcome, Failure> {
-        let first = self
+        let Some(first) = self.packets.first() else {
+            return stopped
+                .map(Outcome::supervised)
+                .ok_or_else(|| fault("the invocation has no worker receipts"));
+        };
+        let exit = self
             .packets
-            .first()
-            .ok_or_else(|| fault("the invocation has no worker receipts"))?;
-        let exit = self.packets.iter().map(|p| p.exit).max().unwrap_or(3);
+            .iter()
+            .map(|p| p.exit)
+            .chain(stopped.iter().map(|output| output.exit))
+            .max()
+            .unwrap_or(3);
         let mut doc = first.worker.document.clone();
         doc["run_id"] = json!(self.work.run_id);
         doc["run_dir"] = json!(dir);
@@ -174,11 +193,14 @@ impl<'a> Reports<'a> {
         merge_measurements(&mut doc, &self.packets)?;
         if let Some(last) = self.packets.last() {
             doc["stopped"] = last.worker.document["stopped"].clone();
+            if last.exit != 0 {
+                doc["next"] = last.worker.document["next"].clone();
+            }
         }
         let omitted = doc["stopped"]["untouched_targets"]
             .as_array()
             .map_or(0, Vec::len);
-        if self.packets.len() + omitted != self.work.picked.targets.len() {
+        if stopped.is_none() && self.packets.len() + omitted != self.work.picked.targets.len() {
             return Err(fault(
                 "the worker receipts do not cover the exact selection",
             ));
@@ -186,6 +208,7 @@ impl<'a> Reports<'a> {
         bound_failures(&mut doc, &self.packets)?;
         let mut diagnostics = String::new();
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
+        let unsettled = self.attach_stop(ctx, &mut doc, &mut diagnostics, stopped)?;
         let printed = if ctx.json {
             Printed {
                 exit,
@@ -199,10 +222,40 @@ impl<'a> Reports<'a> {
             Printed {
                 exit,
                 stderr: diagnostics,
-                stdout: self.text(&doc, dir, omitted),
+                stdout: self.text(&doc, dir, omitted, unsettled),
             }
         };
         Ok(Outcome::supervised(printed))
+    }
+
+    fn attach_stop(
+        &self,
+        ctx: &Ctx<'_>,
+        doc: &mut Value,
+        diagnostics: &mut String,
+        stopped: Option<Printed>,
+    ) -> Result<&[String], Failure> {
+        let Some(stopped) = stopped else {
+            return Ok(&[]);
+        };
+        let unsettled = &self.work.picked.targets[self.packets.len()..];
+        doc["next"] = json!([with_targets(self.work.rerun.to_owned(), unsettled)]);
+        if ctx.json {
+            let report: Value = serde_json::from_str(&stopped.stdout).map_err(output_fault)?;
+            let earlier = doc["diagnostics"]
+                .as_array_mut()
+                .ok_or_else(|| fault("the invocation has no diagnostics list"))?;
+            let added = report["diagnostics"]
+                .as_array()
+                .ok_or_else(|| fault("the stopped job has no diagnostics list"))?;
+            earlier.extend(added.iter().cloned());
+            if let Some(usage) = report.get("tmpfs") {
+                doc["tmpfs"] = usage.clone();
+            }
+        } else {
+            diagnostics.push_str(&stopped.stderr);
+        }
+        Ok(unsettled)
     }
 
     fn counts(&self) -> Result<Value, Failure> {
@@ -224,14 +277,20 @@ impl<'a> Reports<'a> {
         Ok(Value::Object(totals))
     }
 
-    fn text(&self, doc: &Value, dir: &Path, omitted: usize) -> String {
+    fn text(&self, doc: &Value, dir: &Path, omitted: usize, unsettled: &[String]) -> String {
         use std::fmt::Write;
         let mut out = format!("fast-gate run: {}\n", self.work.picked.header);
         for packet in &self.packets {
             for line in packet.worker.text.lines() {
-                if !["fast-gate run:", "summary:", "left out:", "machine:"]
-                    .iter()
-                    .any(|prefix| line.starts_with(prefix))
+                if ![
+                    "fast-gate run:",
+                    "summary:",
+                    "left out:",
+                    "machine:",
+                    "run the remaining selection with",
+                ]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
                 {
                     let _ = writeln!(out, "{line}");
                 }
@@ -247,6 +306,15 @@ impl<'a> Reports<'a> {
                 .collect::<Vec<_>>()
                 .join(", ");
             let _ = writeln!(out, "untouched targets: {names}");
+        }
+        if let Some(rerun) = doc["stopped"]["rerun"].as_str() {
+            let _ = writeln!(out, "run the remaining selection with {rerun}");
+        }
+        if !unsettled.is_empty() {
+            let _ = writeln!(out, "no verified result for {}", unsettled.join(", "));
+            if let Some(rerun) = doc["next"][0].as_str() {
+                let _ = writeln!(out, "rerun: {rerun}");
+            }
         }
         let count = |status| {
             self.packets
@@ -278,6 +346,14 @@ impl<'a> Reports<'a> {
         );
         out
     }
+}
+
+fn with_targets(mut command: String, targets: &[String]) -> String {
+    use std::fmt::Write;
+    for target in targets {
+        let _ = write!(command, " {}", quote(target));
+    }
+    command
 }
 
 fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failure> {

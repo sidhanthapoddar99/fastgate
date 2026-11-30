@@ -137,6 +137,7 @@ pub(super) struct Work<'a> {
     pub picked: &'a Picked,
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
+    pub rerun: &'a str,
 }
 
 pub(super) fn launch(

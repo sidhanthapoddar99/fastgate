@@ -781,6 +781,12 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     let out = child.wait_with_output().unwrap();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(!root.join("ran-changed").exists());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["targets"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["targets"][0]["name"], "first");
+    assert_eq!(report["targets"][0]["status"], "passed");
+    assert_eq!(report["next"][0], "fast-gate run second");
 }
 
 #[test]

@@ -65,34 +65,36 @@ pub(super) fn dispatch(
         work,
     };
     let outcome = driver.run(warnings);
-    if interrupt.requested() {
-        let mut diagnostics = outcome.err().map(|failure| failure.0).unwrap_or_default();
-        if let Err(fault) = ledger.close_invocation(
-            &invocation,
-            Close::Stop("the coordinator was interrupted".into()),
-        ) {
-            diagnostics.push(*fault);
-        }
-        let _ = ledger.drain_invocation(&invocation);
-        return Ok(Outcome::supervised(emit::failed(
-            ctx.json,
-            "run",
-            &diagnostics,
-            130,
-        )));
-    }
     match outcome {
-        Ok(outcome) => {
+        Ok(Delivery::Complete(outcome)) if !interrupt.requested() => {
             ledger.drain_invocation(&invocation)?;
             Ok(outcome)
         }
-        Err(failure) => {
-            let _ = ledger.close_invocation(
+        Ok(Delivery::Incomplete(outcome)) => {
+            driver.close("a target did not provide a settled result");
+            Ok(outcome)
+        }
+        result if interrupt.requested() => {
+            let mut diagnostics = result.err().map(|failure| failure.0).unwrap_or_default();
+            if let Err(fault) = ledger.close_invocation(
                 &invocation,
-                Close::Stop("the target coordinator could not finish".into()),
-            );
+                Close::Stop("the coordinator was interrupted".into()),
+            ) {
+                diagnostics.push(*fault);
+            }
             let _ = ledger.drain_invocation(&invocation);
-            Err(failure)
+            Ok(Outcome::supervised(emit::failed(
+                ctx.json,
+                "run",
+                &diagnostics,
+                130,
+            )))
+        }
+        result => {
+            driver.close("the target coordinator could not finish");
+            result.map(|delivery| match delivery {
+                Delivery::Complete(outcome) | Delivery::Incomplete(outcome) => outcome,
+            })
         }
     }
 }
@@ -108,8 +110,13 @@ struct Driver<'a, 'run> {
     work: &'a Work<'run>,
 }
 
+enum Delivery {
+    Complete(Outcome),
+    Incomplete(Outcome),
+}
+
 impl Driver<'_, '_> {
-    fn run(&self, warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
+    fn run(&self, warnings: Vec<Diagnostic>) -> Result<Delivery, Failure> {
         let targets = &self.work.picked.targets;
         if let [target] = targets.as_slice() {
             let leaf = self.leaf(
@@ -119,28 +126,66 @@ impl Driver<'_, '_> {
                 warnings,
             )?;
             return match leaf.packet(self.ctx, target)? {
-                LeafOutcome::Report(packet) => packet.render(self.ctx.json),
-                LeafOutcome::Abort(outcome) => Ok(outcome),
+                LeafOutcome::Report(packet) => packet.render(self.ctx.json).map(Delivery::Complete),
+                LeafOutcome::Abort(outcome) => Ok(Delivery::Incomplete(outcome)),
             };
         }
         let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let mut reports = reports::Reports::new(self.work);
         for (index, target) in targets.iter().enumerate() {
-            let output = self.leaf(
-                target,
-                RunId::generate(),
-                LogDirectory::Invocation(root.identity()),
-                Vec::new(),
-            )?;
-            let leaf = match output.packet(self.ctx, target)? {
-                LeafOutcome::Report(leaf) => leaf,
-                LeafOutcome::Abort(outcome) => return Ok(outcome),
+            let output = self
+                .leaf(
+                    target,
+                    RunId::generate(),
+                    LogDirectory::Invocation(root.identity()),
+                    Vec::new(),
+                )
+                .and_then(|leaf| leaf.packet(self.ctx, target));
+            let leaf = match output {
+                Ok(LeafOutcome::Report(leaf)) => leaf,
+                Ok(LeafOutcome::Abort(outcome)) => {
+                    return self.partial(reports, root.path(), warnings, Ok(outcome));
+                }
+                Err(failure) => {
+                    return self.partial(reports, root.path(), warnings, Err(failure));
+                }
             };
             if reports.push(leaf, &targets[index + 1..])? {
                 break;
             }
         }
-        reports.finish(self.ctx, root.path(), warnings)
+        reports
+            .finish(self.ctx, root.path(), warnings, None)
+            .map(Delivery::Complete)
+    }
+
+    fn close(&self, reason: &str) {
+        let _ = self
+            .ledger
+            .close_invocation(self.invocation, Close::Stop(reason.into()));
+        let _ = self.ledger.drain_invocation(self.invocation);
+    }
+
+    fn partial(
+        &self,
+        reports: reports::Reports<'_>,
+        dir: &std::path::Path,
+        warnings: Vec<Diagnostic>,
+        stopped: Result<Outcome, Failure>,
+    ) -> Result<Delivery, Failure> {
+        let stopped = if self.interrupt.requested() {
+            emit::failed(
+                self.ctx.json,
+                "run",
+                &stopped.err().map(|failure| failure.0).unwrap_or_default(),
+                130,
+            )
+        } else {
+            emit::result(self.ctx.json, "run", stopped)
+        };
+        reports
+            .finish(self.ctx, dir, warnings, Some(stopped))
+            .map(Delivery::Incomplete)
     }
 
     fn leaf(

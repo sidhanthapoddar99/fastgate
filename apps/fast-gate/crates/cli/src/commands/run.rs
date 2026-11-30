@@ -186,6 +186,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     if let Some(job) = target_job {
         picked.targets.retain(|name| name == &job.target);
     }
+    let rerun = rerun_of(m);
     let filter = if audit { None } else { filter_of(m) };
     let quiet = audit || m.get_flag("quiet");
     let (home, project) = runview::home_and_project(&loaded)?;
@@ -231,6 +232,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         picked: &picked,
                         filter: filter.as_ref(),
                         run_id: &run_id,
+                        rerun: &rerun,
                     },
                 );
             }
@@ -311,7 +313,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         run_dir: run_dir.path(),
         max_output: m.get_one::<usize>("max-output").copied().unwrap_or(30),
         quiet,
-        rerun: &rerun_of(m),
+        rerun: &rerun,
     };
     Ok(output::outcome(&shown)
         .field("root", &loaded.root)
