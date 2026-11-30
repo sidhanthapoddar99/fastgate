@@ -57,6 +57,7 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
     isolated: bool,
+    writes: Option<launch::WriteBoundary>,
 }
 
 /// The value behind `m`, even when a thread that held it panicked.
@@ -136,6 +137,7 @@ impl Launcher {
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
             isolated: false,
+            writes: None,
         }
     }
 

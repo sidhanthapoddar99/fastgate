@@ -14,7 +14,7 @@ use fast_gate_queue::model::Registration;
 use fast_gate_queue::{Ended, JobAdmission, QueuedJob, Request, RunId};
 use fast_gate_run::folder::Folder;
 use fast_gate_run::session::{
-    StopReason,
+    PrepareMode, StopReason,
     graph::{Completion, Graph, Observation},
 };
 use serde_json::Value;
@@ -70,6 +70,99 @@ struct Batch {
 }
 
 impl Driver<'_, '_> {
+    pub(super) fn audit_prepare(
+        &self,
+        target: &str,
+        dir: &Folder,
+        warnings: Vec<Diagnostic>,
+    ) -> Result<super::Outcome, Failure> {
+        let mut graph = Graph::<Registration>::select(
+            &self.work.loaded.config.graph,
+            &[target.into()],
+            self.work.filter,
+            false,
+        )
+        .map_err(|name| fault(format!("the selected target {name} has no graph")))?;
+        let plan = staging::Plan::select(self.work, &graph);
+        let Some((plan, output)) = plan.zip(super::stage_candidate(self.work)) else {
+            return Err(fault(
+                super::serial_reason(self.home, self.work)
+                    .unwrap_or_else(|| "the target has no declared shared prepare output".into()),
+            ));
+        };
+        graph
+            .group_prepares()
+            .map_err(|_| fault("the graph could not group its prepare jobs"))?;
+        let ids = graph
+            .nodes()
+            .map(|id| (id.clone(), RunId::generate()))
+            .collect();
+        let stage = staging::Group::new(
+            self.invocation,
+            plan,
+            output.clone(),
+            PrepareMode::Audit,
+            &ids,
+        );
+        let mut jobs = self.freeze(target, &ids, dir, Some(&stage))?;
+        stage.declare(self, &mut jobs)?;
+        let (request, prepared) = jobs
+            .remove(&JobId::Prepare)
+            .ok_or_else(|| fault("the prepare audit has no frozen producer"))?;
+        let result = self.record_prepare(&stage, request, prepared);
+        stage.retire(self, jobs.into_values().map(|(_, job)| job.run))?;
+        let steps = result?;
+        staging::proof::save(self)?;
+        Ok(super::Outcome::new()
+            .text(format!(
+                "fast-gate audit {target} verified the prepare writes\nlog: {}\n",
+                dir.path().display()
+            ))
+            .field("target", target)
+            .field("log", dir.path())
+            .field("run_id", self.work.run_id)
+            .field("steps", steps)
+            .diagnostics(warnings))
+    }
+
+    fn record_prepare(
+        &self,
+        stage: &staging::Group,
+        request: Request,
+        prepared: Prepared,
+    ) -> Result<Vec<Value>, Failure> {
+        let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
+        let mut waiting =
+            self.queue
+                .submit_job_with_outputs(request, &ready, stage.uses(&JobId::Prepare))?;
+        let registration = waiting.registration().clone();
+        let job = loop {
+            match waiting.poll_observed(self.interrupt)? {
+                JobAdmission::Waiting {
+                    job, retry_after, ..
+                } => {
+                    waiting = job;
+                    thread::sleep(retry_after);
+                }
+                JobAdmission::NotRun(_) => return Err(fault("the prepare audit did not start")),
+                JobAdmission::Granted(job) if job.grant().registration == registration => {
+                    break job;
+                }
+                JobAdmission::Granted(_) => {
+                    return Err(fault("the queue granted a different prepare audit"));
+                }
+            }
+        };
+        let writer = stage
+            .writer(&JobId::Prepare)
+            .ok_or_else(|| fault("the prepare audit has no declared output"))?;
+        let _output = job.fund_output(&writer.generation)?;
+        let Launching::Started(active) = self.start(prepared, job)? else {
+            return Err(fault("the prepare audit did not launch"));
+        };
+        writer.audit(self.retire(active)?)
+    }
+
     pub(super) fn parallel(
         &self,
         parent: &str,
@@ -85,7 +178,7 @@ impl Driver<'_, '_> {
             self.work.fail_fast,
         )
         .map_err(|name| fault(format!("the selected target {name} has no graph")))?;
-        let prepared = super::staged(self.work).and_then(|output| {
+        let prepared = super::staged(self.home, self.work).and_then(|output| {
             staging::Plan::select(self.work, &graph).map(|plan| (plan, output.clone()))
         });
         if prepared.is_some() {
@@ -97,8 +190,9 @@ impl Driver<'_, '_> {
             .nodes()
             .map(|id| (id.clone(), RunId::generate()))
             .collect();
-        let stage =
-            prepared.map(|(plan, output)| staging::Group::new(self.invocation, plan, output, &ids));
+        let stage = prepared.map(|(plan, output)| {
+            staging::Group::new(self.invocation, plan, output, PrepareMode::Run, &ids)
+        });
         let mut frozen = self.freeze(parent, &ids, dir, stage.as_ref())?;
         if let Some(stage) = &stage {
             stage.declare(self, &mut frozen)?;
@@ -129,7 +223,7 @@ impl Driver<'_, '_> {
         report::render(self, parent, parts, dir, batch, warnings, started.elapsed())
     }
 
-    fn freeze(
+    pub(super) fn freeze(
         &self,
         parent: &str,
         ids: &BTreeMap<JobId, RunId>,
@@ -340,7 +434,12 @@ impl Driver<'_, '_> {
                 }
                 Settled::Unjudged(_) => {
                     let registration = &batch.registrations[&id];
-                    if self.ledger.job(&registration.run, self.invocation)?.result().is_some() {
+                    if self
+                        .ledger
+                        .job(&registration.run, self.invocation)?
+                        .result()
+                        .is_some()
+                    {
                         stage.reader_retired(registration)?;
                     }
                     result
@@ -429,7 +528,8 @@ impl Leaf {
                     }
                     Ok(packet)
                 });
-                let measured = fast_gate_queue::history::MeasuredRun::exited(self.retired.finished());
+                let measured =
+                    fast_gate_queue::history::MeasuredRun::exited(self.retired.finished());
                 let job = self.retired.finish(reports::verdict(&packet))?;
                 let packet = packet?;
                 super::record_verified(self.history, measured, &job, &packet);

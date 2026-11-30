@@ -1,6 +1,7 @@
 //! The existing first-use order and selected readers of one shared staging directory.
 
 mod capture;
+pub(super) mod proof;
 mod provider;
 
 use super::{Driver, Failure, Leaf, Prepared, Work, fault, output_fault};
@@ -15,7 +16,7 @@ use fast_gate_queue::jobs::output::{
 };
 use fast_gate_queue::model::{Registration, RunId};
 use fast_gate_queue::{Ended, Request, store::OutputWriter};
-use fast_gate_run::session::graph::Graph;
+use fast_gate_run::session::{PrepareMode, graph::Graph};
 use provider::Provider;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -32,11 +33,25 @@ pub(super) fn plan_digest(work: &Work<'_>, parent: &str, selected: &[String]) ->
         .iter()
         .map(|name| {
             let step = &config.steps[name];
-            let paths: Vec<_> = step.inputs.iter().chain(&step.outputs).map(|p| &p.glob).collect();
+            let paths: Vec<_> = step
+                .inputs
+                .iter()
+                .chain(&step.outputs)
+                .map(|p| &p.glob)
+                .collect();
             (name, &step.argv, &step.wrap, &step.env, step.timeout, paths)
         })
         .collect();
-    super::digest(work, &(&output.root, output.bytes, steps))
+    super::digest(
+        work,
+        &(
+            1u8,
+            &output.root,
+            output.bytes,
+            &output.producer_private,
+            steps,
+        ),
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -109,6 +124,7 @@ pub(super) struct Group {
     plan: Plan,
     readers: BTreeSet<RunId>,
     output: PrepareOutput,
+    mode: PrepareMode,
     phase: Phase,
 }
 
@@ -123,6 +139,7 @@ pub(super) struct WriterPlan {
     steps: Vec<String>,
     readers: BTreeSet<RunId>,
     root: PathBuf,
+    mode: PrepareMode,
 }
 
 pub(super) struct Published {
@@ -135,6 +152,7 @@ impl Group {
         invocation: &Registration,
         plan: Plan,
         output: PrepareOutput,
+        mode: PrepareMode,
         ids: &BTreeMap<JobId, RunId>,
     ) -> Self {
         Self {
@@ -142,6 +160,7 @@ impl Group {
             readers: plan.readers.iter().map(|id| ids[id].clone()).collect(),
             plan,
             output,
+            mode,
             phase: Phase::Waiting,
         }
     }
@@ -151,6 +170,9 @@ impl Group {
             StagingJob::Produce {
                 generation: self.generation.clone(),
                 steps: self.plan.steps.clone(),
+                root: self.output.root.clone(),
+                private: self.output.producer_private.clone(),
+                mode: self.mode,
             }
         } else if self.plan.readers.contains(id) {
             StagingJob::Read {
@@ -182,10 +204,11 @@ impl Group {
             .ok_or_else(|| fault("the generated stage has no funded reader threads"))?;
         let (request, prepared) = &plans[&JobId::Prepare];
         let cold = self.output.bytes;
-        let (bytes, provider_ram) = prepared.history.as_ref().map_or(
-            (cold, cold.get()),
-            |history| history.output_budgets(cold),
-        );
+        let (bytes, provider_ram) = match self.mode {
+            PrepareMode::Run => prepared.history.as_ref(),
+            PrepareMode::Audit => None,
+        }
+        .map_or((cold, cold.get()), |history| history.output_budgets(cold));
         let id = driver.ledger.declare_output(
             driver.invocation,
             OutputManifest {
@@ -194,7 +217,7 @@ impl Group {
                 logical_root: self.output.root.clone(),
                 cap: OutputCap::Disk {
                     bytes,
-                    backing: request.worktree.clone(),
+                    backing: driver.queue.store.root().to_path_buf(),
                 },
                 reader: ReaderRoom { threads, memory },
                 provider_ram,
@@ -223,6 +246,7 @@ impl Group {
             steps: self.plan.steps.clone(),
             readers: self.readers.clone(),
             root: self.output.root.clone(),
+            mode: self.mode,
         })
     }
 
@@ -336,12 +360,30 @@ impl WriterPlan {
         })
     }
 
+    pub(super) fn audit(&self, leaf: Leaf) -> Result<Vec<Value>, Failure> {
+        let checked = self.steps(&leaf).map(|(steps, _)| steps);
+        let reported = if checked.is_ok() {
+            Verdict::Pass
+        } else {
+            Verdict::Unjudged("the prepare audit did not verify all writes".into())
+        };
+        leaf.retired.finish(reported)?;
+        checked
+    }
+
     fn steps(&self, leaf: &Leaf) -> Result<(Vec<Value>, SystemTime), Failure> {
         let finish = leaf.retired.finished();
-        if !matches!(finish.ended, Ended::Exited(status) if status.success()) || finish.left != 0 {
-            return Err(fault(
-                "the generated output producer did not retire with a clean pass",
-            ));
+        let cause = if self.mode == PrepareMode::Run {
+            "a write outside the declared paths may have been denied; run fast-gate audit to name it"
+        } else {
+            "the prepare write audit failed"
+        };
+        let expected_command = match self.mode {
+            PrepareMode::Run => "run",
+            PrepareMode::Audit => "audit",
+        };
+        if !matches!(finish.ended, Ended::Exited(_)) || finish.left != 0 {
+            return Err(fault(cause));
         }
         let mut file = leaf.report.try_clone().map_err(output_fault)?;
         file.rewind().map_err(output_fault)?;
@@ -352,19 +394,34 @@ impl WriterPlan {
         if bytes.len() > JOB_REPORT_LIMIT {
             return Err(fault("the prepare report exceeded its memory limit"));
         }
-        let packet: JobPacket = serde_json::from_slice(&bytes).map_err(output_fault)?;
+        let packet: JobPacket = serde_json::from_slice(&bytes).map_err(|_| fault(cause))?;
         let doc = packet.document;
-        let exact = doc["command"] == "run"
-            && doc["run_id"] == leaf.run.as_str()
-            && doc["ok"] == true
-            && doc["exit_code"] == 0
-            && doc["targets"].as_array().is_some_and(Vec::is_empty);
+        if doc["command"] != expected_command {
+            return Err(fault(cause));
+        }
+        let refused = |detail: Option<&str>| {
+            fault(detail.map_or_else(|| cause.to_owned(), |detail| format!("{cause}: {detail}")))
+        };
+        if doc["run_id"] != leaf.run.as_str() {
+            // Worker refusal before the step report, including a nonempty assigned root.
+            let detail = (doc["exit_code"] == 3)
+                .then(|| doc["diagnostics"][0]["cause"].as_str())
+                .flatten();
+            return Err(refused(detail));
+        }
         let steps = doc["steps"]
             .as_array()
             .cloned()
-            .ok_or_else(|| fault("the producer has no prepare report"))?;
-        if !exact
-            || steps.len() != self.steps.len()
+            .ok_or_else(|| fault(cause))?;
+        if !matches!(finish.ended, Ended::Exited(status) if status.success())
+            || doc["ok"] != true
+            || doc["exit_code"] != 0
+            || !doc["targets"].as_array().is_some_and(Vec::is_empty)
+        {
+            let detail = steps.iter().find_map(|step| step["why"].as_str());
+            return Err(refused(detail));
+        }
+        if steps.len() != self.steps.len()
             || steps
                 .iter()
                 .zip(&self.steps)
@@ -374,8 +431,8 @@ impl WriterPlan {
                 "the producer did not prove its exact prepare selection",
             ));
         }
-        let started = serde_json::from_value(doc["producer_started"].clone())
-            .map_err(output_fault)?;
+        let started =
+            serde_json::from_value(doc["producer_started"].clone()).map_err(output_fault)?;
         Ok((steps, started))
     }
 }

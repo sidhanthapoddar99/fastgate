@@ -43,6 +43,7 @@ fn exceeding_the_combined_budget_keeps_settled_rows_and_names_the_remainder() {
         fail_fast: true,
         quiet: false,
         max_output: 30,
+        prepare_audit: false,
         rerun: "fast-gate run",
     };
     let root = clap::Command::new("fast-gate");

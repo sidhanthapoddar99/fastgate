@@ -431,6 +431,8 @@ fn a_funded_writer_proves_only_its_own_output_role() {
 
     let sample = common::Sample::new();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let checkout = disk.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
     let runtime = sample.runtime();
     std::fs::create_dir(runtime.join("fastgate")).unwrap();
     let ledger = Store::at(&runtime.join("fastgate/queue"))
@@ -455,7 +457,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
     queue.scopes = false;
 
     let invocation = ledger
-        .register_invocation(RunId::generate(), disk.path())
+        .register_invocation(RunId::generate(), &checkout)
         .unwrap();
     let writer = RunId::generate();
     let reader = RunId::generate();
@@ -492,7 +494,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
     let request = Request {
         run: writer,
         project: "staging-output-verifier".into(),
-        worktree: disk.path().into(),
+        worktree: checkout.clone(),
         target: "prepare".into(),
         class: Class::Suite,
         priority: Priority::Normal,
@@ -584,6 +586,7 @@ fn the_cli_publishes_before_two_readers_and_can_retire_the_output() {
     let mut sample = common::Sample::new();
     sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
+    let queue_disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let source = r#"
 [share]
 cpu = "4"
@@ -591,14 +594,14 @@ cpu = "4"
 [target.bundle]
 runner = "parts"
 parts = ["independent", "reader-a", "reader-b"]
-prepare-output = { root = "studio", bytes = 4194304 }
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
 
 [step.prepare]
 timeout = "15s"
 command = ["sh", "-ec", '''
-touch prepare.live
+touch private/prepare.live
 until test -f independent.live; do sleep .02; done
-mkdir "$FASTGATE_RUN_DIR/studio"
+mkdir -p "$FASTGATE_RUN_DIR/studio"
 printf expected > "$FASTGATE_RUN_DIR/studio/witness"
 dd if=/dev/zero of="$FASTGATE_RUN_DIR/studio/payload" bs=1024 count=512 status=none
 ''']
@@ -609,7 +612,7 @@ selection = "opt-in"
 timeout = "15s"
 command = ["sh", "-ec", '''
 touch independent.live
-until test -f prepare.live; do sleep .02; done
+until test -f private/prepare.live; do sleep .02; done
 ''']
 
 [target.reader-a]
@@ -627,7 +630,7 @@ size=32
 if test -f exceed-scratch; then size=64; fi
 dd if=/dev/zero of="$FASTGATE_LOCAL_RUN_DIR/projection" bs=1M count="$size" status=none
 sleep .35
-touch reader-a.ok
+printf "reader-a finished\n"
 ''']
 
 [target.reader-b]
@@ -637,53 +640,57 @@ needs = ["prepare"]
 timeout = "15s"
 command = ["sh", "-ec", '''
 test "$(cat "$FASTGATE_RUN_DIR/studio/witness")" = expected
-touch reader-b.ok
+printf "reader-b finished\n"
 ''']
 "#;
     let root = sample.dir.path();
     std::fs::write(root.join("fast-gate.toml"), source).unwrap();
+    std::fs::write(root.join("independent.live"), []).unwrap();
+    let (proof, code) = stage_command(
+        &sample,
+        queue_disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    std::fs::remove_file(root.join("independent.live")).unwrap();
+    std::fs::remove_file(root.join("private/prepare.live")).unwrap();
     // The second publication uses history. The combined disk allocation is less
     // than three copies of the payload, so it cannot also fund the provider.
     for _ in 0..2 {
-        let (doc, out) = sample.json(&["run", "bundle"]);
-        assert_eq!(common::code(&out), 0, "{doc}");
+        let (doc, code) = stage_command(&sample, queue_disk.path(), &["run", "bundle"], false);
+        assert_eq!(code, 0, "{doc}");
         assert_eq!(doc["cases"]["passed"], 3, "{doc}");
         assert_eq!(doc["steps"][0]["name"], "prepare", "{doc}");
         assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
-        for marker in [
-            "prepare.live",
-            "independent.live",
-            "reader-a.ok",
-            "reader-b.ok",
-        ] {
-            std::fs::remove_file(root.join(marker)).unwrap();
-        }
-        assert_eq!(
-            std::fs::read_dir(root.join(".fastgate-outputs"))
-                .unwrap()
-                .count(),
-            0
-        );
+        clear_stage_markers(root);
+        assert!(output_backing_empty(queue_disk.path()));
     }
     std::fs::write(root.join("exceed-scratch"), []).unwrap();
-    assert_learned_scratch_stop(&sample);
-    for marker in [
-        "prepare.live",
-        "independent.live",
-        "reader-a.ok",
-        "reader-b.ok",
-    ] {
-        let _ = std::fs::remove_file(root.join(marker));
-    }
-    let (doc, out) = sample.json(&["run", "bundle"]);
-    assert_eq!(common::code(&out), 0, "{doc}");
+    assert_learned_scratch_stop(&sample, queue_disk.path());
+    clear_stage_markers(root);
+    let (doc, code) = stage_command(&sample, queue_disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 3, "{doc}");
-    assert!(root.join("reader-a.ok").exists(), "{doc}");
 }
 
-fn assert_learned_scratch_stop(sample: &common::Sample) {
-    let (doc, out) = sample.json(&["run", "bundle"]);
-    assert_eq!(common::code(&out), 3, "{doc}");
+fn clear_stage_markers(root: &Path) {
+    for marker in ["private/prepare.live", "independent.live"] {
+        std::fs::remove_file(root.join(marker)).unwrap();
+    }
+}
+
+fn output_backing_empty(queue_disk: &Path) -> bool {
+    let active = queue_disk.join("fastgate/queue");
+    std::fs::read_dir(active).unwrap().flatten().all(|entry| {
+        std::fs::read_dir(entry.path().join(".fastgate-outputs"))
+            .map_or(true, |mut entries| entries.next().is_none())
+    })
+}
+
+fn assert_learned_scratch_stop(sample: &common::Sample, queue_disk: &Path) {
+    let (doc, code) = stage_command(sample, queue_disk, &["run", "bundle"], false);
+    assert_eq!(code, 3, "{doc}");
     assert_eq!(doc["cases"]["failed"], 0, "{doc}");
     assert!(
         doc["diagnostics"]
@@ -691,11 +698,111 @@ fn assert_learned_scratch_stop(sample: &common::Sample) {
             .contains("runner scratch memory cap exceeded"),
         "{doc}"
     );
-    assert_eq!(
-        std::fs::read_dir(sample.dir.path().join(".fastgate-outputs"))
-            .unwrap()
-            .count(),
-        0
+    assert!(output_backing_empty(queue_disk));
+}
+
+fn stage_command(
+    sample: &common::Sample,
+    queue: &Path,
+    args: &[&str],
+    plant_write: bool,
+) -> (serde_json::Value, i32) {
+    let out = sample
+        .command()
+        .args(args)
+        .arg("--json")
+        .env("FASTGATE_PRIVATE_QUEUE", queue)
+        .env(
+            "FIXTURE_OUTSIDE_WRITE",
+            if plant_write { "yes" } else { "no" },
+        )
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&out.stdout);
+    let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
+        panic!(
+            "{why}: {shown}, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (doc, common::code(&out))
+}
+
+#[test]
+#[ignore = "requires Linux Landlock, a guarded strace and local queue disk"]
+fn a_prepare_audit_names_outside_writes_and_requires_the_exact_plan() {
+    let sample = common::Sample::new();
+    let checkout = sample.dir.path();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let outside = checkout.join("outside");
+    std::fs::write(&outside, "old").unwrap();
+    let config = r#"
+[target.bundle]
+runner = "parts"
+parts = ["reader"]
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["permitted"] }
+
+[step.prepare]
+command = ["sh", "-ec", '''
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+printf verified > "$FASTGATE_RUN_DIR/studio/marker"
+if [ "$FIXTURE_OUTSIDE_WRITE" = yes ]; then
+    (printf blocked > outside) || true
+    chmod 600 outside
+    exit 9
+fi
+''']
+
+[target.reader]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
+"#;
+    let file = checkout.join("fast-gate.toml");
+    std::fs::write(&file, config).unwrap();
+    let (serial, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{serial}");
+    assert!(
+        serial["diagnostics"].to_string().contains("--prepare"),
+        "{serial}"
+    );
+    let (denied, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        true,
+    );
+    assert_eq!(code, 3, "{denied}");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old");
+    assert!(
+        denied["diagnostics"]
+            .to_string()
+            .contains(&outside.display().to_string()),
+        "{denied}"
+    );
+    let (clean, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{clean}");
+    let (denied, code) = stage_command(&sample, disk.path(), &["run", "bundle"], true);
+    assert_eq!(code, 3, "{denied}");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old");
+    assert!(
+        denied["diagnostics"]
+            .to_string()
+            .contains("run fast-gate audit to name it"),
+        "{denied}"
+    );
+    std::fs::write(&file, config.replace("printf verified", "printf different")).unwrap();
+    let (changed, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{changed}");
+    assert!(
+        changed["diagnostics"].to_string().contains("--prepare"),
+        "{changed}"
     );
 }
 

@@ -126,6 +126,15 @@ fn one(
             .with_unit_evidence(share.hold_unit()),
         Err(d) => return failed(log, d.cause.clone()),
     };
+    let launcher = match super::staging::constrain(launcher, req, None) {
+        Ok(launcher) => launcher,
+        Err(diagnostic) => {
+            return failed(
+                log,
+                super::run_redactor(req.config, req.filter).apply(&diagnostic.cause),
+            );
+        }
+    };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let id = format!("step.{name}");
@@ -150,7 +159,13 @@ fn one(
         passed: verdict.status == TargetStatus::Passed,
         wall,
         log,
-        why: ended.err().map(|d| launcher.redact(&d.cause)),
+        why: ended.err().map(|d| launcher.redact(&d.cause)).or_else(|| {
+            verdict
+                .diagnostics
+                .iter()
+                .find(|d| d.code == &code::AUDIT_INCOMPLETE)
+                .map(|d| launcher.redact(&d.cause))
+        }),
     }
 }
 

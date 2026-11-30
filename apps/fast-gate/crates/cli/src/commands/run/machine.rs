@@ -148,6 +148,7 @@ pub(super) struct Work<'a> {
     pub fail_fast: bool,
     pub quiet: bool,
     pub max_output: usize,
+    pub prepare_audit: bool,
 }
 
 pub(super) fn launch(
@@ -160,10 +161,10 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    if jobs::independent(ctx, &work) {
+    if work.prepare_audit || jobs::independent(ctx, home, &work) {
         return jobs::dispatch(ctx, home, queue, warnings, &work);
     }
-    if let Some(why) = jobs::serial_reason(&work) {
+    if let Some(why) = jobs::serial_reason(home, &work) {
         warnings.push(Diagnostic::warning(
             &fast_gate_diag::codes::run::SERIAL_PARTS,
             why,
@@ -258,25 +259,28 @@ fn request(
         |history| history.resources(cold),
     );
     let memory = memory.max(256 << 20).min(ceiling);
-    Ok((Request {
-        run: RunId::new(work.run_id)?,
-        project,
-        target,
-        worktree: project::checkout_root(work.loaded)?,
-        class,
-        priority: Priority::Normal,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: u32::MAX,
-            memory,
-            temp: Some(temp),
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
+    Ok((
+        Request {
+            run: RunId::new(work.run_id)?,
+            project,
+            target,
+            worktree: project::checkout_root(work.loaded)?,
+            class,
+            priority: Priority::Normal,
+            ask: Ask {
+                threads_min: 1,
+                threads_max: u32::MAX,
+                memory,
+                temp: Some(temp),
+                slots: Default::default(),
+                locks: Default::default(),
+                alone: false,
+            },
+            cap,
+            checkout_cap,
         },
-        cap,
-        checkout_cap,
-    }, history))
+        history,
+    ))
 }
 
 enum Supervised {

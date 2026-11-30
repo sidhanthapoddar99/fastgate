@@ -5,7 +5,14 @@ use crate::machine::Share;
 use fast_gate_config::{Config, JobId};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrepareMode {
+    Run,
+    Audit,
+}
 
 /// The directory is the generation view verified for this worker's exact queue registration.
 /// The queue supplies a writable view to the producer and a read-only view to every reader.
@@ -15,6 +22,9 @@ pub enum Staging<'a> {
         path: &'a Path,
         lookup: &'a str,
         steps: &'a [String],
+        root: &'a Path,
+        private: &'a [PathBuf],
+        mode: PrepareMode,
     },
     Read {
         path: &'a Path,
@@ -60,6 +70,64 @@ impl<'a> Staging<'a> {
             .into())
         }
     }
+}
+
+pub(super) fn constrain(
+    launcher: crate::process::Launcher,
+    req: &Request<'_>,
+    run: Option<&fast_gate_config::Run>,
+) -> fast_gate_diag::Result<crate::process::Launcher> {
+    let Some(staging) = req.staging else {
+        return Ok(launcher);
+    };
+    let (extra, audit, allowed) = match staging {
+        Staging::Produce {
+            path,
+            root,
+            private,
+            mode,
+            ..
+        } => (Some((path, root)), mode == PrepareMode::Audit, private),
+        Staging::Read { .. } => (
+            None,
+            false,
+            run.map_or(&[][..], |r| r.reader_build_cache.as_slice()),
+        ),
+    };
+    let mut roots = vec![req.scratch.path().to_owned()];
+    let temporary = if std::env::var_os("FG_TEMP_CONTROL").is_some() {
+        std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                Diagnostic::error(
+                    &code::CANNOT_START,
+                    "the queue did not supply its private temporary directory",
+                )
+            })?
+    } else {
+        req.scratch.staging()
+    };
+    roots.push(temporary.clone());
+    if let Some((base, relative)) = extra {
+        roots.push(writable(base, relative)?);
+    }
+    for relative in allowed {
+        roots.push(writable(req.root, relative)?);
+    }
+    Ok(launcher.with_write_boundary(roots, temporary, audit))
+}
+
+fn writable(base: &Path, relative: &Path) -> fast_gate_diag::Result<PathBuf> {
+    fast_gate_process::sandbox::launch::writes::directory(base, relative).map_err(|why| {
+        Diagnostic::error(
+            &code::CANNOT_START,
+            format!(
+                "could not verify writable directory `{}`: {why}",
+                base.join(relative).display(),
+            ),
+        )
+        .into()
+    })
 }
 
 fn verify_reader(

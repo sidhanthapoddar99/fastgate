@@ -17,8 +17,8 @@ use fast_gate_queue::launch::{Interrupt, RetiredJob, StartWait};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
 use fast_gate_run::session::graph::Graph;
-use std::fs::File;
 use sha2::{Digest, Sha256};
+use std::fs::File;
 
 fn digest(work: &Work<'_>, value: &impl serde::Serialize) -> Option<String> {
     let value = serde_json::to_value(value).ok()?;
@@ -61,13 +61,13 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
     digest(work, &[case])
 }
 
-pub(super) fn independent(ctx: &Ctx<'_>, work: &Work<'_>) -> bool {
+pub(super) fn independent(ctx: &Ctx<'_>, home: &Home, work: &Work<'_>) -> bool {
     ctx.path.as_slice() == ["run"]
         && !work.picked.targets.is_empty()
-        && (staged(work).is_some() || serial_reason(work).is_none())
+        && (staged(home, work).is_some() || serial_reason(home, work).is_none())
 }
 
-fn staged<'a>(work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput> {
+fn stage_candidate<'a>(work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput> {
     let [parent] = work.picked.targets.as_slice() else {
         return None;
     };
@@ -89,20 +89,31 @@ fn staged<'a>(work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput>
     Some(output)
 }
 
+fn staged<'a>(home: &Home, work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput> {
+    let output = stage_candidate(work)?;
+    if work.prepare_audit || staging::proof::verified(home, work) {
+        return Some(output);
+    }
+    None
+}
+
 fn has_external(
     config: &fast_gate_config::Config,
     selected: &[String],
     graph: &Graph<Registration>,
 ) -> bool {
-    selected.iter().chain(graph.nodes().filter_map(|id| match id {
-        JobId::Part { name, .. } | JobId::Target(name) => Some(name),
-        JobId::Step(_) | JobId::Prepare => None,
-    })).any(|name| {
-        config
-            .external
-            .iter()
-            .any(|external| external.targets.contains(name))
-    })
+    selected
+        .iter()
+        .chain(graph.nodes().filter_map(|id| match id {
+            JobId::Part { name, .. } | JobId::Target(name) => Some(name),
+            JobId::Step(_) | JobId::Prepare => None,
+        }))
+        .any(|name| {
+            config
+                .external
+                .iter()
+                .any(|external| external.targets.contains(name))
+        })
 }
 
 fn shared_step_write(config: &fast_gate_config::Config, plan: &staging::Plan) -> Option<String> {
@@ -110,11 +121,14 @@ fn shared_step_write(config: &fast_gate_config::Config, plan: &staging::Plan) ->
     // The funded root is separately declared and has no StepPath spelling.
     plan.steps.iter().find_map(|name| {
         let output = config.steps[name].outputs.first()?;
-        Some(format!("serial execution preserves prepare step `{name}` output `{}` outside the generation", output.glob))
+        Some(format!(
+            "serial execution preserves prepare step `{name}` output `{}` outside the generation",
+            output.glob
+        ))
     })
 }
 
-pub(super) fn serial_reason(work: &Work<'_>) -> Option<String> {
+pub(super) fn serial_reason(home: &Home, work: &Work<'_>) -> Option<String> {
     let selected = &work.picked.targets;
     let config = &work.loaded.config;
     let graph =
@@ -125,6 +139,24 @@ pub(super) fn serial_reason(work: &Work<'_>) -> Option<String> {
     if let Some(plan) = staging::Plan::select(work, &graph) {
         if let Some(reason) = shared_step_write(config, &plan) {
             return Some(reason);
+        }
+        if stage_candidate(work).is_some() && !staging::proof::verified(home, work) {
+            let audit = match work.filter {
+                Some(fast_gate_run::contract::Filter::Case(case)) => {
+                    format!(
+                        "fast-gate audit {} --prepare --case {}",
+                        selected[0],
+                        super::super::quote(
+                            &fast_gate_run::session::run_redactor(config, work.filter)
+                                .apply(&case.0)
+                        )
+                    )
+                }
+                _ => format!("fast-gate audit {} --prepare", selected[0]),
+            };
+            return Some(format!(
+                "serial execution until `{audit}` verifies this producer plan"
+            ));
         }
         return Some(format!(
             "serial execution preserves the shared preparation for {}",
@@ -143,7 +175,7 @@ pub(super) fn dispatch(
 ) -> Result<Outcome, Failure> {
     let interrupt = Interrupt::catch().map_err(output_fault)?;
     let ledger = queue.store.activate_jobs()?;
-    let ledger = if staged(work).is_some() {
+    let ledger = if staged(home, work).is_some() {
         ledger.activate_outputs()?
     } else {
         ledger
@@ -243,6 +275,15 @@ enum Delivery {
 impl Driver<'_, '_> {
     fn run(&self, warnings: Vec<Diagnostic>) -> Result<Delivery, Failure> {
         let targets = &self.work.picked.targets;
+        if self.work.prepare_audit {
+            let [target] = targets.as_slice() else {
+                return Err(fault("a prepare write audit needs one selected target"));
+            };
+            let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
+            return self
+                .audit_prepare(target, &root, warnings)
+                .map(Delivery::Complete);
+        }
         if let [target] = targets.as_slice() {
             if let Some(parts) = self.parts(target) {
                 let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
@@ -362,8 +403,12 @@ impl Driver<'_, '_> {
             }
             _ => None,
         };
-        let (mut request, history) =
-            request(self.queue, &work, timing_key, workload(&work, name, &plan), &mut warnings)?;
+        let key = if work.prepare_audit {
+            None
+        } else {
+            workload(&work, name, &plan)
+        };
+        let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
         if plan.part.is_some() {
             request.ask.threads_max = part_width(&work.loaded.config.runs[name]);
         } else if matches!(

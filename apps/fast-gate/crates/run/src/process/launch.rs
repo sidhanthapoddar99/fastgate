@@ -5,7 +5,7 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_observe::{Evidence, Recorder, Trace, Unkeyable};
 use std::{
     os::unix::process::CommandExt,
-    path::PathBuf,
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Mutex, atomic::Ordering},
     time::Instant,
@@ -13,7 +13,30 @@ use std::{
 
 type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
+pub(super) struct WriteBoundary {
+    roots: Vec<PathBuf>,
+    temporary: PathBuf,
+    audit: bool,
+}
+
 impl Launcher {
+    pub(crate) fn with_write_boundary(
+        mut self,
+        roots: Vec<PathBuf>,
+        temporary: PathBuf,
+        audit: bool,
+    ) -> Self {
+        if audit {
+            lock(&self.charges).require_cgroup();
+        }
+        self.writes = Some(WriteBoundary {
+            roots,
+            temporary,
+            audit,
+        });
+        self
+    }
+
     pub(crate) fn with_recorder(mut self, recorder: Recorder, isolated: bool) -> Self {
         lock(&self.charges).require_cgroup();
         self.recorder = Mutex::new(Some(recorder));
@@ -32,6 +55,13 @@ impl Launcher {
         env: &[(String, String)],
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<Option<Trace>> {
+        if self.writes.as_ref().is_some_and(|boundary| boundary.audit) {
+            return Trace::writes(self.root.clone(), deadline)
+                .map(Some)
+                .map_err(|why| {
+                    Box::new(Diagnostic::error(&code::AUDIT_INCOMPLETE, why.to_string()))
+                });
+        }
         let mut state = lock(&self.recorder);
         let Some(recorder) = state.as_mut() else {
             return Ok(None);
@@ -46,6 +76,29 @@ impl Launcher {
     }
 
     pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) {
+        if let Some(boundary) = self.writes.as_ref().filter(|boundary| boundary.audit) {
+            let why = match (trace, ended) {
+                (Some(trace), Some(ended)) if !ended.killed => {
+                    match trace.finish_writes(ended.exit) {
+                        Ok(paths) => paths
+                            .into_iter()
+                            .find(|path| !within_write_roots(path, &boundary.roots))
+                            .map(|path| {
+                                format!(
+                                    "write outside the declared paths: `{}`",
+                                    self.redact(&path.display().to_string())
+                                )
+                            }),
+                        Err(why) => Some(why.to_string()),
+                    }
+                }
+                _ => Some("the prepare write trace did not finish".into()),
+            };
+            if let Some(why) = why {
+                self.fault(Diagnostic::error(&code::AUDIT_INCOMPLETE, why));
+            }
+            return;
+        }
         if let (Some(trace), Some(recorder)) = (trace, lock(&self.recorder).as_mut()) {
             if let Some(ended) = ended {
                 recorder.ended(trace, ended.exit, ended.killed);
@@ -74,6 +127,13 @@ impl Launcher {
         if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
             env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
         }
+        if let Some(boundary) = &self.writes {
+            env.retain(|(name, _)| name != "TMPDIR");
+            env.push((
+                "TMPDIR".into(),
+                boundary.temporary.to_string_lossy().into_owned(),
+            ));
+        }
         env
     }
 
@@ -83,11 +143,21 @@ impl Launcher {
     pub(super) fn command_line(
         &self,
         argv: &[String],
-        env: Vec<(String, String)>,
+        mut env: Vec<(String, String)>,
         trace: Option<&Trace>,
     ) -> fast_gate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self.log_path.with_extension(format!("guard{n}"));
+        let sealed = self
+            .writes
+            .as_ref()
+            .map(|boundary| {
+                fast_gate_process::sandbox::launch::writes::prefix(&boundary.roots, &mut env)
+                    .map_err(|why| {
+                        Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
+                    })
+            })
+            .transpose()?;
         let slice = lock(&self.slice);
         let (carried, mut env): (Vec<_>, Vec<_>) = env
             .into_iter()
@@ -110,6 +180,7 @@ impl Launcher {
         if let Some(trace) = trace {
             full.extend(trace.prefix());
         }
+        full.extend(sealed.into_iter().flatten());
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
         // bash -p preserves non-shell Unix keys in the inherited environment. They cannot
@@ -196,4 +267,24 @@ fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
         &code::CANNOT_START,
         format!("`{program}` could not be started: {e}"),
     ))
+}
+
+fn within_write_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    if path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+        || !roots.iter().any(|root| path.starts_with(root))
+    {
+        return false;
+    }
+    // Check existing ancestors without accepting a symlink, even if the final entry is gone.
+    for level in path.ancestors() {
+        match std::fs::symlink_metadata(level) {
+            Ok(metadata) if metadata.is_symlink() => return false,
+            Ok(_) => {}
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    true
 }

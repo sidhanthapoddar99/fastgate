@@ -167,6 +167,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
     let mut picked = runview::pick(&loaded, m)?;
+    let prepare_audit = audit && m.get_flag("prepare");
     let target_job = ctx
         .run_worker
         .as_ref()
@@ -175,7 +176,17 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         .run_worker
         .as_ref()
         .is_some_and(|plan| !plan.matches(&picked.targets))
-        || (audit && target_job.is_some())
+        || (audit
+            && target_job.is_some_and(|job| {
+                !prepare_audit
+                    || !matches!(
+                        job.staging.as_deref(),
+                        Some(crate::frame::worker::StagingJob::Produce {
+                            mode: session::PrepareMode::Audit,
+                            ..
+                        })
+                    )
+            }))
     {
         return Err(Diagnostic::error(
             &code::CANNOT_START,
@@ -187,7 +198,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         picked.targets.retain(|name| name == &job.target);
     }
     let rerun = rerun_of(m);
-    let filter = if audit { None } else { filter_of(m) };
+    let filter = if prepare_audit {
+        m.get_one::<String>("case")
+            .map(|id| Filter::Case(fast_gate_run::CaseId(id.clone())))
+    } else if audit {
+        None
+    } else {
+        filter_of(m)
+    };
     let quiet = audit || m.get_flag("quiet");
     let fail_fast = !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
     let max_output = if audit {
@@ -205,6 +223,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             .disk_paths
             .extend(disk_outputs(&loaded, &picked.targets)?);
         match queue.enclosing()? {
+            Some(_) if prepare_audit && target_job.is_none() => {
+                return Err(machine::fault("a prepare audit needs its own queue job"));
+            }
             Some(lease) => {
                 if let Some(job) = target_job {
                     let input = job.input().map_err(machine::output_fault)?;
@@ -246,6 +267,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         fail_fast,
                         quiet,
                         max_output,
+                        prepare_audit,
                     },
                 );
             }
@@ -254,13 +276,13 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         None
     };
     let staging = entered_staging.as_ref().map(|proof| proof.assignment());
-    let producer_started = matches!(staging, Some(session::Staging::Produce { .. }))
-        .then(std::time::SystemTime::now);
+    let producer_started =
+        matches!(staging, Some(session::Staging::Produce { .. })).then(std::time::SystemTime::now);
     if matches!(staging, Some(session::Staging::Produce { .. })) {
         picked.targets.clear();
     }
     let run_dir = report_directory(&home, &project, &run_id, target_job)?;
-    let (commit, clean_at_start) = if audit {
+    let (commit, clean_at_start) = if audit && !prepare_audit {
         super::audit::source_at_start(&loaded.root)?
     } else {
         (head_of(&loaded.root), false)
@@ -288,7 +310,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 job: target_job,
                 staging,
                 fail_fast,
-                audit,
+                audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
             let mut progress = Progress::new(ctx.json, quiet);
@@ -314,7 +336,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             .iter()
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
-    if audit {
+    if audit && !prepare_audit {
         let exit = worst(&report);
         return Ok(super::audit::finish(
             &loaded,
@@ -340,7 +362,12 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report));
-    Ok(worker_evidence(outcome, target_job, &report, producer_started))
+    Ok(worker_evidence(
+        outcome,
+        target_job,
+        &report,
+        producer_started,
+    ))
 }
 
 fn worker_evidence(

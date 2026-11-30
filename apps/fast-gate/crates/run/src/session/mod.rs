@@ -13,7 +13,7 @@ mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
 mod staging;
-pub use staging::Staging;
+pub use staging::{PrepareMode, Staging};
 mod steps;
 mod target;
 mod watchers;
@@ -354,12 +354,10 @@ fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String
     );
     if let Some(staging) = req.staging {
         env.insert("FASTGATE_OUTPUT_GENERATION".into(), staging.lookup().into());
-        if matches!(staging, Staging::Read { .. }) {
-            env.insert(
-                "FASTGATE_LOCAL_RUN_DIR".into(),
-                req.scratch.staging().to_string_lossy().into_owned(),
-            );
-        }
+        env.insert(
+            "FASTGATE_LOCAL_RUN_DIR".into(),
+            req.scratch.staging().to_string_lossy().into_owned(),
+        );
     }
     env
 }
