@@ -39,7 +39,7 @@ enum Retirement {
 enum Orphan {
     Gone,
     Retiring,
-    UnverifiedGroup,
+    UnverifiedTree,
 }
 
 impl Retirement {
@@ -105,8 +105,8 @@ impl Store {
                     }
                     match self.retire_orphan(victim, &record) {
                         Ok(Orphan::Gone) => {}
-                        Ok(Orphan::UnverifiedGroup) => {
-                            // Group presence keeps the lease charged. Release only the
+                        Ok(Orphan::UnverifiedTree) => {
+                            // Kernel presence keeps the lease charged. Release only the
                             // retirement decision so the next poll takes a fresh sample.
                             self.write_memory_state(&Retirement::Watching)?;
                             return Ok(None);
@@ -174,7 +174,7 @@ impl Store {
             if crate::launch::acknowledged_end(self, &victim.run, victim.seq, ack) {
                 continue;
             }
-            if launch.slice_dir.is_none() && !self.can_retire_group(&victim, &launch) {
+            if !self.can_retire_tree(&victim, &launch) {
                 continue;
             }
             return Ok(Retirement::Stopping {
@@ -200,12 +200,18 @@ impl Store {
         Ok(())
     }
 
-    /// Only a dead, positively identified supervisor permits takeover. An unreadable observation
-    /// holds the existing decision until it can be resolved.
+    /// Only a dead, positively identified supervisor permits signalling an orphan. A legacy
+    /// slice without a supervisor or ownership proof can relinquish the election without a signal.
     fn takeover(&self, victim: &Registration) -> std::result::Result<Option<LaunchRecord>, ()> {
         let Some(record) = self.retirement_record(victim).map_err(|_| ())? else {
             return Ok(None);
         };
+        if record.supervisor.is_none()
+            && record.slice_dir.is_some()
+            && record.slice_ownership.unverified()
+        {
+            return Ok(Some(record));
+        }
         match supervisor_running(&record) {
             Ok(false) => Ok(Some(record)),
             Ok(true) | Err(_) => Err(()),
@@ -226,6 +232,15 @@ impl Store {
             return Ok(None);
         }
         Ok(Some(record))
+    }
+
+    fn can_retire_tree(&self, victim: &Registration, record: &LaunchRecord) -> bool {
+        if record.slice_dir.is_some() {
+            // A live legacy supervisor can still stop its own unit. After it dies, the
+            // slice stays charged without retaining sole authority over later retirements.
+            return !record.slice_ownership.unverified() || supervisor_running(record) == Ok(true);
+        }
+        self.can_retire_group(victim, record)
     }
 
     fn can_retire_group(&self, victim: &Registration, record: &LaunchRecord) -> bool {
@@ -264,6 +279,9 @@ impl Store {
         victim: &Registration,
         record: &LaunchRecord,
     ) -> std::result::Result<Orphan, String> {
+        if record.slice_dir.is_some() && record.slice_ownership.unverified() {
+            return Ok(Orphan::UnverifiedTree);
+        }
         match (&record.slice_dir, &record.slice, record.group) {
             (Some(dir), Some(name), _)
                 if crate::scope::Slice::from_dir(dir).is_some_and(|s| s.name == *name) =>
@@ -292,7 +310,7 @@ impl Store {
                     Presence::Absent if !reached => Orphan::Gone,
                     Presence::Present if !reached => {
                         if group::has_live_members(leader)? {
-                            Orphan::UnverifiedGroup
+                            Orphan::UnverifiedTree
                         } else {
                             Orphan::Gone
                         }

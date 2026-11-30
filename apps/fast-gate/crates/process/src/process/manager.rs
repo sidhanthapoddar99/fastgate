@@ -1,7 +1,10 @@
 //! The user's systemd manager, which owns every slice and scope of a run: where its cgroup lies,
 //! and whether it can be reached and delegates what the slices need.
 
+use crate::client::{properties, property};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
 /// The root of the cgroup v2 tree.
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
@@ -54,11 +57,47 @@ pub(crate) fn runtime_dir() -> PathBuf {
     Path::new("/run/user").join(rustix::process::geteuid().as_raw().to_string())
 }
 
-/// Whether the user's systemd manager is reachable and delegates the memory and pids controllers,
-/// which the slices need, or why not. Read from files, with no process started.
-pub fn available() -> Result<(), String> {
+pub(super) fn command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    let runtime = runtime_dir();
+    let bus = runtime.join("bus");
+    if bus.exists() {
+        // Recovery can run from a login with a different environment from the creator.
+        cmd.env("XDG_RUNTIME_DIR", runtime).env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", bus.display()),
+        );
+    }
+    cmd
+}
+
+/// A user manager that can supply the cgroup identity used to retire a runner slice.
+pub(super) struct GuardedManager(PathBuf);
+
+impl GuardedManager {
+    pub(super) fn dir(self) -> PathBuf {
+        self.0
+    }
+}
+
+pub(super) fn guarded() -> Result<GuardedManager, String> {
+    let dir = manager_dir()?;
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    reachable(&manager_dir()?, runtime.as_deref())
+    reachable(&dir, runtime.as_deref())?;
+    // The existing root slice exposes the same property as the transient slices.
+    // Query the running manager before any claim is recorded or any unit is submitted.
+    let required = "the memory guard requires systemd 251 or newer with ControlGroupId";
+    let reply = properties(
+        &mut command("systemctl"),
+        "-.slice",
+        &["ControlGroupId"],
+        Duration::from_secs(5),
+    )
+    .map_err(|why| format!("{required}: {why}"))?;
+    property(&reply, "ControlGroupId")
+        .and_then(|value| value.parse::<u64>().ok())
+        .ok_or_else(|| format!("{required}; the user manager did not supply the property"))?;
+    Ok(GuardedManager(dir))
 }
 
 /// Whether the manager at `dir` can be reached through the bus in `runtime` and delegates the

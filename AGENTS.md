@@ -56,7 +56,7 @@ These bind every agent on every change.
 
 ## Skeletons
 
-`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way. The `config` crate builds the `select` model. The `run` crate uses the configured runs, and `timings` writes through `home`. The `run` and `lint` crates launch children through `process`. The `lint` and `testcode` crates report through `findings`. The `queue` crate depends on `config`, `diag` and `home`.
+`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way. The `config` crate builds the `select` model. The `run` crate uses the configured runs, and `timings` writes through `home`. The `run` and `lint` crates launch children through `process`. The `lint` and `testcode` crates report through `findings`. The `queue` crate depends on `config`, `diag`, `home` and the bounded systemd client in `process`.
 
 | Folder | Package | Job |
 |---|---|---|
