@@ -86,7 +86,7 @@ fn the_sample_with_every_key_loads_its_options() {
     let RunKind::Nextest(n) = &c.runs["gateway-crates"].kind else {
         panic!("gateway-crates is a nextest target");
     };
-    assert_eq!(n.manifest, "apps/agent-gateway/Cargo.toml");
+    assert_eq!(n.build.manifest, "apps/agent-gateway/Cargo.toml");
     assert_eq!(
         c.runs["gateway-crates"].budget,
         Some(Duration::from_secs(30))
@@ -95,17 +95,17 @@ fn the_sample_with_every_key_loads_its_options() {
 }
 
 #[test]
-fn cargo_test_takes_cargo_selectors_and_rejects_other_runners_keys() {
+fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
     let c = sample();
-    let RunKind::CargoTest(rust) = &c.runs["cargo"].kind else {
-        panic!("cargo target");
+    let RunKind::Nextest(rust) = &c.runs["cargo"].kind else {
+        panic!("Rust target uses the project runner");
     };
-    assert_eq!(rust.manifest, "Cargo.toml");
+    assert_eq!(rust.build.manifest, "Cargo.toml");
     assert_eq!(rust.threads.map(|n| n.get()), Some(4));
-    assert_eq!(rust.profile.as_deref(), Some("verification-native"));
+    assert_eq!(rust.build.profile.as_deref(), Some("verification-native"));
     assert_eq!(
-        rust.selection,
-        fast_gate_config::CargoTestSelection::Binaries {
+        rust.build.targets,
+        fast_gate_config::RustTargets {
             lib: true,
             bins: true,
             tests: true,
@@ -114,10 +114,8 @@ fn cargo_test_takes_cargo_selectors_and_rejects_other_runners_keys() {
     );
 
     for (runner, keys, key) in [
-        ("cargo-test", "doc = true\nlib = true", "doc"),
-        ("cargo-test", "filter = 'test(foo)'", "filter"),
-        ("cargo-test", "threads = 0", "threads"),
-        ("nextest", "doc = true", "doc"),
+        ("rust", "doc = true\nlib = true", "doc"),
+        ("rust", "threads = 0", "threads"),
         ("command", "command = ['true']\nbins = false", "bins"),
     ] {
         let config = format!("[target.t]\nrunner = '{runner}'\n{keys}\n");
@@ -127,6 +125,81 @@ fn cargo_test_takes_cargo_selectors_and_rejects_other_runners_keys() {
                 .iter()
                 .any(|(_, _, _, loc)| loc == &format!("target.t.{key}")),
             "{config}: {diags:?}"
+        );
+    }
+    let config =
+        "[defaults]\nrust-runner = 'cargo-test'\n[target.t]\nrunner = 'rust'\nfilter = 'test(foo)'";
+    let diags = errors(&[("fast-gate.toml", config)]);
+    assert!(
+        places(&diags)
+            .iter()
+            .any(|(_, _, line, loc)| *line == 5 && loc == "target.t.filter")
+    );
+}
+
+#[test]
+fn rust_runner_precedence_is_shared_with_config_show() {
+    use fast_gate_config::{Source, show};
+    let target = "[target.t]\nrunner = 'rust'\n";
+    let dir = project(&[("fast-gate.toml", target)]);
+    let home = project(&[]);
+    let mut opts = LoadOptions::files_only(Find::Upward(dir.path().into()));
+    opts.home = Some(home.path().into());
+    let read = || {
+        let loaded = fast_gate_config::load(&opts).expect("valid runner setting");
+        let row = show::effective(&loaded)
+            .into_iter()
+            .find(|row| row.key == "defaults.rust-runner")
+            .expect("config show row");
+        (loaded.config.runs["t"].kind.clone(), row)
+    };
+    let (kind, row) = read();
+    assert!(matches!(kind, RunKind::Nextest(_)));
+    assert_eq!(row.value, "nextest");
+    assert_eq!(row.source, Source::Default);
+
+    let global = home.path().join("config.toml");
+    std::fs::write(&global, "[defaults]\nrust-runner = 'cargo-test'\n").unwrap();
+    let (kind, row) = read();
+    assert!(matches!(kind, RunKind::CargoTest(_)));
+    assert_eq!(row.value, "cargo-test");
+    assert_eq!(row.source.file(), Some(global.as_path()));
+
+    std::fs::write(
+        dir.path().join("fast-gate.toml"),
+        format!("[defaults]\nrust-runner = 'nextest'\n{target}"),
+    )
+    .unwrap();
+    let (kind, row) = read();
+    assert!(matches!(kind, RunKind::Nextest(_)));
+    assert_eq!(row.value, "nextest");
+    assert_eq!(row.source.file(), Some(Path::new("fast-gate.toml")));
+    assert_eq!(row.overrides[0].value, "cargo-test");
+    assert_eq!(row.overrides[0].source.file(), Some(global.as_path()));
+}
+
+#[test]
+fn old_rust_runner_names_point_to_the_setting_and_the_line_to_replace() {
+    let config = "[target.rust]\nrunner = 'nextest'\n[target.parts]\nrunner = 'parts'\nparts = ['leaf']\n[target.leaf]\nrunner = 'cargo-test'\nselection = 'opt-in'\n";
+    let diagnostics = errors(&[("fast-gate.toml", config)]);
+    for (line, key) in [(2, "target.rust.runner"), (7, "target.leaf.runner")] {
+        let diagnostic = diagnostics
+            .iter()
+            .find(|d| {
+                d.location.as_ref().is_some_and(|at| {
+                    at.file == Path::new("fast-gate.toml")
+                        && at.line == Some(line)
+                        && at.key.as_deref() == Some(key)
+                })
+            })
+            .unwrap_or_else(|| panic!("missing diagnostic at {key}: {diagnostics:?}"));
+        assert!(
+            diagnostic.cause.contains("[defaults] rust-runner"),
+            "{diagnostic:?}"
+        );
+        assert!(
+            diagnostic.cause.contains("runner = \"rust\""),
+            "{diagnostic:?}"
         );
     }
 }

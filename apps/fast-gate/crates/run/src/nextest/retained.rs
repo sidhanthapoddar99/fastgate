@@ -42,7 +42,12 @@ pub struct RetainedNextest<'a> {
 impl<'a> BuiltNextest<'a> {
     pub fn build(ctx: &'a RunCtx<'a>) -> fast_gate_diag::Result<Self> {
         let settings = settings(ctx)?;
-        let project = super::check::for_run(ctx.root, &settings.manifest, ctx.run)?;
+        if super::docs::enabled(settings, None) {
+            return Err(fault::cannot(
+                "retained nextest cannot certify the automatic doctest pass",
+            ));
+        }
+        let project = super::check::for_run(ctx.root, &settings.build.manifest, ctx.run)?;
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
         let files =
             script::Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
@@ -230,10 +235,10 @@ fn cargo_metadata(settings: &Nextest) -> Vec<String> {
         "--format-version".into(),
         "1".into(),
         "--manifest-path".into(),
-        settings.manifest.clone(),
+        settings.build.manifest.clone(),
     ];
-    if !settings.features.is_empty() {
-        args.extend(["--features".into(), settings.features.join(",")]);
+    if !settings.build.features.is_empty() {
+        args.extend(["--features".into(), settings.build.features.join(",")]);
     }
     args
 }

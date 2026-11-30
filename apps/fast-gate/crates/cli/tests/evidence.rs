@@ -36,7 +36,7 @@ fn a_miss_beside_a_crashed_run_is_never_excused_by_a_passing_peer() {
     let cfg = config(
         &dir,
         "crash-peer.toml",
-        "[target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n\n\
+        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\n\
          [target.peer]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     );
     let out = fixture::run(
@@ -64,7 +64,7 @@ fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
     let cfg = config(
         &dir,
         "short.toml",
-        "[target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"3s\"\n",
+        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"3s\"\n",
     );
     for (what, run) in [
         ("a crash", "exit 2"),
@@ -207,7 +207,7 @@ fn a_filter_that_matches_nothing_is_never_shown_raw() {
         &fixture_dir,
         "miss.toml",
         "[target.c]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
-         [target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n",
+         [target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n",
     );
     for target in ["c", "all"] {
         let out = fixture::run(
@@ -282,7 +282,7 @@ fn a_malformed_report_on_a_missed_target_cannot_hide_behind_its_peer() {
     let cfg = config(
         &dir,
         "broken-report-miss.toml",
-        "[target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n\
+        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\
          [target.peer]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     );
     let (home, _tools, path) = with_cargo(&format!(

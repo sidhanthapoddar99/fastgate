@@ -41,17 +41,21 @@ const SPLIT: &str = r#"{"type":"suite","event":"started","test_count":3,"nextest
 #[test]
 fn a_whole_stream_is_the_inventory_and_an_open_one_is_not() {
     let mut s = Stream::default();
-    assert_eq!(s.inventory(), None, "no suite started");
+    assert_eq!(s.inventory(&[]), None, "no suite started");
     let lines: Vec<&str> = SPLIT.lines().collect();
     for l in &lines[..6] {
         s.read(l);
     }
-    assert_eq!(s.inventory(), None, "the suite started again and is open");
+    assert_eq!(
+        s.inventory(&[]),
+        None,
+        "the suite started again and is open"
+    );
     for l in &lines[6..] {
         s.read(l);
     }
     let ids: Vec<String> = s
-        .inventory()
+        .inventory(&[])
         .expect("whole")
         .into_iter()
         .map(|c| c.0)
@@ -79,7 +83,7 @@ fn programs_that_share_a_prefix_leave_the_stream_in_doubt() {
     s.read(&suite("ok", "foo", "foo", "lib", 1));
     s.read(&suite("ok", "foo", "foo", "bin", 1));
     assert_eq!(
-        s.inventory(),
+        s.inventory(&[]),
         None,
         "the list has to say which program is which"
     );
@@ -114,7 +118,7 @@ mod start_tests {
             s.read(&l);
         }
         assert_eq!(
-            s.inventory(),
+            s.inventory(&[]),
             None,
             "b started and never ended, so a list must say what ran"
         );
@@ -145,7 +149,11 @@ mod doubt_tests {
             r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#,
             SUITE_OK,
         ]);
-        assert_eq!(s.inventory(), None, "a case nobody can name may be missing");
+        assert_eq!(
+            s.inventory(&[]),
+            None,
+            "a case nobody can name may be missing"
+        );
     }
 
     #[test]
@@ -158,7 +166,7 @@ mod doubt_tests {
             r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#,
             SUITE_OK,
         ]);
-        assert_eq!(s.inventory(), None, "one of the two never ended");
+        assert_eq!(s.inventory(&[]), None, "one of the two never ended");
     }
 }
 
@@ -178,12 +186,12 @@ fn an_unannounced_binary_cannot_supply_a_completion_to_the_fallback_list() {
             r#"{{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":0,"nextest":{{"crate":"foo","test_binary":"foo","kind":"{kind}"}}}}"#
         ));
     }
-    assert!(stream.inventory().is_none());
+    assert!(stream.inventory(&[]).is_none());
     let mut rows: Vec<_> = ["foo lib_case", "foo::bin/foo bin_case"]
         .into_iter()
         .map(|id| CaseResult::new(CaseId(id.into()), Reported::Passed, None))
         .collect();
-    assert_eq!(stream.reconcile(&rows, None, false), Ok(()));
+    assert_eq!(stream.reconcile(&rows, None, false, true), Ok(()));
     rows.push(CaseResult::new(
         CaseId("foo::foo unannounced".into()),
         Reported::Passed,
@@ -191,7 +199,7 @@ fn an_unannounced_binary_cannot_supply_a_completion_to_the_fallback_list() {
     ));
     assert!(
         stream
-            .reconcile(&rows, None, false)
+            .reconcile(&rows, None, false, true)
             .expect_err("missing binary")
             .contains("unannounced")
     );
@@ -209,12 +217,12 @@ fn a_short_suite_needs_a_proven_stop_and_an_accounted_for_deficit() {
         ));
         assert!(
             stream
-                .reconcile(std::slice::from_ref(&row), None, false)
+                .reconcile(std::slice::from_ref(&row), None, false, true)
                 .is_err()
         );
         assert_eq!(
             stream
-                .reconcile(std::slice::from_ref(&row), None, true)
+                .reconcile(std::slice::from_ref(&row), None, true, true)
                 .is_ok(),
             valid
         );

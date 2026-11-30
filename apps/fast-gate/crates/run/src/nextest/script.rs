@@ -88,7 +88,7 @@ fn name(path: &Path) -> &str {
 pub fn run_script(files: &Files, run: &[String]) -> String {
     let version = ["cargo", "nextest", "--version"].map(String::from);
     format!(
-        "# fast-gate: one target's nextest run, with the tool's version beside it.\nset -u\n\
+        "# fast-gate: one target's nextest run, with the tool's version beside it.\nset -u\nunset RUSTC_BOOTSTRAP RUSTDOC\n\
          {{ {} > {} 2>/dev/null; echo $? > {}; }} &\n{}\nstatus=$?\nwait\nexit $status\n",
         line(&version),
         to(&files.version),
@@ -100,7 +100,7 @@ pub fn run_script(files: &Files, run: &[String]) -> String {
 /// The list script: the list into its file.
 pub fn list_script(files: &Files, list: &[String]) -> String {
     format!(
-        "# fast-gate: one target's nextest list.\nset -u\nexec {} > {}\n",
+        "# fast-gate: one target's nextest list.\nset -u\nunset RUSTC_BOOTSTRAP RUSTDOC\nexec {} > {}\n",
         line(list),
         to(&files.list)
     )

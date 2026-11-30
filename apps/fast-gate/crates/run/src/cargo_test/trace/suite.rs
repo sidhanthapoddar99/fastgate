@@ -43,12 +43,12 @@ pub(super) fn event(v: &Value, mode: &Mode) -> Result<Event, String> {
             Ok(Open(Suite::List(BTreeSet::new())))
         }
         (Some("suite"), Some("completed"), Mode::Discover(_)) => Ok(Close),
-        (Some("suite"), Some("started"), Mode::Run { .. }) => Ok(Open(Suite::Run {
+        (Some("suite"), Some("started"), Mode::Run(_)) => Ok(Open(Suite::Run {
             expected: count(v, "test_count")?,
             started: BTreeSet::new(),
             counts: Counts::default(),
         })),
-        (Some("suite"), Some("ok" | "failed"), Mode::Run { .. }) => Ok(Close),
+        (Some("suite"), Some("ok" | "failed"), Mode::Run(_)) => Ok(Close),
         (Some("test"), Some(_), _) => Ok(Output),
         (Some("suite" | "bench" | "test"), _, _) => {
             Err("libtest reported an unsupported event".into())

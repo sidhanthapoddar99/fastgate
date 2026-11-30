@@ -93,9 +93,12 @@ impl Binary {
         self.counts.append_segment(Counts::end(v, failed)?)
     }
 
-    pub fn consistent(&self, stopped: bool) -> Result<(), String> {
+    pub fn consistent(&self, stopped: bool, check_totals: bool) -> Result<(), String> {
         if self.open {
             return Err("a suite started and never ended".to_owned());
+        }
+        if !check_totals {
+            return Ok(());
         }
         let total = self.counts.total()?;
         if stopped

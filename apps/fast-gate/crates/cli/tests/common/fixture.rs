@@ -50,6 +50,10 @@ harness = false
 "#,
     ),
     (
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = 'foo'\nversion = '0.1.0'\n",
+    ),
+    (
         "src/lib.rs",
         r#"#[cfg(test)]
 mod tests {
@@ -117,7 +121,7 @@ fn main() {
     (
         "fast-gate.toml",
         r#"[target.all]
-runner = "nextest"
+runner = "rust"
 manifest = "Cargo.toml"
 "#,
     ),
@@ -153,6 +157,14 @@ fn write() -> PathBuf {
         super::git(&dir, &["commit", "-q", "-m", "fixture"]);
     }
     dir
+}
+
+pub fn lock(root: &Path, name: &str) {
+    std::fs::write(
+        root.join("Cargo.lock"),
+        format!("version = 4\n\n[[package]]\nname = '{name}'\nversion = '0.1.0'\n"),
+    )
+    .expect("fixture lockfile");
 }
 
 /// Runs fast-gate with its own home and scratch. Keep the Rust tool directories available for

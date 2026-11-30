@@ -229,7 +229,7 @@ fn make_project(root: &Path) {
     .unwrap();
     fs::write(
         root.join("fast-gate.toml"),
-        "[target.test]\nrunner = \"nextest\"\nowns = [\"src/**\"]\n",
+        "[defaults]\nrust-runner = \"nextest\"\n[target.test]\nrunner = \"rust\"\nlib = true\nowns = [\"src/**\"]\n",
     )
     .unwrap();
 }
