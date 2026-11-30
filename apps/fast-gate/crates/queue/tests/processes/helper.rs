@@ -1,6 +1,7 @@
 //! The other side of each test: this test binary, started again as a child with `FGQ_MODE` set,
 //! plays one run of another worktree. It signals each step by writing a file in the test's folder.
 
+use super::held;
 use fast_gate_queue::machine::Machine;
 use fast_gate_queue::model::Amount;
 use fast_gate_queue::{
@@ -116,6 +117,65 @@ impl Drop for Kid {
 impl Kid {
     pub fn code(&mut self) -> Option<i32> {
         self.0.wait().expect("the helper exits").code()
+    }
+}
+
+/// A starter and its independently supervised descendant share a fixture-owned shutdown.
+pub struct Descendant {
+    pub gate: held::Gate,
+    pub starter: Kid,
+    pub slice: held::SliceCleanup,
+}
+
+pub fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
+    let (argv, vars) = helper_command(root, Mode::HoldChild, "h", "p", Class::Suite, threads);
+    let (gate, input) = held::Gate::new();
+    let mut command = Command::new(&argv[0]);
+    command.args(&argv[1..]).envs(vars).stdin(input);
+    if plain {
+        command.env("FGQ_PLAIN", "1");
+    }
+    let record = queue(root)
+        .store
+        .lease_path(&RunId::new("h").expect("fixture run"))
+        .with_extension("run");
+    let slice = held::SliceCleanup::new(record);
+    let starter = Kid(command.spawn().expect("start descendant fixture"));
+    let mut held = Descendant {
+        gate,
+        starter,
+        slice,
+    };
+    held.gate.ready();
+    held.slice.remember();
+    held
+}
+
+/// A direct launch must also be reaped when a fixture assertion fails.
+pub struct HeldLaunch {
+    pub gate: held::Gate,
+    started: Option<Box<fast_gate_queue::Started>>,
+}
+
+impl HeldLaunch {
+    pub fn new(started: Box<fast_gate_queue::Started>, gate: held::Gate) -> Self {
+        Self {
+            gate,
+            started: Some(started),
+        }
+    }
+
+    pub fn wait(mut self) -> fast_gate_diag::Result<fast_gate_queue::Finished> {
+        self.started.take().expect("the launched command").wait()
+    }
+}
+
+impl Drop for HeldLaunch {
+    fn drop(&mut self) {
+        if let Some(started) = self.started.take() {
+            self.gate.stop();
+            let _ = started.wait();
+        }
     }
 }
 
@@ -380,16 +440,36 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
         "Hold" => std::thread::sleep(Duration::from_secs(600)),
         // The command must outlive this helper, so it is never waited on.
         "HoldChild" => {
-            let argv = ["sleep", "600"].map(OsString::from);
-            let pid = match lease.launch(&argv, |_| {}).expect("launches") {
-                fast_gate_queue::Launch::Started(started) => command_pid(&started),
+            let argv = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
+            let started = match lease.launch(&argv, |_| {}).expect("launches") {
+                fast_gate_queue::Launch::Started(started) => started,
                 fast_gate_queue::Launch::Cancelled => std::process::exit(3),
             };
-            write(&format!("child-{run}"), &pid.to_string());
+            await_descendant(*started);
         }
         _ => {}
     }
     let _ = root;
+}
+
+/// Confirm the descendant or report the launch result if the launcher ended first.
+fn await_descendant(started: fast_gate_queue::Started) -> u32 {
+    use fast_gate_queue::machine::procs::{exited_within, pin};
+
+    let launcher = pin(started.pid()).expect("pin launcher");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(pid) = started.command_pid() {
+            return pid;
+        }
+        if exited_within(&launcher, Duration::from_millis(10)).expect("poll launcher") {
+            panic!(
+                "launcher ended before the child started: {:?}",
+                started.wait()
+            );
+        }
+        assert!(Instant::now() < deadline, "launcher never reported a child");
+    }
 }
 
 /// The started command's own process ID, once its launcher has written it.
