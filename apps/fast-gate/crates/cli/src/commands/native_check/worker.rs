@@ -79,7 +79,18 @@ pub(super) fn run(
                     alone: false,
                 },
             };
-            start(ctx, reference, loaded, pick, &queue, request, seal)
+            let wait = pick
+                .jobs(loaded)
+                .iter()
+                .map(|job| job.limit)
+                .min()
+                .unwrap_or(fast_gate_config::DEFAULT_TIMEOUT);
+            let (report, receipt) = start(ctx, reference, pick, &queue, request, wait, seal)?;
+            observed
+                .receipts
+                .add(receipt)
+                .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
+            Ok(report)
         }
     }
 }
@@ -127,6 +138,7 @@ fn check(
             report_budget: Some(&report_budget),
             publication_baseline: Some(observed.baseline()),
             tool_versions: Some(tool_versions),
+            receipts: Some(&observed.receipts),
         },
     };
     let mut results = Vec::new();
@@ -152,12 +164,12 @@ fn check(
 fn start(
     ctx: &Ctx<'_>,
     reference: &str,
-    loaded: &Loaded,
     pick: &Pick,
     queue: &Queue,
     mut request: Request,
+    wait: std::time::Duration,
     seal: &str,
-) -> Result<Outcome, Failure> {
+) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
     let warnings = queue.fit_estimate(&mut request).map_err(queue_fault)?;
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |_| {})
@@ -167,12 +179,6 @@ fn start(
     let out = stdout.writer()?;
     let err = stderr.writer()?;
     let args = crate::frame::worker_args(&[seal.to_owned()]).map_err(report_fault)?;
-    let wait = pick
-        .jobs(loaded)
-        .iter()
-        .map(|job| job.limit)
-        .min()
-        .unwrap_or(fast_gate_config::DEFAULT_TIMEOUT);
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let Launch::Started(started) =
         lease.launch_with_memory_wait(&args, StartWait::For(wait), |cmd| {
@@ -187,7 +193,7 @@ fn start(
     };
     let finished = started.wait_observed(&interrupt, |_| {})?;
     let exit = worker_exit(pick.kind, finished, interrupt.requested())?;
-    let printed = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
+    let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
     relay(
         pick.kind,
         ctx.json,
@@ -196,7 +202,7 @@ fn start(
         printed,
         warnings.as_slice(),
     )
-    .map(Outcome::supervised)
+    .map(|printed| (Outcome::supervised(printed), receipt))
 }
 
 fn worker_exit(kind: Kind, finished: Finished, interrupted: bool) -> Result<u8, Failure> {

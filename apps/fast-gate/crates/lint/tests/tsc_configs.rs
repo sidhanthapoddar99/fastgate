@@ -184,3 +184,33 @@ printf '%s\n' "$PWD/a.ts" "$PWD/bad.js"
     assert_eq!(result.status(), Status::Passed, "{result:?}");
     assert_eq!(result.checked(), 1, "{result:?}");
 }
+
+#[test]
+fn installed_and_external_declarations_are_protected_through_the_check() {
+    let (p, unit) = project();
+    let outside = tempfile::tempdir().unwrap();
+    let installed = p.root().join("app/node_modules/lib/index.d.ts");
+    std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    for declaration in [installed, outside.path().join("index.d.ts")] {
+        std::fs::write(&declaration, "declare const dependency: string;\n").unwrap();
+        p.set("dependency", declaration.to_str().unwrap());
+        p.set(
+            "fake.sh",
+            r#"
+if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
+file=$(cat dependency)
+case "$*" in
+  *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;;
+  *--listFilesOnly*) printf '%s\n' "$PWD/a.ts" "$file"; exit 0 ;;
+esac
+cat "$file" >/dev/null
+printf 'declare const dependency: number;\n' > "$file.new"
+mv "$file.new" "$file"
+printf '%s\n' "$PWD/a.ts" "$file"
+"#,
+        );
+        let result = p.run(&unit);
+        assert_eq!(result.status(), Status::NotRun, "{result:?}");
+        assert_eq!(codes(&result), ["FG9013"]);
+    }
+}

@@ -49,6 +49,8 @@ pub struct Control<'a> {
     pub publication_baseline: Option<&'a CommandBaseline>,
     /// Private receipt directory supplied by the command's open fast-gate home.
     pub tool_versions: Option<&'a Path>,
+    /// Native-only files discovered after the command baseline, held through publication.
+    pub receipts: Option<&'a inputs::receipt::FileReceipts>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.

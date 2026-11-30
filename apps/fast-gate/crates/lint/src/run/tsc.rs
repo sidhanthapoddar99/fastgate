@@ -4,7 +4,7 @@ mod coverage;
 
 use super::{Ctx, Watch, invoke, whole::verified};
 use crate::finding::{Finding, Place};
-use crate::inputs;
+use crate::inputs::{self, receipt::FileReceipt};
 use crate::parse::Warnings;
 use crate::result::{Evidence, UnitResult};
 use crate::tool::Argv;
@@ -107,6 +107,8 @@ fn checked_program(
         ));
     }
     watch.require(unit, ctx, &files)?;
+    let dependencies = FileReceipt::take(before.files.iter().map(String::as_str))
+        .map_err(|_| invoke::unreadable(unit, "could not bind every TypeScript inventory input"))?;
     let files = coverage::checked_sources(unit, ctx, argv, files)?;
     if files.is_empty() {
         return Err(invoke::error(
@@ -130,7 +132,25 @@ fn checked_program(
     let mut deps = inputs::diagnostic_paths(&after, &report.report.findings, place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     deps.extend(watch.typescript_project.iter().cloned());
+    verify_dependencies(unit, ctx, dependencies)?;
     verified(unit, result, files, report, &deps)
+}
+
+fn verify_dependencies(unit: &Unit, ctx: &Ctx<'_>, receipt: FileReceipt) -> invoke::Result<()> {
+    let fault = |_| {
+        invoke::error(
+            &code::INPUT_CHANGED,
+            format!(
+                "{}: the TypeScript inventory input identities could not be verified",
+                unit.name
+            ),
+        )
+    };
+    receipt.verify().map_err(fault)?;
+    if let Some(receipts) = ctx.control.receipts {
+        receipts.add(receipt).map_err(fault)?;
+    }
+    Ok(())
 }
 
 fn verify_preflight_findings(

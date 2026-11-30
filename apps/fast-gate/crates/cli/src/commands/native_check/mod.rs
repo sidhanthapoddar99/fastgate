@@ -88,9 +88,12 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, 
     let reference = m.get_one::<String>("changed").expect("a default base");
     let mut base = None;
     let result = execute(kind, ctx, m, reference, &mut base);
-    let outcome = match result {
+    let (outcome, receipt) = match result {
         Ok(report) => report,
-        Err(failure) => comparison(kind, reference, base.as_deref(), "").diagnostics(failure.0),
+        Err(failure) => (
+            comparison(kind, reference, base.as_deref(), "").diagnostics(failure.0),
+            Default::default(),
+        ),
     };
     Ok(worker::publish(
         kind,
@@ -99,7 +102,7 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, 
         base.as_deref(),
         outcome,
         if ctx.run_worker.is_some() {
-            worker::report::Publication::Provisional
+            worker::report::Publication::Provisional(&receipt)
         } else {
             worker::report::Publication::Public
         },
@@ -112,7 +115,7 @@ fn execute(
     m: &ArgMatches,
     reference: &str,
     base: &mut Option<String>,
-) -> Result<Outcome, Failure> {
+) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
     let (loaded, repo, pick) = load_pick(kind, m, reference, base)?;
     let no_work = pick.units.is_empty()
         || (pick.paths.is_empty()
@@ -139,7 +142,13 @@ fn execute(
     if ctx.run_worker.is_none() {
         observed.confirm(m, reference, &loaded, &pick, !no_work)?;
     }
-    Ok(report)
+    let receipt = observed.finish()?;
+    if ctx.run_worker.is_none() {
+        receipt
+            .verify()
+            .map_err(|_| probe::drift("a native input could not be verified at publication"))?;
+    }
+    Ok((report, receipt))
 }
 
 fn load_pick(

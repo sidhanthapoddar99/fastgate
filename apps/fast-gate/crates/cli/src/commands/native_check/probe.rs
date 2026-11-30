@@ -6,12 +6,16 @@ use clap::ArgMatches;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::Repo;
-use fast_gate_lint::inputs::snapshot::Snapshot;
+use fast_gate_lint::inputs::{
+    receipt::{FileReceipt, FileReceipts},
+    snapshot::Snapshot,
+};
 use fast_gate_lint::run::CommandBaseline;
 use std::collections::BTreeMap;
 
 pub(super) struct Observation {
     before: CommandBaseline,
+    pub(super) receipts: FileReceipts,
 }
 
 impl Observation {
@@ -37,7 +41,16 @@ impl Observation {
         }
         let identities = Snapshot::take(&loaded.root, &names).map_err(drift)?;
         let before = CommandBaseline { identities, units };
-        Ok(Self { before })
+        Ok(Self {
+            before,
+            receipts: FileReceipts::default(),
+        })
+    }
+
+    pub(super) fn finish(self) -> Result<FileReceipt, Failure> {
+        self.receipts
+            .finish()
+            .map_err(|_| drift("native input receipts could not be completed"))
     }
 
     pub(super) fn baseline(&self) -> &CommandBaseline {

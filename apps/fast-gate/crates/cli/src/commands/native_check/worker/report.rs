@@ -7,6 +7,7 @@ use crate::frame::{
     spec::{Failure, Outcome},
 };
 use fast_gate_diag::{Diagnostic, codes::lint as code};
+use fast_gate_lint::inputs::receipt::FileReceipt;
 use fast_gate_process::process::capture::MAX_OUTPUT;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use std::fs::File;
@@ -18,27 +19,34 @@ pub(super) const LIMIT: usize = MAX_OUTPUT;
 const EXIT_BASE: u8 = 64;
 const PREFIX: &str = "fast-gate provisional native check\n";
 
-pub(in super::super) enum Publication {
+pub(in super::super) enum Publication<'a> {
     Public,
-    Provisional,
+    Provisional(&'a FileReceipt),
 }
 
 pub(super) fn open_provisional(
     status: u8,
     stdout: String,
     stderr: String,
-) -> Result<Printed, Failure> {
-    let exit = status.checked_sub(EXIT_BASE).filter(|&exit| exit <= 3);
-    match (exit, stdout.strip_prefix(PREFIX)) {
-        (Some(exit), Some(body)) => Ok(Printed {
+) -> Result<(Printed, FileReceipt), Failure> {
+    let invalid = || fault("the native check worker supplied no complete provisional report");
+    let exit = status
+        .checked_sub(EXIT_BASE)
+        .filter(|&exit| exit <= 3)
+        .ok_or_else(invalid)?;
+    let (receipt, body) = stdout
+        .strip_prefix(PREFIX)
+        .and_then(|data| data.split_once('\n'))
+        .ok_or_else(invalid)?;
+    let receipt = serde_json::from_str(receipt).map_err(|_| invalid())?;
+    Ok((
+        Printed {
             exit,
             stdout: body.to_owned(),
             stderr,
-        }),
-        _ => Err(fault(
-            "the native check worker supplied no provisional report",
-        )),
-    }
+        },
+        receipt,
+    ))
 }
 
 pub(in super::super) fn text(
@@ -57,17 +65,23 @@ pub(in super::super) fn publish(
     reference: &str,
     base: Option<&str>,
     outcome: Outcome,
-    publication: Publication,
+    publication: Publication<'_>,
 ) -> Outcome {
-    let reserve = match publication {
-        Publication::Public => 0,
-        Publication::Provisional => PREFIX.len(),
+    let Publication::Provisional(receipt) = publication else {
+        return Outcome::supervised(render(kind, json, reference, base, outcome, LIMIT));
     };
-    let mut printed = render(kind, json, reference, base, outcome, LIMIT - reserve);
-    if matches!(publication, Publication::Provisional) {
-        printed.stdout.insert_str(0, PREFIX);
-        printed.exit += EXIT_BASE;
-    }
+    let (mut text, outcome) = match serde_json::to_string(receipt) {
+        Ok(text) if text.len() < LIMIT / 2 => (text, outcome),
+        _ => (
+            "{}".into(),
+            comparison(kind, reference, base, "").diagnostic(too_large()),
+        ),
+    };
+    text.insert_str(0, PREFIX);
+    text.push('\n');
+    let mut printed = render(kind, json, reference, base, outcome, LIMIT - text.len());
+    printed.stdout.insert_str(0, &text);
+    printed.exit += EXIT_BASE;
     Outcome::supervised(printed)
 }
 
@@ -164,6 +178,27 @@ mod tests {
     }
 
     #[test]
+    fn a_dependency_receipt_survives_the_worker_frame_and_detects_late_drift() {
+        let fixture = tempfile::tempdir().unwrap();
+        let dependency = fixture.path().join("external.d.ts");
+        std::fs::write(&dependency, "export declare const value: string;").unwrap();
+        let observed = FileReceipt::take([dependency.to_str().unwrap()]).unwrap();
+        let outcome = publish(
+            Kind::Typecheck,
+            true,
+            "HEAD",
+            Some("base"),
+            Outcome::new(),
+            Publication::Provisional(&observed),
+        );
+        let printed = emit::result(true, "typecheck", Ok(outcome));
+        let (_, receipt) = open_provisional(printed.exit, printed.stdout, printed.stderr).unwrap();
+        receipt.verify().unwrap();
+        std::fs::write(dependency, "export declare const value: number;").unwrap();
+        assert!(receipt.verify().is_err());
+    }
+
+    #[test]
     fn a_worker_report_requires_both_the_private_exit_and_the_frame() {
         let outcome = publish(
             Kind::Lint,
@@ -171,14 +206,16 @@ mod tests {
             "HEAD",
             Some("base"),
             Outcome::new(),
-            Publication::Provisional,
+            Publication::Provisional(&FileReceipt::default()),
         );
         let printed = emit::result(true, "lint", Ok(outcome));
         assert_ne!(printed.exit, 0);
         assert!(serde_json::from_str::<serde_json::Value>(&printed.stdout).is_err());
         assert!(open_provisional(0, printed.stdout.clone(), String::new()).is_err());
         assert!(open_provisional(printed.exit, "{}".to_owned(), String::new()).is_err());
-        let decoded = open_provisional(printed.exit, printed.stdout, printed.stderr).unwrap();
+        let (decoded, receipt) =
+            open_provisional(printed.exit, printed.stdout, printed.stderr).unwrap();
+        assert!(receipt.is_empty());
         assert_eq!(decoded.exit, 0);
         assert!(serde_json::from_str::<serde_json::Value>(&decoded.stdout).is_ok());
     }

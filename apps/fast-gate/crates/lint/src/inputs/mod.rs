@@ -10,6 +10,7 @@ pub(crate) mod baseline;
 mod chains;
 pub mod configs;
 mod listed;
+pub mod receipt;
 pub mod snapshot;
 pub mod writes;
 
