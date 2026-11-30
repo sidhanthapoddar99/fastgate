@@ -86,16 +86,25 @@ pub(super) fn free(path: &Path) -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("tmpfs capacity overflowed"))
 }
 
-pub(super) fn pin(bucket: &Path) -> io::Result<File> {
+pub(super) struct CachePin(File);
+
+impl Drop for CachePin {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the open file description alive until exec.
+        let _ = rx::flock(&self.0, super::FlockOperation::Unlock);
+    }
+}
+
+pub(super) fn pin(bucket: &Path) -> io::Result<CachePin> {
     let bucket = tree::Bucket::open(bucket)?;
     let lock = marker(&bucket, "pin", OFlags::WRONLY)?;
     rx::flock(&lock, super::FlockOperation::NonBlockingLockExclusive)?;
-    Ok(lock)
+    Ok(CachePin(lock))
 }
 
-pub(super) fn verify_pin(bucket: &tree::Bucket, pin: &File) -> io::Result<()> {
+pub(super) fn verify_pin(bucket: &tree::Bucket, pin: &CachePin) -> io::Result<()> {
     let named = marker(bucket, "pin", OFlags::RDONLY)?;
-    if tree::identity(&rx::fstat(&named)?) != tree::identity(&rx::fstat(pin)?) {
+    if tree::identity(&rx::fstat(&named)?) != tree::identity(&rx::fstat(&pin.0)?) {
         return Err(rustix::io::Errno::STALE.into());
     }
     Ok(())
@@ -152,7 +161,7 @@ pub(super) fn create(
     checkout: PathBuf,
     checkout_identity: Identity,
     boot: &str,
-) -> io::Result<(Entry, u64, File)> {
+) -> io::Result<(Entry, u64, CachePin)> {
     let stage = journal::create_stage(bucket)?;
     OpenOptions::new()
         .write(true)
@@ -185,7 +194,7 @@ pub(super) fn create(
     Ok((entry, 0, pin))
 }
 
-pub(super) fn evict(path: &Path, chosen: &Entry, pin: File) -> io::Result<()> {
+pub(super) fn evict(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<()> {
     let mut bucket = tree::Bucket::open(path)?;
     verify_pin(&bucket, &pin)?;
     let read = entry_at(&bucket, path, &chosen.boot)?;
@@ -200,14 +209,14 @@ pub(super) fn evict(path: &Path, chosen: &Entry, pin: File) -> io::Result<()> {
     finish_stage(bucket, &pin)
 }
 
-pub(super) fn finish_stage(bucket: tree::Bucket, pin: &File) -> io::Result<()> {
+pub(super) fn finish_stage(bucket: tree::Bucket, pin: &CachePin) -> io::Result<()> {
     match remove_marker(&bucket, "test-binaries.json") {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
     remove_marker(&bucket, MARK)?;
-    let expected = tree::identity(&rx::fstat(pin)?);
+    let expected = tree::identity(&rx::fstat(&pin.0)?);
     tree::unlink(&bucket.dir, OsStr::new("pin"), expected, AtFlags::empty())?;
     bucket.remove()
 }
@@ -243,4 +252,24 @@ pub(super) fn allocated(dir: &Path, expected: Identity) -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("the RAM target has no bucket"))?;
     let bucket = tree::Bucket::open(path)?;
     tree::Target::open(&bucket, expected)?.allocated()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cache_releases_its_pin_even_if_a_child_still_holds_the_file() {
+        let temp = super::super::fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).expect("queue");
+        let cache = super::super::fixture_cache(&store, temp.path());
+        let bucket = cache.directory().parent().expect("bucket").to_owned();
+        // A duplicate refers to the same open file description as a pre-exec child.
+        let inherited = cache._pin.0.try_clone().expect("duplicate pin file");
+        let busy = pin(&bucket).err().expect("cache still owns the pin");
+        assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
+        drop(cache);
+        let _next = pin(&bucket).expect("pin released before the duplicate closes");
+        drop(inherited);
+    }
 }

@@ -14,7 +14,7 @@ use crate::store::{Admission, Liveness, Store};
 use fast_gate_home::ProjectId;
 use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -63,7 +63,7 @@ pub struct Cache {
     dir: PathBuf,
     store: Store,
     boot: String,
-    _pin: File,
+    _pin: disk::CachePin,
 }
 
 impl Cache {
@@ -572,7 +572,7 @@ mod tests {
         assert!(previous.join("dep-graph.bin").is_file());
         assert!(mount.join("dep-graph.bin").is_file());
         let result = prune::run(Some(&store)).expect("prune when the boundary is gone");
-        assert_eq!(result.removed_sessions, 1);
+        assert_eq!(result.removed_sessions, 1, "{result:?}");
         assert!(!previous.exists());
     }
 
