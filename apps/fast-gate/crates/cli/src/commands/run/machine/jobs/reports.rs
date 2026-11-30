@@ -66,8 +66,12 @@ impl Packet {
             )));
         }
         append_warnings(doc, &mut worker.diagnostics, warnings)?;
-        if let Some(temp) = temp {
-            doc["tmpfs"] = json!(temp);
+        if let Some(temp) = &temp {
+            let usage = json!(temp);
+            if expected && temp.has_unmeasured_root() {
+                doc["targets"][0]["tmpfs"] = usage.clone();
+            }
+            doc["tmpfs"] = usage;
         }
         Ok(Self {
             worker,
@@ -79,6 +83,12 @@ impl Packet {
 
     pub(super) fn has_target(&self) -> bool {
         self.worker.document["targets"].is_array()
+    }
+
+    pub(super) fn unmeasured_temp(&self) -> Option<&TempUsage> {
+        self.temp
+            .as_ref()
+            .filter(|usage| usage.has_unmeasured_root())
     }
 
     pub(super) fn filter_missed(&self) -> bool {
@@ -359,6 +369,9 @@ impl<'a> Reports<'a> {
                 {
                     let _ = writeln!(out, "{line}");
                 }
+            }
+            if let Some(usage) = packet.unmeasured_temp() {
+                let _ = writeln!(out, "{}", usage.summary());
             }
         }
         if let Some(names) = doc["stopped"]["untouched_targets"]
