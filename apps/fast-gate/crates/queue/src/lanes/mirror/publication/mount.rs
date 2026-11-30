@@ -1,9 +1,9 @@
 use super::filesystem::ReadOnlySource;
+use super::projection;
 use crate::lanes::fs::{OwnedRoot, RootIdentity};
-use crate::model::RunId;
 mod helper;
 
-use fuser::{BackgroundSession, Config, Session, SessionACL};
+use fuser::BackgroundSession;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, FileType, Mode, OFlags, ResolveFlags, StatVfsMountFlags};
 use rustix::io::Errno;
@@ -12,34 +12,38 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+mod removal;
+mod startup;
+#[cfg(test)]
+mod tests;
+use removal::Removal;
+pub use startup::{MountIntent, PublicationStartupError};
+
 pub(super) struct Mount {
-    root: Option<OwnedFd>,
+    phase: Phase,
     session: Option<BackgroundSession>,
     connection: OwnedFd,
     location: Mountpoint,
     identity: RootIdentity,
 }
 
+enum Phase {
+    Active(OwnedFd),
+    Retiring(Removal),
+}
+
 impl Mount {
-    pub fn publish(source: ReadOnlySource, parent: &Path) -> io::Result<Self> {
-        let location = Mountpoint::create(parent)?;
-        location.base.verify_name()?;
-        let device = helper::mount(&location.path)?;
-        let connection = rustix::io::fcntl_dupfd_cloexec(&device, 0)?;
-        let session =
-            Session::from_fd(source, device, SessionACL::Owner, Config::default())?.spawn()?;
-        let root = location.open_bound()?;
-        let identity = read_only_identity(&root)?;
-        if identity.mount == location.base.identity.mount {
-            return Err(Errno::STALE.into());
-        }
-        Ok(Self {
-            root: Some(root),
-            session: Some(session),
-            connection,
-            location,
-            identity,
-        })
+    #[cfg(test)]
+    pub fn publish(source: ReadOnlySource, intent: &MountIntent) -> io::Result<Self> {
+        startup::publish(source, intent, |_| Ok(()))
+    }
+
+    pub fn publish_claimed(
+        source: ReadOnlySource,
+        intent: &MountIntent,
+        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        startup::publish_claimed(source, intent, bind_base, |_| Ok(()))
     }
 
     pub fn identity(&self) -> RootIdentity {
@@ -50,85 +54,93 @@ impl Mount {
         &self.location.path
     }
 
-    pub fn verify_name_before(&self, until: Instant) -> io::Result<()> {
-        let root = rustix::io::fcntl_dupfd_cloexec(self.root.as_ref().ok_or(Errno::STALE)?, 0)?;
+    pub fn label(&self) -> &str {
+        &self.location.label
+    }
+
+    pub fn verify_name(&self) -> io::Result<()> {
+        let Phase::Active(root) = &self.phase else {
+            return Err(Errno::STALE.into());
+        };
+        verify_root(self.location.open_bound()?, root, self.identity)
+    }
+
+    pub fn verify_name_before(&self, deadline: Instant) -> io::Result<()> {
+        let Phase::Active(root) = &self.phase else {
+            return Err(Errno::STALE.into());
+        };
+        let root = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
         let parent = rustix::io::fcntl_dupfd_cloexec(&self.location.base.parent, 0)?;
         let name = self.location.base.name.clone();
         let path = self.location.path.clone();
         let identity = self.identity;
-        fast_gate_observe::probe::within(until, move || {
-            let _mount_pin = root;
-            if read_only_identity(open_bound(&parent, &name, &path)?)? == identity {
-                Ok(())
-            } else {
-                Err(Errno::STALE.into())
-            }
+        fast_gate_observe::probe::within(deadline, move || {
+            let current = open_bound(parent, &name, &path)?;
+            verify_root(current, root, identity)
         })?
     }
 
-    fn verify_mount(&self) -> io::Result<()> {
-        let current = self.location.open_bound()?;
-        if read_only_identity(current)? != self.identity {
-            return Err(Errno::STALE.into());
-        }
-        Ok(())
-    }
-
     pub fn retire(&mut self) -> io::Result<()> {
-        if self.root.is_some() {
-            self.disconnect()?;
-        }
-        if self.session.is_some() {
-            if !helper::connection_ended(&self.connection)? {
-                return Err(Errno::BUSY.into());
-            }
-            self.session.take().ok_or(Errno::STALE)?.join()?;
-        }
-        self.location.base.remove_empty()?;
-        Ok(())
+        self.retire_with(Mountpoint::observe, helper::unmount)
     }
 
-    fn disconnect(&mut self) -> io::Result<()> {
-        self.verify_mount()?;
-        self.root = None;
-        if let Err(error) = helper::unmount(self.path()) {
-            self.root = self.location.open_bound().ok();
-            return Err(error);
+    fn retire_with(
+        &mut self,
+        observe: impl FnMut(&Mountpoint) -> io::Result<Option<u64>>,
+        detach: impl FnMut(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if matches!(self.phase, Phase::Active(_)) {
+            self.phase = Phase::Retiring(Removal::Inspect(Some(self.identity.mount)));
         }
-        Ok(())
-    }
-}
-
-impl Drop for Mount {
-    fn drop(&mut self) {
-        if self.root.is_some() {
-            let _ = self.disconnect();
-        }
+        let Phase::Retiring(removal) = &mut self.phase else {
+            return Err(Errno::STALE.into());
+        };
+        removal.progress(
+            &self.location,
+            Some(&self.connection),
+            &mut self.session,
+            observe,
+            detach,
+        )
     }
 }
 
 struct Mountpoint {
     path: PathBuf,
+    label: String,
     base: OwnedRoot,
 }
 
 impl Mountpoint {
-    fn create(parent: &Path) -> io::Result<Self> {
-        if !parent.is_absolute() {
-            return Err(Errno::INVAL.into());
-        }
+    fn create(intent: &MountIntent) -> io::Result<Self> {
+        let (parent, name) = (intent.path().parent(), intent.path().file_name());
+        let (parent, name) = parent.zip(name).ok_or(Errno::INVAL)?;
         let parent_fd = open_mount(parent)?;
-        let name = format!(".source-{}", RunId::generate());
-        let base = OwnedRoot::create(parent_fd, OsStr::new(&name))?;
+        if RootIdentity::read(&parent_fd)? != intent.parent_identity() {
+            return Err(Errno::STALE.into());
+        }
+        let base = OwnedRoot::create(parent_fd, name)?;
         Ok(Self {
-            path: parent.join(name),
+            path: intent.path().to_owned(),
+            label: intent.label().to_owned(),
             base,
         })
+    }
+
+    fn observe(&self) -> io::Result<Option<u64>> {
+        projection::publication_mount(&self.path, self.base.identity.mount, &self.label)
     }
 
     fn open_bound(&self) -> io::Result<OwnedFd> {
         open_bound(&self.base.parent, &self.base.name, &self.path)
     }
+}
+
+fn verify_root(current: impl AsFd, root: impl AsFd, identity: RootIdentity) -> io::Result<()> {
+    if read_only_identity(current)? != identity || RootIdentity::read(root)? != identity {
+        return Err(Errno::STALE.into());
+    }
+    Ok(())
 }
 
 fn open_bound(parent: impl AsFd, name: &OsStr, path: &Path) -> io::Result<OwnedFd> {
@@ -145,13 +157,6 @@ fn open_bound(parent: impl AsFd, name: &OsStr, path: &Path) -> io::Result<OwnedF
     Ok(relative)
 }
 
-impl Drop for Mountpoint {
-    fn drop(&mut self) {
-        // Never walk the path. An unresolved mount, swapped base or foreign child keeps it.
-        let _ = self.base.remove_empty();
-    }
-}
-
 fn open_mount(path: &Path) -> io::Result<OwnedFd> {
     Ok(fs::openat2(
         fs::CWD,
@@ -160,6 +165,28 @@ fn open_mount(path: &Path) -> io::Result<OwnedFd> {
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )?)
+}
+
+pub(in crate::lanes) fn recover_mount(
+    intent: &crate::lanes::journal::Object,
+    label: &str,
+) -> io::Result<()> {
+    let path = intent.parent.join(&intent.name);
+    let observed = projection::publication_mount(&path, intent.parent_identity.mount, label)?;
+    let Some(active) = observed else {
+        return Ok(());
+    };
+    if intent
+        .provider
+        .is_none_or(|provider| provider.mount != active)
+    {
+        return Err(Errno::STALE.into());
+    }
+    let result = helper::unmount(&path);
+    if projection::publication_mount(&path, intent.parent_identity.mount, label)?.is_some() {
+        return Err(result.err().unwrap_or_else(|| Errno::BUSY.into()));
+    }
+    Ok(())
 }
 
 pub(super) fn read_only_identity(fd: impl AsFd) -> io::Result<RootIdentity> {

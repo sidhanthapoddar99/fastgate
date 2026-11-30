@@ -6,13 +6,18 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
         compiler=$(type -P cargo) || return
         if [[ ${1:-} == test ]]; then
             shift
-            if [[ ${FAST_GATE_TEST_FUSE_PROOF:-command} == nextest ]]; then
-                env -u BASH_ENV "$compiler" test "$@" -p fast-gate-run --lib \
-                    retained::tests::nextest_builds_once -- --ignored --nocapture
-            else
-                env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate --test results_cache \
-                    protected_tests::fuse::a_real -- --ignored --nocapture
-            fi
+            case ${FAST_GATE_TEST_FUSE_PROOF:-command} in
+                nextest)
+                    env -u BASH_ENV "$compiler" test "$@" -p fast-gate-run --lib \
+                        retained::tests::nextest_builds_once -- --ignored --nocapture ;;
+                provider)
+                    env -u BASH_ENV "$compiler" test "$@" -p fast-gate-queue --lib \
+                        lanes:: -- --ignored --nocapture \
+                        --skip publish_and_exit_fixture --skip check_source_in_entered_namespace ;;
+                *)
+                    env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate --test results_cache \
+                        protected_tests::fuse::a_real -- --ignored --nocapture ;;
+            esac
         else
             "$compiler" "$@"
         fi

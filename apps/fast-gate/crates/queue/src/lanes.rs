@@ -1,15 +1,20 @@
 //! Build lane primitives for the machine coordinator.
 
+mod cargo;
 mod fs;
+mod journal;
 mod mirror;
 mod pins;
 
+pub use cargo::{ApprovedCargo, CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
 pub use fs::RootIdentity;
+pub use journal::LaneJournal;
 pub use mirror::{
-    EnteredSource, Mirror, MirrorManifest, PublishedSource, Snapshot, Source, SourceExecution,
-    SourceGrant, SourceMount,
+    CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, MountIntent,
+    PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange, SourceDelta,
+    SourceExecution, SourceGrant, SourceMount,
 };
-pub use pins::{Generation, LanePins, PinError};
+pub use pins::{Generation, LanePins, PinError, SourceIntent};
 
 use fast_gate_home::ProjectId;
 use std::io;

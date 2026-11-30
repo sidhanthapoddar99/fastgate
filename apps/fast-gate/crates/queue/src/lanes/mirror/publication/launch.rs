@@ -1,0 +1,106 @@
+//! Bind the launcher and its entered mount to this journaled source grant.
+
+use super::{EnteredSource, SourceGrant, check_projection};
+use crate::{Launch, Lease, launch::StartWait};
+use fast_gate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
+use fast_gate_observe::probe;
+use fast_gate_process::sandbox::launch::{Authorized, Pending};
+use rustix::{fd::AsFd, io::Errno};
+use std::{collections::BTreeMap, ffi::OsString, io, process::Command, sync::Arc, time::Instant};
+
+impl SourceGrant<'_> {
+    /// Start an exact registration in the scope recorded by the lane before it can exec.
+    pub fn launch_before(
+        &self,
+        lease: &mut Lease,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+        deadline: Instant,
+    ) -> fast_gate_diag::Result<Launch> {
+        let budget = probe::remaining(deadline).map_err(|_| {
+            Box::new(Diagnostic::error(
+                &COMMAND_NOT_RUN,
+                "the protected launch deadline expired",
+            ))
+        })?;
+        if lease.registration() != self.registration {
+            return Err(Box::new(Diagnostic::error(
+                &COMMAND_NOT_RUN,
+                "the source grant belongs to another queue registration",
+            )));
+        }
+        self._pins.launch_pinned_with_wait(
+            self.generation(),
+            lease,
+            argv,
+            StartWait::For(budget),
+            |command| {
+                // Keep the manager locator for the outer supervisor. The protected
+                // helper receives the sealed payload environment on its control socket.
+                let runtime = command
+                    .get_envs()
+                    .find_map(|(key, value)| match key.to_str() {
+                        Some("XDG_RUNTIME_DIR") => value.map(OsString::from),
+                        _ => None,
+                    });
+                command
+                    .env_clear()
+                    .envs(runtime.map(|dir| ("XDG_RUNTIME_DIR", dir)));
+                setup(command);
+            },
+        )
+    }
+
+    pub fn verify_entered_before(
+        &self,
+        root: impl AsFd,
+        deadline: Instant,
+    ) -> io::Result<EnteredSource<'_>> {
+        let root = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
+        let expected = self.provider_root();
+        let tree = Arc::clone(self.source.tree.as_ref().ok_or(Errno::STALE)?);
+        let identity = probe::within(deadline, move || {
+            check_projection(root, expected, tree.paths(), Some(deadline))
+        })??;
+        Ok(EnteredSource {
+            identity,
+            grant: self,
+        })
+    }
+
+    /// Hold the helper's root descriptor through the exact supervisor's verified retirement.
+    pub fn authorize_launch(
+        &self,
+        launch: Pending,
+        deadline: Instant,
+    ) -> io::Result<SourceExecution<'_>> {
+        let mut entered = None;
+        let launch = launch.authorize(deadline, |root| {
+            entered = Some(self.verify_entered_before(root, deadline)?);
+            Ok(())
+        })?;
+        Ok(SourceExecution {
+            entered: entered.ok_or(Errno::STALE)?,
+            launch,
+        })
+    }
+}
+
+pub struct SourceExecution<'a> {
+    entered: EnteredSource<'a>,
+    launch: Authorized,
+}
+
+impl SourceExecution<'_> {
+    pub fn entered(&self) -> &EnteredSource<'_> {
+        &self.entered
+    }
+
+    pub fn matches_context(
+        &self,
+        helper: &[u8; 32],
+        environment: &BTreeMap<OsString, OsString>,
+    ) -> bool {
+        self.launch.matches(helper, environment)
+    }
+}

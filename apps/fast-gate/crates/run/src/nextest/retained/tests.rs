@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::DirBuilderExt;
 mod prepare;
 use crate::{
     folder::{Folder, Scratch},
@@ -10,7 +11,10 @@ use fast_gate_config::{Find, LoadOptions, load};
 use fast_gate_home::{Home, Located, ProjectId, Source as HomeSource};
 use fast_gate_queue::{
     RunId,
-    lanes::{BuildKey, LanePins, LanePool, LaneStatus, Mirror, Snapshot, Source},
+    lanes::{
+        BuildKey, LanePins, LanePool, LaneStatus, Mirror, MountIntent, Snapshot, Source,
+        SourceIntent,
+    },
     model::Registration,
 };
 use std::{
@@ -109,14 +113,34 @@ fn exercise_retained(
         .unwrap()
         .unwrap()
         .lane;
-    let mut pins = LanePins::empty(lane.clone(), RunId::new("artifact-epoch").unwrap());
+    let lane_root = parent.join("artifact-lane");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&lane_root)
+        .unwrap();
+    let control = lane_root.join("control");
+    fs::create_dir(&control).unwrap();
+    let control_identity = MountIntent::plan(&control).unwrap().parent_identity();
+    let mut pins = LanePins::open(
+        lane,
+        RunId::new("artifact-epoch").unwrap(),
+        &control,
+        control_identity,
+    )
+    .unwrap();
     let writer = Registration {
         run: RunId::new("artifact-build").unwrap(),
         seq: 1,
     };
     let generation = pins.begin_write(writer.clone()).unwrap();
-    let owner = File::open(parent).unwrap();
-    let mut mirror = Mirror::create(lane, &owner, OsStr::new("artifacts")).unwrap();
+    let owner = File::open(&lane_root).unwrap();
+    let mut mirror = Mirror::create(
+        &mut pins,
+        (&generation, &writer),
+        &owner,
+        OsStr::new("artifacts"),
+    )
+    .unwrap();
     let data = binaries(&built);
     let snapshot = Snapshot::new(data.iter().map(|(path, bytes)| {
         (
@@ -129,11 +153,22 @@ fn exercise_retained(
     }))
     .unwrap();
     mirror.prepare(&generation, &snapshot).unwrap();
+    let mount_intent = MountIntent::plan(&lane_root).unwrap();
+    pins.expect_source(
+        &generation,
+        &writer,
+        SourceIntent {
+            manifest: snapshot.manifest().digest(),
+            policy: [1; 32],
+            logical_root: "/retained-nextest".into(),
+        },
+    )
+    .unwrap();
     let mut publication = mirror
         .publish(
-            &pins,
+            &mut pins,
             (&generation, &writer),
-            parent,
+            &mount_intent,
             Path::new("/retained-nextest"),
             [1; 32],
             CAP,
@@ -158,7 +193,8 @@ fn exercise_retained(
     }
     pins.publish(&generation, &writer, []).unwrap();
     pins.begin_retirement(&generation).unwrap();
-    publication.retire(&pins).unwrap();
+    publication.retire(&mut pins).unwrap();
+    mirror.evict(&mut pins, &generation).unwrap();
     pins.finish_retirement(&generation).unwrap();
 }
 

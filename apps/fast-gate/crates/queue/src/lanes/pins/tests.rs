@@ -1,4 +1,5 @@
 use super::*;
+use crate::lanes::MountIntent;
 use fast_gate_home::ProjectId;
 
 fn pins(project: &str, epoch: &str) -> LanePins {
@@ -16,6 +17,66 @@ fn grant(run: &str, seq: u64) -> Registration {
         run: RunId::new(run).unwrap(),
         seq,
     }
+}
+
+#[test]
+fn source_intent_accepts_only_one_exact_provider() {
+    let mut slot = pins("project", "epoch");
+    let writer = grant("producer", 1);
+    let generation = slot.begin_write(writer.clone()).unwrap();
+    let expected = SourceIntent {
+        manifest: [1; 32],
+        policy: [2; 32],
+        logical_root: "/workspace".into(),
+    };
+    let provider = RootIdentity {
+        device: 1,
+        inode: 2,
+        mount: 3,
+        birth: None,
+    };
+    let other = RootIdentity {
+        mount: 4,
+        ..provider
+    };
+    slot.expect_source(&generation, &writer, expected.clone())
+        .unwrap();
+    assert_eq!(slot.publish(&generation, &writer, []), Err(PinError::Stale));
+    let parent = tempfile::tempdir().unwrap();
+    let plan = MountIntent::plan(parent.path()).unwrap();
+    let other_plan = MountIntent::plan(parent.path()).unwrap();
+    slot.start_publication(&generation, &writer, &plan).unwrap();
+    assert_eq!(
+        slot.abort_publication(&generation, &other_plan),
+        Err(PinError::Stale)
+    );
+    for mismatched in [
+        SourceIntent {
+            manifest: [8; 32],
+            ..expected.clone()
+        },
+        SourceIntent {
+            policy: [8; 32],
+            ..expected.clone()
+        },
+        SourceIntent {
+            logical_root: "/other".into(),
+            ..expected.clone()
+        },
+    ] {
+        assert_eq!(
+            slot.bind_publication(&generation, &writer, &mismatched, &plan, other),
+            Err(PinError::Stale)
+        );
+    }
+    slot.bind_publication(&generation, &writer, &expected, &plan, provider)
+        .unwrap();
+    assert_eq!(
+        slot.bind_publication(&generation, &writer, &expected, &plan, other),
+        Err(PinError::Stale)
+    );
+    assert!(slot.matches_publication(&generation, &expected, provider));
+    assert!(!slot.matches_publication(&generation, &expected, other));
 }
 
 #[test]

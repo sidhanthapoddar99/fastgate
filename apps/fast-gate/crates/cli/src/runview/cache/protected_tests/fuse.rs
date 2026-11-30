@@ -3,13 +3,19 @@ use fast_gate_cache::{CommandRecipe, LaneSource};
 use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, Pending};
 use fast_gate_queue::{
     Lease,
-    lanes::{BuildKey, LanePins, LanePool, LaneStatus, Mirror, Snapshot, Source, SourceGrant},
+    lanes::{
+        BuildKey, LanePins, LanePool, LaneStatus, Mirror, MountIntent, Snapshot, Source,
+        SourceGrant, SourceIntent,
+    },
 };
 use std::{
     ffi::OsStr,
     fs::File,
     num::{NonZeroU16, NonZeroU64},
-    os::{fd::OwnedFd, unix::net::UnixStream},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::DirBuilderExt, net::UnixStream},
+    },
     time::Instant,
 };
 
@@ -22,7 +28,9 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let helper = fixture_path("FAST_GATE_TEST_CACHE_HELPER");
     let command = fixture_path("FAST_GATE_TEST_CACHE_COMMAND");
     let f = Fixture::new();
-    let queue = f.queue();
+    let mut queue = f.queue();
+    queue.scopes = true;
+    queue.cgroups = fast_gate_queue::machine::cgroup::bounds().unwrap();
     let first = identity("fuse-first");
     let second = identity("fuse-repeat");
     let metadata = identity("fuse-metadata");
@@ -36,24 +44,59 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         .unwrap()
         .unwrap()
         .lane;
-    let mut pins = LanePins::empty(lane.clone(), RunId::new("fuse-epoch").unwrap());
-    let root = File::open(f.dir.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &root, OsStr::new("source")).unwrap();
+    let lane_root = f.dir.path().join("lane");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&lane_root)
+        .unwrap();
+    let control = lane_root.join("control");
+    fs::create_dir(&control).unwrap();
+    let control_identity = MountIntent::plan(&control).unwrap().parent_identity();
+    let mut pins = LanePins::open(
+        lane,
+        RunId::new("fuse-epoch").unwrap(),
+        &control,
+        control_identity,
+    )
+    .expect("funded lane control");
+    let root = File::open(&lane_root).unwrap();
     let registration = writer.registration();
     let generation = pins.begin_write(registration.clone()).unwrap();
+    let mut mirror = Mirror::create(
+        &mut pins,
+        (&generation, &registration),
+        &root,
+        OsStr::new("source"),
+    )
+    .unwrap();
     let bytes = fs::read(command).unwrap();
     let snapshot = source(&bytes);
     mirror.prepare(&generation, &snapshot).unwrap();
+    let mount_intent = MountIntent::plan(&lane_root).unwrap();
+    pins.expect_source(
+        &generation,
+        &registration,
+        SourceIntent {
+            manifest: snapshot.manifest().digest(),
+            policy: [12; 32],
+            logical_root: LOGICAL.into(),
+        },
+    )
+    .unwrap();
     let mut publication = mirror
         .publish(
-            &pins,
+            &mut pins,
             (&generation, &registration),
-            f.dir.path(),
+            &mount_intent,
             Path::new(LOGICAL),
             [12; 32],
             CAP,
         )
         .expect("publish protected source through FUSE");
+    assert!(
+        publication.retire(&mut pins).is_err(),
+        "the live writer owns the publication"
+    );
     let mut keyed_inputs = f.inputs.clone();
     keyed_inputs.insert(Input {
         path: ".".into(),
@@ -64,7 +107,8 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         ("LC_ALL".into(), "C".into()),
         ("TZ".into(), "UTC0".into()),
     ]);
-    let machine = DeclaredFacts::capture("fast-gate-fixture", &environment, None).unwrap();
+    let machine =
+        DeclaredFacts::capture("fast-gate-fixture", &environment, Some(writer.memory())).unwrap();
     let mut context = context("input");
     context.environment = &environment;
     context.fast_gate_binary = Sha256::digest(fs::read(&helper).unwrap()).into();
@@ -163,8 +207,11 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     pins.reader_retired(&generation, &reader_id).unwrap();
     pins.begin_retirement(&generation).unwrap();
     publication
-        .retire(&pins)
+        .retire(&mut pins)
         .expect("unmount after the last pinned use");
+    assert!(!mount_intent.path().exists());
+    assert!(pins.finish_retirement(&generation).is_err());
+    mirror.evict(&mut pins, &generation).unwrap();
     pins.finish_retirement(&generation).unwrap();
 }
 
@@ -176,7 +223,7 @@ fn fixture_path(name: &str) -> PathBuf {
 
 fn reserve(queue: &Queue, f: &Fixture, run: &RunIdentity) -> Lease {
     queue
-        .admit(request(run, f.dir.path()), Wait::yes(), &mut |_| {})
+        .admit(request(run, f.dir.path()), Wait::No, &mut |_| {})
         .expect("fund the exact source generation consumer")
 }
 
@@ -368,7 +415,12 @@ fn probe_mount_id(provider: &Path) -> Vec<u8> {
 fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
     let mut launch = pending_without_trace(grant, recipe);
     let (_other, duplex) = UnixStream::pair().unwrap();
-    let started = start_fixture(lease, &mut launch, Stdio::from(OwnedFd::from(duplex)));
+    let started = start_fixture(
+        grant,
+        lease,
+        &mut launch,
+        Stdio::from(OwnedFd::from(duplex)),
+    );
     let proof = grant.authorize_launch(launch, Instant::now() + Duration::from_secs(15));
     let finished = started.wait().unwrap();
     assert!(proof.is_err(), "a duplex descriptor must fail before READY");
@@ -377,7 +429,7 @@ fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecip
 
 fn deny_wrong_machine(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
     let mut launch = pending_without_trace(grant, recipe);
-    let started = start_fixture(lease, &mut launch, Stdio::null());
+    let started = start_fixture(grant, lease, &mut launch, Stdio::null());
     let proof = launch.authorize(Instant::now() + Duration::from_secs(10), |_| {
         panic!("differing machine facts must stop authorization before the root check")
     });
@@ -387,18 +439,21 @@ fn deny_wrong_machine(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &Comma
 }
 
 fn start_fixture(
+    grant: &SourceGrant<'_>,
     lease: &mut Lease,
     launch: &mut Pending,
     stdout: Stdio,
 ) -> Box<fast_gate_queue::Started> {
     let stdin = launch.take_stdin().unwrap();
-    let Launch::Started(started) = lease
-        .launch(launch.argv(), |cmd| {
-            cmd.env_clear()
-                .stdin(stdin)
-                .stdout(stdout)
-                .stderr(Stdio::null());
-        })
+    let Launch::Started(started) = grant
+        .launch_before(
+            lease,
+            launch.argv(),
+            |cmd| {
+                cmd.stdin(stdin).stdout(stdout).stderr(Stdio::null());
+            },
+            Instant::now() + Duration::from_secs(15),
+        )
         .unwrap()
     else {
         panic!("the fixture never launched")
@@ -432,7 +487,7 @@ fn deny_stalled_authorization(
     recipe: &CommandRecipe<'_>,
 ) {
     let mut launch = pending_without_trace(grant, recipe);
-    let started = start_fixture(lease, &mut launch, Stdio::null());
+    let started = start_fixture(grant, lease, &mut launch, Stdio::null());
     let (release, held) = std::sync::mpsc::sync_channel(1);
     let mut ready = false;
     let deadline = Instant::now() + Duration::from_secs(3);

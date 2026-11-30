@@ -144,6 +144,31 @@ pub struct Finished {
     pub unmeasured: Option<String>,
 }
 
+type LaneGate<'a> = dyn FnMut(&Slice, &SliceOwnership) -> std::io::Result<()> + 'a;
+
+fn bind_lane_scope(
+    slice: Option<&Slice>,
+    owned: &SliceOwnership,
+    deadline: Instant,
+    gate: &mut LaneGate<'_>,
+) -> std::io::Result<()> {
+    let slice =
+        slice.ok_or_else(|| std::io::Error::other("lane launch requires an owned slice"))?;
+    let path = slice.dir();
+    while Instant::now() < deadline {
+        if let Ok(owned) = slice.bind_ownership(owned) {
+            let dir = owned.pin(&path).map_err(std::io::Error::other)?;
+            let events = fast_gate_process::cgroup::retirement_file(&dir, "cgroup.events")?;
+            if events.is_some_and(|text| text.lines().any(|line| line == "populated 1")) {
+                return gate(slice, &owned);
+            }
+        }
+        // The manager starts the launcher in the slice before it waits at the ack gate.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Err(std::io::Error::from(rustix::io::Errno::TIMEDOUT))
+}
+
 impl Lease {
     /// Starts `argv` as the run's command. `setup` sets its standard streams and anything else
     /// before it starts. The command gets the lease's variables and its own copy of the lease.
@@ -171,6 +196,27 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+    ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_gate(argv, wait, setup, create, None)
+    }
+
+    pub(crate) fn launch_lane(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+        gate: &mut LaneGate<'_>,
+    ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_gate(argv, wait, setup, Slice::create, Some(gate))
+    }
+
+    fn launch_with_gate(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+        gate: Option<&mut LaneGate<'_>>,
     ) -> fast_gate_diag::Result<Launch> {
         let wait = wait.begin()?;
         let registration = self.record().ticket.registration();
@@ -228,8 +274,14 @@ impl Lease {
         }
         // If the launcher fails to start, the record and monitor claim let a later sweep
         // retire the unattached launch after the starter's lock is gone.
-        let (child, warnings) =
-            self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup)?;
+        let (child, warnings) = self.start_launcher(
+            (slice.as_ref(), cap, &slice_ownership),
+            &ack,
+            argv,
+            wait,
+            setup,
+            gate,
+        )?;
         Ok(Launch::Started(Box::new(Started {
             child,
             store,
@@ -245,19 +297,31 @@ impl Lease {
 
     fn start_launcher(
         &self,
-        slice: Option<&Slice>,
-        cap: Option<u64>,
+        placement: (Option<&Slice>, Option<u64>, &SliceOwnership),
         ack: &Path,
         argv: &[OsString],
         wait: StartWindow,
         setup: impl FnOnce(&mut Command),
+        gate: Option<&mut LaneGate<'_>>,
     ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
+        let (slice, cap, owned) = placement;
         let deadline = wait.deadline()?;
         check_time(deadline, None)?;
         let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
         let child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
+        if let Some(gate) = gate
+            && let Err(error) = bind_lane_scope(
+                slice,
+                owned,
+                deadline.unwrap_or_else(|| Instant::now() + handoff::SPAWN_TIMEOUT),
+                gate,
+            )
+        {
+            fast_gate_process::client::stop(child);
+            return Err(not_started(&program, &error));
+        }
         if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
             fast_gate_process::client::stop(child);
             return Err(crate::store::io(ack, "authorized", &e));

@@ -1,8 +1,10 @@
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags, ResolveFlags, StatxFlags};
 use rustix::io::{Errno, Result};
+use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_MAGICLINKS)
@@ -29,17 +31,33 @@ pub(super) fn entry(parent: impl AsFd, name: &OsStr) -> Result<OwnedFd> {
     )
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) fn mtime(stat: &fs::Stat) -> Result<SystemTime> {
+    let seconds = u64::try_from(stat.st_mtime).map_err(|_| Errno::INVAL)?;
+    let nanos = u32::try_from(stat.st_mtime_nsec).map_err(|_| Errno::INVAL)?;
+    UNIX_EPOCH
+        .checked_add(Duration::new(seconds, nanos))
+        .ok_or(Errno::OVERFLOW)
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RootIdentity {
     pub device: u64,
     pub inode: u64,
     pub mount: u64,
+    #[serde(default)]
+    pub birth: Option<(i64, u32)>,
 }
 
 impl RootIdentity {
     pub(super) fn read(fd: impl AsFd) -> Result<Self> {
         let stat = fs::fstat(&fd)?;
-        let mount = fs::statx(fd, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
+        let mount = fs::statx(
+            fd,
+            c"",
+            AtFlags::EMPTY_PATH,
+            StatxFlags::MNT_ID | StatxFlags::BTIME,
+        )?;
         if mount.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
             return Err(Errno::OPNOTSUPP);
         }
@@ -47,6 +65,8 @@ impl RootIdentity {
             device: stat.st_dev,
             inode: stat.st_ino,
             mount: mount.stx_mnt_id,
+            birth: (mount.stx_mask & StatxFlags::BTIME.bits() != 0)
+                .then_some((mount.stx_btime.tv_sec, mount.stx_btime.tv_nsec)),
         })
     }
 }
@@ -98,7 +118,7 @@ impl OwnedRoot {
             RenameFlags::NOREPLACE,
         )?;
         self.name = name.to_owned();
-        self.verify_name()
+        Ok(())
     }
 
     pub fn remove_empty(&self) -> Result<()> {

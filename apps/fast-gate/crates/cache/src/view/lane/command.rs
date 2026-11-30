@@ -198,7 +198,7 @@ impl PreparedCommand<'_> {
             .map_err(unavailable)?
             .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
         let mut launch = self.launch(&program, &trace, deadline)?;
-        let started = start(lease, &mut launch)?;
+        let started = start(self.source.grant, lease, &mut launch, deadline)?;
         let authorized = self.source.grant.authorize_launch(launch, deadline);
         let finished = started
             .wait_until(deadline)
@@ -275,16 +275,20 @@ fn unbound_machine_inputs() -> Option<&'static str> {
 }
 
 fn start(
+    grant: &fast_gate_queue::lanes::SourceGrant<'_>,
     lease: &mut Lease,
     launch: &mut Pending,
+    deadline: Instant,
 ) -> Result<Box<fast_gate_queue::launch::Started>, Unkeyable> {
     let stdin = launch.take_stdin().map_err(unavailable)?;
-    match lease.launch(launch.argv(), |cmd| {
-        cmd.env_clear()
-            .stdin(stdin)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-    }) {
+    match grant.launch_before(
+        lease,
+        launch.argv(),
+        |cmd| {
+            cmd.stdin(stdin).stdout(Stdio::null()).stderr(Stdio::null());
+        },
+        deadline,
+    ) {
         Ok(Launch::Started(started)) => Ok(started),
         _ => Err(Unkeyable(
             "the queue did not start the protected command".into(),

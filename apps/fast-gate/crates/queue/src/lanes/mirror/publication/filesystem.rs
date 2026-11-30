@@ -1,101 +1,50 @@
-use super::freeze::{Data, FrozenNode, FrozenTree};
+use super::source_tree::{SourceTree, Stored};
 use fuser::{
-    Errno, FileAttr, FileHandle, FileType, Filesystem, INodeNo, LockOwner, OpenFlags, ReplyAttr,
-    ReplyData, ReplyDirectory, ReplyEntry, Request,
+    Errno, FileHandle, FileType, Filesystem, FopenFlags, INodeNo, InitFlags, KernelConfig,
+    LockOwner, OpenAccMode, OpenFlags, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry, ReplyOpen,
+    Request,
 };
-use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
-use std::fs::File;
+use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::FileExt;
+use std::sync::Arc;
 use std::time::Duration;
 
 const TTL: Duration = Duration::from_secs(60);
 
-struct Node {
-    attr: FileAttr,
-    data: Data,
-    parent: INodeNo,
-    children: BTreeMap<OsString, INodeNo>,
-}
-
 pub(super) struct ReadOnlySource {
-    nodes: Vec<Node>,
-    archive: File,
+    tree: Arc<SourceTree>,
+    no_open: bool,
+    no_opendir: bool,
 }
 
 impl ReadOnlySource {
-    pub fn new(tree: FrozenTree) -> io::Result<Self> {
-        let mut ids = BTreeMap::new();
-        let mut nodes: Vec<Node> = Vec::with_capacity(tree.nodes.len());
-        for (index, frozen) in tree.nodes.into_iter().enumerate() {
-            let ino = INodeNo((index + 1) as u64);
-            let parent = if index == 0 {
-                ino
-            } else {
-                let parent = frozen.path.parent().ok_or(rustix::io::Errno::INVAL)?;
-                *ids.get(parent).ok_or(rustix::io::Errno::INVAL)?
-            };
-            if let Some(name) = frozen.path.file_name() {
-                nodes[u64::from(parent) as usize - 1]
-                    .children
-                    .insert(name.to_owned(), ino);
-            }
-            let attr = attributes(&frozen, ino);
-            ids.insert(frozen.path, ino);
-            nodes.push(Node {
-                attr,
-                data: frozen.data,
-                parent,
-                children: BTreeMap::new(),
-            });
+    pub fn new(tree: Arc<SourceTree>) -> Self {
+        Self {
+            tree,
+            no_open: false,
+            no_opendir: false,
         }
-        Ok(Self {
-            nodes,
-            archive: tree.archive,
-        })
-    }
-
-    fn node(&self, ino: INodeNo) -> Option<&Node> {
-        let index = usize::try_from(u64::from(ino)).ok()?.checked_sub(1)?;
-        self.nodes.get(index)
-    }
-}
-
-fn attributes(node: &FrozenNode, ino: INodeNo) -> FileAttr {
-    let (kind, size) = match &node.data {
-        Data::Directory => (FileType::Directory, 0),
-        Data::File(file) => (FileType::RegularFile, file.len),
-        Data::Link(target) => (
-            FileType::Symlink,
-            target.as_os_str().as_encoded_bytes().len() as u64,
-        ),
-    };
-    FileAttr {
-        ino,
-        kind,
-        size,
-        blocks: size.div_ceil(512),
-        perm: node.mode,
-        nlink: if kind == FileType::Directory { 2 } else { 1 },
-        uid: rustix::process::geteuid().as_raw(),
-        gid: rustix::process::getegid().as_raw(),
-        atime: node.mtime,
-        mtime: node.mtime,
-        ctime: node.mtime,
-        crtime: node.mtime,
-        rdev: 0,
-        blksize: 4096,
-        flags: 0,
     }
 }
 
 impl Filesystem for ReadOnlySource {
+    fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> io::Result<()> {
+        self.no_open = config
+            .add_capabilities(InitFlags::FUSE_NO_OPEN_SUPPORT)
+            .is_ok();
+        self.no_opendir = config
+            .add_capabilities(InitFlags::FUSE_NO_OPENDIR_SUPPORT)
+            .is_ok();
+        Ok(())
+    }
+
     fn lookup(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
         let node = self
-            .node(parent)
+            .tree
+            .node(u64::from(parent))
             .and_then(|dir| dir.children.get(name))
-            .and_then(|&ino| self.node(ino));
+            .and_then(|&ino| self.tree.node(ino));
         match node {
             Some(node) => reply.entry(&TTL, &node.attr, fuser::Generation(0)),
             None => reply.error(Errno::ENOENT),
@@ -103,16 +52,44 @@ impl Filesystem for ReadOnlySource {
     }
 
     fn getattr(&self, _req: &Request, ino: INodeNo, _fh: Option<FileHandle>, reply: ReplyAttr) {
-        match self.node(ino) {
+        match self.tree.node(u64::from(ino)) {
             Some(node) => reply.attr(&TTL, &node.attr),
             None => reply.error(Errno::ENOENT),
         }
     }
 
     fn readlink(&self, _req: &Request, ino: INodeNo, reply: ReplyData) {
-        match self.node(ino).map(|node| &node.data) {
-            Some(Data::Link(target)) => reply.data(target.as_os_str().as_encoded_bytes()),
+        match self.tree.node(u64::from(ino)).map(|node| &node.data) {
+            Some(Stored::Link(target)) => reply.data(target.as_os_str().as_encoded_bytes()),
             _ => reply.error(Errno::EINVAL),
+        }
+    }
+
+    fn open(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        flags: OpenFlags,
+        _kill_suid_gid: bool,
+        reply: ReplyOpen,
+    ) {
+        if flags.acc_mode() != OpenAccMode::O_RDONLY {
+            reply.error(Errno::EROFS);
+        } else if self.no_open {
+            reply.error(Errno::ENOSYS);
+        } else {
+            reply.opened(FileHandle(0), FopenFlags::FOPEN_KEEP_CACHE);
+        }
+    }
+
+    fn opendir(&self, _req: &Request, _ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        if self.no_opendir {
+            reply.error(Errno::ENOSYS);
+        } else {
+            reply.opened(
+                FileHandle(0),
+                FopenFlags::FOPEN_KEEP_CACHE | FopenFlags::FOPEN_CACHE_DIR,
+            );
         }
     }
 
@@ -127,7 +104,7 @@ impl Filesystem for ReadOnlySource {
         _lock_owner: Option<LockOwner>,
         reply: ReplyData,
     ) {
-        let Some(Data::File(file)) = self.node(ino).map(|node| &node.data) else {
+        let Some(Stored::File(file)) = self.tree.node(u64::from(ino)).map(|node| &node.data) else {
             reply.error(Errno::ENOENT);
             return;
         };
@@ -137,7 +114,11 @@ impl Filesystem for ReadOnlySource {
             return;
         }
         let mut bytes = vec![0; available as usize];
-        match self.archive.read_exact_at(&mut bytes, file.offset + offset) {
+        match file
+            .archive
+            .file
+            .read_exact_at(&mut bytes, file.offset + offset)
+        {
             Ok(()) => reply.data(&bytes),
             Err(_) => reply.error(Errno::EIO),
         }
@@ -152,7 +133,8 @@ impl Filesystem for ReadOnlySource {
         mut reply: ReplyDirectory,
     ) {
         let Some(node) = self
-            .node(ino)
+            .tree
+            .node(u64::from(ino))
             .filter(|node| node.attr.kind == FileType::Directory)
         else {
             reply.error(Errno::ENOTDIR);
@@ -160,21 +142,24 @@ impl Filesystem for ReadOnlySource {
         };
         let dots = [
             (ino, FileType::Directory, OsStr::new(".")),
-            (node.parent, FileType::Directory, OsStr::new("..")),
+            (INodeNo(node.parent), FileType::Directory, OsStr::new("..")),
         ];
         let children = node.children.iter().map(|(name, &ino)| {
-            (
-                ino,
-                self.nodes[u64::from(ino) as usize - 1].attr.kind,
-                name.as_os_str(),
-            )
+            self.tree
+                .node(ino)
+                .map(|child| (INodeNo(ino), child.attr.kind, name.as_os_str()))
         });
-        for (index, (ino, kind, name)) in dots
+        for (index, entry) in dots
             .into_iter()
+            .map(Some)
             .chain(children)
             .enumerate()
             .skip(offset as usize)
         {
+            let Some((ino, kind, name)) = entry else {
+                reply.error(Errno::EIO);
+                return;
+            };
             if reply.add(ino, (index + 1) as u64, kind, name) {
                 break;
             }

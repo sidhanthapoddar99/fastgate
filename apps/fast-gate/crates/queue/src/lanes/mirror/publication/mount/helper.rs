@@ -17,17 +17,17 @@ use std::time::Duration;
 const HELPER: &str = "/usr/bin/fusermount3";
 const DEADLINE: Duration = Duration::from_secs(2);
 
-pub(super) fn mount(path: &Path) -> io::Result<OwnedFd> {
+pub(super) fn mount(path: &Path, label: &str) -> io::Result<OwnedFd> {
     let (receive, send) = UnixStream::pair()?;
     receive.set_read_timeout(Some(DEADLINE))?;
     let mut child = command()?
         .stdin(Stdio::from(OwnedFd::from(send)))
         .env("_FUSE_COMMFD", "0")
-        .args([
-            "-o",
-            "ro,nodev,nosuid,noatime,default_permissions,fsname=fast-gate-source",
-            "--",
-        ])
+        .arg("-o")
+        .arg(format!(
+            "ro,nodev,nosuid,noatime,default_permissions,fsname={label}"
+        ))
+        .arg("--")
         .arg(path)
         .spawn()?;
     let result = receive_device(&receive);

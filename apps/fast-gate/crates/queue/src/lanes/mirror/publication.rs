@@ -3,42 +3,50 @@
 
 mod filesystem;
 mod freeze;
+mod launch;
 mod mount;
+mod projection;
+mod source_tree;
 
 use super::{Contents, Mirror};
 use crate::lanes::fs::{RootIdentity, entry};
-use crate::lanes::{Generation, LanePins};
+use crate::lanes::{Generation, LanePins, SourceIntent};
 use crate::model::Registration;
 use freeze::FrozenTree;
+pub use launch::SourceExecution;
+pub(in crate::lanes) use mount::recover_mount;
 use mount::{Mount, read_only_identity};
+pub use mount::{MountIntent, PublicationStartupError};
 use rustix::fd::AsFd;
 use rustix::io::Errno;
+use source_tree::SourceTree;
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod delta;
+pub use delta::{CacheSourceUse, CachedSource, SourceChange, SourceDelta};
 /// An enforced read-only publication of a verified mirror generation.
 #[must_use = "the source provider must stay live through the generation's consumers"]
 pub struct PublishedSource {
     mount: Option<Mount>,
     generation: Generation,
-    manifest: [u8; 32],
-    policy: [u8; 32],
-    logical_root: PathBuf,
-    paths: Arc<[PathBuf]>,
+    intent: SourceIntent,
+    tree: Option<Arc<SourceTree>>,
+    _journal: Option<super::ownership::StageJournal>,
 }
 
 impl Mirror {
     /// Freeze the exact prepared view outside the admission lock. The caller supplies an owned
-    /// mount parent within its resource grant. The byte limit bounds frozen regular file data.
+    /// mount intent within its resource grant. The byte limit bounds frozen regular file data.
     /// The coordinator must also fund the staging tree, metadata and kernel page-cache growth.
     pub fn publish(
         &self,
-        pins: &LanePins,
+        pins: &mut LanePins,
         owner: (&Generation, &Registration),
-        mount_parent: &Path,
+        mount_intent: &MountIntent,
         logical_root: &Path,
         policy: [u8; 32],
         frozen_bytes: NonZeroU64,
@@ -47,27 +55,142 @@ impl Mirror {
         if !pins.can_publish_source(generation, registration) {
             return Err(Errno::STALE.into());
         }
-        validate_logical_root(logical_root)?;
-        let manifest = self.verify(generation)?;
-        let Contents::Prepared(_, _, inventory) = &self.contents else {
+        let source = self.freeze_for_cargo(pins, generation, frozen_bytes)?;
+        PublishedSource::mount_expected(source, pins, owner, mount_intent, logical_root, policy)
+    }
+
+    fn freeze_for_cargo(
+        &self,
+        pins: &LanePins,
+        generation: &Generation,
+        frozen_bytes: NonZeroU64,
+    ) -> io::Result<Arc<SourceTree>> {
+        let tree = self.freeze_source(generation, frozen_bytes)?;
+        let Contents::Prepared(_, manifest) = &self.contents else {
             return Err(Errno::STALE.into());
         };
-        let freeze = FrozenTree::capture(&self.root.fd, manifest, inventory, frozen_bytes.get())?;
+        self.verify_freshness(pins, generation, manifest, |path| {
+            tree.regular_mtime(path).ok_or(Errno::STALE)
+        })?;
+        Ok(tree)
+    }
+
+    fn freeze_source(
+        &self,
+        generation: &Generation,
+        frozen_bytes: NonZeroU64,
+    ) -> io::Result<Arc<SourceTree>> {
+        let manifest = self.verify(generation)?;
+        let freeze =
+            FrozenTree::capture(&self.root.fd, manifest, &self.inventory, frozen_bytes.get())?;
         self.root.verify_name()?;
-        let source = filesystem::ReadOnlySource::new(freeze)?;
-        let mount = Mount::publish(source, mount_parent)?;
-        Ok(PublishedSource {
-            mount: Some(mount),
-            generation: generation.clone(),
-            manifest: manifest.digest(),
-            policy,
-            logical_root: logical_root.to_path_buf(),
-            paths: manifest.entries.keys().cloned().collect(),
-        })
+        Ok(Arc::new(SourceTree::from_frozen(freeze, manifest)?))
     }
 }
 
 impl PublishedSource {
+    fn mount_expected(
+        tree: Arc<SourceTree>,
+        pins: &mut LanePins,
+        owner: (&Generation, &Registration),
+        mount_intent: &MountIntent,
+        logical_root: &Path,
+        policy: [u8; 32],
+    ) -> io::Result<Self> {
+        let (generation, registration) = owner;
+        if !pins.expects_publication(
+            generation,
+            registration,
+            tree.digest(),
+            policy,
+            logical_root,
+        ) {
+            return Err(Errno::STALE.into());
+        }
+        pins.start_publication(generation, registration, mount_intent)
+            .map_err(|_| Errno::STALE)?;
+        let key = mount_intent.label();
+        mount_intent.verify_absent()?;
+        pins.claim_object(key.to_owned(), mount_intent.claim()?)?;
+        let mut publication = match Self::mount(
+            tree,
+            generation,
+            mount_intent,
+            logical_root,
+            policy,
+            |root| pins.bind_object(key, root),
+        ) {
+            Ok(publication) => publication,
+            Err(error) => {
+                if error
+                    .get_ref()
+                    .is_none_or(|cause| !cause.is::<PublicationStartupError>())
+                    && mount_intent.verify_absent().is_ok()
+                    && pins.release_object(key).is_ok()
+                {
+                    let _ = pins.abort_publication(generation, mount_intent);
+                }
+                return Err(error);
+            }
+        };
+        publication._journal = pins.journal();
+        let provider = publication.mount.as_ref().ok_or(Errno::STALE)?.identity();
+        pins.write_ahead(|journal| {
+            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
+            journal.publish(&owner, key, provider)
+        })?;
+        pins.bind_publication(
+            generation,
+            registration,
+            &publication.intent,
+            mount_intent,
+            provider,
+        )
+        .map_err(|_| Errno::STALE)?;
+        Ok(publication)
+    }
+
+    /// Retry an outstanding startup failure under the exact generation and planned mount.
+    pub fn recover_startup(
+        pins: &mut LanePins,
+        generation: &Generation,
+        mount: &MountIntent,
+        recovery: &mut PublicationStartupError,
+    ) -> io::Result<()> {
+        if !pins.owns_startup(generation, mount) || recovery.path() != mount.path() {
+            return Err(Errno::STALE.into());
+        }
+        recovery.recover()?;
+        mount.verify_absent()?;
+        pins.release_object(mount.label())?;
+        pins.abort_publication(generation, mount)
+            .map_err(|_| Errno::STALE.into())
+    }
+
+    fn mount(
+        tree: Arc<SourceTree>,
+        generation: &Generation,
+        mount_intent: &MountIntent,
+        logical_root: &Path,
+        policy: [u8; 32],
+        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        validate_logical_root(logical_root)?;
+        let source = filesystem::ReadOnlySource::new(Arc::clone(&tree));
+        let mount = Mount::publish_claimed(source, mount_intent, bind_base)?;
+        Ok(Self {
+            mount: Some(mount),
+            generation: generation.clone(),
+            intent: SourceIntent {
+                manifest: tree.digest(),
+                policy,
+                logical_root: logical_root.to_path_buf(),
+            },
+            tree: Some(tree),
+            _journal: None,
+        })
+    }
+
     /// Borrow both the read-only provider and its live generation pin. Keep this scope through
     /// the launcher's verified retirement, including any cache-hit recheck it has registered.
     pub fn claim<'a>(
@@ -88,6 +211,9 @@ impl PublishedSource {
             return Err(Errno::STALE.into());
         }
         let mount = self.mount.as_ref().ok_or(Errno::STALE)?;
+        if !pins.matches_publication(&self.generation, &self.intent, mount.identity()) {
+            return Err(Errno::STALE.into());
+        }
         mount.verify_name_before(deadline)?;
         Ok(SourceGrant {
             source: self,
@@ -99,13 +225,20 @@ impl PublishedSource {
 
     /// Unmount and wait for the provider after the pin has entered verified retirement. A
     /// busy or uncertain connection leaves the coordinator's charge in place.
-    pub fn retire(&mut self, pins: &LanePins) -> io::Result<()> {
-        if !pins.is_retiring(&self.generation) {
-            // Keep the owner usable when the caller has not obtained retirement authority.
-            return Err(Errno::BUSY.into());
-        }
-        self.mount.as_mut().ok_or(Errno::STALE)?.retire()?;
+    pub fn retire(&mut self, pins: &mut LanePins) -> io::Result<()> {
+        let mount = self.mount.as_mut().ok_or(Errno::STALE)?;
+        let provider = mount.identity();
+        pins.retire_publication(&self.generation, &self.intent, provider)
+            .map_err(|error| match error {
+                crate::lanes::PinError::Busy => Errno::BUSY,
+                _ => Errno::STALE,
+            })?;
+        mount.retire()?;
+        pins.release_object(mount.label())?;
+        pins.finish_publication(&self.generation, &self.intent, provider)
+            .map_err(|_| Errno::STALE)?;
         self.mount = None;
+        self.tree = None;
         Ok(())
     }
 }
@@ -119,6 +252,15 @@ pub struct SourceGrant<'a> {
 }
 
 impl SourceGrant<'_> {
+    pub(in crate::lanes) fn belongs_to(&self, pins: &LanePins) -> bool {
+        std::ptr::eq(self._pins, pins)
+    }
+
+    pub(in crate::lanes) fn provider_path(&self) -> io::Result<&Path> {
+        self.mount.verify_name()?;
+        Ok(self.mount.path())
+    }
+
     pub fn generation(&self) -> &Generation {
         &self.source.generation
     }
@@ -128,11 +270,11 @@ impl SourceGrant<'_> {
     }
 
     pub fn manifest_digest(&self) -> [u8; 32] {
-        self.source.manifest
+        self.source.intent.manifest
     }
 
     pub fn view_policy(&self) -> [u8; 32] {
-        self.source.policy
+        self.source.intent.policy
     }
 
     pub fn provider_root(&self) -> RootIdentity {
@@ -153,7 +295,7 @@ impl SourceGrant<'_> {
         self.mount.verify_name_before(deadline)?;
         Ok(SourceMount {
             provider: self.mount.path(),
-            logical_root: &self.source.logical_root,
+            logical_root: &self.source.intent.logical_root,
             private_shm_bytes,
         })
     }
@@ -165,74 +307,32 @@ impl SourceGrant<'_> {
         self.verify_entered_before(root, fast_gate_observe::probe::deadline(None))
     }
 
-    pub fn verify_entered_before(
-        &self,
-        root: impl AsFd,
-        deadline: Instant,
-    ) -> io::Result<EnteredSource<'_>> {
-        let root = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
-        let expected = self.provider_root();
-        let paths = Arc::clone(&self.source.paths);
-        let actual = fast_gate_observe::probe::within(deadline, move || {
-            check_projection(root, expected, &paths, deadline)
-        })??;
+    /// The launcher's in-namespace check. Verify mount topology instead of touching every
+    /// source entry. The caller opens the logical root inside the final, controlled namespace.
+    pub fn verify_current_namespace(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
+        let actual = check_projection(root, self.provider_root(), std::iter::empty(), None)?;
+        projection::without_submounts(actual.mount)?;
         Ok(EnteredSource {
             identity: actual,
             grant: self,
         })
     }
-
-    /// Authorize exec only after this registered grant has verified the descriptor the
-    /// restricted helper opened from inside the entered namespace.
-    pub fn authorize_launch(
-        &self,
-        launch: fast_gate_process::sandbox::launch::Pending,
-        deadline: Instant,
-    ) -> io::Result<SourceExecution<'_>> {
-        let mut entered = None;
-        let launch = launch.authorize(deadline, |root| {
-            entered = Some(self.verify_entered_before(root, deadline)?);
-            Ok(())
-        })?;
-        Ok(SourceExecution {
-            entered: entered.ok_or(Errno::STALE)?,
-            launch,
-        })
-    }
 }
 
-/// Live source proof from the protected launcher. Hold it until verified retirement.
-pub struct SourceExecution<'a> {
-    entered: EnteredSource<'a>,
-    launch: fast_gate_process::sandbox::launch::Authorized,
-}
-
-impl SourceExecution<'_> {
-    pub fn entered(&self) -> &EnteredSource<'_> {
-        &self.entered
-    }
-
-    pub fn matches_context(
-        &self,
-        helper: &[u8; 32],
-        environment: &std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
-    ) -> bool {
-        self.launch.matches(helper, environment)
-    }
-}
-
-fn check_projection(
+fn check_projection<'a>(
     root: impl AsFd,
     expected: RootIdentity,
-    paths: &[PathBuf],
-    deadline: Instant,
+    paths: impl IntoIterator<Item = &'a Path>,
+    deadline: Option<Instant>,
 ) -> io::Result<RootIdentity> {
     let actual = read_only_identity(&root)?;
     if (actual.device, actual.inode) != (expected.device, expected.inode) {
         return Err(Errno::STALE.into());
     }
     for path in paths {
-        fast_gate_observe::probe::remaining(deadline)?;
+        if let Some(deadline) = deadline {
+            fast_gate_observe::probe::remaining(deadline)?;
+        }
         entry(&root, path.as_os_str())?;
     }
     Ok(actual)

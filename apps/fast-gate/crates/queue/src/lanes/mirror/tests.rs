@@ -44,7 +44,7 @@ fn file<'a>(path: &str, bytes: &'a [u8]) -> (PathBuf, Source<'a>) {
 fn reconcile_keeps_unchanged_mtime_and_exactly_matches_new_snapshot() {
     let (temp, lane, mut pins, mut grant) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("source")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("source")).unwrap();
     let a = Snapshot::new([
         file("src/keep", b"same"),
         file("src/change", b"A"),
@@ -115,7 +115,7 @@ fn reconcile_keeps_unchanged_mtime_and_exactly_matches_new_snapshot() {
 fn unexpected_entry_and_escaping_link_withhold_verification() {
     let (temp, lane, mut pins, grant) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane.clone(), &parent, OsStr::new("source")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane.clone(), &parent, OsStr::new("source")).unwrap();
     let generation = pins.begin_write(grant).unwrap();
     let snapshot = Snapshot::new([file("tracked", b"project")]).unwrap();
     mirror.prepare(&generation, &snapshot).unwrap();
@@ -126,7 +126,7 @@ fn unexpected_entry_and_escaping_link_withhold_verification() {
         b"untouched"
     );
 
-    let mut escape = Mirror::create(lane, &parent, OsStr::new("escape")).unwrap();
+    let mut escape = Mirror::create_unclaimed(lane, &parent, OsStr::new("escape")).unwrap();
     let link = Snapshot::new([("alias".into(), Source::Symlink(Path::new("../outside")))]).unwrap();
     fs::write(temp.path().join("outside"), b"outside").unwrap();
     assert_eq!(escape.prepare(&generation, &link), Err(Errno::XDEV));
