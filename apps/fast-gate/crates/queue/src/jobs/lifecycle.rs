@@ -113,6 +113,15 @@ impl Job {
         &self.phase
     }
 
+    pub(crate) fn owned_grant(&self) -> Option<&OwnedGrant> {
+        match &self.phase {
+            Phase::Admitted { lease, .. } | Phase::Running(lease) | Phase::Ending { lease, .. } => {
+                Some(lease)
+            }
+            Phase::Blocked | Phase::Waiting | Phase::Done(_) => None,
+        }
+    }
+
     pub(crate) fn deadline_tick(&self) -> u64 {
         self.deadline_ms
     }

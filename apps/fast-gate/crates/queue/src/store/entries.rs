@@ -147,7 +147,8 @@ impl Store {
         for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
             // The owner can still hold its descriptor. An expired ticket has no claim on a
             // future grant. Do not reclaim the file until its owner releases it.
-            if ticket.deadline_tick.is_some_and(|end| tick >= end) {
+            if ticket.deadline_tick.is_some_and(|end| tick >= end) || !self.open_job_ticket(&ticket)
+            {
                 continue;
             }
             let clock = if ticket.registered_tick.is_some() {

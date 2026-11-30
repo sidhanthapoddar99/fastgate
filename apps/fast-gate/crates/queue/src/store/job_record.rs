@@ -7,7 +7,7 @@ use crate::jobs::lifecycle::{Job, Move, OwnedGrant, Phase};
 use crate::model::{self, Registration, RunId, boot_ms};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use fast_gate_home::atomic;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 impl JobLedger {
@@ -29,7 +29,8 @@ impl JobLedger {
                 .map_err(|_| refused(&id, "its deadline cannot be represented"))?,
             )
             .ok_or_else(|| refused(&id, "its deadline cannot be represented"))?;
-        let _a = self.admission_until(deadline)?;
+        let a = self.admission_until(deadline)?;
+        self.require_open(&a, &invocation)?;
         if invocation.seq == 0 || input.is_empty() || deadline_ms <= boot_ms() {
             return Err(refused(
                 &id,
@@ -49,6 +50,7 @@ impl JobLedger {
     /// Make a job runnable within its frozen invocation.
     pub fn ready_job(&self, id: &RunId, invocation: &Registration) -> Result<Job> {
         let a = self.admission()?;
+        self.require_open(&a, invocation)?;
         self.advance_job(&a, id, invocation, Move::Ready)
     }
 
@@ -78,19 +80,34 @@ impl JobLedger {
         self.read_job(&a, id, invocation)
     }
 
-    fn read_job(&self, _: &Admission, id: &RunId, invocation: &Registration) -> Result<Job> {
-        let path = self.job_path(id);
-        let Some(bytes) = read_small(&path)? else {
-            return Err(refused(id, "its job record is missing"));
-        };
-        let job: Job = serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
-        if job.id() != id || job.invocation() != invocation {
+    pub(super) fn read_job(
+        &self,
+        _: &Admission,
+        id: &RunId,
+        invocation: &Registration,
+    ) -> Result<Job> {
+        let job = self
+            .read_job_record(id)?
+            .ok_or_else(|| refused(id, "its job record is missing"))?;
+        if job.invocation() != invocation {
             return Err(refused(id, "its job record belongs to another invocation"));
         }
-        if !job.on_boot(boot_id()?) {
-            return Err(refused(id, "the job belongs to a previous boot"));
-        }
         Ok(job)
+    }
+
+    fn read_job_record(&self, id: &RunId) -> Result<Option<Job>> {
+        let path = self.job_path(id);
+        let Some(bytes) = read_small(&path)? else {
+            return Ok(None);
+        };
+        let job: Job = serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
+        if job.id() != id || !job.on_boot(boot_id()?) {
+            return Err(refused(
+                id,
+                "its job ID changed or it belongs to a previous boot",
+            ));
+        }
+        Ok(Some(job))
     }
 
     fn job_path(&self, id: &RunId) -> PathBuf {
@@ -111,11 +128,16 @@ impl Store {
         &self,
         a: &Admission,
         id: &RunId,
+        checkout: &Path,
         job: Option<&Job>,
     ) -> Result<()> {
         match (self.jobs(), job) {
             (Some(ledger), Some(expected)) => {
                 let current = ledger.read_job(a, id, expected.invocation())?;
+                let invocation = ledger.require_open(a, current.invocation())?;
+                if invocation.checkout != checkout {
+                    return Err(refused(id, "the request uses another checkout"));
+                }
                 if current != *expected || current.phase() != &Phase::Waiting || !current.live() {
                     return Err(refused(
                         id,
@@ -132,6 +154,39 @@ impl Store {
         Ok(())
     }
 
+    /// A closed waiter cannot reserve room even if it still owns the ticket's descriptor.
+    pub(super) fn open_job_ticket(&self, ticket: &model::Ticket) -> bool {
+        let Some(deadline) = ticket.deadline_tick else {
+            return true;
+        };
+        self.jobs()
+            .and_then(|ledger| {
+                let job = ledger.read_job_record(&ticket.run).ok().flatten()?;
+                Some(
+                    job.deadline_tick() == deadline
+                        && job.phase() == &Phase::Waiting
+                        && ledger.open_job_ticket(job.invocation()).unwrap_or(false),
+                )
+            })
+            .unwrap_or(false)
+    }
+
+    pub(super) fn job_cancelled(&self, registration: &Registration) -> Result<bool> {
+        let Some(ledger) = self.jobs() else {
+            return Ok(false);
+        };
+        let Some(job) = ledger.read_job_record(&registration.run)? else {
+            return Ok(false);
+        };
+        let Some(lease) = job.owned_grant() else {
+            return Err(refused(&registration.run, "its queue grant is missing"));
+        };
+        if lease.registration != *registration {
+            return Err(refused(&registration.run, "its queue grant changed"));
+        }
+        ledger.stops_job(job.invocation(), registration)
+    }
+
     /// Bind the exact registration and resolved grant while admission still owns the lease.
     pub(crate) fn record_job_grant(
         &self,
@@ -142,6 +197,7 @@ impl Store {
         let ledger = self
             .jobs()
             .ok_or_else(|| refused(lease.run(), "the job ledger is not active"))?;
+        ledger.require_open(a, job.invocation())?;
         ledger.advance_job(
             a,
             lease.run(),
@@ -172,10 +228,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("private ledger");
         let v1 = Store::at(dir.path()).expect("legacy ledger");
         let ledger = v1.activate_jobs().expect("job ledger");
-        let invocation = Registration {
-            run: RunId::new("invocation").expect("invocation"),
-            seq: 1,
-        };
+        let invocation = ledger
+            .register_invocation(RunId::new("invocation").unwrap(), dir.path())
+            .unwrap();
         let id = RunId::new("leaf").expect("job");
         let job = ledger
             .register_job(
@@ -190,7 +245,7 @@ mod tests {
 
         let ledger = v1.activate_jobs().expect("reopen");
         let another = Registration {
-            seq: 2,
+            seq: invocation.seq + 1,
             ..invocation.clone()
         };
         assert!(ledger.ready_job(&id, &another).is_err());
@@ -203,10 +258,9 @@ mod tests {
     fn a_job_from_an_older_boot_cannot_become_runnable() {
         let dir = tempfile::tempdir().expect("private ledger");
         let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
-        let invocation = Registration {
-            run: RunId::new("invocation").unwrap(),
-            seq: 1,
-        };
+        let invocation = ledger
+            .register_invocation(RunId::new("invocation").unwrap(), dir.path())
+            .unwrap();
         let id = RunId::new("old-leaf").unwrap();
         let job = Job::new(
             id.clone(),

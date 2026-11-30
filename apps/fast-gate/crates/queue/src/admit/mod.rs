@@ -280,7 +280,7 @@ impl Queue {
         let run = own.run.clone();
         let admission = wait.admission(&self.store, &run)?;
         self.store
-            .check_job_wait(&admission, &run, waiting_for.job())?;
+            .check_job_wait(&admission, &run, &own.who.worktree, waiting_for.job())?;
         self.store.recover_memory(&admission)?;
         self.register(&admission, &run)?;
         if own.ask.alone {
@@ -344,7 +344,8 @@ impl Queue {
         let t = ticket
             .as_ref()
             .ok_or_else(|| internal("a ticket was granted twice"))?;
-        self.store.check_job_wait(a, &t.run, waiting_for.job())?;
+        self.store
+            .check_job_wait(a, &t.run, &t.who.worktree, waiting_for.job())?;
         let wait = waiting_for.mode();
         // A limit above the run, read again at every look: one lowered below its ask means it can
         // never start, and one that cannot be read leaves its room unknown, exit 3, never a wait.

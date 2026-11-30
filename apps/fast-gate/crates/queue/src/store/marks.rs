@@ -92,7 +92,7 @@ impl Store {
         self.check_pinned()?;
         let path = self.cancel_path(&registration.run);
         let Some(bytes) = super::open::read_small(&path)? else {
-            return Ok(false);
+            return self.job_cancelled(registration);
         };
         let placed: Placed =
             serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
@@ -104,7 +104,10 @@ impl Store {
             ));
         }
         // A numberless older mark was protected by the same lock and cleared on registration.
-        Ok(placed.on_this_boot()? && placed.registered.is_none_or(|seq| seq == registration.seq))
+        if placed.on_this_boot()? && placed.registered.is_none_or(|seq| seq == registration.seq) {
+            return Ok(true);
+        }
+        self.job_cancelled(registration)
     }
 
     /// Removes any hold or cancel left for `run` by an earlier run with its ID, which was killed
