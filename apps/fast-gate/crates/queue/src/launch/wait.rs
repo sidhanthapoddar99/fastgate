@@ -256,9 +256,10 @@ impl Started {
             return Ok((ended, None));
         }
         let memory = self.terminal_memory(retired.as_ref().map(|retired| &retired.owner), ack)?;
-        let (kills, local_oom) = memory.map_or((0, 0), |memory| (memory.kills, memory.local_oom));
+        let (kills, local_oom, max) =
+            memory.map_or((0, 0, 0), |memory| (memory.kills, memory.local_oom, memory.max));
         let result = ended(ack, status, |why| self.unknown(why));
-        let ended = judge_memory(result, kills, local_oom)?;
+        let ended = judge_memory(result, kills, local_oom, max)?;
         Ok((ended, memory))
     }
 
@@ -614,6 +615,7 @@ fn judge_memory(
     result: fast_gate_diag::Result<Ended>,
     kills: u64,
     local_oom: u64,
+    max: u64,
 ) -> fast_gate_diag::Result<Ended> {
     if local_oom > 0 {
         return Ok(Ended::Retired(format!(
@@ -622,6 +624,13 @@ fn judge_memory(
     }
     match result {
         Err(_) if kills > 0 => Ok(Ended::Retired(kernel_oom(kills))),
+        Ok(Ended::Exited(status)) if max > 0 && kills == 0 && status.success() => {
+            // The kernel can deny an allocation at the cap without recording an OOM.
+            // A zero exit cannot distinguish that denial from successful reclaim.
+            Ok(Ended::Retired(format!(
+                "the run hit its hard memory cap ({max} max events) and its exit status could not prove completion. Check the configured memory share or `fast-gate queue exec --memory`"
+            )))
+        }
         result => result.map(|ended| memory_outcome(ended, kills)),
     }
 }
@@ -840,6 +849,7 @@ mod tests {
             .terminal_memory(owner, Some(&missing))
             .expect_err("missing counters cannot supply a verdict");
         assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+        assert_eq!(fault.code.exit.code(), 3);
         assert_eq!(
             std::fs::read_to_string(dir.join("memory.events")).unwrap(),
             "oom_kill 7\n"
@@ -944,12 +954,41 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         for code in [0, 1] {
             let worker = std::process::ExitStatus::from_raw(code << 8);
-            let result = judge_memory(Ok(Ended::Exited(worker)), 0, 1).expect("settled");
+            let result = judge_memory(Ok(Ended::Exited(worker)), 0, 1, 0).expect("settled");
             assert!(matches!(
                 result,
                 Ended::Retired(why) if why.contains("--memory") && why.contains("0 OOM kills")
             ));
         }
+    }
+
+    #[test]
+    fn a_zero_exit_after_a_cap_hit_does_not_prove_a_pass() {
+        let root = tempfile::tempdir().expect("fixture");
+        let fixture = replaced_slice(root.path());
+        let ack_path = reserve_ack(&fixture.store, &fixture.registration).expect("reserve");
+        let owner = fixture.original.owner;
+        let evidence = SliceMemory {
+            owner: owner.clone(),
+            kills: 0,
+            local_oom: 0,
+            local_max: 0,
+            max: 7,
+            cpu_usec: None,
+        };
+        let ack = terminal_ack(&ack_path, fixture.registration.seq, Some(&evidence));
+        let waiter = fixture_waiter(fixture.store, fixture.registration, fixture.slice, ack_path);
+        let (result, _) = waiter
+            .verdict(
+                Some(RetiredSlice { owner, oom: None }),
+                Some(&ack),
+                ExitStatus::from_raw(0),
+            )
+            .expect("verified receipt");
+        assert!(matches!(
+            result,
+            Ended::Retired(why) if why.contains("7 max events") && why.contains("--memory")
+        ));
     }
 
     #[test]
