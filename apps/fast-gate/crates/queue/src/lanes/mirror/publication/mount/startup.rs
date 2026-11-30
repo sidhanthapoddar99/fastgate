@@ -1,4 +1,6 @@
-use super::{Mount, Mountpoint, ReadOnlySource, helper, open_mount, read_only_identity};
+use super::{
+    Mount, Mountpoint, Phase, ReadOnlySource, Removal, helper, open_mount, read_only_identity,
+};
 use crate::lanes::RootIdentity;
 use crate::model::RunId;
 use fuser::{BackgroundSession, Config, Session, SessionACL};
@@ -75,7 +77,7 @@ impl MountIntent {
 
 struct Startup {
     location: Mountpoint,
-    observed: Option<u64>,
+    removal: Removal,
     session: Option<BackgroundSession>,
     connection: Option<OwnedFd>,
 }
@@ -93,13 +95,13 @@ pub(super) fn publish(
 ) -> io::Result<Mount> {
     let mut opening = Startup {
         location: Mountpoint::create(intent)?,
-        observed: None,
+        removal: Removal::Inspect(None),
         session: None,
         connection: None,
     };
     match opening.start(source, cut) {
         Ok((root, identity)) => Ok(Mount {
-            root: Some(root),
+            phase: Phase::Active(root),
             session: opening.session,
             connection: opening.connection.ok_or(Errno::STALE)?,
             location: opening.location,
@@ -118,7 +120,8 @@ impl Startup {
         self.location.base.verify_name()?;
         let device = helper::mount(&self.location.path, &self.location.label)?;
         cut(Cut::HelperReturned)?;
-        self.observed = Some(self.location.observe()?.ok_or(Errno::STALE)?);
+        let observed = self.location.observe()?.ok_or(Errno::STALE)?;
+        self.removal = Removal::Inspect(Some(observed));
         let connection = rustix::io::fcntl_dupfd_cloexec(&device, 0)?;
         let session =
             Session::from_fd(source, device, SessionACL::Owner, Config::default())?.spawn()?;
@@ -129,7 +132,7 @@ impl Startup {
         std::fs::read_dir(&self.location.path)?.next().transpose()?;
         cut(Cut::SessionStarted)?;
         let identity = read_only_identity(&root)?;
-        if self.observed != Some(identity.mount) {
+        if observed != identity.mount {
             return Err(Errno::STALE.into());
         }
         Ok((root, identity))
@@ -150,26 +153,13 @@ impl Startup {
     }
 
     fn cleanup(&mut self) -> io::Result<()> {
-        if let Some(mount) = self.location.observe()? {
-            if self.observed.is_some_and(|expected| expected != mount) {
-                return Err(Errno::STALE.into());
-            }
-            self.observed = Some(mount);
-            let unmounted = helper::unmount(&self.location.path);
-            if self.location.observe()?.is_some() {
-                return Err(unmounted.err().unwrap_or_else(|| Errno::BUSY.into()));
-            }
-        }
-        if let Some(fd) = &self.connection
-            && !helper::connection_ended(fd)?
-        {
-            return Err(Errno::BUSY.into());
-        }
-        if let Some(session) = self.session.take() {
-            session.join()?;
-        }
-        self.location.base.remove_empty()?;
-        Ok(())
+        self.removal.progress(
+            &self.location,
+            self.connection.as_ref(),
+            &mut self.session,
+            Mountpoint::observe,
+            helper::unmount,
+        )
     }
 }
 

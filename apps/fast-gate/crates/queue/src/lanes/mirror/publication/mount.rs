@@ -10,15 +10,24 @@ use rustix::io::Errno;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod removal;
 mod startup;
+#[cfg(test)]
+mod tests;
+use removal::Removal;
 pub use startup::{MountIntent, PublicationStartupError};
 
 pub(super) struct Mount {
-    root: Option<OwnedFd>,
+    phase: Phase,
     session: Option<BackgroundSession>,
     connection: OwnedFd,
     location: Mountpoint,
     identity: RootIdentity,
+}
+
+enum Phase {
+    Active(OwnedFd),
+    Retiring(Removal),
 }
 
 impl Mount {
@@ -35,51 +44,40 @@ impl Mount {
     }
 
     pub fn verify_name(&self) -> io::Result<()> {
-        if self.root.is_none() {
+        let Phase::Active(root) = &self.phase else {
             return Err(Errno::STALE.into());
-        }
-        self.verify_mount()?;
-        Ok(())
-    }
-
-    fn verify_mount(&self) -> io::Result<()> {
+        };
         let current = self.location.open_bound()?;
-        if read_only_identity(current)? != self.identity {
+        if read_only_identity(current)? != self.identity
+            || RootIdentity::read(root)? != self.identity
+        {
             return Err(Errno::STALE.into());
         }
         Ok(())
     }
 
     pub fn retire(&mut self) -> io::Result<()> {
-        if self.root.is_some() {
-            self.disconnect()?;
-        }
-        if self.session.is_some() {
-            if !helper::connection_ended(&self.connection)? {
-                return Err(Errno::BUSY.into());
-            }
-            self.session.take().ok_or(Errno::STALE)?.join()?;
-        }
-        self.location.base.remove_empty()?;
-        Ok(())
+        self.retire_with(Mountpoint::observe, helper::unmount)
     }
 
-    fn disconnect(&mut self) -> io::Result<()> {
-        self.verify_mount()?;
-        self.root = None;
-        if let Err(error) = helper::unmount(self.path()) {
-            self.root = self.location.open_bound().ok();
-            return Err(error);
+    fn retire_with(
+        &mut self,
+        observe: impl FnMut(&Mountpoint) -> io::Result<Option<u64>>,
+        detach: impl FnMut(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if matches!(self.phase, Phase::Active(_)) {
+            self.phase = Phase::Retiring(Removal::Inspect(Some(self.identity.mount)));
         }
-        Ok(())
-    }
-}
-
-impl Drop for Mount {
-    fn drop(&mut self) {
-        if self.root.is_some() {
-            let _ = self.disconnect();
-        }
+        let Phase::Retiring(removal) = &mut self.phase else {
+            return Err(Errno::STALE.into());
+        };
+        removal.progress(
+            &self.location,
+            Some(&self.connection),
+            &mut self.session,
+            observe,
+            detach,
+        )
     }
 }
 
@@ -121,13 +119,6 @@ impl Mountpoint {
             return Err(Errno::STALE.into());
         }
         Ok(relative)
-    }
-}
-
-impl Drop for Mountpoint {
-    fn drop(&mut self) {
-        // Never walk the path. An unresolved mount, swapped base or foreign child keeps it.
-        let _ = self.base.remove_empty();
     }
 }
 
