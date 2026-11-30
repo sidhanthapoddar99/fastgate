@@ -1,0 +1,191 @@
+//! Ownership for a test payload that runs in a queue launcher, including in another cgroup.
+
+use fast_gate_queue::machine::procs::{exited_within, pin, same_process, start_of};
+use rustix::process::{Signal, pidfd_send_signal};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::process::Stdio;
+use std::time::Duration;
+
+/// The start tick prevents an old readiness record from pinning a recycled PID.
+const ANNOUNCE: &str = r#"
+for process in "$$" "$PPID"; do
+    IFS= read -r stat < "/proc/$process/stat" || exit 5
+    read -r -a fields <<< "${stat##*) }"
+    printf '%s %s ' "$process" "${fields[19]}" >&0
+done
+printf '\n' >&0
+"#;
+
+/// Publish readiness from the actual payload, then wait for the test's shutdown signal.
+pub fn hold_script() -> String {
+    format!("{ANNOUNCE}IFS= read -r -t 45 line || :")
+}
+
+/// The wrapper may continue only when the test explicitly authorizes it.
+#[allow(dead_code)] // Used by the CLI systemd barrier.
+pub fn barrier_script() -> String {
+    format!("{ANNOUNCE}IFS= read -r -t 45 release && [[ \"$release\" == limit-set ]] || exit 4")
+}
+
+pub struct Gate {
+    stream: UnixStream,
+    proof: Option<Processes>,
+}
+
+impl Gate {
+    pub fn new() -> (Self, Stdio) {
+        let (stream, peer) = UnixStream::pair().expect("fixture control socket");
+        let input = Stdio::from(OwnedFd::from(peer));
+        (
+            Self {
+                stream,
+                proof: None,
+            },
+            input,
+        )
+    }
+
+    /// The peer reports from exec, with both processes still held by the open socket.
+    pub fn ready(&mut self) -> &Processes {
+        if self.proof.is_some() {
+            return self.proof.as_ref().expect("previous readiness");
+        }
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("read timeout");
+        let mut line = String::new();
+        BufReader::new(&self.stream)
+            .read_line(&mut line)
+            .expect("payload readiness");
+        let mut ids = line.split_whitespace();
+        let mut process = || {
+            let pid = ids
+                .next()
+                .expect("fixture pid")
+                .parse()
+                .expect("numeric pid");
+            let start = ids
+                .next()
+                .expect("fixture start")
+                .parse()
+                .expect("numeric start");
+            let pinned = pin(pid).expect("pin the fixture process");
+            assert!(same_process(pid, start), "the fixture process changed");
+            (pid, pinned)
+        };
+        let (payload_pid, payload) = process();
+        let (launcher_pid, launcher) = process();
+        assert!(ids.next().is_none(), "unexpected readiness: {line:?}");
+        self.proof.insert(Processes {
+            payload_pid,
+            launcher_pid,
+            payload,
+            launcher,
+        })
+    }
+
+    #[allow(dead_code)] // Used by the CLI launch barrier.
+    pub fn send(&self, message: &[u8]) {
+        (&self.stream)
+            .write_all(message)
+            .expect("release the launch barrier");
+    }
+
+    pub fn release(&self) {
+        let _ = self.stream.shutdown(Shutdown::Write);
+    }
+
+    pub fn stop(&mut self) {
+        self.release();
+        if let Some(proof) = self.proof.take() {
+            stop(&proof.payload);
+            stop(&proof.launcher);
+        } else {
+            // Before readiness, EOF witnesses closure of the launcher and payload's
+            // inherited input. The caller also owns and reaps its direct child.
+            let _ = self.stream.set_read_timeout(Some(Duration::from_secs(4)));
+            let _ = (&self.stream).take(128).read_to_end(&mut Vec::new());
+        }
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub struct Processes {
+    #[allow(dead_code)]
+    pub payload_pid: u32,
+    #[allow(dead_code)]
+    pub launcher_pid: u32,
+    pub payload: OwnedFd,
+    pub launcher: OwnedFd,
+}
+
+impl Processes {
+    #[allow(dead_code)] // Only the unwind regressions retain the proof beyond the gate.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            payload_pid: self.payload_pid,
+            launcher_pid: self.launcher_pid,
+            payload: self.payload.try_clone().expect("payload pidfd"),
+            launcher: self.launcher.try_clone().expect("launcher pidfd"),
+        }
+    }
+
+    #[allow(dead_code)] // The caller's library fixture can kill the payload independently.
+    pub fn kill_payload(&self) {
+        pidfd_send_signal(&self.payload, Signal::KILL).expect("kill the held payload");
+    }
+
+    #[allow(dead_code)] // The CLI crash fixture kills the supervisor before emptying its slice.
+    pub fn kill_launcher(&self) {
+        pidfd_send_signal(&self.launcher, Signal::KILL).expect("kill the held launcher");
+        assert_eq!(
+            exited_within(&self.launcher, Duration::from_secs(4)),
+            Ok(true)
+        );
+    }
+
+    pub fn exited(&self) -> bool {
+        exited_within(&self.payload, Duration::ZERO) == Ok(true)
+            && exited_within(&self.launcher, Duration::ZERO) == Ok(true)
+    }
+}
+
+fn stop(pid: &OwnedFd) {
+    if exited_within(pid, Duration::from_secs(4)) != Ok(true) {
+        let _ = pidfd_send_signal(pid, Signal::KILL);
+        let _ = exited_within(pid, Duration::from_secs(4));
+    }
+}
+
+/// The nested connection-claim helper already runs as a Rust test binary.
+#[allow(dead_code)] // This payload variant is used by the CLI harness only.
+pub fn hold_stdin() {
+    let input = io::stdin();
+    let parent = rustix::process::getppid().expect("launcher parent");
+    let pid = std::process::id();
+    let parent = parent.as_raw_nonzero().get() as u32;
+    let born = start_of(pid).expect("payload start");
+    let launcher_born = start_of(parent).expect("launcher start");
+    let msg = format!("{pid} {born} {parent} {launcher_born}\n");
+    assert_eq!(
+        rustix::io::write(input.as_fd(), msg.as_bytes()),
+        Ok(msg.len())
+    );
+    let mut poll = [rustix::event::PollFd::new(
+        &input,
+        rustix::event::PollFlags::IN,
+    )];
+    let limit = rustix::event::Timespec {
+        tv_sec: 45,
+        tv_nsec: 0,
+    };
+    let _ = rustix::event::poll(&mut poll, Some(&limit));
+}

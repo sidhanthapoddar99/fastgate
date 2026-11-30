@@ -186,7 +186,7 @@ fn a_run_inside_a_lease_takes_no_second_share() {
 #[test]
 fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let s = sample();
-    let full = fill(&s);
+    let mut full = fill(&s);
     let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
     let named = Instant::now() + Duration::from_secs(10);
     let slice = loop {
@@ -206,9 +206,23 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     }
     assert!(slice.exists(), "{}", slice.display());
     full.crash();
-    // Admission schedules retirement after the processes exit. The slice still holds the
-    // old charge until the manager removes it.
-    let out = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
+    assert!(
+        slice.exists(),
+        "the crash left its registered slice for recovery"
+    );
+    // The next ask needs room in the full lane. Admission cannot grant it until retirement
+    // releases the old charge.
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--threads",
+        &waiter_width(),
+        "--memory",
+        "8MiB",
+        "--",
+        "true",
+    ]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let end = Instant::now() + Duration::from_secs(3);
     while slice.exists() && Instant::now() < end {

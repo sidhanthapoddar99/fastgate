@@ -48,9 +48,7 @@ fn claim_helper() {
         Ok(lease) => {
             assert!(lease.is_inherited(), "the claim is part of the run");
             if mode == "stay" {
-                loop {
-                    std::thread::park();
-                }
+                held::hold_stdin();
             }
             0
         }
@@ -109,7 +107,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
     };
     let args = exec("a");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut holding = Bg::start_env(&s, &args, &[("FGQ_CLAIM", "stay")]);
+    let mut holding = Bg::held(&s, &args, &[("FGQ_CLAIM", "stay")]);
     let live = settles(&s, 2, 0);
     assert!(
         live["running"]
