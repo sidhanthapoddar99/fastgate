@@ -287,6 +287,9 @@ command = ["sh", "-c", "cat prepared > consumed"]
     assert!(!root.join("consumed").exists());
 }
 
+// ctl's Cargo test rung uses libtest, which has no nextest test groups.
+static PARALLEL_PARTS_BARRIER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const INDEPENDENT: &str = r#"
 [share]
 cpu = "2"
@@ -305,6 +308,33 @@ timeout = "45s"
 command = ["sh", "-c", 'touch second.ready; until test -f first.ready; do sleep .02; done; SECOND_END']
 "#;
 
+fn run_with_part_barrier(sample: &Sample, args: &[&str]) -> (Value, std::process::Output) {
+    let _one = PARALLEL_PARTS_BARRIER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let available = std::thread::available_parallelism().expect("read available CPUs");
+    assert!(
+        available.get() >= 2,
+        "could not run the parallel parts fixture: slot wait needs 2 CPUs and only {available} are available"
+    );
+    let (doc, output) = sample.json(args);
+    for (part, peer) in [("first", "second"), ("second", "first")] {
+        if !sample.dir.path().join(format!("{part}.ready")).is_file() {
+            let other_waited = sample.dir.path().join(format!("{peer}.ready")).is_file();
+            let situation = if other_waited {
+                format!("`{peer}` started and waited for `{part}`")
+            } else {
+                "neither part reached its readiness marker".to_owned()
+            };
+            panic!(
+                "could not run `{part}`: slot wait at the two-part readiness barrier, {situation}. {}",
+                doc["diagnostics"]
+            );
+        }
+    }
+    (doc, output)
+}
+
 #[test]
 fn independent_parts_overlap_and_keep_a_single_parent_history() {
     let sample = Sample::new();
@@ -314,7 +344,7 @@ fn independent_parts_overlap_and_keep_a_single_parent_history() {
             .replace("FIRST_EXIT", "0")
             .replace("SECOND_END", "true"),
     );
-    let (doc, out) = sample.json(&["run", "mix"]);
+    let (doc, out) = run_with_part_barrier(&sample, &["run", "mix"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(doc["targets"][0]["parts"][0]["name"], "first", "{doc}");
@@ -339,7 +369,7 @@ fn a_parallel_part_keeps_its_pass_and_its_unmeasured_tmpdir_receipt() {
             .replace("FIRST_EXIT", "0")
             .replace("SECOND_END", r#"mkdir -m 000 "$TMPDIR/private""#),
     );
-    let (doc, out) = sample.json(&["run", "mix"]);
+    let (doc, out) = run_with_part_barrier(&sample, &["run", "mix"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     let parts = &doc["targets"][0]["parts"];
@@ -382,7 +412,7 @@ fn fail_fast_stops_a_started_sibling_and_opt_outs_keep_it_running() {
         if mode.starts_with("--") {
             args.push(mode);
         }
-        let (doc, out) = sample.json(&args);
+        let (doc, out) = run_with_part_barrier(&sample, &args);
         assert_eq!(code(&out), 1, "{doc}");
         let second = &doc["targets"][0]["parts"][1];
         if mode == "default" {
