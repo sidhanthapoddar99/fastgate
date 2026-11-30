@@ -118,7 +118,7 @@ impl Backing {
 }
 
 impl ExcludedMounts {
-    pub(super) fn identify(output_parents: Option<&[PathBuf; 2]>) -> io::Result<Self> {
+    pub(super) fn identify(output_roots: Option<&[PathBuf; 2]>) -> io::Result<Self> {
         let views = ViewRoot::claim()?;
         let path = views.path().to_owned();
         let mut mounts = vec![ExcludedRoot {
@@ -126,7 +126,7 @@ impl ExcludedMounts {
             path,
             own_tmp_exception: false,
         }];
-        if let Some([disk, ram]) = output_parents {
+        if let Some([disk, ram]) = output_roots {
             mounts.push(ExcludedRoot::output(disk, false)?);
             mounts.push(ExcludedRoot::output(ram, true)?);
         }
@@ -362,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn reader_output_parents_reject_disk_and_ram_aliases_except_the_exact_private_tmp() {
+    fn reader_output_roots_reject_disk_and_ram_aliases_except_the_exact_private_tmp() {
         let disk = ExcludedRoot {
             path: "/home/sid/queue/.fastgate-outputs".into(),
             backing: Some(Backing {

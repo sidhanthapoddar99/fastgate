@@ -47,7 +47,6 @@ mod marks;
 mod memory;
 mod open;
 mod output;
-pub(crate) use output::disk_parent as disk_output_parent;
 pub(crate) mod reservation;
 
 pub(crate) use open::read_small;

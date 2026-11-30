@@ -15,7 +15,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 mod backing;
-pub(crate) use backing::disk_parent;
 mod debit;
 mod drain;
 mod fingerprint;

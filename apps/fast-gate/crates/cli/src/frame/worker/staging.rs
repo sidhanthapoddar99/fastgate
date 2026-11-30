@@ -57,7 +57,7 @@ impl Assignment {
                     "the reader has no enforced memory cap",
                 )
             })?;
-            binding = binding.with_reader_boundary(lease.shared_output_parents(), memory);
+            binding = binding.with_reader_boundary(lease.reader_excluded_roots(), memory);
         }
         Ok(Entered {
             assignment: self,

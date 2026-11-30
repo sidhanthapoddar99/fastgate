@@ -64,7 +64,7 @@ pub struct QueryBinding {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ReaderBoundary {
-    pub(super) output_parents: [PathBuf; 2],
+    pub(super) output_roots: [PathBuf; 2],
     pub(super) memory: std::num::NonZeroU64,
 }
 
@@ -80,11 +80,11 @@ impl QueryBinding {
 
     pub fn with_reader_boundary(
         mut self,
-        output_parents: [PathBuf; 2],
+        output_roots: [PathBuf; 2],
         memory: std::num::NonZeroU64,
     ) -> Self {
         self.reader = Some(ReaderBoundary {
-            output_parents,
+            output_roots,
             memory,
         });
         self

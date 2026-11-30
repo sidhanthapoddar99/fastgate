@@ -271,7 +271,7 @@ pub(super) fn launch(
         writable: Vec::new(),
         devices: Vec::new(),
         broker: None,
-        excluded: ExcludedMounts::identify(reader.map(|reader| &reader.output_parents))?,
+        excluded: ExcludedMounts::identify(reader.map(|reader| &reader.output_roots))?,
         hidden_tmp: temp.as_ref().map(HostTemporary::identify).transpose()?,
         shared_memory,
         output: None,
