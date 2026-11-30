@@ -162,7 +162,8 @@ impl Queue {
                     scan.leases
                         .iter()
                         .filter(|l| {
-                            l.lease.ticket.parent.is_none() && l.lease.ticket.who.project == project
+                            l.lease.ticket.supplemental_parent().is_none()
+                                && l.lease.ticket.who.project == project
                         })
                         .map(|l| l.lease.run().clone()),
                 )
@@ -201,7 +202,7 @@ impl Queue {
                     if self
                         .store
                         .launch_record(run)
-                        .is_ok_and(|r| r.is_some_and(|r| r.stage == Stage::Admitted)) =>
+                        .is_ok_and(|r| r.is_some_and(|r| r.before_launch())) =>
                 {
                     None
                 }
@@ -210,7 +211,7 @@ impl Queue {
         } else {
             None
         };
-        if let Some(parent) = lease.as_ref().and_then(|l| l.ticket.parent.as_ref()) {
+        if let Some(parent) = lease.as_ref().and_then(|l| l.ticket.supplemental_parent()) {
             return Err(Box::new(Diagnostic::error(
                 &code::SIGNAL_FAILED,
                 format!(
@@ -260,14 +261,13 @@ impl Queue {
         {
             return Some(Target::Ended);
         }
-        let starting = record.stage == Stage::Launching;
+        let starting = record.awaiting_attachment();
         Some(match record.stage {
-            Stage::Admitted | Stage::Launching
-                if record.group.is_none() && record.ack.is_some() =>
-            {
+            Stage::Admitted if record.before_launch() => Target::Before,
+            Stage::Admitted => Target::Unknown("its reservation already left admission".into()),
+            Stage::Launching if starting && record.group.is_none() && record.ack.is_some() => {
                 Target::Before
             }
-            Stage::Admitted => Target::Before,
             Stage::Ended | Stage::Running if record.presence() == Presence::Absent => Target::Ended,
             Stage::Ended | Stage::Launching | Stage::Running | Stage::Unknown => {
                 match (record.slice_dir, record.slice, record.group) {
@@ -352,16 +352,21 @@ fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
             };
             if starting {
                 Reached::BeforeLaunch
-            } else if let Some((pid, started)) = supervisor
-                && procs::signal_pinned(pid, started).map_err(|why| unknown(&why))?
-            {
-                Reached::Scope { name }
-            } else if slice.stop_owned(&ownership, true) {
-                Reached::Scope { name }
             } else {
-                return Err(unknown(
-                    "the recorded slice invocation could not be retired",
-                ));
+                let signalled = match supervisor {
+                    Some((pid, started)) => {
+                        procs::signal_pinned(pid, started).map_err(|why| unknown(&why))?
+                    }
+                    None => false,
+                };
+                if !signalled {
+                    slice.stop_owned(&ownership, true).map_err(|error| {
+                        unknown(&format!(
+                            "the recorded slice invocation could not be retired at {error}"
+                        ))
+                    })?;
+                }
+                Reached::Scope { name }
             }
         }
 

@@ -16,6 +16,14 @@ fn ancestor_job_budget(max: u64) -> u64 {
 impl Queue {
     /// The request's stable ceiling, including the reserved margin under finite ancestors.
     pub fn stable_capacity(&self, req: &Request) -> fast_gate_diag::Result<(u32, u64)> {
+        let (threads, memory, _) = self.capacity_bound(req)?;
+        Ok((threads, memory))
+    }
+
+    fn capacity_bound(
+        &self,
+        req: &Request,
+    ) -> fast_gate_diag::Result<(u32, u64, Option<std::path::PathBuf>)> {
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (threads, mut maximum) = schedule::most(
@@ -26,12 +34,16 @@ impl Queue {
         );
         let threads = threads.min(self.own_threads(&machine)?);
         let slice = self.choose_slice(&req.run)?;
+        let mut tightest = None;
         for dir in self.bounds(slice.as_ref())? {
-            if let Some(max) = machine::cgroup::memory_max(&dir)? {
-                maximum = maximum.min(ancestor_job_budget(max));
+            if let Some(max) = machine::cgroup::memory_max(&dir)?
+                && ancestor_job_budget(max) < maximum
+            {
+                maximum = ancestor_job_budget(max);
+                tightest = Some(dir);
             }
         }
-        Ok((threads, maximum))
+        Ok((threads, maximum, tightest))
     }
 
     /// Fit the default cap to machine and project policy and the enclosing cgroups' limits.
@@ -40,7 +52,11 @@ impl Queue {
         &self,
         req: &mut Request,
     ) -> fast_gate_diag::Result<Option<Diagnostic>> {
-        let (_, maximum) = self.stable_capacity(req)?;
+        if self.parent.is_some() {
+            // A delegated request must fit the authority of its enclosing grant.
+            return Ok(None);
+        }
+        let (_, maximum, tightest) = self.capacity_bound(req)?;
         if maximum == 0 {
             return Err(Box::new(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
@@ -54,7 +70,7 @@ impl Queue {
         if req.ask.memory <= maximum {
             return Ok(None);
         }
-        let warning = Diagnostic::warning(
+        let mut warning = Diagnostic::warning(
             &code::ESTIMATE_ABOVE,
             format!(
                 "run {}: its default memory cap is {}, and its limits allow at most {}; \
@@ -64,6 +80,16 @@ impl Queue {
                 crate::bytes(maximum)
             ),
         );
+        if let Some(credit) = tightest
+            .as_deref()
+            .and_then(machine::cgroup::cache_estimate)
+            && credit > 0
+        {
+            warning = warning.note(format!(
+                "the cgroup may reclaim about {} of file cache. Its current charges determine admission",
+                crate::bytes(credit)
+            ));
+        }
         req.ask.memory = maximum;
         req.ask.alone = true;
         Ok(Some(warning))

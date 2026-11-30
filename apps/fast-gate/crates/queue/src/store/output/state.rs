@@ -76,6 +76,8 @@ pub(super) enum Removal {
 #[serde(deny_unknown_fields)]
 pub(super) struct Allocation {
     pub(super) producer: Registration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) grant_parent: Option<Registration>,
     pub(super) project: String,
     pub(super) checkout: PathBuf,
     pub(super) parent: PathBuf,

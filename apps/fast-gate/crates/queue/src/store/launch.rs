@@ -3,6 +3,7 @@
 //! liveness reads it to follow the run's slice. It changes only under the admission lock.
 
 use super::open::read_small;
+use super::reservation::Reservation;
 use super::{Admission, Store, io, staged};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -63,9 +64,20 @@ pub struct LaunchRecord {
     /// Successful reader lookups from the exact live launch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_reads: Vec<super::OutputRead>,
+    /// Only new child grants may return their reservation before exec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reservation: Option<Reservation>,
 }
 
 impl LaunchRecord {
+    pub(crate) fn owns_worker_parent(&self) -> Result<bool, String> {
+        let Some((pid, birth)) = self.supervisor else {
+            return Ok(false);
+        };
+        let parent = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
+        Ok(parent == Some(pid) && crate::machine::procs::running(pid, birth)?)
+    }
+
     pub fn admitted() -> Self {
         Self {
             format: FORMAT,
@@ -80,7 +92,49 @@ impl LaunchRecord {
             supervisor: None,
             group: None,
             output_reads: Vec::new(),
+            reservation: None,
         }
+    }
+
+    pub(crate) fn for_ticket(ticket: &crate::model::Ticket) -> Self {
+        let mut launch = Self::admitted();
+        launch.registered = Some(ticket.seq);
+        launch.reservation = ticket.allocation_parent().map(|_| Reservation::Reserved);
+        launch
+    }
+
+    pub(crate) fn before_launch(&self) -> bool {
+        self.stage == Stage::Admitted && self.reservation.is_none_or(Reservation::is_initial)
+    }
+
+    pub(crate) fn awaiting_attachment(&self) -> bool {
+        self.stage == Stage::Launching
+            && self
+                .reservation
+                .is_none_or(|state| !state.has_exec_permission())
+    }
+
+    /// The exact published grant has no evidence of a launch attempt.
+    pub(in crate::store) fn pristine_for(&self, registration: &Registration) -> bool {
+        let Self {
+            format: FORMAT,
+            stage: _,
+            boot_id: Some(_),
+            registered: Some(seq),
+            ack: None,
+            slice: None,
+            slice_dir: None,
+            scope: None,
+            slice_ownership: crate::scope::SliceOwnership::Unverified,
+            supervisor: None,
+            group: None,
+            output_reads,
+            reservation: _,
+        } = self
+        else {
+            return false;
+        };
+        *seq == registration.seq && output_reads.is_empty() && self.before_launch()
     }
 
     pub(crate) fn on_this_boot(&self) -> fast_gate_diag::Result<bool> {
@@ -98,7 +152,7 @@ impl LaunchRecord {
                 .as_deref()
                 .and_then(crate::scope::Slice::from_dir)
                 .filter(|slice| self.slice.as_deref() == Some(slice.name.as_str()))
-                .is_some_and(|slice| slice.stop_owned(&self.slice_ownership, false))
+                .is_some_and(|slice| slice.stop_owned(&self.slice_ownership, false).is_ok())
     }
 
     pub(crate) fn pending_creation(&self) -> bool {
@@ -142,11 +196,13 @@ impl LaunchRecord {
         }
         match (self.group, &self.stage) {
             (Some((pid, start)), _) => crate::machine::procs::group_presence(pid, start),
-            // No slice and no group: the command never started, or has ended and left nothing.
-            (None, Stage::Admitted | Stage::Ended) => Presence::Absent,
+            (None, Stage::Admitted) if self.before_launch() => Presence::Absent,
+            (None, Stage::Ended) => Presence::Absent,
             // The launcher cannot start without acquiring the admission lock and finding the
             // starter's lease still locked. A handoff that has lost that lock is revocable.
-            (None, Stage::Launching) if self.ack.is_some() => Presence::Absent,
+            (None, Stage::Launching) if self.awaiting_attachment() && self.ack.is_some() => {
+                Presence::Absent
+            }
             (None, _) => Presence::Unknown(format!(
                 "its command may be running, but its launch record is at {:?} and names no slice \
                  or process group",

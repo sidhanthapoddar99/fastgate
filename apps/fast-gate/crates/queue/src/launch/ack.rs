@@ -4,14 +4,14 @@
 use super::ack_name;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::Registration;
+use crate::scope::SliceMemory;
 use crate::store::Store;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::time::Duration;
-#[cfg(test)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5);
 const RECEIPT_POLL: Duration = Duration::from_millis(10);
@@ -34,12 +34,15 @@ pub(super) enum Start {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Ack {
     pub start: Start,
+    pub scope_invocation: Option<String>,
     pub retired: Option<String>,
     pub temp: Option<super::TempUsage>,
+    pub handoff_wait: Option<HandoffWait>,
     pub interrupted: bool,
     pub trouble: Option<String>,
     pub left: usize,
     pub end: Option<ExitStatus>,
+    pub memory: Option<SliceMemory>,
 }
 
 /// Reserve before spawning. Exclusive creation, a process-local counter and the durable sequence
@@ -269,6 +272,18 @@ impl AckFile {
         let one = text.replace('\n', " ");
         self.0.write_all(format!("{one}\n").as_bytes())
     }
+
+    pub(super) fn end(
+        &mut self,
+        status: ExitStatus,
+        memory: Option<&SliceMemory>,
+    ) -> std::io::Result<()> {
+        let raw = status.into_raw();
+        match memory {
+            Some(memory) => self.line(&format!("end {raw} {}", serde_json::to_string(memory)?)),
+            None => self.line(&format!("end {raw}")),
+        }
+    }
 }
 
 /// Notices can alternate if memory drops during attachment or authorization.
@@ -279,10 +294,43 @@ pub(super) enum StartNote {
     Authorizing,
 }
 
+/// A successful handoff that had to retry before authorizing the payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffWait {
+    pub retries: u64,
+    pub wait_ms: u64,
+    pub reason: String,
+}
+
+#[derive(Default)]
+struct Retries(Option<(Instant, u64, String)>);
+
+impl Retries {
+    fn record(&mut self, now: Instant, why: &str) {
+        let (_, attempts, reason) = self.0.get_or_insert_with(|| (now, 0, String::new()));
+        *attempts = attempts.saturating_add(1);
+        *reason = why.chars().take(512).collect();
+    }
+
+    fn report(self, now: Instant) -> Option<HandoffWait> {
+        self.0.map(|(since, retries, reason)| HandoffWait {
+            retries,
+            wait_ms: now
+                .duration_since(since)
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX),
+            reason,
+        })
+    }
+}
+
 pub(super) struct StartNotes<'a> {
     file: &'a mut AckFile,
     path: &'a Path,
     phase: StartNote,
+    retries: Retries,
     cutoff: Option<MonotonicDeadline>,
 }
 
@@ -296,8 +344,18 @@ impl<'a> StartNotes<'a> {
             file,
             path,
             phase: StartNote::Opening,
+            retries: Retries::default(),
             cutoff,
         }
+    }
+
+    pub(super) fn blocked(&mut self, why: &str) -> fast_gate_diag::Result<()> {
+        self.retries.record(Instant::now(), why);
+        self.publish(StartNote::Waiting)
+    }
+
+    pub(super) fn handoff_wait(self) -> Option<HandoffWait> {
+        self.retries.report(Instant::now())
     }
 
     pub(super) fn publish(&mut self, next: StartNote) -> fast_gate_diag::Result<()> {
@@ -392,6 +450,30 @@ fn claimed_lines<'a>(
     }
 }
 
+/// The start line also names the launcher scope's activation, so a waiter can still verify a
+/// kill that systemd recorded for it after the launcher itself was killed.
+pub(super) fn started_line(pid: u32, birth: u64, scope_invocation: Option<&str>) -> String {
+    match scope_invocation {
+        Some(invocation) => format!("started {pid} {birth} {invocation}"),
+        None => format!("started {pid} {birth}"),
+    }
+}
+
+fn parse_started(rest: &str) -> Option<(Start, Option<String>)> {
+    let mut fields = rest.split(' ');
+    let pid = fields.next()?.parse().ok()?;
+    let birth = fields.next()?.parse().ok()?;
+    let invocation = match fields.next() {
+        Some(id) if fast_gate_process::client::valid_invocation(id) => Some(id.to_owned()),
+        Some(_) => return None,
+        None => None,
+    };
+    fields
+        .next()
+        .is_none()
+        .then_some((Start::Started(pid, birth), invocation))
+}
+
 /// What the launcher at the given path wrote, or None when it has no start event yet.
 pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
     let Some(text) = read_receipt(path)? else {
@@ -408,47 +490,65 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         first = next;
     }
     let odd = |line: &str| format!("{} holds `{line}`", path.display());
+    let (start, scope_invocation) = start_of(first).ok_or_else(|| odd(first))?;
+    let mut ack = Ack {
+        start,
+        scope_invocation,
+        retired: None,
+        temp: None,
+        handoff_wait: None,
+        interrupted: false,
+        trouble: None,
+        left: 0,
+        end: None,
+        memory: None,
+    };
+    for line in lines {
+        read_event(&mut ack, line).ok_or_else(|| odd(line))?;
+    }
+    Ok(Some(ack))
+}
+
+fn start_of(first: &str) -> Option<(Start, Option<String>)> {
     let start = match first.split_once(' ') {
         None if first == "waiting-memory" => Start::WaitingForMemory,
         None if first == "authorizing" => Start::Authorizing,
         None if first == "cancelled" => Start::Cancelled,
         None if first == "unknown" => Start::Uncertain,
         Some(("failed", why)) => Start::Failed(why.to_owned()),
-        Some(("started", rest)) => {
-            let (pid, start) = rest.split_once(' ').ok_or_else(|| odd(first))?;
-            let pid = pid.parse().map_err(|_| odd(first))?;
-            Start::Started(pid, start.parse().map_err(|_| odd(first))?)
-        }
-        _ => return Err(odd(first)),
+        Some(("started", rest)) => return parse_started(rest),
+        _ => return None,
     };
-    let mut ack = Ack {
-        start,
-        retired: None,
-        temp: None,
-        interrupted: false,
-        trouble: None,
-        left: 0,
-        end: None,
-    };
-    for line in lines {
-        match line.split_once(' ') {
-            None if line == "interrupted" => ack.interrupted = true,
-            Some(("retired", why)) => ack.retired = Some(why.to_owned()),
-            Some(("tmpfs", rest)) if ack.temp.is_none() => {
-                ack.temp = Some(super::TempUsage::from_line(rest).ok_or_else(|| odd(line))?);
-            }
-            Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
-            Some(("left", n)) => ack.left = n.parse().map_err(|_| odd(line))?,
-            Some(("end", raw))
-                if ack.end.is_none()
-                    && matches!(ack.start, Start::Started(..) | Start::Uncertain) =>
-            {
-                ack.end = Some(ExitStatus::from_raw(raw.parse().map_err(|_| odd(line))?));
-            }
-            _ => return Err(odd(line)),
+    Some((start, None))
+}
+
+/// Applies one line after the start event, or None when the line does not belong there.
+fn read_event(ack: &mut Ack, line: &str) -> Option<()> {
+    match line.split_once(' ') {
+        None if line == "interrupted" => ack.interrupted = true,
+        Some(("retired", why)) => ack.retired = Some(why.to_owned()),
+        Some(("tmpfs", rest)) if ack.temp.is_none() => {
+            ack.temp = Some(super::TempUsage::from_line(rest)?);
         }
+        Some(("handoff-wait", rest))
+            if ack.handoff_wait.is_none() && matches!(ack.start, Start::Started(..)) =>
+        {
+            ack.handoff_wait = Some(serde_json::from_str(rest).ok()?);
+        }
+        Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
+        Some(("left", n)) => ack.left = n.parse().ok()?,
+        Some(("end", result))
+            if ack.end.is_none() && matches!(ack.start, Start::Started(..) | Start::Uncertain) =>
+        {
+            let (raw, memory) = result
+                .split_once(' ')
+                .map_or((result, None), |(raw, memory)| (raw, Some(memory)));
+            ack.end = Some(ExitStatus::from_raw(raw.parse().ok()?));
+            ack.memory = memory.map(serde_json::from_str).transpose().ok()?;
+        }
+        _ => return None,
     }
-    Ok(Some(ack))
+    Some(())
 }
 
 #[cfg(test)]
@@ -484,6 +584,53 @@ mod tests {
         ack.line("started 7 12").expect("start");
         let seen = read_ack(&path, reg.seq).expect("receipt").expect("start");
         assert_eq!(seen.start, Start::Started(7, 12));
+    }
+
+    #[test]
+    fn confirmed_handoff_keeps_all_retries_in_its_owned_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let reg = Registration {
+            run: crate::RunId::new("retry").unwrap(),
+            seq: 1,
+            ledger_root: None,
+        };
+        let path = reserve_ack(&store, &reg).unwrap();
+        AckFile::authorize(&path, reg.seq, None).unwrap();
+        let mut ack = AckFile::claim(&path, reg.seq, None).unwrap();
+        let start = Instant::now();
+        let mut notes = StartNotes::new(&mut ack, &path, None);
+        for (ms, why) in [
+            (0, "cap fell"),
+            (50, "older reservation has priority"),
+            (110, "older run is live"),
+        ] {
+            notes.retries.record(start + Duration::from_millis(ms), why);
+            notes.publish(StartNote::Waiting).unwrap();
+        }
+        notes.publish(StartNote::Authorizing).unwrap();
+        let stats = notes
+            .retries
+            .report(start + Duration::from_millis(160))
+            .unwrap();
+        ack.line("started 7 12").unwrap();
+        ack.line(&format!(
+            "handoff-wait {}",
+            serde_json::to_string(&stats).unwrap()
+        ))
+        .unwrap();
+        ack.line("end 0").unwrap();
+        let seen = read_ack(&path, reg.seq).unwrap().unwrap();
+        assert_eq!(
+            seen.handoff_wait,
+            Some(HandoffWait {
+                retries: 3,
+                wait_ms: 160,
+                reason: "older run is live".to_owned(),
+            })
+        );
+        assert!(seen.end.unwrap().success());
+        assert!(read_ack(&path, reg.seq + 1).is_err());
     }
 
     #[test]
@@ -569,5 +716,20 @@ mod tests {
         assert_eq!(read.start, Start::Started(1, 2));
         assert_eq!(read.retired.as_deref(), Some("low"));
         assert_eq!(read.end.and_then(|s| s.code()), Some(15));
+    }
+
+    #[test]
+    fn the_start_line_carries_only_a_valid_scope_activation() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let line = started_line(7, 12, Some(id));
+        let rest = line.strip_prefix("started ").expect("start line");
+        assert_eq!(
+            parse_started(rest),
+            Some((Start::Started(7, 12), Some(id.to_owned())))
+        );
+        assert_eq!(parse_started("7 12"), Some((Start::Started(7, 12), None)));
+        assert_eq!(parse_started("7 12 not-an-invocation"), None);
+        assert_eq!(parse_started(&format!("7 12 {id} extra")), None);
+        assert_eq!(parse_started("7"), None);
     }
 }

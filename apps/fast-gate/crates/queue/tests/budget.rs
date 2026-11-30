@@ -165,5 +165,8 @@ fn a_run_alone_lease_names_the_need_its_readers_must_know() {
         &std::fs::read(q.store.root().join("leases/big.json")).expect("read"),
     )
     .expect("JSON");
-    assert_eq!(doc["needs"], serde_json::json!(["alone"]));
+    let mut needs: Vec<String> =
+        serde_json::from_value(doc["needs"].clone()).expect("lease requirements");
+    needs.sort_unstable();
+    assert_eq!(needs, ["alone", "explicit-lease-share"]);
 }

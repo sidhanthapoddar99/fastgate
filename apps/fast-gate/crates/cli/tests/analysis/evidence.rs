@@ -59,16 +59,16 @@ fn a_miss_beside_a_crashed_run_is_never_excused_by_a_passing_peer() {
 fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
     let dir = fixture::workspace();
     let home = tempfile::tempdir().expect("temp");
-    // The launcher must start before this can exercise the Rust runner's two failures.
+    // Allow admission to use the fixture budget. Each shim ends as soon as it runs.
     let cfg = config(
         &dir,
-        "short.toml",
-        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"5s\"\n",
+        "failed-list.toml",
+        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"45s\"\n",
     );
     for (what, run) in [
         ("a crash", "exit 2"),
         ("an exit 100 without any failed row", "exit 100"),
-        ("a kill at the target's cap", "exec sleep 60"),
+        ("a signal during the run", "kill -KILL $$"),
     ] {
         let tools = tempfile::tempdir().expect("temp");
         let started = tools.path().join("nextest-started");
@@ -92,6 +92,7 @@ fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
         let doc = json(&out);
         assert!(started.is_file(), "{what}: nextest never started: {doc}");
         assert_eq!(code(&out), 3, "{what} stands beside the failed list: {doc}");
+        assert!(doc["targets"][0]["wall_ms"].is_number(), "{what}: {doc}");
         assert!(
             doc.to_string().contains("FG6012"),
             "the list's build failure is kept too: {doc}"

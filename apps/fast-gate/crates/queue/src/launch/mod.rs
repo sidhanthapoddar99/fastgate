@@ -21,6 +21,8 @@ mod lane_start;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
+mod worker;
+pub use ack::HandoffWait;
 pub use temp::TempUsage;
 mod wait;
 mod watch;
@@ -150,6 +152,8 @@ pub struct Finished {
     pub warnings: Vec<String>,
     /// Sampled tmpfs use of the owned lease, when there was one.
     pub temp: Option<TempUsage>,
+    /// The time and last reason for retries before confirmed exec.
+    pub handoff_wait: Option<HandoffWait>,
     /// Why `measured` is `None`, when that is known.
     pub unmeasured: Option<String>,
 }
@@ -617,10 +621,10 @@ impl Lease {
             record.slice_ownership = bound.clone();
             self.store.write_launch(&a, &registration.run, &record)?;
         }
-        if !slice.stop_owned(&bound, false) {
+        if let Err(error) = slice.stop_owned(&bound, false) {
             return Err(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
-                "retirement was not proved for the unstarted run's slice",
+                format!("retirement was not proved for the unstarted run's slice at {error}"),
             )
             .into());
         }
@@ -687,7 +691,7 @@ impl Lease {
             let _a = self.store.admission_for_start(deadline)?;
             return Ok(!self.store.cancelled(registration)?);
         }
-        if previous.stage != Stage::Admitted {
+        if !previous.before_launch() {
             return Err(launched_already(self.run(), previous.stage));
         }
         let end = start_write_deadline(deadline);
@@ -700,6 +704,8 @@ impl Lease {
         let launch = self.store.stage_launch(self.run(), &record, end)?;
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
+        self.store
+            .verify_child_launch(&self.record().ticket, slice)?;
         if self.store.cancelled(registration)? {
             return Ok(false);
         }

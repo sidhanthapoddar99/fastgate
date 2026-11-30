@@ -85,20 +85,24 @@ fn a_run_under_a_callers_limit_gets_a_slice_capped_at_its_own_grant() {
     systemd();
     let s = sample();
     let cap = Capped::new();
-    let line = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); echo $d; cat $(dirname \"$d\")/memory.max; \
-                sleep 0.3";
+    let line = format!("{OWNED_EXEC_SCOPE}\nprintf '%s\\n' \"$own\"; cat \"$group/memory.max\"");
     let args = [
         "queue", "exec", "--json", "--edit", "--run", "c", "--memory", "256MiB", "--", "sh", "-c",
-        line,
+        &line,
     ];
     let out: Output = cap.command(&s, "2G", &args).output().expect("runs");
-    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        out.status.success(),
+        "{}{}",
+        crate::common::stdout(&out),
+        stderr(&out)
+    );
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
     let log = doc["exec"]["output"].as_str().expect("the log's path");
     let text = std::fs::read_to_string(log).expect("the log");
     let lines: Vec<&str> = text.lines().collect();
     assert!(
-        lines[0].contains("app-fastgate") && !lines[0].contains(&cap.0),
+        !lines[0].contains(&cap.0),
         "the run has a slice of its own: {text}"
     );
     assert_eq!(
@@ -226,7 +230,7 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
             r#"#!/bin/bash
 for arg in "$@"; do
     case "$arg" in
-        --unit=*late_limit*.scope)
+        '--description=fast-gate launch late-limit+'*.ack)
             {}
             break ;;
     esac
@@ -294,10 +298,8 @@ PATH="$FG_REAL_PATH" exec systemd-run "$@"
 fn a_whole_group_kill_cannot_be_hidden_by_a_wrapper() {
     systemd();
     let s = sample();
-    let wrapper = r#"
-own=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
-case "${own##*/}" in *fastgate_oomd_proof_*.scope) ;; *) exit 5;; esac
-group=${own%/*}
+    let wrapper = OWNED_EXEC_SCOPE.to_owned()
+        + r#"
 launcher_scope=$own
 status=0
 systemd-run --user --scope --quiet --collect --expand-environment=no --slice="${group##*/}" -- sh -ec '
@@ -319,7 +321,7 @@ if [ "$1" = leaf ]; then test "$status" -eq 137; fi
         let run = format!("oomd-proof-{mode}");
         let out = s.run(&[
             "queue", "exec", "--edit", "--run", &run, "--memory", "64MiB", "--", "sh", "-ec",
-            wrapper, "fixture", mode,
+            &wrapper, "fixture", mode,
         ]);
         assert!(
             s.dir

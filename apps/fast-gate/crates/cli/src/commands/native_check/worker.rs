@@ -33,10 +33,10 @@ pub(super) fn run(
 ) -> Result<Outcome, Failure> {
     let home = fast_gate_home::Home::open(&fast_gate_home::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
-    let (queue, mut warnings) = queue::open_for(&home)?;
+    let (mut queue, mut warnings) = queue::open_for(&home)?;
     warnings.extend(home.warnings().iter().cloned());
     let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
-    match queue.enclosing()? {
+    match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
             Ok(check(ctx.json, reference, loaded, pick, observed, &lease)?
@@ -50,6 +50,11 @@ pub(super) fn run(
         None => {
             let budget = queue.limits.budget(&queue.machine()?)?;
             let limit = cap.strictest(checkout_cap).resolved(&budget);
+            let cold = pick
+                .kind
+                .initial_memory()
+                .min(limit.memory.unwrap_or(u64::MAX));
+            let memory = queue.cold_memory_for_run(cold)?;
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
@@ -62,10 +67,7 @@ pub(super) fn run(
                 ask: Ask {
                     threads_min: 1,
                     threads_max: u32::MAX,
-                    memory: pick
-                        .kind
-                        .initial_memory()
-                        .min(limit.memory.unwrap_or(u64::MAX)),
+                    memory,
                     temp: None,
                     slots: Default::default(),
                     locks: Default::default(),

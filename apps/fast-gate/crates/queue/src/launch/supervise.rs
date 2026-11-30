@@ -7,6 +7,7 @@ use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL};
 use crate::machine::{group, group::GroupWitness, members, procs};
+use crate::scope::{Slice, SliceMemory};
 use crate::store::Store;
 use pressure::SlicePressure;
 use rustix::process::Signal;
@@ -270,15 +271,7 @@ impl Supervisor<'_> {
         {
             self.note(&format!("retired {why}"));
         }
-        if let Some(units) = self.resources.units.take() {
-            for unit in units {
-                match unit.killed() {
-                    Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
-                    Ok(false) => {}
-                    Err(why) => self.trouble(&why),
-                }
-            }
-        }
+        let memory = self.final_memory();
         let _admission = match self.store.admission() {
             Ok(a) => a,
             Err(d) => {
@@ -300,15 +293,36 @@ impl Supervisor<'_> {
             Ok(_) => {}
             Err(d) => self.trouble(&d.cause),
         }
-        if self
-            .ack
-            .line(&format!("end {}", status.into_raw()))
-            .is_err()
-            || self.troubled
-        {
+        if self.ack.end(status, memory.as_ref()).is_err() || self.troubled {
             return 3;
         }
         exit_code(status)
+    }
+
+    fn final_memory(&mut self) -> Option<SliceMemory> {
+        let [held, scope] = self.resources.units.take()?;
+        for unit in [&held, &scope] {
+            match unit.killed() {
+                Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
+                Ok(false) => {}
+                Err(why) => self.trouble(&why),
+            }
+        }
+        let Tree::Slice(dir) = &self.call.tree else {
+            self.trouble("memory evidence has no launcher slice");
+            return None;
+        };
+        let Some(slice) = Slice::from_dir(dir) else {
+            self.trouble("memory evidence has an invalid launcher slice");
+            return None;
+        };
+        match held.final_memory(&slice, &self.resources.scope_owner) {
+            Ok(memory) => Some(memory),
+            Err(why) => {
+                self.trouble(&why);
+                None
+            }
+        }
     }
 }
 

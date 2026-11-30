@@ -225,13 +225,19 @@ fn serial(
     if matches!(finished.0.ended, Ended::Retired(_)) {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    finish(
+    let outcome = finish(
         ctx,
         output,
         (&finished.0, finished.1),
         warnings,
         work.picked.targets.iter().zip(peaks),
-    )
+    )?;
+    let waits = finished.0.handoff_wait.into_iter().map(|mut wait| {
+        let redactor = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter);
+        wait.reason = redactor.apply(&wait.reason);
+        (lease.run().clone(), wait)
+    }).collect();
+    with_handoff_waits(ctx, outcome, waits)
 }
 
 fn request(
@@ -278,7 +284,7 @@ fn request(
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
-    let memory = cold_memory(queue).max(256 << 20).min(ceiling);
+    let memory = queue.cold_memory_for_run(cold_memory(queue).min(ceiling))?;
     Ok((
         Request {
             run: RunId::new(work.run_id)?,
@@ -484,6 +490,30 @@ fn relay(
         printed.stdout = serde_json::to_string_pretty(&doc).map_err(output_fault)? + "\n";
     }
     Ok(printed)
+}
+
+fn with_handoff_waits(
+    ctx: &Ctx<'_>,
+    outcome: Outcome,
+    waits: std::collections::BTreeMap<RunId, fast_gate_queue::launch::HandoffWait>,
+) -> Result<Outcome, Failure> {
+    if waits.is_empty() {
+        return Ok(outcome);
+    }
+    let mut printed = emit::result(ctx.json, &ctx.path[0], Ok(outcome));
+    if ctx.json {
+        let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+        doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
+        printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
+    } else {
+        for (run, wait) in waits {
+            printed.stderr.push_str(&format!(
+                "run {run} retried handoff {} times over {} ms. Last reason: {}\n",
+                wait.retries, wait.wait_ms, wait.reason,
+            ));
+        }
+    }
+    Ok(Outcome::supervised(printed))
 }
 
 fn queue_fault(d: Box<Diagnostic>) -> Failure {

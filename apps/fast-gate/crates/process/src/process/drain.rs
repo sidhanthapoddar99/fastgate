@@ -201,7 +201,7 @@ fn monitor(
         killed_at: None,
         d: Drained::default(),
     };
-    loop_.run(limits.grace, out, err, kill);
+    loop_.run(limits.grace, out, err, kill, Instant::now);
     // An exit that came after the wait stopped watching still hands back its child, so the
     // launcher reaps it with the rest.
     if loop_.d.child.is_none() {
@@ -360,13 +360,14 @@ impl Loop {
         out: &mut dyn FnMut(&str),
         err: &mut dyn FnMut(&str),
         kill: &mut dyn FnMut() -> bool,
+        now: impl Fn() -> Instant,
     ) {
         loop {
             // A deadline is checked before each message, because a child that prints without a
             // pause never lets the channel wait out its timeout; and the exit is looked for first,
             // because it may have come in time behind queued output.
             if let Some(at) = self.deadline
-                && Instant::now() >= at
+                && now() >= at
             {
                 if self.exited.is_none() && self.take_exit(grace, Some(at)) {
                     continue;
@@ -379,16 +380,14 @@ impl Loop {
                     self.d.abandoned = true;
                     return;
                 }
-                self.deadline_passed(kill);
+                self.deadline_passed(kill, &now);
                 continue;
             }
             if self.exited.is_some() && self.open == 0 {
                 return;
             }
             let msg = match self.deadline {
-                Some(at) => self
-                    .rx
-                    .recv_timeout(at.saturating_duration_since(Instant::now())),
+                Some(at) => self.rx.recv_timeout(at.saturating_duration_since(now())),
                 None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match msg {
@@ -398,7 +397,7 @@ impl Loop {
                 Ok(Msg::CaptureFailed(why)) => {
                     self.d.unread.get_or_insert(why);
                     if self.killed_at.is_none() {
-                        self.deadline_passed(kill);
+                        self.deadline_passed(kill, &now);
                     }
                 }
                 Ok(Msg::Closed) => self.open -= 1,
@@ -448,14 +447,14 @@ impl Loop {
 
     /// The cap, or the grace after the exit, passed: the tree is killed, and the loop waits a
     /// last while for its output to close.
-    fn deadline_passed(&mut self, kill: &mut dyn FnMut() -> bool) {
+    fn deadline_passed(&mut self, kill: &mut dyn FnMut() -> bool, now: impl FnOnce() -> Instant) {
         let workload_exec = kill();
         self.d.termination = match (self.exited, workload_exec) {
             (Some(_), _) => Termination::PipeGrace,
             (None, true) => Termination::WorkloadCap,
             (None, false) => Termination::StartupCap,
         };
-        let now = Instant::now();
+        let now = now();
         self.killed_at = Some(now);
         self.deadline = Some(later(now, AFTER_KILL));
     }

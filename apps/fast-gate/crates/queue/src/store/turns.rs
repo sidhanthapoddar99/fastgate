@@ -55,6 +55,10 @@ pub(super) struct PreparedTurn {
 impl Store {
     /// When each project last got a grant. Writes compact oversized old hints.
     pub fn served(&self, _: &Admission) -> fast_gate_diag::Result<BTreeMap<String, u64>> {
+        self.served_locked()
+    }
+
+    pub(super) fn served_locked(&self) -> fast_gate_diag::Result<BTreeMap<String, u64>> {
         Ok(self.read_turns()?.served)
     }
 

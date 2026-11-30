@@ -156,18 +156,29 @@ fn one_queue_lease_covers_build_and_test() {
 cpu = "2"
 
 [step.build]
-command = ["sh", "-c", 'printf "%s\n%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" > build-lease; test -f "$LEDGER/$FASTGATE_LEASE.json"']
+command = ["sh", "lease-proof", "build-lease"]
 
 [target.t]
 runner = "command"
-command = ["sh", "-c", 'printf "%s\n%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" > test-lease; test -f "$LEDGER/$FASTGATE_LEASE.json"']
+command = ["sh", "lease-proof", "test-lease"]
 needs = ["build"]
 "#;
     std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
-    let live = s.runtime().join("fastgate/queue/v1/leases");
+    std::fs::write(
+        s.dir.path().join("lease-proof"),
+        r#"set -eu
+generation=v1
+if [ -f "$QUEUE_ROOT/jobs.activation" ]; then generation=v2; fi
+file="$QUEUE_ROOT/$generation/leases/$FASTGATE_LEASE.json"
+test -f "$file"
+printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
+"#,
+    )
+    .expect("lease proof");
+    let root = s.runtime().join("fastgate/queue");
     let out = s.run_env(
         &["run", "--json"],
-        &[("LEDGER", live.to_str().expect("path"))],
+        &[("QUEUE_ROOT", root.to_str().expect("path"))],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let receipt: Value = serde_json::from_slice(&out.stdout).expect("report");
@@ -177,12 +188,12 @@ needs = ["build"]
     let fields: Vec<_> = built.lines().collect();
     assert_eq!(fields[0], receipt["run_id"]);
     assert!(matches!(fields[1], "1" | "2"), "{built}");
-    let root = live
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("queue root");
-    let store = fast_gate_queue::Store::at(root).expect("queue");
-    let path = live.join(format!("{}.json", fields[0]));
+    let store = crate::common::interrupt::active_store(&root);
+    let path = store
+        .root()
+        .join("leases")
+        .join(format!("{}.json", fields[0]));
+    assert_eq!(std::path::Path::new(fields[2]), path);
     assert!(matches!(
         store.lease_liveness(&path),
         fast_gate_queue::store::Liveness::Dead | fast_gate_queue::store::Liveness::Gone

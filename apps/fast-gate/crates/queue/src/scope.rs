@@ -5,6 +5,7 @@
 
 use crate::machine::{self, Usage};
 use crate::model::RunId;
+use fast_gate_process::process::scope::name as units;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,7 +27,7 @@ pub fn weight(class: crate::model::Class) -> u32 {
     }
 }
 
-/// The start of every unit name fast-gate makes.
+/// The prefix used by leases from earlier fast-gate versions.
 const PREFIX: &str = "fastgate_";
 /// Start monitoring a test's own descendants before the default global 60% threshold.
 #[cfg(test)]
@@ -35,7 +36,7 @@ mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::{MemoryEvents, memory_events, scope_killed_for_launch};
+pub(crate) use oom::{LauncherOom, SliceMemory};
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{
@@ -45,7 +46,7 @@ pub(crate) use ownership::{
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slice {
-    /// The unit name, such as `app-fastgate_19c8f0_3039_19c8f0a2b31_0.slice`.
+    /// The unit name, including the parent slice’s stem.
     pub name: String,
     /// The scope the command runs in.
     pub scope: String,
@@ -53,36 +54,34 @@ pub struct Slice {
 }
 
 impl Slice {
-    /// A new slice for `run`, inside the slice this process runs in, so any limit a caller put
-    /// on that slice binds the run too. Run IDs are unique only within one home, and two IDs can
-    /// map to one name, so the name also holds this process's ID, the time and a count of the
-    /// slices this process made, and no two registrations ever share a slice. A `-` in a
-    /// slice name nests it under another slice, so every character of the run ID other than a
-    /// letter or a digit becomes `_`.
+    /// A new slice for `run`, under the caller's slice so its limits bind the new run.
+    /// A run ID is unique only within one queue. Include the registering process, time
+    /// and sequence in the name's fixed-width component.
     pub fn for_run(run: &RunId) -> Self {
         let own = machine::cgroup::own().ok();
         Self::for_run_at(run, own.as_deref())
     }
 
     pub(crate) fn for_run_at(run: &RunId, own: Option<&Path>) -> Self {
-        let id: String = run
-            .as_str()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let unit = format!(
-            "{PREFIX}{id}_{:x}_{:x}_{n:x}",
+        let key = format!(
+            "{run}/{}/{}/{n}",
             std::process::id(),
             crate::model::now_ms()
         );
+        let unit = units::component('q', &key);
         let (name, rel) = run_placement(own, &unit);
         Self {
-            scope: format!("{}.scope", name.trim_end_matches(".slice")),
+            scope: scope_unit(&name),
             dir: machine::cgroup_dir(&format!("{}/{rel}", manager_root())),
             name,
         }
+    }
+
+    pub(crate) fn validate(&self, run: &RunId) -> Result<(), String> {
+        units::check(&self.name, run.as_str())?;
+        units::check(&self.scope, run.as_str())
     }
 
     /// The slice whose cgroup folder is `dir`, when it is one fast-gate made.
@@ -90,9 +89,9 @@ impl Slice {
         let name = dir.file_name()?.to_str()?;
         let unit = name.strip_suffix(".slice")?;
         let own = unit.rsplit('-').next()?;
-        own.starts_with(PREFIX).then(|| Self {
+        (own.starts_with(PREFIX) || units::is_component(own, 'q')).then(|| Self {
             name: name.to_owned(),
-            scope: format!("{unit}.scope"),
+            scope: scope_unit(name),
             dir: dir.to_path_buf(),
         })
     }
@@ -150,6 +149,12 @@ impl Slice {
         self.dir.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn at_fixture_dir(mut self, dir: PathBuf) -> Self {
+        self.dir = dir;
+        self
+    }
+
     /// Gives the slice a CPU weight before the run starts in it, for this boot only. The kernel
     /// shares a busy CPU between sibling cgroups by weight, so a lighter suite yields to an edit run
     /// beside it. Returns whether systemd took it.
@@ -197,7 +202,7 @@ impl Slice {
         deadline: Instant,
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<[HeldUnit; 2]>, String> {
-        let _monitor = owned.pin(&self.dir)?;
+        let monitor = owned.pin(&self.dir)?;
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(
@@ -207,7 +212,7 @@ impl Slice {
         }
         verify_no_throttle(&self.dir)?;
         oom::verify_monitor(&self.name)?;
-        let slice = HeldUnit::hold_until(&self.dir, Some(deadline))?;
+        let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
     }
 
@@ -302,13 +307,23 @@ fn place(own: &str, unit: &str) -> (String, String) {
     match deepest {
         Some(i) => {
             let stem = parts[i].trim_end_matches(".slice");
-            let name = format!("{stem}-{unit}.slice");
+            let name = units::slice_unit(Some(stem), unit);
             (name.clone(), format!("{}/{name}", parts[..=i].join("/")))
         }
         None => {
-            let name = format!("{unit}.slice");
+            let name = units::slice_unit(None, unit);
             (name.clone(), name)
         }
+    }
+}
+
+fn scope_unit(slice: &str) -> String {
+    let stem = slice.trim_end_matches(".slice");
+    let leaf = stem.rsplit('-').next().expect("a slice component");
+    if units::is_component(leaf, 'q') {
+        format!("{}.scope", units::component('l', slice))
+    } else {
+        format!("{stem}.scope")
     }
 }
 
@@ -393,13 +408,13 @@ mod tests {
         let s = Slice::for_run(&RunId::new("19c8f0-3039-0.x").expect("id"));
         // Only the parent slice's name comes before the last `-`; the run's own part has none.
         let own = s.name.rsplit('-').next().expect("a name");
-        assert!(own.starts_with("fastgate_19c8f0_3039_0_x_"), "{}", s.name);
-        assert_eq!(Slice::from_dir(&s.dir()), Some(s.clone()));
         assert!(
-            !Slice::for_run(&RunId::new("x").expect("id"))
-                .name
-                .ends_with("-fastgate_x.slice")
+            units::is_component(own.trim_end_matches(".slice"), 'q'),
+            "{}",
+            s.name
         );
+        assert_eq!(Slice::from_dir(&s.dir()), Some(s.clone()));
+        assert_eq!(s.scope.len(), 18);
         assert_eq!(
             Slice::from_dir(Path::new("/sys/fs/cgroup/user.slice")),
             None

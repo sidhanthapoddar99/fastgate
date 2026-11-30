@@ -1,5 +1,5 @@
 use super::{Generation, GenerationId, OutputCap, Phase, Store, boot_id};
-use crate::model::{LockMode, RunId, boot_ms};
+use crate::model::{LockMode, Registration, RunId, boot_ms};
 use crate::schedule::Live;
 use fast_gate_diag::Result;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,6 +9,8 @@ use std::path::PathBuf;
 #[derive(Debug)]
 pub(crate) struct OutputDebit {
     pub(crate) generation: GenerationId,
+    pub(crate) producer: Option<Registration>,
+    pub(crate) parent: Option<Registration>,
     pub(crate) project: String,
     pub(crate) checkout: PathBuf,
     pub(crate) readers: BTreeSet<RunId>,
@@ -68,6 +70,8 @@ fn debit(record: Generation, leases: &[Live]) -> Option<OutputDebit> {
     };
     let mut debit = OutputDebit {
         generation: record.id,
+        producer: Some(allocation.producer.clone()),
+        parent: allocation.grant_parent.clone(),
         project: allocation.project.clone(),
         checkout: allocation.checkout.clone(),
         readers: record.manifest.consumers,
@@ -89,6 +93,7 @@ impl OutputDebit {
     pub(crate) fn account_readers(&mut self, leases: &[Live]) {
         for reader in leases.iter().filter(|live| {
             live.lease.ticket.output_bindings.reads.first() == Some(&self.generation)
+                && live.lease.ticket.allocation_parent() == self.parent.as_ref()
         }) {
             self.reader_threads = self
                 .reader_threads

@@ -101,8 +101,9 @@ fn recover(guard: &str) {
             }
             let text = std::fs::read_to_string(entry.path()).ok()?;
             text.lines().find_map(|line| {
-                let (pid, start) = line.strip_prefix("started ")?.split_once(' ')?;
-                Some((pid.parse().ok()?, start.parse().ok()?))
+                // The start line may also name the launcher scope's activation.
+                let mut fields = line.strip_prefix("started ")?.split(' ');
+                Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
             })
         })
         .expect("the runner's acknowledged identity");

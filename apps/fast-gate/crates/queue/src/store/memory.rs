@@ -279,7 +279,9 @@ impl Store {
         victim: &Registration,
         record: &LaunchRecord,
     ) -> std::result::Result<Orphan, String> {
-        self.retire_orphan_with(victim, record, |slice, owner| slice.stop_owned(owner, true))
+        self.retire_orphan_with(victim, record, |slice, owner| {
+            slice.stop_owned(owner, true).is_ok()
+        })
     }
 
     #[cfg(test)]
@@ -291,7 +293,7 @@ impl Store {
     ) -> bool {
         matches!(
             self.retire_orphan_with(victim, record, |slice, owner| {
-                slice.stop_owned_after_pin(owner, after_pin)
+                slice.stop_owned_after_pin(owner, after_pin).is_ok()
             }),
             Ok(Orphan::Retiring)
         )
@@ -346,9 +348,24 @@ impl Store {
         registration: &Registration,
     ) -> Result<crate::disk::ProbeSet> {
         let scan = self.scan()?;
-        Ok(crate::disk::ProbeSet::observe(
-            crate::disk::registered_policies(&scan.leases, registration),
-        ))
+        let own: Vec<_> = crate::disk::registered_policies(&scan.leases, registration).collect();
+        if scan.leases.iter().any(|entry| {
+            entry.lease.ticket.registration() == *registration
+                && entry.lease.ticket.allocation_parent().is_some()
+        }) {
+            let peers: Vec<_> = scan.returned_tickets().collect();
+            let reader = crate::disk::ProbeReader::default();
+            let observed = crate::disk::ProbeSet::for_launch(
+                &reader,
+                own,
+                scan.tickets
+                    .iter()
+                    .chain(&peers)
+                    .filter_map(|t| t.disk.as_ref()),
+            );
+            return Ok(observed);
+        }
+        Ok(crate::disk::ProbeSet::observe(own))
     }
 
     /// An admitted command makes one last read immediately before forking. The same rule is used
@@ -358,7 +375,52 @@ impl Store {
         registration: &Registration,
         watch: &Watch,
         disk: &crate::disk::ProbeSet,
+        inherited: bool,
     ) -> Result<()> {
+        let scan = self.start_inventory(registration, inherited)?;
+        self.check_child_capacity(&scan, registration)?;
+        self.start_floors(registration, watch, disk, &scan)
+    }
+
+    pub(crate) fn assess_handoff(
+        &self,
+        registration: &Registration,
+        watch: &Watch,
+        disk: &crate::disk::ProbeSet,
+    ) -> Result<super::reservation::Selection> {
+        use super::reservation::{Move, Selection};
+
+        let mut scan = self.start_inventory(registration, false)?;
+        let mut selection = self.select_reservation(registration, disk, &mut scan)?;
+        if selection.wait.is_some() {
+            return Ok(selection);
+        }
+        if let Err(d) = self.start_floors(registration, watch, disk, &scan) {
+            if d.code.id != code::WOULD_WAIT.id {
+                return Err(d);
+            }
+            selection = Selection {
+                event: if self
+                    .registered_launch(registration)?
+                    .reservation
+                    .is_some_and(|state| {
+                        matches!(
+                            state,
+                            super::reservation::Reservation::Reserved
+                                | super::reservation::Reservation::Reacquired
+                        )
+                    }) {
+                    Some(Move::Return)
+                } else {
+                    None
+                },
+                wait: Some(d),
+            };
+        }
+        Ok(selection)
+    }
+
+    fn start_inventory(&self, registration: &Registration, inherited: bool) -> Result<super::Scan> {
         if let Some(why) = self.retirement_for(registration)? {
             return Err(Box::new(Diagnostic::error(&code::FLOOR_BROKEN, why)));
         }
@@ -369,6 +431,19 @@ impl Store {
             )));
         }
         let scan = self.scan()?;
+        if inherited {
+            self.verify_inherited(&scan, registration)?;
+        }
+        Ok(scan)
+    }
+
+    fn start_floors(
+        &self,
+        registration: &Registration,
+        watch: &Watch,
+        disk: &crate::disk::ProbeSet,
+        scan: &super::Scan,
+    ) -> Result<()> {
         disk.check_with(
             crate::disk::registered_policies(&scan.leases, registration),
             &scan.disk_reserves,

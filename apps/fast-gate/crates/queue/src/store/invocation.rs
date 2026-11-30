@@ -14,6 +14,27 @@ use std::path::{Path, PathBuf};
 mod recovery;
 
 impl JobLedger {
+    pub(super) fn has_live_coordinator(&self) -> Result<bool> {
+        for path in super::entries::list_where(self.root(), |p| {
+            p.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("invocation-") && name.ends_with(".json"))
+        })? {
+            let Some(bytes) = read_small(&path)? else {
+                continue;
+            };
+            let invocation: Invocation =
+                serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
+            if invocation.phase() != &Phase::Drained
+                && invocation.boot == boot_id()?
+                && self.coordinator_live(&invocation)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Register the current coordinator and pin its checkout before creating jobs.
     pub fn register_invocation(&self, run: RunId, checkout: &Path) -> Result<Registration> {
         let checkout = checkout

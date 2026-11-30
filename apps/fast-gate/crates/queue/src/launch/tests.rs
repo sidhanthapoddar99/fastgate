@@ -85,13 +85,13 @@ fn full_width(store: &Store, root: &Path) -> fast_gate_diag::Result<Lease> {
     fixture_queue(store).admit(fixture_request(root, run, 2), Wait::No, &mut |_| {})
 }
 
-struct Monitor<'a> {
+pub(super) struct Monitor<'a> {
     slice: &'a Slice,
-    owner: SliceOwnership,
+    pub(super) owner: SliceOwnership,
 }
 
 impl<'a> Monitor<'a> {
-    fn accepted(slice: &'a Slice, ack: &str, cap: u64, weight: u32) -> Self {
+    pub(super) fn accepted(slice: &'a Slice, ack: &str, cap: u64, weight: u32) -> Self {
         let owner = slice
             .create(ack, cap, weight)
             .expect("systemd accepted the unit");
@@ -110,7 +110,7 @@ impl<'a> Monitor<'a> {
 
 impl Drop for Monitor<'_> {
     fn drop(&mut self) {
-        self.slice.stop_owned(&self.owner, false);
+        let _ = self.slice.stop_owned(&self.owner, false);
     }
 }
 
@@ -534,7 +534,7 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         foreground: None,
         warnings: Vec::new(),
     };
-    let settled = with_blocked_pin(|end| started.settle(Some(end)));
+    let settled = with_blocked_pin(|end| started.settle(Some(end), None, None, &|| false));
     let fault = settled.expect_err("no retirement proof after a pin timeout");
     assert!(fault.cause.contains("deadline elapsed"), "{fault:?}");
 }
