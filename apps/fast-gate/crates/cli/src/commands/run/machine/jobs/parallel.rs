@@ -5,7 +5,7 @@ mod report;
 use super::{Driver, Launching, Leaf, Prepared, fault, output_fault, reports, staging};
 use crate::frame::{LogDirectory, TargetJob};
 use fast_gate_config::JobId;
-use fast_gate_diag::Diagnostic;
+use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::jobs::{
     invocation::Close,
     lifecycle::{AdmittedJob, Verdict},
@@ -511,9 +511,9 @@ impl Batch {
 
 impl Leaf {
     fn part(self) -> Result<Settled, Failure> {
-        let ended = &self.retired.finished().ended;
-        let result = match ended {
-            Ended::Exited(status) if self.retired.finished().left == 0 => {
+        let receipt = self.retired.finished();
+        let result = match &receipt.ended {
+            Ended::Exited(status) if receipt.left == 0 => {
                 let exit = status
                     .code()
                     .and_then(|code| u8::try_from(code).ok())
@@ -525,7 +525,7 @@ impl Leaf {
                         &self.target,
                         exit,
                         self.warnings,
-                        self.retired.finished().temp,
+                        receipt.temp.clone(),
                     )?;
                     let rows = packet.worker.document["targets"][0]["parts"].as_array();
                     let expected = rows.is_some_and(|rows| {
@@ -539,8 +539,7 @@ impl Leaf {
                     }
                     Ok(packet)
                 });
-                let measured =
-                    fast_gate_queue::history::MeasuredRun::exited(self.retired.finished());
+                let measured = fast_gate_queue::history::MeasuredRun::exited(receipt);
                 let job = self.retired.finish(reports::verdict(&packet))?;
                 let packet = packet?;
                 super::record_verified(self.history, measured, &job, &packet);
@@ -549,7 +548,13 @@ impl Leaf {
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),
             Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),
             Ended::NotRun(reason) => Settled::NotRun(reason.clone()),
-            Ended::Retired(reason) => Settled::Unjudged(fault(reason)),
+            Ended::Retired(reason) => {
+                let mut fault = Diagnostic::error(&code::COMMAND_NOT_RUN, reason);
+                if let Some(usage) = &receipt.temp {
+                    fault.notes.push(usage.summary());
+                }
+                Settled::Unjudged(fault.into())
+            }
             _ => Settled::Unjudged(fault("the part has no verified worker report")),
         };
         self.retired

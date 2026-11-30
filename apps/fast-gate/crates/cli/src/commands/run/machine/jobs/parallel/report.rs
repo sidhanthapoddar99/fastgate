@@ -259,6 +259,11 @@ impl Merge {
             row["status"] = json!("unjudged");
             row["reason"] = json!("could_not_run");
         }
+        if let Some(usage) = packet.unmeasured_temp() {
+            row["tmpfs"] = json!(usage);
+            let name = row["name"].as_str().unwrap_or_default();
+            let _ = writeln!(self.lines, "    part {name}: {}", usage.summary());
+        }
         self.exit = self.exit.max(packet.exit);
         self.bytes = self
             .bytes
@@ -403,8 +408,13 @@ mod tests {
         let mut merged = Merge::default();
         merged.judged(part(0, false, 1)).unwrap();
         let missed = Settled::Judged(Box::new(part(3, true, 0)));
-        assert_eq!(missed.completion(), fast_gate_run::session::graph::Completion::Unjudged);
-        let Settled::Judged(packet) = missed else { unreachable!() };
+        assert_eq!(
+            missed.completion(),
+            fast_gate_run::session::graph::Completion::Unjudged
+        );
+        let Settled::Judged(packet) = missed else {
+            unreachable!()
+        };
         let row = merged.judged(*packet).unwrap();
         assert_eq!(row["status"], "unjudged");
         assert_eq!(merged.exit, 3);

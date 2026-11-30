@@ -9,7 +9,7 @@
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
 use crate::bounded_io::MAX_BYTES;
-use crate::launch::{Ended, Finished};
+use crate::launch::{Ended, Finished, TempUsage};
 use crate::model::{Class, FORMAT, TempLimits};
 use crate::store::{Store, io, make_dir, read_small};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -61,10 +61,7 @@ impl MeasuredRun {
         }
         Some(Self(Sample {
             measured: finished.measured?,
-            temp_peaks: finished.temp.map(|usage| TempLimits {
-                tmpdir: usage.tmpdir_peak_bytes,
-                scratch: usage.scratch_peak_bytes,
-            }),
+            temp_peaks: finished.temp.as_ref().and_then(TempUsage::complete_peaks),
             rest: Map::new(),
         }))
     }
@@ -183,10 +180,7 @@ impl Store {
         else {
             return Ok(());
         };
-        let temp_peaks = finished.temp.map(|usage| TempLimits {
-            tmpdir: usage.tmpdir_peak_bytes,
-            scratch: usage.scratch_peak_bytes,
-        });
+        let temp_peaks = finished.temp.as_ref().and_then(TempUsage::complete_peaks);
         self.record_sample(project, target, class, measured, temp_peaks)
     }
 
@@ -468,13 +462,13 @@ mod tests {
             measured: Some(m(64 * MIB, 2)),
             left: 0,
             warnings: Vec::new(),
-            temp: Some(crate::launch::TempUsage {
-                tmpdir_peak_bytes: 4 * MIB,
-                scratch_peak_bytes: 32 * MIB,
-                shmem_peak_bytes: None,
-                tmpdir_limit_bytes: TempLimits::COLD.tmpdir,
-                scratch_limit_bytes: TempLimits::COLD.scratch,
-            }),
+            temp: TempUsage::from_line(&format!(
+                "{} {} - {} {}",
+                4 * MIB,
+                32 * MIB,
+                TempLimits::COLD.tmpdir,
+                TempLimits::COLD.scratch,
+            )),
             unmeasured: None,
         };
         store
@@ -505,6 +499,37 @@ mod tests {
                 .unwrap(),
             (COLD, TempLimits::COLD)
         );
+    }
+
+    #[test]
+    fn unmeasured_temporary_peaks_keep_cold_caps_and_measured_memory() {
+        use std::os::unix::process::ExitStatusExt;
+        const COLD: u64 = 4096 << 20;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let finished = Finished {
+            ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
+            wall_ms: 2,
+            measured: Some(m(64 << 20, 2)),
+            left: 0,
+            warnings: Vec::new(),
+            temp: TempUsage::from_line(concat!(
+                "0 1024 8192 1073741824 268435456 ",
+                r#"[{"kind":"tmpdir","root":"/tmp/root","first_unreadable_path":"/tmp/root/private","charged_bytes":4294967296,"charge_source":"memory_max"}]"#,
+            )),
+            unmeasured: None,
+        };
+        assert!(finished.temp.as_ref().unwrap().has_unmeasured_root());
+        let sample = MeasuredRun::exited(&finished).unwrap().0;
+        assert_eq!(sample.measured, finished.measured.unwrap());
+        assert!(sample.temp_peaks.is_none());
+        store
+            .record_finished_run("p", "part", Class::Suite, &finished)
+            .unwrap();
+        let history = store.workload_history("p", "part", Class::Suite).unwrap();
+        assert_eq!(history.peaks.runs.len(), 1);
+        assert!(history.peaks.runs[0].temp_peaks.is_none());
+        assert_eq!(history.resources(COLD).1, TempLimits::COLD);
     }
 
     #[test]

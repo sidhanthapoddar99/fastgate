@@ -3,11 +3,14 @@
 
 mod claim;
 mod tree;
+mod usage;
 
 use claim::Claim;
+pub use usage::TempUsage;
+use usage::{ChargeSource, Root};
 
 use crate::machine::{self, procs};
-use crate::model::{FORMAT, Registration};
+use crate::model::{FORMAT, Registration, TempLimits};
 use crate::store::{Presence, populated};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
@@ -49,60 +52,23 @@ impl Owner {
     }
 }
 
-/// Peaks sampled while the run owned its temporary files. The kernel's shmem value includes
-/// charged pages from unlinked files and other shared memory objects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct TempUsage {
-    pub tmpdir_peak_bytes: u64,
-    pub scratch_peak_bytes: u64,
-    pub shmem_peak_bytes: Option<u64>,
-    pub tmpdir_limit_bytes: u64,
-    pub scratch_limit_bytes: u64,
+pub(super) struct TempBudget {
+    limits: TempLimits,
+    charged_bytes: u64,
+    charge_source: ChargeSource,
 }
 
-impl TempUsage {
-    pub(super) fn from_line(rest: &str) -> Option<Self> {
-        let values: Vec<_> = rest.split_whitespace().collect();
-        let [tmp, scratch, shmem, tmp_limit, scratch_limit] = values.as_slice() else {
-            return None;
-        };
-        Some(Self {
-            tmpdir_peak_bytes: tmp.parse().ok()?,
-            scratch_peak_bytes: scratch.parse().ok()?,
-            shmem_peak_bytes: match *shmem {
-                "-" => None,
-                s => Some(s.parse().ok()?),
-            },
-            tmpdir_limit_bytes: tmp_limit.parse().ok()?,
-            scratch_limit_bytes: scratch_limit.parse().ok()?,
-        })
-    }
-
-    pub(super) fn line(self) -> String {
-        let shmem = self
-            .shmem_peak_bytes
-            .map_or_else(|| "-".to_owned(), |n| n.to_string());
-        format!(
-            "tmpfs {} {} {shmem} {} {}",
-            self.tmpdir_peak_bytes,
-            self.scratch_peak_bytes,
-            self.tmpdir_limit_bytes,
-            self.scratch_limit_bytes
-        )
-    }
-
-    pub fn summary(self) -> String {
-        let bytes = crate::bytes;
-        let shmem = self
-            .shmem_peak_bytes
-            .map_or_else(|| "unmeasured".to_owned(), bytes);
-        format!(
-            "tmpfs peaks: TMPDIR {} of {}, runner scratch {} of {}, cgroup shmem {shmem}",
-            bytes(self.tmpdir_peak_bytes),
-            bytes(self.tmpdir_limit_bytes),
-            bytes(self.scratch_peak_bytes),
-            bytes(self.scratch_limit_bytes),
-        )
+impl TempBudget {
+    pub(super) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
+        let (charged_bytes, charge_source) = memory_max
+            .map_or((grant, ChargeSource::Lease), |max| {
+                (max, ChargeSource::MemoryMax)
+            });
+        Self {
+            limits,
+            charged_bytes,
+            charge_source,
+        }
     }
 }
 
@@ -113,6 +79,7 @@ pub(super) struct TempRun {
     _lock: File,
     claim: Claim,
     usage: TempUsage,
+    budget: TempBudget,
 }
 
 impl TempRun {
@@ -135,7 +102,7 @@ impl TempRun {
         root: &Path,
         registration: Registration,
         owner: Owner,
-        limits: crate::model::TempLimits,
+        budget: TempBudget,
     ) -> io::Result<Self> {
         let handle = tree::open_dir(root)?;
         check_private(&handle)?;
@@ -151,13 +118,7 @@ impl TempRun {
         for name in [DATA, SCRATCH] {
             fs::mkdirat(&directory, name, Mode::RWXU)?;
         }
-        let usage = TempUsage {
-            tmpdir_peak_bytes: 0,
-            scratch_peak_bytes: 0,
-            shmem_peak_bytes: None,
-            tmpdir_limit_bytes: limits.tmpdir,
-            scratch_limit_bytes: limits.scratch,
-        };
+        let usage = TempUsage::new(budget.limits.tmpdir, budget.limits.scratch);
         Ok(Self {
             path: root.join(claim.name()),
             root: handle,
@@ -165,6 +126,7 @@ impl TempRun {
             _lock: lock,
             claim,
             usage,
+            budget,
         })
     }
 
@@ -175,35 +137,35 @@ impl TempRun {
     }
 
     pub(super) fn sample(&mut self) -> io::Result<Option<String>> {
-        let limit = self.usage.tmpdir_limit_bytes;
-        let used = match tree::subdir(&self.directory, OsStr::new(DATA)) {
-            Ok(data) => tree::allocated(&data, limit)?,
-            Err(rustix::io::Errno::NOENT) => 0,
-            Err(e) => return Err(e.into()),
-        };
-        self.usage.tmpdir_peak_bytes = self.usage.tmpdir_peak_bytes.max(used);
-        let scratch = self.usage.scratch_limit_bytes;
-        let used_scratch = registered_usage(&self.directory, scratch)?;
-        self.usage.scratch_peak_bytes = self.usage.scratch_peak_bytes.max(used_scratch);
+        let tmpdir = self.sample_tmpdir();
+        let scratch =
+            registered_usage(&self.directory, &self.path, self.usage.scratch_limit_bytes)?;
         self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(self.claim.owner.shmem());
-        Ok(exceeded("TMPDIR", used, limit)
-            .or_else(|| exceeded("runner scratch", used_scratch, scratch)))
+        let charge = self.budget.charged_bytes;
+        let source = self.budget.charge_source;
+        // The existing reservation covers either root. A charge is not a measured cap breach.
+        let tmp_over = self.usage.record(Root::Tmpdir, tmpdir, charge, source);
+        let scratch_over = self
+            .usage
+            .record(Root::RunnerScratch, scratch, charge, source);
+        Ok(tmp_over.or(scratch_over))
     }
 
-    pub(super) fn finish(&self) -> io::Result<TempUsage> {
+    fn sample_tmpdir(&self) -> tree::Sample {
+        let root = self.path.join(DATA);
+        let mut sample = tree::Sample::default();
+        match tree::subdir(&self.directory, OsStr::new(DATA)) {
+            Ok(data) => sample.walk(&data, &root, self.usage.tmpdir_limit_bytes),
+            Err(rustix::io::Errno::NOENT) => {}
+            Err(_) => sample.unreadable(&root, &root),
+        }
+        sample
+    }
+
+    pub(super) fn finish(self) -> io::Result<TempUsage> {
         self.claim.remove(&self.root)?;
         Ok(self.usage)
     }
-}
-
-fn exceeded(name: &str, used: u64, cap: u64) -> Option<String> {
-    (used > cap).then(|| {
-        format!(
-            "{name} memory cap exceeded: sampled {} against {}",
-            crate::bytes(used),
-            crate::bytes(cap)
-        )
-    })
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -316,11 +278,22 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
     file.write_all(path.as_os_str().as_encoded_bytes())
 }
 
-fn registered_usage(parent: &OwnedFd, limit: u64) -> io::Result<u64> {
-    let scratch = tree::subdir(parent, OsStr::new(SCRATCH))?;
-    let mut total = 0u64;
-    for record in Dir::read_from(&scratch)? {
-        let record = record?;
+fn registered_usage(parent: &OwnedFd, control: &Path, limit: u64) -> io::Result<tree::Sample> {
+    let mut sample = tree::Sample::default();
+    let registry = control.join(SCRATCH);
+    let Ok(scratch) = tree::subdir(parent, OsStr::new(SCRATCH)) else {
+        sample.unreadable(&registry, &registry);
+        return Ok(sample);
+    };
+    let Ok(records) = Dir::read_from(&scratch) else {
+        sample.unreadable(&registry, &registry);
+        return Ok(sample);
+    };
+    for record in records {
+        let Ok(record) = record else {
+            sample.unreadable(&registry, &registry);
+            break;
+        };
         if !matches!(
             record.file_type(),
             FileType::RegularFile | FileType::Unknown
@@ -328,28 +301,54 @@ fn registered_usage(parent: &OwnedFd, limit: u64) -> io::Result<u64> {
             continue;
         }
         let name = OsStr::from_bytes(record.file_name().to_bytes());
-        let Some(file) = open_small(&scratch, name)? else {
-            continue;
-        };
-        let bytes = crate::bounded_io::bytes(file, 4096, crate::bounded_io::READ_TIMEOUT)?;
-        let path = Path::new(OsStr::from_bytes(&bytes));
-        if !path.is_absolute() || path.file_name() != Some(name) {
-            continue;
+        match measure_registered(&mut sample, &scratch, name, limit) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                sample.unreadable(&registry, &registry.join(name));
+            }
+            Err(error) => return Err(error),
         }
-        let dir = match tree::open_dir(path) {
-            Ok(dir) => dir,
-            Err(rustix::io::Errno::NOENT) => continue,
-            Err(e) => return Err(e.into()),
-        };
-        if !is_tmpfs(&dir)? || open_small(&dir, OsStr::new(CLAIM))?.is_none() {
-            continue;
-        }
-        total = total.saturating_add(tree::allocated(&dir, limit.saturating_sub(total))?);
-        if total > limit {
+        if sample.bytes > limit {
             break;
         }
     }
-    Ok(total)
+    Ok(sample)
+}
+
+fn measure_registered(
+    sample: &mut tree::Sample,
+    registry: &OwnedFd,
+    name: &OsStr,
+    limit: u64,
+) -> io::Result<()> {
+    let Some(file) = open_small(registry, name)? else {
+        return Ok(());
+    };
+    let bytes = crate::bounded_io::bytes(file, 4096, crate::bounded_io::READ_TIMEOUT)?;
+    let path = Path::new(OsStr::from_bytes(&bytes));
+    if !path.is_absolute() || path.file_name() != Some(name) {
+        return Ok(());
+    }
+    let dir = match tree::open_dir(path) {
+        Ok(dir) => dir,
+        Err(rustix::io::Errno::NOENT) => return Ok(()),
+        Err(_) => {
+            sample.unreadable(path, path);
+            return Ok(());
+        }
+    };
+    if !is_tmpfs(&dir)? {
+        return Ok(());
+    }
+    match open_small(&dir, OsStr::new(CLAIM)) {
+        Ok(Some(_)) => sample.walk(&dir, path, limit),
+        Ok(None) => {}
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            sample.unreadable(path, path);
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(())
 }
 
 #[cfg(test)]
