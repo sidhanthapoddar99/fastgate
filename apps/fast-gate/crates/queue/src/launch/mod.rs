@@ -15,6 +15,7 @@
 
 mod ack;
 mod handoff;
+mod job;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
@@ -23,6 +24,7 @@ mod wait;
 mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
+pub use job::RetiredJob;
 pub use launcher::launcher;
 use watch::StartWindow;
 pub(crate) use watch::start_block;
@@ -30,7 +32,6 @@ pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 
 use crate::history::Measured;
-use crate::jobs::lifecycle::AdmittedJob;
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
 use crate::scope::{self, Slice, SliceOwnership};
@@ -143,26 +144,6 @@ pub struct Finished {
     pub temp: Option<TempUsage>,
     /// Why `measured` is `None`, when that is known.
     pub unmeasured: Option<String>,
-}
-
-impl AdmittedJob {
-    /// Launch this exact lease under the job deadline. The caller supplies its verified input
-    /// identity, which must match the frozen job before the launcher is created.
-    pub fn launch(
-        &mut self,
-        input: &str,
-        argv: &[OsString],
-        setup: impl FnOnce(&mut Command),
-    ) -> fast_gate_diag::Result<Launch> {
-        let deadline = self.0.store.job_deadline(&self.grant().registration)?;
-        self.0.launch_with_creator(
-            argv,
-            StartWait::Until(deadline),
-            Some(input),
-            setup,
-            Slice::create,
-        )
-    }
 }
 
 impl Lease {

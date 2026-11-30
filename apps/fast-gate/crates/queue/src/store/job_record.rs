@@ -1,9 +1,9 @@
 //! Every job transition reads and writes its record under the verified v2 admission lock.
 
 use super::activation::{durable, encode, publish_new};
-use super::{Admission, JobLedger, Store, StoreKind};
+use super::{Admission, JobLedger, LaunchRecord, Stage, Store, StoreKind};
 use super::{boot_id, io, read_small};
-use crate::jobs::lifecycle::{Handoff, Job, Move, OwnedGrant, Phase};
+use crate::jobs::lifecycle::{Handoff, Job, Move, OwnedGrant, Phase, Verdict};
 use crate::model::{self, Registration, RunId, boot_ms};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use fast_gate_home::atomic;
@@ -299,6 +299,57 @@ impl Store {
             Move::Started(registration, receipt),
         )?;
         Ok(())
+    }
+
+    pub(crate) fn record_job_without_launch(
+        &self,
+        registration: &Registration,
+        why: String,
+    ) -> Result<Job> {
+        let a = self.admission()?;
+        let Some((ledger, job)) = self.granted_job(registration)? else {
+            return Err(refused(&registration.run, "its job record disappeared"));
+        };
+        let record = self.registered_launch(registration)?;
+        let mut empty = LaunchRecord::admitted();
+        empty.boot_id = Some(boot_id()?.into());
+        empty.registered = Some(registration.seq);
+        if record != empty {
+            return Err(refused(job.id(), "a launch may already own this grant"));
+        }
+        ledger.advance_job(
+            &a,
+            job.id(),
+            job.invocation(),
+            Move::NoLaunch(registration, why),
+        )
+    }
+
+    /// Persist the result while the starter still holds the charge from verified settlement.
+    pub(crate) fn record_job_retirement(
+        &self,
+        registration: &Registration,
+        receipt: &str,
+        proof: &crate::Finished,
+        report: Verdict,
+    ) -> Result<Job> {
+        let a = self.admission()?;
+        let Some((ledger, job)) = self.granted_job(registration)? else {
+            return Err(refused(&registration.run, "its job record disappeared"));
+        };
+        let record = self.registered_launch(registration)?;
+        if record.stage != Stage::Ended || record.ack.as_deref() != Some(receipt) {
+            return Err(refused(
+                job.id(),
+                "the retirement proof does not own this launch",
+            ));
+        }
+        ledger.advance_job(
+            &a,
+            job.id(),
+            job.invocation(),
+            Move::Complete(registration, report, proof),
+        )
     }
 
     /// Bind the exact registration and resolved grant while admission still owns the lease.

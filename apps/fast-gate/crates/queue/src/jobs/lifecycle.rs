@@ -47,6 +47,8 @@ pub enum Handoff {
 pub enum Verdict {
     Pass,
     Fail,
+    NotRun(String),
+    Stopped(String),
     Unjudged(String),
 }
 
@@ -75,6 +77,8 @@ pub enum Move<'a> {
     Report(&'a Registration, Verdict),
     Close(String),
     Retired(&'a Registration, &'a Finished),
+    Complete(&'a Registration, Verdict, &'a Finished),
+    NoLaunch(&'a Registration, String),
 }
 
 impl Job {
@@ -159,6 +163,10 @@ impl Job {
             Move::Report(registration, report) => self.report(registration, report),
             Move::Close(reason) => self.close(reason),
             Move::Retired(registration, proof) => self.retired(registration, proof),
+            Move::Complete(registration, report, proof) => {
+                self.complete(registration, &report, proof)
+            }
+            Move::NoLaunch(registration, why) => self.no_launch(registration, why),
             _ => None,
         };
         let Some(next) = next else {
@@ -244,13 +252,12 @@ impl Job {
     }
 
     fn close(&self, reason: String) -> Option<Phase> {
-        let report = Verdict::Unjudged(reason);
         match &self.phase {
-            Phase::Blocked | Phase::Waiting => Some(Phase::Done(report)),
+            Phase::Blocked | Phase::Waiting => Some(Phase::Done(Verdict::NotRun(reason))),
             Phase::Admitted { lease, .. } | Phase::Running(lease) | Phase::Ending { lease, .. } => {
                 Some(Phase::Ending {
                     lease: lease.clone(),
-                    report,
+                    report: Verdict::Unjudged(reason),
                 })
             }
             Phase::Done(_) => None,
@@ -263,15 +270,49 @@ impl Job {
         };
         (lease.registration == *registration).then(|| Phase::Done(judge(report, proof)))
     }
+
+    fn no_launch(&self, registration: &Registration, why: String) -> Option<Phase> {
+        let Phase::Admitted {
+            lease,
+            handoff: Handoff::Pending,
+        } = &self.phase
+        else {
+            return None;
+        };
+        (lease.registration == *registration).then_some(Phase::Done(Verdict::NotRun(why)))
+    }
+
+    fn complete(
+        &self,
+        registration: &Registration,
+        report: &Verdict,
+        proof: &Finished,
+    ) -> Option<Phase> {
+        let lease = self.owned_grant()?;
+        if lease.registration != *registration {
+            return None;
+        }
+        Some(match &self.phase {
+            Phase::Ending { report, .. } => Phase::Done(judge(report, proof)),
+            Phase::Running(_) => Phase::Done(judge(report, proof)),
+            _ => Phase::Done(judge(
+                &Verdict::Unjudged("the job has no verified exec receipt".into()),
+                proof,
+            )),
+        })
+    }
 }
 
 fn judge(report: &Verdict, proof: &Finished) -> Verdict {
-    if let Verdict::Unjudged(_) = report {
-        return report.clone();
-    }
+    let reason = || match report {
+        Verdict::Unjudged(why) => why.clone(),
+        _ => "the job was cancelled".into(),
+    };
     match &proof.ended {
-        Ended::NotRun(why) | Ended::Retired(why) => Verdict::Unjudged(why.clone()),
-        Ended::Cancelled(_) => Verdict::Unjudged("the job was cancelled".into()),
+        Ended::NotRun(why) => Verdict::NotRun(why.clone()),
+        Ended::Retired(why) => Verdict::Unjudged(why.clone()),
+        Ended::Cancelled(None) => Verdict::NotRun(reason()),
+        Ended::Cancelled(Some(_)) => Verdict::Stopped(reason()),
         Ended::Exited(exit) if exit.success() && proof.left == 0 && *report == Verdict::Pass => {
             Verdict::Pass
         }
@@ -280,6 +321,7 @@ fn judge(report: &Verdict, proof: &Finished) -> Verdict {
         {
             Verdict::Fail
         }
+        Ended::Exited(_) if matches!(report, Verdict::Unjudged(_)) => report.clone(),
         Ended::Exited(_) => {
             Verdict::Unjudged("the worker verdict and retirement evidence disagree".into())
         }

@@ -120,7 +120,7 @@ fn closing_an_admitted_job_fences_the_gate_and_keeps_the_grant_until_retired() {
     assert!(!job.advance(Move::Started(&registration, "receipt"), 4));
     let proof = finished(Ended::Cancelled(None), 0);
     assert!(job.advance(Move::Retired(&registration, &proof), 5));
-    assert_eq!(job.result(), Some(&Verdict::Unjudged("cancelled".into())));
+    assert_eq!(job.result(), Some(&Verdict::NotRun("cancelled".into())));
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn closing_before_the_grant_is_terminal_without_a_worker() {
             assert!(job.advance(Move::Ready, 1));
         }
         assert!(job.advance(Move::Close("deadline elapsed".into()), 20));
-        assert!(matches!(job.result(), Some(Verdict::Unjudged(_))));
+        assert!(matches!(job.result(), Some(Verdict::NotRun(_))));
         assert!(!job.advance(Move::Grant(lease), 21));
     }
 }

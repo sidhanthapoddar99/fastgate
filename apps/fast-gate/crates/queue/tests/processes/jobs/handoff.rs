@@ -1,9 +1,9 @@
 use super::{helper, serial};
 use fast_gate_queue::jobs::invocation::Close;
-use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Handoff, Phase};
+use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Handoff, Phase, Verdict};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
-use fast_gate_queue::{Class, Ended, Launch, Queue, RunId};
+use fast_gate_queue::{Class, Ended, Launch, Queue, RunId, RunState};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,7 @@ fn admitted(root: &Path) -> (Queue, JobLedger, Registration, AdmittedJob) {
 fn the_live_launcher_checks_the_input_and_consumes_one_handoff() {
     let _one = serial();
     let dir = tempfile::tempdir().unwrap();
-    let (_, ledger, invocation, mut job) = admitted(dir.path());
+    let (queue, ledger, invocation, mut job) = admitted(dir.path());
     let run = job.grant().registration.run;
     let argv = ["touch".into(), dir.path().join("ran").into_os_string()];
     assert!(
@@ -54,16 +54,23 @@ fn the_live_launcher_checks_the_input_and_consumes_one_handoff() {
     let Launch::Started(started) = job.launch("view", &argv, |_| {}).unwrap() else {
         panic!("unexpected cancellation");
     };
-    assert!(matches!(started.wait().unwrap().ended, Ended::Exited(exit) if exit.success()));
-    assert!(dir.path().join("ran").is_file());
-    assert_eq!(
-        ledger.job(&run, &invocation).unwrap().phase(),
-        &Phase::Running(job.grant())
-    );
+    helper::command_pid(&started);
     assert!(
         job.launch("view", &argv, |_| panic!("replayed handoff"))
             .is_err()
     );
+    let retired = job.retire(*started).expect("exact worker retirement");
+    assert!(matches!(retired.finished().ended, Ended::Exited(exit) if exit.success()));
+    assert!(dir.path().join("ran").is_file());
+    assert_eq!(queue.store.state(&run).unwrap(), Some(RunState::Running));
+    assert!(ledger.job(&run, &invocation).unwrap().result().is_none());
+
+    let completed = retired
+        .finish(Verdict::Pass)
+        .expect("publish judged result");
+    assert_eq!(completed.result(), Some(&Verdict::Pass));
+    assert_eq!(ledger.job(&run, &invocation).unwrap(), completed);
+    assert!(queue.store.state(&run).unwrap().is_none());
 }
 
 #[test]
@@ -98,10 +105,10 @@ fn closing_a_reserved_but_memory_blocked_handoff_keeps_the_payload_gated() {
     ledger
         .close_invocation(&invocation, Close::Stop("test closes first".into()))
         .unwrap();
-    assert!(matches!(
-        started.wait().unwrap().ended,
-        Ended::Cancelled(None)
-    ));
+    let retired = job.retire(*started).expect("verified non-start");
+    assert!(matches!(retired.finished().ended, Ended::Cancelled(None)));
+    let closed = retired.finish(Verdict::Pass).unwrap();
+    assert!(matches!(closed.result(), Some(Verdict::NotRun(_))));
     assert!(!marker.exists());
 }
 
@@ -120,8 +127,52 @@ fn a_handoff_that_won_can_only_be_stopped_as_started() {
     ledger
         .close_invocation(&invocation, Close::Stop("test closes after exec".into()))
         .unwrap();
+    let retired = job.retire(*started).expect("verified stop");
     assert!(matches!(
-        started.wait().unwrap().ended,
+        retired.finished().ended,
         Ended::Cancelled(Some(_))
     ));
+    let closed = retired.finish(Verdict::Pass).unwrap();
+    assert!(matches!(closed.result(), Some(Verdict::Stopped(_))));
+}
+
+#[test]
+fn an_unreadable_retirement_cannot_publish_any_worker_verdict() {
+    let _one = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let (q, ledger, invocation, mut job) = admitted(dir.path());
+    let run = job.grant().registration.run;
+    let Launch::Started(started) = job.launch("view", &["true".into()], |_| {}).unwrap() else {
+        panic!("unexpected cancellation");
+    };
+    helper::command_pid(&started);
+    let record = q.store.launch_record(&run).unwrap().unwrap();
+    let receipt = q.store.root().join("launch").join(record.ack.unwrap());
+    std::fs::write(&receipt, "bad receipt").unwrap();
+    let fault = job.retire(*started).expect_err("no verified retirement");
+    assert!(fault.cause.contains("acknowledgement"), "{fault}");
+    assert!(ledger.job(&run, &invocation).unwrap().result().is_none());
+}
+
+#[test]
+fn a_closed_grant_with_no_launch_gets_a_verified_non_start() {
+    let _one = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let (q, ledger, invocation, mut job) = admitted(dir.path());
+    let run = job.grant().registration.run;
+    ledger
+        .close_invocation(&invocation, Close::Stop("before launch".into()))
+        .unwrap();
+    assert!(matches!(
+        job.launch("view", &["true".into()], |_| panic!("closed"))
+            .unwrap(),
+        Launch::Cancelled
+    ));
+    assert_eq!(q.store.state(&run).unwrap(), Some(RunState::Running));
+    let done = job.finish_unstarted("before launch".into()).unwrap();
+    assert_eq!(
+        done.result(),
+        Some(&Verdict::NotRun("before launch".into()))
+    );
+    assert!(q.store.state(&run).unwrap().is_none());
 }
