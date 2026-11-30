@@ -201,6 +201,70 @@ fn a_fallback_checks_full_units_for_unowned_paths_inside_or_outside_the_project(
 }
 
 #[test]
+fn coverage_only_suppresses_a_fallback_with_an_equivalent_full_check() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let project = root.join("fast-gate.toml");
+    let config = fs::read_to_string(&project).unwrap();
+    let (_, operands) = config.split_once("[target.python]\n").unwrap();
+    let project_config = format!("{config}covered-by = [\"cover\"]\n");
+    let configure = |cover: &str| {
+        fs::write(
+            &project,
+            format!("{project_config}\n[target.cover]\nselection = \"affected\"\n{cover}"),
+        )
+        .unwrap();
+    };
+    configure(operands);
+    let native = RUFF.replace(
+        r#"case "$*" in *--show-files*) printf '%s\n' a.py b.py; exit 0 ;; esac"#,
+        r#"case "$*" in *--show-files*)
+for f in "$@"; do case "$f" in a.py|b.py) printf '%s\n' "$f" ;; esac; done
+exit 0 ;; esac"#,
+    );
+    assert_ne!(native, RUFF);
+    fs::write(root.join("app/ruff"), native).unwrap();
+    let readme = root.join("README.md");
+    fs::write(&readme, "old\n").unwrap();
+    git(root, &["add", "fast-gate.toml", "app/ruff", "README.md"]);
+    git(
+        root,
+        &["commit", "-qm", "declare an affected covering lint unit"],
+    );
+    fs::write(readme, "unowned change\n").unwrap();
+    fs::write(root.join("app/a.py"), "clean owned change\n").unwrap();
+
+    assert_covered_fallback(&sample, &[("cover", 1), ("python", 2)]);
+    fs::write(root.join("app/ruff.toml"), "# widen both units\n").unwrap();
+    assert_covered_fallback(&sample, &[("cover", 2)]);
+    configure(&operands.replace("paths = [\"a.py\", \"b.py\"]", "paths = [\"a.py\"]"));
+    assert_covered_fallback(&sample, &[("cover", 1), ("python", 2)]);
+}
+
+fn assert_covered_fallback(sample: &Sample, expected: &[(&str, u64)]) {
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    let units = doc["units"].as_array().unwrap();
+    let checks: Vec<_> = units
+        .iter()
+        .map(|unit| {
+            (
+                unit["name"].as_str().unwrap(),
+                unit["checked"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(checks, expected, "{doc}");
+    assert!(
+        units
+            .iter()
+            .flat_map(|unit| unit["findings"].as_array().unwrap())
+            .any(|finding| finding["file"] == "app/b.py"),
+        "{doc}"
+    );
+}
+
+#[test]
 fn an_ignored_tracked_symlink_change_checks_an_affected_unit_in_full() {
     use std::os::unix::fs::symlink;
 

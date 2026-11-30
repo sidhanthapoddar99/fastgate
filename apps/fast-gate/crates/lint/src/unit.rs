@@ -36,6 +36,29 @@ pub struct Invalid {
 }
 
 impl Unit {
+    /// Whether these units invoke the same native check, apart from their reporting names.
+    pub fn same_invocation(&self, other: &Self) -> bool {
+        let Self {
+            name: _,
+            tool,
+            root,
+            paths,
+            launcher,
+            executable,
+            version,
+            project_file,
+            args,
+        } = self;
+        *tool == other.tool
+            && *root == other.root
+            && *paths == other.paths
+            && *launcher == other.launcher
+            && *executable == other.executable
+            && *version == other.version
+            && *project_file == other.project_file
+            && *args == other.args
+    }
+
     /// Validate the invocation words before any tool can start.
     pub fn validate(&self) -> Vec<Invalid> {
         use crate::tool::{Discovery, is_version, refused_launcher, refused_unit_args};

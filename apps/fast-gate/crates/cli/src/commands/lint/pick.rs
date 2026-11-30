@@ -6,7 +6,7 @@ use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::{Changed, Repo};
 use fast_gate_lint::{Job, Scope};
 use fast_gate_select::{
-    Changes, Outcome, Rung, UnverifiedInput, Why, for_changed_link,
+    Changes, Outcome, Plan, Planned, Rung, UnverifiedInput, Why, for_changed_link,
     for_rung_with_inputs_and_configs, select_checks,
 };
 use serde::Serialize;
@@ -200,31 +200,59 @@ fn selected(
             }
             (None, None) => return Err(failure("no project selection was verified")),
         };
-        for unit in lane.run {
-            if !loaded.config.checks.contains_key(&unit.name) {
-                return Err(failure(format!(
-                    "selected target `{}` has no native lint runner",
-                    unit.name
-                )));
-            }
-            let full = !changes.outside.is_empty()
-                || unit.reasons.iter().any(|r| match r.why {
-                    Why::Unowned
-                    | Why::OutsideRoot
-                    | Why::NoTargetReached { .. }
-                    | Why::ToolConfig
-                    | Why::FullRun
-                    | Why::UnverifiedInput
-                    | Why::TrackedLinkChanged => true,
-                    Why::Reads { .. }
-                    | Why::Owner { .. }
-                    | Why::Selects { .. }
-                    | Why::Follows { .. } => false,
-                });
-            selected.push(UnitPick::new(unit.name, full));
-        }
+        selected.extend(runnable(loaded, lane, !changes.outside.is_empty())?);
     }
     Ok(selected)
+}
+
+fn runnable(loaded: &Loaded, lane: Plan, outside: bool) -> Result<Vec<UnitPick>, Failure> {
+    let mut run: BTreeMap<_, _> = lane
+        .run
+        .into_iter()
+        .map(|unit| {
+            let pick = planned(loaded, unit, outside)?;
+            Ok((pick.name.clone(), pick))
+        })
+        .collect::<Result<_, Failure>>()?;
+    for covered in lane.covered {
+        let pick = planned(loaded, covered.target, outside)?;
+        // A declared cover can only replace full native evidence when its own invocation
+        // can establish the same check across the full set.
+        if matches!(pick.scope, UnitScope::Full)
+            && !run.get(&covered.by).is_some_and(|by| {
+                matches!(by.scope, UnitScope::Full)
+                    && loaded.config.checks[&by.name]
+                        .unit
+                        .same_invocation(&loaded.config.checks[&pick.name].unit)
+            })
+        {
+            run.insert(pick.name.clone(), pick);
+        }
+    }
+    Ok(run.into_values().collect())
+}
+
+fn planned(loaded: &Loaded, unit: Planned, outside: bool) -> Result<UnitPick, Failure> {
+    if !loaded.config.checks.contains_key(&unit.name) {
+        return Err(failure(format!(
+            "selected target `{}` has no native lint runner",
+            unit.name
+        )));
+    }
+    let full = outside
+        || unit.reasons.iter().any(|r| match r.why {
+            Why::Unowned
+            | Why::OutsideRoot
+            | Why::NoTargetReached { .. }
+            | Why::ToolConfig
+            | Why::FullRun
+            | Why::UnverifiedInput
+            | Why::TrackedLinkChanged => true,
+            Why::Reads { .. } | Why::Owner { .. } | Why::Selects { .. } | Why::Follows { .. } => {
+                false
+            }
+        });
+    Ok(UnitPick::new(unit.name, full))
 }
 
 fn is_lint(loaded: &Loaded, name: &str) -> bool {
