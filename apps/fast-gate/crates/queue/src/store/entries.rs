@@ -82,6 +82,8 @@ pub struct Scan {
     pub dead: Vec<PathBuf>,
     /// Verified empty slices that still need to be collected.
     pub(crate) retiring: Vec<PathBuf>,
+    pub(crate) disk_reserves: super::DiskReserves,
+    pub(crate) output_debits: Vec<super::OutputDebit>,
 }
 
 impl Store {
@@ -169,6 +171,8 @@ impl Store {
                 scan.tickets.push(ticket);
             }
         }
+        scan.disk_reserves = self.output_disk_reserves()?;
+        scan.output_debits = self.output_debits(&scan.leases)?;
         scan.holds = self.holds()?;
         scan.cancels = self.cancels()?;
         Ok(scan)

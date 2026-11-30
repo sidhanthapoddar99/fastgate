@@ -3,6 +3,7 @@
 use super::pending::{Pending, Step};
 use super::{Queue, Request, WaitFor, check_ask, job_admission};
 use crate::jobs::lifecycle::{AdmittedJob, Job};
+use crate::jobs::output::JobOutputs;
 use crate::launch::Interrupt;
 use crate::model::Registration;
 use crate::schedule::Verdict;
@@ -118,7 +119,7 @@ impl Queue {
         interrupt: Option<&crate::launch::Interrupt>,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<AdmittedJob> {
-        let queued = self.publish_job(req, job, interrupt)?;
+        let queued = self.publish_job(req, job, interrupt, JobOutputs::default())?;
         loop {
             match queued.attempt(interrupt)? {
                 Step::Granted(lease) => return Ok(AdmittedJob(lease)),
@@ -132,16 +133,28 @@ impl Queue {
 
     /// Publish a ready job's locked ticket and return before waiting for resources.
     pub fn submit_job(&self, req: Request, ready: &Job) -> Result<QueuedJob> {
-        self.publish_job(req, ready, None)
+        self.publish_job(req, ready, None, JobOutputs::default())
+    }
+
+    /// Publish exactly the producer or reader job associated with the frozen generation.
+    pub fn submit_job_with_outputs(
+        &self,
+        request: Request,
+        ready: &Job,
+        uses: JobOutputs<'_>,
+    ) -> Result<QueuedJob> {
+        self.publish_job(request, ready, None, uses)
     }
 
     fn publish_job(
         &self,
-        req: Request,
+        mut req: Request,
         ready: &Job,
         interrupt: Option<&Interrupt>,
+        uses: JobOutputs<'_>,
     ) -> Result<QueuedJob> {
         let deadline = self.job_deadline(&req, ready)?;
+        self.store.apply_output_request(&mut req, ready, uses)?;
         let waiting_for = WaitFor::Job {
             job: ready,
             deadline,

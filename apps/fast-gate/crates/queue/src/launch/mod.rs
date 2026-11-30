@@ -584,3 +584,7 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn output_ram_root() -> std::io::Result<std::path::PathBuf> {
+    temp::TempRun::root()
+}

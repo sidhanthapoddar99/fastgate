@@ -2,6 +2,7 @@
 
 use crate::Store;
 use crate::schedule::Reason;
+use crate::store::DiskReserves;
 use fast_gate_config::amount::Amount;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use rustix::fs;
@@ -32,6 +33,10 @@ impl Policy {
             .map(std::path::absolute)
             .collect::<io::Result<_>>()?;
         Ok(Some(Self { floor, paths }))
+    }
+
+    pub(crate) fn floor(&self) -> Amount {
+        self.floor
     }
 
     pub(crate) fn covers(&self, requested: &Self) -> bool {
@@ -108,10 +113,18 @@ impl ProbeSet {
         &self,
         policies: impl IntoIterator<Item = &'a Policy>,
     ) -> Option<Reason> {
+        self.blockages_with(policies, &DiskReserves::default())
+    }
+
+    pub(crate) fn blockages_with<'a>(
+        &self,
+        policies: impl IntoIterator<Item = &'a Policy>,
+        reserves: &DiskReserves,
+    ) -> Option<Reason> {
         let mut reasons = Vec::new();
         for policy in policies {
             for path in &policy.paths {
-                if let Some(reason) = self.path_blockage(path, policy.floor)
+                if let Some(reason) = self.path_blockage(path, policy.floor, reserves)
                     && !reasons.contains(&reason)
                 {
                     reasons.push(reason);
@@ -125,11 +138,12 @@ impl ProbeSet {
         }
     }
 
-    pub(crate) fn check<'a>(
+    pub(crate) fn check_with<'a>(
         &self,
         policies: impl IntoIterator<Item = &'a Policy>,
+        reserves: &DiskReserves,
     ) -> fast_gate_diag::Result<()> {
-        let Some(reason) = self.blockages(policies) else {
+        let Some(reason) = self.blockages_with(policies, reserves) else {
             return Ok(());
         };
         Err(unusable(&reason).unwrap_or_else(|| {
@@ -140,11 +154,14 @@ impl ProbeSet {
         }))
     }
 
-    fn path_blockage(&self, path: &Path, floor: Amount) -> Option<Reason> {
+    fn path_blockage(&self, path: &Path, floor: Amount, reserves: &DiskReserves) -> Option<Reason> {
         match self.paths.get(path) {
             Some(Ok(Some(space))) => {
                 let mut space = space.clone();
                 space.floor = floor.of(space.total);
+                space.available = space
+                    .available
+                    .saturating_sub(reserves.bytes(space.filesystem_device));
                 space.blocked()
             }
             Some(Ok(None)) => None,

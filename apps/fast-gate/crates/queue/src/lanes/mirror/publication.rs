@@ -265,6 +265,10 @@ impl SourceGrant<'_> {
         self.source.intent.policy
     }
 
+    pub(crate) fn retained_bytes(&self) -> Option<u64> {
+        self.source.tree.as_ref().map(|tree| tree.retained_bytes())
+    }
+
     pub fn provider_root(&self) -> RootIdentity {
         self.mount.identity()
     }

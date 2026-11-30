@@ -56,7 +56,7 @@ fn activation_resumes_after_every_durable_cut() {
     }
 }
 
-fn request(id: RunId, root: &Path) -> crate::Request {
+pub(super) fn request(id: RunId, root: &Path) -> crate::Request {
     crate::Request {
         run: id,
         project: "fixture".into(),
@@ -77,7 +77,7 @@ fn request(id: RunId, root: &Path) -> crate::Request {
     }
 }
 
-fn legacy_queue(store: &Store) -> Queue {
+pub(super) fn legacy_queue(store: &Store) -> Queue {
     let mut queue = Queue::new(
         store.clone(),
         Limits::from_config(&Default::default()).expect("limits"),
