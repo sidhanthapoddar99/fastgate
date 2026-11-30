@@ -105,7 +105,7 @@ gate_lid_reexec() {
     export GATE_LID=bare; return 0
   fi
   _gl_say "· memory lid $(test_human "$lid_mib") ($how) · one gate run per user at a time: $GATE_LOCK_FILE"
-  GATE_LID="$lid_mib" systemd-run --user --scope --quiet -p "MemoryMax=${lid_mib}M" -p MemorySwapMax=0 -p OOMPolicy=kill -- bash "$@" &
+  GATE_LID="$lid_mib" systemd-run --user --scope --quiet --expand-environment=no -p "MemoryMax=${lid_mib}M" -p MemorySwapMax=0 -p OOMPolicy=kill -- bash "$@" &
   { wait $!; } 2>/dev/null || rc=$?
   if (( rc == 137 )); then
     _gl_say ""; _gl_say "✗ OUT OF MEMORY — the run was killed at the $(test_human "$lid_mib") lid."

@@ -57,6 +57,45 @@ live("nested CTL uses the exact same lease and keeps the payload's verdict", asy
   expect(result.err.match(/gate queue receipt:/g)).toHaveLength(1);
 });
 
+live("the legacy lid preserves literal arguments and a red payload verdict", async () => {
+  const literal = 'value=${unset_worker_key:-ready}';
+  const result = await launch([
+    "bash", "-ec",
+    'source scripts/common/_lib.sh; source scripts/common/_test-settings.sh; ' +
+    'source scripts/gate/_lock.sh; gate_lid_reexec -c \'printf "%s\\n" "$1"; exit 1\' fixture "$1"',
+    "fixture", literal,
+  ]);
+  expect(result.code).toBe(1);
+  expect(result.out).toBe(literal + "\n");
+  expect(result.err).toContain("memory lid");
+});
+
+live("the Cargo test boundary drops lease identity inside the same scope", async () => {
+  const fixture = await mkdtemp(join(root, "logs", "gate-test-env-"));
+  try {
+    await writeFile(join(fixture, "cargo"), [
+      "#!/bin/bash -eu",
+      '[[ $1 == test && $# == 1 ]]',
+      '[[ ! -v FASTGATE_LEASE && ! -v FASTGATE_LEASE_THREADS && ! -v FASTGATE_LEASE_MEMORY ]]',
+      '[[ ! -v FASTGATE_LEASE_SLOTS && ! -v FG_CTL_QUEUE_SESSION ]]',
+      '[[ $CARGO_BUILD_JOBS == 1 && $RUST_TEST_THREADS == 1 ]]',
+      'cat /proc/self/cgroup',
+      "",
+    ].join("\n"), { mode: 0o700 });
+    const result = await trial(
+      root, "bash", "-ec",
+      'source scripts/gate/_queue.sh; FG_GATE_ROUTE=queued; export PATH="$1:$PATH"; ' +
+      '[[ -n $FASTGATE_LEASE && -n $FG_CTL_QUEUE_SESSION ]]; ' +
+      'cat /proc/self/cgroup; fg_gate_rust_test fast-gate',
+      "fixture", fixture,
+    );
+    expect(result, result.out + result.err).toHaveProperty("code", 0);
+    expect(result.out).toMatch(/^(0::.*\.scope)\n\1\n$/);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
 live("the guard refuses the payload without exact scope evidence", async () => {
   const fixture = await mkdtemp(join(root, "logs", "gate-scope-test-"));
   try {
