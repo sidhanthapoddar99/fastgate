@@ -5,6 +5,7 @@ mod common;
 use common::{Sample, code, fixture, stdout};
 use serde_json::Value;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 const CONFIG: &str = "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'rust'\n";
 const NEXTEST: &str = "[target.rust]\nrunner = 'rust'\n";
@@ -577,6 +578,61 @@ fi
         let (doc, exit) = run(&sample, &[], &[]);
         assert_eq!(exit, 0, "binary-only selection {selection:?}: {doc}");
         assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    }
+}
+
+#[test]
+fn both_rust_runners_use_the_rustdoc_program_from_cargo_config() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::create_dir(root.join(".cargo")).unwrap();
+    fs::create_dir(root.join("tools")).unwrap();
+    fs::create_dir(root.join("runner")).unwrap();
+    let rustdoc = root.join("tools/configured rustdoc");
+    fs::write(
+        &rustdoc,
+        r#"#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = --test ]; then
+        printf '%s\n' called >> "$CARGO_MANIFEST_DIR/rustdoc-calls"
+        [ "${FIXTURE_RUSTDOC_FAIL:-}" != 1 ] || exit 47
+        break
+    fi
+done
+exec rustdoc "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(rustdoc, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[build]\nrustdoc = './tools/configured rustdoc'\n",
+    )
+    .unwrap();
+
+    let calls = root.join("rustdoc-calls");
+    for (runner, config) in [("nextest", NEXTEST), ("cargo-test", CONFIG)] {
+        fs::write(
+            root.join("fast-gate.toml"),
+            format!("{config}cwd = 'runner'\n"),
+        )
+        .unwrap();
+        fs::write(&calls, "").unwrap();
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(exit, 0, "{runner}: {doc}");
+        assert_eq!(doc["cases"]["passed"], 5, "{runner}: {doc}");
+        assert!(
+            !fs::read_to_string(&calls).unwrap().is_empty(),
+            "{runner} bypassed rustdoc"
+        );
+
+        fs::write(&calls, "").unwrap();
+        let (doc, exit) = run(&sample, &[], &[("FIXTURE_RUSTDOC_FAIL", "1")]);
+        assert_eq!(exit, 3, "{runner}: {doc}");
+        assert!(
+            !fs::read_to_string(&calls).unwrap().is_empty(),
+            "{runner} bypassed failing rustdoc"
+        );
     }
 }
 

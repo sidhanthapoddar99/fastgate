@@ -32,6 +32,7 @@ pub fn dispatch() -> Option<ExitCode> {
     {
         Some("binary") => binary(args.collect()).map(|()| ExitCode::SUCCESS),
         Some("rustdoc") => rustdoc(args.collect()),
+        Some("cargo") => cargo(args.collect()).map(|()| ExitCode::SUCCESS),
         _ => Err(io::Error::other("missing libtest wrapper role")),
     };
     Some(match result {
@@ -41,6 +42,18 @@ pub fn dispatch() -> Option<ExitCode> {
             ExitCode::from(125)
         }
     })
+}
+
+fn cargo(args: Vec<OsString>) -> io::Result<()> {
+    let Some((program, args)) = args.split_first() else {
+        return Err(io::Error::other("the libtest wrapper has no Cargo command"));
+    };
+    let rustdoc = super::rustdoc_tool::resolve(program)?;
+    Err(Command::new(program)
+        .args(args)
+        .env(RUSTDOC, rustdoc)
+        .env_remove("RUSTDOC")
+        .exec())
 }
 
 fn binary(mut args: Vec<OsString>) -> io::Result<()> {
@@ -156,6 +169,7 @@ pub(super) fn command(
     ]);
     cargo.extend(harness);
     let script = run_script(
+        exe,
         &cargo,
         &serde_json::to_string(programs).expect("the program selection is serializable"),
         docs,
@@ -173,13 +187,14 @@ pub(super) fn command(
     ])
 }
 
-fn run_script(cargo: &[String], pick: &str, docs: DocPolicy) -> String {
+fn run_script(exe: &str, cargo: &[String], pick: &str, docs: DocPolicy) -> String {
     let cmd = cargo
         .iter()
         .map(|arg| quote(arg))
         .collect::<Vec<_>>()
         .join(" ");
     let pick = quote(pick);
+    let exe = quote(exe);
     let automatic = if docs == DocPolicy::Automatic {
         "export FASTGATE_LIBTEST_AUTO_DOC=1\n"
     } else {
@@ -190,8 +205,7 @@ fn run_script(cargo: &[String], pick: &str, docs: DocPolicy) -> String {
          set -eu\nunset RUSTC_BOOTSTRAP {DOCTEST} {AUTO_DOC}\n{automatic}\
          version=$(cargo --version)\nprintf 'fast-gate-cargo-version %s\\n' \"$version\"\n\
          export {PICK}={pick}\n\
-         export {RUSTDOC}=\"${{RUSTDOC:-${{CARGO_BUILD_RUSTDOC:-rustdoc}}}}\"\n\
-         unset RUSTDOC\nexec {cmd}\n"
+         exec {exe} {INTERNAL} cargo {cmd}\n"
     )
 }
 
