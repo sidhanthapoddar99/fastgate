@@ -97,7 +97,7 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
             .publish(
                 &mut pins,
                 (&first, &grant),
-                temp.path(),
+                &MountIntent::plan(temp.path()).unwrap(),
                 Path::new(VIEW),
                 [11; 32],
                 CAP
@@ -108,7 +108,7 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
         .publish(
             &mut pins,
             (&first, &grant),
-            temp.path(),
+            &MountIntent::plan(temp.path()).unwrap(),
             Path::new(VIEW),
             [11; 32],
             CAP,
@@ -155,7 +155,7 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
         .publish(
             &mut pins,
             (&second, &grant),
-            temp.path(),
+            &MountIntent::plan(temp.path()).unwrap(),
             Path::new(VIEW),
             [11; 32],
             CAP,
@@ -199,8 +199,9 @@ fn rejects_alternative_providers(
         other.freeze_source(generation, CAP).unwrap(),
         Arc::clone(approved.tree.as_ref().unwrap()),
     ] {
+        let plan = MountIntent::plan(parent).unwrap();
         let mut alternative =
-            PublishedSource::mount(tree, generation, parent, Path::new(VIEW), [11; 32]).unwrap();
+            PublishedSource::mount(tree, generation, &plan, Path::new(VIEW), [11; 32]).unwrap();
         let mount = alternative.mount.as_mut().unwrap();
         let bytes = fs::read(mount.path().join("change")).unwrap();
         assert!(bytes == b"unexpected" || bytes == b"A");

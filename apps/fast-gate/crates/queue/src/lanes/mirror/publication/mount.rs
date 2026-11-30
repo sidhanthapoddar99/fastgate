@@ -1,15 +1,17 @@
 use super::filesystem::ReadOnlySource;
+use super::projection;
 use crate::lanes::fs::{OwnedRoot, RootIdentity};
-use crate::model::RunId;
 mod helper;
 
-use fuser::{BackgroundSession, Config, Session, SessionACL};
+use fuser::BackgroundSession;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, FileType, Mode, OFlags, ResolveFlags, StatVfsMountFlags};
 use rustix::io::Errno;
-use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
+
+mod startup;
+pub use startup::{MountIntent, PublicationStartupError};
 
 pub(super) struct Mount {
     root: Option<OwnedFd>,
@@ -20,25 +22,8 @@ pub(super) struct Mount {
 }
 
 impl Mount {
-    pub fn publish(source: ReadOnlySource, parent: &Path) -> io::Result<Self> {
-        let location = Mountpoint::create(parent)?;
-        location.base.verify_name()?;
-        let device = helper::mount(&location.path)?;
-        let connection = rustix::io::fcntl_dupfd_cloexec(&device, 0)?;
-        let session =
-            Session::from_fd(source, device, SessionACL::Owner, Config::default())?.spawn()?;
-        let root = location.open_bound()?;
-        let identity = read_only_identity(&root)?;
-        if identity.mount == location.base.identity.mount {
-            return Err(Errno::STALE.into());
-        }
-        Ok(Self {
-            root: Some(root),
-            session: Some(session),
-            connection,
-            location,
-            identity,
-        })
+    pub fn publish(source: ReadOnlySource, intent: &MountIntent) -> io::Result<Self> {
+        startup::publish(source, intent, |_| Ok(()))
     }
 
     pub fn identity(&self) -> RootIdentity {
@@ -100,21 +85,28 @@ impl Drop for Mount {
 
 struct Mountpoint {
     path: PathBuf,
+    label: String,
     base: OwnedRoot,
 }
 
 impl Mountpoint {
-    fn create(parent: &Path) -> io::Result<Self> {
-        if !parent.is_absolute() {
-            return Err(Errno::INVAL.into());
-        }
+    fn create(intent: &MountIntent) -> io::Result<Self> {
+        let (parent, name) = (intent.path().parent(), intent.path().file_name());
+        let (parent, name) = parent.zip(name).ok_or(Errno::INVAL)?;
         let parent_fd = open_mount(parent)?;
-        let name = format!(".source-{}", RunId::generate());
-        let base = OwnedRoot::create(parent_fd, OsStr::new(&name))?;
+        if RootIdentity::read(&parent_fd)? != intent.parent_identity() {
+            return Err(Errno::STALE.into());
+        }
+        let base = OwnedRoot::create(parent_fd, name)?;
         Ok(Self {
-            path: parent.join(name),
+            path: intent.path().to_owned(),
+            label: intent.label().to_owned(),
             base,
         })
+    }
+
+    fn observe(&self) -> io::Result<Option<u64>> {
+        projection::publication_mount(&self.path, self.base.identity.mount, &self.label)
     }
 
     fn open_bound(&self) -> io::Result<OwnedFd> {

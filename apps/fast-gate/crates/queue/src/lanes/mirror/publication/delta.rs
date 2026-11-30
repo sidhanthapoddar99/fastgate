@@ -1,4 +1,4 @@
-use super::{Mirror, PublishedSource, SourceTree};
+use super::{Mirror, MountIntent, PublishedSource, SourceTree};
 use crate::lanes::mirror::manifest::validate_path;
 use crate::lanes::{Generation, LanePins};
 use crate::model::Registration;
@@ -92,7 +92,7 @@ impl CachedSource {
         &self,
         pins: &mut LanePins,
         registration: &Registration,
-        mount_parent: &Path,
+        mount_intent: &MountIntent,
         logical_root: &Path,
     ) -> io::Result<PublishedSource> {
         if !pins.can_publish_source(&self.generation, registration) {
@@ -103,7 +103,7 @@ impl CachedSource {
             Arc::clone(tree),
             pins,
             (&self.generation, registration),
-            mount_parent,
+            mount_intent,
             logical_root,
             self.policy,
         )

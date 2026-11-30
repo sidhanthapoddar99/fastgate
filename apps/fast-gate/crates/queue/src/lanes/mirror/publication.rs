@@ -13,6 +13,7 @@ use crate::lanes::{Generation, LanePins, SourceIntent};
 use crate::model::Registration;
 use freeze::FrozenTree;
 use mount::{Mount, read_only_identity};
+pub use mount::{MountIntent, PublicationStartupError};
 use rustix::fd::AsFd;
 use rustix::io::Errno;
 use source_tree::SourceTree;
@@ -34,13 +35,13 @@ pub struct PublishedSource {
 
 impl Mirror {
     /// Freeze the exact prepared view outside the admission lock. The caller supplies an owned
-    /// mount parent within its resource grant. The byte limit bounds frozen regular file data.
+    /// mount intent within its resource grant. The byte limit bounds frozen regular file data.
     /// The coordinator must also fund the staging tree, metadata and kernel page-cache growth.
     pub fn publish(
         &self,
         pins: &mut LanePins,
         owner: (&Generation, &Registration),
-        mount_parent: &Path,
+        mount_intent: &MountIntent,
         logical_root: &Path,
         policy: [u8; 32],
         frozen_bytes: NonZeroU64,
@@ -50,7 +51,7 @@ impl Mirror {
             return Err(Errno::STALE.into());
         }
         let source = self.freeze_for_cargo(pins, generation, frozen_bytes)?;
-        PublishedSource::mount_expected(source, pins, owner, mount_parent, logical_root, policy)
+        PublishedSource::mount_expected(source, pins, owner, mount_intent, logical_root, policy)
     }
 
     fn freeze_for_cargo(
@@ -89,7 +90,7 @@ impl PublishedSource {
         tree: Arc<SourceTree>,
         pins: &mut LanePins,
         owner: (&Generation, &Registration),
-        mount_parent: &Path,
+        mount_intent: &MountIntent,
         logical_root: &Path,
         policy: [u8; 32],
     ) -> io::Result<Self> {
@@ -103,7 +104,7 @@ impl PublishedSource {
         ) {
             return Err(Errno::STALE.into());
         }
-        let publication = Self::mount(tree, generation, mount_parent, logical_root, policy)?;
+        let publication = Self::mount(tree, generation, mount_intent, logical_root, policy)?;
         let provider = publication.mount.as_ref().ok_or(Errno::STALE)?.identity();
         pins.bind_publication(generation, registration, &publication.intent, provider)
             .map_err(|_| Errno::STALE)?;
@@ -113,13 +114,13 @@ impl PublishedSource {
     fn mount(
         tree: Arc<SourceTree>,
         generation: &Generation,
-        mount_parent: &Path,
+        mount_intent: &MountIntent,
         logical_root: &Path,
         policy: [u8; 32],
     ) -> io::Result<Self> {
         validate_logical_root(logical_root)?;
         let source = filesystem::ReadOnlySource::new(Arc::clone(&tree));
-        let mount = Mount::publish(source, mount_parent)?;
+        let mount = Mount::publish(source, mount_intent)?;
         Ok(Self {
             mount: Some(mount),
             generation: generation.clone(),

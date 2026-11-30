@@ -9,8 +9,8 @@ mod tree;
 
 pub use manifest::{MirrorManifest, Snapshot, Source};
 pub use publication::{
-    CacheSourceUse, CachedSource, EnteredSource, PublishedSource, SourceChange, SourceDelta,
-    SourceGrant, SourceMount,
+    CacheSourceUse, CachedSource, EnteredSource, MountIntent, PublicationStartupError,
+    PublishedSource, SourceChange, SourceDelta, SourceGrant, SourceMount,
 };
 
 use super::fs::{OwnedRoot, RootIdentity};

@@ -8,8 +8,9 @@ mod pins;
 pub use cargo::{CargoAnchor, CargoOutputRoot, CargoOutputRoots};
 pub use fs::RootIdentity;
 pub use mirror::{
-    CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, PublishedSource, Snapshot,
-    Source, SourceChange, SourceDelta, SourceGrant, SourceMount,
+    CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, MountIntent,
+    PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange, SourceDelta,
+    SourceGrant, SourceMount,
 };
 pub use pins::{Generation, LanePins, PinError, SourceIntent};
 
