@@ -2,9 +2,11 @@
 //! to a crate the harness imports reaches the gate's parity row.
 
 use fast_gate_parity::side;
-use fast_gate_parity::studio::{Studio, isolated};
+use fast_gate_parity::studio::Studio;
+use fast_gate_process::process::tree::with_parallel_children;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 fn schema_faults(text: &str) -> Vec<String> {
     let file = repo_root().join("apps/fast-gate/schemas/fast-gate.schema.json");
@@ -64,30 +66,119 @@ fn repo_root() -> std::path::PathBuf {
         .expect("the repo root")
 }
 
-#[test]
-fn a_change_to_an_imported_crate_reaches_the_parity_row_of_the_gate() {
+fn run_gate_rules(script: &str) {
     let root = repo_root();
-    let manifest = fs::read_to_string(root.join("tools/parity/Cargo.toml")).expect("Cargo.toml");
-    let imported: Vec<&str> = manifest
-        .lines()
-        .filter_map(|l| l.split_once("path = \"../../")?.1.split_once('"'))
-        .map(|(path, _)| path)
-        .collect();
-    assert!(imported.len() >= 4, "{imported:?}");
+    let out = with_parallel_children(|| {
+        Command::new("bash")
+            .current_dir(&root)
+            .env("CTL_ROOT", &root)
+            .args(["-euo", "pipefail", "-c", script])
+            .output()
+            .expect("bash runs")
+    })
+    .expect("the fixture can launch");
     assert!(
-        imported.iter().all(|p| p.starts_with("apps/fast-gate/")),
-        "{imported:?}"
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
     );
-    let script = "source scripts/gate/_changed.sh; echo \"${GATE_REACHES[fast-gate]:-}\"";
-    let out = isolated("bash", &root)
-        .current_dir(&root)
-        .args(["-c", script])
-        .output()
-        .expect("bash runs");
-    let reached = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        reached.split_whitespace().any(|t| t == "parity"),
-        "a change under apps/fast-gate/ must reach the parity row: GATE_REACHES[fast-gate] is `{}`",
-        reached.trim()
+}
+
+#[test]
+fn parity_gate_follows_cargo_inputs_and_widens_when_resolution_fails() {
+    run_gate_rules(
+        r#"
+source scripts/gate/_targets.sh
+source scripts/gate/_changed.sh
+owner() { local line; line=$(changed_owner "$1"); printf '%s' "${line%%|*}"; }
+for path in apps/fast-gate/crates/{config,findings}/src/lib.rs \
+            apps/fast-gate/rust-toolchain.toml apps/fast-gate/schemas/fast-gate.schema.json
+do
+  [[ $(owner "$path") == everything ]]
+done
+[[ $(owner tools/parity/src/oracle.rs) == parity ]]
+[[ $(owner apps/fast-gate/crates/queue/src/lib.rs) == fast-gate ]]
+cargo() { return 1; }
+source scripts/gate/_changed.sh
+[[ $(owner apps/fast-gate/crates/queue/src/lib.rs) == everything ]]
+"#,
+    );
+}
+
+#[test]
+fn parity_gate_exempts_only_the_workspace_version_fields() {
+    run_gate_rules(
+        r#"
+rules=$CTL_ROOT/scripts/gate
+CTL_ROOT=$(mktemp -d)
+trap 'rm -rf -- "$CTL_ROOT"' EXIT
+cd "$CTL_ROOT"
+mkdir -p apps/fast-gate/crates/dep/src tools/parity/src
+cat > apps/fast-gate/Cargo.toml <<'TOML'
+[workspace]
+members = ["crates/dep"]
+resolver = "3"
+[workspace.package]
+version = "1.2.3"
+TOML
+cat > apps/fast-gate/crates/dep/Cargo.toml <<'TOML'
+[package]
+name = "fast-gate-fixture"
+version.workspace = true
+edition = "2024"
+TOML
+cat > tools/parity/Cargo.toml <<'TOML'
+[package]
+name = "fast-gate-parity-fixture"
+version = "1.2.3"
+edition = "2024"
+[workspace]
+[dependencies]
+fast-gate-fixture = { path = "../../apps/fast-gate/crates/dep" }
+TOML
+touch apps/fast-gate/crates/dep/src/lib.rs tools/parity/src/lib.rs
+cat > apps/fast-gate/Cargo.lock <<'LOCK'
+version = 4
+
+[[package]]
+name = "fast-gate-fixture"
+version = "1.2.3"
+LOCK
+cat apps/fast-gate/Cargo.lock > tools/parity/Cargo.lock
+cat >> tools/parity/Cargo.lock <<'LOCK'
+
+[[package]]
+name = "fast-gate-parity-fixture"
+version = "1.2.3"
+dependencies = [
+ "fast-gate-fixture",
+]
+LOCK
+git init -q
+git add apps tools
+git -c user.name=fixture -c user.email=fixture@example.test -c core.hooksPath=/dev/null \
+  -c commit.gpgsign=false commit -qm version
+CHANGED_BASE=$(git rev-parse HEAD)
+files=(apps/fast-gate/Cargo.toml apps/fast-gate/Cargo.lock tools/parity/Cargo.lock)
+sed -i 's/1\.2\.3/1.2.4/' "${files[@]:0:2}"
+sed -i '/^name = "fast-gate-fixture"$/{n;s/1\.2\.3/1.2.4/;}' tools/parity/Cargo.lock
+source "$rules/_targets.sh"
+source "$rules/_changed.sh"
+for file in "${files[@]}"; do
+  [[ $(changed_owner "$file") == 'fast-gate|only the workspace version changed' ]]
+done
+for file in "${files[@]}"; do
+  cp "$file" keep
+  printf '\n' >> "$file"
+  case $(changed_owner "$file") in
+    everything\|*|parity\|*) ;;
+    *) exit 1 ;;
+  esac
+  mv keep "$file"
+done
+sed -i '/^name = "fast-gate-parity-fixture"$/{n;s/1\.2\.3/1.2.4/;}' tools/parity/Cargo.lock
+[[ $(changed_owner tools/parity/Cargo.lock) == parity\|* ]]
+"#,
     );
 }
