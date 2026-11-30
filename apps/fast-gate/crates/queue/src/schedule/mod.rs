@@ -4,7 +4,6 @@
 //! Every waiting process runs [`plan`] on the same files under the admission lock, and starts only
 //! when the plan grants its own ticket, so the queue keeps one order with no daemon to hold it.
 
-mod memory;
 mod order;
 mod outputs;
 mod room;
@@ -34,7 +33,6 @@ use walk::{Walk, spent_under};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Live {
     pub lease: Lease,
-    /// Raw memory.current of the verified slice. Without a reading, charge the cap.
     pub memory_now: Option<u64>,
     /// The CPU time its cgroup has used so far, in microseconds.
     pub cpu_usec: Option<u64>,
@@ -48,9 +46,9 @@ pub struct Live {
 }
 
 impl Live {
-    /// The larger of the queue request and current use, before reserving growth.
+    /// What the lease counts for in fast-gate's ledger: its grant, or more if it uses more.
     pub fn charged(&self) -> u64 {
-        memory::Memory::running(self).debit
+        self.lease.grant.memory.max(self.memory_now.unwrap_or(0))
     }
 }
 

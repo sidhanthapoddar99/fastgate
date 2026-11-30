@@ -62,7 +62,6 @@ pub(super) fn run(
                 ask: Ask {
                     threads_min: 1,
                     threads_max: u32::MAX,
-                    memory_request: None,
                     memory: pick
                         .kind
                         .initial_memory()
@@ -166,7 +165,9 @@ fn start(
     wait: std::time::Duration,
     seal: &str,
 ) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
-    let warnings = queue.fit_estimate(&mut request).map_err(queue_fault)?;
+    let warnings = queue
+        .fit_default_memory(&mut request)
+        .map_err(queue_fault)?;
     let (run, target) = (request.run.clone(), request.target.clone());
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |verdict| {

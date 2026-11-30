@@ -460,7 +460,7 @@ impl Driver<'_, '_> {
         };
         let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
         request.ask.threads_max = threads_max;
-        warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
+        warnings.extend(self.queue.fit_default_memory(&mut request).map_err(queue_fault)?);
         if self
             .queue
             .disk_policy(&request.worktree)?

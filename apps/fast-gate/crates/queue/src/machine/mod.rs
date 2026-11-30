@@ -125,8 +125,6 @@ pub fn cgroup_dir(rel: &str) -> PathBuf {
 /// What a cgroup holds now: its memory, its peak and its CPU time. `None` once the cgroup is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Usage {
-    /// Raw bytes sampled from memory.current, including page cache.
-    pub current: u64,
     /// Bytes in use that the kernel cannot simply drop: `memory.current` less the inactive page
     /// cache, which it gives back on demand. A build that reads gigabytes of files is not charged
     /// for keeping them cached.
@@ -134,25 +132,6 @@ pub struct Usage {
     /// `memory.peak`, which counts cache too: an upper bound.
     pub peak: Option<u64>,
     pub cpu_usec: Option<u64>,
-}
-
-/// Read raw current use below the pinned directory. The caller bounds these reads.
-pub(crate) fn sample_owned(
-    group: rustix::fd::OwnedFd,
-) -> std::io::Result<Option<(u64, Option<u64>)>> {
-    use fast_gate_process::cgroup::retirement_file;
-
-    let Some(current) = retirement_file(&group, "memory.current")?
-        .as_deref()
-        .and_then(parse::count)
-    else {
-        return Ok(None);
-    };
-    let cpu = retirement_file(&group, "cpu.stat")
-        .ok()
-        .flatten()
-        .and_then(|text| parse::keyed(&text, "usage_usec"));
-    Ok(Some((current, cpu)))
 }
 
 /// Reads the usage of the cgroup at `dir`.
@@ -165,14 +144,12 @@ pub fn usage(dir: &Path) -> Option<Usage> {
     )?;
     let after = parse::count(&crate::bounded_io::text(&current).ok()?)?;
     // If memory grew or shrank while reading the cache, keep the larger observation.
-    let current = before.max(after);
-    let memory = current.saturating_sub(inactive);
+    let memory = before.max(after).saturating_sub(inactive);
     let peak = crate::bounded_io::text(&dir.join("memory.peak"))
         .ok()
         .and_then(|t| parse::count(&t));
     let cpu_usec = cpu_usage(dir);
     Some(Usage {
-        current,
         memory,
         peak,
         cpu_usec,

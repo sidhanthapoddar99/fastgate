@@ -22,7 +22,6 @@ fn ask() -> Ask {
     let mut ask = Ask {
         threads_min: 2,
         threads_max: 8,
-        memory_request: None,
         memory: 4 << 30,
         temp: None,
         slots: Default::default(),

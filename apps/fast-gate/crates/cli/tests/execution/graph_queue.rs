@@ -105,7 +105,6 @@ impl Fixture {
                     ask: Ask {
                         threads_min: 1,
                         threads_max: 1,
-                        memory_request: None,
                         memory: ASK,
                         temp: None,
                         slots: Default::default(),
@@ -520,7 +519,6 @@ fn a_funded_writer_proves_only_its_own_output_role() {
         ask: Ask {
             threads_min: 1,
             threads_max: 1,
-            memory_request: None,
             memory: ASK,
             temp: None,
             locks: Default::default(),

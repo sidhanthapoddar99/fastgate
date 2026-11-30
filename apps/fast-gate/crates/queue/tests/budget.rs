@@ -36,7 +36,6 @@ fn request(run: &str, class: Class, memory: u64) -> Request {
         ask: Ask {
             threads_min: 1,
             threads_max: 1,
-            memory_request: None,
             memory,
             temp: None,
             slots: Default::default(),
@@ -66,7 +65,7 @@ fn a_small_suite_starts_under_a_live_lease_with_a_stricter_reserve() {
 
 fn lowered(q: &Queue, run: &str) -> Request {
     let mut req = request(run, Class::Suite, 63 * GIB);
-    q.fit_estimate(&mut req)
+    q.fit_default_memory(&mut req)
         .expect("reads")
         .expect("lowered to the most it may be granted");
     req

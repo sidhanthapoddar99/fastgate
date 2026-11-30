@@ -182,7 +182,7 @@ pub(super) fn launch(
         }
     }
     let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
-    warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    warnings.extend(queue.fit_default_memory(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
         .is_some_and(|policy| policy.needs_reclamation())
@@ -268,10 +268,6 @@ fn request(
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
     let memory = cold_memory(queue).max(256 << 20).min(ceiling);
-    let memory_request = history
-        .as_ref()
-        .and_then(fast_gate_queue::history::WorkloadHistory::memory_request)
-        .filter(|guess| guess.get() < memory);
     Ok((
         Request {
             run: RunId::new(work.run_id)?,
@@ -283,7 +279,6 @@ fn request(
             ask: Ask {
                 threads_min: 1,
                 threads_max: u32::MAX,
-                memory_request,
                 memory,
                 temp: None,
                 slots: Default::default(),

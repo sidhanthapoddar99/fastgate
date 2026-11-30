@@ -144,11 +144,6 @@ impl Ask {
 }
 
 impl Ask {
-    pub(crate) fn admission_memory(&self) -> u64 {
-        self.memory_request
-            .map_or(self.memory, |guess| guess.get().min(self.memory))
-    }
-
     /// Whether this asks for named slots and locks alone: a claim under an enclosing run, which
     /// adds no load to the machine.
     pub fn claims_only(&self) -> bool {
@@ -162,11 +157,8 @@ impl Ask {
 pub struct Ask {
     pub threads_min: u32,
     pub threads_max: u32,
-    /// The hard cap in bytes for the run's whole process tree.
+    /// Bytes: the run's whole process tree at its peak.
     pub memory: u64,
-    /// An optional forecast used only by admission. Older readers charge the hard cap.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_request: Option<std::num::NonZeroU64>,
     /// Independent limits for the two RAM-backed temporary areas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temp: Option<TempLimits>,

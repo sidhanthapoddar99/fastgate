@@ -49,7 +49,6 @@ fn request(run: &str, threads: u32, memory: u64) -> Request {
         ask: Ask {
             threads_min: threads,
             threads_max: threads,
-            memory_request: None,
             memory,
             temp: None,
             slots: Default::default(),

@@ -10,14 +10,14 @@ use std::path::PathBuf;
 /// Why `t` asks for more memory than a cgroup above it may ever hold, or `None`.
 pub(super) fn above_bound(t: &Ticket) -> fast_gate_diag::Result<Option<String>> {
     for dir in &t.bounds {
-        if let Some(m) = machine::cgroup::memory(dir)?
-            && t.ask.memory > m.max
+        if let Some(max) = machine::cgroup::memory_max(dir)?
+            && t.ask.memory > max
         {
             return Ok(Some(format!(
                 "it needs {}, and the cgroup {} above it holds at most {}",
                 crate::bytes(t.ask.memory),
                 dir.display(),
-                crate::bytes(m.max)
+                crate::bytes(max)
             )));
         }
     }
@@ -251,7 +251,6 @@ mod tests {
             ask: Ask {
                 threads_min: threads,
                 threads_max: threads,
-                memory_request: None,
                 memory: GIB,
                 temp: None,
                 slots: Default::default(),

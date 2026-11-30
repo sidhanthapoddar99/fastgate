@@ -23,7 +23,6 @@ fn claim_helper() {
     let ask = Ask {
         threads_min: 1,
         threads_max: 1,
-        memory_request: None,
         memory: 1,
         temp: None,
         slots: Default::default(),

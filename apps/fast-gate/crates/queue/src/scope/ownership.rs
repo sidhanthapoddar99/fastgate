@@ -73,23 +73,6 @@ impl SliceOwnership {
     }
 
     pub(crate) fn pin_if_present(&self, dir: &Path) -> io::Result<Option<OwnedFd>> {
-        self.inspect_owned(dir, Ok)
-    }
-
-    /// Sample only the cgroup named by the durable creation proof. The bounded worker
-    /// owns the descriptor until it has read both counters.
-    pub(crate) fn sample(&self, dir: &Path) -> Option<(u64, Option<u64>)> {
-        self.inspect_owned(dir, crate::machine::sample_owned)
-            .ok()
-            .flatten()
-            .flatten()
-    }
-
-    fn inspect_owned<T: Send + 'static>(
-        &self,
-        dir: &Path,
-        read: impl FnOnce(OwnedFd) -> io::Result<T> + Send + 'static,
-    ) -> io::Result<Option<T>> {
         let Self::Owned { device, inode, .. } = self else {
             return Err(io::Error::other(
                 "no verified creation record for the slice",
@@ -101,7 +84,7 @@ impl SliceOwnership {
             if (stat.st_dev, stat.st_ino) != expected {
                 return Err(io::Error::other("the cgroup no longer belongs to this run"));
             }
-            read(fd)
+            Ok(fd)
         })
     }
 }

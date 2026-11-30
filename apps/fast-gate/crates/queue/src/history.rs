@@ -250,14 +250,6 @@ impl Store {
     }
 }
 
-impl WorkloadHistory {
-    /// Recent peak plus headroom, solely for admission. Temporary caps use the hard limit.
-    pub fn memory_request(&self) -> Option<std::num::NonZeroU64> {
-        let measured: Vec<_> = self.peaks.runs.iter().map(|s| s.measured).collect();
-        std::num::NonZeroU64::new(estimate(&measured)?.memory.max(256 << 20))
-    }
-}
-
 fn push_sample(peaks: &mut Peaks, sample: Sample) {
     peaks.runs.push(sample);
     let excess = peaks.runs.len().saturating_sub(KEEP);
@@ -405,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn unmeasured_temporary_peaks_still_supply_a_measured_memory_request() {
+    fn unmeasured_temporary_peaks_still_preserve_the_memory_forecast() {
         use std::os::unix::process::ExitStatusExt;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
@@ -431,7 +423,8 @@ mod tests {
         let history = store.workload_history("p", "part", Class::Suite).unwrap();
         assert_eq!(history.peaks.runs.len(), 1);
         assert!(history.peaks.runs[0].temp_peaks.is_none());
-        assert_eq!(history.memory_request().unwrap().get(), 256 << 20);
+        let estimate = store.estimate("p", "part", Class::Suite).unwrap().unwrap();
+        assert_eq!(estimate.memory, 80 << 20);
     }
 
     #[test]
@@ -458,7 +451,6 @@ mod tests {
         old.invalidate().unwrap();
         late.record_pass(measured(), Some((512, 768))).unwrap();
         assert_eq!(load().output_budgets(cold), (cold, cold.get()));
-        assert_eq!(load().memory_request(), None);
         assert!(
             store
                 .estimate("p", "prepare", Class::Suite)

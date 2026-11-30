@@ -67,7 +67,6 @@ pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request 
         ask: Ask {
             threads_min: threads,
             threads_max: threads,
-            memory_request: None,
             memory: GIB,
             temp: None,
             slots: Default::default(),

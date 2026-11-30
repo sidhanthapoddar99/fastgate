@@ -1,7 +1,5 @@
-//! An ask drawn from what a target's recent runs measured. A measured peak can pass the most a run
-//! could ever be granted here, and a refusal would lock the target out for good, because no new run
-//! could replace the measurement. Such an estimate is lowered to that most, with a warning, so the
-//! run waits until it can run alone.
+//! Fit a default hard cap to the limits in force at registration. Live occupancy
+//! belongs to admission and can only delay granting that cap.
 
 use super::{Queue, Request};
 use crate::machine;
@@ -9,52 +7,50 @@ use crate::schedule;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 
 impl Queue {
-    /// Lowers `req`'s memory ask, an estimate, to the most it could be granted here: its budget, its
-    /// project's share, and every cgroup above this process. Returns the warning when it lowered it.
-    pub fn fit_estimate(&self, req: &mut Request) -> fast_gate_diag::Result<Option<Diagnostic>> {
+    /// Fit the default cap to machine and project policy and the enclosing cgroups' limits.
+    /// The queue still waits for room under those limits before granting it.
+    pub fn fit_default_memory(
+        &self,
+        req: &mut Request,
+    ) -> fast_gate_diag::Result<Option<Diagnostic>> {
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
-        let (_, budget_max) = schedule::most(
+        let (_, mut maximum) = schedule::most(
             &budget,
             &machine,
             req.class,
             req.cap.strictest(req.checkout_cap),
         );
-        let mut hard_max = u64::MAX;
-        let mut room = budget_max;
         let slice = self.choose_slice(&req.run)?;
         for dir in self.bounds(slice.as_ref())? {
-            if let Some(m) = machine::cgroup::memory(&dir)? {
-                hard_max = hard_max.min(m.max);
-                room = room.min(m.room());
+            if let Some(max) = machine::cgroup::memory_max(&dir)? {
+                maximum = maximum.min(max);
             }
         }
-        let max = budget_max.min(hard_max);
-        let occupies_part_of_limit = req.ask.memory == hard_max && room < req.ask.memory;
-        if req.ask.memory <= max && !occupies_part_of_limit {
-            return Ok(None);
-        }
-        let most = max.min(room);
-        if most == 0 {
+        if maximum == 0 {
             return Err(Box::new(Diagnostic::error(
-                &code::WOULD_WAIT,
+                &code::COMMAND_NOT_RUN,
                 format!(
-                    "run {} has no room for a memory grant in its current bounds",
+                    "run {} can never get a positive memory cap under its machine budget, share, \
+                     and enclosing cgroup limits",
                     req.run
                 ),
             )));
         }
+        if req.ask.memory <= maximum {
+            return Ok(None);
+        }
         let warning = Diagnostic::warning(
             &code::ESTIMATE_ABOVE,
             format!(
-                "run {}: its target's recent runs need about {}, and the most it could be granted \
-                 here is {}; it asks for that, and waits to run alone",
+                "run {}: its default memory cap is {}, and its limits allow at most {}; \
+                 it asks for that and waits to run alone",
                 req.run,
                 crate::bytes(req.ask.memory),
-                crate::bytes(most)
+                crate::bytes(maximum)
             ),
         );
-        req.ask.memory = most;
+        req.ask.memory = maximum;
         req.ask.alone = true;
         Ok(Some(warning))
     }
@@ -91,7 +87,6 @@ mod tests {
             ask: Ask {
                 threads_min: 1,
                 threads_max: 1,
-                memory_request: None,
                 memory: ask,
                 temp: None,
                 slots: Default::default(),
@@ -105,33 +100,69 @@ mod tests {
     }
 
     #[test]
-    fn an_estimate_above_the_budget_is_lowered_and_the_run_starts_alone() {
+    fn a_default_above_the_budget_is_lowered_to_the_static_limit() {
         let dir = tempfile::tempdir().expect("temp");
         let (q, mut req) = fixture(dir.path(), 64 * GIB);
         let refused = q.admit(req.clone(), Wait::No, &mut |_| {});
-        let refused = refused.expect_err("above the budget");
-        assert_eq!(refused.code.id, code::NEVER_FITS.id);
-        let warning = q.fit_estimate(&mut req).expect("reads").expect("lowered");
+        assert_eq!(
+            refused.expect_err("above budget").code.id,
+            code::NEVER_FITS.id
+        );
+        let warning = q
+            .fit_default_memory(&mut req)
+            .expect("reads")
+            .expect("lowered");
         assert_eq!(warning.code.id, code::ESTIMATE_ABOVE.id);
-        assert_eq!(req.ask.memory, 3 * GIB, "the caller already uses one GiB");
-        let lease = q
-            .admit(req.clone(), Wait::No, &mut |_| {})
-            .expect("starts alone");
-        assert_eq!(lease.memory(), req.ask.memory);
+        assert_eq!(req.ask.memory, 4 * GIB);
+        assert!(req.ask.alone);
+        assert!(q.fit_default_memory(&mut req).expect("reads").is_none());
+    }
+
+    #[test]
+    fn a_zero_static_limit_cannot_grant_a_cap() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (q, mut req) = fixture(dir.path(), 4 * GIB);
+        std::fs::write(q.cgroups[0].join("memory.max"), "0").expect("limit");
+        let d = q.fit_default_memory(&mut req).expect_err("no legal cap");
+        assert_eq!(d.exit_code(), 3);
         assert!(
-            q.fit_estimate(&mut req).expect("reads").is_none(),
-            "already fits"
+            d.cause.contains("can never get a positive memory cap"),
+            "{}",
+            d.cause
         );
     }
 
     #[test]
-    fn a_waiters_own_usage_leaves_less_room_than_its_exact_hard_limit() {
+    fn a_brief_shortage_delays_admission_without_shrinking_the_hard_cap() {
+        use crate::schedule::{Reason, Verdict};
+        use std::time::{Duration, Instant};
+
         let dir = tempfile::tempdir().expect("temp");
         let (q, mut req) = fixture(dir.path(), 4 * GIB);
-        let warning = q.fit_estimate(&mut req).expect("reads").expect("lowered");
-        assert_eq!(warning.code.id, code::ESTIMATE_ABOVE.id);
-        assert_eq!(req.ask.memory, 3 * GIB);
-        assert!(req.ask.alone);
-        q.admit(req, Wait::No, &mut |_| {}).expect("attainable");
+        let current = q.cgroups[0].join("memory.current");
+        let static_cap = 3 * GIB;
+        std::fs::write(q.cgroups[0].join("memory.max"), static_cap.to_string()).unwrap();
+        std::fs::write(&current, (static_cap - (128 << 20)).to_string()).unwrap();
+
+        q.fit_default_memory(&mut req).expect("read static bounds");
+        let mut waited = false;
+        let lease = q
+            .admit(
+                req,
+                Wait::Until(Instant::now() + Duration::from_secs(5)),
+                &mut |v| {
+                    assert!(
+                        matches!(v, Verdict::Waits { reason: Reason::Cgroup {
+                    need, room
+                }, .. } if *need == static_cap && *room == 128 << 20),
+                        "{v:?}"
+                    );
+                    waited = true;
+                    std::fs::write(&current, "0").expect("release the temporary occupancy");
+                },
+            )
+            .expect("the cap fits after freeing the temporary occupancy");
+        assert!(waited, "128 MiB of room cannot authorize a start");
+        assert_eq!(lease.memory(), static_cap);
     }
 }

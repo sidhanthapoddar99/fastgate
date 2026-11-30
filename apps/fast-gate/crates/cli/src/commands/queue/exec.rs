@@ -376,7 +376,6 @@ fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
         ask: Ask {
             threads_min: min,
             threads_max: max,
-            memory_request: None,
             memory,
             temp: None,
             slots: Default::default(),
@@ -518,7 +517,6 @@ mod tests {
                     ask: Ask {
                         threads_min: 1,
                         threads_max: 1,
-                        memory_request: None,
                         memory: 1 << 20,
                         temp: None,
                         slots: Default::default(),

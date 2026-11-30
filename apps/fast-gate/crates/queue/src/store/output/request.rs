@@ -39,10 +39,6 @@ impl Store {
                 "the request's output generations do not match its frozen job",
             ));
         }
-        // The funded remainder must cover the full cap of its exact reader.
-        if producer.is_some() || !reads.is_empty() {
-            request.ask.memory_request = None;
-        }
         if let Some(record) = producer {
             reserve_for_producer(request, record)?;
         }
