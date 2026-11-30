@@ -19,10 +19,11 @@ pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl F
     let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
     let deadline = Instant::now() + Duration::from_secs(30);
     while !ready.exists() {
-        assert!(
-            child.try_wait().expect("status").is_none(),
-            "fast-gate exited before the producer started"
-        );
+        if let Some(status) = child.try_wait().expect("status") {
+            let out = child.wait_with_output().expect("the early exit report");
+            let report = String::from_utf8_lossy(&out.stdout);
+            panic!("fast-gate exited with {status} before the producer started\n{report}");
+        }
         if Instant::now() >= deadline {
             let _ = pidfd_send_signal(&pin, Signal::KILL);
             let _ = child.wait();

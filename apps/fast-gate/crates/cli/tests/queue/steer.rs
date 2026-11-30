@@ -1,7 +1,7 @@
 //! Hold, release and cancel, and the list and `why` that show them.
 
 use super::*;
-use crate::common::{code, stderr, stdout};
+use crate::common::{assert_json_exit, code, stderr, stdout};
 use std::time::Duration;
 
 #[test]
@@ -81,14 +81,19 @@ fn a_run_id_already_in_the_queue_is_refused() {
     let s = sample();
     let _full = fill(&s);
     let out = s.run(&[
-        "queue", "exec", "--edit", "--run", "full", "--memory", "8MiB", "--", "true",
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--run",
+        "full",
+        "--memory",
+        EXEC_FIXTURE_MEMORY,
+        "--",
+        "true",
     ]);
-    assert_eq!(code(&out), 2);
-    assert!(
-        stderr(&out).starts_with("error[FG8016]"),
-        "{}",
-        stderr(&out)
-    );
+    let doc = assert_json_exit(&out, 2);
+    assert!(stdout(&out).contains("FG8016"), "{doc}");
 }
 
 #[test]
@@ -108,9 +113,21 @@ fn listing_the_queue_creates_nothing() {
     let own = fast_gate_queue::machine::own_threads().expect("fixture affinity");
     assert_eq!(doc["queue"]["machine"]["threads"], own);
     assert_eq!(doc["queue"]["machine"]["busy_threads"], 0.0);
-    let made = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
-    assert_eq!(code(&made), 0, "{}", stderr(&made));
-    assert!(queue.join("v1/leases").is_dir(), "a run makes the queue");
+    let made = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        EXEC_FIXTURE_MEMORY,
+        "--",
+        "true",
+    ]);
+    let doc = assert_json_exit(&made, 0);
+    assert!(
+        queue.join("v1/leases").is_dir(),
+        "a run makes the queue\n{doc}"
+    );
     // A live folder that went missing is an error, never an empty queue, and is not made again.
     std::fs::remove_dir(queue.join("v1/holds")).expect("an empty folder");
     for args in [
