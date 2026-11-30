@@ -5,6 +5,7 @@ fn run_slice(id: &str) -> RunSlice {
     let name = format!("fastgate_{}.slice", clean(id));
     RunSlice {
         dir: PathBuf::from("/sys/fs/cgroup/x").join(&name),
+        claim: SliceClaim::new(&name).expect("claim"),
         name,
     }
 }
@@ -176,10 +177,12 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
     let session = format!("0::/user.slice/user-{uid}.slice/session-123.scope");
     let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
     let name = format!("fastgate_login_probe_{}.slice", std::process::id());
-    start_transient(&name).expect("real StartTransientUnit call");
+    let claim = SliceClaim::new(&name).expect("claim");
+    start_transient(&claim).expect("real StartTransientUnit call");
     let slice = RunSlice {
         dir: dir.join(&name),
         name,
+        claim,
     };
     let confirmed = slice.confirm();
     slice.stop().expect("stop slice");
@@ -219,7 +222,7 @@ fn a_missing_manager_leaves_no_pending_slice_record() {
         "fixture",
         None,
         || Err("the user manager is unavailable".into()),
-        |name| std::fs::write(&record, name).map_err(|e| e.to_string()),
+        |claim| std::fs::write(&record, claim.name()).map_err(|e| e.to_string()),
     );
     assert!(matches!(failed, Err(StartFailure::Unsubmitted(why)) if why.contains("manager")));
     assert!(
@@ -238,4 +241,102 @@ fn a_slice_client_with_open_stderr_releases_startup_at_the_deadline() {
         panic!("a submitted client may have created its slice");
     };
     assert!(why.contains("deadline elapsed"), "{why}");
+}
+
+fn pending_runner(root: &Path, id: &str) -> RunSlice {
+    let scratch = crate::scratch::Scratch::for_test(root, id);
+    let slice = RunSlice::prepared(id, None, manager::manager_dir, |claim| {
+        scratch.record_slice(claim).map_err(|d| d.cause)
+    })
+    .expect("persist a pending runner slice");
+    scratch.retain_for_recovery();
+    drop(scratch);
+    assert!(root.join(id).join("scope").is_file());
+    slice
+}
+
+struct LiveRunner(RunSlice);
+
+impl LiveRunner {
+    fn create(slice: RunSlice) -> Self {
+        start_transient(&slice.claim).expect("manager accepted the test slice");
+        let owned = Self(slice);
+        owned.0.confirm().expect("the test slice became active");
+        owned
+    }
+}
+
+impl Drop for LiveRunner {
+    fn drop(&mut self) {
+        let _ = self.0.stop();
+    }
+}
+
+fn sweep_runner_claims(root: &Path) {
+    drop(crate::scratch::Scratch::for_test(root, "sweep-fixture"));
+}
+
+fn fixture_name(root: &Path) -> String {
+    format!(
+        "claim-test-{}-{}",
+        std::process::id(),
+        root.file_name().expect("fixture name").to_string_lossy()
+    )
+}
+
+#[test]
+fn a_runner_sweep_retains_an_absent_claim_and_recovers_the_late_slice() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let root = root.path();
+    let id = fixture_name(root);
+    let pending = pending_runner(root, &id);
+    sweep_runner_claims(root);
+    assert!(
+        root.join(&id).join("scope").is_file(),
+        "a create can still arrive"
+    );
+    let owned = LiveRunner::create(pending);
+    sweep_runner_claims(root);
+    assert!(
+        !root.join(&id).exists(),
+        "the verified recovery cleans scratch"
+    );
+    assert!(
+        !owned.0.dir.exists(),
+        "recovery stopped the claimed late unit"
+    );
+}
+
+#[test]
+fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("scratch root");
+    let root = root.path();
+    let id = fixture_name(root);
+    let pending = pending_runner(root, &id);
+    let foreign = LiveRunner::create(RunSlice {
+        claim: SliceClaim::new(&pending.name).expect("another owner"),
+        ..pending.clone()
+    });
+    let inode = || {
+        std::fs::metadata(&foreign.0.dir)
+            .expect("other unit remains")
+            .ino()
+    };
+    let before = inode();
+    assert!(matches!(
+        start_transient(&pending.claim),
+        Err(StartFailure::Uncertain(_))
+    ));
+    sweep_runner_claims(root);
+    assert_eq!(inode(), before, "no replacement or stop of the other unit");
+    assert!(
+        root.join(&id).join("scope").is_file(),
+        "unknown ownership stays a claim"
+    );
+    foreign
+        .0
+        .confirm()
+        .expect("the other unit still owns its cgroup");
 }

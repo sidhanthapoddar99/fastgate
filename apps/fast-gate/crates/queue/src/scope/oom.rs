@@ -1,7 +1,7 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
-use super::ownership::{property, valid_invocation};
 use super::{client, quiet, read_memory_limit, user_command};
+use fast_gate_process::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
 use rustix::io::Errno;
@@ -112,19 +112,12 @@ impl HeldUnit {
 }
 
 pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
-    let mut cmd = user_command("systemctl");
-    cmd.args(["--user", "show"]);
-    for name in names {
-        cmd.args(["-p", name]);
-    }
-    cmd.args(["--", unit]);
-    let (status, stdout) = client::run(&mut cmd, true, client::TIMEOUT)
-        .map_err(|e| format!("systemctl for {unit}: {e}"))?;
-    let text = String::from_utf8(stdout).map_err(|e| format!("systemctl for {unit}: {e}"))?;
-    if !status.success() && !text.lines().any(|l| l == "LoadState=not-found") {
-        return Err(format!("cannot read {unit} from systemd: {status}"));
-    }
-    Ok(text)
+    fast_gate_process::client::properties(
+        &mut user_command("systemctl"),
+        unit,
+        names,
+        crate::bounded_io::remaining(client::TIMEOUT),
+    )
 }
 
 pub(super) fn verify_monitor(unit: &str) -> Result<(), String> {

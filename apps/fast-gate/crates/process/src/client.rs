@@ -106,6 +106,37 @@ pub fn stop(mut child: Child) {
     let _ = std::thread::Builder::new().spawn(move || child.wait());
 }
 
+/// Read a small set of manager properties through the same bounded client as creation.
+pub fn properties(
+    cmd: &mut Command,
+    unit: &str,
+    names: &[&str],
+    timeout: Duration,
+) -> Result<String, String> {
+    cmd.args(["--user", "show"]);
+    for name in names {
+        cmd.args(["-p", name]);
+    }
+    let (status, stdout) = run(cmd.args(["--", unit]), Capture::Stdout, timeout)
+        .map_err(|e| format!("systemctl for {unit}: {e}"))?;
+    let text = String::from_utf8(stdout).map_err(|e| format!("systemctl for {unit}: {e}"))?;
+    if !status.success() && property(&text, "LoadState") != Some("not-found") {
+        return Err(format!("cannot read {unit} from systemd: {status}"));
+    }
+    Ok(text)
+}
+
+pub fn property<'a>(output: &'a str, name: &str) -> Option<&'a str> {
+    output.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key == name).then_some(value)
+    })
+}
+
+pub fn valid_invocation(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

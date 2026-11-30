@@ -2,6 +2,7 @@
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
 use super::{Slice, high_for, quiet, user_command};
+use fast_gate_process::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -206,17 +207,6 @@ impl Slice {
         }
         quiet(cmd.args(["--", &self.name])) && (!now || super::missing(&self.dir))
     }
-}
-
-pub(super) fn property<'a>(output: &'a str, name: &str) -> Option<&'a str> {
-    output.lines().find_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        (key == name).then_some(value)
-    })
-}
-
-pub(super) fn valid_invocation(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0')
 }
 
 fn pressure_scale() -> u32 {

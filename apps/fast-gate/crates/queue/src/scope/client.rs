@@ -7,15 +7,6 @@ use std::time::Duration;
 
 pub(super) const TIMEOUT: Duration = Duration::from_secs(15);
 
-pub(super) fn run(
-    cmd: &mut Command,
-    capture: bool,
-    timeout: Duration,
-) -> io::Result<(ExitStatus, Vec<u8>)> {
-    let capture = if capture {
-        Capture::Stdout
-    } else {
-        Capture::None
-    };
-    client::run(cmd, capture, crate::bounded_io::remaining(timeout))
+pub(super) fn run(cmd: &mut Command, timeout: Duration) -> io::Result<(ExitStatus, Vec<u8>)> {
+    client::run(cmd, Capture::None, crate::bounded_io::remaining(timeout))
 }

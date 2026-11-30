@@ -5,7 +5,7 @@ use crate::scratch::Scratch;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,7 +38,7 @@ pub struct Session {
 
 type InputWriter = JoinHandle<io::Result<()>>;
 
-static SLICES: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
+static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
@@ -273,14 +273,14 @@ fn open_slice(id: &str, scratch: &Scratch) -> Result<scope::RunSlice, Failed> {
             Failed::Start(why)
         }
     })?;
-    lock(&SLICES).insert(slice.name.clone(), slice.dir.clone());
+    lock(&SLICES).insert(slice.name.clone(), slice.clone());
     Ok(slice)
 }
 
 pub(super) fn stop_scopes() {
     let slices = std::mem::take(&mut *lock(&SLICES));
-    for (name, path) in slices {
-        let _ = scope::stop_named(&name, &path);
+    for slice in slices.into_values() {
+        let _ = slice.stop();
     }
 }
 

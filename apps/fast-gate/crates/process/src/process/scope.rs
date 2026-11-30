@@ -21,11 +21,16 @@ pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 /// How long a new slice's folder may take to appear after systemd accepts the job.
 const APPEAR: Duration = Duration::from_secs(10);
 
+mod claim;
+pub use claim::SliceClaim;
+use claim::{Identity, Observed};
+
 /// The run's own slice, the parent of every target's.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RunSlice {
     pub name: String,
     pub dir: PathBuf,
+    claim: SliceClaim,
 }
 
 /// Whether a failed start could have left a live or pending unit.
@@ -41,20 +46,24 @@ impl RunSlice {
     pub fn start(
         run_id: &str,
         parent: Option<&Path>,
-        record: impl FnOnce(&str) -> Result<(), String>,
+        record: impl Fn(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
-        let slice = Self::prepared(
+        let mut slice = Self::prepared(
             run_id,
             parent,
             || {
                 manager::available()?;
                 manager::manager_dir()
             },
-            record,
+            &record,
         )?;
-        start_transient(&slice.name)?;
-        if let Err(why) = slice.confirm() {
-            return Err(match slice.stop() {
+        start_transient(&slice.claim)?;
+        let confirmed = slice.confirm().and_then(|identity| {
+            slice.claim.bind(identity);
+            record(&slice.claim)
+        });
+        if let Err(why) = confirmed {
+            return Err(match slice.claim.recover(&slice.dir) {
                 Ok(()) => StartFailure::Retired(why),
                 Err(cleanup) => StartFailure::Uncertain(format!("{why}; cleanup: {cleanup}")),
             });
@@ -66,7 +75,7 @@ impl RunSlice {
         run_id: &str,
         parent: Option<&Path>,
         manager: impl FnOnce() -> Result<PathBuf, String>,
-        record: impl FnOnce(&str) -> Result<(), String>,
+        record: impl FnOnce(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let manager = manager().map_err(StartFailure::Unsubmitted)?;
         let unit = run_slice_name(run_id);
@@ -85,12 +94,13 @@ impl RunSlice {
             }
             None => (unit.clone(), manager.join(unit)),
         };
-        record(&name).map_err(StartFailure::Unsubmitted)?;
-        Ok(Self { dir, name })
+        let claim = SliceClaim::new(&name).map_err(StartFailure::Unsubmitted)?;
+        record(&claim).map_err(StartFailure::Unsubmitted)?;
+        Ok(Self { dir, name, claim })
     }
 
     /// The slice exists and its `memory.swap.max` reads 0.
-    fn confirm(&self) -> Result<(), String> {
+    fn confirm(&self) -> Result<Identity, String> {
         // The folder can appear before systemd writes the slice's limits, so the limit is read
         // until it holds; a read every 2 ms keeps the wait short.
         let path = self.dir.join("memory.swap.max");
@@ -98,7 +108,12 @@ impl RunSlice {
         if wait_every(APPEAR, Duration::from_millis(2), || {
             read().is_ok_and(|v| v == "0")
         }) {
-            return Ok(());
+            return match self.claim.observe(&self.dir)? {
+                Observed::Bound(_pin, identity) => Ok(identity),
+                Observed::Absent | Observed::Queued => {
+                    Err("the runner slice did not realize its ownership".into())
+                }
+            };
         }
         Err(match read() {
             Ok(v) => format!("swap is not off: {} reads `{v}`", path.display()),
@@ -132,14 +147,19 @@ impl RunSlice {
 
     /// Stops the slice and every slice below it, so systemd removes their cgroups.
     pub fn stop(&self) -> Result<(), String> {
-        stop_named(&self.name, &self.dir)
+        match self.claim.observe(&self.dir)? {
+            Observed::Absent => Ok(()),
+            Observed::Queued => systemctl(&["stop"], &self.name),
+            Observed::Bound(_pin, _) => stop_with(&self.name, &self.dir, systemctl),
+        }
     }
 }
 
 /// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
 /// file behind and goes away when the slice stops.
-fn start_transient(name: &str) -> Result<(), StartFailure> {
-    let mut cmd = Command::new("busctl");
+fn start_transient(claim: &SliceClaim) -> Result<(), StartFailure> {
+    let mut cmd = manager_command("busctl");
+    let description = claim.description();
     cmd.args([
         "--user",
         "--timeout=10s",
@@ -149,15 +169,18 @@ fn start_transient(name: &str) -> Result<(), StartFailure> {
         "org.freedesktop.systemd1.Manager",
         "StartTransientUnit",
         "ssa(sv)a(sa(sv))",
-        name,
+        claim.name(),
         "fail",
-        "1",
+        "2",
+        "Description",
+        "s",
+        &description,
         "MemorySwapMax",
         "t",
         "0",
         "0",
     ]);
-    start_with(&mut cmd, name, Duration::from_secs(10))
+    start_with(&mut cmd, claim.name(), Duration::from_secs(10))
 }
 
 fn start_with(cmd: &mut Command, name: &str, limit: Duration) -> Result<(), StartFailure> {
@@ -355,11 +378,14 @@ pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize
         .max()
 }
 
-pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
+pub(crate) fn recover(run: &str, record: &str) -> Result<(), String> {
+    let claim: SliceClaim = serde_json::from_str(record)
+        .map_err(|_| "scratch has no verified runner slice ownership claim")?;
+    let name = claim.name();
     let own = run_slice_name(run);
     let manager = manager::manager_dir()?;
     if name == own {
-        return stop_named(name, &manager.join(name));
+        return claim.recover(&manager.join(name));
     }
     let parent = name
         .strip_suffix(&format!("-{own}"))
@@ -379,20 +405,25 @@ pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
         }
     }
     dir.push(format!("{parent}.slice"));
-    stop_named(name, &dir.join(name))
+    claim.recover(&dir.join(name))
 }
 
-fn systemctl(args: &[&str], name: &str) -> Result<(), String> {
-    let mut cmd = Command::new("systemctl");
+fn manager_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
     let runtime = manager::runtime_dir();
     let bus = runtime.join("bus");
     if bus.exists() {
-        // An orphan can be swept by a login with a different XDG runtime or bus address.
+        // Recovery can run from a login with a different environment from the creator.
         cmd.env("XDG_RUNTIME_DIR", runtime).env(
             "DBUS_SESSION_BUS_ADDRESS",
             format!("unix:path={}", bus.display()),
         );
     }
+    cmd
+}
+
+fn systemctl(args: &[&str], name: &str) -> Result<(), String> {
+    let mut cmd = manager_command("systemctl");
     cmd.arg("--user").args(args).arg(name);
     let (exit, _) = client::run(&mut cmd, Capture::None, Duration::from_secs(5))
         .map_err(|e| format!("systemctl for {name}: {e}"))?;
@@ -405,14 +436,6 @@ fn systemctl(args: &[&str], name: &str) -> Result<(), String> {
 
 fn missing(dir: &Path) -> bool {
     matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// Stops the run's slice, confirms that the kernel shows no processes, and preserves read errors.
-pub fn stop_named(name: &str, dir: &Path) -> Result<(), String> {
-    if missing(dir) {
-        return Ok(());
-    }
-    stop_with(name, dir, systemctl)
 }
 
 fn stop_with(
