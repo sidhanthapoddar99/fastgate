@@ -3,7 +3,11 @@
 mod cpus;
 
 use super::environment::Variables;
-use rustix::{fs as unix, system::uname, thread::sched_getaffinity};
+use rustix::{
+    fs as unix,
+    system::{sysinfo, uname},
+    thread::sched_getaffinity,
+};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
@@ -13,18 +17,18 @@ use std::{
     path::{Component, Path},
 };
 
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 const CGROUP: &str = "/sys/fs/cgroup";
 
 /// A projected hostname plus the observed machine facts and exact declared locale settings.
 /// This binds the helper's libc image. A different payload runtime still needs its own grant.
 #[derive(Clone)]
 pub struct DeclaredFacts {
-    machine: [u8; 32],
+    class: [u8; 32],
+    execution: [u8; 32],
     hostname: String,
     timezone: OsString,
     locale: OsString,
-    planned_memory: Option<u64>,
 }
 
 impl DeclaredFacts {
@@ -41,18 +45,19 @@ impl DeclaredFacts {
         {
             return Err(invalid("the declared hostname is invalid"));
         }
+        let class = machine_class(hostname.as_bytes())?;
         Ok(Self {
-            machine: machine_digest(hostname.as_bytes(), planned_memory)?,
+            class,
+            execution: execution_digest(&class, planned_memory)?,
             hostname: hostname.to_owned(),
             timezone: declared(environment, "TZ")?,
             locale: declared(environment, "LC_ALL")?,
-            planned_memory,
         })
     }
 
     pub fn digest(&self) -> [u8; 32] {
         let mut digest = start_digest();
-        field(&mut digest, &self.machine);
+        field(&mut digest, &self.class);
         field(&mut digest, self.timezone.as_encoded_bytes());
         field(&mut digest, self.locale.as_encoded_bytes());
         digest.finalize().into()
@@ -60,7 +65,7 @@ impl DeclaredFacts {
 
     /// Refresh the same prelaunch facts before crediting a hit.
     pub fn recheck(&self) -> io::Result<()> {
-        if machine_digest(self.hostname.as_bytes(), self.planned_memory)? != self.machine {
+        if machine_class(self.hostname.as_bytes())? != self.class {
             return Err(invalid("the declared native machine facts changed"));
         }
         Ok(())
@@ -76,7 +81,7 @@ impl DeclaredFacts {
     }
 
     pub(super) fn machine(&self) -> [u8; 32] {
-        self.machine
+        self.execution
     }
 
     pub(super) fn hostname(&self) -> &str {
@@ -93,10 +98,11 @@ fn declared(environment: &Variables, name: &str) -> io::Result<OsString> {
 }
 
 pub(super) fn current_machine() -> io::Result<[u8; 32]> {
-    machine_digest(uname().nodename().to_bytes(), None)
+    let class = machine_class(uname().nodename().to_bytes())?;
+    execution_digest(&class, None)
 }
 
-fn machine_digest(hostname: &[u8], planned_memory: Option<u64>) -> io::Result<[u8; 32]> {
+fn machine_class(hostname: &[u8]) -> io::Result<[u8; 32]> {
     let mut digest = start_digest();
     let kernel = uname();
     for value in [
@@ -111,11 +117,21 @@ fn machine_digest(hostname: &[u8], planned_memory: Option<u64>) -> io::Result<[u
     field(&mut digest, hostname);
     let affinity = sched_getaffinity(None)?;
     cpus::bind(&mut digest, &affinity)?;
+    let memory = sysinfo();
+    let total_bytes = u128::from(memory.totalram) * u128::from(memory.mem_unit);
+    field(&mut digest, &total_bytes.to_le_bytes());
+    field(&mut digest, &libc_image()?);
+    Ok(digest.finalize().into())
+}
+
+fn execution_digest(class: &[u8; 32], planned_memory: Option<u64>) -> io::Result<[u8; 32]> {
+    let mut digest = start_digest();
+    field(&mut digest, b"launch proof");
+    field(&mut digest, class);
     match memory_limit()?.into_iter().chain(planned_memory).min() {
         Some(bytes) => field(&mut digest, &bytes.to_le_bytes()),
         None => field(&mut digest, b"unlimited"),
     }
-    field(&mut digest, &libc_image()?);
     Ok(digest.finalize().into())
 }
 

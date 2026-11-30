@@ -183,6 +183,12 @@ impl PreparedCommand<'_> {
             if !pass.fresh_for(policy, SystemTime::now().max(now)) {
                 return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
             }
+            if self
+                .cache
+                .refuses(self.checked.before.key(), self.source.deadline)?
+            {
+                return Ok(Lookup::Miss("this result key recorded a failure"));
+            }
         }
         Ok(found)
     }
@@ -267,7 +273,7 @@ impl PreparedCommand<'_> {
             ));
         };
         recorder.ended_before(trace, status.code(), finished.left != 0, deadline);
-        if !status.success() || finished.left != 0 {
+        if finished.left != 0 || !matches!(status.code(), Some(0 | 1)) {
             return Err(Unkeyable(
                 "the protected command did not pass in full".into(),
             ));
@@ -278,11 +284,17 @@ impl PreparedCommand<'_> {
             finished.wall_ms,
             SystemTime::now(),
             deadline,
+            status.success(),
         )?;
         let clock = clock.ok_or_else(|| {
             Unkeyable("the native launch has unbound ambient machine inputs".into())
         })?;
-        Ok(candidate.with_clock(clock).bind(self.cache))
+        let candidate = candidate.with_clock(clock).bind(self.cache);
+        if !status.success() {
+            self.cache.record_failure(candidate.into_failure())?;
+            return Err(Unkeyable("the protected command failed".into()));
+        }
+        Ok(candidate)
     }
 
     fn launch(

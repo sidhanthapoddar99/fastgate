@@ -263,6 +263,7 @@ impl<'a> Prepared<'a> {
         wall_ms: u64,
         now: SystemTime,
         deadline: Instant,
+        passed: bool,
     ) -> Result<Candidate, Unkeyable> {
         let after = self.again(now, deadline)?;
         Candidate::stage_in(
@@ -272,6 +273,7 @@ impl<'a> Prepared<'a> {
             evidence,
             entered_projection,
             wall_ms,
+            passed,
         )
         .map(|candidate| candidate.remember(self.selector.clone(), self.inputs.clone()))
     }

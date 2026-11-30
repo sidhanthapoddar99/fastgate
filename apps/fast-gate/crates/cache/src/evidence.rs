@@ -43,6 +43,7 @@ pub(crate) fn observed(
     expected: &RunIdentity,
     recording: &Evidence,
     directory_projection: Option<DirectoryProjection>,
+    passed: bool,
 ) -> Result<Vec<Observation>, Unkeyable> {
     if recording.identity() != expected {
         return Err(Unkeyable(
@@ -52,8 +53,10 @@ pub(crate) fn observed(
     if recording.version() != fast_gate_observe::VERSION || !recording.unkeyable().is_empty() {
         return Err(Unkeyable("the live recording is incomplete".into()));
     }
-    if !recording.producers_passed() {
-        return Err(Unkeyable("a traced producer did not pass".into()));
+    if recording.producers_passed() != passed {
+        return Err(Unkeyable(
+            "the traced result disagrees with the verdict".into(),
+        ));
     }
     if recording.reads_git() {
         return Err(Unkeyable("the recording reads live Git state".into()));

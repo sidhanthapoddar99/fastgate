@@ -21,6 +21,7 @@ const INSIDE: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_XDEV);
 const MAX_FILES: usize = 4096;
+const FAILED: &str = "failed";
 
 pub(super) struct Results(OwnedFd);
 
@@ -48,35 +49,66 @@ impl Results {
     }
 
     pub(super) fn publish(&self, key: &str, when: u64, bytes: &[u8]) -> io::Result<()> {
-        match fs::mkdirat(&self.0, key, Mode::RUSR | Mode::WUSR | Mode::XUSR) {
-            Ok(()) | Err(Errno::EXIST) => {}
-            Err(why) => return Err(why.into()),
-        }
-        let directory = self.leaf(key)?;
-        let name = name(when, bytes);
-        let procdir = format!("/proc/self/fd/{}", directory.as_raw_fd());
-        let mut pending = tempfile::NamedTempFile::new_in(procdir)?;
-        pending.write_all(bytes)?;
-        pending.as_file().sync_all()?;
-        let filename = pending
-            .path()
-            .file_name()
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        match fs::renameat_with(
-            &directory,
-            filename,
-            &directory,
-            &name,
-            RenameFlags::NOREPLACE,
-        ) {
-            Ok(()) => fs::fsync(&directory).map_err(Into::into),
-            Err(Errno::EXIST) if read(&directory, &name, bytes.len())? == bytes => Ok(()),
+        let directory = self.ensure_leaf(key)?;
+        publish(&directory, when, bytes)
+    }
+
+    pub(super) fn failed(&self, key: &str) -> io::Result<bool> {
+        let directory = match self.leaf(key) {
+            Err(Errno::NOENT) => return Ok(false),
+            other => other?,
+        };
+        match fs::statat(&directory, FAILED, fs::AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => Ok(true),
+            Err(Errno::NOENT) => Ok(false),
             Err(why) => Err(why.into()),
         }
     }
 
+    pub(super) fn mark_failure(&self, key: &str) -> io::Result<()> {
+        let directory = self.ensure_leaf(key)?;
+        match fs::mkdirat(&directory, FAILED, Mode::RUSR | Mode::XUSR) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(why) => return Err(why.into()),
+        }
+        fs::fsync(&directory)?;
+        fs::fsync(&self.0)?;
+        Ok(())
+    }
+
+    fn ensure_leaf(&self, key: &str) -> io::Result<OwnedFd> {
+        match fs::mkdirat(&self.0, key, Mode::RUSR | Mode::WUSR | Mode::XUSR) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(why) => return Err(why.into()),
+        }
+        Ok(self.leaf(key)?)
+    }
+
     fn leaf(&self, key: &str) -> Result<OwnedFd, Errno> {
         fs::openat2(&self.0, key, DIRECTORY, Mode::empty(), INSIDE)
+    }
+}
+
+fn publish(directory: &OwnedFd, when: u64, bytes: &[u8]) -> io::Result<()> {
+    let name = name(when, bytes);
+    let procdir = format!("/proc/self/fd/{}", directory.as_raw_fd());
+    let mut pending = tempfile::NamedTempFile::new_in(procdir)?;
+    pending.write_all(bytes)?;
+    pending.as_file().sync_all()?;
+    let filename = pending
+        .path()
+        .file_name()
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    match fs::renameat_with(
+        directory,
+        filename,
+        directory,
+        &name,
+        RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) => fs::fsync(directory).map_err(Into::into),
+        Err(Errno::EXIST) if read(directory, &name, bytes.len())? == bytes => Ok(()),
+        Err(why) => Err(why.into()),
     }
 }
 

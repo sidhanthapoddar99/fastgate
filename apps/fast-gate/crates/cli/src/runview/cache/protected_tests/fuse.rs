@@ -221,7 +221,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let reader_id = reader.registration();
     pins.start_reader(&generation, reader_id.clone()).unwrap();
     let wrong_machine = DeclaredFacts::capture("fast-gate-fixture", &environment, Some(1)).unwrap();
-    assert_ne!(machine.digest(), wrong_machine.digest());
+    assert_eq!(machine.digest(), wrong_machine.digest());
     deny_wrong_machine(
         &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),

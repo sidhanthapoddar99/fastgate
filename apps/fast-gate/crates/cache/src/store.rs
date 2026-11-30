@@ -121,7 +121,7 @@ impl Candidate {
         recording: &Evidence,
         wall_ms: u64,
     ) -> Result<Self, Unkeyable> {
-        Self::stage_in(&before, &after, run, recording, None, wall_ms)
+        Self::stage_in(&before, &after, run, recording, None, wall_ms, true)
     }
 
     pub(crate) fn stage_in(
@@ -131,11 +131,12 @@ impl Candidate {
         recording: &Evidence,
         entered_projection: Option<DirectoryProjection>,
         wall_ms: u64,
+        passed: bool,
     ) -> Result<Self, Unkeyable> {
         let projection = before
             .directory_projection
             .filter(|proof| Some(*proof) == entered_projection);
-        let observed = evidence::observed(run, recording, projection)?;
+        let observed = evidence::observed(run, recording, projection, passed)?;
         if !before
             .binding
             .as_ref()
@@ -193,10 +194,23 @@ impl Candidate {
         self
     }
 
+    pub(crate) fn into_failure(self) -> VerifiedFailure {
+        VerifiedFailure {
+            key: self.key,
+            domain: self.domain,
+        }
+    }
+
     pub(crate) fn remember(mut self, selector: Key, inputs: BTreeSet<Input>) -> Self {
         self.inputs = Some((selector, inputs));
         self
     }
+}
+
+/// The same strong key was proven for one cleanly retired failure.
+pub struct VerifiedFailure {
+    key: Key,
+    domain: Option<[u8; 32]>,
 }
 
 impl Cache {
@@ -253,7 +267,34 @@ impl Cache {
     ) -> Result<Lookup, Unkeyable> {
         let key = key.hex();
         let found = self.read_before(key.clone(), MAX_RECEIPT, deadline)?;
+        if self.refuses_key(&key, deadline)? {
+            return Ok(Lookup::Miss("this result key recorded a failure"));
+        }
         Ok(self.verify_receipt(&key, found, now))
+    }
+
+    pub(crate) fn refuses(&self, key: &Key, deadline: Instant) -> Result<bool, Unkeyable> {
+        self.refuses_key(&key.hex(), deadline)
+    }
+
+    fn refuses_key(&self, key: &str, deadline: Instant) -> Result<bool, Unkeyable> {
+        let directory = Arc::clone(&self.directory);
+        let key = key.to_owned();
+        probe::within(deadline, move || directory.failed(&key))
+            .and_then(|result| result)
+            .map_err(|_| Unkeyable("the result key's failure history could not be checked".into()))
+    }
+
+    pub fn record_failure(&self, failure: VerifiedFailure) -> Result<(), Unkeyable> {
+        self.recheck_home()?;
+        if failure.domain != Some(self.domain) {
+            return Err(Unkeyable(
+                "the failure belongs to another project or cache home".into(),
+            ));
+        }
+        self.directory
+            .mark_failure(&failure.key.hex())
+            .map_err(|_| Unkeyable("the result key's failure history could not be saved".into()))
     }
 
     fn verify_receipt(
@@ -362,6 +403,11 @@ impl Cache {
             ));
         }
         let key = candidate.key.hex();
+        if self.directory.failed(&key).map_err(|_| {
+            Unkeyable("the result key's failure history could not be checked".into())
+        })? {
+            return Err(Unkeyable("this result key recorded a failure".into()));
+        }
         let passed_at_unix = now
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Unkeyable("the system clock cannot date the passing run".into()))?
