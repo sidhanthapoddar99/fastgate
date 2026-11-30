@@ -157,11 +157,12 @@ fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
 fn a_run_inside_a_lease_takes_no_second_share() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fast-gate");
+    // Give both CLI processes room to start. This fixture measures lease inheritance.
     let out = s.run(&[
-        "queue", "exec", "--edit", "--run", "outer", "--memory", "8MiB", "--", bin, "queue",
-        "exec", "--json", "--run", "inner", "--memory", "8MiB", "--", "true",
+        "queue", "exec", "--edit", "--run", "outer", "--memory", "64MiB", "--", bin, "queue",
+        "exec", "--json", "--run", "inner", "--memory", "64MiB", "--", "true",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}{}", stderr(&out), stdout(&out));
     let inner: Value = serde_json::Deserializer::from_slice(&out.stdout)
         .into_iter()
         .next()
