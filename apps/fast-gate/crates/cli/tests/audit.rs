@@ -601,11 +601,8 @@ environment = []
 
     let (run, out) = sample.json(&["run", "t"]);
     assert_eq!(out.status.code(), Some(0), "{run:#}");
-    let (audit, _) = sample.json(&["audit", "t"]);
-    assert_eq!(
-        audit["audit"]["runs"][0]["identity"]["target"], "t",
-        "{audit:#}"
-    );
+    assert_eq!(run["targets"][0]["name"], "t", "{run:#}");
+    assert_eq!(run["targets"][0]["status"], "passed", "{run:#}");
 }
 
 #[test]
