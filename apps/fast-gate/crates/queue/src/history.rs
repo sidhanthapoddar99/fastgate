@@ -153,8 +153,9 @@ impl Store {
         class: Class,
         cold_memory: u64,
     ) -> fast_gate_diag::Result<(u64, TempLimits)> {
+        let cold = TempLimits::for_memory(cold_memory);
         let Some(peaks) = read(&self.peaks_file(project, target, class))? else {
-            return Ok((cold_memory, TempLimits::COLD));
+            return Ok((cold_memory, cold));
         };
         let measured: Vec<_> = peaks.runs.iter().map(|s| s.measured).collect();
         let memory = estimate(&measured).map_or(cold_memory, |e| e.memory);
@@ -166,9 +167,10 @@ impl Store {
                 tmpdir: a.tmpdir.max(b.tmpdir),
                 scratch: a.scratch.max(b.scratch),
             })
-            .map_or(TempLimits::COLD, |peak| TempLimits {
-                tmpdir: with_headroom(peak.tmpdir).max(1 << 20),
-                scratch: with_headroom(peak.scratch).max(1 << 20),
+            .map_or(cold, |peak| TempLimits {
+                // Short-lived compiler and rustdoc files can fall between samples.
+                tmpdir: learned_temp_limit(peak.tmpdir, cold.tmpdir, 8 << 20),
+                scratch: learned_temp_limit(peak.scratch, cold.scratch, 1 << 20),
             });
         Ok((memory.max(temp.tmpdir.saturating_add(temp.scratch)), temp))
     }
@@ -181,6 +183,16 @@ impl Store {
         self.dir("peaks")
             .join(safe(project))
             .join(format!("{}.{class}.json", safe(target)))
+    }
+}
+
+fn learned_temp_limit(peak: u64, cold: u64, margin: u64) -> u64 {
+    if peak == 0 {
+        cold
+    } else {
+        with_headroom(peak)
+            .max(peak.saturating_add(margin))
+            .min(cold)
     }
 }
 
@@ -343,7 +355,7 @@ mod tests {
         assert_eq!(
             resources.1,
             TempLimits {
-                tmpdir: 5 * MIB,
+                tmpdir: 12 * MIB,
                 scratch: 40 * MIB
             }
         );

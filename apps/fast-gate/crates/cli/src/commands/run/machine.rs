@@ -238,21 +238,27 @@ fn request(
     } else {
         Class::Suite
     };
-    let target = timing_key.unwrap_or_else(|| match work.picked.targets.as_slice() {
+    let mut target = timing_key.unwrap_or_else(|| match work.picked.targets.as_slice() {
         [one] => format!("run:target:{one}"),
         _ => "run:targets".to_owned(),
     });
+    if let [name] = work.picked.targets.as_slice() {
+        match work.loaded.config.runs[name].kind {
+            fast_gate_config::RunKind::Nextest(_) => target.push_str(":nextest"),
+            fast_gate_config::RunKind::CargoTest(_) => target.push_str(":cargo-test"),
+            _ => {}
+        }
+    }
     let budget = queue
         .limits
         .budget(&queue.machine()?)
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
+    let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
     let (memory, temp) = queue
         .store
-        .run_resources(&project, &target, class, FIRST_MEMORY)?;
-    let memory = memory
-        .max(256 << 20)
-        .min(limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
+        .run_resources(&project, &target, class, FIRST_MEMORY.min(ceiling))?;
+    let memory = memory.max(256 << 20).min(ceiling);
     Ok(Request {
         run: RunId::new(work.run_id)?,
         project,
