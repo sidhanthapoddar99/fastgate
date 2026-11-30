@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub enum StartWait {
     No,
     For(Duration),
+    /// The absolute deadline of a job already waiting on admission.
+    Until(Instant),
     Unlimited,
 }
 
@@ -22,12 +24,22 @@ pub(super) enum StartWindow {
 }
 
 impl StartWait {
+    /// Start one absolute budget before admission, rather than restarting it at launch.
+    pub fn deadline_after(cap: Duration) -> fast_gate_diag::Result<Instant> {
+        Instant::now().checked_add(cap).ok_or_else(clock_limit)
+    }
+
     pub(super) fn begin(self) -> GateResult<StartWindow> {
         let window = match self {
             Self::No => StartWindow::No,
             Self::For(cap) => {
                 StartWindow::Until(monotonic().checked_add(cap).ok_or_else(clock_limit)?)
             }
+            Self::Until(at) => StartWindow::Until(
+                monotonic()
+                    .checked_add(at.saturating_duration_since(Instant::now()))
+                    .ok_or_else(clock_limit)?,
+            ),
             Self::Unlimited => StartWindow::Unlimited,
         };
         window.deadline()?;

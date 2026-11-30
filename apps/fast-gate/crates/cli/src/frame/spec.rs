@@ -142,7 +142,7 @@ pub struct Ctx<'a> {
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,
     /// This invocation is the worker of an outer run; it must already be inside a lease.
-    pub run_worker: Option<Vec<String>>,
+    pub run_worker: Option<super::WorkerPlan>,
     /// The command path that runs, such as `["config", "show"]`.
     pub path: Vec<String>,
     /// The built parser, for commands that describe other commands, such as `help`.

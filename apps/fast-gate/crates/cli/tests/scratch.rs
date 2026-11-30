@@ -90,10 +90,8 @@ fn recover(guard: &str) {
         .file_name()
         .and_then(|name| name.to_str())
         .expect("run ID");
-    let launcher_files = s.runtime().join("fastgate/queue/v1/launch");
-    let (worker, birth) = std::fs::read_dir(launcher_files)
-        .expect("launch acknowledgements")
-        .flatten()
+    let (worker, birth) = s
+        .queue_entries("launch")
         .find_map(|entry| {
             if !entry
                 .file_name()
