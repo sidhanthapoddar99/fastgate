@@ -354,8 +354,8 @@ fn stalled_lane_counter_refuses_startup() {
         let result = bind_lane_scope(
             Some(&slice),
             &owned,
-            started + Duration::from_millis(200),
-            &mut |_, _| panic!("a stalled lane must not reach the authorization journal"),
+            MonotonicDeadline::after(Duration::from_millis(200)).unwrap(),
+            &mut |_, _, _| panic!("a stalled lane must not reach the authorization journal"),
         );
         (result, started.elapsed())
     });

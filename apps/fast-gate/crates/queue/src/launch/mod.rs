@@ -33,6 +33,7 @@ pub(crate) use watch::start_block;
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 
+use crate::bounded_io::MonotonicDeadline;
 use crate::history::Measured;
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
@@ -150,31 +151,33 @@ pub struct Finished {
     pub unmeasured: Option<String>,
 }
 
-type LaneGate<'a> = dyn FnMut(&Slice, &SliceOwnership) -> std::io::Result<()> + 'a;
+type LaneGate<'a> =
+    dyn FnMut(&Slice, &SliceOwnership, MonotonicDeadline) -> std::io::Result<()> + 'a;
 
 fn bind_lane_scope(
     slice: Option<&Slice>,
     owned: &SliceOwnership,
-    deadline: Instant,
+    cutoff: MonotonicDeadline,
     gate: &mut LaneGate<'_>,
 ) -> std::io::Result<()> {
     let slice =
         slice.ok_or_else(|| std::io::Error::other("lane launch requires an owned slice"))?;
-    crate::bounded_io::within(Some(deadline), || {
+    let budget = cutoff.advisory(|| {}).ok_or(rustix::io::Errno::OVERFLOW)?;
+    crate::bounded_io::within(Some(budget), || {
         let path = slice.dir();
-        while Instant::now() < deadline {
+        while !cutoff.expired() {
             if let Ok(owned) = slice.bind_ownership(owned)
                 && bound_lane_scope(&path, &owned)?
+                && !cutoff.expired()
             {
-                gate(slice, &owned)?;
-                if Instant::now() >= deadline {
+                gate(slice, &owned, cutoff)?;
+                if cutoff.expired() {
                     return Err(rustix::io::Errno::TIMEDOUT.into());
                 }
                 return Ok(());
             }
             // The manager places the launcher before it waits at the ack gate.
-            let pause = deadline.saturating_duration_since(Instant::now());
-            std::thread::sleep(pause.min(Duration::from_millis(5)));
+            std::thread::sleep(cutoff.remaining().min(Duration::from_millis(5)));
         }
         Err(rustix::io::Errno::TIMEDOUT.into())
     })
@@ -338,20 +341,22 @@ impl Lease {
         let (slice, cap, owned) = placement;
         let deadline = wait.deadline()?;
         check_time(deadline, None)?;
+        wait.check_lane_cutoff()?;
         let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
         let child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
         if let Some(gate) = gate
-            && let Err(error) = deadline
+            && let Err(error) = wait
+                .lane_cutoff()
                 .ok_or_else(|| std::io::Error::other("lane startup has no deadline"))
-                .and_then(|deadline| bind_lane_scope(slice, owned, deadline, gate))
+                .and_then(|cutoff| bind_lane_scope(slice, owned, cutoff, gate))
         {
             fast_gate_process::client::stop(child);
             return Err(not_started(&program, &error));
         }
         if let Err(e) = crate::bounded_io::within(deadline, || {
-            AckFile::authorize(ack, self.record().ticket.seq, wait.is_lane())
+            AckFile::authorize(ack, self.record().ticket.seq, wait.lane_cutoff())
         }) {
             fast_gate_process::client::stop(child);
             return Err(crate::store::io(ack, "authorized", &e));

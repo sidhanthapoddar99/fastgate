@@ -1,6 +1,6 @@
 use super::*;
-use crate::bounded_io::{self, stalls};
-use std::time::{Duration, Instant};
+use crate::bounded_io::{MonotonicDeadline, stalls};
+use std::time::Duration;
 
 #[test]
 fn an_error_after_flock_releases_even_a_retained_descriptor_alias() {
@@ -39,10 +39,13 @@ fn stalled_scope_flush_refuses_startup_and_retains_the_lane() {
         },
     };
     let (result, resume) = stalls::with(stalls::Point::ScopeFlush, || {
-        let deadline = Instant::now() + Duration::from_millis(300);
-        bounded_io::within(Some(deadline), || {
-            crate::lanes::journal::startup::persist_scope(journal.clone(), generation.clone(), pin)
-        })
+        let cutoff = MonotonicDeadline::after(Duration::from_millis(300)).unwrap();
+        crate::lanes::journal::startup::persist_scope(
+            journal.clone(),
+            generation.clone(),
+            pin,
+            cutoff,
+        )
     });
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(

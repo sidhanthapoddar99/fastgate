@@ -1,5 +1,6 @@
 use super::LaneJournal;
 use super::liveness::ScopePin;
+use crate::bounded_io::MonotonicDeadline;
 use crate::lanes::Generation;
 use crate::model::Registration;
 use crate::scope::{Slice, SliceOwnership};
@@ -15,20 +16,21 @@ pub(in crate::lanes) fn enroll_scope(
     registration: Registration,
     slice: &Slice,
     ownership: &SliceOwnership,
+    cutoff: MonotonicDeadline,
 ) -> io::Result<()> {
     let pin = ScopePin::capture(registration, slice, ownership)?;
-    persist_scope(journal, generation, pin)
+    persist_scope(journal, generation, pin, cutoff)
 }
 
 pub(super) fn persist_scope(
     journal: Arc<Mutex<LaneJournal>>,
     generation: Generation,
     pin: ScopePin,
+    cutoff: MonotonicDeadline,
 ) -> io::Result<()> {
     #[cfg(test)]
     let stall = crate::bounded_io::stalls::take(crate::bounded_io::stalls::Point::ScopeFlush);
-    let deadline = crate::bounded_io::call_deadline().ok_or(Errno::INVAL)?;
-    crate::bounded_io::write_before(deadline, move || {
+    crate::bounded_io::write_before(cutoff, move || {
         let mut journal = try_lock(&journal)?;
         let owner = journal
             .active()

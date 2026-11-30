@@ -232,7 +232,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         return 3;
     };
     let Ok(mut ack) = crate::bounded_io::within(deadline, || {
-        AckFile::claim(&call.ack, call.registration.seq, call.wait.is_lane())
+        AckFile::claim(&call.ack, call.registration.seq, call.wait.lane_cutoff())
     }) else {
         return 3;
     };
@@ -331,6 +331,7 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
+        self.wait.check_lane_cutoff().map_err(|d| d.cause)?;
         let deadline = self.wait.deadline().map_err(|d| d.cause)?;
         let prepared =
             crate::bounded_io::within(deadline, || self.prepare(store, asked, temp_root, deadline));
@@ -421,6 +422,7 @@ impl Call {
             return Ok(None);
         }
         // The final authorization byte and the memory/cancel decision share admission.
+        self.wait.check_lane_cutoff().map_err(|d| d.cause)?;
         let proof = pending.authorize().map_err(|e| e.to_string())?;
         a.release().map_err(|e| e.to_string())?;
         Ok(Some(proof))
