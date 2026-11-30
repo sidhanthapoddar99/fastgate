@@ -140,7 +140,7 @@ impl JobLedger {
                     return Ok(false);
                 }
                 publishing = grant.registration.clone();
-                Move::Recover(&publishing, Recovery::NeverLaunched)
+                Move::Recover(&publishing, Recovery::UnpublishedLaunch)
             }
             _ => return Ok(false),
         };

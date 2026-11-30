@@ -77,7 +77,7 @@ mod recovery {
     use crate::jobs::lifecycle::Verdict;
     use crate::machine::Machine;
     use crate::model::Limits;
-    use crate::{Ask, Cap, Class, Priority, Probe, Queue, Request};
+    use crate::{Ask, Cap, Class, Priority, Probe, Queue, Request, Wait};
     use std::time::{Duration, Instant};
 
     struct Fixture {
@@ -102,13 +102,35 @@ mod recovery {
             }
         }
 
-        fn grant(&self) -> crate::jobs::lifecycle::AdmittedJob {
-            let mut queue = Queue::new(
-                self.ledger.store().unwrap(),
-                Limits::from_config(&Default::default()).unwrap(),
-            );
+        fn queue(&self, store: Store) -> Queue {
+            let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
             queue.scopes = false;
             queue.probe = Probe::Fixed(Machine::fixed(8, 32 << 30, 32 << 30));
+            queue
+        }
+
+        fn request(&self, id: RunId) -> Request {
+            Request {
+                run: id,
+                project: "project".into(),
+                target: "job".into(),
+                worktree: self.dir.path().into(),
+                class: Class::Suite,
+                priority: Priority::Normal,
+                ask: Ask {
+                    threads_min: 1,
+                    threads_max: 1,
+                    memory: 1 << 30,
+                    slots: Default::default(),
+                    locks: Default::default(),
+                    alone: false,
+                },
+                cap: Cap::default(),
+                checkout_cap: Cap::default(),
+            }
+        }
+
+        fn grant(&self) -> crate::jobs::lifecycle::AdmittedJob {
             self.ledger
                 .register_job(
                     self.id.clone(),
@@ -118,29 +140,8 @@ mod recovery {
                 )
                 .unwrap();
             let ready = self.ledger.ready_job(&self.id, &self.invocation).unwrap();
-            queue
-                .admit_job(
-                    Request {
-                        run: self.id.clone(),
-                        project: "project".into(),
-                        target: "job".into(),
-                        worktree: self.dir.path().into(),
-                        class: Class::Suite,
-                        priority: Priority::Normal,
-                        ask: Ask {
-                            threads_min: 1,
-                            threads_max: 1,
-                            memory: 1 << 30,
-                            slots: Default::default(),
-                            locks: Default::default(),
-                            alone: false,
-                        },
-                        cap: Cap::default(),
-                        checkout_cap: Cap::default(),
-                    },
-                    &ready,
-                    &mut |_| {},
-                )
+            self.queue(self.ledger.store().unwrap())
+                .admit_job(self.request(self.id.clone()), &ready, &mut |_| {})
                 .unwrap()
         }
 
@@ -197,6 +198,39 @@ mod recovery {
         f.crash_coordinator();
         grant.0.release().unwrap();
         f.assert_drained(|verdict| matches!(verdict, Verdict::NotRun(_)));
+    }
+
+    #[test]
+    fn an_abandoned_reservation_before_the_launch_record_does_not_block_admission() {
+        let f = Fixture::new();
+        let grant = f.grant();
+        let registration = grant.grant().registration;
+        let store = f.ledger.store().unwrap();
+        let a = store.admission().unwrap();
+        store
+            .reserve_job_launch(&a, &registration, Some("view"), "reserved-before-crash")
+            .unwrap();
+        assert_eq!(
+            store.registered_launch(&registration).unwrap().stage,
+            crate::store::Stage::Admitted
+        );
+        a.release().unwrap();
+
+        f.crash_coordinator();
+        grant.0.release().unwrap();
+        let reopened = Store::at(f.dir.path()).unwrap().activate_jobs().unwrap();
+        let peer = f
+            .queue(reopened.store().unwrap())
+            .admit(f.request(run("unrelated")), Wait::No, &mut |_| {})
+            .expect("the interrupted handoff cannot block a fresh request");
+        peer.release().unwrap();
+        reopened.recover_closed();
+        let abandoned = reopened.job(&f.id, &f.invocation).unwrap();
+        assert!(matches!(abandoned.result(), Some(Verdict::NotRun(_))));
+        assert_eq!(
+            reopened.invocation(&f.invocation).unwrap().phase(),
+            &Phase::Drained
+        );
     }
 
     #[test]

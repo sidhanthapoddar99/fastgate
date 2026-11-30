@@ -492,8 +492,11 @@ impl Store {
         if !matches!(self.lease_liveness(path), Liveness::Dead) {
             return Err(refused(run, "its tree has no verified retirement"));
         }
+        // Reservation can survive a crash before the Launching write. The launcher
+        // needs that write and a live starter lease to authorize any project work.
+        // Only the exact pristine record and a proved dead lease certify a non-start.
         let proof = if pristine_launch(&record, &registration) {
-            Recovery::NeverLaunched
+            Recovery::UnpublishedLaunch
         } else {
             Recovery::Retired
         };

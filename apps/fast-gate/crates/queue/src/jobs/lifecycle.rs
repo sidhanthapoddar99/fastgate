@@ -83,7 +83,8 @@ pub enum Move<'a> {
 
 /// Recovery never judges a lost worker report. Its caller proves the exact lease and tree.
 pub enum Recovery {
-    NeverLaunched,
+    /// A pristine launch record and verified retirement of the physical grant.
+    UnpublishedLaunch,
     Retired,
 }
 
@@ -270,12 +271,12 @@ impl Job {
             return None;
         }
         match proof {
-            Recovery::NeverLaunched
+            Recovery::UnpublishedLaunch
                 if matches!(
                     self.phase,
                     Phase::Publishing(_)
                         | Phase::Admitted {
-                            handoff: Handoff::Pending,
+                            handoff: Handoff::Pending | Handoff::Reserved(_),
                             ..
                         }
                 ) =>
@@ -284,7 +285,7 @@ impl Job {
                     "the grant never launched".into(),
                 )))
             }
-            Recovery::NeverLaunched => None,
+            Recovery::UnpublishedLaunch => None,
             Recovery::Retired => Some(Phase::Done(Verdict::Unjudged(
                 "the tree retired before its coordinator recorded a verdict".into(),
             ))),

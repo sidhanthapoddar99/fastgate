@@ -130,10 +130,10 @@ fn recovery_of_a_lost_grant_requires_the_exact_registration() {
     assert!(!job.advance(Move::Close("cancelled".into()), 3));
     assert!(job.result().is_none());
     assert!(!job.advance(
-        Move::Recover(&self::registration("leaf", 4), Recovery::NeverLaunched),
+        Move::Recover(&self::registration("leaf", 4), Recovery::UnpublishedLaunch),
         3
     ));
-    assert!(job.advance(Move::Recover(&registration, Recovery::NeverLaunched), 4));
+    assert!(job.advance(Move::Recover(&registration, Recovery::UnpublishedLaunch), 4));
     assert_eq!(
         job.result(),
         Some(&Verdict::NotRun("the grant never launched".into()))
@@ -178,7 +178,7 @@ fn a_failed_verdict_survives_a_verified_nonzero_exit() {
 #[test]
 fn lost_retirement_cannot_reconstruct_a_pass_or_a_non_start() {
     let (mut job, registration) = running();
-    assert!(!job.advance(Move::Recover(&registration, Recovery::NeverLaunched), 6));
+    assert!(!job.advance(Move::Recover(&registration, Recovery::UnpublishedLaunch), 6));
     assert!(job.advance(Move::Recover(&registration, Recovery::Retired), 7));
     assert!(matches!(job.result(), Some(Verdict::Unjudged(_))));
 }
