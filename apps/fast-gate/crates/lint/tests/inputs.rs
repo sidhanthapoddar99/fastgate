@@ -586,6 +586,43 @@ fn oxlint_batches_keep_the_warning_limit_from_native_config() {
 }
 
 #[test]
+fn a_single_oxlint_batch_uses_native_warnings_and_refuses_an_unreadable_report() {
+    let p = Project::new(Tool::Oxlint, &[("app/src/a.ts", "warn\n")]);
+    p.set(".oxlintrc.json", r#"{"options":{"maxWarnings":0}}"#);
+    let unit = p.unit(Tool::Oxlint, &["src"], &[]);
+    let report = p.run(&unit);
+    assert_eq!(report.status(), Status::Failed, "{:?}", report.problems());
+    assert_eq!(report.checked(), 1);
+    assert_eq!(
+        p.calls()
+            .lines()
+            .filter(|line| line.contains("-f json"))
+            .count(),
+        1
+    );
+    assert!(
+        report
+            .findings()
+            .iter()
+            .any(|f| f.rule.as_deref() == Some("max-warnings"))
+    );
+
+    p.set(
+        "fake.sh",
+        r#"
+case "$1" in
+  --version) echo 'Version: 1.95.0' ;;
+  --print-config) echo '{"rules":{},"options":{"maxWarnings":0}}' ;;
+  *) case "$*" in *--debug=files*) echo src/a.ts ;; *) echo '{}' ;; esac ;;
+esac
+"#,
+    );
+    let incomplete = p.run(&unit);
+    assert_eq!(incomplete.status(), Status::NotRun);
+    assert_eq!(codes(&incomplete), ["FG9004"]);
+}
+
+#[test]
 fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
     let mut p = Project::new(Tool::Oxlint, &[]);
     for index in 0..1_440 {

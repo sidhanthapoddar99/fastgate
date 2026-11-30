@@ -40,10 +40,13 @@ fn check_selected(
     files: &[String],
 ) -> invoke::Result<invoke::Checked> {
     let batches = by_file::chunks(files);
-    if ctx.mode != Mode::Check || batches.len() == 1 {
+    if ctx.mode != Mode::Check {
         return check_native(unit, ctx, argv, files, Warnings::of(unit.tool, &unit.args));
     }
     let warnings = warning_policy(unit, ctx, argv, &files[0])?;
+    if batches.len() == 1 {
+        return check_native(unit, ctx, argv, files, warnings);
+    }
     let mut report = Report::default();
     for batch in batches {
         let checked = check_native(unit, ctx, argv, batch, warnings)?;

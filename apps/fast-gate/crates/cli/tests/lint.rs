@@ -309,6 +309,7 @@ ignore = true
         root.join("app/oxlint"),
         r#"
 if [ "$1" = --version ]; then echo 'Version: 1.95.0'; exit 0; fi
+if [ "$1" = --print-config ]; then echo '{"rules":{}}'; exit 0; fi
 case "$*" in
   *--debug=files*)
     echo src/a.ts
