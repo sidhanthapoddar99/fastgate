@@ -1843,6 +1843,7 @@ fn an_unlinked_reader_tmp_file_stays_charged_to_its_job() {
     let path = sample.dir.path().join("fast-gate.toml");
     let body = r#"
 /usr/bin/python3 -I -B - <<'PYTHON'
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import tempfile
@@ -1858,19 +1859,25 @@ def count(directory):
 limited = next(path for path in parents if (path / "memory.max").is_file()
                and (path / "memory.max").read_text().strip().isdigit())
 assert (limited / "memory.swap.max").read_text().strip() == "0", limited
-before = count(limited)
 size = 24 * 1024 * 1024
-before_names = set(Path("/tmp").iterdir())
-with tempfile.TemporaryFile(dir="/tmp") as held:
-    assert os.fstat(held.fileno()).st_nlink == 0
-    os.posix_fallocate(held.fileno(), 0, size)
-    assert set(Path("/tmp").iterdir()) == before_names
-    through = count(limited)
-    # The memcg statistics may lag the exact page charge by a per-CPU batch.
-    assert through >= before + size - 1024 * 1024, (before, through, size)
-    assert int((limited / "memory.current").read_text()) >= size
-    assert int((limited / "memory.max").read_text()) >= size
-    print(f"unlinked-tmp-charge={through - before}", flush=True)
+with ExitStack() as files:
+    for path, tag in [("/tmp", "tmp"), ("/dev/shm", "shm")]:
+        before = count(limited)
+        before_names = set(Path(path).iterdir())
+        held = files.enter_context(tempfile.TemporaryFile(dir=path))
+        assert os.fstat(held.fileno()).st_nlink == 0
+        os.posix_fallocate(held.fileno(), 0, size)
+        assert set(Path(path).iterdir()) == before_names
+        # Wait for the batched shared-memory counter while both files stay charged.
+        deadline = time.monotonic() + 3
+        through = count(limited)
+        while through < before + size - 1024 * 1024 and time.monotonic() < deadline:
+            time.sleep(0.02)
+            through = count(limited)
+        assert through >= before + size - 1024 * 1024, (path, before, through, size)
+        print(f"unlinked-{tag}-charge={through - before}", flush=True)
+    assert int((limited / "memory.current").read_text()) >= 2 * size
+    assert int((limited / "memory.max").read_text()) >= 2 * size
     print(f"unlinked-tmp-group={limited}", flush=True)
     time.sleep(0.4)
 PYTHON
@@ -1899,6 +1906,7 @@ command = {reader}
         .unwrap_or_default();
     assert_eq!(code, 0, "{doc}\n{log}");
     assert!(log.contains("unlinked-tmp-charge="), "{log}");
+    assert!(log.contains("unlinked-shm-charge="), "{log}");
     let group = log
         .lines()
         .find_map(|line| line.strip_prefix("unlinked-tmp-group="))
@@ -1922,10 +1930,13 @@ command = {reader}
 }
 
 fn reader_logs(report: &serde_json::Value) -> String {
-    report["targets"][0]["parts"]
+    report["targets"]
         .as_array()
         .into_iter()
         .flatten()
+        .flat_map(|target| {
+            std::iter::once(target).chain(target["parts"].as_array().into_iter().flatten())
+        })
         .filter_map(|part| part["log"].as_str())
         .filter_map(|path| std::fs::read_to_string(path).ok())
         .collect::<Vec<_>>()

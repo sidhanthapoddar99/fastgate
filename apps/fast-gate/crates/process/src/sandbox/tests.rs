@@ -6,11 +6,13 @@ use std::{
     net::TcpListener,
     os::{
         fd::AsFd,
-        unix::net::{UnixListener, UnixStream},
+        unix::net::{UnixDatagram, UnixListener, UnixStream},
     },
     path::Path,
     process::Command,
 };
+
+mod propagated;
 
 const FIXTURE: &str = "FAST_GATE_SANDBOX_KERNEL_TEST";
 
@@ -117,6 +119,11 @@ fn only_the_assigned_pathname_socket_and_write_grants_are_usable() {
         super::enforce_writes(&grants, true).unwrap();
         UnixStream::connect(root.join("broker")).expect("exact broker access");
         denied(UnixStream::connect(root.join("other")));
+        denied(
+            UnixDatagram::unbound()
+                .unwrap()
+                .send_to(b"outside", root.join("datagram")),
+        );
         denied(fs::write(root.join("host-file"), b"overwritten"));
         denied(
             fs::OpenOptions::new()
@@ -137,6 +144,8 @@ fn only_the_assigned_pathname_socket_and_write_grants_are_usable() {
     fs::write(root.join("host-file"), b"outside").unwrap();
     let _broker = UnixListener::bind(root.join("broker")).unwrap();
     let _other = UnixListener::bind(root.join("other")).unwrap();
+    let datagram = UnixDatagram::bind(root.join("datagram")).unwrap();
+    datagram.set_nonblocking(true).unwrap();
     let fifo = root.join("host-fifo");
     rustix::fs::mknodat(
         rustix::fs::CWD,
@@ -163,6 +172,8 @@ fn only_the_assigned_pathname_socket_and_write_grants_are_usable() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(fs::read(root.join("host-file")).unwrap(), b"outside");
+    let delivery = datagram.recv(&mut [0; 16]).unwrap_err();
+    assert_eq!(delivery.kind(), io::ErrorKind::WouldBlock);
     if super::pathname_socket_rules() {
         assert_eq!(fs::read(root.join("scratch/output")).unwrap(), b"inside");
     }

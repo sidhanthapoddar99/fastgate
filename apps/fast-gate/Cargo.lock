@@ -454,6 +454,7 @@ name = "fast-gate-process"
 version = "0.1.45"
 dependencies = [
  "fast-gate-diag",
+ "fuser",
  "landlock",
  "libc",
  "nix 0.32.0",
