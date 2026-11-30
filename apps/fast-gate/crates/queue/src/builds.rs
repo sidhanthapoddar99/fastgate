@@ -10,7 +10,7 @@ pub(crate) use reclaim::idle_for_admission;
 
 use crate::Lease;
 use crate::model::{Registration, now_ms};
-use crate::store::{Liveness, Store};
+use crate::store::{Admission, Liveness, Store};
 use fast_gate_home::ProjectId;
 use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,7 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const NAME: &str = "ram-builds-v1";
 
@@ -112,10 +113,10 @@ enum State {
 impl Lease {
     /// Open an isolated cache while this lease still owns all the producer cgroups.
     pub fn ram_builds(&self, budget: u64) -> Result<Cache, String> {
-        use crate::machine::cgroup;
+        use crate::{bounded_io, machine::cgroup};
         // Retained pages can outlive the run's own cgroup. Until they can be kept
         // under a persistent no-swap parent, require the host to have no active swap.
-        if !fs::read_to_string("/proc/swaps").is_ok_and(|list| {
+        if !bounded_io::text(Path::new("/proc/swaps")).is_ok_and(|list| {
             list.lines()
                 .next()
                 .is_some_and(|header| header.starts_with("Filename"))
@@ -124,33 +125,77 @@ impl Lease {
             return Err("the retained cache could use host swap".into());
         }
         let registration = self.record().ticket.registration();
-        (self.work_check())(None, &mut || Ok(())).map_err(|d| d.cause)?;
         let slice = self
             .enclosing_slice()
             .map_err(|d| d.cause)?
             .ok_or("the build has no verified memory slice")?;
         let memory = cgroup::memory(&slice).map_err(|d| d.cause)?;
         if memory.is_none_or(|m| m.max == 0 || m.max > self.memory())
-            || !fs::read_to_string(slice.join("memory.swap.max")).is_ok_and(|v| v.trim() == "0")
+            || !bounded_io::text(&slice.join("memory.swap.max")).is_ok_and(|v| v.trim() == "0")
         {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }
-        claim(
+        let checkout = self.record().ticket.who.worktree.clone();
+        let (checkout, identity) = bounded_io::with_deadline(move || resolve_checkout(&checkout))
+            .map_err(|error| error.to_string())?;
+        let watch = crate::launch::Watch::for_lease(self.record());
+        let admission = self.cache_admission(&watch).map_err(|d| d.cause)?;
+        claim_locked(
             &self.store,
+            &admission,
             budget,
             self.memory(),
-            &self.record().ticket.who.worktree,
+            checkout,
+            identity,
             Some((registration, slice)),
         )
         .map_err(|e| e.to_string())
     }
+
+    /// Cache placement is optional. Observe resources once, leaving waits to producer startup.
+    pub(crate) fn cache_admission(
+        &self,
+        watch: &crate::launch::Watch,
+    ) -> fast_gate_diag::Result<Admission> {
+        use crate::bounded_io;
+        let deadline = Some(Instant::now() + bounded_io::READ_TIMEOUT);
+        bounded_io::within(deadline, || {
+            let admission = self.store.admission_for_start(deadline)?;
+            let registration = self.record().ticket.registration();
+            self.store.registered_launch(&registration)?;
+            self.store.resources_allow_start(&registration, watch)?;
+            crate::launch::check_time(deadline, None)?;
+            Ok(admission)
+        })
+    }
 }
 
+fn resolve_checkout(path: &Path) -> io::Result<(PathBuf, Identity)> {
+    let checkout = path.canonicalize()?;
+    let identity = Identity::of(&checkout.metadata()?);
+    Ok((checkout, identity))
+}
+
+#[cfg(test)]
 fn claim(
     store: &Store,
     budget: u64,
     growth: u64,
     checkout: &Path,
+    owner: Option<(Registration, PathBuf)>,
+) -> io::Result<Cache> {
+    let (checkout, identity) = resolve_checkout(checkout)?;
+    let admission = store.admission().map_err(|fault| diagnostic(*fault))?;
+    claim_locked(store, &admission, budget, growth, checkout, identity, owner)
+}
+
+fn claim_locked(
+    store: &Store,
+    _admission: &Admission,
+    budget: u64,
+    growth: u64,
+    checkout: PathBuf,
+    checkout_identity: Identity,
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
     if budget == 0 {
@@ -161,10 +206,7 @@ fn claim(
             "the lease's growth does not fit the RAM build budget",
         ));
     }
-    let _admission = store.admission().map_err(|fault| diagnostic(*fault))?;
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
-    let checkout = checkout.canonicalize()?;
-    let checkout_identity = Identity::of(&checkout.metadata()?);
     let root = disk::root(store)?;
     let key = ProjectId::from_git_common_dir(&checkout).folder_name();
     let bucket = root.join(&key);
