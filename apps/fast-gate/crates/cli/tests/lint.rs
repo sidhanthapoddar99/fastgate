@@ -614,3 +614,99 @@ reads = ["side/*.py"]
         "{doc}"
     );
 }
+
+#[test]
+fn a_live_version_probe_detects_a_changed_payload_behind_the_same_elf() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let support = root.join(".git-fixture-home");
+    fs::create_dir(&support).unwrap();
+    let source = support.join("shim.c");
+    fs::write(
+        &source,
+        r#"#include <unistd.h>
+int main(int argc, char **argv) {
+    (void)argc;
+    execv("../.git-fixture-home/payload", argv);
+    return 127;
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("cc")
+            .arg(source)
+            .arg("-o")
+            .arg(root.join("app/ruff"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let config = root.join("fast-gate.toml");
+    let text = fs::read_to_string(&config)
+        .unwrap()
+        .replace("launcher = [\"sh\"]\n", "");
+    fs::write(config, text).unwrap();
+    git(root, &["add", "app/ruff", "fast-gate.toml"]);
+    git(root, &["commit", "-qm", "configure a native proxy"]);
+    let payload = support.join("payload");
+    executable(&payload, &format!("#!/bin/sh\n{RUFF}"));
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    let (green, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 0, "{green}");
+    executable(
+        &payload,
+        &format!("#!/bin/sh\n{}", RUFF.replace("0.17.6", "0.17.5")),
+    );
+    let (red, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 3, "{red}");
+    assert!(red.to_string().contains("FG9003"), "{red}");
+}
+
+#[test]
+fn the_launcher_cannot_change_between_its_version_probe_and_first_check() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let launcher = outside.path().join("launcher");
+    let replacement = outside.path().join("replacement");
+    executable(
+        &replacement,
+        "#!/bin/sh\nprintf 'new launcher used' > ../calls.log\nexec sh \"$@\"\n",
+    );
+    executable(
+        &launcher,
+        &format!(
+            r#"#!/bin/sh
+if [ "$2" = --version ]; then
+    sh "$@"
+    mv '{}' "$0"
+    exit 0
+fi
+exec sh "$@"
+"#,
+            replacement.display()
+        ),
+    );
+    let config = root.join("fast-gate.toml");
+    let text = fs::read_to_string(&config).unwrap().replace(
+        "launcher = [\"sh\"]",
+        &format!("launcher = [{:?}]", launcher.to_str().unwrap()),
+    );
+    fs::write(config, text).unwrap();
+    git(root, &["add", "fast-gate.toml"]);
+    git(root, &["commit", "-qm", "configure an external launcher"]);
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    let (report, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 3, "{report}");
+    assert!(report.to_string().contains("FG9013"), "{report}");
+    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(calls.ends_with(" --version\n"), "{calls}");
+}
+
+fn executable(path: &std::path::Path, contents: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, contents).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}

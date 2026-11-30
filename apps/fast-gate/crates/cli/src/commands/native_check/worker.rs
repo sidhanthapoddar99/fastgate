@@ -39,17 +39,9 @@ pub(super) fn run(
     match queue.enclosing()? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
-            Ok(check(
-                ctx.json,
-                reference,
-                loaded,
-                pick,
-                observed,
-                &lease,
-                &home.tool_versions(),
-            )?
-            .diagnostics(loaded.warnings.iter().cloned())
-            .diagnostics(warnings))
+            Ok(check(ctx.json, reference, loaded, pick, observed, &lease)?
+                .diagnostics(loaded.warnings.iter().cloned())
+                .diagnostics(warnings))
         }
         None if ctx.run_worker.is_some() => Err(fault(format!(
             "the {} worker has no verified lease",
@@ -102,7 +94,6 @@ fn check(
     pick: &Pick,
     observed: &Observation,
     lease: &Lease,
-    tool_versions: &std::path::Path,
 ) -> Result<Outcome, Failure> {
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
     let serial = pick.short_capture_batch();
@@ -137,7 +128,6 @@ fn check(
             before_child: Some(&work_check),
             report_budget: Some(&report_budget),
             publication_baseline: Some(observed.baseline()),
-            tool_versions: Some(tool_versions),
             receipts: Some(&observed.receipts),
         },
     };

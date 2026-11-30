@@ -385,6 +385,7 @@ dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
  "fast-gate-home",
+ "fast-gate-observe",
  "fast-gate-process",
  "globset",
  "jsonc-parser",

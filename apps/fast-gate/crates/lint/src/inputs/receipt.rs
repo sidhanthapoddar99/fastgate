@@ -15,21 +15,46 @@ const MAX_PATH_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LINKS: usize = 40;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
-pub struct FileReceipt(BTreeMap<String, [u8; 32]>);
+pub struct FileReceipt(BTreeMap<String, Stamp>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+enum Kind {
+    File,
+    Directory,
+    Missing,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct Stamp {
+    kind: Kind,
+    digest: [u8; 32],
+}
 
 impl FileReceipt {
     pub fn take<'a>(paths: impl IntoIterator<Item = &'a str>) -> io::Result<Self> {
+        Self::take_paths(paths, [], [])
+    }
+
+    pub(crate) fn take_paths<'a>(
+        files: impl IntoIterator<Item = &'a str>,
+        directories: impl IntoIterator<Item = &'a str>,
+        missing: impl IntoIterator<Item = &'a str>,
+    ) -> io::Result<Self> {
         let mut receipt = Self::default();
         let mut bytes = 0;
-        for name in paths {
+        for (name, kind) in files
+            .into_iter()
+            .map(|name| (name, Kind::File))
+            .chain(directories.into_iter().map(|name| (name, Kind::Directory)))
+            .chain(missing.into_iter().map(|name| (name, Kind::Missing)))
+        {
             bytes += name.len();
             if bytes > MAX_PATH_BYTES || receipt.0.len() >= MAX_FILES {
                 return Err(invalid("too many native inputs to verify"));
             }
             if !receipt.0.contains_key(name) {
-                receipt
-                    .0
-                    .insert(name.to_owned(), identify(Path::new(name))?);
+                let digest = identify(Path::new(name), kind)?;
+                receipt.0.insert(name.to_owned(), Stamp { kind, digest });
             }
         }
         Ok(receipt)
@@ -42,7 +67,7 @@ impl FileReceipt {
             return Err(invalid("too many native inputs to verify"));
         }
         for (name, stamp) in &self.0 {
-            if identify(Path::new(name))? != *stamp {
+            if identify(Path::new(name), stamp.kind)? != stamp.digest {
                 return Err(invalid("a native input changed after it was observed"));
             }
         }
@@ -95,7 +120,7 @@ impl FileReceipts {
     }
 }
 
-fn identify(name: &Path) -> io::Result<[u8; 32]> {
+fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
     if !name.is_absolute()
         || name.as_os_str().len() > 4096
         || name.components().any(|part| part == Component::ParentDir)
@@ -112,7 +137,14 @@ fn identify(name: &Path) -> io::Result<[u8; 32]> {
             continue;
         }
         at.push(part);
-        let metadata = at.symlink_metadata()?;
+        let metadata = match at.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if kind == Kind::Missing && error.kind() == io::ErrorKind::NotFound => {
+                digest.update(at.as_os_str().as_encoded_bytes());
+                return Ok(digest.finalize().into());
+            }
+            Err(error) => return Err(error),
+        };
         digest.update(metadata.dev().to_le_bytes());
         digest.update(metadata.ino().to_le_bytes());
         digest.update(metadata.mode().to_le_bytes());
@@ -138,7 +170,12 @@ fn identify(name: &Path) -> io::Result<[u8; 32]> {
             for part in parts(&target).rev() {
                 remaining.push_front(part);
             }
-        } else if remaining.is_empty() && metadata.is_file() {
+        } else if remaining.is_empty() {
+            if !(kind == Kind::File && metadata.is_file()
+                || kind == Kind::Directory && metadata.is_dir())
+            {
+                return Err(invalid("a native input has the wrong file type"));
+            }
             for number in stamp(&metadata) {
                 digest.update(number.to_le_bytes());
             }

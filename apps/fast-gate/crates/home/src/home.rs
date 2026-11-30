@@ -89,11 +89,6 @@ impl Home {
         area.path(&self.root)
     }
 
-    /// Native tool version receipts are shared by worktrees and separate from verdicts.
-    pub fn tool_versions(&self) -> PathBuf {
-        self.path(Area::Tools).join("version-probes-v1")
-    }
-
     /// The project's folder in a per-project entry, created when missing, with how durable its
     /// creation was. The folder records the exact ID in `.project-id`; a folder that records another
     /// ID is an error, never shared.

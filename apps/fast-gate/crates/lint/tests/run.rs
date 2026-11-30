@@ -70,7 +70,8 @@ fn a_missing_tool_is_not_run() {
     std::fs::remove_file(p.root().join("app/fake.sh")).expect("remove");
     let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
     assert_eq!(r.status(), Status::NotRun);
-    assert_eq!(codes(&r), ["FG9003"], "sh runs, but prints no version");
+    assert_eq!(codes(&r), ["FG9002"], "the launch input is missing");
+    assert!(p.calls().is_empty());
 }
 
 #[test]
