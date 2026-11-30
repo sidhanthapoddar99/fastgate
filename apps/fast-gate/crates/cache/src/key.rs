@@ -1,6 +1,6 @@
 mod files;
 
-use crate::{Input, Observation, Presence, Unkeyable};
+use crate::{Input, Observation, Presence, ProtectedView, Unkeyable, ViewBinding};
 use fast_gate_home::CaseKeys;
 use fast_gate_observe::RunIdentity;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ pub struct Context<'a> {
     pub environment: &'a BTreeMap<OsString, OsString>,
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Key(Hash);
 
 impl Key {
@@ -46,6 +46,7 @@ pub struct Snapshot {
     lane: String,
     revisions: BTreeMap<Input, (Hash, Presence)>,
     recently_changed: bool,
+    pub(crate) binding: Option<ViewBinding>,
 }
 
 impl Snapshot {
@@ -57,7 +58,41 @@ impl Snapshot {
         now: SystemTime,
     ) -> Result<Self, Unkeyable> {
         let root = files::Root::open(root)?;
+        Self::capture(root, context, paths, keys, now, None)
+    }
+
+    pub(crate) fn take_in(
+        view: &ProtectedView,
+        context: &Context<'_>,
+        paths: &BTreeSet<Input>,
+        keys: &CaseKeys,
+        now: SystemTime,
+    ) -> Result<Self, Unkeyable> {
+        view.recheck()?;
+        let root = files::Root::open(view.root.path())?;
+        let snapshot = Self::capture(root, context, paths, keys, now, Some(view))?;
+        view.recheck()?;
+        Ok(snapshot)
+    }
+
+    fn capture(
+        root: files::Root,
+        context: &Context<'_>,
+        paths: &BTreeSet<Input>,
+        keys: &CaseKeys,
+        now: SystemTime,
+        view: Option<&ProtectedView>,
+    ) -> Result<Self, Unkeyable> {
         let mut sink = context.hash();
+        if let Some(view) = view {
+            feed(&mut sink, b"view manifest", &view.stamp.manifest);
+            feed(&mut sink, b"view policy", &view.stamp.policy);
+            feed(
+                &mut sink,
+                b"logical root",
+                view.stamp.logical_root.as_bytes(),
+            );
+        }
         let mut revisions = BTreeMap::new();
         let mut recently_changed = false;
         for input in paths {
@@ -78,6 +113,7 @@ impl Snapshot {
             lane: context.lane.to_owned(),
             revisions,
             recently_changed,
+            binding: view.map(|view| view.binding.clone()),
         })
     }
 
@@ -87,7 +123,9 @@ impl Snapshot {
 
     /// A hit must remain current through the end of a run that reused it.
     pub fn unchanged(&self, checked_again: &Self) -> bool {
-        self.key == checked_again.key && self.revisions == checked_again.revisions
+        self.key == checked_again.key
+            && self.revisions == checked_again.revisions
+            && self.binding == checked_again.binding
     }
 
     /// Check observed existence against the snapshot, even when the input is already in the key.
@@ -109,8 +147,8 @@ impl Snapshot {
     }
 
     pub(crate) fn prove(
-        self,
-        after: Self,
+        &self,
+        after: &Self,
         run: &RunIdentity,
         inputs: &[Observation],
     ) -> Result<Key, Unkeyable> {
@@ -120,7 +158,7 @@ impl Snapshot {
             ));
         }
         self.check_observations(inputs)?;
-        if !self.unchanged(&after) {
+        if !self.unchanged(after) {
             return Err(Unkeyable("the inputs changed while the unit ran".into()));
         }
         if self.recently_changed {
@@ -128,7 +166,7 @@ impl Snapshot {
                 "an input changed less than two seconds before the run".into(),
             ));
         }
-        Ok(self.key)
+        Ok(self.key.clone())
     }
 }
 

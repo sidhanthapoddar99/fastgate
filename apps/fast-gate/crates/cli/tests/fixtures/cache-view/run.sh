@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Exercise the protected command test through ctl with real read-only fixture mounts.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+    cargo() {
+        local compiler
+        compiler=$(type -P cargo) || return
+        if [[ ${1:-} == test ]]; then
+            shift
+            env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate \
+                protected_tests::a_protected -- --ignored --nocapture
+        else
+            "$compiler" "$@"
+        fi
+    }
+    return
+fi
+
+set -euo pipefail
+script=$(realpath -- "${BASH_SOURCE[0]}")
+cd "$(git -C "$(dirname -- "$script")" rev-parse --show-toplevel)"
+mkdir -p logs
+fixture=$(mktemp -d "$PWD/logs/protected-cache-test.XXXXXX")
+trap 'rm -rf -- "$fixture"' EXIT
+mkdir "$fixture/stable" "$fixture/changed"
+cc -nostdlib -static "$(dirname -- "$script")/command.S" -o "$fixture/stable/command"
+cp "$fixture/stable/command" "$fixture/changed/command"
+printf A > "$fixture/stable/input"
+printf '!' > "$fixture/changed/input"
+printf H > "$fixture/stable/hidden"
+cp "$fixture/stable/hidden" "$fixture/changed/hidden"
+export FAST_GATE_TEST_CACHE_VIEWS="$fixture"
+export BASH_ENV="$script"
+bwrap --bind / / --dev-bind /dev /dev \
+    --ro-bind /dev/null "$PWD/.env" --tmpfs "$HOME/.cswap" \
+    --ro-bind "$fixture/stable" "$fixture/stable" \
+    --ro-bind "$fixture/changed" "$fixture/changed" -- ./ctl test fast-gate

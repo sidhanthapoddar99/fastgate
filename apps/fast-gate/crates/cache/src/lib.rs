@@ -4,11 +4,13 @@ mod evidence;
 mod inventory;
 mod key;
 mod store;
+mod view;
 
 pub use evidence::{Input, InputKind, Observation, Presence, Unkeyable};
 pub use inventory::declared_paths;
 pub use key::{Context, Key, Snapshot};
 pub use store::{Cache, Candidate, Lookup, Pass};
+pub use view::{Prepared, ProtectedView, Provider, ViewBinding, ViewPin, ViewStamp};
 
 #[cfg(test)]
 mod tests {

@@ -29,6 +29,7 @@ pub struct Recorder {
     evidence: Evidence,
     started: usize,
     finished: usize,
+    passed: usize,
     scratch: Option<PathBuf>,
     working_dir: Option<PathBuf>,
 }
@@ -39,6 +40,7 @@ impl Recorder {
             classifier: Classifier::new(policy),
             started: 0,
             finished: 0,
+            passed: 0,
             scratch: None,
             working_dir: None,
             evidence: Evidence::new(identity),
@@ -115,6 +117,9 @@ impl Recorder {
             self.refuse(Unkeyable::IncompleteTrace);
         }
         self.finished += 1;
+        if exit == Some(0) && !killed {
+            self.passed += 1;
+        }
         self.evidence.unkeyable.extend(parsed.faults);
         let classifier = self.classifier.clone();
         let evidence = Evidence::new(self.evidence.identity.clone());
@@ -158,6 +163,14 @@ impl Recorder {
         }
         if contradictory_presence(&self.evidence) {
             self.refuse(Unkeyable::ContradictoryPresence);
+        }
+        self.evidence.producers_passed = self.started != 0 && self.started == self.passed;
+        if let Some(root) = &self.classifier.policy.protected {
+            if root.recheck().is_ok() {
+                self.evidence.protected_root = Some(root.identity());
+            } else {
+                self.refuse(Unkeyable::UnboundPath);
+            }
         }
         self.evidence
     }

@@ -1,7 +1,7 @@
 //! An observed worker stages opaque candidates in its private, memory-backed report. The starter
 //! can credit them only after the queue verifies the command's exit and the end of its whole tree.
 
-use fast_gate_cache::{Cache, Candidate};
+use fast_gate_cache::{Cache, Candidate, ViewPin};
 use fast_gate_diag::{Diagnostic, codes::home};
 use fast_gate_home::{Home, ProjectId};
 use fast_gate_queue::{Ended, Finished};
@@ -52,6 +52,7 @@ pub(crate) struct Owner<'a> {
     pub run_id: &'a str,
     pub units: &'a [String],
     pub full: bool,
+    pub protected: Option<&'a dyn ViewPin>,
 }
 
 impl Owner<'_> {
@@ -61,7 +62,17 @@ impl Owner<'_> {
         interrupted: bool,
         staged: Option<Staged>,
     ) -> Vec<Diagnostic> {
-        let Some(staged) = staged.filter(|s| self.accepts(finished, interrupted, s)) else {
+        let Some(view) = self.protected else {
+            return Vec::new();
+        };
+        let Some(staged) = staged.filter(|s| {
+            self.accepts(finished, interrupted, s)
+                && view.recheck_grant().is_ok()
+                && view.entered().recheck().is_ok()
+                && s.candidates
+                    .iter()
+                    .all(|c| c.binds(view.entered().binding()))
+        }) else {
             return Vec::new();
         };
         let warns = |why: fast_gate_cache::Unkeyable| Diagnostic::warning(&home::HOME_IO, why.0);
@@ -160,6 +171,7 @@ mod tests {
                 run_id: "right-run",
                 units: &self.units,
                 full: true,
+                protected: None,
             }
         }
 
@@ -188,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn an_observed_pass_is_private_until_the_supervisor_confirms_the_run() {
+    fn even_a_clean_supervised_report_requires_the_protected_grant() {
         let f = Fixture::new();
         let mut stdout = "fast-gate run: the selected tests\n".to_owned();
         f.candidate("right-run").pack(&mut stdout);
@@ -196,8 +208,9 @@ mod tests {
         let staged = Staged::unpack(&mut stdout).expect("capture private packet");
         assert_eq!(stdout, "fast-gate run: the selected tests\n");
         let ok = finished(Ended::Exited(ExitStatus::from_raw(0)), 0);
+        assert!(f.owner().accepts(&ok, false, &staged));
         assert!(f.owner().publish(&ok, false, Some(staged)).is_empty());
-        assert!(matches!(f.lookup(), Lookup::Hit(pass) if pass.run_id == "right-run"));
+        assert!(matches!(f.lookup(), Lookup::Miss(_)));
     }
 
     #[test]
@@ -230,8 +243,7 @@ mod tests {
                 "other",
             ),
         ] {
-            f.owner()
-                .publish(&finished, interrupt, Some(f.candidate(run)));
+            assert!(!f.owner().accepts(&finished, interrupt, &f.candidate(run)));
         }
         assert!(matches!(f.lookup(), Lookup::Miss(_)));
     }
@@ -243,12 +255,12 @@ mod tests {
         staged
             .candidates
             .extend(f.candidate("right-run").candidates);
-        f.owner().publish(&ok, false, Some(staged));
+        assert!(!f.owner().accepts(&ok, false, &staged));
         let filtered = Owner {
             full: false,
             ..f.owner()
         };
-        filtered.publish(&ok, false, Some(f.candidate("right-run")));
+        assert!(!filtered.accepts(&ok, false, &f.candidate("right-run")));
         assert!(matches!(f.lookup(), Lookup::Miss(_)));
     }
 }

@@ -1,5 +1,5 @@
 use crate::key::{Key, Snapshot};
-use crate::{Observation, Unkeyable, evidence};
+use crate::{Observation, Unkeyable, ViewBinding, evidence};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, regular};
 use fast_gate_observe::{Evidence, RunIdentity};
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,8 @@ pub struct Candidate {
     run_id: String,
     unit: String,
     lane: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<ViewBinding>,
 }
 
 impl Candidate {
@@ -50,12 +52,41 @@ impl Candidate {
         run: &RunIdentity,
         recording: &Evidence,
     ) -> Result<Self, Unkeyable> {
-        Self::stage_checked(before, after, run, &evidence::observed(run, recording)?)
+        Self::stage_in(&before, &after, run, recording)
     }
 
+    pub(crate) fn stage_in(
+        before: &Snapshot,
+        after: &Snapshot,
+        run: &RunIdentity,
+        recording: &Evidence,
+    ) -> Result<Self, Unkeyable> {
+        let observed = evidence::observed(run, recording)?;
+        if !before
+            .binding
+            .as_ref()
+            .is_some_and(|binding| recording.protected_root() == Some(binding.root))
+        {
+            return Err(Unkeyable(
+                "the recording does not bind the prepared view".into(),
+            ));
+        }
+        Self::from_snapshot(before, after, run, &observed)
+    }
+
+    #[cfg(test)]
     pub(crate) fn stage_checked(
         before: Snapshot,
         after: Snapshot,
+        run: &RunIdentity,
+        observations: &[Observation],
+    ) -> Result<Self, Unkeyable> {
+        Self::from_snapshot(&before, &after, run, observations)
+    }
+
+    fn from_snapshot(
+        before: &Snapshot,
+        after: &Snapshot,
         run: &RunIdentity,
         observations: &[Observation],
     ) -> Result<Self, Unkeyable> {
@@ -68,11 +99,16 @@ impl Candidate {
             run_id: run.run_id.clone(),
             unit: run.target.clone(),
             lane: run.lane.clone(),
+            binding: before.binding.clone(),
         })
     }
 
     pub fn unit(&self) -> &str {
         &self.unit
+    }
+
+    pub fn binds(&self, view: &ViewBinding) -> bool {
+        self.binding.as_ref() == Some(view)
     }
 
     pub fn belongs_to(&self, run: &str, units: &[String], lane: &str) -> bool {

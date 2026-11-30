@@ -2,6 +2,9 @@
 
 pub(crate) mod publication;
 
+#[cfg(test)]
+mod protected_tests;
+
 use super::Picked;
 use clap::ArgMatches;
 use fast_gate_diag::{Diagnostic, codes::home};

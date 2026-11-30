@@ -1,7 +1,8 @@
 //! Classifies actual paths. A relative key never turns an unknown host path into a project input.
 
 use crate::{
-    Evidence, Input, InputKind, InputSource, Presence, Unkeyable, executable, trace::Access,
+    Evidence, Input, InputKind, InputSource, Presence, ReadOnlyRoot, Unkeyable, executable,
+    trace::Access,
 };
 use std::{
     collections::BTreeMap,
@@ -18,10 +19,11 @@ pub struct External {
 
 #[derive(Debug, Clone)]
 pub struct Policy {
-    pub root: PathBuf,
+    pub(crate) root: PathBuf,
     pub git_dirs: Vec<PathBuf>,
     pub derived: BTreeMap<PathBuf, String>,
     pub external: Vec<External>,
+    pub(crate) protected: Option<ReadOnlyRoot>,
 }
 
 impl Policy {
@@ -31,7 +33,14 @@ impl Policy {
             root,
             derived: BTreeMap::new(),
             external: Vec::new(),
+            protected: None,
         }
+    }
+
+    pub fn protected(root: ReadOnlyRoot) -> Self {
+        let mut policy = Self::project(root.path().to_owned());
+        policy.protected = Some(root);
+        policy
     }
 
     pub(crate) fn record(&self, evidence: &mut Evidence, access: Access) {
@@ -39,7 +48,13 @@ impl Policy {
     }
 
     fn record_access(&self, evidence: &mut Evidence, access: Access, depth: u32) {
-        let Some(path) = access.resolved else {
+        let sealed = || {
+            self.protected
+                .as_ref()
+                .is_some_and(|root| root.binds(&access.path, access.presence))
+                .then(|| access.path.clone())
+        };
+        let Some(path) = access.resolved.or_else(sealed) else {
             evidence.unkeyable.insert(Unkeyable::UnboundPath);
             self.add(evidence, access.path, access.kind, access.presence);
             return;

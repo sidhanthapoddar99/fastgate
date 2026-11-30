@@ -162,8 +162,9 @@ pub(super) fn launch(
             project: work.project,
             run_id: work.run_id,
             units: &work.picked.targets,
-            // The queue may publish only once it owns a protected execution receipt.
-            full: false,
+            full: work.filter.is_none(),
+            // The production provider has not supplied a protected execution grant.
+            protected: None,
         },
     )
 }
@@ -325,9 +326,14 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(ctx.json, &ctx.path[0], printed, warnings, finished.temp, || {
-        cache.publish(&finished, interrupted, staged)
-    })
+    relay(
+        ctx.json,
+        &ctx.path[0],
+        printed,
+        warnings,
+        finished.temp,
+        || cache.publish(&finished, interrupted, staged),
+    )
     .map(Outcome::supervised)
 }
 
