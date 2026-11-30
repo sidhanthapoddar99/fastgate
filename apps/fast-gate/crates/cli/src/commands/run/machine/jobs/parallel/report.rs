@@ -1,9 +1,9 @@
 //! Assemble a compound target from the verified outcome of each selected part.
 
-use super::super::{Driver, Failure, fault, reports};
+use super::super::{Driver, Failure, fault, output_fault, reports};
 use super::{Batch, Settled};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket};
-use crate::runview::record;
+use crate::runview::{failures, record};
 use fast_gate_config::JobId;
 use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use fast_gate_run::folder::Folder;
@@ -31,23 +31,22 @@ pub(super) fn render(
             name: name.clone(),
         };
         let stopped_peer = trigger.is_some_and(|trigger| trigger != &id);
-        merged.add(
-            name,
-            batch.results.remove(&id),
-            stopped_peer,
-            cause,
-            &mut warnings,
-        )?;
+        let result = batch.results.remove(&id);
+        if result.is_none() && batch.graph.state(&id).is_some() {
+            return Err(fault(format!("there is no receipt for part `{name}`")));
+        }
+        merged.add(name, result, stopped_peer, cause, &mut warnings)?;
     }
     if !batch.results.is_empty() {
         return Err(fault("the part receipts do not cover the exact selection"));
     }
-    if merged.packets.is_empty() && merged.exit == 0 {
-        return Err(Diagnostic::error(
+    let filter_missed = merged.packets.is_empty() && merged.exit == 0;
+    if filter_missed {
+        merged.exit = 2;
+        warnings.push(Diagnostic::error(
             &code::FILTER_MATCHES_NOTHING,
             format!("target `{target}`: no part matches the requested case"),
-        )
-        .into());
+        ));
     }
     let log_name = format!("{target}.log");
     dir.replace(&log_name, merged.lines.as_bytes())
@@ -143,7 +142,7 @@ pub(super) fn render(
     } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
         document["next"] = json!([rerun]);
     }
-    let text = merged.text(driver, status, target, &document);
+    let text = merged.text(driver, status, target, &document)?;
     let mut diagnostics = merged
         .packets
         .iter()
@@ -155,7 +154,11 @@ pub(super) fn render(
             document,
             text,
             diagnostics,
-            part: None,
+            evidence: Some(crate::frame::worker::JobEvidence {
+                reason: cause,
+                filter_missed,
+                cases: Vec::new(),
+            }),
         },
         exit: merged.exit,
         bytes: merged.bytes,
@@ -217,7 +220,7 @@ impl Merge {
     fn judged(&mut self, mut packet: reports::Packet) -> Result<Value, Failure> {
         let evidence = packet
             .worker
-            .part
+            .evidence
             .take()
             .ok_or_else(|| fault("the part supplied no case evidence"))?;
         let row = packet.worker.document["targets"][0]["parts"][0].clone();
@@ -276,26 +279,25 @@ impl Merge {
         stop
     }
 
-    fn text(&self, driver: &Driver<'_, '_>, status: &str, target: &str, doc: &Value) -> String {
+    fn text(
+        &self,
+        driver: &Driver<'_, '_>,
+        status: &str,
+        target: &str,
+        doc: &Value,
+    ) -> Result<String, Failure> {
         let mut text = format!("fast-gate run: {}\n", driver.work.picked.header);
         if !driver.work.quiet {
             let _ = writeln!(text, "  {status:<8} {target}");
             text.push_str(&self.lines);
-            let mut budget = driver.work.max_output;
-            for packet in &self.packets {
-                for line in packet
-                    .worker
-                    .text
-                    .lines()
-                    .filter(|line| is_failure_line(line))
-                {
-                    if budget == 0 {
-                        break;
-                    }
-                    let _ = writeln!(text, "{line}");
-                    budget -= 1;
-                }
+            let mut failed: Vec<failures::Failure> =
+                serde_json::from_value(doc["failures"].clone()).map_err(output_fault)?;
+            if let Some(first) = doc["stopped"]["first_case"].as_str()
+                && let Some(index) = failed.iter().position(|failure| failure.case == first)
+            {
+                failed[..=index].rotate_right(1);
             }
+            text.push_str(&failures::text(&failed, driver.work.max_output).0);
         }
         if !self.untouched.is_empty() {
             let _ = writeln!(text, "untouched parts: {}", self.untouched.join(", "));
@@ -311,25 +313,8 @@ impl Merge {
             "machine: queue machine, width {}; logs: {}",
             doc["width"], doc["run_dir"]
         );
-        text
+        Ok(text)
     }
-}
-
-fn is_failure_line(line: &str) -> bool {
-    ![
-        "fast-gate run:",
-        "summary:",
-        "left out:",
-        "machine:",
-        "  passed ",
-        "  failed ",
-        "  not_run ",
-        "  filtered ",
-        "  no_tests ",
-        "run the remaining selection with",
-    ]
-    .iter()
-    .any(|prefix| line.starts_with(prefix))
 }
 
 fn record_stop(

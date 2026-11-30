@@ -61,7 +61,7 @@ impl TargetJob {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PartEvidence {
+pub struct JobEvidence {
     pub reason: Option<fast_gate_run::session::StopReason>,
     pub filter_missed: bool,
     pub cases: Vec<fast_gate_timings::CaseRow>,

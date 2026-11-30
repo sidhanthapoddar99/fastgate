@@ -2,11 +2,14 @@
 
 mod report;
 
-use super::{Active, Driver, Launching, Leaf, Prepared, fault, reports};
+use super::{Driver, Launching, Leaf, Prepared, fault, output_fault, reports};
 use crate::frame::{LogDirectory, TargetJob};
 use fast_gate_config::JobId;
 use fast_gate_diag::Diagnostic;
-use fast_gate_queue::jobs::{invocation::Close, lifecycle::Verdict};
+use fast_gate_queue::jobs::{
+    invocation::Close,
+    lifecycle::{AdmittedJob, Verdict},
+};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::{Ended, JobAdmission, QueuedJob, RunId};
 use fast_gate_run::folder::Folder;
@@ -38,7 +41,7 @@ impl Settled {
     fn completion(&self) -> Completion {
         match self {
             Self::Judged(packet) if packet.exit == 0 => Completion::Passed,
-            Self::Judged(packet) => match &packet.worker.part {
+            Self::Judged(packet) => match &packet.worker.evidence {
                 Some(evidence) if evidence.filter_missed => Completion::Filtered,
                 Some(evidence) if packet.exit == 1 => {
                     Completion::Failed(evidence.reason.unwrap_or(StopReason::CouldNotRun))
@@ -118,12 +121,18 @@ impl Driver<'_, '_> {
     fn drive(&self, batch: &mut Batch) -> Result<(), Failure> {
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
-            self.drive_until_settled(batch, &receive, |id, active| {
+            self.drive_until_settled(batch, &receive, |id, prepared, job| {
                 let send = send.clone();
-                scope.spawn(move || {
-                    let outcome = self.retire(active).and_then(Leaf::part);
-                    let _ = send.send((id, outcome));
-                });
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            self.run_part(prepared, job)
+                        }))
+                        .unwrap_or_else(|_| Err(fault("a part supervisor panicked")));
+                        let _ = send.send((id, result));
+                    })
+                    .map_err(output_fault)?;
+                Ok(())
             })
             .inspect_err(|_| {
                 // Commit the fence before the scope joins any running workers.
@@ -139,7 +148,7 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         receive: &mpsc::Receiver<(JobId, Result<Settled, Failure>)>,
-        mut launch: impl FnMut(JobId, Box<Active>),
+        mut launch: impl FnMut(JobId, Prepared, AdmittedJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         while batch.results.len() < batch.registrations.len() {
             self.observe_trigger(batch)?;
@@ -160,7 +169,7 @@ impl Driver<'_, '_> {
     fn poll_tickets(
         &self,
         batch: &mut Batch,
-        launch: &mut impl FnMut(JobId, Box<Active>),
+        launch: &mut impl FnMut(JobId, Prepared, AdmittedJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let waiting = std::mem::take(&mut batch.waiting);
         for (id, mut pending) in waiting {
@@ -168,7 +177,14 @@ impl Driver<'_, '_> {
                 batch.waiting.insert(id, pending);
                 continue;
             }
-            match pending.ticket.poll_observed(self.interrupt)? {
+            let admission = match pending.ticket.poll_observed(self.interrupt) {
+                Ok(admission) => admission,
+                Err(error) => {
+                    self.settle(batch, id, Settled::Unjudged(error.into()))?;
+                    continue;
+                }
+            };
+            match admission {
                 JobAdmission::Waiting {
                     job, retry_after, ..
                 } => {
@@ -180,14 +196,7 @@ impl Driver<'_, '_> {
                     if job.grant().registration != batch.registrations[&id] {
                         return Err(fault("the queue granted a different part registration"));
                     }
-                    match self.start(pending.plan, job)? {
-                        Launching::Started(active) => launch(id, active),
-                        Launching::NotRun => self.settle(
-                            batch,
-                            id,
-                            Settled::NotRun("cancelled before launch".into()),
-                        )?,
-                    }
+                    launch(id, pending.plan, job)?;
                 }
                 JobAdmission::NotRun(job) => {
                     if job.invocation() != self.invocation
@@ -203,6 +212,13 @@ impl Driver<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn run_part(&self, prepared: Prepared, job: AdmittedJob) -> Result<Settled, Failure> {
+        match self.start(prepared, job)? {
+            Launching::Started(active) => self.retire(active)?.part(),
+            Launching::NotRun => Ok(Settled::NotRun("cancelled before launch".into())),
+        }
     }
 
     fn observe_trigger(&self, batch: &mut Batch) -> Result<(), Failure> {
@@ -273,7 +289,7 @@ impl Leaf {
                     let expected = rows.is_some_and(|rows| {
                         rows.len() == 1 && rows[0]["name"].as_str() == self.part.as_deref()
                     });
-                    let evidence = packet.worker.part.as_ref().filter(|evidence| {
+                    let evidence = packet.worker.evidence.as_ref().filter(|evidence| {
                         exit != 0 || (!evidence.filter_missed && evidence.reason.is_none())
                     });
                     if !expected || evidence.is_none() {

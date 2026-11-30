@@ -81,6 +81,39 @@ impl Packet {
         self.worker.document["targets"].is_array()
     }
 
+    fn filter_missed(&self) -> bool {
+        self.exit == 2
+            && self
+                .worker
+                .evidence
+                .as_ref()
+                .is_some_and(|evidence| evidence.filter_missed)
+    }
+
+    fn spare_filter_miss(&mut self) -> Result<(), Failure> {
+        let doc = &mut self.worker.document;
+        let code = &fast_gate_diag::codes::run::FILTER_MATCHES_NOTHING;
+        let diagnostics = doc["diagnostics"]
+            .as_array_mut()
+            .ok_or_else(|| fault("the filtered leaf has no diagnostics list"))?;
+        diagnostics.retain(|entry| {
+            if entry["code"] != code.id {
+                return true;
+            }
+            if let Some(text) = entry["rendered"].as_str() {
+                self.worker.diagnostics = self.worker.diagnostics.replacen(text, "", 1);
+            }
+            false
+        });
+        let name = doc["targets"][0]["name"].as_str().unwrap_or("target");
+        let warning =
+            Diagnostic::warning(code, format!("target `{name}` matched no selected case"));
+        append_warnings(doc, &mut self.worker.diagnostics, vec![warning])?;
+        self.exit = 0;
+        doc["targets"][0]["status"] = json!("no_tests");
+        Ok(())
+    }
+
     pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
         if json {
             return Ok(Outcome::supervised(Printed {
@@ -205,12 +238,21 @@ impl<'a> Reports<'a> {
     }
 
     fn finish(
-        self,
+        mut self,
         ctx: &Ctx<'_>,
         dir: &Path,
         warnings: Vec<Diagnostic>,
         stopped: Option<Printed>,
     ) -> Result<Outcome, Failure> {
+        if self.work.filter.is_some() && self.packets.iter().any(|packet| !packet.filter_missed()) {
+            for packet in self
+                .packets
+                .iter_mut()
+                .filter(|packet| packet.filter_missed())
+            {
+                packet.spare_filter_miss()?;
+            }
+        }
         let Some(first) = self.packets.first() else {
             return stopped
                 .map(Outcome::supervised)

@@ -329,17 +329,20 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report));
-    if target_job.is_some_and(|job| job.part.is_some())
+    if let Some(job) = target_job
         && let [target] = report.targets.as_slice()
     {
         let reason = match target.parts.as_slice() {
             [session::PartReport::Result { reason, .. }] => *reason,
             _ => None,
         };
-        outcome = outcome.part_evidence(crate::frame::worker::PartEvidence {
+        outcome = outcome.job_evidence(crate::frame::worker::JobEvidence {
             reason,
             filter_missed: target.filter_missed,
-            cases: record::case_rows(&report),
+            cases: match job.part {
+                Some(_) => record::case_rows(&report),
+                None => Vec::new(),
+            },
         });
     }
     Ok(outcome)

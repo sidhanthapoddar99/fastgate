@@ -47,11 +47,6 @@ pub(super) fn serial_reason(work: &Work<'_>) -> Option<String> {
     }) {
         return Some("serial execution preserves the shared external resources".into());
     }
-    if selected.len() > 1 && work.filter.is_some() {
-        return Some(
-            "serial execution reconciles the case filter across the selected targets".into(),
-        );
-    }
     None
 }
 
@@ -84,8 +79,13 @@ pub(super) fn dispatch(
     let outcome = driver.run(warnings);
     match outcome {
         Ok(Delivery::Complete(outcome)) if !interrupt.requested() => {
-            ledger.drain_invocation(&invocation)?;
-            Ok(outcome)
+            match ledger.drain_invocation(&invocation) {
+                Ok(()) => Ok(outcome),
+                Err(diag) => {
+                    driver.close("the queue could not verify invocation retirement");
+                    record_unsettled(ctx, outcome, *diag)
+                }
+            }
         }
         Ok(Delivery::Incomplete(outcome)) => {
             driver.close("a target did not provide a settled result");
@@ -114,6 +114,25 @@ pub(super) fn dispatch(
             })
         }
     }
+}
+
+fn record_unsettled(ctx: &Ctx<'_>, outcome: Outcome, diag: Diagnostic) -> Result<Outcome, Failure> {
+    let mut printed = emit::result(ctx.json, "run", Ok(outcome));
+    printed.exit = 3;
+    if ctx.json {
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+        doc["ok"] = false.into();
+        doc["exit_code"] = 3.into();
+        reports::append_warnings(&mut doc, &mut printed.stderr, vec![diag])?;
+        printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
+        printed.stderr.clear();
+    } else {
+        printed
+            .stderr
+            .push_str(&fast_gate_diag::render::text(&diag));
+    }
+    Ok(Outcome::supervised(printed))
 }
 
 struct Driver<'a, 'run> {

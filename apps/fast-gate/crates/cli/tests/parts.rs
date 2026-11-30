@@ -385,3 +385,41 @@ fn a_shared_prepare_uses_the_serial_route_and_reports_why() {
     );
     assert_eq!(order(&sample), "firststepsecondthird");
 }
+
+#[test]
+fn a_multi_target_filter_reconciles_misses_without_serial_dispatch() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        r#"
+[target.mix]
+runner = 'parts'
+parts = ['first', 'second']
+[target.first]
+runner = 'command'
+command = ['touch', 'first.ran']
+selection = 'opt-in'
+[target.second]
+runner = 'command'
+command = ['touch', 'second.ran']
+selection = 'opt-in'
+[target.other]
+runner = 'command'
+command = ['touch', 'other.ran']
+"#,
+    );
+    let (doc, out) = sample.json(&["run", "mix", "other", "--filter", "second"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["cases"]["selected"], 1, "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][0]["status"], "filtered", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["status"], "no_tests", "{doc}");
+    let root = sample.dir.path();
+    assert!(!root.join("first.ran").exists());
+    assert!(root.join("second.ran").exists());
+    assert!(!root.join("other.ran").exists());
+
+    let (none, out) = sample.json(&["run", "mix", "other", "--filter", "not-a-case"]);
+    assert_eq!(code(&out), 2, "{none}");
+    assert_eq!(none["cases"]["selected"], 0, "{none}");
+}

@@ -43,7 +43,7 @@ pub struct Outcome {
     field_errors: Vec<Diagnostic>,
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
-    pub(super) part: Option<super::worker::PartEvidence>,
+    pub(super) evidence: Option<super::worker::JobEvidence>,
 }
 
 #[derive(Debug)]
@@ -98,8 +98,8 @@ impl Outcome {
         }
     }
 
-    pub fn part_evidence(mut self, evidence: super::worker::PartEvidence) -> Self {
-        self.part = Some(evidence);
+    pub fn job_evidence(mut self, evidence: super::worker::JobEvidence) -> Self {
+        self.evidence = Some(evidence);
         self
     }
 

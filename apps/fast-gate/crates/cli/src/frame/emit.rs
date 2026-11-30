@@ -24,7 +24,7 @@ pub struct JobPacket {
     pub text: String,
     pub diagnostics: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub part: Option<super::worker::PartEvidence>,
+    pub evidence: Option<super::worker::JobEvidence>,
 }
 
 pub(super) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
@@ -34,7 +34,7 @@ pub(super) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
                 pack_job(
                     render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
                     render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
-                    outcome.part.as_ref(),
+                    outcome.evidence.as_ref(),
                 )
             },
             |_| {
@@ -69,7 +69,7 @@ pub(super) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
 fn pack_job(
     text: Printed,
     json: Printed,
-    part: Option<&super::worker::PartEvidence>,
+    evidence: Option<&super::worker::JobEvidence>,
 ) -> io::Result<Printed> {
     if text.exit != json.exit {
         return Err(io::Error::other(
@@ -80,7 +80,7 @@ fn pack_job(
         document: serde_json::from_str(&json.stdout).map_err(io::Error::other)?,
         text: text.stdout,
         diagnostics: text.stderr,
-        part: part.cloned(),
+        evidence: evidence.cloned(),
     };
     let value = serde_json::to_value(packet).map_err(io::Error::other)?;
     Ok(Printed {

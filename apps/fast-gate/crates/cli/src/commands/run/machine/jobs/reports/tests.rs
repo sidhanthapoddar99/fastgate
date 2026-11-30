@@ -94,7 +94,7 @@ fn large_leaf(target: &str) -> Packet {
     doc["width"] = json!(1);
     doc["machine"] = json!({"load_max": 0.0, "over_full": false});
     let worker = JobPacket {
-        part: None,
+        evidence: None,
         document: doc,
         text: "x".repeat(JOB_REPORT_LIMIT / 2),
         diagnostics: String::new(),
@@ -122,7 +122,7 @@ fn passing_document() -> Value {
 fn assert_refused(document: Value, json: bool) {
     let mut file = tempfile::tempfile().unwrap();
     let worker = JobPacket {
-        part: None,
+        evidence: None,
         document,
         text: "summary: passed\n".into(),
         diagnostics: String::new(),
