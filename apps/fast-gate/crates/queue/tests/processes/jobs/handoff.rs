@@ -1,23 +1,28 @@
 use super::{helper, serial};
 use fast_gate_queue::jobs::invocation::Close;
-use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Handoff, Phase, Verdict};
+use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Handoff, Job, Phase, Verdict};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
-use fast_gate_queue::{Class, Ended, Launch, Queue, RunId, RunState};
+use fast_gate_queue::{Class, Ended, JobAdmission, Launch, Queue, Request, RunId, RunState};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn admitted(root: &Path) -> (Queue, JobLedger, Registration, AdmittedJob) {
+    let (mut q, ledger, invocation) = invocation(root);
+    q.scopes = false;
+    let lease = sibling(&q, &ledger, &invocation, root, "leaf");
+    (q, ledger, invocation, lease)
+}
+
+fn invocation(root: &Path) -> (Queue, JobLedger, Registration) {
     std::fs::write(root.join("meminfo"), "MemAvailable: 33554432 kB\n").unwrap();
     let mut q = helper::queue(root);
-    q.scopes = false;
     let ledger = q.store.activate_jobs().unwrap();
     q.store = ledger.store().unwrap();
     let invocation = ledger
         .register_invocation(RunId::new("invocation").unwrap(), root)
         .unwrap();
-    let lease = sibling(&q, &ledger, &invocation, root, "leaf");
-    (q, ledger, invocation, lease)
+    (q, ledger, invocation)
 }
 
 fn sibling(
@@ -27,6 +32,11 @@ fn sibling(
     root: &Path,
     name: &str,
 ) -> AdmittedJob {
+    let (request, ready) = ready(ledger, invocation, root, name);
+    queue.admit_job(request, &ready, &mut |_| {}).unwrap()
+}
+
+fn ready(ledger: &JobLedger, invocation: &Registration, root: &Path, name: &str) -> (Request, Job) {
     let mut request = helper::request(name, "p", Class::Suite, 1);
     request.worktree = root.to_path_buf();
     let id = request.run.clone();
@@ -39,7 +49,7 @@ fn sibling(
         )
         .unwrap();
     let ready = ledger.ready_job(&id, invocation).unwrap();
-    queue.admit_job(request, &ready, &mut |_| {}).unwrap()
+    (request, ready)
 }
 
 #[test]
@@ -171,7 +181,8 @@ fn fail_fast_fences_both_handoff_orders_and_preserves_the_trigger() {
 
 fn race_failure(sibling_execs_first: bool) {
     let dir = tempfile::tempdir().unwrap();
-    let (q, ledger, invocation, mut trigger) = admitted(dir.path());
+    let (q, ledger, invocation) = invocation(dir.path());
+    let mut trigger = sibling(&q, &ledger, &invocation, dir.path(), "leaf");
     let exact = trigger.grant().registration;
     assert!(
         ledger
@@ -201,9 +212,15 @@ fn race_failure(sibling_execs_first: bool) {
             .close_invocation(&invocation, Close::FailFast(other_epoch))
             .is_err()
     );
+    let (request, ready) = ready(&ledger, &invocation, dir.path(), "still-queued");
+    let ticket = q.submit_job(request, &ready).unwrap();
     ledger
         .close_invocation(&invocation, Close::FailFast(exact))
         .unwrap();
+    let JobAdmission::NotRun(queued) = ticket.poll().unwrap() else {
+        panic!("the close must fence the published ticket");
+    };
+    assert!(matches!(queued.result(), Some(Verdict::NotRun(_))));
 
     check_retired_sibling(other, started, &marker, sibling_execs_first);
     std::fs::write(&release, []).unwrap();
