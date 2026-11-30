@@ -59,6 +59,13 @@ pub struct QueryBinding {
     registration: String,
     generation: String,
     root: PathBuf,
+    reader: Option<ReaderBoundary>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct ReaderBoundary {
+    pub(super) output_parents: [PathBuf; 2],
+    pub(super) memory: std::num::NonZeroU64,
 }
 
 impl QueryBinding {
@@ -67,7 +74,26 @@ impl QueryBinding {
             registration,
             generation,
             root,
+            reader: None,
         }
+    }
+
+    pub fn with_reader_boundary(
+        mut self,
+        output_parents: [PathBuf; 2],
+        memory: std::num::NonZeroU64,
+    ) -> Self {
+        self.reader = Some(ReaderBoundary {
+            output_parents,
+            memory,
+        });
+        self
+    }
+
+    pub(super) fn reader(&self) -> io::Result<&ReaderBoundary> {
+        self.reader.as_ref().ok_or_else(|| {
+            io::Error::other("the reader has no verified memory and output boundary")
+        })
     }
 
     pub(super) fn root(&self) -> &Path {

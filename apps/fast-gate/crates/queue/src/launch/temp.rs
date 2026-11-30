@@ -83,8 +83,12 @@ pub(super) struct TempRun {
 }
 
 impl TempRun {
+    pub(in crate::launch) fn root_path() -> PathBuf {
+        Path::new("/tmp").join(format!(".fastgate-{}", uid()))
+    }
+
     pub(super) fn root() -> io::Result<PathBuf> {
-        let path = Path::new("/tmp").join(format!(".fastgate-{}", uid()));
+        let path = Self::root_path();
         let parent = tree::open_dir(Path::new("/tmp"))?;
         if !is_tmpfs(&parent)? {
             return Err(io::Error::other("/tmp is not RAM-backed tmpfs"));

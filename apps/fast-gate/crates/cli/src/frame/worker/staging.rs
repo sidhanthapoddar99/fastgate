@@ -49,7 +49,16 @@ impl Assignment {
                 "the output job registration cannot be serialised",
             )
         })?;
-        let binding = QueryBinding::new(registration, lookup.clone(), view.root().to_owned());
+        let mut binding = QueryBinding::new(registration, lookup.clone(), view.root().to_owned());
+        if role == OutputRole::Reader {
+            let memory = std::num::NonZeroU64::new(lease.memory()).ok_or_else(|| {
+                Diagnostic::error(
+                    &code::COMMAND_NOT_RUN,
+                    "the reader has no enforced memory cap",
+                )
+            })?;
+            binding = binding.with_reader_boundary(lease.shared_output_parents(), memory);
+        }
         Ok(Entered {
             assignment: self,
             view,

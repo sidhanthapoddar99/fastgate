@@ -184,6 +184,14 @@ impl Lease {
         &self.record
     }
 
+    /// Roots a generation reader must exclude from its projected host mounts.
+    pub fn shared_output_parents(&self) -> [std::path::PathBuf; 2] {
+        [
+            crate::store::disk_output_parent(self.store.root()),
+            crate::launch::output_ram_path(),
+        ]
+    }
+
     pub fn registration(&self) -> model::Registration {
         self.record.ticket.registration()
     }

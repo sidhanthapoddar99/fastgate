@@ -13,9 +13,15 @@ use std::{
 };
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct ExcludedViews {
+pub(super) struct ExcludedMounts {
+    mounts: Vec<ExcludedRoot>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ExcludedRoot {
     path: PathBuf,
-    backing: Backing,
+    backing: Option<Backing>,
+    own_tmp_exception: bool,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -31,6 +37,10 @@ pub(super) struct HostTemporary {
 }
 
 impl HostTemporary {
+    fn is_private_bind(&self, backing: &Backing, point: &Path) -> bool {
+        point == Path::new("/tmp") && *backing == self.granted
+    }
+
     pub(super) fn identify(grant: impl AsFd) -> io::Result<Self> {
         let host = Path::new("/tmp");
         let fd = pinned(host)?;
@@ -43,7 +53,7 @@ impl HostTemporary {
 
     pub(super) fn check_mounts(&self, table: &[u8]) -> io::Result<()> {
         self.host.check_mounts(table, |backing, point| {
-            if point == Path::new("/tmp") && *backing == self.granted {
+            if self.is_private_bind(backing, point) {
                 return Ok(());
             }
             Err(io::Error::other(format!(
@@ -107,14 +117,20 @@ impl Backing {
     }
 }
 
-impl ExcludedViews {
-    pub(super) fn identify() -> io::Result<Self> {
+impl ExcludedMounts {
+    pub(super) fn identify(output_parents: Option<&[PathBuf; 2]>) -> io::Result<Self> {
         let views = ViewRoot::claim()?;
         let path = views.path().to_owned();
-        Ok(Self {
-            backing: Backing::identify(&path, views)?,
+        let mut mounts = vec![ExcludedRoot {
+            backing: Some(Backing::identify(&path, views)?),
             path,
-        })
+            own_tmp_exception: false,
+        }];
+        if let Some([disk, ram]) = output_parents {
+            mounts.push(ExcludedRoot::output(disk, false)?);
+            mounts.push(ExcludedRoot::output(ram, true)?);
+        }
+        Ok(Self { mounts })
     }
 
     pub(super) fn tools(
@@ -149,13 +165,13 @@ impl ExcludedViews {
             if matches!(entry.file_name().as_encoded_bytes(), b".env" | b".cswap") {
                 continue;
             }
-            if self.path == path
+            if self.mounts.iter().any(|root| root.path == path)
                 || (view.hide_tmp && path == Path::new("/tmp"))
                 || matches!(path.as_os_str().as_encoded_bytes(), b"/dev" | b"/proc")
             {
                 continue;
             }
-            if self.path.starts_with(&path)
+            if self.mounts.iter().any(|root| root.path.starts_with(&path))
                 || view.scaffold.iter().any(|dir| dir.starts_with(&path))
             {
                 let ancestor = pinned(&path)?;
@@ -207,7 +223,7 @@ impl ExcludedViews {
             ]);
         } else {
             let fd = pinned(path)?;
-            self.check_source(&fd)?;
+            self.check_source(&fd, false)?;
             bind(argv, &fd, path, "--ro-bind-fd")?;
             view.descriptors.push(fd);
         }
@@ -215,28 +231,70 @@ impl ExcludedViews {
         Ok(())
     }
 
-    pub(super) fn check_source(&self, fd: impl AsFd) -> io::Result<()> {
+    pub(super) fn check_source(&self, fd: impl AsFd, private_tmp: bool) -> io::Result<()> {
         let path = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_fd().as_raw_fd()))?;
-        self.check_path(&path)
+        self.reject_overlap(&path, private_tmp)
     }
 
     pub(super) fn check_path(&self, path: &Path) -> io::Result<()> {
-        if overlaps(&self.path, path) {
-            return Err(self.refused(path));
+        self.reject_overlap(path, false)
+    }
+
+    fn reject_overlap(&self, path: &Path, private_tmp: bool) -> io::Result<()> {
+        for root in &self.mounts {
+            if overlaps(&root.path, path)
+                && !(private_tmp && root.own_tmp_exception && path.starts_with(&root.path))
+            {
+                return Err(root.refused(path));
+            }
         }
         Ok(())
     }
 
-    /// Reject aliases too. Mountinfo names roots within each filesystem, so a
-    /// bind of the tmpfs under some other spelling cannot hide its coverage.
-    pub(super) fn check_mounts(&self, table: &[u8]) -> io::Result<()> {
-        self.backing
-            .check_mounts(table, |_, point| Err(self.refused(point)))
+    /// Mountinfo names roots within each filesystem even for bind aliases.
+    pub(super) fn check_mounts(
+        &self,
+        table: &[u8],
+        temporary: Option<&HostTemporary>,
+    ) -> io::Result<()> {
+        for root in &self.mounts {
+            if let Some(backing) = &root.backing {
+                backing.check_mounts(table, |candidate, point| {
+                    if root.own_tmp_exception
+                        && temporary.is_some_and(|temp| temp.is_private_bind(candidate, point))
+                    {
+                        return Ok(());
+                    }
+                    Err(root.refused(point))
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ExcludedRoot {
+    fn output(path: &Path, own_tmp_exception: bool) -> io::Result<Self> {
+        let backing = match pinned(path) {
+            Ok(fd) => Some(Backing::identify(path, fd)?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(io::Error::other(format!(
+                    "cannot identify excluded output parent `{}`: {error}",
+                    path.display()
+                )));
+            }
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            backing,
+            own_tmp_exception,
+        })
     }
 
     fn refused(&self, path: &Path) -> io::Error {
         io::Error::other(format!(
-            "mount `{}` covers the fast-gate view root `{}`",
+            "mount `{}` covers the excluded fast-gate root `{}`",
             path.display(),
             self.path.display()
         ))
@@ -279,25 +337,77 @@ mod tests {
 
     #[test]
     fn refuses_a_bind_alias_to_the_hidden_mounts() {
-        let views = ExcludedViews {
-            path: "/dev/shm/fast-gate-views-1000".into(),
-            backing: Backing {
-                device: b"0:29".to_vec(),
-                path: "/fast-gate-views-1000".into(),
-            },
+        let views = ExcludedMounts {
+            mounts: vec![ExcludedRoot {
+                path: "/dev/shm/fast-gate-views-1000".into(),
+                backing: Some(Backing {
+                    device: b"0:29".to_vec(),
+                    path: "/fast-gate-views-1000".into(),
+                }),
+                own_tmp_exception: false,
+            }],
         };
         assert!(views.check_path(Path::new("/dev/shm")).is_err());
         assert!(views.check_path(Path::new("/dev/shm/fixture")).is_ok());
         assert!(
             views
-                .check_mounts(b"25 1 0:29 / /public-alias ro - tmpfs tmpfs rw\n")
+                .check_mounts(b"25 1 0:29 / /public-alias ro - tmpfs tmpfs rw\n", None)
                 .is_err()
         );
         assert!(
             views
-                .check_mounts(b"25 1 0:29 /fixture /scratch rw - tmpfs tmpfs rw\n")
+                .check_mounts(b"25 1 0:29 /fixture /scratch rw - tmpfs tmpfs rw\n", None)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn reader_output_parents_reject_disk_and_ram_aliases_except_the_exact_private_tmp() {
+        let disk = ExcludedRoot {
+            path: "/home/sid/queue/.fastgate-outputs".into(),
+            backing: Some(Backing {
+                device: b"8:5".to_vec(),
+                path: "/sid/queue/.fastgate-outputs".into(),
+            }),
+            own_tmp_exception: false,
+        };
+        let ram = ExcludedRoot {
+            path: "/tmp/.fastgate-1000".into(),
+            backing: Some(Backing {
+                device: b"0:29".to_vec(),
+                path: "/.fastgate-1000".into(),
+            }),
+            own_tmp_exception: true,
+        };
+        let temp = HostTemporary {
+            host: Backing {
+                device: b"0:29".to_vec(),
+                path: "/".into(),
+            },
+            granted: Backing {
+                device: b"0:29".to_vec(),
+                path: "/.fastgate-1000/owned/data".into(),
+            },
+        };
+        let views = ExcludedMounts {
+            mounts: vec![disk, ram],
+        };
+        assert!(views.check_path(Path::new("/home/sid/queue")).is_err());
+        assert!(
+            views
+                .check_path(Path::new("/tmp/.fastgate-1000/alien"))
+                .is_err()
+        );
+        for row in [
+            b"25 1 8:5 /sid/queue /alias ro - ext4 /dev/disk rw\n".as_slice(),
+            b"25 1 0:29 /.fastgate-1000/alien /alias ro - tmpfs tmpfs rw\n",
+            b"25 1 0:29 /.fastgate-1000/owned/data /alias ro - tmpfs tmpfs rw\n",
+        ] {
+            assert!(views.check_mounts(row, Some(&temp)).is_err());
+        }
+        let private = b"25 1 0:29 /.fastgate-1000/owned/data /tmp rw - tmpfs tmpfs rw\n";
+        assert!(views.check_mounts(private, Some(&temp)).is_ok());
+        assert!(views.check_mounts(private, None).is_err());
     }
 
     #[test]

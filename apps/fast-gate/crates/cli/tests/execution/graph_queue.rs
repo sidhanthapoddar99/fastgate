@@ -1734,6 +1734,10 @@ fn sandboxed_readers_have_distinct_charged_tmp_directories() {
     let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let fixed = tempfile::NamedTempFile::new_in("/tmp").unwrap();
+    let host_shm = tempfile::NamedTempFile::new_in("/dev/shm").unwrap();
+    let sibling = disk
+        .path()
+        .join("fastgate/queue/v3/.fastgate-outputs/generation-unassigned/studio/foreign");
     let views = sample
         .views
         .path()
@@ -1762,14 +1766,21 @@ fn sandboxed_readers_have_distinct_charged_tmp_directories() {
 test "$TMPDIR" = /tmp
 test ! -e '{path}'
 test ! -e '{foreign}'
+test ! -e '{sibling}'
+test ! -e '{host_shm}'
+printf '%s' '{reader}' > '{host_shm}'
 printf '%s' '{reader}' > '{path}'
 dd if=/dev/zero of=/tmp/charged bs=1M count=4 status=none
 sleep .15
 test "$(cat '{path}')" = '{reader}'
+test "$(cat '{host_shm}')" = '{reader}'
 printf 'private-tmp %s\n' "$(stat -c %d:%i /tmp)"
+printf 'private-shm %s\n' "$(stat -c %d /dev/shm)"
 "#,
             path = fixed.path().display(),
-            foreign = witness.join("foreign-generated-input").display()
+            foreign = witness.join("foreign-generated-input").display(),
+            sibling = sibling.display(),
+            host_shm = host_shm.path().display(),
         );
         let command = serde_json::json!(["sh", "-ec", script]);
         writeln!(
@@ -1785,10 +1796,13 @@ printf 'private-tmp %s\n' "$(stat -c %d:%i /tmp)"
         false,
     );
     assert_eq!(code, 0, "{proof}");
+    std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+    std::fs::write(&sibling, "other generation backing").unwrap();
     let (doc, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
     assert_eq!(code, 0, "{doc}\n{}", reader_logs(&doc));
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     let mut identities = Vec::new();
+    let mut shm_devices = Vec::new();
     for part in doc["targets"][0]["parts"].as_array().unwrap() {
         let log = std::fs::read_to_string(part["log"].as_str().unwrap()).unwrap();
         let identity = log
@@ -1796,8 +1810,22 @@ printf 'private-tmp %s\n' "$(stat -c %d:%i /tmp)"
             .find_map(|line| line.strip_prefix("private-tmp "))
             .unwrap();
         identities.push(identity.to_owned());
+        shm_devices.push(
+            log.lines()
+                .find_map(|line| line.strip_prefix("private-shm "))
+                .unwrap()
+                .to_owned(),
+        );
     }
     assert_ne!(identities[0], identities[1]);
+    // If the kernel reused a tmpfs device number after one reader finished,
+    // each reader still proved it could not see the host witness.
+    assert_eq!(shm_devices.len(), 2);
+    assert_eq!(std::fs::metadata(host_shm.path()).unwrap().len(), 0);
+    assert_eq!(
+        std::fs::read_to_string(sibling).unwrap(),
+        "other generation backing"
+    );
     let peaks = recorded_reader_tmp_peaks(&sample);
     assert_eq!(peaks.len(), 2, "{peaks:?}");
     assert!(peaks.into_iter().all(|bytes| bytes >= 4 * MIB));

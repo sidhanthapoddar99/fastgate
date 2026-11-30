@@ -5,13 +5,14 @@ use super::{
     payload_exit, query, shell_code, take_text, verify_pipe_or_null,
 };
 use crate::deadline::MonotonicDeadline;
+use crate::sandbox::SharedMemoryBaseline;
 use crate::sandbox::launch::{Control, EXECUTE, namespace_prefix, receive_descriptors};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 mod exclude;
 mod temporary;
 mod watch;
-use exclude::{ExcludedViews, HostTemporary};
+use exclude::{ExcludedMounts, HostTemporary};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, StatxFlags};
 use rustix::io::{self as rxio, FdFlags};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read, Write},
+    num::NonZeroU64,
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
         unix::{ffi::OsStringExt, net::UnixStream, process::ExitStatusExt},
@@ -47,8 +49,9 @@ struct Setup {
     writable: Vec<Grant>,
     devices: Vec<Device>,
     broker: Option<Grant>,
-    excluded: ExcludedViews,
+    excluded: ExcludedMounts,
     hidden_tmp: Option<HostTemporary>,
+    shared_memory: Option<(SharedMemoryBaseline, NonZeroU64)>,
     output: Option<Grant>,
     env: Vec<OsString>,
     started: std::time::Duration,
@@ -242,6 +245,24 @@ pub(super) fn launch(
             env.remove(name);
         }
     }
+    let reader = broker
+        .as_ref()
+        .filter(|(role, _)| matches!(role, QueryRole::Reader))
+        .map(|(_, binding)| binding.reader())
+        .transpose()?;
+    let shared_memory = reader
+        .map(|reader| {
+            // tmpfs uses pages. Size it down so the mount never exceeds the grant.
+            let page = fs::statvfs("/dev/shm")?.f_frsize;
+            let size = reader
+                .memory
+                .get()
+                .checked_div(page)
+                .and_then(|pages| NonZeroU64::new(pages * page))
+                .ok_or_else(|| io::Error::other("the reader cannot fund private /dev/shm"))?;
+            Ok::<_, io::Error>((SharedMemoryBaseline::capture()?, size))
+        })
+        .transpose()?;
     let mut setup = Setup {
         host_mount_namespace: namespace("/proc/self/ns/mnt")
             .map_err(|e| at("read host mount namespace", e))?,
@@ -250,8 +271,9 @@ pub(super) fn launch(
         writable: Vec::new(),
         devices: Vec::new(),
         broker: None,
-        excluded: ExcludedViews::identify()?,
+        excluded: ExcludedMounts::identify(reader.map(|reader| &reader.output_parents))?,
         hidden_tmp: temp.as_ref().map(HostTemporary::identify).transpose()?,
+        shared_memory,
         output: None,
         env: env.keys().cloned().collect(),
         started,
@@ -279,11 +301,20 @@ pub(super) fn launch(
             "/proc",
             "--tmpfs",
             "/dev",
-            "--dir",
-            "/dev/shm",
         ]
         .map(OsString::from),
     );
+    if let Some((_, size)) = &setup.shared_memory {
+        argv.extend([
+            "--perms".into(),
+            "1777".into(),
+            "--size".into(),
+            size.to_string().into(),
+        ]);
+        argv.extend(["--tmpfs", "/dev/shm"].map(OsString::from));
+    } else {
+        argv.extend(["--dir", "/dev/shm"].map(OsString::from));
+    }
     let (devices, pins) = Device::mount_all(&mut argv)?;
     setup.devices = devices;
     descriptors.extend(pins);
@@ -321,7 +352,7 @@ pub(super) fn launch(
                 "a writable mount needs an exact absolute path",
             ));
         }
-        setup.excluded.check_source(&fd)?;
+        setup.excluded.check_source(&fd, private_tmp)?;
         if !private_tmp {
             setup.excluded.check_path(path)?;
             if setup.hidden_tmp.is_some() && path.starts_with("/tmp") {
@@ -542,11 +573,21 @@ pub(super) fn execute(args: &mut impl Iterator<Item = OsString>) -> io::Result<E
         .map_err(|e| at("check prepare stderr", e))?;
     let socket = authorize(&setup)?;
     crate::process::tree::become_subreaper().map_err(io::Error::other)?;
-    let handles = setup
+    let mut handles = setup
         .writable
         .iter()
         .map(Grant::write_handle)
         .collect::<io::Result<Vec<_>>>()?;
+    if let Some((baseline, limit)) = &setup.shared_memory {
+        let private = baseline.verify_with_mount_points(*limit, |name| {
+            let scaffold = Path::new("/dev/shm").join(name);
+            setup
+                .writable
+                .iter()
+                .any(|grant| grant.path.starts_with(&scaffold))
+        })?;
+        handles.push((private, AccessMode::Scratch));
+    }
     let broker = setup
         .broker
         .as_ref()
@@ -654,7 +695,8 @@ impl Setup {
             }
         }
         let mounts = std::fs::read("/proc/self/mountinfo")?;
-        self.excluded.check_mounts(&mounts)?;
+        self.excluded
+            .check_mounts(&mounts, self.hidden_tmp.as_ref())?;
         if let Some(temporary) = &self.hidden_tmp {
             temporary.check_mounts(&mounts)?;
         }
@@ -670,6 +712,7 @@ impl Setup {
                     .iter()
                     .map(|device| device.backing.path.as_path()),
             )
+            .chain(self.shared_memory.as_ref().map(|_| Path::new("/dev/shm")))
             .collect();
         let mounted = writable_mounts(&mounts)?;
         if allowed != mounted.iter().map(PathBuf::as_path).collect() {

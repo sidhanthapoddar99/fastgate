@@ -14,6 +14,10 @@ const OPEN: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC);
 const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
 
+pub(crate) fn disk_parent(root: &Path) -> std::path::PathBuf {
+    root.join(".fastgate-outputs")
+}
+
 pub(super) fn prepare(
     cap: &OutputCap,
     registration: &Registration,
@@ -24,7 +28,7 @@ pub(super) fn prepare(
             .map_err(|error| io(Path::new("/tmp"), "opened for shared output", &error))?,
         OutputCap::Disk { backing, .. } => {
             open(backing)?;
-            let path = backing.join(".fastgate-outputs");
+            let path = disk_parent(backing);
             crate::store::make_dir(&path)?;
             path
         }

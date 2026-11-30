@@ -1,5 +1,12 @@
 use rustix::fs::{self, Dir, Mode, OFlags, StatVfsMountFlags};
-use std::{fs::metadata, io, num::NonZeroU64, os::fd::OwnedFd, os::unix::fs::MetadataExt};
+use std::{
+    ffi::OsStr,
+    fs::metadata,
+    io,
+    num::NonZeroU64,
+    os::fd::OwnedFd,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+};
 
 /// Captured by the launcher before asking the view provider to enter a fresh mount namespace.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -18,6 +25,14 @@ impl SharedMemoryBaseline {
 
     /// Check the provider's fresh tmpfs before the payload starts and retain its grant descriptor.
     pub fn verify_private(&self, limit: NonZeroU64) -> io::Result<OwnedFd> {
+        self.verify_with_mount_points(limit, |_| false)
+    }
+
+    pub(crate) fn verify_with_mount_points(
+        &self,
+        limit: NonZeroU64,
+        is_mount_point: impl Fn(&OsStr) -> bool,
+    ) -> io::Result<OwnedFd> {
         let root = open()?;
         let mount = fs::fstatvfs(&root)?;
         let size = mount.f_blocks.checked_mul(mount.f_frsize);
@@ -30,12 +45,14 @@ impl SharedMemoryBaseline {
             || !size.is_some_and(|bytes| bytes > 0 && bytes <= limit.get())
         {
             return Err(io::Error::other(
-                "the producer does not have a private bounded /dev/shm",
+                "the job does not have a private bounded /dev/shm",
             ));
         }
         for entry in Dir::read_from(&root)? {
-            if !matches!(entry?.file_name().to_bytes(), b"." | b"..") {
-                return Err(io::Error::other("the producer's /dev/shm is not empty"));
+            let name = entry?;
+            let name = name.file_name().to_bytes();
+            if !matches!(name, b"." | b"..") && !is_mount_point(OsStr::from_bytes(name)) {
+                return Err(io::Error::other("the job's /dev/shm is not empty"));
             }
         }
         Ok(root)
