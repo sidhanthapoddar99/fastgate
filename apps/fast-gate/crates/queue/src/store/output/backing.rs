@@ -29,6 +29,13 @@ pub(super) fn prepare(
     };
     let handle = open(&parent)?;
     crate::store::check_dir(&parent)?;
+    let stat = fs::fstat(&handle).map_err(|error| io(&parent, "read", &error.into()))?;
+    if stat.st_uid != rustix::process::geteuid().as_raw() || stat.st_mode & 0o077 != 0 {
+        return Err(super::refused(
+            &registration.run,
+            "its output parent is not private",
+        ));
+    }
     let parent_id =
         RootIdentity::durable(&handle).map_err(|error| io(&parent, "identified", &error.into()))?;
     Ok(Allocation {

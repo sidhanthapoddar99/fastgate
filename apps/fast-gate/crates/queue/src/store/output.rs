@@ -18,10 +18,12 @@ mod fingerprint;
 pub(crate) use debit::DiskReserves;
 pub(crate) use drain::OutputDebit;
 mod measure;
+mod provider;
 mod request;
 mod retire;
 mod view;
 mod watch;
+pub(crate) use view::InputCheck;
 pub(crate) use watch::OutputWatch;
 
 /// The directory reserved for this generation's single producer.
@@ -81,6 +83,7 @@ struct PublishedView {
     path: PathBuf,
     identity: RootIdentity,
     digest: [u8; 32],
+    content: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +176,9 @@ impl Generation {
             (
                 Phase::Filling { allocation, root }
                 | Phase::Measured {
+                    allocation, root, ..
+                }
+                | Phase::Published {
                     allocation, root, ..
                 },
                 Move::BeginRemove(Removal::Bound(found)),

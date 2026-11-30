@@ -263,3 +263,5 @@ mod handoff;
 mod ready;
 
 mod outputs;
+
+pub(crate) use outputs::verify_output_fixture;

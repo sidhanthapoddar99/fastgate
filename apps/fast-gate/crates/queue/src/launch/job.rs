@@ -115,6 +115,26 @@ impl RetiredJob {
         &self.finished
     }
 
+    /// Place provider setup within the exact retired producer's already charged output root.
+    pub fn output_provider_root(
+        &self,
+        writer: &crate::store::OutputWriter,
+    ) -> Result<crate::jobs::output::OutputProviderRoot> {
+        if !matches!(self.finished.ended, Ended::Exited(status) if status.success())
+            || self.finished.left != 0
+        {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the shared output producer did not retire with a clean pass",
+            )
+            .into());
+        }
+        self.job
+            .0
+            .store
+            .output_provider_root(writer, &self.job.grant().registration)
+    }
+
     /// Publish one protected output only after the exact producer's clean retirement.
     pub fn finish_output(
         self,
@@ -142,7 +162,10 @@ impl RetiredJob {
             }
         };
         let result = self.record(Verdict::Pass)?;
+        let peak = prepared.peak;
         store.publish_prepared_output(&registration, prepared)?;
+        let who = &self.job.0.record().ticket.who;
+        let _ = store.remember_output_peak(&who.project, &who.target, peak);
         super::wait::remove_receipt(&self.receipt, self.group);
         self.job.release_after(result)
     }

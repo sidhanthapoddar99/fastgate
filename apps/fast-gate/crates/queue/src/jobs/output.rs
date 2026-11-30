@@ -122,3 +122,30 @@ impl crate::Lease {
             .verify_output_view(&self.record().ticket.registration(), generation, role)
     }
 }
+
+/// A private, already-funded place for the retired producer's provider setup.
+#[derive(Debug)]
+pub struct OutputProviderRoot {
+    pub(crate) control: PathBuf,
+    pub(crate) identity: crate::lanes::RootIdentity,
+    pub(crate) parent: PathBuf,
+    pub(crate) limit: NonZeroU64,
+}
+
+impl OutputProviderRoot {
+    pub fn control(&self) -> &std::path::Path {
+        &self.control
+    }
+
+    pub fn identity(&self) -> crate::lanes::RootIdentity {
+        self.identity
+    }
+
+    pub fn parent(&self) -> &std::path::Path {
+        &self.parent
+    }
+
+    pub fn snapshot_limit(&self) -> NonZeroU64 {
+        self.limit
+    }
+}

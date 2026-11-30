@@ -123,3 +123,6 @@ fn the_final_output_sample_cannot_credit_a_fast_successful_writer_over_budget() 
         "{result:?}"
     );
 }
+
+mod lifetime;
+pub(crate) use lifetime::verify_output_fixture;

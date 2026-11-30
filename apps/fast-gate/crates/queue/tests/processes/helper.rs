@@ -289,6 +289,10 @@ pub fn run_helper() {
         lower_memory_at_handoff(&args[at + 1..]);
         std::process::exit(fast_gate_queue::launch::launcher(&args[at + 1..]));
     }
+    if let Some(at) = args.iter().position(|a| a == "fgq-verify-output") {
+        super::jobs::verify_output_fixture(&args[at + 1..]);
+        return;
+    }
     if let Some(at) = args.iter().position(|a| a == "fgq-allocate") {
         allocate(Path::new(&args[at + 1]));
         return;

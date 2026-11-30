@@ -48,6 +48,9 @@ impl JobLedger {
                 Phase::Filling { allocation, root }
                 | Phase::Measured {
                     allocation, root, ..
+                }
+                | Phase::Published {
+                    allocation, root, ..
                 } => {
                     backing::verify_bound(run, &record.boot, allocation, *root)?;
                     Removal::Bound(*root)

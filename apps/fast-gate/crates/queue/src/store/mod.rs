@@ -59,7 +59,7 @@ pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 pub use output::OutputWriter;
-pub(crate) use output::{DiskReserves, OutputDebit, OutputWatch};
+pub(crate) use output::{DiskReserves, InputCheck, OutputDebit, OutputWatch};
 
 use crate::model::{RunId, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
