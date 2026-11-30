@@ -1,31 +1,8 @@
 //! CLI integration tests share a single linked harness.
 
-mod audit;
-mod cargo_test;
-mod catalog;
-mod check_tree;
-mod cli;
+mod analysis;
+mod commands;
 mod common;
-mod config;
-mod dispatch;
-mod doctor;
-mod ending;
-mod evidence;
-mod fail_fast;
-mod fixtures;
-mod frame;
-mod home;
-mod junit;
-mod lint;
-mod lint_tests;
-mod nextest;
-mod parts;
-mod plan;
+mod execution;
 mod queue;
-mod run;
-mod runner_start;
-mod schemas;
-mod scratch;
-mod steps;
-mod tracked_links;
-mod unverified_inputs;
+mod runners;

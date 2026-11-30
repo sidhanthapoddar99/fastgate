@@ -1,7 +1,6 @@
 //! `run` judges, records and reports; `times` and `plan` read what it recorded and never create a
 //! home of their own.
 
-#[path = "run/manager_deadline.rs"]
 mod manager_deadline;
 
 use crate::common;

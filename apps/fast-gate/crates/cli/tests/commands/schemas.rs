@@ -181,7 +181,10 @@ reads = ["app/*.py"]
     std::fs::write(root.join("app/a.py"), "value = 1\n").expect("lint source");
     std::fs::write(
         root.join("app/ruff"),
-        include_str!("../../lint/tests/fakes/ruff.sh"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../lint/tests/fakes/ruff.sh"
+        )),
     )
     .expect("pinned Ruff fixture");
     std::fs::write(

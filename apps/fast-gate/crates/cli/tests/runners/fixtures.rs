@@ -42,7 +42,7 @@ fn a_sample_never_writes_to_the_callers_repository() {
     let ok = Command::new(std::env::current_exe().expect("this test binary"))
         .args([
             "--exact",
-            "fixtures::sample_child",
+            "runners::fixtures::sample_child",
             "--ignored",
             "--test-threads=1",
         ])

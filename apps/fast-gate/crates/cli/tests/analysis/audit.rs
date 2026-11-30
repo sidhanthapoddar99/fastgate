@@ -666,7 +666,14 @@ fn a_stalled_audit_flush_returns_nonpass_and_releases_the_queue_lease() {
     let fixture = tempfile::tempdir().unwrap();
     let source = fixture.path().join("hold-flush.c");
     let library = fixture.path().join("hold-flush.so");
-    std::fs::write(&source, include_bytes!("fixtures/audit_hold_flush.c")).unwrap();
+    std::fs::write(
+        &source,
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/audit_hold_flush.c"
+        )),
+    )
+    .unwrap();
     assert!(
         std::process::Command::new("cc")
             .args(["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o"])

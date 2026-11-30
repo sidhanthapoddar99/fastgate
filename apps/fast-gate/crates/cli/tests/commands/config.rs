@@ -210,9 +210,11 @@ fn config_schema_prints_the_committed_schema() {
     let p = Project::new(&[]);
     let (doc, out) = p.json(&["config", "schema"], &[]);
     assert_eq!(out.status.code(), Some(0));
-    let committed: Value =
-        serde_json::from_str(include_str!("../../../schemas/fast-gate.schema.json"))
-            .expect("committed schema");
+    let committed: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schemas/fast-gate.schema.json"
+    )))
+    .expect("committed schema");
     assert_eq!(doc, committed);
 }
 
