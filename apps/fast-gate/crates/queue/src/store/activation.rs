@@ -1,20 +1,24 @@
 //! Activate the job ledger beside v1, with both formats serialized by the old admission lock.
 
-use super::{Admission, Liveness, Store, check_dir, identity, io, local, make_dir, read_small};
+use super::{
+    Admission, LIVE, Liveness, Store, StoreKind, check_dir, io, layout, local, make_dir, pin,
+    read_small,
+};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use fast_gate_home::atomic::{self, Written};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 mod fence;
 use fence::Fence;
 
-const LEDGER: &str = "v2";
+pub(super) const LEDGER: &str = "v2";
 const MANIFEST: &str = "jobs.activation";
 
 /// Access to the v2 ledger requires a verified legacy fence on every admission transaction.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct JobLedger {
     root: PathBuf,
     legacy: Store,
@@ -28,14 +32,47 @@ impl JobLedger {
 
     pub fn admission(&self) -> Result<Admission> {
         let a = self.legacy.admission()?;
+        self.verify_active()?;
+        Ok(a)
+    }
+
+    pub(super) fn admission_until(&self, end: Instant) -> Result<Admission> {
+        let a = self.legacy.admission_until(end)?;
+        self.verify_active()?;
+        Ok(a)
+    }
+
+    pub(super) fn verify_active(&self) -> Result<()> {
         let paths = Paths::for_store(&self.legacy);
         let expected = Activation::Active(self.binding.clone());
         if paths.read()?.as_ref() != Some(&expected) {
             return Err(uncertain("the active job ledger manifest changed"));
         }
         self.binding.verify(&self.legacy, &self.root)?;
-        Fence::new(&self.legacy, &self.binding)?.verify()?;
-        Ok(a)
+        Fence::new(&self.legacy, &self.binding)?.verify()
+    }
+
+    /// Use the existing lease and launcher protocols inside the fenced ledger.
+    pub fn store(&self) -> Result<Store> {
+        self.verify_active()?;
+        Ok(Store {
+            kind: StoreKind::Jobs(Box::new(self.clone())),
+            root: self.root.clone(),
+            lock: self.legacy.lock.clone(),
+            kept: self.legacy.kept.clone(),
+            pinned: self.binding.v2.clone(),
+            kept_pin: self.legacy.kept_pin,
+        })
+    }
+
+    pub(super) fn open_active(legacy: &Store) -> Result<Option<Self>> {
+        let paths = Paths::for_store(legacy);
+        let Some(Activation::Active(binding)) = paths.read()? else {
+            return Ok(None);
+        };
+        let ledger = legacy.job_ledger(paths.v2, binding);
+        ledger.verify_active()?;
+        Ok(Some(ledger))
     }
 }
 
@@ -54,8 +91,8 @@ enum Activation {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Binding {
-    v1: (u64, u64),
-    v2: (u64, u64),
+    v1: Vec<(u64, u64)>,
+    v2: Vec<(u64, u64)>,
     nonce: String,
 }
 
@@ -64,17 +101,16 @@ impl Binding {
         let nonce_path = Path::new("/proc/sys/kernel/random/uuid");
         let nonce = fs::read_to_string(nonce_path).map_err(|e| io(nonce_path, "read", &e))?;
         Ok(Self {
-            v1: identity(legacy.root())?,
-            v2: identity(v2)?,
+            v1: pin(legacy.root())?,
+            v2: pin(v2)?,
             nonce: nonce.trim().to_owned(),
         })
     }
 
     fn verify(&self, legacy: &Store, v2: &Path) -> Result<()> {
         legacy.check_pinned()?;
-        check_dir(v2)?;
-        local(v2)?;
-        if identity(legacy.root())? != self.v1 || identity(v2)? != self.v2 {
+        layout(v2)?;
+        if pin(legacy.root())? != self.v1 || pin(v2)? != self.v2 {
             return Err(uncertain(
                 "the job ledger or its legacy ledger was replaced",
             ));
@@ -108,9 +144,25 @@ impl Paths {
     fn prepare(&self, legacy: &Store) -> Result<Binding> {
         make_dir(&self.v2)?;
         local(&self.v2)?;
-        let contents = fs::read_dir(&self.v2).map_err(|e| io(&self.v2, "listed", &e))?;
-        if contents.into_iter().next().is_some() {
-            return Err(uncertain("the job ledger has no activation manifest"));
+        for entry in entries(&self.v2)? {
+            let entry = entry.map_err(|e| io(&self.v2, "listed", &e))?;
+            let path = entry.path();
+            check_dir(&path)?;
+            if !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| LIVE.contains(&name))
+                || entries(&path)?.next().is_some()
+            {
+                return Err(uncertain(
+                    "the job ledger contains data without an activation manifest",
+                ));
+            }
+        }
+        for name in LIVE {
+            let dir = self.v2.join(name);
+            make_dir(&dir)?;
+            sync_directory(&dir)?;
         }
         sync_directory(&self.v2)?;
         let binding = Binding::record(legacy, &self.v2)?;
@@ -136,6 +188,10 @@ impl Store {
     }
 
     fn activate_jobs_with(&self, mut after: impl FnMut(Cut) -> Result<()>) -> Result<JobLedger> {
+        if let StoreKind::Jobs(ledger) = &self.kind {
+            ledger.verify_active()?;
+            return Ok((**ledger).clone());
+        }
         let a = self.admission()?;
         self.check_pinned()?;
         let paths = Paths::for_store(self);
@@ -224,6 +280,10 @@ pub(super) fn durable(path: &Path, written: Written) -> Result<()> {
         Written::Durable => Ok(()),
         Written::DurabilityUnknown(e) => Err(io(path, "made durable", &e)),
     }
+}
+
+fn entries(path: &Path) -> Result<fs::ReadDir> {
+    fs::read_dir(path).map_err(|e| io(path, "listed", &e))
 }
 
 fn sync_directory(path: &Path) -> Result<()> {

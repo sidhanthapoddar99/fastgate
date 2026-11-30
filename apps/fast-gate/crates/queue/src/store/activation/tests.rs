@@ -31,12 +31,15 @@ fn activation_resumes_after_every_durable_cut() {
         } else {
             assert!(matches!(state, Activation::Installing(_)));
         }
-        assert!(
-            fs::read_dir(&paths.v2)
-                .expect("ledger directory")
-                .next()
-                .is_none()
-        );
+        for name in LIVE {
+            let path = paths.v2.join(name);
+            assert!(
+                fs::read_dir(path)
+                    .expect("empty live folder")
+                    .next()
+                    .is_none()
+            );
+        }
         let job = v1.activate_jobs().expect("resume activation");
         job.admission()
             .expect("verify the completed fence")
@@ -121,7 +124,13 @@ fn a_missing_active_fence_cannot_be_recreated_implicitly() {
     let dir = tempfile::tempdir().expect("private queue");
     let v1 = Store::at(dir.path()).expect("legacy store");
     let ledger = v1.activate_jobs().expect("activate");
+    let routed = ledger.store().expect("route to v2");
+    assert_eq!(v1.clone().routed().unwrap().root(), ledger.root());
     fs::remove_file(v1.lease_path(&fence::run())).expect("remove fixture fence");
+    assert!(
+        routed.admission().is_err(),
+        "routed grants also require the fence"
+    );
     assert!(
         ledger.admission().is_err(),
         "no grant through an incomplete fence"

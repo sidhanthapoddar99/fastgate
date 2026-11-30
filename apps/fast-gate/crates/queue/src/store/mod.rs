@@ -79,6 +79,7 @@ const KEPT: [&str; 2] = ["peaks", "output"];
 /// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]
 pub struct Store {
+    kind: StoreKind,
     root: PathBuf,
     lock: PathBuf,
     kept: PathBuf,
@@ -90,6 +91,12 @@ pub struct Store {
     kept_pin: Option<(u64, u64)>,
 }
 
+#[derive(Debug, Clone)]
+enum StoreKind {
+    Legacy,
+    Jobs(Box<JobLedger>),
+}
+
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
@@ -99,7 +106,7 @@ impl Store {
         {
             make_dir(parent)?;
         }
-        Self::split(&live, &home.path(Area::Queue))
+        Self::split(&live, &home.path(Area::Queue))?.routed()
     }
 
     /// The user's queue for a command that only reads, or `None` when it has none yet; `kept` is
@@ -119,18 +126,40 @@ impl Store {
         }
         local(&queue)?;
         layout(&root)?;
-        Ok(Some(Self {
+        Self {
+            kind: StoreKind::Legacy,
             lock: queue.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: None,
             root,
             kept: kept.join(GENERATION),
-        }))
+        }
+        .routed()
+        .map(Some)
     }
 
     /// Attach a launcher to existing live state. An old launcher may never recreate a queue
     /// that disappeared before it could attach.
     pub(crate) fn for_launcher(root: &Path) -> fast_gate_diag::Result<Self> {
+        if root
+            .file_name()
+            .is_some_and(|name| name == activation::LEDGER)
+        {
+            let parent = root
+                .parent()
+                .ok_or_else(|| io(root, "opened", &std::io::ErrorKind::InvalidInput.into()))?;
+            let legacy = Self::for_launcher(&parent.join(GENERATION))?;
+            let ledger = JobLedger::open_active(&legacy)?.ok_or_else(|| {
+                io(
+                    root,
+                    "opened",
+                    &std::io::Error::other("the job queue is not active"),
+                )
+            })?;
+            let mut store = ledger.store()?;
+            store.kept = root.to_path_buf();
+            return Ok(store);
+        }
         let queue = root
             .parent()
             .filter(|_| root.file_name().is_some_and(|n| n == GENERATION))
@@ -140,6 +169,7 @@ impl Store {
         local(queue)?;
         layout(root)?;
         Ok(Self {
+            kind: StoreKind::Legacy,
             lock: queue.join(LOCK),
             pinned: pin(root)?,
             root: root.to_path_buf(),
@@ -169,6 +199,7 @@ impl Store {
             make_dir(&dir)?;
         }
         Ok(Self {
+            kind: StoreKind::Legacy,
             lock: live.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: Some(identity(&kept)?),
@@ -177,8 +208,18 @@ impl Store {
         })
     }
 
+    fn routed(self) -> fast_gate_diag::Result<Self> {
+        match JobLedger::open_active(&self)? {
+            Some(ledger) => ledger.store(),
+            None => Ok(self),
+        }
+    }
+
     /// Checks that the live folders are the ones the queue opened.
     pub(crate) fn check_pinned(&self) -> fast_gate_diag::Result<()> {
+        if let StoreKind::Jobs(ledger) = &self.kind {
+            return ledger.verify_active();
+        }
         if pin(&self.root)? == self.pinned {
             return Ok(());
         }

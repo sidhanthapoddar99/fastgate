@@ -1,5 +1,5 @@
 //! The machine-wide admission transaction.
-use super::super::{Store, io};
+use super::super::{Store, StoreKind, io};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -24,6 +24,9 @@ impl Store {
     }
 
     pub(crate) fn admission_until(&self, end: Instant) -> fast_gate_diag::Result<Admission> {
+        if let StoreKind::Jobs(ledger) = &self.kind {
+            return ledger.admission_until(end);
+        }
         let file = self.lock_file(end)?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let dir = rustix::fs::open(&self.root, flags, rustix::fs::Mode::empty())
