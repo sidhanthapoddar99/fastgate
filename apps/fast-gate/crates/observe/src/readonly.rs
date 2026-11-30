@@ -3,8 +3,9 @@
 use crate::{Presence, forbidden};
 use rustix::fs::{self, AtFlags, CWD, Mode, OFlags, ResolveFlags, StatVfsMountFlags, StatxFlags};
 use std::{
+    fs::File,
     io,
-    os::fd::OwnedFd,
+    os::fd::{AsRawFd, OwnedFd},
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -62,6 +63,32 @@ impl ReadOnlyRoot {
             return Err(io::Error::other("the protected root changed"));
         }
         Ok(())
+    }
+
+    pub fn executable(&self, relative: &Path) -> io::Result<File> {
+        if forbidden(relative)
+            || relative.as_os_str().is_empty()
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let fd = fs::openat2(&*self.fd, relative, PIN, Mode::empty(), INSIDE)?;
+        let stat = fs::fstat(&fd)?;
+        if fs::FileType::from_raw_mode(stat.st_mode) != fs::FileType::RegularFile
+            || stat.st_mode & 0o111 == 0
+        {
+            return Err(io::Error::other(
+                "the retained artifact is not an executable file",
+            ));
+        }
+        let proc_file = format!("/proc/self/fd/{}", fd.as_raw_fd());
+        Ok(File::from(fs::open(
+            proc_file.as_str(),
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOATIME,
+            Mode::empty(),
+        )?))
     }
 
     pub(crate) fn binds(&self, root: &Path, path: &Path, presence: Presence) -> bool {

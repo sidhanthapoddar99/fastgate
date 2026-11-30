@@ -106,6 +106,21 @@ pub fn list_script(files: &Files, list: &[String]) -> String {
     )
 }
 
+pub(super) fn metadata_script(
+    cargo: &[String],
+    cargo_output: &Path,
+    nextest: &[String],
+    nextest_output: &Path,
+) -> String {
+    format!(
+        "set -eu\n{} > {}\nexec {} > {}\n",
+        line(cargo),
+        to(cargo_output),
+        line(nextest),
+        to(nextest_output),
+    )
+}
+
 fn to(p: &Path) -> String {
     quote(&p.to_string_lossy())
 }

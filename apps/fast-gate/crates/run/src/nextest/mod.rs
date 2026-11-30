@@ -17,6 +17,7 @@ mod events;
 mod fault;
 mod list;
 mod period;
+mod retained;
 mod script;
 mod stop;
 pub(crate) mod workspace;
@@ -35,6 +36,7 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 use script::Files;
 
 pub use list::Listed as NextestList;
+pub use retained::{BuiltNextest, RetainedNextest};
 
 /// The nextest runner for one target.
 pub struct NextestRunner<'a> {
@@ -89,7 +91,11 @@ impl Runner for NextestRunner<'_> {
             Ok(p) => p,
             Err(d) => return Executed::stopped(*d),
         };
-        let pass = Pass { ctx, project };
+        let pass = Pass {
+            ctx,
+            project,
+            retained: None,
+        };
         self.judged(&pass, filter, phase, sink)
     }
 }
@@ -168,6 +174,7 @@ const BUILD_FAILED: i32 = 101;
 struct Pass<'a> {
     ctx: &'a RunCtx<'a>,
     project: Option<String>,
+    retained: Option<&'a RetainedNextest<'a>>,
 }
 
 impl NextestRunner<'_> {
@@ -258,6 +265,9 @@ impl NextestRunner<'_> {
     }
 
     fn cases(&self, p: &Pass<'_>, attempt: &Attempt) -> Listing {
+        if let Some(retained) = p.retained {
+            return Listing::Cases(retained.selected().to_vec());
+        }
         let ended = &attempt.ended;
         let ran_out = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) && !ended.killed;
         match attempt.stream.inventory().filter(|_| ran_out) {
@@ -289,13 +299,23 @@ impl NextestRunner<'_> {
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
         let files = Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
         let configs = prepare(p, &files, priorities, prefix)?;
-        let run = ctx.cargo_command(args::run_command(
-            self.settings,
-            &configs,
-            ctx.width,
-            filter,
-            self.schedule,
-        ));
+        let run = match p.retained {
+            Some(retained) => args::run_with_inputs(
+                self.settings,
+                &configs,
+                ctx.width,
+                filter,
+                self.schedule,
+                retained.reuse_args()?,
+            ),
+            None => ctx.cargo_command(args::run_command(
+                self.settings,
+                &configs,
+                ctx.width,
+                filter,
+                self.schedule,
+            )),
+        };
         let text = script::run_script(&files, &run);
         fault::write(&files, &files.run_script, &text)?;
         ctx.launcher.note("nextest-run.sh");
@@ -355,6 +375,9 @@ impl NextestRunner<'_> {
     }
 
     fn listed(&self, p: &Pass<'_>) -> Listing {
+        if let Some(retained) = p.retained {
+            return Listing::Cases(retained.selected().to_vec());
+        }
         match self.list_once(p) {
             Ok(listing) => listing,
             Err(d) => Listing::Unknown(*d),
@@ -363,7 +386,11 @@ impl NextestRunner<'_> {
 
     pub(crate) fn inventory(&self, ctx: &RunCtx<'_>) -> Listing {
         match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
-            Ok(project) => self.listed(&Pass { ctx, project }),
+            Ok(project) => self.listed(&Pass {
+                ctx,
+                project,
+                retained: None,
+            }),
             Err(d) => Listing::Unknown(*d),
         }
     }

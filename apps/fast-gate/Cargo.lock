@@ -479,10 +479,13 @@ dependencies = [
 name = "fast-gate-run"
 version = "0.1.18"
 dependencies = [
+ "fast-gate-cache",
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-home",
  "fast-gate-observe",
  "fast-gate-process",
+ "fast-gate-queue",
  "libc",
  "nix 0.32.0",
  "quick-xml",

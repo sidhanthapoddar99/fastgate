@@ -27,5 +27,10 @@ toml.workspace = true
 
 tempfile.workspace = true
 
+[dev-dependencies]
+fast-gate-cache.workspace = true
+fast-gate-home.workspace = true
+fast-gate-queue.workspace = true
+
 [lints]
 workspace = true
