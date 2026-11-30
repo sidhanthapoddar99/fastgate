@@ -77,6 +77,13 @@ impl Reserved {
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
     }
+
+    pub(super) fn close_after_case_failure(
+        &self,
+        invocation: &fast_gate_queue::model::Registration,
+    ) -> fast_gate_diag::Result<()> {
+        self.lease.close_after_case_failure(invocation)
+    }
 }
 
 struct ShareOf {

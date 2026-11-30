@@ -41,6 +41,8 @@ pub struct Request<'a> {
     pub config: &'a Config,
     /// The targets to run, in order.
     pub targets: &'a [String],
+    /// A supervised worker can execute a single part of its assigned parent.
+    pub part: Option<&'a String>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
@@ -57,6 +59,8 @@ pub struct Request<'a> {
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
     pub fail_fast: bool,
+    /// Fence other jobs when this worker verifies the first failed case.
+    pub close_on_failure: Option<&'a dyn Fn() -> fast_gate_diag::Result<()>>,
     /// The most test processes the run asks for.
     pub threads: u32,
 }
@@ -160,6 +164,7 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
+    verify_assignment(req)?;
     let _shared_outputs = if uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
             return Err(guard::unavailable(
@@ -222,6 +227,35 @@ pub fn run(
         diagnostics,
         stopped,
     })
+}
+
+fn verify_assignment(req: &Request<'_>) -> fast_gate_diag::Result<()> {
+    let Some(part) = req.part else {
+        return Ok(());
+    };
+    let [parent] = req.targets else {
+        return Err(assignment_fault(part));
+    };
+    let id = fast_gate_config::JobId::Part {
+        parent: parent.clone(),
+        name: part.clone(),
+    };
+    if req.config.graph.leaves(parent).is_some_and(|leaves| {
+        leaves
+            .iter()
+            .any(|leaf| leaf.id == id && leaf.needs.is_empty())
+    }) {
+        return Ok(());
+    }
+    Err(assignment_fault(part))
+}
+
+fn assignment_fault(part: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::CANNOT_START,
+        format!("part `{part}`: the worker could not verify its part and prepare assignment"),
+    )
+    .into()
 }
 
 fn uses_shared_paths(req: &Request<'_>) -> bool {
@@ -429,6 +463,7 @@ fn each_target(
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
             None => match &run.kind {
                 fast_gate_config::RunKind::Parts(names) => {
+                    let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
                     parts::run(req, &t, names, watch, done, progress, &mut phase)
                 }
                 _ => target::run(req, &t, watch, progress, &mut phase).report,

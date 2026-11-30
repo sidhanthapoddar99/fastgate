@@ -6,6 +6,36 @@ fn run(name: &str) -> RunId {
 }
 
 #[test]
+fn an_explicit_stop_or_coordinator_loss_also_fences_the_trigger() {
+    for cause in [Close::Stop("signal".into()), Close::CoordinatorLost] {
+        let trigger = Registration {
+            run: run("leaf"),
+            seq: 2,
+        };
+        let mut invocation = Invocation::open(
+            Registration {
+                run: run("parent"),
+                seq: 1,
+            },
+            "boot".into(),
+            (3, 4),
+            PathBuf::from("/project"),
+            (5, 6),
+        );
+        assert!(invocation.advance(Move::Close(Close::FailFast(trigger.clone()))));
+        assert!(!invocation.stops(&trigger));
+        assert!(
+            !invocation.advance(Move::Close(Close::FailFast(Registration {
+                run: run("sibling"),
+                seq: 3,
+            })))
+        );
+        assert!(invocation.advance(Move::Close(cause)));
+        assert!(invocation.stops(&trigger));
+    }
+}
+
+#[test]
 fn coordinator_death_persists_a_fence_on_the_same_invocation() {
     let dir = tempfile::tempdir().unwrap();
     let v1 = Store::at(dir.path()).unwrap();

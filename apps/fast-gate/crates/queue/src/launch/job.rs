@@ -123,6 +123,22 @@ impl RetiredJob {
 }
 
 impl Lease {
+    /// Fence new jobs while this already verified worker resolves its first failure.
+    pub fn close_after_case_failure(&self, invocation: &Registration) -> Result<()> {
+        let registration = self.record().ticket.registration();
+        if !self.is_inherited() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!("job {} is not an inherited worker", registration.run),
+            )
+            .into());
+        }
+        self.store.activate_jobs()?.close_invocation(
+            invocation,
+            crate::jobs::invocation::Close::FailFast(registration),
+        )
+    }
+
     /// The leaf worker must own this handoff in its real enclosing lease.
     pub fn verify_job_worker(
         &self,

@@ -161,10 +161,47 @@ impl Driver<'_, '_> {
         target: &str,
         run: RunId,
         logs: LogDirectory,
-        mut warnings: Vec<Diagnostic>,
+        warnings: Vec<Diagnostic>,
     ) -> Result<Leaf, Failure> {
+        let plan = TargetJob {
+            selection: self.work.picked.targets.clone(),
+            target: target.into(),
+            part: None,
+            registration: self.invocation.clone(),
+            invocation: self.invocation.clone(),
+            logs,
+        };
+        let (request, ready, prepared) = self.prepare(plan, run, warnings)?;
+        let job = self
+            .queue
+            .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
+            .map_err(queue_fault)?;
+        match self.start(prepared, job)? {
+            Launching::Started(active) => self.retire(active),
+            Launching::NotRun => Err(Diagnostic::error(
+                &code::CANCELLED,
+                "the job was cancelled before launch",
+            )
+            .into()),
+        }
+    }
+
+    fn prepare(
+        &self,
+        plan: TargetJob,
+        run: RunId,
+        mut warnings: Vec<Diagnostic>,
+    ) -> Result<
+        (
+            fast_gate_queue::Request,
+            fast_gate_queue::jobs::lifecycle::Job,
+            Prepared,
+        ),
+        Failure,
+    > {
+        let name = plan.part.as_ref().unwrap_or(&plan.target);
         let picked = Picked {
-            targets: vec![target.into()],
+            targets: vec![name.clone()],
             header: self.work.picked.header.clone(),
             left_out: self.work.picked.left_out.clone(),
             selection: None,
@@ -175,7 +212,7 @@ impl Driver<'_, '_> {
             run_id: run.as_str(),
             ..*self.work
         };
-        let timeout = work.loaded.config.runs[target].timeout;
+        let timeout = work.loaded.config.runs[name].timeout;
         let deadline = StartWait::deadline_after(timeout)?;
         let mut request = request(self.queue, &work, &mut warnings)?;
         warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
@@ -186,25 +223,12 @@ impl Driver<'_, '_> {
         {
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
         }
-        let (project, timing, class) = (
-            request.project.clone(),
-            request.target.clone(),
-            request.class,
-        );
-        let mut plan = TargetJob {
-            selection: self.work.picked.targets.clone(),
-            target: target.into(),
-            registration: self.invocation.clone(),
-            invocation: self.invocation.clone(),
-            logs,
-        };
         let input = plan.input().map_err(output_fault)?;
         let report =
             rustix::fs::memfd_create(c"fast-gate-job-report", rustix::fs::MemfdFlags::CLOEXEC)
                 .map(File::from)
                 .map_err(output_fault)?;
         self.recipe.prepare_report(&report).map_err(output_fault)?;
-        let writer = report.try_clone().map_err(output_fault)?;
         self.ledger.register_job(
             run.clone(),
             self.invocation.clone(),
@@ -212,17 +236,33 @@ impl Driver<'_, '_> {
             deadline,
         )?;
         let ready = self.ledger.ready_job(&run, self.invocation)?;
-        let mut job = self
-            .queue
-            .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
-            .map_err(queue_fault)?;
+        let prepared = Prepared {
+            plan,
+            run,
+            report,
+            input,
+            project: request.project.clone(),
+            timing: request.target.clone(),
+            class: request.class,
+            warnings,
+        };
+        Ok((request, ready, prepared))
+    }
+
+    fn start(
+        &self,
+        mut prepared: Prepared,
+        mut job: fast_gate_queue::jobs::lifecycle::AdmittedJob,
+    ) -> Result<Launching, Failure> {
         if self.interrupt.requested() {
             job.finish_unstarted("the coordinator was interrupted".into())?;
-            return Err(Diagnostic::error(&code::CANCELLED, "the run was interrupted").into());
+            return Ok(Launching::NotRun);
         }
-        plan.registration = job.grant().registration;
-        let args = crate::frame::worker_args(&WorkerPlan::Target(plan)).map_err(output_fault)?;
-        let start = job.launch(&input, &args, |cmd| {
+        prepared.plan.registration = job.grant().registration;
+        let args = crate::frame::worker_args(&WorkerPlan::Target(prepared.plan.clone()))
+            .map_err(output_fault)?;
+        let writer = prepared.report.try_clone().map_err(output_fault)?;
+        let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);
             if self.ctx.json {
                 cmd.stderr(std::process::Stdio::null());
@@ -230,39 +270,86 @@ impl Driver<'_, '_> {
         })?;
         let Launch::Started(started) = start else {
             job.finish_unstarted("the job was cancelled before launch".into())?;
-            return Err(
-                Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
-            );
+            return Ok(Launching::NotRun);
+        };
+        Ok(Launching::Started(Box::new(Active {
+            prepared,
+            job,
+            started,
+        })))
+    }
+
+    fn retire(&self, active: Box<Active>) -> Result<Leaf, Failure> {
+        let Active {
+            mut prepared,
+            job,
+            started,
+        } = *active;
+        let picked = Picked {
+            targets: vec![prepared.plan.target.clone()],
+            header: self.work.picked.header.clone(),
+            left_out: self.work.picked.left_out.clone(),
+            selection: None,
+            base: self.work.picked.base.clone(),
+        };
+        let work = Work {
+            picked: &picked,
+            run_id: prepared.run.as_str(),
+            ..*self.work
         };
         let mut peaks = [None];
         let retired = job.retire_observed(*started, self.interrupt, |slice| {
-            sample_peaks(slice, &work, &mut peaks)
+            sample_peaks(slice, &work, &mut peaks);
         })?;
         let receipt = retired.finished();
         if matches!(receipt.ended, Ended::Exited(_))
             && let Some(measured) = receipt.measured
-            && let Err(d) = self
-                .queue
-                .store
-                .record_run(&project, &timing, class, measured)
+            && let Err(d) = self.queue.store.record_run(
+                &prepared.project,
+                &prepared.timing,
+                prepared.class,
+                measured,
+            )
         {
-            warnings.push(Diagnostic {
+            prepared.warnings.push(Diagnostic {
                 severity: fast_gate_diag::Severity::Warning,
                 ..*d
             });
         }
         if matches!(receipt.ended, Ended::Retired(_)) {
-            fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
+            fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
         Ok(Leaf {
-            run,
-            report,
+            run: prepared.run,
+            report: prepared.report,
             retired,
             interrupted: self.interrupt.requested(),
-            warnings,
+            warnings: prepared.warnings,
             peak: peaks[0],
         })
     }
+}
+
+struct Prepared {
+    plan: TargetJob,
+    run: RunId,
+    report: File,
+    input: String,
+    project: String,
+    timing: String,
+    class: super::Class,
+    warnings: Vec<Diagnostic>,
+}
+
+struct Active {
+    prepared: Prepared,
+    job: fast_gate_queue::jobs::lifecycle::AdmittedJob,
+    started: Box<fast_gate_queue::Started>,
+}
+
+enum Launching {
+    Started(Box<Active>),
+    NotRun,
 }
 
 enum LeafOutcome {

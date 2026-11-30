@@ -266,6 +266,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 run_dir: &run_dir,
                 scratch: &scratch,
                 machine,
+                job: target_job,
                 fail_fast: !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast,
                 audit,
                 commit: commit.as_deref(),
@@ -353,6 +354,7 @@ struct Started<'a> {
     run_dir: &'a Folder,
     scratch: &'a fast_gate_run::folder::Scratch,
     machine: &'a machine::Reserved,
+    job: Option<&'a crate::frame::TargetJob>,
     fail_fast: bool,
     audit: bool,
     commit: Option<&'a str>,
@@ -396,10 +398,18 @@ fn targets(
     } else {
         Err("this run has no guarded native Cargo target".to_owned())
     };
+    let close = || {
+        let job = run
+            .job
+            .expect("only an assigned part fences the invocation");
+        run.machine.close_after_case_failure(&job.invocation)
+    };
+    let part = run.job.and_then(|job| job.part.as_ref());
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
         targets: &picked.targets,
+        part,
         dir: run.run_dir,
         run_id: run.run_id,
         observation: observations.as_ref(),
@@ -415,6 +425,7 @@ fn targets(
         threads: u32::MAX,
         guard,
         fail_fast: run.fail_fast,
+        close_on_failure: part.map(|_| &close as &dyn Fn() -> fast_gate_diag::Result<()>),
     };
     let report = session::run(&req, &mut |e| progress.event(e))?;
     if report.exit() == 0
@@ -432,7 +443,8 @@ fn targets(
     }
 
     let at = (run.loaded.root.as_path(), run.commit.map(str::to_owned));
-    if keys.is_some()
+    if part.is_none()
+        && keys.is_some()
         && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
     {
         diags.push(warn(d));

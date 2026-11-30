@@ -114,6 +114,13 @@ pub(super) fn run(
     };
     let mut pass = judged(&ctx, watch, t.filter, schedule, phase, progress);
     if req.fail_fast {
+        if pass.first_failed.is_some()
+            && let Some(close) = req.close_on_failure
+            && let Err(fault) = close()
+        {
+            pass.verdict.status = TargetStatus::NotRun;
+            pass.verdict.diagnostics.push(*fault);
+        }
         around::after(&ctx, watch, t.filter, &mut pass, phase, progress);
         around::mask(phase, &ctx);
     }

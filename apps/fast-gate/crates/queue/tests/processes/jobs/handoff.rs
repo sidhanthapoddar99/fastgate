@@ -16,7 +16,18 @@ fn admitted(root: &Path) -> (Queue, JobLedger, Registration, AdmittedJob) {
     let invocation = ledger
         .register_invocation(RunId::new("invocation").unwrap(), root)
         .unwrap();
-    let mut request = helper::request("leaf", "p", Class::Suite, 1);
+    let lease = sibling(&q, &ledger, &invocation, root, "leaf");
+    (q, ledger, invocation, lease)
+}
+
+fn sibling(
+    queue: &Queue,
+    ledger: &JobLedger,
+    invocation: &Registration,
+    root: &Path,
+    name: &str,
+) -> AdmittedJob {
+    let mut request = helper::request(name, "p", Class::Suite, 1);
     request.worktree = root.to_path_buf();
     let id = request.run.clone();
     ledger
@@ -27,9 +38,8 @@ fn admitted(root: &Path) -> (Queue, JobLedger, Registration, AdmittedJob) {
             Instant::now() + Duration::from_secs(20),
         )
         .unwrap();
-    let ready = ledger.ready_job(&id, &invocation).unwrap();
-    let lease = q.admit_job(request, &ready, &mut |_| {}).unwrap();
-    (q, ledger, invocation, lease)
+    let ready = ledger.ready_job(&id, invocation).unwrap();
+    queue.admit_job(request, &ready, &mut |_| {}).unwrap()
 }
 
 #[test]
@@ -149,6 +159,128 @@ fn a_handoff_that_won_can_only_be_stopped_as_started() {
     ));
     let closed = retired.finish(Verdict::Pass).unwrap();
     assert!(matches!(closed.result(), Some(Verdict::Stopped(_))));
+}
+
+#[test]
+fn fail_fast_fences_both_handoff_orders_and_preserves_the_trigger() {
+    let _one = serial();
+    for sibling_execs_first in [false, true] {
+        race_failure(sibling_execs_first);
+    }
+}
+
+fn race_failure(sibling_execs_first: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (q, ledger, invocation, mut trigger) = admitted(dir.path());
+    let exact = trigger.grant().registration;
+    assert!(
+        ledger
+            .close_invocation(&invocation, Close::FailFast(exact.clone()))
+            .is_err(),
+        "a grant with no exec is no failure evidence"
+    );
+    let release = dir.path().join("release");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        r#"while [ ! -f "$1" ]; do sleep .02; done; exit 1"#.into(),
+        "trigger".into(),
+        release.clone().into_os_string(),
+    ];
+    let Launch::Started(failing) = trigger.launch("view", &command, |_| {}).unwrap() else {
+        panic!("the trigger must start");
+    };
+    helper::command_pid(&failing);
+
+    let marker = dir.path().join("sibling-executed");
+    let (other, started) = racing_sibling(&q, &ledger, &invocation, &marker, sibling_execs_first);
+    let mut other_epoch = exact.clone();
+    other_epoch.seq += 1;
+    assert!(
+        ledger
+            .close_invocation(&invocation, Close::FailFast(other_epoch))
+            .is_err()
+    );
+    ledger
+        .close_invocation(&invocation, Close::FailFast(exact))
+        .unwrap();
+
+    check_retired_sibling(other, started, &marker, sibling_execs_first);
+    std::fs::write(&release, []).unwrap();
+    let retired = trigger
+        .retire(*failing)
+        .expect("the trigger finishes its evidence");
+    assert!(matches!(retired.finished().ended, Ended::Exited(status) if status.code() == Some(1)));
+    assert_eq!(
+        retired.finish(Verdict::Fail).unwrap().result(),
+        Some(&Verdict::Fail)
+    );
+    ledger.drain_invocation(&invocation).unwrap();
+}
+
+fn check_retired_sibling(
+    other: AdmittedJob,
+    started: Box<fast_gate_queue::Started>,
+    marker: &Path,
+    sibling_execs_first: bool,
+) {
+    let retired = other
+        .retire(*started)
+        .expect("the sibling retires on close");
+    assert!(matches!(
+        retired.finished().ended,
+        Ended::Cancelled(status) if status.is_some() == sibling_execs_first
+    ));
+    let cancelled = retired.finish(Verdict::Pass).unwrap();
+    if sibling_execs_first {
+        assert!(matches!(cancelled.result(), Some(Verdict::Stopped(_))));
+    } else {
+        assert!(matches!(cancelled.result(), Some(Verdict::NotRun(_))));
+        assert!(!marker.exists());
+    }
+}
+
+fn racing_sibling(
+    q: &Queue,
+    ledger: &JobLedger,
+    invocation: &Registration,
+    marker: &Path,
+    execs_first: bool,
+) -> (AdmittedJob, Box<fast_gate_queue::Started>) {
+    let root = marker.parent().unwrap();
+    let mut other_queue = q.clone();
+    other_queue.meminfo = root.join("sibling-meminfo");
+    std::fs::write(&other_queue.meminfo, "MemAvailable: 33554432 kB\n").unwrap();
+    let mut other = sibling(&other_queue, ledger, invocation, root, "sibling");
+    let Launch::Started(started) = other
+        .launch(
+            "view",
+            &[
+                "sh".into(),
+                "-c".into(),
+                r#"touch "$1"; exec sleep 20"#.into(),
+                "sibling".into(),
+                marker.as_os_str().to_owned(),
+            ],
+            |cmd| {
+                if !execs_first {
+                    cmd.env("FGQ_LOWER_MEMORY_AT_HANDOFF", &other_queue.meminfo);
+                }
+            },
+        )
+        .unwrap()
+    else {
+        panic!("the sibling must reach the handoff");
+    };
+    if execs_first {
+        helper::command_pid(&started);
+    } else {
+        let registration = other.grant().registration;
+        let record = q.store.launch_record(&registration.run).unwrap().unwrap();
+        let receipt = q.store.root().join("launch").join(record.ack.unwrap());
+        super::super::supervise::await_receipt(&receipt, |line| line == "waiting-memory");
+    }
+    (other, started)
 }
 
 #[test]
