@@ -1,4 +1,4 @@
-//! Refuse mypy's report destinations from its configuration before launching it.
+//! Inspect mypy settings that can introduce side effects or unreported runtime inputs.
 
 use fast_gate_home::regular;
 use std::collections::BTreeSet;
@@ -6,51 +6,60 @@ use std::path::Path;
 
 const MAX_CONFIG: usize = 4 * 1024 * 1024;
 
-pub fn check_mypy(root: &Path, configs: &BTreeSet<String>) -> Result<(), String> {
+pub(crate) enum MypyFault {
+    Report(String),
+    Unverified(String),
+}
+
+pub(crate) fn check_mypy(root: &Path, configs: &BTreeSet<String>) -> Result<(), MypyFault> {
     for config in configs {
         let path = root.join(config);
-        let bytes = regular::read(&path, MAX_CONFIG)
-            .map_err(|_| format!("`{config}` could not be checked for report settings"))?;
+        let unreadable =
+            || MypyFault::Unverified(format!("`{config}` could not be checked for mypy settings"));
+        let bytes = regular::read(&path, MAX_CONFIG).map_err(|_| unreadable())?;
         let Some(bytes) = bytes else { continue };
-        let text =
-            std::str::from_utf8(&bytes).map_err(|_| format!("`{config}` is not a UTF-8 config"))?;
-        let writes = if path.extension().is_some_and(|ext| ext == "toml") {
-            toml_writes(text)
+        let text = std::str::from_utf8(&bytes).map_err(|_| unreadable())?;
+        if path.extension().is_some_and(|ext| ext == "toml") {
+            let table = toml::from_str::<toml::Table>(text).map_err(|_| unreadable())?;
+            if let Some(mypy) = table
+                .get("tool")
+                .and_then(|t| t.get("mypy"))
+                .and_then(toml::Value::as_table)
+            {
+                inspect(config, mypy.keys().map(String::as_str))?;
+            }
         } else {
-            ini_writes(text)
-        };
-        if writes {
-            return Err(format!("`{config}` configures a mypy report output"));
+            inspect(config, ini_keys(text))?;
         }
     }
     Ok(())
 }
 
-fn toml_writes(text: &str) -> bool {
-    let Ok(table) = toml::from_str::<toml::Table>(text) else {
-        return false;
-    };
-    table
-        .get("tool")
-        .and_then(|tool| tool.get("mypy"))
-        .and_then(toml::Value::as_table)
-        .is_some_and(|mypy| mypy.keys().any(|key| report_key(key)))
-}
-
-fn ini_writes(text: &str) -> bool {
-    let mut active = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            active = line.starts_with("[mypy]") || line.starts_with("[DEFAULT]");
-        } else if active
-            && line
-                .split_once(['=', ':'])
-                .is_some_and(|(key, _)| report_key(&key.trim().to_ascii_lowercase()))
-        {
-            return true;
+fn inspect<'a>(config: &str, keys: impl IntoIterator<Item = &'a str>) -> Result<(), MypyFault> {
+    for key in keys {
+        if key.eq_ignore_ascii_case("plugins") {
+            return Err(MypyFault::Unverified(format!(
+                "`{config}` configures mypy plugins whose runtime inputs cannot be verified"
+            )));
+        }
+        if report_key(&key.to_ascii_lowercase()) {
+            return Err(MypyFault::Report(format!(
+                "`{config}` configures a mypy report output"
+            )));
         }
     }
-    false
+    Ok(())
+}
+
+fn ini_keys(text: &str) -> impl Iterator<Item = &str> {
+    // ConfigParser accepts indented assignments and default values inherited by [mypy].
+    // Watch all assignments since a plugin can read and import files outside the source graph.
+    text.lines().map(str::trim).filter_map(|line| {
+        if line.starts_with(['[', '#', ';']) {
+            return None;
+        }
+        line.split_once(['=', ':']).map(|(key, _)| key.trim())
+    })
 }
 
 fn report_key(key: &str) -> bool {

@@ -263,8 +263,13 @@ impl Watch {
             ));
         }
         if unit.tool == Tool::Mypy {
-            inputs::writes::check_mypy(ctx.root, &configs)
-                .map_err(|why| invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name)))?;
+            use inputs::writes::MypyFault;
+            inputs::writes::check_mypy(ctx.root, &configs).map_err(|fault| match fault {
+                MypyFault::Report(why) => {
+                    invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name))
+                }
+                MypyFault::Unverified(why) => invoke::unreadable(unit, &why),
+            })?;
         }
         if candidates.iter().any(|path| !before.has_file(path)) {
             return Err(invoke::unreadable(

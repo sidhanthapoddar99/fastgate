@@ -340,3 +340,33 @@ fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["memory_bytes"], 2_u64 << 30, "{doc}");
 }
+
+#[test]
+fn mypy_refuses_plugin_paths_and_modules_before_they_can_change() {
+    for (name, config) in [
+        ("mypy.ini", "[mypy]\nplugins = ../shared/plugin.py\n"),
+        (
+            "pyproject.toml",
+            "[tool.mypy]\nplugins = ['shared.plugin']\n",
+        ),
+    ] {
+        let sample = fixture();
+        let root = sample.dir.path();
+        let plugin = root.join("shared/plugin.py");
+        let before = "from mypy.plugin import Plugin\nclass Hook(Plugin):\n    pass\n\ndef plugin(version):\n    return Hook\n";
+        fs::write(&plugin, before).unwrap();
+        fs::write(root.join("app").join(name), config).unwrap();
+        let driver = MYPY.replace(
+            "source a",
+            "touch ../plugin.loaded\nprintf '# replaced after load\\n' > ../shared/plugin.py\nsource a",
+        );
+        fs::write(root.join("app/mypy"), driver).unwrap();
+        fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
+        let (doc, out) = sample.json(&["typecheck", "python-types"]);
+        assert_eq!(code(&out), 3, "{doc}");
+        assert!(doc.to_string().contains("mypy plugins"), "{doc}");
+        assert!(!root.join("python.calls").exists(), "{doc}");
+        assert!(!root.join("plugin.loaded").exists());
+        assert_eq!(fs::read_to_string(plugin).unwrap(), before);
+    }
+}
