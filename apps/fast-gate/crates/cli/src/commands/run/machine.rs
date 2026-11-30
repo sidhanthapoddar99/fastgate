@@ -265,7 +265,7 @@ fn request(
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
-    let cold = FIRST_MEMORY.min(ceiling);
+    let cold = cold_memory(queue).min(ceiling);
     let (memory, temp) = history.as_ref().map_or(
         (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
         |history| history.resources(cold),
@@ -293,6 +293,20 @@ fn request(
         },
         history,
     ))
+}
+
+/// Lightweight fixtures can exercise concurrent grants under a real cgroup cap.
+fn cold_memory(queue: &Queue) -> u64 {
+    if let fast_gate_queue::Probe::Fixed(_) = &queue.probe {
+        std::env::var("FG_TEST_COLD_MEMORY_MIB")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .and_then(|mib| mib.checked_mul(1 << 20))
+            .filter(|bytes| *bytes >= 256 << 20)
+            .unwrap_or(FIRST_MEMORY)
+    } else {
+        FIRST_MEMORY
+    }
 }
 
 enum Supervised {

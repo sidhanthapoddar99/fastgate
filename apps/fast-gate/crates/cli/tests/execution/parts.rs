@@ -314,7 +314,7 @@ fn independent_parts_overlap_and_keep_a_single_parent_history() {
             .replace("FIRST_EXIT", "0")
             .replace("SECOND_END", "true"),
     );
-    let (doc, out) = sample.json(&["run", "mix"]);
+    let (doc, out) = sample.json_env(&["run", "mix"], &[crate::common::LIGHT_JOBS]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(doc["targets"][0]["parts"][0]["name"], "first", "{doc}");
@@ -339,7 +339,7 @@ fn a_parallel_part_keeps_its_pass_and_its_unmeasured_tmpdir_receipt() {
             .replace("FIRST_EXIT", "0")
             .replace("SECOND_END", r#"mkdir -m 000 "$TMPDIR/private""#),
     );
-    let (doc, out) = sample.json(&["run", "mix"]);
+    let (doc, out) = sample.json_env(&["run", "mix"], &[crate::common::LIGHT_JOBS]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     let parts = &doc["targets"][0]["parts"];
@@ -381,7 +381,7 @@ fn fail_fast_stops_a_started_sibling_and_opt_outs_keep_it_running() {
         if mode.starts_with("--") {
             args.push(mode);
         }
-        let (doc, out) = sample.json(&args);
+        let (doc, out) = sample.json_env(&args, &[crate::common::LIGHT_JOBS]);
         assert_eq!(code(&out), 1, "{doc}");
         let second = &doc["targets"][0]["parts"][1];
         if mode == "default" {

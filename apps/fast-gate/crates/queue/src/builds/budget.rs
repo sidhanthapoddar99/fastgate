@@ -41,6 +41,24 @@ mod tests {
     use fast_gate_config::{amount::Amount, global::Reserve};
 
     #[test]
+    fn four_cpus_and_eight_gib_leave_room_for_one_cold_suite_and_ram_builds() {
+        let machine = Machine::fixed(4, 8 * GIB, 8 * GIB);
+        let limits = Limits::from_config(&Reserve::default()).unwrap();
+        let budget = limits.budget(&machine).unwrap();
+        assert_eq!((budget.reserve_threads, budget.threads), (1, 3));
+        assert_eq!(budget.reserve_memory, (8 * GIB).div_ceil(5));
+        assert_eq!(budget.floor, GIB + GIB / 2);
+        assert_eq!(budget.memory, 8 * GIB - budget.reserve_memory);
+        let (threads, memory) =
+            crate::schedule::most(&budget, &machine, crate::Class::Suite, Default::default());
+        assert_eq!(threads, 2);
+        assert_eq!(memory / (4 * GIB), 1);
+        let builds = Budget::resolve(&Builds::default(), limits, &machine).unwrap();
+        assert_eq!(builds, Budget::MachineDefault(GIB));
+        assert!(memory - builds.bytes() >= 4 * GIB);
+    }
+
+    #[test]
     fn the_automatic_ceiling_leaves_whichever_memory_guard_keeps_more() {
         let machine = Machine::fixed(32, 123 * GIB, 40 * GIB);
         let mut limits = Limits::from_config(&Reserve::default()).unwrap();

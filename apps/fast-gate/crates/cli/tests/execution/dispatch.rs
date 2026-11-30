@@ -159,7 +159,7 @@ until test -f whole.live; do sleep .02; done
 "#,
     )
     .unwrap();
-    let (doc, out) = sample.json(&["run", "whole", "bundle"]);
+    let (doc, out) = sample.json_env(&["run", "whole", "bundle"], &[crate::common::LIGHT_JOBS]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(doc["targets"][0]["name"], "whole", "{doc}");
@@ -199,7 +199,10 @@ command = ["touch", "untouched.ran"]
 "#,
     )
     .unwrap();
-    let (doc, out) = sample.json(&["run", "fail", "peer", "untouched"]);
+    let (doc, out) = sample.json_env(
+        &["run", "fail", "peer", "untouched"],
+        &[crate::common::LIGHT_JOBS],
+    );
     assert_eq!(code(&out), 1, "{doc}");
     assert_eq!(doc["cases"]["failed"], 1, "{doc}");
     assert_eq!(doc["stopped"]["target"], "fail", "{doc}");
