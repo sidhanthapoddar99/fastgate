@@ -85,6 +85,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
     let width = (available / 2).clamp(1, 2).to_string();
     let me = std::env::current_exe().expect("this test binary");
     let me = me.to_str().expect("a UTF-8 path");
+    // These fixtures exercise the connection pool, so leave the Rust helper and launcher room.
     let exec = |run: &str| -> Vec<String> {
         [
             "queue",
@@ -93,7 +94,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
             "--threads",
             &width,
             "--memory",
-            "8MiB",
+            "64MiB",
             "--run",
             run,
             "--",
