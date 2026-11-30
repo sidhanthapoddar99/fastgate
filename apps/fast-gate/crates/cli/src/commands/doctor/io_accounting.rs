@@ -191,6 +191,27 @@ else:
     raise AssertionError("installer followed the redirected unit")
 assert not list(other.iterdir())
 (root / instance).unlink()
+(root / instance).mkdir(mode=0o700)
+original_mount = scope["mount_id"]
+instance_inode = (root / instance).stat().st_ino
+assert (root / instance).stat().st_dev == os.fstat(fd).st_dev
+# A same-device bind can preserve device, inode, ownership and mode. Only its mount ID differs.
+scope["mount_id"] = lambda candidate: (
+    original_mount(candidate) + 1 if os.fstat(candidate).st_ino == instance_inode
+    else original_mount(candidate)
+)
+scope["install"] = lambda _path, data: scope["install_at"](fd, instance, destination, data, os.getuid())
+from unittest.mock import patch
+with patch.object(os, "execv") as reload:
+    try:
+        scope["install_and_reload"]("unused", content)
+    except PermissionError as error:
+        assert "crosses a mount" in str(error)
+    else:
+        raise AssertionError("installer accepted a separate mount")
+    reload.assert_not_called()
+assert not list((root / instance).iterdir())
+scope["mount_id"] = original_mount
 scope["install_at"](fd, instance, destination, content, os.getuid())
 path = root / instance / destination
 assert path.read_text() == content
