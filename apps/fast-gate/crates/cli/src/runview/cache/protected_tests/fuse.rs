@@ -1,3 +1,5 @@
+mod directory;
+
 use super::*;
 use fast_gate_cache::{CommandRecipe, LaneSource};
 use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, Pending};
