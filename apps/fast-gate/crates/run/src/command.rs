@@ -30,7 +30,7 @@ pub struct CommandRunner<'a> {
 impl<'a> CommandRunner<'a> {
     pub fn of(kind: &'a RunKind) -> Option<Self> {
         match kind {
-            RunKind::Command { argv, junit } => Some(Self {
+            RunKind::Command { argv, junit, .. } => Some(Self {
                 argv,
                 junit: *junit,
             }),

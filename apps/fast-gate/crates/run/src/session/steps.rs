@@ -115,7 +115,7 @@ fn one(
     let launcher = match Launcher::new(
         req.root,
         &step.wrap,
-        &super::run_env(req, &step.env),
+        &super::run_env(req, &step.env, share),
         req.dir,
         &log_name,
         slice,

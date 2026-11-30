@@ -47,6 +47,29 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 ## Documentation
 `docs/` is the agent-ks tracker: the plan, the design and its reviews. It is not committed to this repo yet.
 
+### Command CPU width
+
+Set a command target's `threads` to a positive integer to request that many
+CPUs. The queue applies the machine reserve and project and checkout caps.
+Without `threads`, a lone or serial run still takes the available share,
+and each command in a parallel graph requests one CPU. This Web Workspace
+target requests three CPUs.
+
+```toml
+[target.web-workspace]
+runner = "command"
+command = ["./ctl", "test", "web-workspace"]
+threads = 3
+```
+
+The queue supplies `FASTGATE_LEASE_THREADS` from the verified lease. Set
+`threads` to limit the value this command sees even when a serial or nested
+run shares a wider lease. A nested run refuses a command that needs more
+CPUs than its enclosing lease holds. The command can size its own workers
+with `bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`. With a
+strict target environment, list the variable in `audit.environment`.
+The CPU setting does not change the memory request.
+
 ### Command result cache configuration
 
 For a whole command target with a checkout-relative executable, opt in with

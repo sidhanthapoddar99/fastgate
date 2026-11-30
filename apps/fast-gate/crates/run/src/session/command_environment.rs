@@ -14,7 +14,10 @@ impl<'a> CommandEnvironment<'a> {
             return None;
         }
         let run = config.runs.get(target)?;
-        let RunKind::Command { argv, junit: false } = &run.kind else {
+        let RunKind::Command {
+            argv, junit: false, ..
+        } = &run.kind
+        else {
             return None;
         };
         if run.budget.is_some()
@@ -61,6 +64,7 @@ impl<'a> CommandEnvironment<'a> {
     pub fn stable(&self) -> Option<BTreeMap<String, String>> {
         let varies = |name: &str| {
             matches!(name, "TMPDIR" | "FG_TEMP_CONTROL")
+                || fast_gate_queue::LEASE_ENV_NAMES.contains(&name)
                 || super::observation::unsafe_in_guard(name)
         };
         if self.names.iter().any(|name| generated_name(name))
@@ -83,5 +87,5 @@ fn generated_name(name: &str) -> bool {
             | "FASTGATE_SLICE"
             | "FASTGATE_OUTPUT_GENERATION"
             | "FASTGATE_LOCAL_RUN_DIR"
-    )
+    ) || fast_gate_queue::LEASE_ENV_NAMES.contains(&name)
 }

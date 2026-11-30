@@ -17,13 +17,17 @@ pub const THREADS_ENV: &str = "FASTGATE_LEASE_THREADS";
 /// The variable that gives the lease's memory in bytes.
 pub const MEMORY_ENV: &str = "FASTGATE_LEASE_MEMORY";
 
-/// The variables the common build and test tools read their width from.
-const WIDTH_ENV: [&str; 5] = [
+/// Every variable supplied by a verified lease. The slots binding is optional.
+pub const LEASE_ENV_NAMES: [&str; 9] = [
+    LEASE_ENV,
+    THREADS_ENV,
+    MEMORY_ENV,
     "CARGO_BUILD_JOBS",
     "NEXTEST_TEST_THREADS",
     "RUST_TEST_THREADS",
     "CMAKE_BUILD_PARALLEL_LEVEL",
     "CTEST_PARALLEL_LEVEL",
+    SLOTS_ENV,
 ];
 
 /// A share of the machine. Its starter holds it while this value lives; the run's command, launched
@@ -207,13 +211,6 @@ impl Lease {
 
     /// The variables a run's tools read their width from, and the lease's own name.
     pub fn env(&self) -> Vec<(String, String)> {
-        let n = self.threads().to_string();
-        let mut env = vec![
-            (LEASE_ENV.to_owned(), self.run().to_string()),
-            (THREADS_ENV.to_owned(), n.clone()),
-            (MEMORY_ENV.to_owned(), self.memory().to_string()),
-        ];
-        env.extend(WIDTH_ENV.iter().map(|v| ((*v).to_owned(), n.clone())));
         let threads = self.threads();
         let mut slots = std::collections::BTreeMap::<&str, u32>::new();
         for (name, slot) in self.held_asks().flat_map(|a| &a.slots) {
@@ -224,10 +221,20 @@ impl Lease {
             .into_iter()
             .map(|(name, n)| format!("{name}={n}"))
             .collect();
-        if !slots.is_empty() {
-            env.push((SLOTS_ENV.to_owned(), slots.join(",")));
-        }
-        env
+        let width = threads.to_string();
+        LEASE_ENV_NAMES
+            .into_iter()
+            .filter_map(|name| {
+                let value = match name {
+                    LEASE_ENV => self.run().to_string(),
+                    MEMORY_ENV => self.memory().to_string(),
+                    SLOTS_ENV if slots.is_empty() => return None,
+                    SLOTS_ENV => slots.join(","),
+                    _ => width.clone(),
+                };
+                Some((name.to_owned(), value))
+            })
+            .collect()
     }
 }
 

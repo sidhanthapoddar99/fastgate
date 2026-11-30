@@ -2,10 +2,17 @@
 
 use super::*;
 use crate::common::interrupt::RefusedStop;
-use crate::common::{code, stderr, stdout};
+use crate::common::{assert_json_exit, code, stderr, stdout};
 use fast_gate_queue::RunId;
 use serde_json::Value;
 use std::time::Duration;
+
+fn read_log(doc: &Value, output: &Value) -> String {
+    let path = output
+        .as_str()
+        .unwrap_or_else(|| panic!("missing log path\n{doc}"));
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read the log ({e})\n{doc}"))
+}
 
 #[test]
 fn an_interrupt_during_owned_setup_never_spawns_the_payload() {
@@ -269,7 +276,7 @@ fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
             "--run",
             "interrupt",
             "--memory",
-            "8MiB",
+            EXEC_FIXTURE_MEMORY,
             "--",
             "sh",
             "-c",
@@ -277,20 +284,20 @@ fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
         ]),
         &s.dir.path().join("ready"),
     );
-    assert_eq!(code(&out), 130, "{}", stdout(&out));
-    assert!(stderr(&out).is_empty(), "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
-    assert_eq!(doc["ok"], false);
+    let doc = assert_json_exit(&out, 130);
+    assert!(stderr(&out).is_empty(), "{doc}\n{}", stderr(&out));
+    assert_eq!(doc["ok"], false, "{doc}");
     assert_eq!(doc["exec"]["ended"], "cancelled", "{doc}");
-    let log = doc["exec"]["output"].as_str().expect("captured log");
-    assert_eq!(
-        std::fs::read_to_string(log).expect("finished log"),
-        "before-interrupt\n"
-    );
+    let text = read_log(&doc, &doc["exec"]["output"]);
+    assert_eq!(text, "before-interrupt\n", "{doc}");
     conforms(&s, &["queue", "exec"], &doc);
     let store = Store::at(&s.runtime().join("fastgate/queue")).expect("private queue");
     let run = RunId::new("interrupt").expect("run ID");
-    assert_eq!(store.tree(&run).expect("tree verdict"), TreeState::Exited);
+    assert_eq!(
+        store.tree(&run).expect("tree verdict"),
+        TreeState::Exited,
+        "{doc}"
+    );
 }
 
 #[test]
@@ -312,7 +319,7 @@ fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
                 "--run",
                 "interrupt-refused",
                 "--memory",
-                "8MiB",
+                EXEC_FIXTURE_MEMORY,
                 "--",
                 "sh",
                 "-c",
@@ -321,18 +328,14 @@ fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
             .envs(fx.env()),
         &s.dir.path().join("ready"),
     );
-    let text = stdout(&out);
-    assert_eq!(code(&out), 130, "{text}");
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
-    assert_eq!(doc["ok"], false);
-    assert!(text.contains("retirement was not proved"), "{doc}");
-    let log = doc["output"]
-        .as_str()
-        .expect("interrupted report retains the log");
-    assert_eq!(std::fs::read_to_string(log).unwrap(), "before-refusal\n");
+    let doc = assert_json_exit(&out, 130);
+    assert_eq!(doc["ok"], false, "{doc}");
+    assert!(stdout(&out).contains("retirement was not proved"), "{doc}");
+    let text = read_log(&doc, &doc["output"]);
+    assert_eq!(text, "before-refusal\n", "{doc}");
     conforms(s, &["queue", "exec"], &doc);
     let run = RunId::new("interrupt-refused").expect("run ID");
-    assert!(fx.assert_retirement_pending(&run) > 0);
+    assert!(fx.assert_retirement_pending(&run) > 0, "{doc}");
 }
 
 #[test]
@@ -371,7 +374,7 @@ fn inherited_interrupt_child() {
         "--json",
         "--edit",
         "--memory",
-        "8MiB",
+        EXEC_FIXTURE_MEMORY,
         "--",
         "sh",
         "-c",
@@ -381,8 +384,7 @@ fn inherited_interrupt_child() {
         &mut command,
         std::path::Path::new("nested-ready"),
     );
-    assert_eq!(code(&out), 130, "{}{}", stdout(&out), stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("one nested report");
+    let doc = assert_json_exit(&out, 130);
     assert_eq!(doc["exit_code"], 130, "{doc}");
     assert_eq!(doc["exec"]["ended"], "cancelled", "{doc}");
     std::fs::write("enclosing-finished", "").expect("enclosing process survived");
@@ -451,7 +453,7 @@ fn explicit_exec_cutoff_child() {
         ask: Ask {
             threads_min: 1,
             threads_max: 1,
-            memory: 8 << 20,
+            memory: 32 << 20,
             temp: None,
             locks: Default::default(),
             slots: Default::default(),
@@ -491,13 +493,14 @@ fn exec_passes_the_lease_width_down() {
         &[
             "queue",
             "exec",
+            "--json",
             "--edit",
             "--run",
             "w",
             "--threads",
             &width,
             "--memory",
-            "8MiB",
+            EXEC_FIXTURE_MEMORY,
             "--",
             "sh",
             "-c",
@@ -505,11 +508,11 @@ fn exec_passes_the_lease_width_down() {
         ],
         &[("CARGO_BUILD_JOBS", "99"), ("NEXTEST_TEST_THREADS", "99")],
     );
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc = assert_json_exit(&out, 0);
+    let text = read_log(&doc, &doc["exec"]["output"]);
     assert!(
-        stdout(&out).starts_with(&format!("{width} {width} {width} w\n")),
-        "{}",
-        stdout(&out)
+        text.starts_with(&format!("{width} {width} {width} w\n")),
+        "{text}\n{doc}"
     );
 }
 
@@ -543,19 +546,20 @@ fn exec_shows_what_its_run_measured_and_the_next_run_keeps_its_declared_ask() {
 #[test]
 fn json_output_stays_one_document_and_the_commands_output_goes_to_its_log() {
     let s = sample();
+    // Give the launcher room under load so this fixture exercises output routing.
     let out = s.run(&[
         "queue",
         "exec",
         "--json",
         "--edit",
         "--memory",
-        "8MiB",
+        "32MiB",
         "--",
         "sh",
         "-c",
         "echo to-out; echo to-err >&2",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).expect("stdout is one document");
     conforms(&s, &["queue", "exec"], &doc);
     assert!(!stderr(&out).contains("to-err"), "{}", stderr(&out));
@@ -612,29 +616,24 @@ fn each_json_run_gets_a_log_of_its_own_with_a_repeated_id_and_inside_a_json_run(
 #[test]
 fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
     let s = sample();
-    let out = s.run(&[
+    let args = [
         "queue",
         "exec",
+        "--json",
         "--edit",
         "--memory",
-        "8MiB",
+        EXEC_FIXTURE_MEMORY,
         "--",
-        "/no/such/program",
-    ]);
-    assert_eq!(code(&out), 3, "{}", stderr(&out));
-    assert!(
-        stderr(&out).starts_with("error[FG8011]"),
-        "{}",
-        stderr(&out)
-    );
-    let out = s.run(&[
-        "queue", "exec", "--edit", "--memory", "8MiB", "--", "sh", "-c", "exit 3",
-    ]);
-    assert_eq!(code(&out), 3, "{}", stderr(&out));
-    let out = s.run(&[
-        "queue", "exec", "--edit", "--memory", "8MiB", "--", "sh", "-c", "exit 127",
-    ]);
-    assert_eq!(code(&out), 1, "a command that ran and chose 127 failed");
+    ];
+    let out = s.run(&[args.as_slice(), &["/no/such/program"]].concat());
+    let doc = assert_json_exit(&out, 3);
+    assert!(stdout(&out).contains("FG8011"), "{doc}");
+    let out = s.run(&[args.as_slice(), &["sh", "-c", "exit 3"]].concat());
+    let doc = assert_json_exit(&out, 3);
+    assert_eq!(doc["exec"]["exit_code"], 3, "{doc}");
+    let out = s.run(&[args.as_slice(), &["sh", "-c", "exit 127"]].concat());
+    let doc = assert_json_exit(&out, 1);
+    assert_eq!(doc["exec"]["exit_code"], 127, "{doc}");
 }
 
 #[test]
@@ -682,22 +681,23 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let out = s.run(&[
         "queue",
         "exec",
+        "--json",
         "--edit",
         "--threads",
         &waiter_width(),
         "--memory",
-        "8MiB",
+        EXEC_FIXTURE_MEMORY,
         "--",
         "true",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc = assert_json_exit(&out, 0);
     let end = Instant::now() + Duration::from_secs(3);
     while slice.exists() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(
         !slice.exists(),
-        "the dead run's slice is gone: {}",
+        "the dead run's slice is gone: {}\n{doc}",
         slice.display()
     );
     settles(&s, 0, 0);
@@ -708,15 +708,22 @@ fn a_repository_with_no_config_is_a_project_too() {
     let s = sample();
     std::fs::remove_file(s.dir.path().join("fast-gate.toml")).expect("remove the config");
     let out = s.run(&[
-        "queue", "exec", "--json", "--edit", "--memory", "8MiB", "--", "true",
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        EXEC_FIXTURE_MEMORY,
+        "--",
+        "true",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    let doc = assert_json_exit(&out, 0);
     assert!(
         !doc["exec"]["project"]
             .as_str()
             .unwrap_or_default()
-            .is_empty()
+            .is_empty(),
+        "{doc}"
     );
 }
 
@@ -737,7 +744,7 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
             .expect("taskset runs")
     };
     let out = pinned(&["queue", "--json"]);
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+    let doc = assert_json_exit(&out, 0);
     let host = std::fs::read_to_string("/proc/stat")
         .expect("stat")
         .lines()
@@ -745,7 +752,7 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
         .count();
     assert_eq!(
         doc["queue"]["machine"]["threads"], host,
-        "every caller sees the same machine"
+        "every caller sees the same machine\n{doc}"
     );
     let out = pinned(&[
         "queue",
@@ -755,29 +762,29 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
         "--threads",
         "1-8",
         "--memory",
-        "8MiB",
+        EXEC_FIXTURE_MEMORY,
         "--",
         "true",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
-    assert_eq!(doc["exec"]["threads"], 1, "the caller may run on one CPU");
+    let doc = assert_json_exit(&out, 0);
+    assert_eq!(
+        doc["exec"]["threads"], 1,
+        "the caller may run on one CPU\n{doc}"
+    );
     let out = pinned(&[
         "queue",
         "exec",
+        "--json",
         "--edit",
         "--threads",
         "2",
         "--memory",
-        "8MiB",
+        EXEC_FIXTURE_MEMORY,
         "--",
         "true",
     ]);
-    assert!(
-        stderr(&out).starts_with("error[FG8006]"),
-        "{}",
-        stderr(&out)
-    );
+    let doc = assert_json_exit(&out, 2);
+    assert!(stdout(&out).contains("FG8006"), "{doc}");
 }
 
 #[test]
@@ -1124,27 +1131,30 @@ fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
 #[test]
 fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
     let s = super::sample();
+    // The TMPDIR cap is one quarter of the 32 MiB run grant.
     let out = s.run(&[
         "queue",
         "exec",
         "--edit",
         "--memory",
-        "16MiB",
+        EXEC_FIXTURE_MEMORY,
         "--json",
         "--",
         "sh",
         "-c",
-        r#"dd if=/dev/zero of="$TMPDIR/work" bs=1M count=5 status=none"#,
+        r#"dd if=/dev/zero of="$TMPDIR/work" bs=1M count=9 status=none"#,
     ]);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(out.status.code(), Some(3), "{text}");
-    let result: serde_json::Value = serde_json::from_str(&text).expect("report");
-    assert_eq!(result["exec"]["ended"], "retired");
-    assert!(text.contains("TMPDIR memory cap exceeded"), "{text}");
-    let tmpfs = &result["exec"]["tmpfs"];
+    let result = assert_json_exit(&out, 3);
+    assert_eq!(result["exec"]["ended"], "retired", "{result}");
     assert!(
-        tmpfs["tmpdir_peak_bytes"].as_u64().expect("sample")
-            > tmpfs["tmpdir_limit_bytes"].as_u64().expect("cap"),
+        stdout(&out).contains("TMPDIR memory cap exceeded"),
+        "{result}"
+    );
+    let tmpfs = &result["exec"]["tmpfs"];
+    let peak = tmpfs["tmpdir_peak_bytes"].as_u64();
+    let limit = tmpfs["tmpdir_limit_bytes"].as_u64();
+    assert!(
+        peak.zip(limit).is_some_and(|(peak, limit)| peak > limit),
         "{result}"
     );
 }

@@ -28,10 +28,15 @@ pub(super) fn verify_scope(
     lease: &Lease,
     loaded: &Loaded,
     id: &ProjectId,
+    targets: &[String],
+    assigned_job: bool,
 ) -> Result<PathBuf, Failure> {
     let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let checkout = project::checkout_root(loaded)?;
     lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?;
+    if !assigned_job {
+        verify_command_widths(&loaded.config, targets, lease)?;
+    }
     Ok(checkout)
 }
 
@@ -94,6 +99,7 @@ impl Reserved {
 
 struct ShareOf {
     width: u32,
+    lease_env: Vec<(String, String)>,
     slice: Option<PathBuf>,
     work_check: fast_gate_run::machine::WorkCheck,
 }
@@ -104,6 +110,7 @@ impl Machine for Reserved {
         let check = self.lease.work_check();
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
+            lease_env: self.lease.env(),
             slice: self.slice.clone(),
             work_check: std::rc::Rc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
@@ -119,6 +126,10 @@ impl Share for ShareOf {
 
     fn queue(&self) -> &str {
         "machine"
+    }
+
+    fn lease_env(&self) -> &[(String, String)] {
+        &self.lease_env
     }
 
     fn work_check(&self) -> Option<fast_gate_run::machine::WorkCheck> {
@@ -192,6 +203,7 @@ fn serial(
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
+    serial_width(work, &mut request.ask);
     warnings.extend(queue.fit_default_memory(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -238,6 +250,52 @@ fn serial(
         (lease.run().clone(), wait)
     }).collect();
     with_handoff_waits(ctx, outcome, waits)
+}
+
+fn selected_leaves<'a>(
+    config: &'a fast_gate_config::Config,
+    names: &'a [String],
+) -> impl Iterator<Item = (&'a str, &'a fast_gate_config::RunKind)> {
+    let runs = &config.runs;
+    names
+        .iter()
+        .flat_map(|name| match &runs[name].kind {
+            fast_gate_config::RunKind::Parts(parts) => parts.as_slice(),
+            _ => std::slice::from_ref(name),
+        })
+        .map(|name| (name.as_str(), &runs[name].kind))
+}
+
+/// Serial targets share one lease, so the widest explicit command must fit.
+fn serial_width(work: &Work<'_>, ask: &mut Ask) {
+    let mut all_explicit = !work.picked.targets.is_empty();
+    for (_, kind) in selected_leaves(&work.loaded.config, &work.picked.targets) {
+        match kind.command_width() {
+            Some(width) => ask.threads_min = ask.threads_min.max(width),
+            None => all_explicit = false,
+        }
+    }
+    if all_explicit {
+        ask.threads_max = ask.threads_min;
+    }
+}
+
+fn verify_command_widths(
+    config: &fast_gate_config::Config,
+    names: &[String],
+    lease: &Lease,
+) -> Result<(), Failure> {
+    let held = lease.threads();
+    for (name, kind) in selected_leaves(config, names) {
+        if let Some(width) = kind.command_width()
+            && width > held
+        {
+            return Err(fault(format!(
+                "target `{name}` needs {width} threads, the enclosing lease holds {held}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn request(

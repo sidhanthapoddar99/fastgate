@@ -34,6 +34,21 @@ pub struct In<'a> {
     pub part: Option<Part<'a>>,
 }
 
+impl In<'_> {
+    pub(super) fn lease_value(&self, name: &str) -> Option<String> {
+        if name == fast_gate_queue::THREADS_ENV
+            && let Some(width) = self.run.kind.command_width()
+        {
+            return Some(width.min(self.share.width()).to_string());
+        }
+        self.share
+            .lease_env()
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Part<'a> {
     pub parent: &'a str,
@@ -293,7 +308,8 @@ fn launcher(
             env.values(|name| match name {
                 "FASTGATE_RUN_DIR" => Some(req.scratch.staging().to_string_lossy().into_owned()),
                 "FASTGATE_SLICE" => slice.as_ref().map(|slice| slice.name.clone()),
-                _ => None,
+                _ if t.run.env.contains_key(name) => None,
+                _ => t.lease_value(name),
             })
         })
         .transpose()
@@ -301,7 +317,13 @@ fn launcher(
     let uses_explicit_environment = explicit.is_some();
     let mut env = explicit
         .or_else(|| watched.as_ref().and_then(|w| w.environment.clone()))
-        .unwrap_or_else(|| super::run_env(req, &t.run.env));
+        .unwrap_or_else(|| {
+            let mut env = super::run_env(req, &t.run.env, t.share);
+            if let Some(value) = t.lease_value(fast_gate_queue::THREADS_ENV) {
+                env.insert(fast_gate_queue::THREADS_ENV.into(), value);
+            }
+            env
+        });
     env.extend(route.environment());
     if req.queue_job
         && matches!(

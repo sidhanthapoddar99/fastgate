@@ -10,8 +10,9 @@ mod held;
 mod homes;
 mod steer;
 
-use crate::common::{Sample, code, stderr};
+use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, stderr};
 use serde_json::Value;
+use std::io::{Read, Seek};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -58,6 +59,7 @@ pub(crate) struct Bg {
     child: Child,
     gate: Option<held::Gate>,
     slice: held::SliceCleanup,
+    output: std::fs::File,
 }
 
 impl Drop for Bg {
@@ -73,6 +75,12 @@ impl Drop for Bg {
             }
         }
         // The slice guard runs after the processes have been shut down on either path.
+        if std::thread::panicking() && self.output.rewind().is_ok() {
+            let mut bytes = Vec::new();
+            if self.output.read_to_end(&mut bytes).is_ok() && !bytes.is_empty() {
+                eprintln!("{}", String::from_utf8_lossy(&bytes));
+            }
+        }
     }
 }
 
@@ -84,7 +92,10 @@ impl Bg {
     pub(crate) fn held(s: &Sample, args: &[&str], env: &[(&str, &str)]) -> Self {
         let (gate, input) = held::Gate::new();
         let mut bg = Self::spawn(s, args, env, input, Some(gate));
-        bg.gate.as_mut().expect("fixture gate").ready();
+        bg.gate
+            .as_mut()
+            .expect("fixture gate")
+            .ready_with_starter(&mut bg.child);
         bg.slice.remember();
         bg
     }
@@ -103,6 +114,7 @@ impl Bg {
         let record = s
             .runtime()
             .join(format!("fastgate/queue/v1/leases/{run}.run"));
+        let output = tempfile::tempfile_in(s.home.path()).expect("fixture report");
         let child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
             .args(args)
             .current_dir(s.dir.path())
@@ -114,14 +126,15 @@ impl Bg {
             .env("FASTGATE_PRIVATE_QUEUE", "1")
             .envs(env.iter().copied())
             .stdin(input)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(output.try_clone().expect("fixture stdout"))
+            .stderr(output.try_clone().expect("fixture stderr"))
             .spawn()
             .expect("fast-gate starts");
         Self {
             child,
             gate,
             slice: held::SliceCleanup::new(record),
+            output,
         }
     }
 
@@ -247,13 +260,14 @@ fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
         &[
             "queue",
             "exec",
+            "--json",
             "--edit",
             "--run",
             "full",
             "--threads",
             &threads,
             "--memory",
-            "8MiB",
+            EXEC_FIXTURE_MEMORY,
             "--",
             "/bin/bash",
             "-c",

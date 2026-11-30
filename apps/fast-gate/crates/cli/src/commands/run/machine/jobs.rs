@@ -475,6 +475,12 @@ impl Driver<'_, '_> {
         };
         let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
         request.ask.threads_max = threads_max;
+        if !matches!(plan.staging.as_deref(), Some(crate::frame::worker::StagingJob::Produce { .. }))
+            && let Some(width) = work.loaded.config.runs[name].kind.command_width()
+        {
+            request.ask.threads_min = width;
+            request.ask.threads_max = width;
+        }
         warnings.extend(self.queue.fit_default_memory(&mut request).map_err(queue_fault)?);
         if self
             .queue
