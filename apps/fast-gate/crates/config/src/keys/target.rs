@@ -48,6 +48,9 @@ pub struct TargetDef {
     /// For a check rung: test targets, groups or check units whose selection selects this unit.
     #[serde(default)]
     pub follows: Vec<Sourced<String>>,
+    /// Working directory for this target. Defaults to the project root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<Sourced<String>>,
     /// For `runner = "parts"`: names of opt-in leaf targets, in execution order.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
@@ -163,10 +166,10 @@ pub struct StepDef {
     /// The program and its arguments.
     #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
     pub command: Sourced<Vec<String>>,
-    /// Globs, relative to the project root, of the files the step reads.
+    /// Globs of files the step reads, rooted in the project or a declared external tree.
     #[serde(default)]
     pub inputs: Vec<Sourced<String>>,
-    /// Globs, relative to the project root, of the files the step writes.
+    /// Globs of files the step writes, rooted in the project or a declared external tree.
     #[serde(default)]
     pub outputs: Vec<Sourced<String>>,
     /// The step's time limit. Past it, the step is stopped and has failed. Defaults to `60m`.

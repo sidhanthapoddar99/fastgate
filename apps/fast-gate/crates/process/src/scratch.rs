@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod claim;
 mod cleanup;
 mod recovery;
+mod shared;
 use cleanup::{OpenRun, clear_producers, open_run};
 use recovery::{BootId, Recovered, recover};
 
@@ -325,13 +326,21 @@ fn sweep_legacy(
     if !entry.file_type()?.is_dir() {
         return Ok(());
     }
-    let path = entry.path();
-    match claim::marker(&path)?.symlink_metadata() {
+    sweep_run(&entry.path(), boot, warnings, open_run)
+}
+
+fn sweep_run(
+    path: &Path,
+    boot: &io::Result<BootId>,
+    warnings: &mut Vec<Diagnostic>,
+    open_run: OpenRun,
+) -> io::Result<()> {
+    match claim::marker(path)?.symlink_metadata() {
         Ok(_) => return Ok(()), // An external claim is always authoritative.
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    if !claimed(&path) {
+    if !claimed(path) {
         warnings.push(
             warning(&format!(
                 "scratch folder {} has no verified fast-gate claim; skipping it",
@@ -341,7 +350,7 @@ fn sweep_legacy(
         );
         return Ok(());
     }
-    retire_claim(&path, boot, warnings, open_run)
+    retire_claim(path, boot, warnings, open_run)
 }
 
 fn retire_claim(
@@ -396,15 +405,18 @@ fn kept_warning(path: &Path, record: &Path, why: &io::Error) -> Diagnostic {
 }
 
 fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {
-    let file = OpenOptions::new()
+    Flock::lock(lock_file(path)?, how).map_err(|(_, e)| e.into())
+}
+
+fn lock_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    Flock::lock(file, how).map_err(|(_, e)| e.into())
+        .open(path)
 }
 
 fn warning(why: &str) -> Diagnostic {

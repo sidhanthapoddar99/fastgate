@@ -188,14 +188,47 @@ fn a_fallback_checks_full_units_for_unowned_paths_inside_or_outside_the_project(
         fs::write(&file, "changed\n").unwrap();
         for source in ["original\n", "changed\n"] {
             fs::write(package.join("app/a.py"), source).unwrap();
-            let output = sample.run_in(&package, &["lint", "--json"], &[]);
-            let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-            assert_eq!(code(&output), 1, "{file:?}: {doc}");
-            assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
-            assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+            for args in [&["lint", "--json"][..], &["lint", "--json", "python"]] {
+                let output = sample.run_in(&package, args, &[]);
+                let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(code(&output), 1, "{file:?}: {doc}");
+                assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+                assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+            }
         }
         fs::write(file, "before\n").unwrap();
     }
+}
+
+#[test]
+fn an_ignored_tracked_symlink_change_checks_an_affected_unit_in_full() {
+    use std::os::unix::fs::symlink;
+
+    let sample = fixture();
+    let root = sample.dir.path();
+    let project = root.join("fast-gate.toml");
+    let config = fs::read_to_string(&project).unwrap().replace(
+        "rung = \"lint\"",
+        "rung = \"lint\"\nselection = \"affected\"",
+    );
+    fs::write(
+        &project,
+        format!("{config}\n[[rule]]\npaths = [\"pivot\"]\nignore = true\n"),
+    )
+    .unwrap();
+    let link = root.join("pivot");
+    symlink("app/a.py", &link).unwrap();
+    git(root, &["add", "fast-gate.toml", "pivot"]);
+    git(
+        root,
+        &["commit", "-qm", "track an otherwise ignored symlink"],
+    );
+    fs::remove_file(&link).unwrap();
+    symlink("app/b.py", &link).unwrap();
+    let (doc, output) = sample.json(&["lint"]);
+    assert_eq!(code(&output), 1, "{doc}");
+    assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
 }
 
 #[test]
@@ -425,7 +458,7 @@ fn a_later_unit_cannot_invalidate_an_earlier_native_only_input() {
         format!(
             r#"
 [share]
-threads = 1
+cpu = "1"
 {units}
 [target.second]
 runner = "ruff"

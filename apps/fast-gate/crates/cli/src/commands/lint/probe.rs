@@ -8,7 +8,6 @@ use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::Repo;
 use fast_gate_lint::inputs::snapshot::Snapshot;
 use fast_gate_lint::run::CommandBaseline;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub(super) struct Observation {
@@ -46,10 +45,7 @@ impl Observation {
     }
 
     pub(super) fn seal(&self, loaded: &Loaded, pick: &Pick) -> Result<String, Failure> {
-        let plan = pick.seal(loaded)?;
-        let bytes = serde_json::to_vec(&self.before)
-            .map_err(|_| drift("could not seal lint input identities"))?;
-        Ok(format!("{plan}:{:x}", Sha256::digest(bytes)))
+        pick.seal(loaded, &self.before)
     }
 
     pub(super) fn confirm(

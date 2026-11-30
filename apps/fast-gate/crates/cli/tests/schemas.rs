@@ -156,12 +156,29 @@ fn lint_sample() -> Sample {
 [target.python]
 runner = "ruff"
 rung = "lint"
-version = "1.0.0"
-reads = ["**/*.py"]
+version = "0.17.6"
+root = "app"
+paths = ["a.py"]
+launcher = ["sh"]
+executable = "./ruff"
+reads = ["app/*.py"]
 "#,
     )
     .expect("lint sample config");
-    common::git(root, &["commit", "-qam", "configure Python lint"]);
+    std::fs::create_dir(root.join("app")).expect("lint working folder");
+    std::fs::write(root.join("app/a.py"), "value = 1\n").expect("lint source");
+    std::fs::write(
+        root.join("app/ruff"),
+        include_str!("../../lint/tests/fakes/ruff.sh"),
+    )
+    .expect("pinned Ruff fixture");
+    std::fs::write(
+        root.join(".git/info/exclude"),
+        ".fastgate-settings/\napp/calls.log\n",
+    )
+    .expect("ignore only generated fixture files");
+    common::git(root, &["add", "-A"]);
+    common::git(root, &["commit", "-qm", "configure Python lint"]);
     sample
 }
 

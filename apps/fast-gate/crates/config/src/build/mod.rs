@@ -6,6 +6,8 @@ pub mod check;
 pub(crate) mod checks;
 pub mod duration;
 mod names;
+mod paths;
+pub use paths::ExternalInput;
 pub mod read;
 pub mod resolve;
 mod rules;

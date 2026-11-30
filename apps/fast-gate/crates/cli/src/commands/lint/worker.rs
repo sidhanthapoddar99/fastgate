@@ -32,38 +32,32 @@ pub(super) fn run(
     let (home, project) = crate::runview::home_and_project(loaded)?;
     let (queue, mut warnings) = queue::open_for(&home)?;
     warnings.extend(home.warnings().iter().cloned());
-    let cap = queue::project::cap(&queue, loaded)?;
+    let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
+    let checkout = queue::project::checkout_root(loaded)?;
     match queue.enclosing()? {
         Some(lease) => {
-            let ticket = &lease.record().ticket;
-            if ticket.who.project != project.as_str() || ticket.who.worktree != loaded.root {
-                return Err(fault("the enclosing lease belongs to a different checkout"));
-            }
-            if cap.threads.is_some_and(|n| lease.threads() > n)
-                || cap.memory.is_some_and(|n| lease.memory() > n)
-            {
-                return Err(fault(
-                    "the enclosing lease exceeds this project's current share",
-                ));
-            }
+            lease.verify_share(project.as_str(), &checkout, cap, checkout_cap)?;
             Ok(check(reference, loaded, pick, observed, &lease)?
                 .diagnostics(loaded.warnings.iter().cloned())
                 .diagnostics(warnings))
         }
         None if ctx.run_worker.is_some() => Err(fault("the lint worker has no verified lease")),
         None => {
+            let budget = queue.limits.budget(&queue.machine()?)?;
+            let limit = cap.strictest(checkout_cap).resolved(&budget);
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
-                worktree: loaded.root.clone(),
+                worktree: checkout,
                 target: "lint".to_owned(),
                 class: Class::Edit,
                 priority: Priority::Normal,
                 cap,
+                checkout_cap,
                 ask: Ask {
                     threads_min: 1,
                     threads_max: u32::MAX,
-                    memory: FIRST_MEMORY.min(cap.memory.unwrap_or(u64::MAX)),
+                    memory: FIRST_MEMORY.min(limit.memory.unwrap_or(u64::MAX)),
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,

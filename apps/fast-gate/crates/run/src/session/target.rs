@@ -200,8 +200,9 @@ fn launcher(
         Some((_, part)) => s.part(t.index, part),
         None => s.target(t.index),
     });
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let launcher = Launcher::new(
-        req.root,
+        cwd,
         &t.run.wrap,
         &super::run_env(req, &t.run.env),
         t.dir,

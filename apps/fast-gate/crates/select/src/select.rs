@@ -82,6 +82,40 @@ fn pick_changes(
     })
 }
 
+/// A tracked symlink can redirect any input. Select every automatic target on the requested rung.
+pub fn for_changed_link(
+    compiled: &Compiled,
+    changes: &Changes,
+    rung: Rung,
+    link: &str,
+) -> Result<Plan, Vec<Diagnostic>> {
+    let model = compiled.model();
+    let mut paths = traces(compiled, changes)?;
+    for path in &mut paths {
+        path.readers
+            .retain(|(name, _)| model.targets[name].rung == rung);
+    }
+    let reason = Reason {
+        path: Some(link.to_owned()),
+        why: Why::TrackedLinkChanged,
+    };
+    let picked = model
+        .targets
+        .iter()
+        .filter(|(_, target)| target.rung == rung && target.selection != SelectionKind::OptIn)
+        .map(|(name, _)| (name.clone(), vec![reason.clone()]))
+        .collect();
+    let (run, covered) = split_covered(model, picked);
+    Ok(Plan {
+        outcome: Outcome::Selected,
+        fallback: Vec::new(),
+        run,
+        covered,
+        paths,
+        reached: BTreeMap::new(),
+    })
+}
+
 /// The plan when a path selected nothing: every default target, keeping what the paths picked and
 /// reached.
 fn fall_back(

@@ -67,6 +67,8 @@ fn reason(r: &Reason) -> Value {
                 ("no-target-reached", Some(rule), owner.as_deref(), &[], None)
             }
             Why::ToolConfig => ("tool-config", None, None, &[], None),
+            Why::UnverifiedInput => ("unverified-input", None, None, &[], None),
+            Why::TrackedLinkChanged => ("tracked-link-changed", None, None, &[], None),
             Why::FullRun => ("full-run", None, None, &[], None),
             Why::Follows { name } => ("follows", None, Some(name.as_str()), &[], None),
         };

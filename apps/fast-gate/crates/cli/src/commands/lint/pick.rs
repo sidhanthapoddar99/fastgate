@@ -5,7 +5,10 @@ use fast_gate_config::{EXTRA_FILE, Loaded};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::{Changed, Repo};
 use fast_gate_lint::{Job, Scope};
-use fast_gate_select::{Changes, Rung, Why, for_rung_with_configs, select_checks};
+use fast_gate_select::{
+    Changes, Outcome, Rung, UnverifiedInput, Why, for_changed_link,
+    for_rung_with_inputs_and_configs, select_checks,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,20 +56,45 @@ pub(super) fn pick(
     changed: Changed,
     target: Option<&str>,
 ) -> Result<Pick, Failure> {
-    let project_files = if changed.paths.is_empty() && changed.outside.is_empty() {
+    let mut project_files = if changed.paths.is_empty() && changed.outside.is_empty() {
         Vec::new()
     } else {
         repo.files()?
     };
     let configs = changed_configs(loaded, repo, &changed, &project_files)?;
+    let changes = Changes {
+        paths: changed.paths.clone(),
+        outside: changed.outside.clone(),
+    };
+    let unverified = crate::selection::inputs::unverified(loaded, repo, &changes);
     let units = match target {
         Some(target) => {
             let name = named(loaded, target)?;
-            let full = !changed.outside.is_empty() || configs.changed.contains_key(&name);
+            let full = !changed.outside.is_empty()
+                || changed.tracked_link.is_some()
+                || configs.changed.contains_key(&name)
+                || unverified.iter().any(|input| input.targets.contains(&name))
+                || matches!(
+                    select_checks(&loaded.compiled, &changes)?.outcome,
+                    Outcome::Unowned | Outcome::NoTargetReached
+                );
             vec![UnitPick::new(name, full)]
         }
-        None => selected(loaded, &changed, &configs.changed)?,
+        None => selected(
+            loaded,
+            &changes,
+            changed.tracked_link.as_deref(),
+            &unverified,
+            &configs.changed,
+        )?,
     };
+    if project_files.is_empty()
+        && units
+            .iter()
+            .any(|pick| matches!(pick.scope, UnitScope::Full))
+    {
+        project_files = repo.files()?;
+    }
     let tracked = if units.is_empty() {
         Vec::new()
     } else {
@@ -108,8 +136,12 @@ impl Pick {
     }
 
     /// A queue handoff checks its original plan. This value is never kept or used to reuse results.
-    pub(super) fn seal(&self, loaded: &Loaded) -> Result<String, Failure> {
-        let content = serde_json::to_vec(&(&loaded.root, &loaded.project, self))
+    pub(super) fn seal(
+        &self,
+        loaded: &Loaded,
+        baseline: &fast_gate_lint::run::CommandBaseline,
+    ) -> Result<String, Failure> {
+        let content = serde_json::to_vec(&(&loaded.root, &loaded.project, self, baseline))
             .map_err(|error| failure(format!("could not seal the lint selection: {error}")))?;
         use std::fmt::Write as _;
         let mut seal = String::with_capacity(64);
@@ -133,7 +165,9 @@ fn named(loaded: &Loaded, target: &str) -> Result<String, Failure> {
 
 fn selected(
     loaded: &Loaded,
-    changed: &Changed,
+    changes: &Changes,
+    link: Option<&str>,
+    unverified: &[UnverifiedInput],
     whole: &BTreeMap<String, BTreeSet<String>>,
 ) -> Result<Vec<UnitPick>, Failure> {
     if !loaded
@@ -145,11 +179,10 @@ fn selected(
         return Err(failure("the config declares no native lint or format unit"));
     }
     let compiled = &loaded.compiled;
-    let changes = Changes {
-        paths: changed.paths.clone(),
-        outside: changed.outside.clone(),
-    };
-    let plan = select_checks(compiled, &changes)?;
+    let plan = link
+        .is_none()
+        .then(|| select_checks(compiled, changes))
+        .transpose()?;
     let mut selected = Vec::new();
     for rung in RUNGS {
         if !compiled
@@ -160,7 +193,13 @@ fn selected(
         {
             continue;
         }
-        let lane = for_rung_with_configs(compiled, plan.clone(), rung, whole)?;
+        let lane = match (link, &plan) {
+            (Some(link), _) => for_changed_link(compiled, changes, rung, link)?,
+            (_, Some(plan)) => {
+                for_rung_with_inputs_and_configs(compiled, plan.clone(), rung, unverified, whole)?
+            }
+            (None, None) => return Err(failure("no project selection was verified")),
+        };
         for unit in lane.run {
             if !loaded.config.checks.contains_key(&unit.name) {
                 return Err(failure(format!(
@@ -168,13 +207,15 @@ fn selected(
                     unit.name
                 )));
             }
-            let full = !changed.outside.is_empty()
+            let full = !changes.outside.is_empty()
                 || unit.reasons.iter().any(|r| match r.why {
                     Why::Unowned
                     | Why::OutsideRoot
                     | Why::NoTargetReached { .. }
                     | Why::ToolConfig
-                    | Why::FullRun => true,
+                    | Why::FullRun
+                    | Why::UnverifiedInput
+                    | Why::TrackedLinkChanged => true,
                     Why::Reads { .. }
                     | Why::Owner { .. }
                     | Why::Selects { .. }
@@ -231,7 +272,7 @@ fn changed_configs(
         return Ok(inputs);
     }
     let mut all: BTreeSet<_> = inputs.watched.intersection(&paths).cloned().collect();
-    for path in &changed.paths {
+    for path in &paths {
         if loaded.declares_include(Path::new(path))? {
             all.insert(path.clone());
             inputs.watched.insert(path.clone());
