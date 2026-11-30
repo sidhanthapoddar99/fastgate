@@ -2,7 +2,7 @@
 //! life, whether or not the program that started it is still there; a run's command starts once;
 //! and no lease descriptor reaches the command or any other program.
 
-use super::{helper, id, serial};
+use super::{held, helper, id, serial};
 use fast_gate_queue::machine::procs;
 use fast_gate_queue::{Class, Ended, Launch, TreeState, Wait};
 use helper::{Mode, await_file, spawn_env};
@@ -39,12 +39,9 @@ fn floor_after_the_starter_is_gone(plain: bool) {
     let meminfo = dir.path().join("meminfo");
     std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("32 GiB free");
     let q = helper::queue(dir.path());
-    let env: &[(&str, &str)] = if plain { &[("FGQ_PLAIN", "1")] } else { &[] };
-    let mut starter = spawn_env(dir.path(), Mode::HoldChild, "h", "p", Class::Suite, 2, env);
-    let pid: u32 = await_file(dir.path(), "child-h")
-        .parse()
-        .expect("a process ID");
-    assert_eq!(starter.code(), Some(0), "the starter is gone");
+    let mut holder = helper::descendant(dir.path(), 2, plain);
+    let proof = holder.gate.ready();
+    assert_eq!(holder.starter.code(), Some(0), "the starter is gone");
     assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Running);
     std::fs::write(&meminfo, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
     let expected = if plain {
@@ -57,7 +54,7 @@ fn floor_after_the_starter_is_gone(plain: bool) {
         "plain {plain}: the launcher ended the payload with no starter left"
     );
     assert!(
-        procs::start_of(pid).is_none(),
+        procs::exited_within(&proof.payload, Duration::from_secs(1)) == Ok(true),
         "plain {plain}: the command is gone"
     );
     if !plain {
@@ -446,8 +443,6 @@ fn has_open(pid: u32, file: &Path) -> bool {
 
 #[test]
 fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
-    use std::os::fd::OwnedFd;
-    use std::os::unix::net::UnixStream;
     use std::process::{Command, Stdio};
     use std::sync::mpsc::sync_channel;
 
@@ -462,15 +457,8 @@ fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
         )
         .expect("a lease");
     let lease_path = q.store.lease_path(&id("fd")).canonicalize().expect("lease");
-    let marker = dir.path().join("payload");
-    let (hold, input) = UnixStream::pair().expect("fixture input");
-    let command = [
-        "sh".into(),
-        "-c".into(),
-        r#"printf '%s\n' "$$" > "$1"; IFS= read -r line || :"#.into(),
-        "fd-fixture".into(),
-        marker.clone().into_os_string(),
-    ];
+    let (gate, input) = held::Gate::new();
+    let command = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
     // Launch one peer during command setup. Dropping the sender also ends the peer's wait
     // when launch fails before setup.
     let (launch, peer) = std::thread::scope(|scope| {
@@ -486,23 +474,25 @@ fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
             ))
         });
         let launch = lease.launch(&command, |cmd| {
-            cmd.stdin(Stdio::from(OwnedFd::from(input)));
+            cmd.stdin(input);
             begin.send(()).expect("start peer");
         });
         drop(begin);
-        (launch, peer.join().expect("peer launcher"))
+        let Launch::Started(started) = launch.expect("launch") else {
+            panic!("no cancel was asked for");
+        };
+        (
+            helper::HeldLaunch::new(started, gate),
+            peer.join().expect("peer launcher"),
+        )
     });
-    let Launch::Started(s) = launch.expect("launch") else {
-        panic!("no cancel was asked for");
-    };
+    let mut launch = launch;
     let peer = peer.expect("the launch reached setup");
-    // The payload's own marker proves it has execed. A launch receipt can precede exec,
-    // while close-on-exec descriptors still exist in the new process.
-    let payload = await_line(&marker);
+    let payload = launch.gate.ready().payload_pid;
     let payload_has_lease = has_open(payload, &lease_path);
     let peer_has_lease = has_open(peer.0.id(), &lease_path);
-    drop(hold);
-    s.wait().expect("ends");
+    launch.gate.release();
+    launch.wait().expect("ends");
     assert!(!payload_has_lease, "the payload holds the lease");
     assert!(!peer_has_lease, "the peer holds the lease");
 }
@@ -1004,5 +994,70 @@ fn an_uncapped_memory_wait_ends_when_its_starter_dies() {
             "abandoned launcher kept its lease"
         );
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn an_unwinding_fixture_reaps_its_direct_launcher() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut lease = q
+        .admit(
+            helper::request("unwind", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let (gate, input) = held::Gate::new();
+    let command = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.stdin(input);
+        })
+        .expect("launch")
+    else {
+        panic!("unrequested cancel");
+    };
+    let mut run = helper::HeldLaunch::new(started, gate);
+    let proof = run.gate.ready().duplicate();
+    let unwind = std::panic::catch_unwind(move || {
+        let _guard = run;
+        panic!("injected direct-launch assertion");
+    });
+    assert!(unwind.is_err());
+    assert!(
+        proof.exited(),
+        "the owned launcher and payload must be gone"
+    );
+    let pid =
+        rustix::process::Pid::from_raw(i32::try_from(proof.launcher_pid).expect("process id"))
+            .expect("nonzero process id");
+    assert!(
+        matches!(
+            rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::NOHANG),
+            Err(rustix::io::Errno::CHILD)
+        ),
+        "the direct launcher must already have been reaped"
+    );
+}
+
+#[test]
+fn an_unwinding_fixture_retires_its_descendant_after_the_starter_exits() {
+    let _one = serial();
+    for plain in [false, true] {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut holder = helper::descendant(dir.path(), 2, plain);
+        let proof = holder.gate.ready().duplicate();
+        assert_eq!(holder.starter.code(), Some(0));
+        let unwind = std::panic::catch_unwind(move || {
+            let _guard = holder;
+            panic!("injected descendant assertion");
+        });
+        assert!(unwind.is_err());
+        assert!(
+            proof.exited(),
+            "plain {plain}: owned launcher and payload must be gone"
+        );
     }
 }
