@@ -133,8 +133,8 @@ fn keyable_name(name: &str) -> bool {
 
 fn manifest(run: &Run) -> Option<&str> {
     match &run.kind {
-        RunKind::Nextest(run) => Some(&run.manifest),
-        RunKind::CargoTest(run) => Some(&run.manifest),
+        RunKind::Nextest(run) => Some(&run.build.manifest),
+        RunKind::CargoTest(run) => Some(&run.build.manifest),
         _ => None,
     }
 }

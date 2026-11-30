@@ -138,6 +138,9 @@ fn plan(
     native: Option<&NativeStop>,
     first: &CaseId,
 ) -> Vec<CaseId> {
+    if crate::nextest::is_doc(first) {
+        return Vec::new();
+    }
     let Some(nextest) = NextestRunner::of(&ctx.run.kind) else {
         return Vec::new();
     };

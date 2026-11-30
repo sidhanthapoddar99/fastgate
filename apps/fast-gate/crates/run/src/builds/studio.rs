@@ -39,9 +39,7 @@ fn lane(run: &Run) -> Option<&'static str> {
         {
             argv[2].as_str()
         }
-        RunKind::CargoTest(c) => manifest_lane(&c.manifest)?,
-        RunKind::Nextest(n) => manifest_lane(&n.manifest)?,
-        _ => return None,
+        _ => manifest_lane(super::native_settings(run)?.0)?,
     };
     match name {
         "agent-gateway" if run.wrap.is_empty() => Some("agent-gateway"),
