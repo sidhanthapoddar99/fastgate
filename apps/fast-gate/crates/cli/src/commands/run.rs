@@ -182,7 +182,10 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();
                 }
-                Some(machine::Reserved::new(lease, guard)?)
+                Some(machine::Reserved::new(
+                    queue.retain_outputs(lease, &loaded.root)?,
+                    guard,
+                )?)
             }
             None => {
                 return machine::launch(

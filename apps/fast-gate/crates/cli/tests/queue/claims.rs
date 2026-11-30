@@ -157,3 +157,63 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
         .collect();
     assert!(codes.contains(&"FG8020"), "{doc:#}");
 }
+
+#[test]
+fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = sample();
+    let root = s.dir.path();
+    fs::write(
+        s.home.path().join("fastgate/config.toml"),
+        format!("{GLOBAL}disk-floor = '1MiB'\n"),
+    )
+    .expect("disk floor");
+    fs::create_dir(root.join(".cargo")).expect("Cargo configuration");
+    // The proc mount supplies a deterministic zero-capacity destination. The fake Cargo would
+    // create output only in this test directory if an unguarded producer starts.
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[build]\ntarget-dir = '/proc'\n",
+    )
+    .expect("volume");
+    fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
+    let tool = root.join("cargo");
+    fs::write(
+        &tool,
+        "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexit 1\n",
+    )
+    .expect("tool");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("executable");
+    fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            r#"
+[target.rust-fixture]
+runner = "cargo-test"
+manifest = "Cargo.toml"
+env = {{ PATH = {:?} }}
+"#,
+            root
+        ),
+    )
+    .expect("runner");
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--memory",
+        "32MiB",
+        "--",
+        env!("CARGO_BIN_EXE_fast-gate"),
+        "run",
+        "rust-fixture",
+    ]);
+    assert_ne!(code(&out), 0, "nested run was blocked");
+    let diagnostic = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+    assert!(
+        diagnostic.contains("/proc") && diagnostic.contains("disk floor"),
+        "{diagnostic}"
+    );
+    assert!(!root.join("cargo-producer-started").exists());
+}

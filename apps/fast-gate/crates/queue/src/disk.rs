@@ -32,6 +32,10 @@ impl Policy {
         Ok(Some(Self { floor, paths }))
     }
 
+    pub(crate) fn covers(&self, requested: &Self) -> bool {
+        self.floor == requested.floor && requested.paths.is_subset(&self.paths)
+    }
+
     pub fn blocked(&self) -> Option<Reason> {
         self.paths
             .iter()
