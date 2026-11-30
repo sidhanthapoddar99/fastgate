@@ -119,3 +119,18 @@ fn a_parent_step_cannot_hide_an_unverified_hop_in_the_config_chain() {
     assert_eq!(codes(&result), ["FG9004"]);
     assert!(p.calls().is_empty());
 }
+
+#[test]
+fn a_preferred_extends_file_that_appears_during_check_invalidates_the_receipt() {
+    let (p, unit) = project();
+    p.set("tsconfig.checked.json", r#"{"extends":"./base"}"#);
+    p.set("base.json", "{}");
+    p.set("state", "clean");
+    p.set(
+        "fake.sh",
+        &SCRIPT.replace("state=$(cat state)", "state=$(cat state)\ncase \"$*\" in *--listFilesOnly*) ;; *) printf '{}' > base ;; esac"),
+    );
+    let result = p.run(&unit);
+    assert_eq!(result.status(), Status::NotRun, "{result:?}");
+    assert_eq!(codes(&result), ["FG9013"]);
+}

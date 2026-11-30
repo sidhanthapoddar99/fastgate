@@ -58,14 +58,18 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
         .chain(project.iter().cloned());
     for path in candidates {
         let candidate = shown(root, &path);
-        let mut chain = Vec::new();
+        let mut chain = chains::Chain::default();
         let complete = chains::extended(
             unit.tool,
             &path,
             project.as_ref() == Some(&path),
             &mut chain,
         );
-        let chain = chain.iter().map(|path| shown(root, path));
+        let chain = chain
+            .used
+            .iter()
+            .chain(&chain.missing)
+            .map(|path| shown(root, path));
         if complete.is_err() {
             let known: Vec<_> = std::iter::once(candidate.clone()).chain(chain).collect();
             super::snapshot::check_configs(root, &known)?;
@@ -94,11 +98,17 @@ pub(crate) fn typescript_project(
     let Some(project) = project else {
         return Ok(BTreeSet::new());
     };
-    let mut chain = Vec::new();
+    let mut chain = chains::Chain::default();
     chains::extended(Tool::Tsc, &project, true, &mut chain)?;
-    chain.push(project);
-    let configs: BTreeSet<_> = chain.iter().map(|file| shown(root, file)).collect();
-    if configs.iter().any(|file| !before.has_file(file)) {
+    chain.used.push(project);
+    let configs: BTreeSet<_> = chain.used.iter().map(|file| shown(root, file)).collect();
+    if configs.iter().any(|file| !before.has_file(file))
+        || chain
+            .missing
+            .iter()
+            .map(|file| shown(root, file))
+            .any(|file| !before.contains(&file) || before.has_file(&file))
+    {
         return Err("the TypeScript project chain was not observed before launch".into());
     }
     Ok(configs)

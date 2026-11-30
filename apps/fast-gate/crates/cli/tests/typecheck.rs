@@ -220,6 +220,34 @@ fn shared_sources_and_inherited_config_select_their_consumers() {
 }
 
 #[test]
+fn changing_the_literal_extends_file_selects_the_project() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let config = root.join("fast-gate.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace(r#""web/*.json"]"#, r#""web/*.json", "web/tsconfig.base"]"#),
+    )
+    .unwrap();
+    fs::write(
+        root.join("web/tsconfig.json"),
+        r#"{"extends":"./tsconfig.base"}"#,
+    )
+    .unwrap();
+    let literal = root.join("web/tsconfig.base");
+    fs::write(&literal, "{}").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "use the extensionless base"]);
+
+    fs::write(literal, r#"{"compilerOptions":{"strict":true}}"#).unwrap();
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(units(&doc), ["web-types"], "{doc}");
+}
+
+#[test]
 fn a_whole_unit_cannot_be_covered_by_a_different_native_check() {
     let sample = fixture();
     let root = sample.dir.path();
