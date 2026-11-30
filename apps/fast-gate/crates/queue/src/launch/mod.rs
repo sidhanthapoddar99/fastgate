@@ -28,8 +28,8 @@ use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use job::RetiredJob;
 pub use job_interrupt::InvocationInterrupt;
 pub use launcher::launcher;
-use watch::StartWindow;
 pub(crate) use watch::start_block;
+use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 
@@ -116,7 +116,7 @@ pub struct Started {
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
-    start_window: StartWindow,
+    startup: StartTimers,
     foreground: Option<handoff::Foreground>,
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
@@ -267,9 +267,18 @@ impl Lease {
             .map(|interrupt| handoff::Foreground::listen(&ack, interrupt.asked.clone()))
             .transpose()
             .map_err(|e| crate::store::io(&ack, "connected to the foreground", &e))?;
-        let mut cmd = self.command(slice.as_ref(), cap, &ack, argv, wait, foreground.as_ref())?;
+        let startup = StartTimers::begin(wait);
+        let opening = Some(startup.opening_deadline()?);
+        let mut cmd = self.command(
+            slice.as_ref(),
+            cap,
+            &ack,
+            argv,
+            startup,
+            foreground.as_ref(),
+        )?;
         setup(&mut cmd);
-        let Some(child) = self.start_launcher(cmd, &ack, deadline, interrupt)? else {
+        let Some(child) = self.start_launcher(cmd, &ack, opening, interrupt)? else {
             self.retire_unstarted(
                 slice.as_ref(),
                 &registration,
@@ -287,7 +296,7 @@ impl Lease {
             slice,
             ack,
             began: Instant::now(),
-            start_window: wait,
+            startup,
             foreground,
             warnings: Vec::new(),
         })))
@@ -438,7 +447,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        wait: StartWindow,
+        startup: StartTimers,
         foreground: Option<&handoff::Foreground>,
     ) -> fast_gate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
@@ -453,7 +462,7 @@ impl Lease {
             dir.as_deref(),
             owns,
             self.record().ticket.seq,
-            wait,
+            startup,
         );
         if let Some(foreground) = foreground {
             tail.splice(

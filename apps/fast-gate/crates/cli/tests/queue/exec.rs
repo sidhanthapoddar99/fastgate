@@ -1,5 +1,6 @@
 //! `queue exec`: the width it passes down, what it reports, and the run's slice.
 
+use crate::common::interrupt::RefusedStop;
 use crate::common::{code, stderr, stdout};
 use crate::*;
 use serde_json::Value;
@@ -74,6 +75,175 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     );
 }
 
+const PENDING_SCOPE_ARGS: &[&str] = &[
+    "queue",
+    "exec",
+    "--json",
+    "--edit",
+    "--run",
+    "pending-scope",
+    "--memory",
+    "64MiB",
+];
+
+fn pending_scope_args(wait: &[&'static str]) -> Vec<&'static str> {
+    [
+        PENDING_SCOPE_ARGS,
+        wait,
+        &["--", "touch", "scope-payload-ran"],
+    ]
+    .concat()
+}
+
+fn pending_scope() -> RefusedStop {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = RefusedStop::new(sample());
+    let shim = fx.sample.dir.path().join("systemctl");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+case " $* " in
+  *' -p ControlGroup -p ControlGroupId -p InvocationID -- '*.scope' ')
+    if [ ! -f scope-probed ]; then
+        printf '%s\n' "$SYSTEMD_BUS_TIMEOUT" > scope-first-budget
+        touch scope-probed
+    fi
+    reply=$(PATH="$FG_REAL_PATH" systemctl "$@") || exit "$?"
+    printf '%s\n' "$reply" | sed 's/^InvocationID=.*/InvocationID=/'
+    exit $? ;;
+esac
+PATH="$FG_REAL_PATH" exec systemctl "$@"
+"#,
+    )
+    .expect("write the invocation shim");
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    fx
+}
+
+fn start_pending_scope(fx: &RefusedStop, wait: &[&'static str]) -> Bg {
+    Bg::spawn(
+        &fx.sample,
+        &pending_scope_args(wait),
+        &fx.env(),
+        std::process::Stdio::null(),
+        None,
+    )
+}
+
+fn await_scope_probe(fx: &RefusedStop) {
+    let ready = fx.sample.dir.path().join("scope-probed");
+    let end = Instant::now() + Duration::from_secs(12);
+    while !ready.exists() {
+        assert!(Instant::now() < end, "the launcher never probed its scope");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn scope_probe_retired(fx: &RefusedStop) -> String {
+    use fast_gate_queue::{RunId, TreeState};
+
+    let store = fx.store();
+    let run = RunId::new("pending-scope").expect("run ID");
+    let record = store
+        .launch_record(&run)
+        .expect("launch lookup")
+        .expect("record");
+    let ack = store
+        .root()
+        .join("launch")
+        .join(record.ack.expect("acknowledgement"));
+    let end = Instant::now() + Duration::from_secs(4);
+    let terminal = loop {
+        let text = std::fs::read_to_string(&ack).expect("read acknowledgement");
+        if let Some(line) = text
+            .lines()
+            .find(|line| *line == "cancelled" || line.starts_with("failed "))
+        {
+            break line.to_owned();
+        }
+        assert!(Instant::now() < end, "scope polling did not finish: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(!fx.sample.dir.path().join("scope-payload-ran").exists());
+    assert!(
+        fx.assert_retirement_pending(&run) > 0,
+        "an unproved slice stays charged"
+    );
+
+    let end = Instant::now() + Duration::from_secs(5);
+    while store.tree(&run).expect("tree") != TreeState::Exited {
+        assert!(
+            Instant::now() < end,
+            "the cleaner did not retire the owned slice"
+        );
+        store.cleanup();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    terminal
+}
+
+#[test]
+fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = pending_scope();
+    let began = Instant::now();
+    let mut starter = start_pending_scope(&fx, &["--no-wait"]);
+    await_scope_probe(&fx);
+    let limit = std::fs::read_to_string(fx.sample.dir.path().join("scope-first-budget"))
+        .expect("first manager call's deadline");
+    let micros = limit
+        .trim()
+        .strip_suffix("us")
+        .and_then(|value| value.parse::<u64>().ok());
+    assert!(
+        micros.is_some_and(|value| (1..=20_000_000).contains(&value)),
+        "{limit}"
+    );
+    assert_eq!(starter.ends(Duration::from_secs(24)), Some(3));
+    let terminal = scope_probe_retired(&fx);
+    assert!(began.elapsed() < Duration::from_secs(28), "{terminal}");
+    assert!(
+        terminal == "cancelled" || terminal.contains("start deadline expired"),
+        "{terminal}"
+    );
+}
+
+#[test]
+fn a_cancel_mark_stops_missing_scope_invocation_probes() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = pending_scope();
+    let mut starter = start_pending_scope(&fx, &[]);
+    await_scope_probe(&fx);
+    let cancel = fx.sample.run(&["queue", "cancel", "pending-scope"]);
+    assert_eq!(code(&cancel), 0, "{}", stderr(&cancel));
+    assert_eq!(starter.ends(Duration::from_secs(6)), Some(3));
+    assert_eq!(scope_probe_retired(&fx), "cancelled");
+}
+
+#[test]
+fn foreground_interrupt_stops_missing_scope_invocation_probes() {
+    use crate::common::interrupt::interrupt_when_ready;
+
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = pending_scope();
+    let out = interrupt_when_ready(
+        fx.sample
+            .command()
+            .args(pending_scope_args(&[]))
+            .envs(fx.env()),
+        &fx.sample.dir.path().join("scope-probed"),
+    );
+    assert_eq!(code(&out), 130, "{}", stdout(&out));
+    assert_eq!(scope_probe_retired(&fx), "cancelled");
+}
+
 #[test]
 fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
     use crate::common::interrupt::interrupt_when_ready;
@@ -115,7 +285,7 @@ fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
 
 #[test]
 fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
-    use crate::common::interrupt::{RefusedStop, interrupt_when_ready};
+    use crate::common::interrupt::interrupt_when_ready;
     use fast_gate_queue::RunId;
 
     if crate::common::guard_off() {

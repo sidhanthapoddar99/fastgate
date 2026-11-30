@@ -230,14 +230,26 @@ fn poll_receipt(
     ))
 }
 
-/// What the launcher at `path` wrote: `None` when it wrote nothing yet. One that cannot be read,
-/// or holds a line this fast-gate does not know, is an error.
-pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
-    let text = match crate::bounded_io::text(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{} cannot be read: {e}", path.display())),
+pub(super) fn launcher_ready(path: &Path, seq: u64) -> Result<bool, String> {
+    let Some(text) = read_receipt(path)? else {
+        return Ok(false);
     };
+    Ok(claimed_lines(path, seq, &text)?.is_some())
+}
+
+fn read_receipt(path: &Path) -> Result<Option<String>, String> {
+    match crate::bounded_io::text(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
+    }
+}
+
+fn claimed_lines<'a>(
+    path: &Path,
+    seq: u64,
+    text: &'a str,
+) -> Result<Option<std::str::Lines<'a>>, String> {
     let mut lines = text.lines();
     let owner = owner(path, seq).map_err(|d| d.cause)?;
     if lines.next() != Some(owner.as_str()) {
@@ -251,10 +263,20 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         old => old,
     };
     match phase {
-        Some("ready") => {}
-        None => return Ok(None),
-        _ => return Err(format!("{} was not claimed by a launcher", path.display())),
+        Some("ready") => Ok(Some(lines)),
+        None => Ok(None),
+        _ => Err(format!("{} was not claimed by a launcher", path.display())),
     }
+}
+
+/// What the launcher at the given path wrote, or None when it has no start event yet.
+pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
+    let Some(text) = read_receipt(path)? else {
+        return Ok(None);
+    };
+    let Some(mut lines) = claimed_lines(path, seq, &text)? else {
+        return Ok(None);
+    };
     let Some(mut first) = lines.next() else {
         return Ok(None);
     };

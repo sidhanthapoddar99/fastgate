@@ -509,7 +509,7 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         slice: Some(slice.clone()),
         ack: root.path().join("fixture.ack"),
         began: Instant::now(),
-        start_window: StartWindow::No,
+        startup: StartTimers::begin(StartWindow::No),
         foreground: None,
         warnings: Vec::new(),
     };

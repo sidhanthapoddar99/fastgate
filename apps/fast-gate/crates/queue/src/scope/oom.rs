@@ -47,13 +47,26 @@ impl HeldUnit {
     }
 
     pub fn hold_until(dir: &Path, deadline: Option<Instant>) -> Result<Self, String> {
+        Self::hold_while(dir, deadline, || Ok(false))?
+            .ok_or_else(|| "the scope probe was cancelled".into())
+    }
+
+    pub(super) fn hold_while(
+        dir: &Path,
+        deadline: Option<Instant>,
+        cancelled: impl Fn() -> Result<bool, String>,
+    ) -> Result<Option<Self>, String> {
         crate::bounded_io::within(deadline, || {
             let end = client::deadline();
-            crate::bounded_io::within(Some(end), || Self::pin(dir, end))
+            crate::bounded_io::within(Some(end), || Self::pin(dir, end, cancelled))
         })
     }
 
-    fn pin(dir: &Path, end: Instant) -> Result<Self, String> {
+    fn pin(
+        dir: &Path,
+        end: Instant,
+        cancelled: impl Fn() -> Result<bool, String>,
+    ) -> Result<Option<Self>, String> {
         let unit = dir
             .file_name()
             .and_then(|u| u.to_str())
@@ -70,16 +83,18 @@ impl HeldUnit {
         .map(Arc::new)
         .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))?;
         let scope = if unit.ends_with(".scope") {
-            let invocation = await_scope_invocation(unit, dir, &fd, end)?;
+            let Some(invocation) = await_scope_invocation(unit, dir, &fd, end, cancelled)? else {
+                return Ok(None);
+            };
             Some((unit.to_owned(), invocation))
         } else {
             None
         };
-        Ok(Self {
+        Ok(Some(Self {
             dir: dir.to_owned(),
             fd,
             scope,
-        })
+        }))
     }
 
     /// Either oomd mark, or a retained oom-kill result, proves the unit must not pass.
@@ -115,7 +130,8 @@ fn await_scope_invocation(
     dir: &Path,
     fd: &Arc<OwnedFd>,
     end: Instant,
-) -> Result<String, String> {
+    cancelled: impl Fn() -> Result<bool, String>,
+) -> Result<Option<String>, String> {
     let pin = Arc::clone(fd);
     let policy =
         crate::bounded_io::with_deadline(move || cgroup::retirement_file(&pin, "memory.oom.group"))
@@ -124,16 +140,19 @@ fn await_scope_invocation(
         return Err(format!("{unit} did not apply OOMPolicy=kill"));
     }
     loop {
-        let shown = properties(unit, &["ControlGroup", "ControlGroupId", "InvocationID"])?;
-        if let Some(invocation) = scope_identity(unit, dir, fd, &shown)? {
-            return Ok(invocation);
+        if cancelled()? {
+            return Ok(None);
         }
-        let remaining = end.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if Instant::now() >= end {
             return Err(format!(
                 "{unit} has no verified invocation before the startup deadline"
             ));
         }
+        let shown = properties(unit, &["ControlGroup", "ControlGroupId", "InvocationID"])?;
+        if let Some(invocation) = scope_identity(unit, dir, fd, &shown)? {
+            return Ok((!cancelled()?).then_some(invocation));
+        }
+        let remaining = end.saturating_duration_since(Instant::now());
         std::thread::sleep(remaining.min(Duration::from_millis(20)));
     }
 }
