@@ -1,5 +1,8 @@
 //! The selected work a supervised worker may replay.
 
+mod staging;
+pub use staging::Assignment as StagingJob;
+
 use fast_gate_config::Loaded;
 use fast_gate_queue::model::{Limits, Registration};
 use serde::{Deserialize, Serialize};
@@ -20,6 +23,10 @@ pub enum WorkerPlan {
 pub struct TargetJob {
     pub selection: Vec<String>,
     pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staging: Option<Box<StagingJob>>,
     pub registration: Registration,
     pub invocation: Registration,
     pub logs: LogDirectory,
@@ -53,8 +60,22 @@ impl WorkerPlan {
 impl TargetJob {
     /// The ordinary checkout's existing selection seal, restricted to this job.
     pub fn input(&self) -> serde_json::Result<String> {
-        serde_json::to_string(&(&self.selection, &self.target, &self.logs))
+        serde_json::to_string(&(
+            &self.selection,
+            &self.target,
+            &self.part,
+            &self.staging,
+            &self.logs,
+        ))
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobEvidence {
+    pub reason: Option<fast_gate_run::session::StopReason>,
+    pub filter_missed: bool,
+    pub cases: Vec<fast_gate_timings::CaseRow>,
 }
 
 /// The effective recipe used for admission. It travels only in the worker's anonymous
@@ -107,13 +128,17 @@ mod tests {
         let mut job = TargetJob {
             selection: vec!["first".into(), "second".into()],
             target: "second".into(),
+            part: None,
+            staging: None,
             registration: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 1,
+                ledger_root: None,
             },
             invocation: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 2,
+                ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
         };
@@ -122,13 +147,17 @@ mod tests {
         job = TargetJob {
             selection: current.clone(),
             target: "foreign".into(),
+            part: None,
+            staging: None,
             registration: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 1,
+                ledger_root: None,
             },
             invocation: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 2,
+                ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
         };

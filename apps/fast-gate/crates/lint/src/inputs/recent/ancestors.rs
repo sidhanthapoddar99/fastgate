@@ -1,0 +1,224 @@
+//! Bind the directories and names used to resolve scanned inputs.
+
+use super::{Roots, Window, invalid};
+use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+const RESOLUTION_NAMES: &[&str] = &[
+    "package.json",
+    "node_modules",
+    "pyproject.toml",
+    "setup.cfg",
+    "mypy.ini",
+    ".mypy.ini",
+];
+
+type Id = (u64, u64);
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub(crate) struct Ancestors {
+    directories: BTreeMap<PathBuf, Id>,
+    names: BTreeMap<PathBuf, Option<Name>>,
+}
+
+impl Ancestors {
+    pub(crate) fn record(&mut self, roots: &Roots) -> io::Result<()> {
+        for dir in roots.ancestry() {
+            if !self.directories.contains_key(dir) {
+                self.record_chain(dir)?;
+                let physical = dir.canonicalize()?;
+                if physical != dir {
+                    self.record_chain(&physical)?;
+                }
+            }
+        }
+        for name in &roots.candidates {
+            self.record_name(name.clone())?;
+        }
+        Ok(())
+    }
+
+    fn record_chain(&mut self, dir: &Path) -> io::Result<()> {
+        for path in dir.ancestors() {
+            if self.directories.contains_key(path) {
+                break;
+            }
+            self.directories.insert(path.to_owned(), directory(path)?);
+            for name in RESOLUTION_NAMES {
+                self.record_name(path.join(name))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_name(&mut self, name: PathBuf) -> io::Result<()> {
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.names.entry(name) {
+            let before = observe(entry.key(), None)?;
+            entry.insert(before);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify(&self, window: &Window) -> io::Result<()> {
+        for (path, id) in &self.directories {
+            if directory(path)? != *id {
+                return Err(invalid());
+            }
+        }
+        for (path, before) in &self.names {
+            if observe(path, Some(window))? != *before {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn add(&mut self, other: Self) -> io::Result<()> {
+        agree(&mut self.directories, other.directories)?;
+        agree(&mut self.names, other.names)
+    }
+}
+
+fn agree<T: Eq>(existing: &mut BTreeMap<PathBuf, T>, next: BTreeMap<PathBuf, T>) -> io::Result<()> {
+    for (path, value) in next {
+        match existing.entry(path) {
+            std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &value => {
+                return Err(invalid());
+            }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
+fn safe(path: &Path) -> io::Result<()> {
+    if !path.is_absolute()
+        || path.components().any(|part| part == Component::ParentDir)
+        || fast_gate_observe::forbidden(path)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn directory(path: &Path) -> io::Result<Id> {
+    safe(path)?;
+    let st = statat(CWD, path, AtFlags::empty())?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::Directory {
+        return Err(invalid());
+    }
+    Ok((st.st_dev, st.st_ino))
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct Name {
+    entry: Stamp,
+    target: Option<Stamp>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct Stamp {
+    id: Id,
+    changed: (i64, i64),
+    modified: (i64, i64),
+}
+
+fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
+    safe(path)?;
+    let entry = match statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(entry) => entry,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let target = if FileType::from_raw_mode(entry.st_mode) == FileType::Symlink {
+        match path.canonicalize() {
+            Ok(physical) => {
+                safe(&physical)?;
+                Some(stamp(
+                    &statat(CWD, physical, AtFlags::SYMLINK_NOFOLLOW)?,
+                    window,
+                )?)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    Ok(Some(Name {
+        entry: stamp(&entry, window)?,
+        target,
+    }))
+}
+
+fn stamp(st: &Stat, window: Option<&Window>) -> io::Result<Stamp> {
+    if let Some(window) = window {
+        window.check(st)?;
+    }
+    Ok(Stamp {
+        id: (st.st_dev, st.st_ino),
+        changed: (st.st_ctime, st.st_ctime_nsec as i64),
+        modified: (st.st_mtime, st.st_mtime_nsec as i64),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inputs::recent::Reader;
+
+    fn compare(ancestors: &Ancestors) -> io::Result<()> {
+        ancestors.verify(&Window {
+            not_before: (i64::MAX, 0),
+            threads: 1,
+            reader: Reader::current()?,
+        })
+    }
+
+    #[test]
+    fn a_replaced_ancestor_invalidates_every_kind_of_input_below_it() {
+        for name in [
+            "declarations/index.d.ts",
+            "configs/base.json",
+            "wrapper/run",
+        ] {
+            let fixture = tempfile::tempdir().unwrap();
+            let ancestor = fixture.path().join("current");
+            let input = ancestor.join(name);
+            std::fs::create_dir_all(input.parent().unwrap()).unwrap();
+            std::fs::write(&input, "unchanged bytes").unwrap();
+            let mut roots = Roots::default();
+            roots.anchor(input.clone());
+            let mut ancestors = Ancestors::default();
+            ancestors.record(&roots).unwrap();
+            compare(&ancestors).unwrap();
+
+            std::fs::rename(&ancestor, fixture.path().join("retired")).unwrap();
+            std::fs::create_dir_all(input.parent().unwrap()).unwrap();
+            std::fs::write(&input, "unchanged bytes").unwrap();
+            assert!(compare(&ancestors).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn unrelated_ancestor_activity_is_ignored_but_new_resolution_names_are_refused() {
+        let fixture = tempfile::tempdir().unwrap();
+        let tree = fixture.path().join("project");
+        std::fs::create_dir(&tree).unwrap();
+        let mut roots = Roots::default();
+        roots.tree(tree);
+        let mut ancestors = Ancestors::default();
+        ancestors.record(&roots).unwrap();
+        std::fs::write(fixture.path().join("unrelated"), "other work").unwrap();
+        compare(&ancestors).unwrap();
+        std::fs::create_dir(fixture.path().join("node_modules")).unwrap();
+        assert!(compare(&ancestors).is_err());
+    }
+}

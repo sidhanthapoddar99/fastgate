@@ -1,9 +1,9 @@
 use super::{Mirror, MountIntent, PublishedSource, SourceTree};
-use crate::lanes::mirror::manifest::validate_path;
+use crate::lanes::mirror::manifest::{invalid_source_path, validate_path};
 use crate::lanes::{Generation, LanePins};
 use crate::model::Registration;
 use rustix::io::Errno;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -36,12 +36,15 @@ impl<'a> SourceDelta<'a> {
         base_manifest: [u8; 32],
         stamp: SystemTime,
         changes: impl IntoIterator<Item = (PathBuf, SourceChange<'a>)>,
-    ) -> io::Result<Self> {
+    ) -> fast_gate_diag::Result<Self> {
         let mut entries = BTreeMap::new();
         for (path, change) in changes {
             validate_path(&path)?;
-            if entries.insert(path, change).is_some() {
-                return Err(Errno::INVAL.into());
+            match entries.entry(path) {
+                Entry::Vacant(slot) => {
+                    slot.insert(change);
+                }
+                Entry::Occupied(slot) => return Err(invalid_source_path(slot.key())),
             }
         }
         Ok(Self {

@@ -1,4 +1,5 @@
 use crate::common::{Sample, code, stdout};
+use std::fs;
 
 #[test]
 fn doctor_shows_an_accounting_source_without_writing() {
@@ -10,7 +11,38 @@ fn doctor_shows_an_accounting_source_without_writing() {
         Some("io.stat" | "getrusage")
     ));
     assert_eq!(doc["io"]["applied"], false);
-    assert_eq!(doc["ram_builds"]["mode"], "disk");
+    assert_eq!(doc["ram_builds"]["budget_source"], "machine default");
+    assert!(doc["ram_builds"]["effective_bytes"].is_u64());
     assert!(doc["ram_builds"]["configured_bytes"].is_null());
+    assert_eq!(doc["ram_builds"]["checkouts"], serde_json::json!([]));
     assert!(!s.home.path().join("fastgate").exists());
+}
+
+#[test]
+fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
+    let s = Sample::new();
+    let home = s.home.path().join("fastgate");
+    fs::create_dir(&home).expect("fixture home");
+    for (setting, expected, mode) in [("2GiB", 2_u64 << 30, "configured"), ("0GiB", 0, "disk")] {
+        fs::write(
+            home.join("config.toml"),
+            format!("[builds]\nram-budget = '{setting}'\n"),
+        )
+        .expect("fixture global config");
+        let (doc, out) = s.json(&["doctor"]);
+        assert_eq!(code(&out), 0, "{doc}");
+        let ram = &doc["ram_builds"];
+        assert_eq!(ram["mode"], mode);
+        assert_eq!(ram["configured_bytes"], expected);
+        assert_eq!(ram["effective_bytes"], expected);
+        assert_eq!(ram["budget_source"], "config.toml");
+        crate::queue::conforms(&s, &["doctor"], &doc);
+
+        let text = stdout(&s.run(&["doctor"]));
+        let amount = fast_gate_queue::bytes(expected);
+        assert!(
+            text.contains(&format!("{amount} machine-wide budget from config.toml")),
+            "{text}"
+        );
+    }
 }

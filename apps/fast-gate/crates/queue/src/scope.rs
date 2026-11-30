@@ -187,14 +187,16 @@ impl Slice {
                 self.name
             ));
         }
-        verify_memory_cap(&dir, bytes)
+        verify_memory_cap(&dir, bytes).map(|_| ())
     }
 
     /// Verify the manager's policy once, with the launcher in the direct child scope.
     pub(crate) fn hold_launcher_units(
         &self,
         owned: &SliceOwnership,
-    ) -> Result<[HeldUnit; 2], String> {
+        deadline: Instant,
+        cancelled: impl Fn() -> Result<bool, String>,
+    ) -> Result<Option<[HeldUnit; 2]>, String> {
         let _monitor = owned.pin(&self.dir)?;
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
@@ -204,7 +206,8 @@ impl Slice {
             ));
         }
         oom::verify_monitor(&self.name)?;
-        Ok([HeldUnit::hold(&self.dir)?, HeldUnit::hold(&scope)?])
+        let slice = HeldUnit::hold_until(&self.dir, Some(deadline))?;
+        Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
     }
 
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
@@ -230,13 +233,13 @@ fn high_for(bytes: u64) -> u64 {
     bytes.saturating_sub(bytes.div_ceil(10))
 }
 
-/// Check the live kernel limits after the launcher is placed there.
-pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<(), String> {
+/// Return the verified kernel memory bound after the launcher is placed there.
+pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<u64, String> {
     let max = read_memory_limit(dir, "memory.max")?;
     let high = read_memory_limit(dir, "memory.high")?;
     let swap = read_memory_limit(dir, "memory.swap.max")?;
     if 0 < high && high < max && high <= high_for(bytes) && max <= bytes && swap == 0 {
-        return Ok(());
+        return Ok(max);
     }
     Err(format!(
         "{} does not enforce MemoryMax={bytes}, MemoryHigh={}, and MemorySwapMax=0 (max {max}, high {high}, swap {swap})",

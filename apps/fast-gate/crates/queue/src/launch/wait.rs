@@ -3,15 +3,16 @@
 //! and ends the tree on a cancel, so this side only reads what it wrote.
 
 use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ack};
+use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
 use crate::model::now_ms;
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const START_TIMEOUT: Duration = Duration::from_secs(20);
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A memory receipt can extend startup while memory is unsafe. Once the launcher moves on, the
@@ -31,7 +32,7 @@ impl Startup {
             (_, Some(Start::WaitingForMemory)) => {
                 Self::Memory(memory.and_then(|at| at.checked_add(HANDOFF_TIMEOUT)))
             }
-            (Self::Opening(_) | Self::Memory(_), Some(_)) => {
+            (Self::Opening(_) | Self::Memory(_), Some(Start::Authorizing)) => {
                 Self::Authorizing(now + HANDOFF_TIMEOUT)
             }
             (current, _) => current,
@@ -83,11 +84,16 @@ impl Started {
 
     /// The process ID of the command, once the launcher has started it.
     pub fn command_pid(&self) -> Option<u32> {
+        self.command_identity().map(|(pid, _)| pid)
+    }
+
+    /// The command's process ID and birth tick from this launch's start receipt.
+    pub fn command_identity(&self) -> Option<(u32, u64)> {
         match read_ack(&self.ack, self.registration.seq) {
             Ok(Some(Ack {
-                start: Start::Started(pid, _),
+                start: Start::Started(pid, birth),
                 ..
-            })) => Some(pid),
+            })) => Some((pid, birth)),
             _ => None,
         }
     }
@@ -96,7 +102,13 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(self) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(|| false, |_| {}, ReceiptOwner::Waiter)
+        self.wait_with(None, || false, |_| {}, ReceiptOwner::Waiter)
+    }
+
+    /// Ask the supervisor to retire on deadline and keep the registration when retirement is not
+    /// established. Only a settled, clean return can supply a completion receipt.
+    pub fn wait_until(self, cutoff: MonotonicDeadline) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(Some(cutoff), || false, |_| {}, ReceiptOwner::Waiter)
     }
 
     /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
@@ -105,7 +117,12 @@ impl Started {
         interrupt: &super::Interrupt,
         observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(|| interrupt.requested(), observe, ReceiptOwner::Waiter)
+        self.wait_with(
+            None,
+            || interrupt.requested(),
+            observe,
+            ReceiptOwner::Waiter,
+        )
     }
 
     pub(super) fn wait_job(
@@ -114,6 +131,7 @@ impl Started {
         observe: impl FnMut(&Path),
     ) -> fast_gate_diag::Result<Finished> {
         self.wait_with(
+            None,
             || interrupt.is_some_and(super::Interrupt::requested),
             observe,
             ReceiptOwner::Job,
@@ -122,29 +140,38 @@ impl Started {
 
     fn wait_with(
         mut self,
+        cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),
         receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
-        let (status, peak, startup_end) = match self.poll(interrupted, observe) {
+        let (status, peak, startup_end) = match self.poll(cutoff, interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
                 return Err(d);
             }
         };
-        let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
-        let deadline = match ack.as_ref().map(|ack| &ack.start) {
+        let ack = bounded_io::within_cutoff(cutoff, || read_ack(&self.ack, self.registration.seq))
+            .map_err(|why| self.unknown(&why))?;
+        let startup_deadline = match ack.as_ref().map(|ack| &ack.start) {
             Some(Start::Started(..)) => None,
             _ => Some(startup_end),
         };
-        if deadline.is_some_and(|end| Instant::now() >= end) {
+        if startup_deadline.is_some_and(|end| Instant::now() >= end) {
             let wall_ms = self.began.elapsed().as_millis() as u64;
             let outcome = ended(ack.as_ref(), status, |why| self.unknown(why))?;
             // The terminal receipt proves the command did not start. Leave retirement and
             // removal of the receipt to recovery, which has its own budget.
             return Ok(self.report(ack, outcome, wall_ms, None));
         }
+        let deadline = match (
+            cutoff.and_then(MonotonicDeadline::instant),
+            startup_deadline,
+        ) {
+            (Some(caller), Some(startup)) => Some(caller.min(startup)),
+            (caller, startup) => caller.or(startup),
+        };
         crate::bounded_io::within(deadline, || {
             self.finish(status, peak, ack, deadline, receipt)
         })
@@ -161,7 +188,7 @@ impl Started {
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let (used, kills, scope_oom) = self.settle(deadline)?;
         let a = self.store.admission_for_start(deadline)?;
-        let _registration = self.store.registered_launch(&self.registration)?;
+        let record = self.store.registered_launch(&self.registration)?;
         let result = ended(ack.as_ref(), status, |why| self.unknown(why));
         let ended = if scope_oom {
             Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
@@ -171,8 +198,13 @@ impl Started {
             memory_outcome(result?, kills)
         };
         if self.owns {
-            self.store
-                .end_launch(&a, &self.registration, ack_name(&self.ack))?;
+            let ack = ack_name(&self.ack);
+            if record.pending_creation() && matches!(ended, Ended::Cancelled(None)) {
+                // A gated cancellation can retire the slice before the launcher attaches.
+                self.store.finish_unstarted(&a, &self.registration, ack)?;
+            } else {
+                self.store.end_launch(&a, &self.registration, ack)?;
+            }
         }
         drop(a);
         if receipt == ReceiptOwner::Waiter {
@@ -216,59 +248,125 @@ impl Started {
     /// acknowledged its command by the startup deadline cannot keep the caller waiting.
     fn poll(
         &mut self,
+        cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
-        mut observe: impl FnMut(&std::path::Path),
+        observe: impl FnMut(&Path),
     ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
-        let mut peak: Option<u64> = None;
-        let mut startup = Startup::Opening(self.began + START_TIMEOUT);
-        let memory = self.start_window.deadline()?;
-        loop {
-            if interrupted() && self.owns && !self.store.cancelled(&self.registration)? {
-                let _admission = self.store.admission()?;
-                self.store.registered_launch(&self.registration)?;
-                self.store
-                    .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+        let result = bounded_io::within_cutoff(cutoff, || {
+            self.poll_launcher(&pidfd, cutoff, interrupted, observe)
+        });
+        result.map_err(|fault| {
+            // A failed observation leaves the launch charged. Ask the exact supervisor
+            // to retire first, even when the caller's last read consumed the whole budget.
+            match self.signal_launcher(&pidfd) {
+                Ok(()) => fault,
+                Err(signal) => Box::new((*fault).note(signal.cause)),
             }
-            if let Some(slice) = &self.slice {
+        })
+    }
+
+    fn poll_launcher(
+        &mut self,
+        pidfd: &OwnedFd,
+        cutoff: Option<MonotonicDeadline>,
+        interrupted: impl Fn() -> bool,
+        mut observe: impl FnMut(&Path),
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
+        let mut peak: Option<u64> = None;
+        let opening = self.startup.opening_deadline()?;
+        let mut startup = Startup::Opening(opening);
+        let memory = self.startup.memory.deadline()?;
+        let mut asked = false;
+        loop {
+            self.check_poll_cutoff(cutoff)?;
+            if let Some(foreground) = &self.foreground
+                && foreground
+                    .answer(self.child.id())
+                    .map_err(|e| self.unknown(&format!("foreground authorization failed: {e}")))?
+            {
+                self.foreground = None;
+            }
+            if !asked && interrupted() {
+                if self.foreground.is_none() {
+                    self.request_interrupt(pidfd)?;
+                    asked = true;
+                } else if super::ack::launcher_ready(&self.ack, self.registration.seq)
+                    .map_err(|why| self.unknown(&why))?
+                {
+                    // The ready receipt proves the child has installed its signal handler.
+                    // It may already hold admission while preparing its foreground request.
+                    self.signal_launcher(pidfd)?;
+                    asked = true;
+                }
+            }
+            if self.foreground.is_none()
+                && let Some(slice) = &self.slice
+            {
                 let dir = slice.dir();
                 observe(&dir);
                 if let Some(used) = machine::usage(&dir) {
                     peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
                 }
             }
-            if machine::procs::exited_within(&pidfd, POLL).map_err(|why| self.unknown(&why))? {
+            self.check_poll_cutoff(cutoff)?;
+            let wait = cutoff.map_or(POLL, |end| end.remaining().min(POLL));
+            let exited = match &self.foreground {
+                Some(foreground) => foreground
+                    .exited_within(pidfd, wait)
+                    .map_err(|e| e.to_string()),
+                None => machine::procs::exited_within(pidfd, wait),
+            };
+            if exited.map_err(|why| self.unknown(&why))? {
                 let status = self
                     .child
                     .wait()
                     .map_err(|e| io(&self.ack, "waited for", &e))?;
-                let watchdog = startup.deadline().unwrap_or(self.began + START_TIMEOUT);
+                let watchdog = startup.deadline().unwrap_or(opening);
                 return Ok((
                     status,
                     peak,
                     memory.map_or(watchdog, |end| end.min(watchdog)),
                 ));
             }
+            self.check_poll_cutoff(cutoff)?;
             if !matches!(startup, Startup::Executed) {
-                let ack =
-                    read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
-                let now = Instant::now();
-                startup = startup.observe(ack.as_ref().map(|a| &a.start), memory, now);
-                if let Some(why) = startup.overdue(now) {
-                    self.cancel_stalled_start(&pidfd)?;
+                let watchdog = startup.deadline().and_then(MonotonicDeadline::from_instant);
+                let ack = bounded_io::within_cutoff(watchdog, || {
+                    read_ack(&self.ack, self.registration.seq)
+                })
+                .map_err(|why| self.unknown(&why))?;
+                self.check_poll_cutoff(cutoff)?;
+                startup = startup.observe(ack.as_ref().map(|a| &a.start), memory, Instant::now());
+                if let Some(why) = startup.overdue(Instant::now()) {
                     return Err(self.unknown(why));
                 }
             }
         }
     }
 
-    fn cancel_stalled_start(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
-        let _a = self.store.admission()?;
-        let registration = &self.registration;
-        if self.owns && self.store.registered_launch(registration).is_ok() {
-            self.store
-                .mark_cancel(&registration.run, Some(registration.seq))?;
+    fn request_interrupt(&self, pidfd: &OwnedFd) -> fast_gate_diag::Result<()> {
+        if !self.owns {
+            // An inherited command has its own launcher but shares the parent's registration.
+            return self.signal_launcher(pidfd);
         }
+        let _admission = self.store.admission()?;
+        self.store.registered_launch(&self.registration)?;
+        if !self.store.cancelled(&self.registration)? {
+            self.store
+                .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+        }
+        Ok(())
+    }
+
+    fn check_poll_cutoff(&self, cutoff: Option<MonotonicDeadline>) -> fast_gate_diag::Result<()> {
+        if cutoff.is_some_and(MonotonicDeadline::expired) {
+            return Err(self.unknown("the protected run reached its caller's deadline"));
+        }
+        Ok(())
+    }
+
+    fn signal_launcher(&self, pidfd: &OwnedFd) -> fast_gate_diag::Result<()> {
         // Let an attached supervisor stop its tree. Killing it could abandon the command.
         match rustix::process::pidfd_send_signal(pidfd, rustix::process::Signal::TERM) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
@@ -401,14 +499,17 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch::watch::OPENING_TIMEOUT;
 
     #[test]
     fn memory_wait_has_its_own_limit_and_rearms_the_startup_watchdog() {
         let now = Instant::now();
-        let first = Startup::Opening(now + START_TIMEOUT);
+        let first = Startup::Opening(now + OPENING_TIMEOUT);
         let memory = now + Duration::from_secs(90);
+        let cancelled = first.observe(Some(&Start::Cancelled), Some(memory), now + OPENING_TIMEOUT);
+        assert!(cancelled.overdue(now + OPENING_TIMEOUT).is_some());
         let waiting = first.observe(Some(&Start::WaitingForMemory), Some(memory), now);
-        assert!(waiting.overdue(now + START_TIMEOUT).is_none());
+        assert!(waiting.overdue(now + OPENING_TIMEOUT).is_none());
         assert!(
             waiting
                 .overdue(memory + HANDOFF_TIMEOUT)
@@ -423,9 +524,9 @@ mod tests {
                 .contains("authorization")
         );
         let again = authorizing.observe(Some(&Start::WaitingForMemory), Some(memory), now);
-        assert!(again.overdue(now + START_TIMEOUT).is_none());
+        assert!(again.overdue(now + OPENING_TIMEOUT).is_none());
         let started = again.observe(Some(&Start::Started(7, 9)), Some(memory), memory);
-        assert!(started.overdue(memory + START_TIMEOUT).is_none());
+        assert!(started.overdue(memory + OPENING_TIMEOUT).is_none());
     }
 
     #[test]

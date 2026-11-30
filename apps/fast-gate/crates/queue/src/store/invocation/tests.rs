@@ -6,6 +6,39 @@ fn run(name: &str) -> RunId {
 }
 
 #[test]
+fn an_explicit_stop_or_coordinator_loss_also_fences_the_trigger() {
+    for cause in [Close::Stop("signal".into()), Close::CoordinatorLost] {
+        let trigger = Registration {
+            run: run("leaf"),
+            seq: 2,
+            ledger_root: None,
+        };
+        let mut invocation = Invocation::open(
+            Registration {
+                run: run("parent"),
+                seq: 1,
+                ledger_root: None,
+            },
+            "boot".into(),
+            (3, 4),
+            PathBuf::from("/project"),
+            (5, 6),
+        );
+        assert!(invocation.advance(Move::Close(Close::FailFast(trigger.clone()))));
+        assert!(!invocation.stops(&trigger));
+        assert!(
+            !invocation.advance(Move::Close(Close::FailFast(Registration {
+                run: run("sibling"),
+                seq: 3,
+                ledger_root: None,
+            })))
+        );
+        assert!(invocation.advance(Move::Close(cause)));
+        assert!(invocation.stops(&trigger));
+    }
+}
+
+#[test]
 fn coordinator_death_persists_a_fence_on_the_same_invocation() {
     let dir = tempfile::tempdir().unwrap();
     let v1 = Store::at(dir.path()).unwrap();
@@ -121,6 +154,7 @@ mod recovery {
                     threads_min: 1,
                     threads_max: 1,
                     memory: 1 << 30,
+                    temp: None,
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,
@@ -206,15 +240,23 @@ mod recovery {
         let grant = f.grant();
         let registration = grant.grant().registration;
         let store = f.ledger.store().unwrap();
-        let a = store.admission().unwrap();
-        store
-            .reserve_job_launch(&a, &registration, Some("view"), "reserved-before-crash")
+        let change = store
+            .stage_job_launch(
+                &registration,
+                Some("view"),
+                "reserved-before-crash",
+                std::time::Instant::now() + std::time::Duration::from_secs(10),
+            )
+            .unwrap()
             .unwrap();
+        let a = store.admission().unwrap();
+        let installed = store.commit_open_handoff(&a, change).unwrap();
         assert_eq!(
             store.registered_launch(&registration).unwrap().stage,
             crate::store::Stage::Admitted
         );
         a.release().unwrap();
+        installed.sync().unwrap();
 
         f.crash_coordinator();
         grant.0.release().unwrap();
@@ -241,7 +283,7 @@ mod recovery {
         let a = store.admission().unwrap();
         let mut launch = store.launch_record(&f.id).unwrap().unwrap();
         launch.stage = crate::store::Stage::Ended;
-        launch.ack = Some("retired-receipt".into());
+        launch.ack = Some(format!("{}+retired.ack", f.id));
         store.write_launch(&a, &f.id, &launch).unwrap();
         a.release().unwrap();
         f.crash_coordinator();

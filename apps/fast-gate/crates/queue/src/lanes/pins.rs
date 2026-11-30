@@ -25,6 +25,14 @@ impl Generation {
         &self.lane
     }
 
+    pub fn epoch(&self) -> &RunId {
+        &self.epoch
+    }
+
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
     pub(super) fn follows(&self, previous: &Self) -> bool {
         self.lane == previous.lane
             && self.epoch == previous.epoch
@@ -183,6 +191,17 @@ impl LanePins {
         argv: &[std::ffi::OsString],
         setup: impl FnOnce(&mut std::process::Command),
     ) -> fast_gate_diag::Result<crate::Launch> {
+        self.launch_pinned_with_wait(generation, lease, argv, crate::launch::StartWait::No, setup)
+    }
+
+    pub(super) fn launch_pinned_with_wait(
+        &self,
+        generation: &Generation,
+        lease: &mut crate::Lease,
+        argv: &[std::ffi::OsString],
+        wait: crate::launch::StartWait,
+        setup: impl FnOnce(&mut std::process::Command),
+    ) -> fast_gate_diag::Result<crate::Launch> {
         let registration = lease.record().ticket.registration();
         if self.journal.is_none()
             || lease.is_inherited()
@@ -198,7 +217,7 @@ impl LanePins {
             .journal
             .clone()
             .expect("a pinned launch requires a journal");
-        lease.launch_lane(argv, setup, &mut |slice, owned, cutoff| {
+        lease.launch_lane(argv, wait, setup, &mut |slice, owned, cutoff| {
             super::journal::enroll_scope(
                 journal.clone(),
                 generation.clone(),
@@ -221,13 +240,6 @@ impl LanePins {
         self.write_ahead(|journal| {
             let owner = journal.active().cloned().ok_or(Errno::STALE)?;
             journal.bind(&owner, key, identity)
-        })
-    }
-
-    pub(super) fn release_object(&self, key: &str) -> std::io::Result<()> {
-        self.write_ahead(|journal| {
-            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
-            journal.removed(&owner, key)
         })
     }
 

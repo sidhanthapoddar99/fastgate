@@ -6,13 +6,15 @@ mod journal;
 mod mirror;
 mod pins;
 
+pub(crate) use mirror::without_submounts;
+
 pub use cargo::{ApprovedCargo, CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
 pub use fs::RootIdentity;
 pub use journal::LaneJournal;
 pub use mirror::{
-    CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, MountIntent,
-    PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange, SourceDelta,
-    SourceGrant, SourceMount,
+    CacheSourceUse, CachedSource, DirectoryProjection, EnteredSource, Mirror, MirrorManifest,
+    MountIntent, PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange,
+    SourceDelta, SourceExecution, SourceGrant, SourceMount,
 };
 pub use pins::{Generation, LanePins, PinError, SourceIntent};
 

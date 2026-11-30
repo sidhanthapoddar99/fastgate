@@ -1,0 +1,22 @@
+//! Pass evidence for full test units. Stores only a keyed digest and the origin of a pass.
+
+mod evidence;
+mod inventory;
+mod key;
+mod store;
+mod view;
+
+pub use evidence::{Input, InputKind, Observation, Presence, Unkeyable};
+pub use inventory::declared_paths;
+pub use key::{Context, KEY_VERSION, Key, Snapshot};
+pub use store::{Cache, Candidate, Lookup, Pass};
+pub use view::{
+    CommandRecipe, LaneSource, Prepared, PreparedCommand, ProtectedView, Provider, ViewBinding,
+    ViewPin, ViewStamp,
+};
+
+#[cfg(test)]
+mod tests {
+    mod delta;
+    mod results;
+}

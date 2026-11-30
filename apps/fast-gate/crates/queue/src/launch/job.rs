@@ -1,6 +1,6 @@
 //! Job results require an owned lease and the verified retirement of its actual launcher.
 
-use super::{Finished, Interrupt, Launch, StartWait, Started, ack_name};
+use super::{Ended, Finished, Interrupt, Launch, StartWait, Started, ack_name};
 use crate::Lease;
 use crate::jobs::lifecycle::{AdmittedJob, Job, Verdict};
 use crate::model::Registration;
@@ -11,6 +11,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 impl AdmittedJob {
+    pub fn fund_output(
+        &self,
+        id: &crate::jobs::output::GenerationId,
+    ) -> Result<crate::store::OutputWriter> {
+        self.0.store.fund_output(id, &self.grant().registration)
+    }
+
     /// Launch this exact lease under the job deadline. The caller supplies its verified input
     /// identity, which must match the frozen job before the launcher is created.
     pub fn launch(
@@ -20,9 +27,11 @@ impl AdmittedJob {
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
         let deadline = self.0.store.job_deadline(&self.grant().registration)?;
+        let cutoff = fast_gate_process::deadline::MonotonicDeadline::from_instant(deadline)
+            .ok_or_else(super::watch::clock_limit)?;
         self.0.launch_with_creator(
             argv,
-            StartWait::Until(deadline),
+            StartWait::Until(cutoff),
             Some(input),
             setup,
             Slice::create,
@@ -108,21 +117,110 @@ impl RetiredJob {
         &self.finished
     }
 
-    /// Record the judged worker report before returning the work grant to the queue.
-    pub fn finish(self, verdict: Verdict) -> Result<Job> {
+    /// Place provider setup within the exact retired producer's already charged output root.
+    pub fn output_provider_root(
+        &self,
+        writer: &crate::store::OutputWriter,
+    ) -> Result<crate::jobs::output::OutputProviderRoot> {
+        if !matches!(self.finished.ended, Ended::Exited(status) if status.success())
+            || self.finished.left != 0
+        {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the shared output producer did not retire with a clean pass",
+            )
+            .into());
+        }
+        self.job
+            .0
+            .store
+            .output_provider_root(writer, &self.job.grant().registration)
+    }
+
+    /// Publish one protected output only after the exact producer's clean retirement.
+    pub fn finish_output(
+        self,
+        writer: crate::store::OutputWriter,
+        source: &crate::lanes::SourceGrant<'_>,
+    ) -> Result<Job> {
+        let store = self.job.0.store.clone();
+        let who = self.job.0.record().ticket.who.clone();
+        let (result, (peak, provider_ram)) = self.finish_output_measured(writer, source)?;
+        let _ = store.remember_output_peaks(&who.project, &who.target, peak, provider_ram);
+        Ok(result)
+    }
+
+    /// Return the verified output measurements to the caller that froze its workload history.
+    pub fn finish_output_measured(
+        self,
+        writer: crate::store::OutputWriter,
+        source: &crate::lanes::SourceGrant<'_>,
+    ) -> Result<(Job, (u64, u64))> {
         let registration = self.job.grant().registration;
-        let result = self.job.0.store.record_job_retirement(
+        let store = &self.job.0.store;
+        let result = if matches!(self.finished.ended, Ended::Exited(status) if status.success())
+            && self.finished.left == 0
+        {
+            store.prepare_output_publication(&writer, &registration, source)
+        } else {
+            Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the shared output producer did not retire with a clean pass",
+            )
+            .into())
+        };
+        let prepared = match result {
+            Ok(prepared) => prepared,
+            Err(fault) => {
+                self.finish(Verdict::Unjudged(fault.cause.clone()))?;
+                return Err(fault);
+            }
+        };
+        let result = store.record_output_publication(
             &registration,
             ack_name(&self.receipt),
             &self.finished,
-            verdict,
+            prepared.commit,
         )?;
+        let peak = prepared.peak;
+        let provider_ram = prepared.provider_ram;
+        super::wait::remove_receipt(&self.receipt, self.group);
+        Ok((self.job.release_after(result)?, (peak, provider_ram)))
+    }
+
+    /// Record the judged worker report before returning the work grant to the queue.
+    pub fn finish(self, verdict: Verdict) -> Result<Job> {
+        let result = self.record(verdict)?;
         super::wait::remove_receipt(&self.receipt, self.group);
         self.job.release_after(result)
+    }
+    fn record(&self, verdict: Verdict) -> Result<Job> {
+        self.job.0.store.record_job_retirement(
+            &self.job.grant().registration,
+            ack_name(&self.receipt),
+            &self.finished,
+            verdict,
+        )
     }
 }
 
 impl Lease {
+    /// Fence new jobs while this already verified worker resolves its first failure.
+    pub fn close_after_case_failure(&self, invocation: &Registration) -> Result<()> {
+        let registration = self.record().ticket.registration();
+        if !self.is_inherited() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!("job {} is not an inherited worker", registration.run),
+            )
+            .into());
+        }
+        self.store.activate_jobs()?.close_invocation(
+            invocation,
+            crate::jobs::invocation::Close::FailFast(registration),
+        )
+    }
+
     /// The leaf worker must own this handoff in its real enclosing lease.
     pub fn verify_job_worker(
         &self,

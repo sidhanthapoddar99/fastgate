@@ -1,0 +1,73 @@
+//! Explain reuse decisions without printing input values.
+
+#[cfg(test)]
+mod protected_tests;
+
+use super::Picked;
+use clap::ArgMatches;
+use fast_gate_config::{Run, RunKind};
+use fast_gate_diag::{Diagnostic, codes::home};
+use fast_gate_run::folder::Folder;
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+pub struct Note<'a> {
+    pub target: &'a str,
+    pub decision: Decision,
+    pub why: &'static str,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Bypassed,
+    Unkeyable,
+}
+
+pub fn bypass(m: &ArgMatches) -> Option<&'static str> {
+    if m.get_flag("no-cache") {
+        Some("reuse was bypassed by request")
+    } else if m.contains_id("case") || m.contains_id("filter") {
+        Some("the run selects individual cases")
+    } else if std::env::var_os("CTL_MERGE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        Some("landing checks use the full selection")
+    } else {
+        None
+    }
+}
+
+pub fn notes<'a>(
+    m: &ArgMatches,
+    picked: &'a Picked,
+    runs: &BTreeMap<String, Run>,
+) -> Vec<Note<'a>> {
+    let bypass = bypass(m);
+    picked
+        .targets
+        .iter()
+        .map(|target| {
+            let reason = match runs.get(target).map(|run| &run.kind) {
+                Some(RunKind::Nextest(_)) => "nextest has no sealed artifact and runtime grant",
+                _ => "the target has no verified protected execution view",
+            };
+            let (decision, why) = bypass.map_or((Decision::Unkeyable, reason), |why| {
+                (Decision::Bypassed, why)
+            });
+            Note {
+                target,
+                decision,
+                why,
+            }
+        })
+        .collect()
+}
+
+pub fn retain(folder: &Folder, notes: &[Note<'_>]) -> Option<Diagnostic> {
+    let saved = serde_json::to_vec(notes)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| folder.replace("cache.json", &bytes));
+    saved
+        .err()
+        .map(|why| Diagnostic::warning(&home::HOME_IO, why))
+}

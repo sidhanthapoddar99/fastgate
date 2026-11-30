@@ -3,7 +3,7 @@
 //! liveness reads it to follow the run's slice. It changes only under the admission lock.
 
 use super::open::read_small;
-use super::{Admission, Store, io};
+use super::{Admission, Store, io, staged};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use rustix::fd::OwnedFd;
@@ -60,6 +60,9 @@ pub struct LaunchRecord {
     /// Without systemd: the command's process group leader, and its start time.
     #[serde(default)]
     pub group: Option<(u32, u64)>,
+    /// Successful reader lookups from the exact live launch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) output_reads: Vec<super::OutputRead>,
 }
 
 impl LaunchRecord {
@@ -76,6 +79,7 @@ impl LaunchRecord {
             slice_ownership: Default::default(),
             supervisor: None,
             group: None,
+            output_reads: Vec::new(),
         }
     }
 
@@ -97,6 +101,14 @@ impl LaunchRecord {
                 .is_some_and(|slice| slice.stop_owned(&self.slice_ownership, false))
     }
 
+    pub(crate) fn pending_creation(&self) -> bool {
+        matches!(
+            self.slice_ownership,
+            crate::scope::SliceOwnership::Created { .. }
+                | crate::scope::SliceOwnership::Submitting { .. }
+        )
+    }
+
     /// Whether the run's own processes are still there, apart from its lease's lock: its slice
     /// holds a process, or without systemd its process group still exists.
     pub fn presence(&self) -> Presence {
@@ -105,25 +117,24 @@ impl LaunchRecord {
             Ok(false) => return Presence::Absent,
             Err(d) => return Presence::Unknown(d.cause),
         }
+        if self.pending_creation() {
+            return Presence::Retiring;
+        }
+        if matches!(
+            self.slice_ownership,
+            crate::scope::SliceOwnership::Claimed { .. }
+        ) {
+            return Presence::Absent;
+        }
         if let Some(dir) = &self.slice_dir {
-            let counted = if matches!(
+            if matches!(
                 self.slice_ownership,
                 crate::scope::SliceOwnership::Owned { .. }
             ) {
                 return owned_presence(dir, &self.slice_ownership);
-            } else if self.slice_ownership.unverified() {
-                // Old records have no ownership claim. Preserve their legacy liveness check.
-                populated(dir)
-            } else if crate::bounded_io::missing(dir).unwrap_or(false) {
-                // No launcher can admit work until it binds the newly created slice.
-                Ok(false)
-            } else {
-                Err(format!(
-                    "the cgroup at {} has no verified inode",
-                    dir.display()
-                ))
-            };
-            return match counted {
+            }
+            // Old records have no ownership claim. Preserve their legacy liveness check.
+            return match populated(dir) {
                 Ok(true) => Presence::Present,
                 Ok(false) => Presence::Absent,
                 Err(why) => Presence::Unknown(why),
@@ -150,7 +161,7 @@ impl LaunchRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presence {
     Present,
-    /// The owned slice is empty and still linked. Its charge remains until it is removed.
+    /// A slice may still be created, or is empty and linked. Keep its grant until proved gone.
     Retiring,
     Absent,
     Unknown(String),
@@ -257,26 +268,53 @@ impl Store {
             return Presence::Unknown(format!("{} names no run", lease.display()));
         };
         match self.launch_record(&run) {
-            // The caller has checked that the starter's lock is gone. The authorization gate
-            // requires that lock and publishes an owned tree before any payload can start.
-            // Reclaim an unattached launch from that proof, independently of its cgroup counter.
-            Ok(Some(r))
-                if matches!(r.stage, Stage::Launching | Stage::Ended)
-                    && r.supervisor.is_none()
-                    && r.group.is_none()
-                    && r.registered.is_some()
-                    && r.ack.is_some()
-                    && matches!(
-                        r.slice_ownership,
-                        crate::scope::SliceOwnership::Created { .. }
-                    ) =>
-            {
-                Presence::Absent
+            Ok(Some(record)) => {
+                let presence = record.presence();
+                // A lost reply can leave the monitor claim as the only evidence of submission.
+                if presence != Presence::Absent
+                    || !record.slice_ownership.unverified()
+                    || record.supervisor.is_some()
+                    || record.group.is_some()
+                    || !matches!(record.on_this_boot(), Ok(true))
+                {
+                    return presence;
+                }
+                match self.has_pending_monitor(&run, &record) {
+                    Ok(true) => Presence::Retiring,
+                    Ok(false) => Presence::Absent,
+                    Err(d) => Presence::Unknown(d.cause),
+                }
             }
-            Ok(Some(r)) => r.presence(),
             Ok(None) => Presence::Unknown(format!("run {run} has a lease but no launch record")),
             Err(d) => Presence::Unknown(d.cause.clone()),
         }
+    }
+
+    pub(crate) fn stage_launch(
+        &self,
+        run: &RunId,
+        record: &LaunchRecord,
+        end: std::time::Instant,
+    ) -> fast_gate_diag::Result<staged::Prepared> {
+        let (path, bytes) = self.launch_update(run, record)?;
+        staged::Prepared::new(path, bytes, end, false)
+    }
+
+    pub(crate) fn commit_launch(
+        &self,
+        _: &Admission,
+        registration: &Registration,
+        before: &LaunchRecord,
+        prepared: staged::Prepared,
+    ) -> fast_gate_diag::Result<staged::Installed> {
+        if self.registered_launch(registration)? != *before {
+            return Err(super::job_record::refused(
+                &registration.run,
+                "its launch changed during staging",
+            ));
+        }
+        prepared.check_parent(self.pinned("leases"))?;
+        prepared.install(true)
     }
 
     /// Writes `run`'s launch record, under the admission lock.
@@ -286,13 +324,22 @@ impl Store {
         run: &RunId,
         record: &LaunchRecord,
     ) -> fast_gate_diag::Result<()> {
-        let path = self.launch_path(run);
+        let (path, bytes) = self.launch_update(run, record)?;
         let tmp = self.dir("leases").join(format!(".launch-{run}"));
+        std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+    }
+
+    pub(crate) fn launch_update(
+        &self,
+        run: &RunId,
+        record: &LaunchRecord,
+    ) -> fast_gate_diag::Result<(PathBuf, Vec<u8>)> {
+        let path = self.launch_path(run);
         let mut record = record.clone();
         record.boot_id = Some(super::boot_id()?.to_owned());
         let bytes = serde_json::to_vec(&record).map_err(|e| io(&path, "written", &e.into()))?;
-        std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+        Ok((path, bytes))
     }
 
     /// Get the launch state of this registration only. No caller may update a successor's
@@ -308,7 +355,7 @@ impl Store {
         match (lease, record) {
             (Some(l), Some(r))
                 if r.on_this_boot()?
-                    && l.ticket.seq == registration.seq
+                    && l.ticket.registration() == *registration
                     && r.registered.is_none_or(|seq| seq == registration.seq) =>
             {
                 Ok(r)
@@ -327,7 +374,34 @@ impl Store {
         registration: &Registration,
         ack: &str,
     ) -> fast_gate_diag::Result<()> {
-        let mut record = self.registered_launch(registration)?;
+        let mut record = self.launch_for_ack(registration, ack)?;
+        record.stage = Stage::Ended;
+        self.write_launch(a, &registration.run, &record)
+    }
+
+    /// Close the exact pending creation after proving it cannot leave a slice behind.
+    pub(crate) fn finish_unstarted(
+        &self,
+        a: &Admission,
+        registration: &Registration,
+        ack: &str,
+    ) -> fast_gate_diag::Result<()> {
+        let mut record = self.launch_for_ack(registration, ack)?;
+        record.stage = Stage::Ended;
+        record.slice = None;
+        record.slice_dir = None;
+        record.scope = None;
+        record.slice_ownership = Default::default();
+        self.write_launch(a, &registration.run, &record)?;
+        self.confirm_monitor(a, ack)
+    }
+
+    pub(super) fn launch_for_ack(
+        &self,
+        registration: &Registration,
+        ack: &str,
+    ) -> fast_gate_diag::Result<LaunchRecord> {
+        let record = self.registered_launch(registration)?;
         if record.ack.as_deref() != Some(ack) {
             return Err(Box::new(Diagnostic::error(
                 &code::UNREADABLE_ENTRY,
@@ -337,8 +411,6 @@ impl Store {
                 ),
             )));
         }
-        record.stage = Stage::Ended;
-        self.write_launch(a, &registration.run, &record)?;
-        Ok(())
+        Ok(record)
     }
 }

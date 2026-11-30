@@ -1,0 +1,127 @@
+/* A libc-free x86-64 fixture for one file read, a scrubbed environment and a mount probe. */
+        .text
+        .globl _start
+_start:
+        cmpq $5, (%rsp)
+        je directory_probe
+        cmpq $4, (%rsp)
+        je statx_probe
+        cmpq $2, (%rsp)
+        je open
+        cmpq $3, (%rsp)
+        jne error
+        movq 24(%rsp), %rsi             /* second argument */
+        cmpb $47, (%rsi)               /* absolute literal probe */
+        je literal_probe
+        movq 40(%rsp), %rsi             /* first environment entry */
+        testq %rsi, %rsi
+        jz error
+        cmpq $0, 64(%rsp)               /* exact scrubbed environment */
+        jne error
+        leaq test_env(%rip), %rdi
+        movl $test_env_end-test_env, %ecx
+        repe cmpsb
+        jne error
+        movq 48(%rsp), %rsi
+        leaq test_locale(%rip), %rdi
+        movl $test_locale_end-test_locale, %ecx
+        repe cmpsb
+        jne error
+        movq 56(%rsp), %rsi
+        leaq test_zone(%rip), %rdi
+        movl $test_zone_end-test_zone, %ecx
+        repe cmpsb
+        jne error
+        subq $16, %rsp
+        movl $228, %eax                 /* clock_gettime */
+        xorl %edi, %edi                 /* CLOCK_REALTIME */
+        movq %rsp, %rsi
+        syscall
+        addq $16, %rsp
+        testq %rax, %rax
+        jne error
+open:
+        movq 16(%rsp), %rsi
+        movl $257, %eax                 /* openat */
+        movl $-100, %edi                /* AT_FDCWD */
+        xorl %edx, %edx                 /* O_RDONLY */
+        syscall
+        testq %rax, %rax
+        js error
+        movl %eax, %edi
+        leaq -8(%rsp), %rsi
+        movl $1, %edx
+        xorl %eax, %eax                 /* read */
+        syscall
+        cmpq $1, %rax
+        jne error
+        xorl %edi, %edi
+        cmpb $33, -8(%rsp)
+        sete %dil
+        jmp done
+error:
+        movl $2, %edi
+done:
+        movl $60, %eax                  /* exit */
+        syscall
+literal_probe:
+        leaq expected_literal(%rip), %rdi
+        movl $expected_literal_end-expected_literal, %ecx
+        repe cmpsb
+        jne error
+        jmp open
+directory_probe:
+        movq 16(%rsp), %rsi
+        movl $257, %eax                 /* openat */
+        movl $-100, %edi                /* AT_FDCWD */
+        movl $0x10000, %edx             /* O_DIRECTORY */
+        syscall
+        testq %rax, %rax
+        js error
+        movl %eax, %edi
+        subq $256, %rsp
+        movq %rsp, %rsi
+        movl $256, %edx
+        movl $217, %eax                 /* getdents64 */
+        syscall
+        testq %rax, %rax
+        jle error
+        xorl %edi, %edi
+        jmp done
+statx_probe:
+        subq $256, %rsp
+        movl $332, %eax                 /* statx */
+        movl $-100, %edi                /* AT_FDCWD */
+        leaq cwd(%rip), %rsi
+        xorl %edx, %edx
+        movl $0x4000, %r10d             /* STATX_MNT_ID_UNIQUE */
+        movq %rsp, %r8
+        syscall
+        testq %rax, %rax
+        jnz error
+        testl $0x4000, (%rsp)
+        jz error
+        movl $1, %eax                   /* write mount ID to stdout */
+        movl $1, %edi
+        leaq 144(%rsp), %rsi
+        movl $8, %edx
+        syscall
+        cmpq $8, %rax
+        jne error
+        xorl %edi, %edi
+        jmp done
+        .section .rodata
+cwd:
+        .asciz "."
+expected_literal:
+        .asciz "/physical-cache-fixture/input"
+expected_literal_end:
+test_env:
+        .asciz "FAST_GATE_TEST_VALUE=bound"
+test_env_end:
+test_locale:
+        .asciz "LC_ALL=C"
+test_locale_end:
+test_zone:
+        .asciz "TZ=UTC0"
+test_zone_end:

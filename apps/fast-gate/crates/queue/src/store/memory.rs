@@ -369,7 +369,10 @@ impl Store {
             )));
         }
         let scan = self.scan()?;
-        disk.check(crate::disk::registered_policies(&scan.leases, registration))?;
+        disk.check_with(
+            crate::disk::registered_policies(&scan.leases, registration),
+            &scan.disk_reserves,
+        )?;
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
         let reserve = kept
             .map(|k| k.floor.max(k.memory))

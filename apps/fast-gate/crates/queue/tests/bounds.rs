@@ -50,6 +50,7 @@ fn request(run: &str, threads: u32, memory: u64) -> Request {
             threads_min: threads,
             threads_max: threads,
             memory,
+            temp: None,
             slots: Default::default(),
             locks: Default::default(),
             alone: false,
@@ -106,8 +107,12 @@ fn wait_then(change: impl FnOnce(&Path)) -> fast_gate_diag::Diagnostic {
 
 #[test]
 fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
-    let d =
-        wait_then(|cg| std::fs::write(cg.join("memory.max"), format!("{GIB}\n")).expect("lowered"));
+    let d = wait_then(|cg| {
+        // A real cgroup exposes a complete limit value to each concurrent reader.
+        let _ =
+            fast_gate_home::atomic::write(&cg.join("memory.max"), format!("{GIB}\n").as_bytes())
+                .expect("publish the lowered limit");
+    });
     assert_eq!(d.code.id, code::NEVER_FITS.id, "{}", d.cause);
 }
 

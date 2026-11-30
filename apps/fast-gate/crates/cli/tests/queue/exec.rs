@@ -1,9 +1,392 @@
 //! `queue exec`: the width it passes down, what it reports, and the run's slice.
 
 use super::*;
+use crate::common::interrupt::RefusedStop;
 use crate::common::{code, stderr, stdout};
+use fast_gate_queue::RunId;
 use serde_json::Value;
 use std::time::Duration;
+
+#[test]
+fn an_interrupt_during_owned_setup_never_spawns_the_payload() {
+    use crate::common::interrupt::interrupt_at_barrier;
+    use fast_gate_queue::{Store, TreeState};
+    use std::os::unix::fs::PermissionsExt;
+
+    if crate::common::guard_off() {
+        return;
+    }
+    let s = sample();
+    let root = s.dir.path();
+    let shim = root.join("busctl");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+case " $* " in
+  *' StartTransientUnit '*)
+    PATH="$FG_REAL_PATH" busctl "$@" || exit $?
+    touch created
+    for attempt in $(seq 1 300); do
+      if [ -f release-create ]; then exit 0; fi
+      sleep 0.02
+    done
+    exit 42 ;;
+esac
+PATH="$FG_REAL_PATH" exec busctl "$@"
+"#,
+    )
+    .expect("write manager shim");
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    let real = std::env::var("PATH").expect("PATH");
+    let path = format!("{}:{real}", root.display());
+    let out = interrupt_at_barrier(
+        s.command()
+            .args([
+                "queue",
+                "exec",
+                "--json",
+                "--edit",
+                "--run",
+                "setup-interrupt",
+                "--memory",
+                "64MiB",
+                "--",
+                "touch",
+                "payload-ran",
+            ])
+            .env("PATH", path)
+            .env("FG_REAL_PATH", real),
+        &root.join("created"),
+        || std::fs::write(root.join("release-create"), "").expect("release the manager response"),
+    );
+    assert_eq!(code(&out), 130, "{}{}", stdout(&out), stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one report");
+    assert_eq!(doc["exec"]["ended"], "not-run", "{doc}");
+    assert!(!root.join("payload-ran").exists());
+    let store = Store::at(&s.runtime().join("fastgate/queue")).expect("private queue");
+    let run = RunId::new("setup-interrupt").expect("run ID");
+    assert_eq!(store.tree(&run).expect("tree"), TreeState::Exited);
+    assert!(
+        !store
+            .scan()
+            .unwrap()
+            .leases
+            .iter()
+            .any(|lease| lease.lease.run() == &run)
+    );
+}
+
+const PENDING_SCOPE_RUN: &str = "pending-scope";
+const PENDING_SCOPE_ARGS: &[&str] = &[
+    "queue",
+    "exec",
+    "--json",
+    "--edit",
+    "--run",
+    PENDING_SCOPE_RUN,
+    "--memory",
+    "64MiB",
+];
+
+fn pending_scope_args(wait: &[&'static str]) -> Vec<&'static str> {
+    [
+        PENDING_SCOPE_ARGS,
+        wait,
+        &["--", "touch", "scope-payload-ran"],
+    ]
+    .concat()
+}
+
+fn pending_scope() -> RefusedStop {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = RefusedStop::new(sample());
+    let shim = fx.sample.dir.path().join("systemctl");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+case " $* " in
+  *' -p ControlGroup -p ControlGroupId -p InvocationID -- '*.scope' ')
+    if [ ! -f scope-probed ]; then
+        printf '%s\n' "$SYSTEMD_BUS_TIMEOUT" > scope-first-budget
+        touch scope-probed
+    fi
+    reply=$(PATH="$FG_REAL_PATH" systemctl "$@") || exit "$?"
+    printf '%s\n' "$reply" | sed 's/^InvocationID=.*/InvocationID=/'
+    exit $? ;;
+esac
+PATH="$FG_REAL_PATH" exec systemctl "$@"
+"#,
+    )
+    .expect("write the invocation shim");
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    fx
+}
+
+fn start_pending_scope(fx: &RefusedStop, wait: &[&'static str]) -> Bg {
+    Bg::spawn(
+        &fx.sample,
+        &pending_scope_args(wait),
+        &fx.env(),
+        std::process::Stdio::null(),
+        None,
+    )
+}
+
+fn await_scope_probe(fx: &RefusedStop) {
+    let ready = fx.sample.dir.path().join("scope-probed");
+    let end = Instant::now() + Duration::from_secs(12);
+    while !ready.exists() {
+        assert!(Instant::now() < end, "the launcher never probed its scope");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn scope_probe_ack(fx: &RefusedStop, run: &RunId) -> String {
+    let store = fx.store();
+    let record = store
+        .launch_record(run)
+        .expect("launch lookup")
+        .expect("record");
+    let ack = store
+        .root()
+        .join("launch")
+        .join(record.ack.expect("acknowledgement"));
+    let end = Instant::now() + Duration::from_secs(4);
+    loop {
+        let text = std::fs::read_to_string(&ack).expect("read acknowledgement");
+        if let Some(line) = text
+            .lines()
+            .find(|line| *line == "cancelled" || line.starts_with("failed "))
+        {
+            return line.to_owned();
+        }
+        assert!(Instant::now() < end, "scope polling did not finish: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn assert_scope_probe_retired(fx: &RefusedStop, run: &RunId) {
+    use fast_gate_queue::TreeState;
+
+    let store = fx.store();
+    assert!(!fx.sample.dir.path().join("scope-payload-ran").exists());
+    assert!(
+        fx.assert_retirement_pending(run) > 0,
+        "an unproved slice stays charged"
+    );
+
+    let end = Instant::now() + Duration::from_secs(5);
+    while store.tree(run).expect("tree") != TreeState::Exited {
+        assert!(
+            Instant::now() < end,
+            "the cleaner did not retire the owned slice"
+        );
+        store.cleanup();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = pending_scope();
+    let began = Instant::now();
+    let mut starter = start_pending_scope(&fx, &["--no-wait"]);
+    await_scope_probe(&fx);
+    let limit = std::fs::read_to_string(fx.sample.dir.path().join("scope-first-budget"))
+        .expect("first manager call's deadline");
+    let micros = limit
+        .trim()
+        .strip_suffix("us")
+        .and_then(|value| value.parse::<u64>().ok());
+    assert!(
+        micros.is_some_and(|value| (1..=20_000_000).contains(&value)),
+        "{limit}"
+    );
+    assert_eq!(starter.ends(Duration::from_secs(24)), Some(3));
+    let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
+    let terminal = scope_probe_ack(&fx, &run);
+    assert!(began.elapsed() < Duration::from_secs(28), "{terminal}");
+    assert!(
+        terminal == "cancelled" || terminal.contains("start deadline expired"),
+        "{terminal}"
+    );
+    assert_scope_probe_retired(&fx, &run);
+}
+
+#[test]
+fn a_cancel_mark_stops_missing_scope_invocation_probes() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = pending_scope();
+    let mut starter = start_pending_scope(&fx, &[]);
+    await_scope_probe(&fx);
+    let cancel = fx.sample.run(&["queue", "cancel", PENDING_SCOPE_RUN]);
+    assert_eq!(code(&cancel), 0, "{}", stderr(&cancel));
+    assert_eq!(starter.ends(Duration::from_secs(6)), Some(3));
+    let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
+    assert_eq!(scope_probe_ack(&fx, &run), "cancelled");
+    assert_scope_probe_retired(&fx, &run);
+}
+
+#[test]
+fn foreground_interrupt_stops_missing_scope_invocation_probes() {
+    use crate::common::interrupt::interrupt_when_ready;
+
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = pending_scope();
+    let out = interrupt_when_ready(
+        fx.sample
+            .command()
+            .args(pending_scope_args(&[]))
+            .envs(fx.env()),
+        &fx.sample.dir.path().join("scope-probed"),
+    );
+    assert_eq!(code(&out), 130, "{}", stdout(&out));
+    let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
+    assert_eq!(scope_probe_ack(&fx, &run), "cancelled");
+    assert_scope_probe_retired(&fx, &run);
+}
+
+#[test]
+fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
+    use crate::common::interrupt::interrupt_when_ready;
+    use fast_gate_queue::{Store, TreeState};
+
+    let s = sample();
+    let out = interrupt_when_ready(
+        s.command().args([
+            "queue",
+            "exec",
+            "--json",
+            "--edit",
+            "--run",
+            "interrupt",
+            "--memory",
+            "8MiB",
+            "--",
+            "sh",
+            "-c",
+            "echo before-interrupt; touch ready; exec sleep 60",
+        ]),
+        &s.dir.path().join("ready"),
+    );
+    assert_eq!(code(&out), 130, "{}", stdout(&out));
+    assert!(stderr(&out).is_empty(), "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
+    assert_eq!(doc["ok"], false);
+    assert_eq!(doc["exec"]["ended"], "cancelled", "{doc}");
+    let log = doc["exec"]["output"].as_str().expect("captured log");
+    assert_eq!(
+        std::fs::read_to_string(log).expect("finished log"),
+        "before-interrupt\n"
+    );
+    conforms(&s, &["queue", "exec"], &doc);
+    let store = Store::at(&s.runtime().join("fastgate/queue")).expect("private queue");
+    let run = RunId::new("interrupt").expect("run ID");
+    assert_eq!(store.tree(&run).expect("tree verdict"), TreeState::Exited);
+}
+
+#[test]
+fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
+    use crate::common::interrupt::interrupt_when_ready;
+
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = RefusedStop::new(sample());
+    let s = &fx.sample;
+    let out = interrupt_when_ready(
+        s.command()
+            .args([
+                "queue",
+                "exec",
+                "--json",
+                "--edit",
+                "--run",
+                "interrupt-refused",
+                "--memory",
+                "8MiB",
+                "--",
+                "sh",
+                "-c",
+                "echo before-refusal; touch ready; exec sleep 60",
+            ])
+            .envs(fx.env()),
+        &s.dir.path().join("ready"),
+    );
+    let text = stdout(&out);
+    assert_eq!(code(&out), 130, "{text}");
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
+    assert_eq!(doc["ok"], false);
+    assert!(text.contains("retirement was not proved"), "{doc}");
+    let log = doc["output"]
+        .as_str()
+        .expect("interrupted report retains the log");
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "before-refusal\n");
+    conforms(s, &["queue", "exec"], &doc);
+    let run = RunId::new("interrupt-refused").expect("run ID");
+    assert!(fx.assert_retirement_pending(&run) > 0);
+}
+
+#[test]
+fn interrupting_an_inherited_exec_spares_its_enclosing_run() {
+    let s = sample();
+    let helper = std::env::current_exe().expect("queue test binary");
+    let out = s.run_env(
+        &[
+            "queue",
+            "exec",
+            "--edit",
+            "--memory",
+            "64MiB",
+            "--",
+            helper.to_str().expect("test binary path"),
+            "--exact",
+            "queue::exec::inherited_interrupt_child",
+            "--nocapture",
+        ],
+        &[("FG_TEST_INHERITED_INTERRUPT", "1")],
+    );
+    assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
+    assert!(s.dir.path().join("enclosing-finished").exists());
+}
+
+#[test]
+fn inherited_interrupt_child() {
+    if std::env::var_os("FG_TEST_INHERITED_INTERRUPT").is_none() {
+        return;
+    }
+    // This helper runs inside the enclosing lease and is the foreground child's parent.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
+    command.args([
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "8MiB",
+        "--",
+        "sh",
+        "-c",
+        "touch nested-ready; exec sleep 60",
+    ]);
+    let out = crate::common::interrupt::interrupt_when_ready(
+        &mut command,
+        std::path::Path::new("nested-ready"),
+    );
+    assert_eq!(code(&out), 130, "{}{}", stdout(&out), stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one nested report");
+    assert_eq!(doc["exit_code"], 130, "{doc}");
+    assert_eq!(doc["exec"]["ended"], "cancelled", "{doc}");
+    std::fs::write("enclosing-finished", "").expect("enclosing process survived");
+}
 
 #[test]
 fn exec_passes_the_lease_width_down() {
@@ -188,23 +571,13 @@ fn a_run_inside_a_lease_takes_no_second_share() {
 fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let s = sample();
     let mut full = fill(&s);
+    // Crash a supervised run with an owned slice. Pending creation has its own recovery tests.
+    launched(&s, "full");
     let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
-    let named = Instant::now() + Duration::from_secs(10);
-    let slice = loop {
-        let doc: Value =
-            serde_json::from_slice(&std::fs::read(&record).expect("the launch record"))
-                .expect("JSON");
-        if let Some(dir) = doc["slice_dir"].as_str() {
-            break std::path::PathBuf::from(dir);
-        }
-        assert!(Instant::now() < named, "the run never got a slice: {doc}");
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    // The record names the slice before systemd makes it.
-    let end = Instant::now() + Duration::from_secs(5);
-    while !slice.exists() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let doc: Value =
+        serde_json::from_slice(&std::fs::read(&record).expect("the launch record")).expect("JSON");
+    assert_eq!(doc["slice_ownership"]["kind"], "owned");
+    let slice = std::path::PathBuf::from(doc["slice_dir"].as_str().expect("the run's slice"));
     assert!(slice.exists(), "{}", slice.display());
     full.crash();
     assert!(
@@ -611,6 +984,48 @@ fn a_run_gets_a_private_tmpdir_that_is_measured_and_removed() {
     let path = std::path::Path::new(path.trim());
     assert!(path.starts_with("/tmp"));
     assert!(!path.exists(), "{path:?} survived retirement");
+}
+
+#[test]
+fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
+    let s = super::sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--json",
+        "--",
+        "sh",
+        "-ec",
+        r#"printf '%s\n' "$TMPDIR" > temp-location
+           mkdir -m 000 "$TMPDIR/private""#,
+    ]);
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}");
+    let result: Value = serde_json::from_str(&text).expect("report");
+    assert_eq!(result["exec"]["exit_code"], 0, "{result}");
+    let tmpfs = &result["exec"]["tmpfs"];
+    let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
+    let root = path.trim();
+    let note = &tmpfs["unmeasured"][0];
+    assert_eq!(note["kind"], "tmpdir", "{result}");
+    assert_eq!(note["root"], root, "{result}");
+    assert_eq!(
+        note["first_unreadable_path"],
+        format!("{root}/private"),
+        "{result}"
+    );
+    let charged = note["charged_bytes"].as_u64().expect("memory charge");
+    assert!(
+        charged >= tmpfs["tmpdir_limit_bytes"].as_u64().expect("cap"),
+        "{result}"
+    );
+    assert!(
+        !std::path::Path::new(root).exists(),
+        "{root} survived retirement"
+    );
 }
 
 #[test]

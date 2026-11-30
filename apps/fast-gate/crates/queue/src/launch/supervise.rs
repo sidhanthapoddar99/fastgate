@@ -180,6 +180,12 @@ impl Supervisor<'_> {
                 return Ok(Some(Signal::KILL));
             }
         }
+        if let Some(output) = &mut self.resources.output
+            && let Err(why) = output.sample()
+        {
+            self.note(&format!("retired {why}"));
+            return Ok(Some(Signal::KILL));
+        }
         if self.asked.load(Ordering::Relaxed)
             || self
                 .store
@@ -230,12 +236,28 @@ impl Supervisor<'_> {
             }
         };
         if let Some(temp) = self.resources.temp.take() {
-            match temp.finish() {
-                Ok(usage) => self.note(&usage.line()),
+            match temp
+                .finish()
+                .and_then(|usage| usage.line().map_err(Into::into))
+            {
+                Ok(line) => self.note(&line),
                 Err(e) => self.trouble(&format!(
                     "private RAM temporary space could not be cleaned: {e}"
                 )),
             }
+        }
+        if self.call.tree != Tree::Child
+            && let Err(fault) = self.store.verify_output_inputs(
+                &self.call.registration,
+                crate::store::InputCheck::Retirement,
+            )
+        {
+            self.note(&format!("retired {}", fault.cause));
+        }
+        if let Some(output) = self.resources.output.take()
+            && let Err(why) = output.finish(self.store, &self.call.registration)
+        {
+            self.note(&format!("retired {why}"));
         }
         if let Some(units) = self.resources.units.take() {
             for unit in units {

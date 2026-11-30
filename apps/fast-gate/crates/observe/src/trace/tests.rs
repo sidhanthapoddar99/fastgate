@@ -6,6 +6,37 @@ fn parse(trace: &str) -> Parsed {
 }
 
 #[test]
+fn protected_tracing_requires_the_exact_payload_transition() {
+    let read = |input: &str| {
+        decode(
+            Cursor::new(input),
+            Path::new("/p"),
+            None,
+            Some(("/helper".into(), "/p/program".into())),
+            false,
+        )
+    };
+    let setup = "1 execve(\"/helper\", [...], 0x0) = 0\n\
+                 1 seccomp(0, 0, 0) = 0\n";
+    let payload = "1 execve(\"/p/program\", [...], 0x0) = 0\n";
+    let end = "1 +++ exited with 0 +++\n";
+    let okay = read(&format!("{setup}{payload}{end}"));
+    assert!(okay.faults.is_empty());
+    assert!(
+        okay.accesses
+            .iter()
+            .any(|seen| seen.path == Path::new("/p/program"))
+    );
+    for event in ["", "1 execve(\"/p/other\", [...], 0x0) = 0\n"] {
+        assert!(
+            read(&format!("{setup}{event}{end}"))
+                .faults
+                .contains(&Unkeyable::IncompleteTrace)
+        );
+    }
+}
+
+#[test]
 fn children_and_resumed_syscalls_keep_each_kind() {
     let parsed = parse(concat!(
         "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
@@ -60,6 +91,38 @@ fn children_and_resumed_syscalls_keep_each_kind() {
         None,
         Present
     ));
+}
+
+#[test]
+fn failed_descriptor_listing_has_an_unknown_outcome() {
+    let parsed = parse(concat!(
+        "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
+        "1 getdents64(4</p/assets>, 0x0, 4096) = -1 EIO (Input/output error)\n",
+        "1 +++ exited with 0 +++\n",
+    ));
+    assert!(parsed.accesses.contains(&Access {
+        kind: InputKind::DirectoryListing,
+        path: "/p/assets".into(),
+        resolved: Some("/p/assets".into()),
+        presence: Presence::Unknown,
+    }));
+}
+
+#[test]
+fn a_failed_read_without_a_resolved_path_still_blocks_credit() {
+    for event in [
+        "1 getdents64(4, 0x0, 4096) = -1 EBADF (Bad file descriptor)",
+        "1 getdents64(4</p/assets (deleted)>, 0x0, 4096) = -1 EIO (Input/output error)",
+        "1 read(4, 0x0, 512) = -1 EBADF (Bad file descriptor)",
+    ] {
+        let parsed = parse(&format!(
+            "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n{event}\n1 +++ exited with 0 +++\n"
+        ));
+        assert!(
+            parsed.faults.contains(&Unkeyable::UnverifiedDescriptor),
+            "{event}"
+        );
+    }
 }
 
 #[test]
@@ -162,5 +225,88 @@ fn a_private_output_is_not_an_input_but_an_earlier_read_is() {
             .accesses
             .iter()
             .all(|entry| entry.path != Path::new("/scratch/new"))
+    );
+}
+
+#[test]
+fn the_prepare_trace_records_denials_descriptor_writes_and_metadata_mutations() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/sh\", [...], 0x0) = 0\n",
+            "1 openat(AT_FDCWD</p>, \"outside\", O_WRONLY|O_CREAT, 0666) = -1 EACCES (Permission denied)\n",
+            "1 openat(AT_FDCWD</p>, \"private/from-link\", O_RDWR) = 3</outside/link-target>\n",
+            "1 fchmod(3</outside/link-target>, 0600) = 0\n",
+            "1 utimensat(AT_FDCWD</p>, \"metadata\", NULL, 0) = 0\n",
+            "1 fsetxattr(4</elsewhere>, \"user.name\", \"\", 0, 0) = 0\n",
+            "1 rename(\"private/from\", \"private/to\") = 0\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        None,
+        true,
+    );
+    assert!(parsed.matches_exit(Some(0)));
+    assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
+    assert_eq!(
+        parsed.writes.unwrap().paths,
+        [
+            "/p/outside",
+            "/p/private/from-link",
+            "/outside/link-target",
+            "/p/metadata",
+            "/elsewhere",
+            "/p/private/from",
+            "/p/private/to",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+    );
+}
+
+#[test]
+fn a_vfork_child_keeps_its_inherited_path_for_relative_metadata_writes() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/sh\", [...], 0x0) = 0\n",
+            "1 vfork( <unfinished ...>\n",
+            "2 execve(\"/usr/bin/chmod\", [...], 0x0 <unfinished ...>\n",
+            "1 <... vfork resumed>) = 2\n",
+            "2 <... execve resumed>) = 0\n",
+            "2 chmod(\"outside\", 0600) = 0\n",
+            "2 +++ exited with 0 +++\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        None,
+        true,
+    );
+    assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
+    assert_eq!(
+        parsed.writes.unwrap().paths,
+        [PathBuf::from("/p/outside")].into()
+    );
+}
+
+#[test]
+fn a_transient_link_leaves_a_named_metadata_write_unbound() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/sh\", [], 0x0) = 0\n",
+            "1 symlink(\"/outside\", \"/p/private/alias\") = 0\n",
+            "1 chmod(\"/p/private/alias\", 0600) = 0\n",
+            "1 unlink(\"/p/private/alias\") = 0\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        None,
+        true,
+    );
+    assert_eq!(
+        parsed.writes.unwrap().unstable_metadata_path(),
+        Some(Path::new("/p/private/alias"))
     );
 }

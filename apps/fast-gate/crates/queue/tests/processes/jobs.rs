@@ -26,7 +26,9 @@ fn an_activated_job_ledger_holds_the_real_lease_through_worker_retirement() {
     let Launch::Started(started) = lease
         .launch_with_memory_wait(
             &["touch".into(), "payload-ran".into()],
-            fast_gate_queue::launch::StartWait::Until(deadline),
+            fast_gate_queue::launch::StartWait::Until(
+                fast_gate_process::deadline::MonotonicDeadline::from_instant(deadline).unwrap(),
+            ),
             |proc| {
                 proc.current_dir(dir.path());
             },
@@ -260,3 +262,8 @@ fn a_closed_invocation_cannot_grant_a_stalled_job_or_block_its_peer() {
 }
 
 mod handoff;
+mod ready;
+
+mod outputs;
+
+pub(crate) use outputs::{abandon_output_fixture, verify_output_fixture};

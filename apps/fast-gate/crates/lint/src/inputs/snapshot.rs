@@ -47,6 +47,10 @@ impl Snapshot {
         self.0.get(path).is_some_and(Option::is_some)
     }
 
+    pub(super) fn expected(&self, path: &str) -> Option<&Option<Identity>> {
+        self.0.get(path)
+    }
+
     pub fn changed_since(&self, earlier: &Snapshot) -> Vec<&str> {
         self.0
             .iter()

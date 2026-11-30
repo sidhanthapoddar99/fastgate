@@ -1,56 +1,142 @@
-//! Refuse mypy's report destinations from its configuration before launching it.
+//! Inspect mypy settings that can introduce side effects or unreported runtime inputs.
 
 use fast_gate_home::regular;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAX_CONFIG: usize = 4 * 1024 * 1024;
 
-pub fn check_mypy(root: &Path, configs: &BTreeSet<String>) -> Result<(), String> {
+pub(crate) enum MypyFault {
+    Report(String),
+    Unverified(String),
+}
+
+pub(crate) fn check_mypy(
+    root: &Path,
+    cwd: &Path,
+    configs: &BTreeSet<String>,
+) -> Result<BTreeSet<PathBuf>, MypyFault> {
+    let mut paths = BTreeSet::new();
     for config in configs {
         let path = root.join(config);
-        let bytes = regular::read(&path, MAX_CONFIG)
-            .map_err(|_| format!("`{config}` could not be checked for report settings"))?;
+        let unreadable =
+            || MypyFault::Unverified(format!("`{config}` could not be checked for mypy settings"));
+        let bytes = regular::read(&path, MAX_CONFIG).map_err(|_| unreadable())?;
         let Some(bytes) = bytes else { continue };
-        let text =
-            std::str::from_utf8(&bytes).map_err(|_| format!("`{config}` is not a UTF-8 config"))?;
-        let writes = if path.extension().is_some_and(|ext| ext == "toml") {
-            toml_writes(text)
+        let text = std::str::from_utf8(&bytes).map_err(|_| unreadable())?;
+        let values = if path.extension().is_some_and(|ext| ext == "toml") {
+            let table = toml::from_str::<toml::Table>(text).map_err(|_| unreadable())?;
+            toml_paths(config, &table)?
         } else {
-            ini_writes(text)
+            inspect(config, ini_keys(text))?;
+            ini_paths(text)
         };
-        if writes {
-            return Err(format!("`{config}` configures a mypy report output"));
+        for value in values {
+            paths.insert(literal_path(&path, cwd, &value).ok_or_else(unreadable)?);
+        }
+    }
+    Ok(paths)
+}
+
+fn toml_paths(config: &str, table: &toml::Table) -> Result<Vec<String>, MypyFault> {
+    let Some(mypy) = table
+        .get("tool")
+        .and_then(|t| t.get("mypy"))
+        .and_then(toml::Value::as_table)
+    else {
+        return Ok(Vec::new());
+    };
+    inspect(config, mypy.keys().map(String::as_str))?;
+    let Some(value) = mypy.get("mypy_path") else {
+        return Ok(Vec::new());
+    };
+    if let Some(value) = value.as_str() {
+        return Ok(split_paths(value).collect());
+    }
+    value
+        .as_array()
+        .and_then(|values| {
+            values
+                .iter()
+                .map(|value| value.as_str().map(|text| text.trim().to_owned()))
+                .collect()
+        })
+        .ok_or_else(|| MypyFault::Unverified(format!("`{config}` has an unreadable mypy_path")))
+}
+
+fn inspect<'a>(config: &str, keys: impl IntoIterator<Item = &'a str>) -> Result<(), MypyFault> {
+    for key in keys {
+        if key.eq_ignore_ascii_case("plugins") {
+            return Err(MypyFault::Unverified(format!(
+                "`{config}` configures mypy plugins whose runtime inputs cannot be verified"
+            )));
+        }
+        if report_key(&key.to_ascii_lowercase()) {
+            return Err(MypyFault::Report(format!(
+                "`{config}` configures a mypy report output"
+            )));
         }
     }
     Ok(())
 }
 
-fn toml_writes(text: &str) -> bool {
-    let Ok(table) = toml::from_str::<toml::Table>(text) else {
-        return false;
-    };
-    table
-        .get("tool")
-        .and_then(|tool| tool.get("mypy"))
-        .and_then(toml::Value::as_table)
-        .is_some_and(|mypy| mypy.keys().any(|key| report_key(key)))
+fn ini_keys(text: &str) -> impl Iterator<Item = &str> {
+    // ConfigParser accepts indented assignments and default values inherited by [mypy].
+    // Watch all assignments since a plugin can read and import files outside the source graph.
+    ini_lines(text)
+        .filter_map(|line| {
+            line.trim()
+                .split_once(['=', ':'])
+                .map(|(key, _)| key.trim())
+        })
+        .filter(|key| !key.starts_with('['))
 }
 
-fn ini_writes(text: &str) -> bool {
-    let mut active = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            active = line.starts_with("[mypy]") || line.starts_with("[DEFAULT]");
-        } else if active
-            && line
-                .split_once(['=', ':'])
-                .is_some_and(|(key, _)| report_key(&key.trim().to_ascii_lowercase()))
-        {
-            return true;
+fn ini_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| {
+        let trimmed = line.trim_start();
+        !trimmed.is_empty() && !trimmed.starts_with(['#', ';'])
+    })
+}
+
+fn ini_paths(text: &str) -> Vec<String> {
+    let mut lines = ini_lines(text).peekable();
+    let mut paths = Vec::new();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let Some((key, value)) = trimmed.split_once(['=', ':']) else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("mypy_path") {
+            continue;
         }
+        let indent = line.len() - trimmed.len();
+        let mut value = value.to_owned();
+        while let Some(line) = lines.next_if(|line| line.len() - line.trim_start().len() > indent) {
+            value.push('\n');
+            value.push_str(line.trim());
+        }
+        paths.extend(split_paths(&value));
     }
-    false
+    paths
+}
+
+fn split_paths(value: &str) -> impl Iterator<Item = String> {
+    value.split([',', ':']).map(|path| path.trim().to_owned())
+}
+
+fn literal_path(config: &Path, cwd: &Path, path: &str) -> Option<PathBuf> {
+    let config_dir = config.parent()?.to_str()?;
+    let path = path
+        .replace("${MYPY_CONFIG_FILE_DIR}", config_dir)
+        .replace("$MYPY_CONFIG_FILE_DIR/", &format!("{config_dir}/"));
+    if path.contains(['$', '%', '\0', '\r', '\n']) {
+        return None;
+    }
+    if let Some(path) = path.strip_prefix("~/") {
+        return Some(PathBuf::from(std::env::var_os("HOME")?).join(path));
+    }
+    (!path.starts_with('~')).then(|| cwd.join(path))
 }
 
 fn report_key(key: &str) -> bool {

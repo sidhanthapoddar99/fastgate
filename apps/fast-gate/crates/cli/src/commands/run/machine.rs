@@ -10,8 +10,11 @@ mod jobs;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Home, ProjectId};
+use fast_gate_queue::builds::Budget;
 use fast_gate_queue::launch::StartWait;
-use fast_gate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
+use fast_gate_queue::{
+    Ask, Class, Ended, Launch, Lease, Limits, Priority, Queue, Request, RunId, Wait,
+};
 use fast_gate_run::contract::Filter;
 use fast_gate_run::machine::{Machine, Need, Share};
 use std::fs::File;
@@ -56,6 +59,7 @@ impl Reserved {
     pub(super) fn build_cache(
         &self,
         home: &Path,
+        deadline: fast_gate_process::deadline::MonotonicDeadline,
     ) -> Result<fast_gate_queue::builds::Cache, String> {
         let global = fast_gate_config::load_global(home).map_err(|faults| {
             faults.first().map_or_else(
@@ -63,19 +67,28 @@ impl Reserved {
                 |fault| fault.cause.clone(),
             )
         })?;
-        let config = global.global.builds;
-        if config.ram_budget.is_none() {
-            return Err("no machine RAM build budget is set".into());
-        }
+        let limits = Limits::from_config(&global.global.reserve).map_err(|d| d.cause)?;
         let machine = fast_gate_queue::machine::probe().map_err(|d| d.cause)?;
-        let budget = config
-            .budget_bytes(machine.memory_total)
-            .ok_or("the machine RAM build budget is zero")?;
-        self.lease.ram_builds(budget)
+        let budget =
+            Budget::resolve(&global.global.builds, limits, &machine).map_err(|d| d.cause)?;
+        match budget {
+            Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
+            Budget::MachineDefault(0) => {
+                Err("the machine default leaves no RAM build budget".into())
+            }
+            _ => self.lease.ram_builds(budget.bytes(), deadline),
+        }
     }
 
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
+    }
+
+    pub(super) fn close_after_case_failure(
+        &self,
+        invocation: &fast_gate_queue::model::Registration,
+    ) -> fast_gate_diag::Result<()> {
+        self.lease.close_after_case_failure(invocation)
     }
 }
 
@@ -138,6 +151,10 @@ pub(super) struct Work<'a> {
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
     pub rerun: &'a str,
+    pub fail_fast: bool,
+    pub quiet: bool,
+    pub max_output: usize,
+    pub prepare_audit: bool,
 }
 
 pub(super) fn launch(
@@ -150,10 +167,16 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    if jobs::independent(ctx, &work) {
+    if work.prepare_audit || jobs::independent(ctx, home, &work) {
         return jobs::dispatch(ctx, home, queue, warnings, &work);
     }
-    let mut request = request(queue, &work, &mut warnings)?;
+    if let Some(why) = jobs::serial_reason(home, &work) {
+        warnings.push(Diagnostic::warning(
+            &fast_gate_diag::codes::run::SERIAL_PARTS,
+            why,
+        ));
+    }
+    let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -161,11 +184,6 @@ pub(super) fn launch(
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let (project, target, class) = (
-        request.project.clone(),
-        request.target.clone(),
-        request.class,
-    );
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |_| {})
         .map_err(queue_fault)?;
@@ -175,7 +193,7 @@ pub(super) fn launch(
     let mut peaks = vec![None; work.picked.targets.len()];
     let finished = match supervised(ctx, &mut lease, &output, &work, &mut peaks)? {
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
-        Supervised::UnprovedInterrupt(fault) => {
+        Supervised::Interrupted(fault) => {
             warnings.push(*fault);
             return Ok(Outcome::supervised(emit::failed(
                 ctx.json,
@@ -185,15 +203,6 @@ pub(super) fn launch(
             )));
         }
     };
-    if matches!(finished.0.ended, Ended::Exited(_))
-        && let Some(measured) = finished.0.measured
-        && let Err(d) = queue.store.record_run(&project, &target, class, measured)
-    {
-        warnings.push(Diagnostic {
-            severity: fast_gate_diag::Severity::Warning,
-            ..*d
-        });
-    }
     if matches!(finished.0.ended, Ended::Retired(_)) {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
@@ -209,8 +218,10 @@ pub(super) fn launch(
 fn request(
     queue: &Queue,
     work: &Work<'_>,
+    timing_key: Option<String>,
+    workload: Option<String>,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<Request, Failure> {
+) -> Result<(Request, Option<fast_gate_queue::history::WorkloadHistory>), Failure> {
     let project = work.project.as_str().to_owned();
     let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
         if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
@@ -224,43 +235,63 @@ fn request(
     } else {
         Class::Suite
     };
-    let target = match work.picked.targets.as_slice() {
+    let mut target = timing_key.unwrap_or_else(|| match work.picked.targets.as_slice() {
         [one] => format!("run:target:{one}"),
         _ => "run:targets".to_owned(),
-    };
+    });
+    if let [name] = work.picked.targets.as_slice() {
+        match work.loaded.config.runs[name].kind {
+            fast_gate_config::RunKind::Nextest(_) => target.push_str(":nextest"),
+            fast_gate_config::RunKind::CargoTest(_) => target.push_str(":cargo-test"),
+            _ => {}
+        }
+    }
+    let history = workload
+        .map(|digest| {
+            target.push(':');
+            target.push_str(&digest);
+            queue.store.workload_history(&project, &target, class)
+        })
+        .transpose()?;
     let budget = queue
         .limits
         .budget(&queue.machine()?)
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
-    let memory = queue
-        .store
-        .estimate(&project, &target, class)?
-        .map_or(FIRST_MEMORY, |e| e.memory.max(256 << 20))
-        .min(limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
-    Ok(Request {
-        run: RunId::new(work.run_id)?,
-        project,
-        target,
-        worktree: project::checkout_root(work.loaded)?,
-        class,
-        priority: Priority::Normal,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: u32::MAX,
-            memory,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
+    let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
+    let cold = FIRST_MEMORY.min(ceiling);
+    let (memory, temp) = history.as_ref().map_or(
+        (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
+        |history| history.resources(cold),
+    );
+    let memory = memory.max(256 << 20).min(ceiling);
+    Ok((
+        Request {
+            run: RunId::new(work.run_id)?,
+            project,
+            target,
+            worktree: project::checkout_root(work.loaded)?,
+            class,
+            priority: Priority::Normal,
+            ask: Ask {
+                threads_min: 1,
+                threads_max: u32::MAX,
+                memory,
+                temp: Some(temp),
+                slots: Default::default(),
+                locks: Default::default(),
+                alone: false,
+            },
+            cap,
+            checkout_cap,
         },
-        cap,
-        checkout_cap,
-    })
+        history,
+    ))
 }
 
 enum Supervised {
-    Ended(fast_gate_queue::Finished, bool),
-    UnprovedInterrupt(Box<Diagnostic>),
+    Ended(Box<fast_gate_queue::Finished>, bool),
+    Interrupted(Box<Diagnostic>),
 }
 
 fn supervised(
@@ -274,25 +305,38 @@ fn supervised(
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    let Launch::Started(started) =
-        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+    let finished = lease
+        .launch_observed(&args, StartWait::For(timeout), &interrupt, |cmd| {
             cmd.stdout(out);
             if ctx.json {
                 cmd.stderr(std::process::Stdio::null());
             }
-        })?
-    else {
-        return Err(
-            Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
-        );
-    };
-    let finished = started.wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks));
+        })
+        .and_then(|launch| match launch {
+            Launch::Started(started) => started
+                .wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))
+                .map(Some),
+            Launch::Cancelled => Ok(None),
+        });
     let interrupted = interrupt.requested();
     match finished {
-        Err(fault) if interrupted => Ok(Supervised::UnprovedInterrupt(Box::new(
+        Ok(None)
+        | Ok(Some(fast_gate_queue::Finished {
+            ended: Ended::Cancelled(None),
+            ..
+        })) if interrupted => Ok(Supervised::Interrupted(Box::new(Diagnostic::error(
+            &code::CANCELLED,
+            "the run was interrupted before it started",
+        )))),
+        Err(fault) if interrupted => Ok(Supervised::Interrupted(Box::new(
             (*fault).note("the run was interrupted and retirement was not proved"),
         ))),
-        result => Ok(Supervised::Ended(result?, interrupted)),
+        result => {
+            let finished = result?.ok_or_else(|| {
+                Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started")
+            })?;
+            Ok(Supervised::Ended(Box::new(finished), interrupted))
+        }
     }
 }
 
@@ -323,11 +367,11 @@ fn finish<'a>(
                 let peak = peak.map_or_else(|| "unmeasured".to_owned(), fast_gate_queue::bytes);
                 d.notes.push(format!("target {target} peak {peak}"));
             }
-            if let Some(usage) = finished.temp {
+            if let Some(usage) = &finished.temp {
                 d.notes.push(usage.summary());
             }
             return Ok(Outcome::new()
-                .field("tmpfs", finished.temp)
+                .field("tmpfs", &finished.temp)
                 .diagnostics(warnings)
                 .diagnostic(d));
         }
@@ -362,7 +406,14 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(ctx.json, &ctx.path[0], printed, warnings, finished.temp).map(Outcome::supervised)
+    relay(
+        ctx.json,
+        &ctx.path[0],
+        printed,
+        warnings,
+        finished.temp.as_ref(),
+    )
+    .map(Outcome::supervised)
 }
 
 fn relay(
@@ -370,7 +421,7 @@ fn relay(
     command: &str,
     mut printed: Printed,
     warnings: Vec<Diagnostic>,
-    temp: Option<fast_gate_queue::launch::TempUsage>,
+    temp: Option<&fast_gate_queue::launch::TempUsage>,
 ) -> Result<Printed, Failure> {
     if !json {
         if let Some(usage) = temp {
@@ -415,7 +466,7 @@ fn queue_fault(d: Box<Diagnostic>) -> Failure {
     }
 }
 
-fn fault(why: impl Into<String>) -> Failure {
+pub(super) fn fault(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
 }
 

@@ -7,14 +7,19 @@ use fuser::BackgroundSession;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, FileType, Mode, OFlags, ResolveFlags, StatVfsMountFlags};
 use rustix::io::Errno;
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 mod removal;
 mod startup;
 #[cfg(test)]
 mod tests;
 use removal::Removal;
+pub(super) use startup::Bind;
+#[cfg(test)]
+pub(super) use startup::after_mount;
 pub use startup::{MountIntent, PublicationStartupError};
 
 pub(super) struct Mount {
@@ -39,9 +44,9 @@ impl Mount {
     pub fn publish_claimed(
         source: ReadOnlySource,
         intent: &MountIntent,
-        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+        bind: impl FnMut(Bind) -> io::Result<()>,
     ) -> io::Result<Self> {
-        startup::publish_claimed(source, intent, bind_base, |_| Ok(()))
+        startup::publish_claimed(source, intent, bind, |_| Ok(()))
     }
 
     pub fn identity(&self) -> RootIdentity {
@@ -60,17 +65,37 @@ impl Mount {
         let Phase::Active(root) = &self.phase else {
             return Err(Errno::STALE.into());
         };
-        let current = self.location.open_bound()?;
-        if read_only_identity(current)? != self.identity
-            || RootIdentity::read(root)? != self.identity
-        {
+        verify_root(self.location.open_bound()?, root, self.identity)
+    }
+
+    pub fn verify_name_before(&self, deadline: Instant) -> io::Result<()> {
+        let Phase::Active(root) = &self.phase else {
             return Err(Errno::STALE.into());
-        }
-        Ok(())
+        };
+        let root = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
+        let parent = rustix::io::fcntl_dupfd_cloexec(&self.location.base.parent, 0)?;
+        let name = self.location.base.name.clone();
+        let path = self.location.path.clone();
+        let identity = self.identity;
+        fast_gate_observe::probe::within(deadline, move || {
+            let current = open_bound(parent, &name, &path)?;
+            verify_root(current, root, identity)
+        })?
     }
 
     pub fn retire(&mut self) -> io::Result<()> {
         self.retire_with(Mountpoint::observe, helper::unmount)
+    }
+
+    #[cfg(test)]
+    pub(super) fn retire_after_observation(&mut self, check: impl FnOnce()) -> io::Result<()> {
+        let mut check = Some(check);
+        self.retire_with(Mountpoint::observe, |path| {
+            if let Some(check) = check.take() {
+                check();
+            }
+            helper::unmount(path)
+        })
     }
 
     fn retire_with(
@@ -120,19 +145,41 @@ impl Mountpoint {
         projection::publication_mount(&self.path, &self.base.parent, &self.label)
     }
 
-    fn open_bound(&self) -> io::Result<OwnedFd> {
-        let relative = fs::openat2(
-            &self.base.parent,
-            &self.base.name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )?;
-        if RootIdentity::read(open_mount(&self.path)?)? != RootIdentity::read(&relative)? {
-            return Err(Errno::STALE.into());
-        }
-        Ok(relative)
+    fn observe_before(&self, end: std::time::Instant) -> io::Result<Option<u64>> {
+        let path = self.path.clone();
+        let label = self.label.clone();
+        let parent = self.base.parent.try_clone()?;
+        let cutoff = crate::bounded_io::MonotonicDeadline::from_instant(end)
+            .ok_or(rustix::io::Errno::OVERFLOW)?;
+        crate::bounded_io::read_before(cutoff, move || {
+            projection::publication_mount(&path, &parent, &label)
+        })
     }
+
+    fn open_bound(&self) -> io::Result<OwnedFd> {
+        open_bound(&self.base.parent, &self.base.name, &self.path)
+    }
+}
+
+fn verify_root(current: impl AsFd, root: impl AsFd, identity: RootIdentity) -> io::Result<()> {
+    if read_only_identity(current)? != identity || RootIdentity::read(root)? != identity {
+        return Err(Errno::STALE.into());
+    }
+    Ok(())
+}
+
+fn open_bound(parent: impl AsFd, name: &OsStr, path: &Path) -> io::Result<OwnedFd> {
+    let relative = fs::openat2(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )?;
+    if RootIdentity::read(open_mount(path)?)? != RootIdentity::read(&relative)? {
+        return Err(Errno::STALE.into());
+    }
+    Ok(relative)
 }
 
 fn open_mount(path: &Path) -> io::Result<OwnedFd> {
@@ -146,16 +193,24 @@ fn open_mount(path: &Path) -> io::Result<OwnedFd> {
 }
 
 pub(in crate::lanes) fn recover_mount(
+    _controller: &crate::lanes::journal::LockedRoot,
     intent: &crate::lanes::journal::Object,
-    label: &str,
 ) -> io::Result<()> {
+    use crate::lanes::journal::Kind;
+    let (label, pending) = match &intent.kind {
+        Kind::Mount { label } => (label, false),
+        Kind::MountPending { label } => (label, true),
+        Kind::Stage => return Err(Errno::STALE.into()),
+    };
     let path = intent.parent.join(&intent.name);
     let parent = intent.open_parent()?;
     let observed = projection::publication_mount(&path, &parent, label)?;
     let Some(active) = observed else {
         return Ok(());
     };
-    verify_detach_identity(intent.provider, active)?;
+    if !pending {
+        verify_detach_identity(intent.provider, active)?;
+    }
     let result = helper::unmount(&path);
     if projection::publication_mount(&path, &parent, label)?.is_some() {
         return Err(result.err().unwrap_or_else(|| Errno::BUSY.into()));

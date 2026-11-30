@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod fence;
-mod identity;
+pub(super) mod identity;
 use fence::Fence;
 use identity::{Live, Stable};
 
 pub(super) const LEDGER: &str = "v2";
+pub(super) const OUTPUT_LEDGER: &str = "v3";
 const MANIFEST: &str = "jobs.activation";
 
 /// Access to the v2 ledger requires a verified legacy fence on every admission transaction.
@@ -23,13 +24,20 @@ const MANIFEST: &str = "jobs.activation";
 pub struct JobLedger {
     root: PathBuf,
     legacy: Store,
-    binding: Binding,
+    active: Activation,
     live: Live,
 }
 
 impl JobLedger {
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub(crate) fn root_id(&self) -> &str {
+        match &self.active {
+            Activation::Installing(binding) | Activation::Active(binding) => &binding.nonce,
+            Activation::Outputs(binding) => &binding.outputs.nonce,
+        }
     }
 
     pub(super) fn shared_root(&self) -> &Path {
@@ -56,16 +64,19 @@ impl JobLedger {
         Ok(a)
     }
 
+    pub(super) fn legacy_for_lock(&self) -> &Store {
+        &self.legacy
+    }
+
     pub(super) fn verify_active(&self) -> Result<()> {
         let paths = Paths::for_store(&self.legacy);
-        let expected = Activation::Active(self.binding.clone());
-        if paths.read()?.as_ref() != Some(&expected) {
+        if paths.read()?.as_ref() != Some(&self.active) {
             return Err(uncertain("the active job ledger manifest changed"));
         }
         if Live::read(&self.legacy, &self.root)? != self.live {
             return Err(uncertain("the open job ledger's directories were replaced"));
         }
-        Fence::new(&self.legacy, &self.binding)?.verify()
+        Fence::new(&self.legacy, self.active.fence_binding())?.verify()
     }
 
     /// Use the existing lease and launcher protocols inside the fenced ledger.
@@ -81,14 +92,84 @@ impl JobLedger {
         })
     }
 
+    pub(super) fn outputs_enabled(&self) -> bool {
+        matches!(&self.active, Activation::Outputs(_))
+    }
+
+    pub(super) fn require_outputs(&self, producer: &crate::model::RunId) -> Result<()> {
+        if self.outputs_enabled() {
+            Ok(())
+        } else {
+            Err(super::job_record::refused(
+                producer,
+                "the output ledger is not active",
+            ))
+        }
+    }
+
+    /// Drain the old planner before enabling durable output accounting.
+    pub fn activate_outputs(&self) -> Result<JobLedger> {
+        let Activation::Active(jobs) = &self.active else {
+            self.verify_active()?;
+            return Ok(self.clone());
+        };
+        self.verify_active()?;
+        let paths = Paths::for_store(&self.legacy);
+        let outputs = prepare_layout(&self.legacy, &paths.v3)?;
+        let ledger = self.legacy.job_ledger(
+            &paths,
+            Activation::Outputs(OutputBinding {
+                jobs: jobs.clone(),
+                outputs,
+            }),
+        )?;
+        let end = super::staged::deadline();
+        let bytes = encode(&paths.manifest, &ledger.active)?;
+        let transition = super::staged::Prepared::new(paths.manifest.clone(), bytes, end, false)?;
+        let a = self.admission_until(end)?;
+        self.require_idle_output_upgrade(&a)?;
+        if Live::read(&self.legacy, ledger.root())? != ledger.live {
+            return Err(uncertain("the staged output ledger was replaced"));
+        }
+        let parent = paths
+            .manifest
+            .parent()
+            .expect("the activation has a parent");
+        transition.check_parent(Some(super::identity(parent)?))?;
+        // Old v2 binaries reject the new manifest variant while still holding the common
+        // admission lock. Their existing handles also require the original exact manifest.
+        let installed = transition.install(true)?;
+        a.release()
+            .map_err(|e| io(&paths.manifest, "unlocked before flush", &e))?;
+        installed.sync()?;
+        ledger.verify_active()?;
+        Ok(ledger)
+    }
+
+    fn require_idle_output_upgrade(&self, _: &Admission) -> Result<()> {
+        let current = self.store()?;
+        let scan = current.scan()?;
+        if let Some(run) = scan.leases.first() {
+            return Err(uncertain(&format!(
+                "format 2 still holds the lease {}",
+                run.lease.run()
+            )));
+        }
+        if !scan.retiring.is_empty() || scan.damaged.iter().any(|entry| entry.lease) {
+            return Err(uncertain("format 2 has a retiring or ambiguous lease"));
+        }
+        // Dead entries stay in the old fenced layout.
+        Ok(())
+    }
+
     pub(super) fn open_active(legacy: &Store) -> Result<Option<Self>> {
         let paths = Paths::for_store(legacy);
-        let Some(Activation::Active(binding)) = paths.read()? else {
-            return Ok(None);
-        };
-        let ledger = legacy.job_ledger(paths.v2, binding)?;
-        ledger.verify_active()?;
-        Ok(Some(ledger))
+        match paths.read()? {
+            Some(active @ (Activation::Active(_) | Activation::Outputs(_))) => {
+                legacy.open_ledger(&paths, active).map(Some)
+            }
+            Some(Activation::Installing(_)) | None => Ok(None),
+        }
     }
 }
 
@@ -102,6 +183,30 @@ impl JobLedger {
 enum Activation {
     Installing(Binding),
     Active(Binding),
+    Outputs(OutputBinding),
+}
+
+impl Activation {
+    fn fence_binding(&self) -> &Binding {
+        match self {
+            Self::Installing(binding) | Self::Active(binding) => binding,
+            Self::Outputs(binding) => &binding.jobs,
+        }
+    }
+
+    fn layout<'a>(&'a self, paths: &'a Paths) -> (&'a Path, &'a Binding) {
+        match self {
+            Self::Installing(binding) | Self::Active(binding) => (&paths.v2, binding),
+            Self::Outputs(binding) => (&paths.v3, &binding.outputs),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OutputBinding {
+    jobs: Binding,
+    outputs: Binding,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -134,6 +239,7 @@ impl Binding {
 struct Paths {
     manifest: PathBuf,
     v2: PathBuf,
+    v3: PathBuf,
 }
 
 impl Paths {
@@ -142,6 +248,7 @@ impl Paths {
         Self {
             manifest: parent.join(MANIFEST),
             v2: parent.join(LEDGER),
+            v3: parent.join(OUTPUT_LEDGER),
         }
     }
 
@@ -154,34 +261,49 @@ impl Paths {
     }
 
     fn prepare(&self, legacy: &Store) -> Result<Binding> {
-        make_dir(&self.v2)?;
-        local(&self.v2)?;
-        for entry in entries(&self.v2)? {
-            let entry = entry.map_err(|e| io(&self.v2, "listed", &e))?;
-            let path = entry.path();
-            check_dir(&path)?;
-            if !entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| LIVE.contains(&name))
-                || entries(&path)?.next().is_some()
-            {
-                return Err(uncertain(
-                    "the job ledger contains data without an activation manifest",
-                ));
-            }
-        }
-        for name in LIVE {
-            let dir = self.v2.join(name);
-            make_dir(&dir)?;
-            sync_directory(&dir)?;
-        }
-        sync_directory(&self.v2)?;
-        let binding = Binding::record(legacy, &self.v2)?;
+        let binding = prepare_layout(legacy, &self.v2)?;
         let bytes = encode(&self.manifest, &Activation::Installing(binding.clone()))?;
         publish_new(&self.manifest, &bytes)?;
         Ok(binding)
     }
+
+    fn publish(&self, active: &Activation) -> Result<()> {
+        let bytes = encode(&self.manifest, active)?;
+        durable(&self.manifest, atomic::write(&self.manifest, &bytes)?)
+    }
+
+    fn flush(&self) -> Result<()> {
+        let parent = self.manifest.parent().expect("a manifest has a parent");
+        let dir = File::open(parent).map_err(|e| io(parent, "pinned for flush", &e))?;
+        super::staged::sync(&dir, parent, super::staged::deadline())
+    }
+}
+
+fn prepare_layout(legacy: &Store, root: &Path) -> Result<Binding> {
+    make_dir(root)?;
+    local(root)?;
+    for entry in entries(root)? {
+        let entry = entry.map_err(|e| io(root, "listed", &e))?;
+        let path = entry.path();
+        check_dir(&path)?;
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| LIVE.contains(&name))
+            || entries(&path)?.next().is_some()
+        {
+            return Err(uncertain(
+                "the job ledger contains data without an activation manifest",
+            ));
+        }
+    }
+    for name in LIVE {
+        let dir = root.join(name);
+        make_dir(&dir)?;
+        sync_directory(&dir)?;
+    }
+    sync_directory(root)?;
+    Binding::record(legacy, root)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,11 +330,13 @@ impl Store {
         self.check_pinned()?;
         let paths = Paths::for_store(self);
         let binding = match paths.read()? {
-            Some(Activation::Active(binding)) => {
-                let ledger = self.job_ledger(paths.v2, binding)?;
-                ledger.verify_active()?;
-                sync_directory(paths.manifest.parent().expect("a manifest has a parent"))?;
-                return Ok(ledger);
+            Some(active @ (Activation::Active(_) | Activation::Outputs(_))) => {
+                a.release()
+                    .map_err(|e| io(&paths.manifest, "unlocked before flush", &e))?;
+                if matches!(&active, Activation::Active(_)) {
+                    paths.flush()?;
+                }
+                return self.open_ledger(&paths, active);
             }
             Some(Activation::Installing(binding)) => binding,
             None => {
@@ -222,8 +346,9 @@ impl Store {
                 binding
             }
         };
-        let ledger = self.job_ledger(paths.v2, binding)?;
-        let fence = Fence::new(self, &ledger.binding)?;
+        let state = Activation::Active(binding);
+        let ledger = self.job_ledger(&paths, state)?;
+        let fence = Fence::new(self, ledger.active.fence_binding())?;
         if !fence.complete()? {
             self.drain_legacy(&a)?;
             fence.publish_launch()?;
@@ -233,20 +358,28 @@ impl Store {
         }
         fence.verify()?;
         fence.flush()?;
-        let state = Activation::Active(ledger.binding.clone());
-        let bytes = encode(&paths.manifest, &state)?;
-        durable(&paths.manifest, atomic::write(&paths.manifest, &bytes)?)?;
+        paths.publish(&ledger.active)?;
         after(Cut::Active)?;
         Ok(ledger)
     }
 
-    fn job_ledger(&self, root: PathBuf, binding: Binding) -> Result<JobLedger> {
-        let live = Live::read(self, &root)?;
-        binding.bind(&live.identify(self, &root)?)?;
+    fn open_ledger(&self, paths: &Paths, active: Activation) -> Result<JobLedger> {
+        let ledger = self.job_ledger(paths, active)?;
+        ledger.verify_active()?;
+        if matches!(&ledger.active, Activation::Outputs(_)) {
+            paths.flush()?;
+        }
+        Ok(ledger)
+    }
+
+    fn job_ledger(&self, paths: &Paths, active: Activation) -> Result<JobLedger> {
+        let (root, binding) = active.layout(paths);
+        let live = Live::read(self, root)?;
+        binding.bind(&live.identify(self, root)?)?;
         Ok(JobLedger {
-            root,
+            root: root.to_path_buf(),
             legacy: self.clone(),
-            binding,
+            active,
             live,
         })
     }
@@ -317,3 +450,6 @@ fn uncertain(why: &str) -> Box<Diagnostic> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod outputs;

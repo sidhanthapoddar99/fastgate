@@ -114,6 +114,14 @@ impl Lease {
         Ok(record.slice_dir)
     }
 
+    /// Confirm that an unwrapped producer will inherit this launch's owned memory guard.
+    pub fn verify_capture_scope(&self) -> fast_gate_diag::Result<()> {
+        let record = self
+            .store
+            .registered_launch(&self.record.ticket.registration())?;
+        verify_capture_scope(record, self.memory())
+    }
+
     /// A reusable check for starting another producer under this verified lease.
     pub fn work_check(
         &self,
@@ -123,9 +131,23 @@ impl Lease {
         &mut dyn FnMut() -> fast_gate_diag::Result<()>,
     ) -> fast_gate_diag::Result<()>
     + use<> {
+        self.capture_check(false)
+    }
+
+    /// The producer gate can also verify the enclosing scope that direct captures inherit.
+    pub fn capture_check(
+        &self,
+        direct: bool,
+    ) -> impl Fn(
+        bool,
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>
+    + use<> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
+        let memory = self.memory();
         move |wait_for_memory, deadline, authorize| {
             let admission = crate::launch::check_start(
                 deadline,
@@ -133,8 +155,11 @@ impl Lease {
                 |deadline| {
                     let disk = store.disk_observation(&registration)?;
                     let admission = store.admission_for_start(deadline)?;
-                    store.registered_launch(&registration)?;
+                    let record = store.registered_launch(&registration)?;
                     store.resources_allow_start(&registration, &watch, &disk)?;
+                    if direct && !wait_for_memory {
+                        verify_capture_scope(record, memory)?;
+                    }
                     Ok(admission)
                 },
                 || Ok(()),
@@ -156,6 +181,10 @@ impl Lease {
 
     pub fn record(&self) -> &model::Lease {
         &self.record
+    }
+
+    pub fn registration(&self) -> model::Registration {
+        self.record.ticket.registration()
     }
 
     /// The record and the file of a lease this process was granted.
@@ -199,6 +228,29 @@ impl Lease {
         }
         env
     }
+}
+
+fn verify_capture_scope(
+    record: crate::store::LaunchRecord,
+    memory: u64,
+) -> fast_gate_diag::Result<()> {
+    let Some(dir) = record.slice_dir else {
+        return Ok(()); // The capture performs the no-swap check for a fallback lease.
+    };
+    let verify = || -> Result<(), String> {
+        if !crate::machine::cgroup::own()
+            .map_err(|d| d.cause)?
+            .starts_with(&dir)
+        {
+            return Err("the capture is outside its enclosing lease's slice".into());
+        }
+        let _pinned = record.slice_ownership.pin(&dir)?;
+        crate::scope::verify_memory_cap(&dir, memory).map(|_| ())
+    };
+    verify().map_err(|why| {
+        fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::COMMAND_NOT_RUN, why)
+            .into()
+    })
 }
 
 /// The lease this process already runs under: the one `FASTGATE_LEASE` names, when it is alive and

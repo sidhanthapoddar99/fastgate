@@ -11,7 +11,7 @@
 
 use crate::admit::Queue;
 use crate::machine::procs;
-use crate::model::RunId;
+use crate::model::{Registration, RunId};
 use crate::scope::Slice;
 use crate::store::{Admission, Liveness, Mark, Presence, RunState, Stage};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -102,6 +102,38 @@ impl Queue {
                 reached: Reached::Ended,
             }),
             None => Err(no_such_run(run)),
+        }
+    }
+
+    /// Cancel the exact registration returned at submission, even if it has since granted.
+    /// Success for a waiting job means it can no longer acquire a grant.
+    pub fn cancel_job(&self, registration: &Registration) -> fast_gate_diag::Result<Cancelled> {
+        if let Some(cancelled) = self.cancel_exact_grant(registration)? {
+            return Ok(cancelled);
+        }
+        if let Err(fault) = self
+            .store
+            .finish_waiting_job(registration, "cancelled while waiting")
+        {
+            // A grant may have won admission while the non-start record was staged.
+            return self.cancel_exact_grant(registration)?.ok_or(fault);
+        }
+        Ok(Cancelled {
+            run: registration.run.clone(),
+            state: RunState::Waiting,
+            reached: Reached::Waiter,
+        })
+    }
+
+    fn cancel_exact_grant(
+        &self,
+        registration: &Registration,
+    ) -> fast_gate_diag::Result<Option<Cancelled>> {
+        let a = self.store.admission()?;
+        if self.store.has_exact_job_grant(&a, registration)? {
+            reach(self.mark(&a, &registration.run, RunState::Running)?).map(Some)
+        } else {
+            Ok(None)
         }
     }
 
@@ -219,15 +251,10 @@ impl Queue {
             Ok(None) => return Some(Target::Unknown("it has no launch record".to_owned())),
             Err(d) => return Some(Target::Unknown(d.cause.clone())),
         };
-        if let Some(seq) = record.registered {
-            let registration = crate::model::Registration {
-                run: run.clone(),
-                seq,
-            };
-            if let Err(d) = self.store.registered_launch(&registration) {
-                return Some(Target::Unknown(d.cause));
-            }
-        }
+        let registration = match self.target_registration(run, record.registered) {
+            Ok(registration) => registration,
+            Err(fault) => return Some(Target::Unknown(fault.cause)),
+        };
         if let Some((seq, ack)) = record.registered.zip(record.ack.as_deref())
             && crate::launch::acknowledged_end(&self.store, run, seq, ack)
         {
@@ -254,16 +281,9 @@ impl Queue {
                     (None, _, Some((leader, started))) => Target::Group {
                         leader,
                         started,
-                        registration: record.registered.zip(record.ack).map(|(seq, ack)| {
-                            (
-                                crate::model::Registration {
-                                    run: run.clone(),
-                                    seq,
-                                },
-                                ack,
-                                self.store.clone(),
-                            )
-                        }),
+                        registration: registration
+                            .zip(record.ack)
+                            .map(|(registration, ack)| (registration, ack, self.store.clone())),
                     },
                     // The starter records the group under the lock and then the launcher reads
                     // the cancel before it starts the command.
@@ -272,6 +292,24 @@ impl Queue {
                 }
             }
         })
+    }
+
+    fn target_registration(
+        &self,
+        run: &RunId,
+        seq: Option<u64>,
+    ) -> fast_gate_diag::Result<Option<Registration>> {
+        let Some(seq) = seq else {
+            return Ok(None);
+        };
+        let registration = self
+            .store
+            .read_lease(&self.store.lease_path(run))?
+            .filter(|lease| lease.ticket.seq == seq)
+            .map(|lease| lease.ticket.registration())
+            .ok_or_else(|| no_such_run(run))?;
+        self.store.registered_launch(&registration)?;
+        Ok(Some(registration))
     }
 }
 

@@ -9,7 +9,8 @@
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
 use crate::bounded_io::MAX_BYTES;
-use crate::model::{Class, FORMAT};
+use crate::launch::{Ended, Finished, TempUsage};
+use crate::model::{Class, FORMAT, TempLimits};
 use crate::store::{Store, io, make_dir, read_small};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
@@ -33,10 +34,102 @@ pub struct Measured {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Peaks {
     format: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output: Option<(u64, u64)>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
     #[serde(flatten)]
     rest: Map<String, Value>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// Observation awaiting verification of the worker's complete result.
+pub struct MeasuredRun(Sample);
+
+impl MeasuredRun {
+    pub fn exited(finished: &Finished) -> Option<Self> {
+        let Ended::Exited(status) = finished.ended else {
+            return None;
+        };
+        if !status.success() || finished.left != 0 {
+            return None;
+        }
+        Some(Self(Sample {
+            measured: finished.measured?,
+            temp_peaks: finished.temp.as_ref().and_then(TempUsage::complete_peaks),
+            rest: Map::new(),
+        }))
+    }
+}
+
+/// A frozen read of one exact workload's history. A limit stop clears the
+/// samples and advances the revision, fencing observations from earlier grants.
+pub struct WorkloadHistory {
+    path: PathBuf,
+    peaks: Peaks,
+}
+
+impl WorkloadHistory {
+    pub fn record_pass(
+        &self,
+        measured: MeasuredRun,
+        output: Option<(u64, u64)>,
+    ) -> fast_gate_diag::Result<()> {
+        self.update(|peaks| {
+            push_sample(peaks, measured.0);
+            if let Some((disk, ram)) = output {
+                let (old_disk, old_ram) = peaks.output.unwrap_or_default();
+                peaks.output = Some((old_disk.max(disk), old_ram.max(ram)));
+            }
+            Ok(())
+        })
+    }
+
+    pub fn invalidate(&self) -> fast_gate_diag::Result<()> {
+        if self.peaks.runs.is_empty() && self.peaks.output.is_none() {
+            return Ok(());
+        }
+        self.update(|peaks| {
+            peaks.revision = peaks.revision.checked_add(1).ok_or_else(|| {
+                io(
+                    &self.path,
+                    "invalidated",
+                    &std::io::Error::other("history revision exhausted"),
+                )
+            })?;
+            peaks.runs.clear();
+            peaks.output = None;
+            Ok(())
+        })
+    }
+
+    pub fn output_budgets(&self, cold: std::num::NonZeroU64) -> (std::num::NonZeroU64, u64) {
+        let (disk, ram) = self.peaks.output.unwrap_or_default();
+        (
+            std::num::NonZeroU64::new(with_headroom(disk)).unwrap_or(cold),
+            std::num::NonZeroU64::new(with_headroom(ram))
+                .unwrap_or(cold)
+                .get(),
+        )
+    }
+
+    fn update(
+        &self,
+        change: impl FnOnce(&mut Peaks) -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()> {
+        update_peaks(&self.path, |peaks| {
+            if peaks.revision != self.peaks.revision {
+                return Ok(false);
+            }
+            change(peaks)?;
+            Ok(true)
+        })
+    }
 }
 
 /// Validate the v1 fields even when a writer has added fields we need to preserve.
@@ -44,6 +137,8 @@ struct Peaks {
 struct Sample {
     #[serde(flatten)]
     measured: Measured,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temp_peaks: Option<TempLimits>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -68,6 +163,35 @@ impl Store {
         class: Class,
         m: Measured,
     ) -> fast_gate_diag::Result<()> {
+        self.record_sample(project, target, class, m, None)
+    }
+
+    /// Record actual peaks only after the payload exits and the tree retires.
+    pub fn record_finished_run(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+        finished: &Finished,
+    ) -> fast_gate_diag::Result<()> {
+        let Some(measured) = finished
+            .measured
+            .filter(|_| matches!(finished.ended, Ended::Exited(_)) && finished.left == 0)
+        else {
+            return Ok(());
+        };
+        let temp_peaks = finished.temp.as_ref().and_then(TempUsage::complete_peaks);
+        self.record_sample(project, target, class, measured, temp_peaks)
+    }
+
+    fn record_sample(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+        m: Measured,
+        temp_peaks: Option<TempLimits>,
+    ) -> fast_gate_diag::Result<()> {
         let path = self.peaks_file(project, target, class);
         if m.peak == 0 {
             return Err(io(
@@ -76,21 +200,28 @@ impl Store {
                 &std::io::Error::other("zero is not a measured peak"),
             ));
         }
-        let dir = path.parent().unwrap_or(&path).to_path_buf();
-        make_dir(&dir)?;
-        let _lock = lock(&path.with_extension("lock"))?;
-        let mut peaks = read(&path)?.unwrap_or_default();
-        peaks.format = FORMAT;
-        peaks.runs.push(Sample {
-            measured: m,
-            rest: Map::new(),
-        });
-        let excess = peaks.runs.len().saturating_sub(KEEP);
-        peaks.runs.drain(..excess);
-        let tmp = temp_beside(&path);
-        let text = encode(&path, &mut peaks)?;
-        std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+        update_peaks(&path, |peaks| {
+            push_sample(
+                peaks,
+                Sample {
+                    measured: m,
+                    temp_peaks,
+                    rest: Map::new(),
+                },
+            );
+            Ok(true)
+        })
+    }
+
+    pub fn workload_history(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+    ) -> fast_gate_diag::Result<WorkloadHistory> {
+        let path = self.peaks_file(project, target, class);
+        let peaks = read(&path)?.unwrap_or_default();
+        Ok(WorkloadHistory { path, peaks })
     }
 
     /// The estimate for the next run of `target` of `class`, or `None` before its first measured
@@ -108,6 +239,20 @@ impl Store {
         }))
     }
 
+    /// Allocate each temporary area from its own observed peak. Legacy samples carry
+    /// only process memory and cannot shrink either temporary limit.
+    pub fn run_resources(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+        cold_memory: u64,
+    ) -> fast_gate_diag::Result<(u64, TempLimits)> {
+        Ok(self
+            .workload_history(project, target, class)?
+            .resources(cold_memory))
+    }
+
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
         let class = match class {
             Class::Edit => "edit",
@@ -119,6 +264,62 @@ impl Store {
     }
 }
 
+impl WorkloadHistory {
+    pub fn resources(&self, cold_memory: u64) -> (u64, TempLimits) {
+        let cold = TempLimits::for_memory(cold_memory);
+        let measured: Vec<_> = self.peaks.runs.iter().map(|s| s.measured).collect();
+        let memory = estimate(&measured).map_or(cold_memory, |e| e.memory);
+        let temp = self
+            .peaks
+            .runs
+            .iter()
+            .filter_map(|s| s.temp_peaks)
+            .reduce(|a, b| TempLimits {
+                tmpdir: a.tmpdir.max(b.tmpdir),
+                scratch: a.scratch.max(b.scratch),
+            })
+            .map_or(cold, |peak| TempLimits {
+                // Short-lived compiler and rustdoc files can fall between samples.
+                tmpdir: learned_temp_limit(peak.tmpdir, cold.tmpdir, 8 << 20),
+                scratch: learned_temp_limit(peak.scratch, cold.scratch, 1 << 20),
+            });
+        (memory.max(temp.tmpdir.saturating_add(temp.scratch)), temp)
+    }
+}
+
+fn push_sample(peaks: &mut Peaks, sample: Sample) {
+    peaks.runs.push(sample);
+    let excess = peaks.runs.len().saturating_sub(KEEP);
+    peaks.runs.drain(..excess);
+}
+
+fn update_peaks(
+    path: &Path,
+    change: impl FnOnce(&mut Peaks) -> fast_gate_diag::Result<bool>,
+) -> fast_gate_diag::Result<()> {
+    make_dir(path.parent().unwrap_or(path))?;
+    let _lock = lock(&path.with_extension("lock"))?;
+    let mut peaks = read(path)?.unwrap_or_default();
+    if !change(&mut peaks)? {
+        return Ok(());
+    }
+    peaks.format = FORMAT;
+    let tmp = temp_beside(path);
+    let text = encode(path, &mut peaks)?;
+    std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
+    std::fs::rename(&tmp, path).map_err(|e| io(&tmp, "written", &e))
+}
+
+fn learned_temp_limit(peak: u64, cold: u64, margin: u64) -> u64 {
+    if peak == 0 {
+        cold
+    } else {
+        with_headroom(peak)
+            .max(peak.saturating_add(margin))
+            .min(cold)
+    }
+}
+
 /// Keep the newest sample and the file's own fields. If they cannot fit, keep the previous file.
 fn encode(path: &Path, peaks: &mut Peaks) -> fast_gate_diag::Result<Vec<u8>> {
     loop {
@@ -126,7 +327,7 @@ fn encode(path: &Path, peaks: &mut Peaks) -> fast_gate_diag::Result<Vec<u8>> {
         if bytes.len() <= MAX_BYTES {
             return Ok(bytes);
         }
-        if peaks.runs.len() == 1 {
+        if peaks.runs.len() <= 1 {
             return Err(io(
                 path,
                 "written",
@@ -204,6 +405,10 @@ pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
     })
 }
 
+fn with_headroom(bytes: u64) -> u64 {
+    bytes.saturating_add(bytes.div_ceil(4))
+}
+
 /// A name as one file name: letters, digits, `-`, `_` and `.` kept, anything else as `_`, and a
 /// hash of the whole name after it, so two names that map alike still differ.
 fn safe(name: &str) -> String {
@@ -235,6 +440,131 @@ mod tests {
             cpu_usec: None,
             wall_ms,
         }
+    }
+
+    #[test]
+    fn each_route_learns_its_temporary_peaks_only_from_an_exited_run() {
+        use std::os::unix::process::ExitStatusExt;
+        const MIB: u64 = 1 << 20;
+        const COLD: u64 = 4096 * MIB;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let class = Class::Suite;
+        let route = "published-part";
+        store.record_run("p", route, class, m(64 * MIB, 1)).unwrap();
+        assert_eq!(
+            store.run_resources("p", route, class, COLD).unwrap().1,
+            TempLimits::COLD
+        );
+        let mut finished = Finished {
+            ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
+            wall_ms: 2,
+            measured: Some(m(64 * MIB, 2)),
+            left: 0,
+            warnings: Vec::new(),
+            temp: TempUsage::from_line(&format!(
+                "{} {} - {} {}",
+                4 * MIB,
+                32 * MIB,
+                TempLimits::COLD.tmpdir,
+                TempLimits::COLD.scratch,
+            )),
+            unmeasured: None,
+        };
+        store
+            .record_finished_run("p", route, class, &finished)
+            .unwrap();
+        let resources = store.run_resources("p", route, class, COLD).unwrap();
+        assert_eq!(resources.0, 80 * MIB);
+        assert_eq!(
+            resources.1,
+            TempLimits {
+                tmpdir: 12 * MIB,
+                scratch: 40 * MIB
+            }
+        );
+        finished.ended = Ended::Retired("runner scratch memory cap exceeded".into());
+        finished.temp.as_mut().unwrap().scratch_peak_bytes = MIB;
+        store
+            .record_finished_run("p", route, class, &finished)
+            .unwrap();
+        assert_eq!(
+            store.run_resources("p", route, class, COLD).unwrap(),
+            resources
+        );
+        assert_eq!(store.estimate("p", route, class).unwrap().unwrap().runs, 2);
+        assert_eq!(
+            store
+                .run_resources("p", "ordinary-part", class, COLD)
+                .unwrap(),
+            (COLD, TempLimits::COLD)
+        );
+    }
+
+    #[test]
+    fn unmeasured_temporary_peaks_keep_cold_caps_and_measured_memory() {
+        use std::os::unix::process::ExitStatusExt;
+        const COLD: u64 = 4096 << 20;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let finished = Finished {
+            ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
+            wall_ms: 2,
+            measured: Some(m(64 << 20, 2)),
+            left: 0,
+            warnings: Vec::new(),
+            temp: TempUsage::from_line(concat!(
+                "0 1024 8192 1073741824 268435456 ",
+                r#"[{"kind":"tmpdir","root":"/tmp/root","first_unreadable_path":"/tmp/root/private","charged_bytes":4294967296,"charge_source":"memory_max"}]"#,
+            )),
+            unmeasured: None,
+        };
+        assert!(finished.temp.as_ref().unwrap().has_unmeasured_root());
+        let sample = MeasuredRun::exited(&finished).unwrap().0;
+        assert_eq!(sample.measured, finished.measured.unwrap());
+        assert!(sample.temp_peaks.is_none());
+        store
+            .record_finished_run("p", "part", Class::Suite, &finished)
+            .unwrap();
+        let history = store.workload_history("p", "part", Class::Suite).unwrap();
+        assert_eq!(history.peaks.runs.len(), 1);
+        assert!(history.peaks.runs[0].temp_peaks.is_none());
+        assert_eq!(history.resources(COLD).1, TempLimits::COLD);
+    }
+
+    #[test]
+    fn an_invalidated_grant_cannot_restore_its_limits_with_a_late_observation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let load = || {
+            store
+                .workload_history("p", "prepare", Class::Suite)
+                .unwrap()
+        };
+        let measured = || {
+            MeasuredRun(Sample {
+                measured: m(100, 1),
+                temp_peaks: None,
+                rest: Map::new(),
+            })
+        };
+        let cold = std::num::NonZeroU64::new(4096).unwrap();
+        load().record_pass(measured(), Some((512, 768))).unwrap();
+        let old = load();
+        let late = load();
+        assert_ne!(old.output_budgets(cold), (cold, cold.get()));
+        old.invalidate().unwrap();
+        late.record_pass(measured(), Some((512, 768))).unwrap();
+        assert_eq!(load().output_budgets(cold), (cold, cold.get()));
+        assert_eq!(load().resources(4 << 30).0, 4 << 30);
+        assert!(
+            store
+                .estimate("p", "prepare", Class::Suite)
+                .unwrap()
+                .is_none()
+        );
+        load().record_pass(measured(), Some((1024, 1536))).unwrap();
+        assert_eq!(load().output_budgets(cold).0.get(), 1280);
     }
 
     #[test]
@@ -419,5 +749,137 @@ mod tests {
                 "target t{t} holds only its own runs"
             );
         }
+    }
+}
+
+impl Store {
+    /// Resolve the storage budget for a named output producer in this fast-gate home.
+    pub fn output_budget(
+        &self,
+        project: &str,
+        target: &str,
+        configured: Option<std::num::NonZeroU64>,
+    ) -> fast_gate_diag::Result<std::num::NonZeroU64> {
+        output_budget(
+            &self.output_peak_file(project, target, "output-bytes"),
+            target,
+            configured,
+        )
+    }
+
+    /// Resolve provider RAM independently from allocated storage.
+    pub fn output_provider_budget(
+        &self,
+        project: &str,
+        target: &str,
+        configured: Option<std::num::NonZeroU64>,
+    ) -> fast_gate_diag::Result<std::num::NonZeroU64> {
+        output_budget(
+            &self.output_peak_file(project, target, "output-provider-ram"),
+            target,
+            configured,
+        )
+    }
+
+    pub(crate) fn remember_output_peaks(
+        &self,
+        project: &str,
+        target: &str,
+        peak: u64,
+        provider_ram: u64,
+    ) -> fast_gate_diag::Result<()> {
+        remember_output_peak(
+            &self.output_peak_file(project, target, "output-bytes"),
+            peak,
+        )?;
+        remember_output_peak(
+            &self.output_peak_file(project, target, "output-provider-ram"),
+            provider_ram,
+        )
+    }
+
+    fn output_peak_file(&self, project: &str, target: &str, measurement: &str) -> PathBuf {
+        self.dir("peaks")
+            .join(safe(project))
+            .join(format!("{}.{measurement}.json", safe(target)))
+    }
+}
+
+fn output_budget(
+    path: &Path,
+    target: &str,
+    configured: Option<std::num::NonZeroU64>,
+) -> fast_gate_diag::Result<std::num::NonZeroU64> {
+    read_output_peak(path)?
+        .and_then(|peak| {
+            // Filesystem allocation and archive lengths can drift between runs.
+            std::num::NonZeroU64::new(with_headroom(peak.get()))
+        })
+        .or(configured)
+        .ok_or_else(|| {
+            Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!("output for {target} needs a measured peak or a project-declared budget"),
+            )
+            .into()
+        })
+}
+
+fn remember_output_peak(path: &Path, peak: u64) -> fast_gate_diag::Result<()> {
+    let Some(peak) = std::num::NonZeroU64::new(peak) else {
+        return Ok(());
+    };
+    make_dir(path.parent().expect("peak file has a directory"))?;
+    let _lock = lock(&path.with_extension("lock"))?;
+    if read_output_peak(path)?.is_some_and(|value| value >= peak) {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec(&peak).map_err(|e| io(path, "written", &e.into()))?;
+    match fast_gate_home::atomic::write(path, &bytes)? {
+        fast_gate_home::atomic::Written::Durable => Ok(()),
+        fast_gate_home::atomic::Written::DurabilityUnknown(e) => Err(io(path, "synced", &e)),
+    }
+}
+
+fn read_output_peak(path: &Path) -> fast_gate_diag::Result<Option<std::num::NonZeroU64>> {
+    read_small(path)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| io(path, "read", &e.into())))
+        .transpose()
+}
+
+#[cfg(test)]
+mod output_peak_tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn the_home_peak_takes_precedence_and_missing_budget_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        assert!(store.output_budget("project", "prepare", None).is_err());
+        let configured = NonZeroU64::new(1 << 20).unwrap();
+        assert_eq!(
+            store
+                .output_budget("project", "prepare", Some(configured))
+                .unwrap(),
+            configured
+        );
+        store
+            .remember_output_peaks("project", "prepare", 64 << 10, 0)
+            .unwrap();
+        assert_eq!(
+            store
+                .output_budget("project", "prepare", Some(configured))
+                .unwrap()
+                .get(),
+            80 << 10
+        );
+        assert_eq!(
+            store
+                .output_provider_budget("project", "prepare", Some(configured))
+                .unwrap(),
+            configured,
+            "legacy disk-only history cannot size the provider's RAM",
+        );
     }
 }

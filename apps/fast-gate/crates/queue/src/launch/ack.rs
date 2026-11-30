@@ -2,14 +2,16 @@
 //! invocation and its enclosing lease registration.
 
 use super::ack_name;
-use crate::bounded_io::{self, Deadline, MonotonicDeadline};
+use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::Registration;
 use crate::store::Store;
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5);
 const RECEIPT_POLL: Duration = Duration::from_millis(10);
@@ -46,6 +48,22 @@ pub(super) fn reserve_ack(
     store: &Store,
     registration: &Registration,
 ) -> fast_gate_diag::Result<PathBuf> {
+    reserve(store, registration, None)
+}
+
+pub(super) fn reserve_lane_ack(
+    store: &Store,
+    registration: &Registration,
+    cutoff: MonotonicDeadline,
+) -> fast_gate_diag::Result<PathBuf> {
+    reserve(store, registration, Some(cutoff))
+}
+
+fn reserve(
+    store: &Store,
+    registration: &Registration,
+    cutoff: Option<MonotonicDeadline>,
+) -> fast_gate_diag::Result<PathBuf> {
     let parent = std::path::absolute(store.dir("launch"))
         .map_err(|e| crate::store::io(store.root(), "resolved", &e))?;
     let uuid = Path::new("/proc/sys/kernel/random/uuid");
@@ -62,16 +80,52 @@ pub(super) fn reserve_ack(
         }
         let name = format!("{}+{nonce}.ack", registration.run);
         let path = parent.join(name);
-        match AckFile::create(&path) {
-            Ok(mut file) => {
-                file.line(&owner(&path, registration.seq)?)
-                    .map_err(|e| crate::store::io(&path, "reserved", &e))?;
-                return Ok(path);
+        let result = match cutoff {
+            Some(cutoff) => {
+                reserve_lane_file(&parent, &path, owner(&path, registration.seq)?, cutoff)
             }
+            None => AckFile::create(&path).and_then(|mut file| {
+                let owner = owner(&path, registration.seq)
+                    .map_err(|error| std::io::Error::other(error.cause))?;
+                file.line(&owner)
+            }),
+        };
+        match result {
+            Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(crate::store::io(&path, "reserved", &e)),
         }
     }
+}
+
+fn reserve_lane_file(
+    parent: &Path,
+    path: &Path,
+    owner: String,
+    cutoff: MonotonicDeadline,
+) -> std::io::Result<()> {
+    let (parent, path) = (parent.to_owned(), path.to_owned());
+    #[cfg(test)]
+    let create = bounded_io::stalls::take(bounded_io::stalls::Point::AckCreate);
+    #[cfg(test)]
+    let write = bounded_io::stalls::take(bounded_io::stalls::Point::AckOwnerWrite);
+    bounded_io::write_before(cutoff, move || {
+        #[cfg(test)]
+        bounded_io::stalls::hold(create);
+        cutoff.time_left()?;
+        let mut receipt = tempfile::Builder::new()
+            .prefix(".ack-")
+            .tempfile_in(parent)?;
+        #[cfg(test)]
+        bounded_io::stalls::hold(write);
+        cutoff.time_left()?;
+        writeln!(receipt, "{owner}")?;
+        cutoff.time_left()?;
+        receipt
+            .persist_noclobber(path)
+            .map_err(|error| error.error)?;
+        Ok(())
+    })
 }
 
 fn owner(path: &Path, seq: u64) -> fast_gate_diag::Result<String> {
@@ -100,25 +154,42 @@ impl AckFile {
     }
 
     /// Publish startup permission only after the starter has a child handle.
+    #[cfg(test)]
     pub(super) fn authorize(
         path: &Path,
         seq: u64,
         lane: Option<MonotonicDeadline>,
     ) -> std::io::Result<()> {
+        Self::authorize_if(path, seq, lane, || true).map(drop)
+    }
+
+    pub(super) fn authorize_if(
+        path: &Path,
+        seq: u64,
+        lane: Option<MonotonicDeadline>,
+        permitted: impl FnOnce() -> bool + Send + 'static,
+    ) -> std::io::Result<bool> {
         let deadline = Self::startup_deadline(lane);
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved, deadline)?;
+        let authorize = move || {
+            if deadline.remaining().is_zero() {
+                return Err(rustix::io::Errno::TIMEDOUT.into());
+            }
+            if !permitted() {
+                return Ok(false);
+            }
+            file.line("authorized")?;
+            Ok(true)
+        };
         let Some(cutoff) = lane else {
-            return file.line("authorized");
+            return authorize();
         };
         #[cfg(test)]
         let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAck);
         bounded_io::write_before(cutoff, move || {
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
-            if cutoff.expired() {
-                return Err(rustix::io::Errno::TIMEDOUT.into());
-            }
-            file.line("authorized")
+            authorize()
         })
     }
 
@@ -139,31 +210,22 @@ impl AckFile {
         })
     }
 
-    fn startup_deadline(lane: Option<MonotonicDeadline>) -> Deadline {
-        match lane {
-            Some(cutoff) => Deadline::Monotonic(cutoff),
-            None => Deadline::Local(
-                bounded_io::call_deadline()
-                    .unwrap_or_else(|| Instant::now() + AUTHORIZATION_TIMEOUT),
-            ),
-        }
+    fn startup_deadline(lane: Option<MonotonicDeadline>) -> MonotonicDeadline {
+        let cap = lane.unwrap_or_else(|| {
+            MonotonicDeadline::after(AUTHORIZATION_TIMEOUT).expect("ACK window")
+        });
+        bounded_io::call_cutoff().map_or(cap, |end| cap.min(end))
     }
 
     fn wait_reserved(
         path: &Path,
         seq: u64,
         phase: StartupPhase,
-        deadline: Deadline,
+        deadline: MonotonicDeadline,
     ) -> std::io::Result<Self> {
         poll_receipt(deadline, || {
             let owned = path.to_path_buf();
-            let open = move || Self::open_reserved(&owned, seq, phase);
-            match deadline {
-                Deadline::Local(end) => {
-                    bounded_io::within(Some(end), || bounded_io::with_deadline(open))
-                }
-                Deadline::Monotonic(_) => bounded_io::read_before(deadline, open),
-            }
+            bounded_io::read_before(deadline, move || Self::open_reserved(&owned, seq, phase))
         })
     }
 
@@ -221,14 +283,20 @@ pub(super) struct StartNotes<'a> {
     file: &'a mut AckFile,
     path: &'a Path,
     phase: StartNote,
+    cutoff: Option<MonotonicDeadline>,
 }
 
 impl<'a> StartNotes<'a> {
-    pub(super) fn new(file: &'a mut AckFile, path: &'a Path) -> Self {
+    pub(super) fn new(
+        file: &'a mut AckFile,
+        path: &'a Path,
+        cutoff: Option<MonotonicDeadline>,
+    ) -> Self {
         Self {
             file,
             path,
             phase: StartNote::Opening,
+            cutoff,
         }
     }
 
@@ -241,16 +309,26 @@ impl<'a> StartNotes<'a> {
             StartNote::Authorizing => "authorizing",
             StartNote::Opening => unreachable!("the opening receipt is written at claim"),
         };
-        self.file
-            .line(line)
+        self.write(line)
             .map_err(|e| crate::store::io(self.path, "marked with its startup state", &e))?;
         self.phase = next;
         Ok(())
     }
+
+    fn write(&mut self, line: &'static str) -> std::io::Result<()> {
+        let Some(cutoff) = self.cutoff else {
+            return self.file.line(line);
+        };
+        let mut copy = AckFile(self.file.0.try_clone()?);
+        bounded_io::write_before(cutoff, move || {
+            cutoff.time_left()?;
+            copy.line(line)
+        })
+    }
 }
 
 fn poll_receipt(
-    deadline: Deadline,
+    deadline: MonotonicDeadline,
     mut open: impl FnMut() -> std::io::Result<Option<AckFile>>,
 ) -> std::io::Result<AckFile> {
     while !deadline.remaining().is_zero() {
@@ -267,14 +345,34 @@ fn poll_receipt(
     ))
 }
 
-/// What the launcher at `path` wrote: `None` when it wrote nothing yet. One that cannot be read,
-/// or holds a line this fast-gate does not know, is an error.
-pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
-    let text = match crate::bounded_io::text(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{} cannot be read: {e}", path.display())),
+pub(super) fn launcher_ready(path: &Path, seq: u64) -> Result<bool, String> {
+    let Some(text) = read_receipt(path)? else {
+        return Ok(false);
     };
+    Ok(claimed_lines(path, seq, &text)?.is_some())
+}
+
+fn read_receipt(path: &Path) -> Result<Option<String>, String> {
+    let owned = path.to_path_buf();
+    #[cfg(test)]
+    let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAckRead);
+    let text = bounded_io::with_deadline(move || {
+        #[cfg(test)]
+        bounded_io::stalls::hold(stall);
+        bounded_io::text_now(&owned)
+    });
+    match text {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
+    }
+}
+
+fn claimed_lines<'a>(
+    path: &Path,
+    seq: u64,
+    text: &'a str,
+) -> Result<Option<std::str::Lines<'a>>, String> {
     let mut lines = text.lines();
     let owner = owner(path, seq).map_err(|d| d.cause)?;
     if lines.next() != Some(owner.as_str()) {
@@ -288,10 +386,20 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         old => old,
     };
     match phase {
-        Some("ready") => {}
-        None => return Ok(None),
-        _ => return Err(format!("{} was not claimed by a launcher", path.display())),
+        Some("ready") => Ok(Some(lines)),
+        None => Ok(None),
+        _ => Err(format!("{} was not claimed by a launcher", path.display())),
     }
+}
+
+/// What the launcher at the given path wrote, or None when it has no start event yet.
+pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
+    let Some(text) = read_receipt(path)? else {
+        return Ok(None);
+    };
+    let Some(mut lines) = claimed_lines(path, seq, &text)? else {
+        return Ok(None);
+    };
     let Some(mut first) = lines.next() else {
         return Ok(None);
     };
@@ -357,11 +465,12 @@ mod tests {
         let reg = Registration {
             run: crate::RunId::new("reserve-wait").expect("id"),
             seq: 1,
+            ledger_root: None,
         };
         let path = reserve_ack(&store, &reg).expect("reserve");
         AckFile::authorize(&path, reg.seq, None).expect("authorize owner");
         let mut ack = AckFile::claim(&path, reg.seq, None).expect("claim");
-        let mut notes = StartNotes::new(&mut ack, &path);
+        let mut notes = StartNotes::new(&mut ack, &path, None);
         for (note, expected) in [
             (StartNote::Waiting, Start::WaitingForMemory),
             (StartNote::Authorizing, Start::Authorizing),
@@ -384,6 +493,7 @@ mod tests {
         let reg = Registration {
             run: crate::model::RunId::new("outer").expect("id"),
             seq: 19,
+            ledger_root: None,
         };
         let a = reserve_ack(&store, &reg).expect("first");
         let b = reserve_ack(&store, &reg).expect("second");
@@ -410,13 +520,14 @@ mod tests {
         let reg = Registration {
             run: crate::model::RunId::new("contended").expect("id"),
             seq: 20,
+            ledger_root: None,
         };
         let path = reserve_ack(&store, &reg).expect("reserve");
         let held = std::fs::File::open(&path).expect("open receipt");
         held.lock().expect("hold receipt");
         let mut held = Some(held);
         let mut author = poll_receipt(
-            Deadline::Local(Instant::now() + AUTHORIZATION_TIMEOUT),
+            MonotonicDeadline::after(AUTHORIZATION_TIMEOUT).expect("ACK window"),
             || {
                 let read = AckFile::open_reserved(&path, reg.seq, StartupPhase::Reserved);
                 if let Some(held) = held.take() {

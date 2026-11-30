@@ -26,7 +26,7 @@ pub const STALL_MS: u64 = 5_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Liveness {
     Alive,
-    /// The starter has unlocked, and its empty, verified slice still holds its grant.
+    /// The starter has unlocked, and creation or removal of its slice remains unproved.
     Retiring,
     Dead,
     /// The file is gone.
@@ -82,6 +82,9 @@ pub struct Scan {
     pub dead: Vec<PathBuf>,
     /// Verified empty slices that still need to be collected.
     pub(crate) retiring: Vec<PathBuf>,
+    pub(crate) disk_reserves: super::DiskReserves,
+    pub(crate) output_debits: Vec<super::OutputDebit>,
+    pub(crate) output_recovery_due: bool,
 }
 
 impl Store {
@@ -95,7 +98,15 @@ impl Store {
 
     /// The liveness of a lease no one holds the lock of: what its run's processes show.
     fn unlocked(&self, path: &Path) -> Liveness {
-        match self.presence_of(path) {
+        let presence = self.presence_of(path);
+        if matches!(presence, Presence::Absent | Presence::Unknown(_)) {
+            match self.grant_needs_sync(path) {
+                Ok(true) => return Liveness::Retiring,
+                Ok(false) => {}
+                Err(error) => return Liveness::Unknown(error.cause),
+            }
+        }
+        match presence {
             Presence::Present => Liveness::Alive,
             Presence::Retiring => Liveness::Retiring,
             Presence::Absent => Liveness::Dead,
@@ -105,12 +116,11 @@ impl Store {
 
     /// The lease at `path`, read through one descriptor, or `None` when it is gone.
     pub(crate) fn read_lease(&self, path: &Path) -> fast_gate_diag::Result<Option<Lease>> {
-        match open(path)? {
-            Some(opened) => read_entry(&opened, path)
-                .map(Some)
-                .map_err(EntryError::diagnostic),
-            None => Ok(None),
-        }
+        read_named(path)
+    }
+
+    pub(crate) fn read_ticket(&self, run: &RunId) -> fast_gate_diag::Result<Option<Ticket>> {
+        read_named(&self.ticket_path(run))
     }
 
     /// Reads every ticket, lease, hold and cancel.
@@ -170,6 +180,8 @@ impl Store {
                 scan.tickets.push(ticket);
             }
         }
+        scan.disk_reserves = self.output_disk_reserves()?;
+        (scan.output_debits, scan.output_recovery_due) = self.output_debits(&scan.leases)?;
         scan.holds = self.holds()?;
         scan.cancels = self.cancels()?;
         Ok(scan)
@@ -295,6 +307,14 @@ impl EntryError {
     }
 }
 
+fn read_named<T: DeserializeOwned + Format + Named>(
+    path: &Path,
+) -> fast_gate_diag::Result<Option<T>> {
+    open(path)?
+        .map(|opened| read_entry(&opened, path).map_err(EntryError::diagnostic))
+        .transpose()
+}
+
 /// One live record, read through the descriptor its liveness was probed on. A record in another
 /// format, one that does not parse, or one that names another run than its file is FG8003.
 fn read_entry<T: DeserializeOwned + Format + Named>(
@@ -410,6 +430,7 @@ mod tests {
                     threads_min: threads,
                     threads_max: threads,
                     memory,
+                    temp: None,
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,
@@ -420,6 +441,8 @@ mod tests {
                 disk: None,
                 asked_at_ms: 0,
                 seq: 0,
+                ledger_root: None,
+                output_bindings: Default::default(),
                 registered_tick: None,
                 deadline_tick: None,
                 policy: None,

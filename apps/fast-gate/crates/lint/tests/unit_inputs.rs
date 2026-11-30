@@ -119,7 +119,7 @@ fn mypy_namespace_directories_keep_their_prelaunch_identity() {
 }
 
 #[test]
-fn a_named_typescript_project_uses_its_config_chain_and_both_invocations() {
+fn a_named_typescript_project_uses_its_config_chain_in_every_phase() {
     let p = Project::new(Tool::Tsc, &[("app/a.ts", "")]);
     p.set("package.json", r#"{"extends":"./base.json"}"#);
     let mut unit = p.unit(Tool::Tsc, &[], &[]);
@@ -134,13 +134,18 @@ fn a_named_typescript_project_uses_its_config_chain_and_both_invocations() {
     assert!(p.calls().is_empty());
     p.set("base.json", "{}");
     assert_eq!(p.run(&unit).status(), Status::Passed);
-    assert_eq!(
-        p.calls()
-            .lines()
-            .filter(|line| line.contains("--project") && line.contains("package.json"))
-            .count(),
-        2
-    );
+    let calls = p.calls();
+    let phases: Vec<_> = calls
+        .lines()
+        .filter(|line| line.contains("--project") && line.contains("package.json"))
+        .collect();
+    assert_eq!(phases.len(), 3, "{calls}");
+    for (call, flag) in phases
+        .into_iter()
+        .zip(["--listFilesOnly", "--showConfig", "--listFiles "])
+    {
+        assert!(call.contains(flag), "{call}");
+    }
 }
 
 #[test]
@@ -164,4 +169,102 @@ fn a_new_member_after_native_discovery_stops_the_check() {
     let result = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
     assert_eq!(codes(&result), ["FG9013"]);
     assert!(result.problems()[0].cause.contains("candidate appeared"));
+}
+
+#[test]
+fn mypy_can_report_a_directory_whose_sources_are_all_ignored() {
+    let p = Project::new(Tool::Mypy, &[]);
+    std::fs::create_dir(p.root().join("app/pkg")).expect("ignored directory");
+    p.set("pkg/a.py", "x = 1\n");
+    let native = common::fake(Tool::Mypy).replace(
+        r#"echo "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors""#,
+        "echo 'LOG:  Parsing pkg (pkg)' >&2\necho 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors'",
+    );
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    assert_eq!(result.checked(), 1);
+}
+
+#[test]
+fn a_source_created_by_the_version_probe_cannot_be_credited() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/b.py", "")]);
+    let native =
+        common::fake(Tool::Mypy).replace("then echo \"mypy", "then touch pkg/a.py; echo \"mypy");
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9004", "FG9013"]);
+    assert!(result.problems()[1].cause.contains("candidate appeared"));
+}
+
+#[test]
+fn mypy_config_is_checked_inside_the_final_authorization() {
+    for existing in [true, false] {
+        let (p, result) = change_during_mypy_authorization(existing, "mypy.ini");
+        assert_eq!(result.status(), Status::NotRun, "existing = {existing}");
+        assert!(
+            result.problems().iter().any(|diagnostic| {
+                diagnostic.code.id == "FG9013"
+                    && diagnostic
+                        .cause
+                        .contains("mypy's verified config changed before launch")
+            }),
+            "{:?}",
+            result.problems()
+        );
+        assert_eq!(p.calls(), "argv: --version\n");
+        assert!(!p.root().join("app/plugin.loaded").exists());
+    }
+}
+
+#[test]
+fn unrelated_creation_does_not_look_like_a_new_mypy_config() {
+    let (p, result) = change_during_mypy_authorization(false, "unrelated.txt");
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    assert!(p.root().join("app/plugin.loaded").exists());
+}
+
+fn change_during_mypy_authorization(
+    existing: bool,
+    name: &str,
+) -> (Project, fast_gate_lint::UnitResult) {
+    use fast_gate_lint::{Control, Ctx, Mode, run::run};
+    use fast_gate_process::process::owned::WorkPhase;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);
+    if existing {
+        p.set("mypy.ini", "[mypy]\n");
+    }
+    p.set(
+        "fake.sh",
+        &common::fake(Tool::Mypy).replace(
+            "if [ -f pkg/a.py ]; then",
+            "touch plugin.loaded\nif [ -f pkg/a.py ]; then",
+        ),
+    );
+    let handoffs = AtomicUsize::new(0);
+    let authorize = |phase, _, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
+        if phase == WorkPhase::Handoff && handoffs.fetch_add(1, Ordering::Relaxed) == 1 {
+            p.set(name, "[mypy]\nplugins = late_plugin\n");
+        }
+        allow()
+    };
+    let result = run(
+        &p.unit(Tool::Mypy, &["pkg"], &[]),
+        Ctx {
+            root: p.root(),
+            project_files: &p.files,
+            tracked_files: &p.files,
+            mode: Mode::Check,
+            threads: 1,
+            limit: std::time::Duration::from_secs(30),
+            control: Control {
+                before_child: Some(&authorize),
+                ..Control::default()
+            },
+        },
+    );
+    assert_eq!(handoffs.into_inner(), 2);
+    (p, result)
 }

@@ -2,13 +2,19 @@
 
 use super::activation::{durable, encode, publish_new};
 use super::{Admission, JobLedger, LaunchRecord, Liveness, Stage, Store, StoreKind};
-use super::{boot_id, io, read_small};
-use crate::jobs::lifecycle::{Handoff, Job, Move, OwnedGrant, Phase, Recovery, Verdict};
+use super::{boot_id, io, read_small, staged};
+use crate::jobs::lifecycle::{Handoff, Job, Move, Phase, Recovery, Verdict};
 use crate::model::{self, Registration, RunId, boot_ms};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use fast_gate_home::atomic;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+pub(crate) struct PreparedJob {
+    pub(super) previous: Job,
+    pub(super) next: Job,
+    file: staged::Prepared,
+}
 
 impl JobLedger {
     pub fn register_job(
@@ -87,6 +93,76 @@ impl JobLedger {
     pub fn job(&self, id: &RunId, invocation: &Registration) -> Result<Job> {
         let a = self.admission()?;
         self.read_job(&a, id, invocation)
+    }
+
+    pub(super) fn move_staged_job(
+        &self,
+        previous: Job,
+        event: Move<'_>,
+        verify: impl FnOnce(&Admission) -> Result<()>,
+    ) -> Result<Job> {
+        let end = staged::deadline();
+        let change = self.stage_job(previous, event, end)?;
+        crate::bounded_io::within(Some(end), || {
+            let a = self.admission_until(end)?;
+            verify(&a)?;
+            let (next, installed) = self.commit_job(&a, change)?;
+            a.release()
+                .map_err(|error| io(self.root(), "unlocked after job commit", &error))?;
+            installed.sync()?;
+            Ok(next)
+        })
+    }
+
+    pub(super) fn stage_job(
+        &self,
+        previous: Job,
+        event: Move<'_>,
+        end: Instant,
+    ) -> Result<PreparedJob> {
+        let mut next = previous.clone();
+        if !next.advance(event, boot_ms()) {
+            return Err(refused(
+                previous.id(),
+                "its exact job refused the staged transition",
+            ));
+        }
+        let path = self.job_path(previous.id());
+        let bytes = encode(&path, &next)?;
+        #[cfg(test)]
+        let stall = matches!(next.phase(), Phase::Publishing(_))
+            .then(|| crate::bounded_io::stalls::take(crate::bounded_io::stalls::Point::GrantFlush))
+            .flatten();
+        let file = staged::Prepared::new_with(
+            path,
+            bytes,
+            end,
+            false,
+            #[cfg(test)]
+            stall,
+        )?;
+        Ok(PreparedJob {
+            previous,
+            next,
+            file,
+        })
+    }
+
+    pub(super) fn commit_job(
+        &self,
+        _: &Admission,
+        change: PreparedJob,
+    ) -> Result<(Job, staged::Installed)> {
+        let PreparedJob {
+            previous,
+            next,
+            file,
+        } = change;
+        if self.stored_job(previous.id())?.as_ref() != Some(&previous) {
+            return Err(refused(previous.id(), "its job changed during staging"));
+        }
+        file.check_parent(Some(super::identity(self.root())?))?;
+        Ok((next, file.install(true)?))
     }
 
     pub(super) fn read_job(
@@ -193,16 +269,19 @@ impl Store {
         let Some(job) = ledger.read_job_record(&registration.run)? else {
             return Ok(false);
         };
-        let Some(lease) = job.owned_grant() else {
+        let Some(lease) = job.publishing_or_granted() else {
             return Err(refused(&registration.run, "its queue grant is missing"));
         };
         if lease.registration != *registration {
             return Err(refused(&registration.run, "its queue grant changed"));
         }
-        ledger.stops_job(job.invocation())
+        ledger.stops_job(job.invocation(), registration)
     }
 
-    fn granted_job(&self, registration: &Registration) -> Result<Option<(&JobLedger, Job)>> {
+    pub(super) fn granted_job(
+        &self,
+        registration: &Registration,
+    ) -> Result<Option<(&JobLedger, Job)>> {
         let Some(ledger) = self.jobs() else {
             return Ok(None);
         };
@@ -233,26 +312,29 @@ impl Store {
             .ok_or_else(|| refused(&registration.run, "its job deadline expired or is missing"))
     }
 
-    /// Pair the exact grant and prepared input with a unique, starter-owned launch receipt.
-    pub(crate) fn reserve_job_launch(
+    pub(crate) fn check_lane_registration(&self, registration: &Registration) -> Result<()> {
+        if self.granted_job(registration)?.is_some() {
+            return Err(refused(
+                &registration.run,
+                "the prepared job handoff is missing",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Stage a unique starter-owned launch receipt against the exact prepared input.
+    pub(crate) fn stage_job_launch(
         &self,
-        a: &Admission,
         registration: &Registration,
         input: Option<&str>,
         receipt: &str,
-    ) -> Result<()> {
+        end: Instant,
+    ) -> Result<Option<PreparedJob>> {
         match (self.granted_job(registration)?, input) {
-            (Some((ledger, job)), Some(input)) => {
-                ledger.require_open(a, job.invocation())?;
-                ledger.advance_job(
-                    a,
-                    job.id(),
-                    job.invocation(),
-                    Move::Reserve(registration, input, receipt),
-                )?;
-                Ok(())
-            }
-            (None, None) => Ok(()),
+            (Some((ledger, job)), Some(input)) => ledger
+                .stage_job(job, Move::Reserve(registration, input, receipt), end)
+                .map(Some),
+            (None, None) => Ok(None),
             _ => Err(refused(
                 &registration.run,
                 "the prepared job handoff is missing",
@@ -260,59 +342,63 @@ impl Store {
         }
     }
 
-    /// Arm the private gate once. A new sample can retry the same gate while RAM is short.
-    pub(crate) fn arm_job_gate(
+    /// Prepare the gate once. A fresh memory check may retry this exact authorization.
+    pub(crate) fn stage_job_gate(
         &self,
-        a: &Admission,
         registration: &Registration,
         receipt: &str,
-    ) -> Result<()> {
+        end: Instant,
+    ) -> Result<Option<PreparedJob>> {
         let Some((ledger, job)) = self.granted_job(registration)? else {
-            return Ok(());
+            return Ok(None);
         };
-        ledger.require_open(a, job.invocation())?;
         if !job.live() {
             return Err(refused(job.id(), "its job deadline expired"));
         }
-        if !matches!(job.phase(), Phase::Admitted { handoff: Handoff::Consumed(bound), .. } if bound == receipt)
+        if matches!(job.phase(), Phase::Admitted { handoff: Handoff::Consumed(bound), .. } if bound == receipt)
         {
-            ledger.advance_job(
-                a,
-                job.id(),
-                job.invocation(),
-                Move::Authorize(registration, receipt),
-            )?;
+            return Ok(None);
         }
-        Ok(())
+        ledger
+            .stage_job(job, Move::Authorize(registration, receipt), end)
+            .map(Some)
+    }
+
+    pub(crate) fn commit_open_handoff(
+        &self,
+        a: &Admission,
+        change: PreparedJob,
+    ) -> Result<staged::Installed> {
+        let ledger = self
+            .jobs()
+            .ok_or_else(|| refused(change.previous.id(), "the job ledger is not active"))?;
+        ledger.require_open(a, change.previous.invocation())?;
+        let (_, installed) = ledger.commit_job(a, change)?;
+        Ok(installed)
     }
 
     /// The launcher alone can report the exec receipt for its own exact handoff.
     pub(crate) fn record_job_exec(&self, registration: &Registration, receipt: &str) -> Result<()> {
-        let Some(ledger) = self.jobs() else {
-            return Ok(());
-        };
-        if ledger.read_job_record(&registration.run)?.is_none() {
-            return Ok(());
-        }
-        let a = self.admission()?;
         let Some((ledger, job)) = self.granted_job(registration)? else {
-            return Err(refused(&registration.run, "its job record disappeared"));
+            return Ok(());
         };
-        let record = self.registered_launch(registration)?;
-        if record.ack.as_deref() != Some(receipt)
-            || record.supervisor != Some(crate::machine::procs::this_process()?)
-        {
-            return Err(refused(
-                job.id(),
-                "the exec receipt belongs to another launcher",
-            ));
-        }
-        ledger.advance_job(
-            &a,
-            job.id(),
-            job.invocation(),
-            Move::Started(registration, receipt),
-        )?;
+        let end = job
+            .deadline()
+            .ok_or_else(|| refused(job.id(), "its job deadline expired"))?;
+        crate::bounded_io::within(Some(end), || {
+            ledger.move_staged_job(job, Move::Started(registration, receipt), |_| {
+                let record = self.registered_launch(registration)?;
+                if record.ack.as_deref() != Some(receipt)
+                    || record.supervisor != Some(crate::machine::procs::this_process()?)
+                {
+                    return Err(refused(
+                        &registration.run,
+                        "the exec receipt belongs to another launcher",
+                    ));
+                }
+                Ok(())
+            })
+        })?;
         Ok(())
     }
 
@@ -366,20 +452,19 @@ impl Store {
         registration: &Registration,
         why: String,
     ) -> Result<Job> {
-        let a = self.admission()?;
         let Some((ledger, job)) = self.granted_job(registration)? else {
             return Err(refused(&registration.run, "its job record disappeared"));
         };
-        let record = self.registered_launch(registration)?;
-        if !pristine_launch(&record, registration) {
-            return Err(refused(job.id(), "a launch may already own this grant"));
-        }
-        ledger.advance_job(
-            &a,
-            job.id(),
-            job.invocation(),
-            Move::NoLaunch(registration, why),
-        )
+        ledger.move_staged_job(job, Move::NoLaunch(registration, why), |_| {
+            let record = self.registered_launch(registration)?;
+            if !pristine_launch(&record, registration) {
+                return Err(refused(
+                    &registration.run,
+                    "a launch may already own this grant",
+                ));
+            }
+            Ok(())
+        })
     }
 
     /// Persist the result while the starter still holds the charge from verified settlement.
@@ -390,7 +475,69 @@ impl Store {
         proof: &crate::Finished,
         report: Verdict,
     ) -> Result<Job> {
-        let a = self.admission()?;
+        let lease = self.read_lease(&self.lease_path(&registration.run))?;
+        let report = if report == Verdict::Pass
+            && lease.is_some_and(|lease| lease.ticket.output_bindings.produces.is_some())
+        {
+            Verdict::Unjudged("the producer has no committed shared output".into())
+        } else {
+            report
+        };
+        self.record_settled_job(
+            registration,
+            receipt,
+            Move::Complete(registration, report, proof),
+            || Ok(()),
+        )
+    }
+
+    pub(crate) fn record_output_publication(
+        &self,
+        registration: &Registration,
+        receipt: &str,
+        proof: &crate::Finished,
+        commit: crate::jobs::output::OutputCommit,
+    ) -> Result<Job> {
+        let lease = self.read_lease(&self.lease_path(&registration.run))?;
+        if !lease.is_some_and(|lease| {
+            lease.ticket.registration() == *registration
+                && lease.ticket.output_bindings.produces.as_ref() == Some(&commit.id)
+        }) {
+            return Err(refused(
+                &registration.run,
+                "its exact grant did not declare this publication",
+            ));
+        }
+        let end = self.job_deadline(registration)?;
+        crate::bounded_io::within(Some(end), || {
+            self.record_settled_job(
+                registration,
+                receipt,
+                Move::Publish(Box::new(commit.clone()), proof),
+                || self.verify_output_commit(&commit),
+            )
+        })
+    }
+
+    fn record_settled_job(
+        &self,
+        registration: &Registration,
+        receipt: &str,
+        event: Move<'_>,
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<Job> {
+        let (ledger, previous) = self.settling_job(registration, receipt)?;
+        ledger.move_staged_job(previous, event, |_| {
+            self.settling_job(registration, receipt)?;
+            verify()
+        })
+    }
+
+    fn settling_job(
+        &self,
+        registration: &Registration,
+        receipt: &str,
+    ) -> Result<(&JobLedger, Job)> {
         let Some((ledger, job)) = self.granted_job(registration)? else {
             return Err(refused(&registration.run, "its job record disappeared"));
         };
@@ -401,52 +548,7 @@ impl Store {
                 "the retirement proof does not own this launch",
             ));
         }
-        ledger.advance_job(
-            &a,
-            job.id(),
-            job.invocation(),
-            Move::Complete(registration, report, proof),
-        )
-    }
-
-    /// Bind the exact registration and resolved grant while admission still owns the lease.
-    pub(crate) fn prepare_job_grant(
-        &self,
-        a: &Admission,
-        job: &Job,
-        lease: &model::Lease,
-    ) -> Result<OwnedGrant> {
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(lease.run(), "the job ledger is not active"))?;
-        ledger.require_open(a, job.invocation())?;
-        let grant = OwnedGrant {
-            registration: lease.ticket.registration(),
-            grant: lease.grant,
-        };
-        ledger.advance_job(
-            a,
-            job.id(),
-            job.invocation(),
-            Move::PrepareGrant(grant.clone()),
-        )?;
-        Ok(grant)
-    }
-
-    /// Authorize only the exact grant whose physical lease is now under lock.
-    pub(crate) fn publish_job_grant(
-        &self,
-        a: &Admission,
-        job: &Job,
-        grant: &OwnedGrant,
-    ) -> Result<()> {
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(job.id(), "the job ledger is not active"))?;
-        ledger.require_open(a, job.invocation())?;
-        self.registered_launch(&grant.registration)?;
-        ledger.advance_job(a, job.id(), job.invocation(), Move::Grant(grant))?;
-        Ok(())
+        Ok((ledger, job))
     }
 
     /// Settle the exact lost job before removing any of its physical ownership evidence.

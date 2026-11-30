@@ -1,3 +1,4 @@
+use super::directory::{ROOT_INODE, inode};
 use super::freeze::{Data, FrozenTree};
 use crate::lanes::mirror::digest::DigestIndex;
 use crate::lanes::mirror::manifest::{Entry, MirrorManifest};
@@ -13,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-const ROOT: u64 = 1;
 const MAX_ARCHIVES: usize = 64;
 
 #[derive(Clone)]
@@ -36,6 +36,7 @@ pub(super) enum Stored {
 }
 
 pub(super) struct Node {
+    facts: Option<[u8; 32]>,
     pub attr: FileAttr,
     pub data: Stored,
     pub parent: u64,
@@ -46,7 +47,6 @@ pub(super) struct SourceTree {
     paths: BTreeMap<PathBuf, u64>,
     nodes: BTreeMap<u64, Node>,
     digest: DigestIndex,
-    next_inode: u64,
     next_archive: u64,
     archives: BTreeMap<u64, usize>,
     retained: u64,
@@ -60,7 +60,6 @@ impl SourceTree {
             paths: BTreeMap::new(),
             nodes: BTreeMap::new(),
             digest: DigestIndex::default(),
-            next_inode: ROOT,
             next_archive: 1,
             archives: BTreeMap::new(),
             retained: 0,
@@ -89,6 +88,10 @@ impl SourceTree {
             tree.put_node(node.path, data, node.mode, node.mtime, facts)?;
         }
         Ok(tree)
+    }
+
+    pub(super) fn retained_bytes(&self) -> u64 {
+        self.retained
     }
 
     pub fn node(&self, id: u64) -> Option<&Node> {
@@ -126,19 +129,10 @@ impl SourceTree {
     ) -> io::Result<()> {
         let parent = match path.parent() {
             Some(parent) => *self.paths.get(parent).ok_or(Errno::STALE)?,
-            None => ROOT,
+            None => ROOT_INODE,
         };
-        let id = match self.paths.get(&path) {
-            Some(&id) => {
-                let old = self.nodes.remove(&id).ok_or(Errno::STALE)?;
-                if !matches!(old.data, Stored::File(_)) || !old.children.is_empty() {
-                    return Err(Errno::INVAL.into());
-                }
-                self.release_bytes(&old.data)?;
-                id
-            }
-            None => self.insert_path(&path, parent)?,
-        };
+        let id = inode(&path, facts)?;
+        self.replace_path(&path, parent, id, facts)?;
         let attr = attributes(id, &data, mode, stamp);
         if let Some(facts) = facts {
             self.digest.put(&path, &facts)?;
@@ -148,6 +142,7 @@ impl SourceTree {
         self.nodes.insert(
             id,
             Node {
+                facts,
                 attr,
                 data,
                 parent,
@@ -157,9 +152,27 @@ impl SourceTree {
         Ok(())
     }
 
-    fn insert_path(&mut self, path: &Path, parent: u64) -> io::Result<u64> {
-        let id = self.next_inode;
-        self.next_inode = id.checked_add(1).ok_or(Errno::OVERFLOW)?;
+    fn replace_path(
+        &mut self,
+        path: &Path,
+        parent: u64,
+        id: u64,
+        facts: Option<[u8; 32]>,
+    ) -> io::Result<()> {
+        let previous = self.paths.get(path).copied();
+        if let Some(node) = self.nodes.get(&id)
+            && (previous != Some(id) || node.facts != facts)
+        {
+            return Err(Errno::EXIST.into());
+        }
+        if let Some(previous) = previous {
+            let old = self.nodes.get(&previous).ok_or(Errno::STALE)?;
+            if !matches!(old.data, Stored::File(_)) || !old.children.is_empty() {
+                return Err(Errno::INVAL.into());
+            }
+            let old = self.nodes.remove(&previous).ok_or(Errno::STALE)?;
+            self.release_bytes(&old.data)?;
+        }
         if let Some(name) = path.file_name() {
             let dir = self.nodes.get_mut(&parent).ok_or(Errno::STALE)?;
             if !matches!(dir.data, Stored::Directory) {
@@ -168,7 +181,7 @@ impl SourceTree {
             dir.children.insert(name.to_owned(), id);
         }
         self.paths.insert(path.to_owned(), id);
-        Ok(id)
+        Ok(())
     }
 
     pub fn remove(&mut self, path: &Path) -> io::Result<()> {
@@ -370,5 +383,48 @@ fn attributes(id: u64, node: &Stored, mode: u16, stamp: SystemTime) -> FileAttr 
         rdev: 0,
         blksize: 4096,
         flags: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lanes::mirror::tests::fixture;
+    use crate::lanes::mirror::{Mirror, Snapshot, Source};
+    use std::ffi::OsStr;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn directory_projection_rejects_inode_collisions() {
+        let (temp, lane, mut pins, owner) = fixture();
+        let generation = pins.begin_write(owner).unwrap();
+        let parent = File::open(temp.path()).unwrap();
+        let mut mirror = Mirror::create_unclaimed(lane, parent, OsStr::new("stage")).unwrap();
+        let source = Snapshot::new([(
+            "base".into(),
+            Source::File {
+                bytes: b"A",
+                executable: false,
+            },
+        )])
+        .unwrap();
+        mirror.prepare(&generation, &source).unwrap();
+        let mut frozen = mirror.freeze_source(&generation, NonZeroU64::MIN).unwrap();
+        let tree = Arc::get_mut(&mut frozen).unwrap();
+        let name = Path::new("base");
+        let id = tree.paths[name];
+        let facts = tree.nodes[&id].facts;
+        for (path, incoming) in [(Path::new("other"), facts), (name, Some([0; 32]))] {
+            let err = tree
+                .replace_path(path, ROOT_INODE, id, incoming)
+                .unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(Errno::EXIST.raw_os_error()));
+        }
+        assert_eq!(tree.nodes[&id].facts, facts);
+        assert_eq!(
+            tree.nodes[&ROOT_INODE].children[&OsString::from("base")],
+            id
+        );
+        assert!(!tree.paths.contains_key(Path::new("other")));
     }
 }

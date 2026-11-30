@@ -92,6 +92,7 @@ mod tests {
                 threads_min: 1,
                 threads_max: 1,
                 memory: ask,
+                temp: None,
                 slots: Default::default(),
                 locks: Default::default(),
                 alone: false,

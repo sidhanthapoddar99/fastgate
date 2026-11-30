@@ -25,23 +25,31 @@ pub struct GlobalFile {
     pub builds: Builds,
 }
 
-/// `[builds]`: optional capacity for verified RAM-backed native build targets.
+/// `[builds]`: capacity for verified RAM-backed native build targets.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Builds {
-    /// Total RAM cache budget. An absent or zero value keeps native targets on disk.
+    /// Machine-wide RAM cache budget. If unset, use one eighth of host RAM, limited by
+    /// the memory reserve and floor and rounded down to whole GiB. Use "0GiB" to disable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
     pub ram_budget: Option<Sourced<String>>,
 }
 
 impl Builds {
-    pub fn budget_bytes(&self, memory_total: u64) -> Option<u64> {
+    /// Resolve an explicit cache budget, including zero.
+    pub fn budget_bytes(&self, memory_total: u64) -> fast_gate_diag::Result<Option<u64>> {
+        use crate::amount::{self, Unit};
+        use fast_gate_diag::codes::queue::BAD_AMOUNT;
+
         self.ram_budget
             .as_ref()
-            .and_then(|value| crate::amount::parse(&value.value, crate::amount::Unit::Memory).ok())
-            .map(|amount| amount.of(memory_total))
-            .filter(|bytes| *bytes > 0)
+            .map(|setting| {
+                amount::parse(&setting.value, Unit::Memory)
+                    .map(|value| value.of(memory_total))
+                    .map_err(|why| Box::new(setting.diagnostic(&BAD_AMOUNT, why)))
+            })
+            .transpose()
     }
 }
 

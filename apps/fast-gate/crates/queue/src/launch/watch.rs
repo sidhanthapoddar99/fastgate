@@ -1,8 +1,8 @@
 //! The live memory and PSI readings the queue uses for admission and to choose memory retirements.
 
-use crate::bounded_io::{MonotonicDeadline, monotonic_now};
 use crate::machine::{self, parse};
 use fast_gate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
+use fast_gate_process::deadline::MonotonicDeadline;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 pub enum StartWait {
     No,
     For(Duration),
-    /// The absolute deadline of a job already waiting on admission.
-    Until(Instant),
+    /// The shared absolute cutoff of a launch with an existing budget.
+    Until(MonotonicDeadline),
     Unlimited,
 }
 
@@ -20,9 +20,33 @@ pub enum StartWait {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartWindow {
     No,
-    Until(Duration),
-    LaneUntil(Duration),
+    Until(MonotonicDeadline),
+    LaneUntil(MonotonicDeadline),
     Unlimited,
+}
+
+pub(super) const OPENING_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The starter and launcher share one opening watchdog. A memory wait can begin only after
+/// the launcher has prepared its scope and acknowledged that it is waiting for memory.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StartTimers {
+    pub(super) opening: MonotonicDeadline,
+    pub(super) memory: StartWindow,
+}
+
+impl StartTimers {
+    pub(super) fn begin(memory: StartWindow) -> Self {
+        let opening = memory.lane_cutoff().unwrap_or_else(|| {
+            let limit = MonotonicDeadline::after(OPENING_TIMEOUT).expect("opening watchdog");
+            memory.cutoff().map_or(limit, |end| limit.min(end))
+        });
+        Self { opening, memory }
+    }
+
+    pub(super) fn opening_deadline(self) -> GateResult<Instant> {
+        self.opening.instant().ok_or_else(clock_limit)
+    }
 }
 
 impl StartWait {
@@ -34,16 +58,10 @@ impl StartWait {
     pub(super) fn begin(self) -> GateResult<StartWindow> {
         let window = match self {
             Self::No => StartWindow::No,
-            Self::For(cap) => StartWindow::Until(
-                MonotonicDeadline::after(cap)
-                    .ok_or_else(clock_limit)?
-                    .stamp(),
-            ),
-            Self::Until(at) => StartWindow::Until(
-                monotonic_now()
-                    .checked_add(at.saturating_duration_since(Instant::now()))
-                    .ok_or_else(clock_limit)?,
-            ),
+            Self::For(cap) => {
+                StartWindow::Until(MonotonicDeadline::after(cap).ok_or_else(clock_limit)?)
+            }
+            Self::Until(cutoff) => StartWindow::Until(cutoff),
             Self::Unlimited => StartWindow::Unlimited,
         };
         window.deadline()?;
@@ -62,9 +80,16 @@ impl StartWindow {
         }
     }
 
+    pub(super) fn cutoff(self) -> Option<MonotonicDeadline> {
+        match self {
+            Self::Until(cutoff) | Self::LaneUntil(cutoff) => Some(cutoff),
+            Self::No | Self::Unlimited => None,
+        }
+    }
+
     pub(super) fn lane_cutoff(self) -> Option<MonotonicDeadline> {
         match self {
-            Self::LaneUntil(stamp) => Some(MonotonicDeadline::from_stamp(stamp)),
+            Self::LaneUntil(cutoff) => Some(cutoff),
             _ => None,
         }
     }
@@ -81,20 +106,15 @@ impl StartWindow {
 
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         match self {
-            Self::Until(at) => Instant::now()
-                .checked_add(at.saturating_sub(monotonic_now()))
-                .map(Some)
-                .ok_or_else(clock_limit),
-            Self::LaneUntil(at) => MonotonicDeadline::from_stamp(at)
-                .advisory(|| {})
-                .map(Some)
-                .ok_or_else(clock_limit),
+            Self::Until(cutoff) | Self::LaneUntil(cutoff) => {
+                cutoff.instant().map(Some).ok_or_else(clock_limit)
+            }
             Self::No | Self::Unlimited => Ok(None),
         }
     }
 }
 
-fn clock_limit() -> Box<Diagnostic> {
+pub(super) fn clock_limit() -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::COMMAND_NOT_RUN,
         "the start time limit is too large for the monotonic clock",

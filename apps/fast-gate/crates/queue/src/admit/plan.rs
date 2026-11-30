@@ -122,7 +122,9 @@ pub(super) fn plan_for(
             None
         };
         if (held.is_none() || own)
-            && let Some(reason) = ticket.disk.as_ref().and_then(|policy| disk.blocked(policy))
+            && let Some(reason) = ticket.disk.as_ref().and_then(|policy| {
+                disk.blockages_with(std::iter::once(policy), &scan.disk_reserves)
+            })
         {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
@@ -146,7 +148,14 @@ pub(super) fn plan_for(
         });
     }
     reject_crossed_shares(limits, machine, &waiters, caller)?;
-    let mut plan = schedule::plan(&budget, machine, &scan.leases, &waiters, now_ms());
+    let mut plan = schedule::plan_with_outputs(
+        &budget,
+        machine,
+        &scan.leases,
+        &waiters,
+        now_ms(),
+        &scan.output_debits,
+    );
     plan.entries.extend(refused);
     Ok(plan)
 }
@@ -243,6 +252,7 @@ mod tests {
                 threads_min: threads,
                 threads_max: threads,
                 memory: GIB,
+                temp: None,
                 slots: Default::default(),
                 locks: Default::default(),
                 alone: false,
@@ -316,20 +326,24 @@ mod tests {
             .ticket(request("waiting", 1, &checkout), None)
             .expect("ticket");
         let store = queue.store.clone();
-        let admission = store.admission().expect("admission");
-        let mut reads = 0;
-        let (_, plan) = super::super::replan_after_cache(&store, &admission, &ticket, || {
-            reads += 1;
+        let mut planned = || {
+            let admission = store.admission().expect("admission");
             let room = if cold.exists() {
                 GIB - 4095
             } else {
                 GIB + 8192
             };
             queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
-            queue.plan_with(&admission, &ticket, &crate::disk::ProbeSet::default())
-        })
-        .expect("re-read MemAvailable");
-        assert_eq!(reads, 2);
+            let (_, plan) = queue
+                .plan_with(&admission, &ticket, &crate::disk::ProbeSet::default())
+                .expect("read MemAvailable");
+            admission.release().expect("release before reclaim");
+            plan
+        };
+        let initial = planned();
+        let short = super::super::cache_shortfall(initial.verdict(&ticket.run).expect("verdict"));
+        assert!(crate::builds::idle_for_admission(&store, short));
+        let plan = planned();
         assert!(matches!(
             plan.verdict(&ticket.run),
             Some(super::schedule::Verdict::Granted { .. })

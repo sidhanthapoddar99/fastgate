@@ -349,6 +349,7 @@ fn tsc_uses_the_checks_inventory_for_installed_project_diagnostics() {
         "fake.sh",
         r#"
 if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
 case "$*" in
   *--listFilesOnly*) printf '%s\n' "$(pwd)/a.ts" "$(pwd)/node_modules/lib/index.d.ts"; exit 0 ;;
 esac
@@ -391,6 +392,7 @@ fn tsc_rejects_missing_dependencies_and_malformed_inventory_records() {
         "fake.sh",
         r#"
 if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
 echo "$(pwd)/a.ts"
 case "$*" in
   *--listFilesOnly*) echo "$(pwd)/node_modules/lib/index.d.ts" ;;
@@ -593,6 +595,15 @@ fn oxlint_batches_keep_the_warning_limit_from_native_config() {
             .count(),
         2
     );
+}
+
+#[test]
+fn a_warning_free_oxlint_batch_does_not_probe_the_warning_policy() {
+    let p = Project::new(Tool::Oxlint, &[("app/src/a.ts", "let x = 1;\n")]);
+    let result = p.run(&p.unit(Tool::Oxlint, &["src"], &[]));
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    assert_eq!(result.checked(), 1);
+    assert!(!p.calls().contains("--print-config"), "{}", p.calls());
 }
 
 #[test]

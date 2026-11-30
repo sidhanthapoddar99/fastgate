@@ -8,8 +8,32 @@ fn an_inactive_slice_placeholder_proves_no_unit_only_without_a_job_or_cgroup() {
     assert!(!inactive_without_job(&format!("{inactive}Job=813\n")));
     assert!(!inactive_without_job(inactive));
     assert!(!inactive_without_job(
+        "LoadState=not-found
+Job=813
+"
+    ));
+    assert!(!inactive_without_job(
+        "LoadState=not-found
+"
+    ));
+    assert!(!inactive_without_job(
         &format!("{inactive}Job=\n").replace("ControlGroupId=0", "ControlGroupId=90")
     ));
+}
+
+#[test]
+fn a_legacy_claim_without_the_submission_boundary_remains_uncertain() {
+    let legacy = serde_json::json!({"kind": "claimed", "claim": description("old")});
+    assert_eq!(
+        serde_json::from_value::<SliceOwnership>(legacy).expect("legacy claim"),
+        SliceOwnership::submitting("old")
+    );
+    let claim = SliceOwnership::claim("new");
+    assert_eq!(
+        serde_json::from_value::<SliceOwnership>(serde_json::to_value(&claim).expect("write"))
+            .expect("current claim"),
+        claim
+    );
 }
 
 fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
@@ -52,7 +76,7 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     assert!(slice.stop_owned(&second_bound, false), "retire replacement");
 
     assert!(matches!(result, Err(why) if why.contains("changed before pinning")));
-    assert!(matches!(before_first_bind, Presence::Unknown(_)));
+    assert_eq!(before_first_bind, Presence::Retiring);
     assert!(matches!(after_first_bind, Presence::Unknown(_)));
 }
 
@@ -102,6 +126,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     let victim = crate::model::Registration {
         run: crate::model::RunId::new("monitor-live-restart").expect("run ID"),
         seq: 1,
+        ledger_root: None,
     };
     let mut record = crate::store::LaunchRecord::admitted();
     record.slice = Some(slice.name.clone());

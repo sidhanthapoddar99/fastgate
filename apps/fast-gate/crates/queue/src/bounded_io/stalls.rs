@@ -5,8 +5,22 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Point {
+    CapProbe,
+    AckCreate,
+    AckOwnerWrite,
+    AdmissionIdentity,
+    AdmissionCheck,
+    SubmissionCheck,
+    ConfirmCheck,
+    StageWrite,
     ScopeFlush,
     StartupAck,
+    OutputProbe,
+    ProducerProbe,
+    StageFlush,
+    GrantFlush,
+    GrantDirFlush,
+    StartupAckRead,
 }
 
 pub(crate) struct Stall {
@@ -32,9 +46,13 @@ pub(crate) fn take(point: Point) -> Option<Stall> {
 pub(crate) fn hold(stall: Option<Stall>) {
     if let Some(stall) = stall {
         stall.entered.send(()).expect("report the blocked write");
+        let fixture_limit = match stall.point {
+            Point::StageFlush | Point::GrantFlush | Point::GrantDirFlush => Duration::from_secs(10),
+            _ => Duration::from_secs(3),
+        };
         stall
             .release
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(fixture_limit)
             .expect("release the write");
     }
 }

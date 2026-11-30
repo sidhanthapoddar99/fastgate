@@ -18,7 +18,7 @@ pub const MAX_FAILURES: usize = 100;
 const MAX_SAME_CAUSE: usize = 20;
 
 /// One failing case as an agent reads it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct Failure {
     pub target: String,
     pub case: String,

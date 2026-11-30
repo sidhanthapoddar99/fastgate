@@ -8,10 +8,15 @@ fn fixture() -> tempfile::TempDir {
         .expect("test root")
 }
 
+fn budget(grant: u64) -> TempBudget {
+    TempBudget::new(TempLimits::for_memory(grant), grant, None)
+}
+
 fn registration() -> Registration {
     Registration {
         run: crate::RunId::new("fixture").expect("ID"),
         seq: 1,
+        ledger_root: None,
     }
 }
 
@@ -22,8 +27,13 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
     let live_tree = root.join("live-slice");
     std::fs::create_dir(&live_tree).expect("slice");
     std::fs::write(live_tree.join("cgroup.events"), "populated 1\n").expect("live");
-    let live = TempRun::start(root, registration(), Owner::Slice(live_tree), 16 * MIB)
-        .expect("live claim");
+    let live = TempRun::start(
+        root,
+        registration(),
+        Owner::Slice(live_tree),
+        budget(16 * MIB),
+    )
+    .expect("live claim");
     let live_path = live.path.clone();
     // Lose the launcher lock while a descendant still holds the cgroup.
     live._lock.unlock().expect("release the live claim lock");
@@ -33,7 +43,7 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        16 * MIB,
+        budget(16 * MIB),
     )
     .expect("dead claim");
     let dead_path = dead.path.clone();
@@ -71,7 +81,7 @@ fn tmpdir_and_registered_scratch_have_separate_caps() {
         root,
         registration(),
         Owner::Slice(root.join("fake")),
-        8 * MIB,
+        budget(8 * MIB),
     )
     .expect("claim");
     let scratch = root.join("runner");
@@ -122,7 +132,7 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     sweep(root).expect("finish an interrupted reservation");
     assert!(!path.exists() && !marker.exists());
 
-    let temp = TempRun::start(root, registration(), owner(), 8 * MIB).expect("bound run");
+    let temp = TempRun::start(root, registration(), owner(), budget(8 * MIB)).expect("bound run");
     let marker = root.join(claim::sidecar(temp.claim.name()));
     std::fs::remove_dir_all(&temp.path).expect("folder removed before sidecar");
     assert!(marker.exists());
@@ -140,7 +150,7 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        16 * MIB,
+        budget(16 * MIB),
     )
     .expect("bound claim");
     let claimed = temp.path.clone();
@@ -177,4 +187,70 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
     std::fs::rename(original, &claimed).expect("restore the original inode");
     sweep_claim().expect("retry with the verified inode");
     assert!(!claimed.exists() && !marker.exists());
+}
+
+#[test]
+fn an_unmeasured_scratch_root_keeps_its_first_path_and_cgroup_charge() {
+    let fixture = fixture();
+    let root = fixture.path();
+    let slice = root.join("slice");
+    private_dir(&slice).expect("fake cgroup");
+    std::fs::write(slice.join("memory.stat"), "shmem 12345\n").expect("kernel reading");
+    let mut temp = TempRun::start(
+        root,
+        registration(),
+        Owner::Slice(slice),
+        TempBudget::new(
+            TempLimits {
+                tmpdir: 3 * MIB,
+                scratch: MIB / 2,
+            },
+            8 * MIB,
+            Some(7 * MIB),
+        ),
+    )
+    .expect("claim");
+    let scratch = root.join("runner");
+    private_dir(&scratch).expect("scratch");
+    std::fs::write(scratch.join(CLAIM), "").expect("claim marker");
+    std::fs::write(
+        temp.path.join(SCRATCH).join("runner"),
+        scratch.as_os_str().as_bytes(),
+    )
+    .expect("register");
+    let blocked = scratch.join("private\nfolder");
+    DirBuilder::new()
+        .mode(0o000)
+        .create(&blocked)
+        .expect("unreadable subtree");
+    assert_eq!(temp.sample().expect("accounting continues"), None);
+    let renamed = scratch.join("still-private");
+    std::fs::rename(&blocked, &renamed).expect("rename unreadable directory");
+    std::fs::write(scratch.join("raw"), vec![1; MIB as usize]).expect("over-cap file");
+    let over = temp.sample().expect("sample").expect("scratch limit");
+    std::fs::set_permissions(&renamed, std::fs::Permissions::from_mode(0o700)).expect("restore");
+    assert!(
+        over.contains("runner scratch memory cap exceeded"),
+        "{over}"
+    );
+
+    let usage = temp.finish().expect("retire");
+    let line = usage.line().expect("format receipt");
+    assert_eq!(line.lines().count(), 1);
+    let decoded = TempUsage::from_line(line.strip_prefix("tmpfs ").expect("event"));
+    assert_eq!(decoded.as_ref(), Some(&usage));
+    let receipt = serde_json::to_value(usage).expect("receipt");
+    assert_eq!(receipt["shmem_peak_bytes"], 12345);
+    assert_eq!(receipt["scratch_peak_bytes"], MIB);
+    assert_eq!(receipt["scratch_limit_bytes"], MIB / 2);
+    assert_eq!(
+        receipt["unmeasured"],
+        serde_json::json!([{
+            "kind": "runner_scratch",
+            "root": scratch,
+            "first_unreadable_path": blocked,
+            "charged_bytes": 7 * MIB,
+            "charge_source": "memory_max",
+        }])
+    );
 }

@@ -9,6 +9,20 @@
     "command": { "const": "audit" },
     "target": { "type": "string" },
     "log": { "type": "string" },
+    "run_id": { "type": "string" },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "passed", "wall_ms", "log"],
+        "properties": {
+          "name": { "type": "string" },
+          "passed": { "type": "boolean" },
+          "wall_ms": { "type": "integer", "minimum": 0 },
+          "log": { "type": "string" }
+        }
+      }
+    },
     "audit": {
       "type": "object",
       "required": ["version", "commit", "rules", "clean_source", "recorded_at", "passed", "runs"],

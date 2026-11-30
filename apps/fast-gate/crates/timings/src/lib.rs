@@ -70,7 +70,7 @@ pub enum Completion {
 }
 
 /// One attempt of one test case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CaseRow {
     pub target: String,
     pub case_key: String,

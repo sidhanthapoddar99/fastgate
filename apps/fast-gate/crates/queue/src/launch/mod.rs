@@ -17,6 +17,7 @@ mod ack;
 mod handoff;
 mod job;
 mod job_interrupt;
+mod lane_start;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
@@ -28,8 +29,8 @@ use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use job::RetiredJob;
 pub use job_interrupt::InvocationInterrupt;
 pub use launcher::launcher;
-use watch::StartWindow;
 pub(crate) use watch::start_block;
+use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 
@@ -40,6 +41,7 @@ use crate::model::{Registration, RunId};
 use crate::scope::{self, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::client::RunError;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -116,7 +118,8 @@ pub struct Started {
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
-    start_window: StartWindow,
+    startup: StartTimers,
+    foreground: Option<handoff::Foreground>,
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
     pub warnings: Vec<String>,
@@ -158,6 +161,7 @@ type LaneGate<'a> =
 struct LaunchBinding<'a> {
     job_input: Option<&'a str>,
     lane_gate: Option<&'a mut LaneGate<'a>>,
+    interrupt: Option<&'a Interrupt>,
 }
 
 fn bind_lane_scope(
@@ -168,8 +172,7 @@ fn bind_lane_scope(
 ) -> std::io::Result<()> {
     let slice =
         slice.ok_or_else(|| std::io::Error::other("lane launch requires an owned slice"))?;
-    let budget = cutoff.advisory(|| {}).ok_or(rustix::io::Errno::OVERFLOW)?;
-    crate::bounded_io::within(Some(budget), || {
+    crate::bounded_io::within_cutoff(Some(cutoff), || {
         let path = slice.dir();
         while !cutoff.expired() {
             if let Ok(owned) = slice.bind_ownership(owned)
@@ -219,15 +222,35 @@ impl Lease {
         self.launch_with_creator(argv, wait, None, setup, Slice::create)
     }
 
+    /// Keep the user's foreground interrupt connected to startup, through the payload gate.
+    pub fn launch_observed(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        interrupt: &Interrupt,
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<Launch> {
+        self.launch_configured(
+            argv,
+            wait,
+            setup,
+            Slice::create,
+            LaunchBinding {
+                interrupt: Some(interrupt),
+                ..LaunchBinding::default()
+            },
+        )
+    }
+
     fn launch_with_creator(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
         job_input: Option<&str>,
         setup: impl FnOnce(&mut Command),
-        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
     ) -> fast_gate_diag::Result<Launch> {
-        self.launch_with_gate(
+        self.launch_configured(
             argv,
             wait,
             setup,
@@ -242,12 +265,17 @@ impl Lease {
     pub(crate) fn launch_lane<'gate>(
         &mut self,
         argv: &[OsString],
+        wait: StartWait,
         setup: impl FnOnce(&mut Command),
         gate: &'gate mut LaneGate<'gate>,
     ) -> fast_gate_diag::Result<Launch> {
-        self.launch_with_gate(
+        let wait = match wait {
+            StartWait::For(_) | StartWait::Until(_) => wait,
+            StartWait::No | StartWait::Unlimited => StartWait::For(handoff::SPAWN_TIMEOUT),
+        };
+        self.launch_configured(
             argv,
-            StartWait::For(handoff::SPAWN_TIMEOUT),
+            wait,
             setup,
             Slice::create,
             LaunchBinding {
@@ -257,87 +285,168 @@ impl Lease {
         )
     }
 
-    fn launch_with_gate(
+    fn launch_configured(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
-        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
+        binding: LaunchBinding<'_>,
+    ) -> fast_gate_diag::Result<Launch> {
+        if binding.interrupt.is_some_and(Interrupt::requested) {
+            return Ok(Launch::Cancelled);
+        }
+        let wait = wait.begin()?;
+        let wait = if binding.lane_gate.is_some() {
+            wait.for_lane()?
+        } else {
+            wait
+        };
+        crate::bounded_io::within_cutoff(wait.cutoff(), || {
+            self.launch_in_window(argv, wait, setup, create, binding)
+        })
+    }
+
+    fn launch_in_window(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWindow,
+        setup: impl FnOnce(&mut Command),
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
         binding: LaunchBinding<'_>,
     ) -> fast_gate_diag::Result<Launch> {
         let LaunchBinding {
             job_input,
             lane_gate,
+            interrupt,
         } = binding;
-        let wait = wait.begin()?;
-        let wait = if lane_gate.is_some() {
-            wait.for_lane()?
-        } else {
-            wait
-        };
+        let interrupted = || interrupt.is_some_and(Interrupt::requested);
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
-        let cap = match &slice {
-            Some(_) => Some(self.slice_cap()?),
-            None => None,
-        };
+        let lane = wait
+            .lane_cutoff()
+            .map(|cutoff| -> fast_gate_diag::Result<_> {
+                let slice = slice.as_ref().filter(|_| owns).ok_or_else(|| {
+                    Box::new(Diagnostic::error(
+                        &code::COMMAND_NOT_RUN,
+                        "lane launch requires an owned slice and registration",
+                    ))
+                })?;
+                Ok((slice, cutoff))
+            })
+            .transpose()?;
         let deadline = wait.deadline()?;
-        check_time(deadline, None)?;
-        let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
+        let (cap, ack) = match lane {
+            Some((_, cutoff)) => (
+                Some(lane_start::cap(self, cutoff)?),
+                ack::reserve_lane_ack(&store, &registration, cutoff)?,
+            ),
+            None => (
+                slice.as_ref().map(|_| self.slice_cap()).transpose()?,
+                reserve_ack(&store, &registration)?,
+            ),
+        };
         let ack_name = ack_name(&ack);
-        let marked = crate::bounded_io::within(deadline, || {
-            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input)
-        });
-        match marked {
-            Ok(true) => {}
-            other => {
-                let _ = std::fs::remove_file(&ack);
-                check_time(deadline, None)?;
-                other?;
-                return Ok(Launch::Cancelled);
-            }
-        }
-        check_time(deadline, None)?;
-        // The claim is recoverable even if the manager commits the create without replying.
-        let created = crate::bounded_io::within(deadline, || {
-            slice
-                .as_ref()
-                .zip(cap)
-                .map_or(Ok(SliceOwnership::Unverified), |(slice, cap)| {
-                    create(
-                        slice,
-                        ack_name,
-                        cap,
-                        scope::weight(self.record().ticket.who.class),
-                    )
-                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why).into())
-                })
-        });
-        let slice_ownership = match created {
-            Ok(owned) => owned,
-            Err(d) => {
-                check_time(deadline, None)?;
-                return Err(d);
+        let update = || {
+            lane.map(|(slice, cutoff)| lane_start::Update {
+                store: &store,
+                registration: &registration,
+                ack: ack_name,
+                slice,
+                cutoff,
+            })
+        };
+        let marked = match update() {
+            Some(update) => update.apply(lane_start::Phase::Mark),
+            None => {
+                self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input)
             }
         };
-        if let Some(slice) = &slice
-            && !crate::bounded_io::within(deadline, || {
-                self.confirm_slice(slice, &registration, ack_name, &slice_ownership, deadline)
-            })?
-        {
+        if !matches!(marked, Ok(true)) {
+            // A bounded write may still hold the lane record. Leave its unapproved ACK for reaping.
+            if lane.is_none() {
+                let _ = std::fs::remove_file(&ack);
+            }
+            wait.check_lane_cutoff()?;
+            check_time(deadline, None)?;
+            marked?;
             return Ok(Launch::Cancelled);
         }
-        // If the launcher fails to start, the record and monitor claim let a later sweep
-        // retire the unattached launch after the starter's lock is gone.
-        let (child, warnings) = self.start_launcher(
-            (slice.as_ref(), cap, &slice_ownership),
+        wait.check_lane_cutoff()?;
+        check_time(deadline, None)?;
+        if interrupted() {
+            self.retire_unstarted(
+                None,
+                &registration,
+                &ack,
+                &SliceOwnership::Unverified,
+                deadline,
+            )?;
+            return Ok(Launch::Cancelled);
+        }
+        let slice_ownership = match slice.as_ref().zip(cap) {
+            Some((slice, cap)) => {
+                let Some(owned) =
+                    self.submit_slice(slice, &registration, ack_name, deadline, update(), || {
+                        create(
+                            slice,
+                            ack_name,
+                            cap,
+                            scope::weight(self.record().ticket.who.class),
+                        )
+                    })?
+                else {
+                    return Ok(Launch::Cancelled);
+                };
+                owned
+            }
+            None => SliceOwnership::Unverified,
+        };
+        wait.check_lane_cutoff()?;
+        let confirmed = match (update(), &slice) {
+            (Some(update), _) => {
+                update.apply(lane_start::Phase::Confirm(slice_ownership.clone()))?
+            }
+            (None, Some(slice)) => {
+                self.confirm_slice(slice, &registration, ack_name, &slice_ownership, deadline)?
+            }
+            (None, None) => true,
+        };
+        if !confirmed {
+            return Ok(Launch::Cancelled);
+        }
+        let foreground = interrupt
+            .map(|interrupt| handoff::Foreground::listen(&ack, interrupt.asked.clone()))
+            .transpose()
+            .map_err(|e| crate::store::io(&ack, "connected to the foreground", &e))?;
+        let startup = StartTimers::begin(wait);
+        let mut cmd = self.command(
+            slice.as_ref(),
+            cap,
             &ack,
             argv,
-            wait,
-            setup,
-            lane_gate,
+            startup,
+            foreground.as_ref(),
         )?;
+        setup(&mut cmd);
+        let Some(child) = self.start_launcher(
+            cmd,
+            &ack,
+            startup,
+            interrupt,
+            (slice.as_ref(), &slice_ownership, lane_gate),
+        )?
+        else {
+            self.retire_unstarted(
+                slice.as_ref(),
+                &registration,
+                &ack,
+                &slice_ownership,
+                deadline,
+            )?;
+            return Ok(Launch::Cancelled);
+        };
         Ok(Launch::Started(Box::new(Started {
             child,
             store,
@@ -346,28 +455,91 @@ impl Lease {
             slice,
             ack,
             began: Instant::now(),
-            start_window: wait,
-            warnings,
+            startup,
+            foreground,
+            warnings: Vec::new(),
         })))
+    }
+
+    fn submit_slice(
+        &self,
+        slice: &Slice,
+        registration: &Registration,
+        ack: &str,
+        deadline: Option<Instant>,
+        lane: Option<lane_start::Update<'_>>,
+        create: impl FnOnce() -> Result<SliceOwnership, RunError>,
+    ) -> fast_gate_diag::Result<Option<SliceOwnership>> {
+        let held = self.file.as_ref().ok_or_else(|| {
+            Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "only a lease owner can create its slice",
+            )
+        })?;
+        let submitting = SliceOwnership::submitting(ack);
+        if let Some(lane) = lane {
+            if !lane.apply(lane_start::Phase::Monitor(submitting))? {
+                return Ok(None);
+            }
+        } else {
+            let a = self.store.admission_for_start(deadline)?;
+            check_time(deadline, None)?;
+            self.store
+                .claim_monitor(&a, registration, ack, slice, submitting)?;
+        }
+        match create() {
+            Ok(owned) => Ok(Some(owned)),
+            Err(fault) => {
+                if matches!(fault, RunError::NotSpawned(_)) {
+                    if let Some(lane) = lane {
+                        lane.apply(lane_start::Phase::Monitor(SliceOwnership::claim(ack)))?;
+                    } else {
+                        self.store
+                            .record_unsubmitted(held, registration, ack, slice)?;
+                    }
+                }
+                check_time(deadline, None)?;
+                Err(Diagnostic::error(
+                    &code::COMMAND_NOT_RUN,
+                    format!(
+                        "systemd could not create a new owned slice {}: {}",
+                        slice.name,
+                        fault.into_io()
+                    ),
+                )
+                .into())
+            }
+        }
     }
 
     fn start_launcher(
         &self,
-        placement: (Option<&Slice>, Option<u64>, &SliceOwnership),
+        cmd: Command,
         ack: &Path,
-        argv: &[OsString],
-        wait: StartWindow,
-        setup: impl FnOnce(&mut Command),
-        gate: Option<&mut LaneGate<'_>>,
-    ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
-        let (slice, cap, owned) = placement;
-        let deadline = wait.deadline()?;
+        startup: StartTimers,
+        interrupt: Option<&Interrupt>,
+        lane: (Option<&Slice>, &SliceOwnership, Option<&mut LaneGate<'_>>),
+    ) -> fast_gate_diag::Result<Option<Child>> {
+        let interrupted = || interrupt.is_some_and(Interrupt::requested);
+        if interrupted() {
+            return Ok(None);
+        }
+        let deadline = Some(startup.opening_deadline()?);
+        let wait = startup.memory;
         check_time(deadline, None)?;
         wait.check_lane_cutoff()?;
-        let mut cmd = self.command(slice, cap, ack, argv, wait)?;
-        setup(&mut cmd);
         let program = cmd.get_program().to_owned();
-        let child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
+        let flag = interrupt.map(|interrupt| interrupt.asked.clone());
+        let child = match handoff::spawn_if(cmd, deadline, move || {
+            flag.is_none_or(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed))
+        }) {
+            Ok(child) => child,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted && interrupted() => {
+                return Ok(None);
+            }
+            Err(e) => return Err(not_started(&program, &e)),
+        };
+        let (slice, owned, gate) = lane;
         if let Some(gate) = gate
             && let Err(error) = wait
                 .lane_cutoff()
@@ -377,13 +549,79 @@ impl Lease {
             fast_gate_process::client::stop(child);
             return Err(not_started(&program, &error));
         }
-        if let Err(e) = crate::bounded_io::within(deadline, || {
-            AckFile::authorize(ack, self.record().ticket.seq, wait.lane_cutoff())
+        let flag = interrupt.map(|interrupt| interrupt.asked.clone());
+        match crate::bounded_io::within_cutoff(Some(startup.opening), || {
+            AckFile::authorize_if(
+                ack,
+                self.record().ticket.seq,
+                wait.lane_cutoff(),
+                move || flag.is_none_or(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed)),
+            )
         }) {
-            fast_gate_process::client::stop(child);
-            return Err(crate::store::io(ack, "authorized", &e));
+            Ok(true) => Ok(Some(child)),
+            Ok(false) => {
+                handoff::retire_unsubmitted(child, deadline)
+                    .map_err(|e| crate::store::io(ack, "cancelled before authorization", &e))?;
+                Ok(None)
+            }
+            Err(e) => {
+                fast_gate_process::client::stop(child);
+                Err(crate::store::io(ack, "authorized", &e))
+            }
         }
-        Ok((child, Vec::new()))
+    }
+
+    fn retire_unstarted(
+        &self,
+        slice: Option<&Slice>,
+        registration: &Registration,
+        ack: &Path,
+        ownership: &SliceOwnership,
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<()> {
+        if !self.is_inherited() {
+            crate::bounded_io::within(deadline, || {
+                if let Some(slice) = slice {
+                    self.retire_unstarted_slice(slice, registration, ownership)?;
+                }
+                let a = self.store.admission()?;
+                self.store
+                    .finish_unstarted(&a, registration, ack_name(ack))?;
+                Ok::<(), Box<Diagnostic>>(())
+            })?;
+        }
+        let _ = std::fs::remove_file(ack);
+        Ok(())
+    }
+
+    fn retire_unstarted_slice(
+        &self,
+        slice: &Slice,
+        registration: &Registration,
+        ownership: &SliceOwnership,
+    ) -> fast_gate_diag::Result<()> {
+        // Publish the verified inode before asking the manager. A refusal must leave its
+        // charge behind even though a closed startup gate proves the payload never ran.
+        let bound = slice.unstarted_ownership(ownership).map_err(|why| {
+            Diagnostic::error(&code::COMMAND_NOT_RUN, why).note("retirement was not proved")
+        })?;
+        let Some(bound) = bound else {
+            return Ok(());
+        };
+        {
+            let a = self.store.admission()?;
+            let mut record = self.store.registered_launch(registration)?;
+            record.slice_ownership = bound.clone();
+            self.store.write_launch(&a, &registration.run, &record)?;
+        }
+        if !slice.stop_owned(&bound, false) {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "retirement was not proved for the unstarted run's slice",
+            )
+            .into());
+        }
+        Ok(())
     }
 
     /// The command that starts the launcher, with the lease's variables.
@@ -393,22 +631,29 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        wait: StartWindow,
+        startup: StartTimers,
+        foreground: Option<&handoff::Foreground>,
     ) -> fast_gate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
             .map_err(|e| crate::store::io(self.store.root(), "resolved", &e))?;
         let owns = !self.is_inherited();
         let watch = self.watch.as_ref().filter(|_| owns);
         let dir = slice.map(Slice::dir);
-        let tail = launcher::args(
+        let mut tail = launcher::args(
             ack,
             &cancel,
             watch,
             dir.as_deref(),
             owns,
-            self.record().ticket.seq,
-            wait,
+            self.record().ticket.registration(),
+            startup,
         );
+        if let Some(foreground) = foreground {
+            tail.splice(
+                ..0,
+                [handoff::FOREGROUND.into(), foreground.name.clone().into()],
+            );
+        }
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
             Some(s) => s.command_owned(&launcher, cap, ack_name(ack)),
@@ -434,30 +679,46 @@ impl Lease {
         deadline: Option<Instant>,
         job_input: Option<&str>,
     ) -> fast_gate_diag::Result<bool> {
+        let previous = self.store.registered_launch(registration)?;
+        if self.is_inherited() {
+            let _a = self.store.admission_for_start(deadline)?;
+            return Ok(!self.store.cancelled(registration)?);
+        }
+        if previous.stage != Stage::Admitted {
+            return Err(launched_already(self.run(), previous.stage));
+        }
+        let end = start_write_deadline(deadline);
+        let job = self
+            .store
+            .stage_job_launch(registration, job_input, ack, end)?;
+        let mut record = previous.clone();
+        record.stage = Stage::Launching;
+        record.ack = Some(ack.to_owned());
+        let launch = self.store.stage_launch(self.run(), &record, end)?;
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
-        self.store.check_pinned()?;
-        let mut record = self.store.registered_launch(registration)?;
         if self.store.cancelled(registration)? {
             return Ok(false);
         }
-        if self.is_inherited() {
-            return Ok(true);
+        let job = job
+            .map(|job| self.store.commit_open_handoff(&a, job))
+            .transpose()?;
+        let launch = self
+            .store
+            .commit_launch(&a, registration, &previous, launch)?;
+        unlock_start(a, &self.store)?;
+        launch.sync()?;
+        if let Some(job) = job {
+            job.sync()?;
         }
-        if record.stage != Stage::Admitted {
-            return Err(launched_already(self.run(), record.stage));
-        }
-        self.store
-            .reserve_job_launch(&a, registration, job_input, ack)?;
-        record.stage = Stage::Launching;
-        record.ack = Some(ack.to_owned());
-        self.store.write_launch(&a, self.run(), &record)?;
         if let Some(slice) = slice {
+            let a = self.store.admission_for_start(deadline)?;
+            if self.store.cancelled(registration)? {
+                return Ok(false);
+            }
             self.store
                 .claim_monitor(&a, registration, ack, slice, SliceOwnership::claim(ack))?;
         }
-        a.release()
-            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
         Ok(true)
     }
 
@@ -469,26 +730,47 @@ impl Lease {
         owned: &SliceOwnership,
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<bool> {
-        let a = self.store.admission_for_start(deadline)?;
-        check_time(deadline, None)?;
-        let mut record = self.store.registered_launch(registration)?;
-        if self.store.cancelled(registration)? {
-            return Ok(false);
+        let previous = self.store.registered_launch(registration)?;
+        if previous.stage != Stage::Launching || previous.ack.as_deref() != Some(ack) {
+            return Err(launched_already(self.run(), previous.stage));
         }
-        if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack) {
-            return Err(launched_already(self.run(), record.stage));
-        }
+        let mut record = previous.clone();
         record.slice = Some(slice.name.clone());
         record.slice_dir = Some(slice.dir());
         record.scope = Some(slice.scope.clone());
         record.slice_ownership = owned.clone();
-        self.store.write_launch(&a, self.run(), &record)?;
+        let launch =
+            self.store
+                .stage_launch(self.run(), &record, start_write_deadline(deadline))?;
+        let a = self.store.admission_for_start(deadline)?;
+        check_time(deadline, None)?;
+        if self.store.cancelled(registration)? {
+            return Ok(false);
+        }
+        let launch = self
+            .store
+            .commit_launch(&a, registration, &previous, launch)?;
         self.store
             .claim_monitor(&a, registration, ack, slice, owned.clone())?;
-        a.release()
-            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
+        unlock_start(a, &self.store)?;
+        launch.sync()?;
         Ok(true)
     }
+}
+
+fn start_write_deadline(deadline: Option<Instant>) -> Instant {
+    let bound = crate::store::staged::deadline();
+    deadline.map_or(bound, |end| {
+        crate::bounded_io::call_deadline().map_or(end, |cap| end.min(cap))
+    })
+}
+
+fn unlock_start(
+    a: crate::store::Admission,
+    store: &crate::store::Store,
+) -> fast_gate_diag::Result<()> {
+    a.release()
+        .map_err(|e| crate::store::io(store.root(), "unlocked", &e))
 }
 
 /// Use a start receipt as an identity only when it belongs to this registration.
@@ -583,4 +865,8 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+
+pub(crate) fn output_ram_root() -> std::io::Result<std::path::PathBuf> {
+    temp::TempRun::root()
+}

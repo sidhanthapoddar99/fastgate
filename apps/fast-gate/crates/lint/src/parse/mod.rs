@@ -119,6 +119,35 @@ pub fn read_with(
     place: Place<'_>,
     warnings: Warnings,
 ) -> Result<Report, String> {
+    read_native(tool, mode, out, place)?.finish(warnings)
+}
+
+pub(crate) struct NativeReport {
+    pub(crate) report: Report,
+    tool: Tool,
+    exit: Exit,
+    code: i32,
+}
+
+impl NativeReport {
+    pub(crate) fn finish(mut self, warnings: Warnings) -> Result<Report, String> {
+        if self.tool == Tool::Oxfmt && self.report.checked == Some(0) {
+            return Ok(self.report); // The formatter explicitly reported an empty input.
+        }
+        self.report
+            .findings
+            .extend(warnings.over(&self.report.findings));
+        agrees(self.exit, self.code, &self.report.findings)?;
+        Ok(self.report)
+    }
+}
+
+pub(crate) fn read_native(
+    tool: Tool,
+    mode: Mode,
+    out: &Output,
+    place: Place<'_>,
+) -> Result<NativeReport, String> {
     let code = out
         .code
         .ok_or_else(|| "the tool was ended by a signal".to_owned())?;
@@ -133,7 +162,7 @@ pub fn read_with(
             "it wrote unexpected output on stderr and exited {code}"
         ));
     }
-    let mut report = match tool {
+    let report = match tool {
         Tool::Ruff => Ok(Report {
             findings: ruff::read(&out.stdout, place)?,
             sources: ruff_progress::read(&out.stderr)?,
@@ -154,12 +183,12 @@ pub fn read_with(
         Tool::Tsc => tsc::read(&out.stdout, place),
     }
     .map_err(|e| format!("its report could not be read ({e}), exit code {code}"))?;
-    if tool == Tool::Oxfmt && report.checked == Some(0) {
-        return Ok(report); // The formatter explicitly reported an empty input.
-    }
-    report.findings.extend(warnings.over(&report.findings));
-    agrees(exit, code, &report.findings)?;
-    Ok(report)
+    Ok(NativeReport {
+        report,
+        tool,
+        exit,
+        code,
+    })
 }
 
 /// A findings exit needs an error, including a warning-budget error derived from the report.

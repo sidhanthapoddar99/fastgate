@@ -1,15 +1,23 @@
 //! Owned native build targets under the queue's machine-wide RAM budget.
 
+mod budget;
+#[cfg(test)]
+mod compatibility_tests;
 mod disk;
+#[cfg(test)]
+mod eviction_tests;
 mod journal;
 pub mod prune;
 mod reclaim;
 mod tree;
 
+pub use budget::Budget;
 pub(crate) use reclaim::idle_for_admission;
+pub(crate) use tree::clear as clear_owned_output;
 
 use crate::Lease;
-use crate::model::{Registration, now_ms};
+use crate::bounded_io::{self, MonotonicDeadline};
+use crate::model::{Registration, boot_ms, now_ms};
 use crate::store::{Admission, Liveness, Store};
 use fast_gate_home::ProjectId;
 use rustix::fs::FlockOperation;
@@ -18,9 +26,11 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-const NAME: &str = "ram-builds-v1";
+// Older binaries may evict without checking Cargo's locks. Give them a different catalogue,
+// and never import their ownership records or credit their evictions to this cache.
+const NAME: &str = "ram-builds-v2";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 struct Identity {
@@ -61,7 +71,6 @@ struct Measurement {
 
 pub struct Cache {
     dir: PathBuf,
-    store: Store,
     boot: String,
     _pin: disk::CachePin,
 }
@@ -74,7 +83,6 @@ impl Cache {
     /// The cache's writers retired successfully. Keep the owner proof until the enclosing
     /// lease retires and record the combined build-and-test high-water mark.
     pub fn complete(&self) -> io::Result<()> {
-        let _admission = self.store.admission().map_err(|fault| diagnostic(*fault))?;
         let bucket = self
             .dir
             .parent()
@@ -112,8 +120,17 @@ enum State {
 
 impl Lease {
     /// Open an isolated cache while this lease still owns all the producer cgroups.
-    pub fn ram_builds(&self, budget: u64) -> Result<Cache, String> {
-        use crate::{bounded_io, machine::cgroup};
+    pub fn ram_builds(&self, budget: u64, deadline: MonotonicDeadline) -> Result<Cache, String> {
+        let deadline = self.record().ticket.deadline_tick.map_or(deadline, |tick| {
+            let left = Duration::from_millis(tick.saturating_sub(boot_ms()));
+            deadline.min(MonotonicDeadline::after(left).expect("valid job deadline"))
+        });
+        let deadline = deadline.min(cache_cutoff());
+        bounded_io::within_cutoff(Some(deadline), || self.claim_ram_builds(budget, deadline))
+    }
+
+    fn claim_ram_builds(&self, budget: u64, deadline: MonotonicDeadline) -> Result<Cache, String> {
+        use crate::machine::cgroup;
         // Retained pages can outlive the run's own cgroup. Until they can be kept
         // under a persistent no-swap parent, require the host to have no active swap.
         if !bounded_io::text(Path::new("/proc/swaps")).is_ok_and(|list| {
@@ -135,21 +152,21 @@ impl Lease {
         {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }
-        let checkout = self.record().ticket.who.worktree.clone();
-        let (checkout, identity) = bounded_io::with_deadline(move || resolve_checkout(&checkout))
-            .map_err(|error| error.to_string())?;
         let watch = crate::launch::Watch::for_lease(self.record());
         let admission = self.cache_admission(&watch).map_err(|d| d.cause)?;
-        claim_locked(
-            &self.store,
-            &admission,
+        let checkout = self.record().ticket.who.worktree.clone();
+        let growth = self.memory();
+        let store = self.store.clone();
+        claim_before(
+            admission,
+            deadline,
+            store,
             budget,
-            self.memory(),
+            growth,
             checkout,
-            identity,
             Some((registration, slice)),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("RAM cache placement could not be proved: {e}"))
     }
 
     /// Cache placement is optional. Observe resources once, leaving waits to producer startup.
@@ -172,6 +189,37 @@ impl Lease {
     }
 }
 
+fn cache_cutoff() -> MonotonicDeadline {
+    bounded_io::effective_cutoff(
+        MonotonicDeadline::after(bounded_io::READ_TIMEOUT).expect("valid cache window"),
+    )
+}
+
+fn check_deadline() -> io::Result<()> {
+    bounded_io::call_cutoff().map_or(Ok(()), |end| end.time_left().map(|_| ()))
+}
+
+fn claim_before(
+    admission: Admission,
+    deadline: MonotonicDeadline,
+    store: Store,
+    budget: u64,
+    growth: u64,
+    checkout: PathBuf,
+    owner: Option<(Registration, PathBuf)>,
+) -> io::Result<Cache> {
+    // The live lease already reserved the full producer grant under admission.
+    admission.release()?;
+    #[cfg(test)]
+    let stall = disk::take_eviction_stall();
+    bounded_io::cache_before(deadline, move || {
+        #[cfg(test)]
+        let _stall = disk::install_eviction_stall(stall);
+        let (checkout, identity) = resolve_checkout(&checkout)?;
+        claim_catalogue(&store, budget, growth, checkout, identity, owner)
+    })
+}
+
 fn resolve_checkout(path: &Path) -> io::Result<(PathBuf, Identity)> {
     let checkout = path.canonicalize()?;
     let identity = Identity::of(&checkout.metadata()?);
@@ -187,13 +235,11 @@ fn claim(
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
     let (checkout, identity) = resolve_checkout(checkout)?;
-    let admission = store.admission().map_err(|fault| diagnostic(*fault))?;
-    claim_locked(store, &admission, budget, growth, checkout, identity, owner)
+    claim_catalogue(store, budget, growth, checkout, identity, owner)
 }
 
-fn claim_locked(
+fn claim_catalogue(
     store: &Store,
-    _admission: &Admission,
     budget: u64,
     growth: u64,
     checkout: PathBuf,
@@ -210,6 +256,9 @@ fn claim_locked(
     }
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let root = disk::root(store)?;
+    // Cache growth and retained bytes share this transaction across projects. It never holds
+    // the machine admission lock while sizing or unlinking a target.
+    let _catalogue = disk::lock_catalogue(&root)?;
     let key = ProjectId::from_git_common_dir(&checkout).folder_name();
     let bucket = root.join(&key);
     let CacheScan {
@@ -223,9 +272,10 @@ fn claim_locked(
         if fits(&root, used, pending, growth, budget)? {
             break;
         }
-        if let Ok(pin) = disk::pin(&path) {
-            disk::evict(&path, &entry, pin)?;
-            used = used.saturating_sub(size);
+        match disk::pin(&path).and_then(|pin| disk::evict(&path, &entry, pin)) {
+            Ok(()) => used = used.saturating_sub(size),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
         }
     }
     if !fits(&root, used, pending, growth, budget)? {
@@ -241,10 +291,10 @@ fn claim_locked(
     entry.retained = retained;
     entry.growth = growth;
     entry.used_at = now_ms();
+    check_deadline()?;
     disk::save(&bucket, &entry)?;
     Ok(Cache {
         dir: bucket.join(disk::PAYLOAD),
-        store: store.clone(),
         boot: boot.to_owned(),
         _pin: pin,
     })
@@ -270,6 +320,7 @@ fn scan_caches(
     let mut evict = Vec::new();
     let mut ours = None;
     for item in root.read_dir()? {
+        check_deadline()?;
         let item = item?;
         let path = item.path();
         if journal::pending(&path) {
@@ -321,10 +372,19 @@ fn scan_caches(
     })
 }
 
-/// Read-only inputs for a doctor budget proposal.
+/// A verified checkout's retained bytes and any extra room held for an active writer.
+#[derive(Debug, Serialize)]
+pub struct Holding {
+    pub checkout: PathBuf,
+    pub retained_bytes: u64,
+    pub reserved_growth_bytes: u64,
+}
+
+/// Read-only inventory for doctor and its budget proposal.
 #[derive(Debug, Default)]
 pub struct Inventory {
     pub occupied_bytes: u64,
+    pub checkouts: Vec<Holding>,
     pub tmpfs_free_bytes: u64,
     pub recent_retained_bytes: Option<u64>,
     pub recent_peak_bytes: Option<u64>,
@@ -358,15 +418,17 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
                 continue;
             }
         };
-        match state(store, &path, &entry)? {
-            State::Active(_) => {
-                outstanding = sum(outstanding, entry.growth)?;
-                view.occupied_bytes = sum(view.occupied_bytes, entry.retained)?;
-            }
-            State::Idle(actual) => {
-                view.occupied_bytes = sum(view.occupied_bytes, actual)?;
-            }
-        }
+        let (retained_bytes, reserved_growth_bytes) = match state(store, &path, &entry)? {
+            State::Active(_) => (entry.retained, entry.growth),
+            State::Idle(actual) => (actual, 0),
+        };
+        outstanding = sum(outstanding, reserved_growth_bytes)?;
+        view.occupied_bytes = sum(view.occupied_bytes, retained_bytes)?;
+        view.checkouts.push(Holding {
+            checkout: entry.checkout,
+            retained_bytes,
+            reserved_growth_bytes,
+        });
         if let Some(sample) = entry.measured
             && now_ms()
                 .checked_sub(sample.when)
@@ -376,6 +438,8 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
             view.recent_peak_bytes = view.recent_peak_bytes.max(Some(sample.peak));
         }
     }
+    view.checkouts
+        .sort_unstable_by(|a, b| a.checkout.cmp(&b.checkout));
     view.tmpfs_free_bytes = view.tmpfs_free_bytes.saturating_sub(outstanding);
     Ok(view)
 }
@@ -518,6 +582,44 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_budget_evicts_the_oldest_retained_checkout_first() {
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).expect("shared store");
+        let boot = crate::store::boot_id().expect("boot");
+        let seed = |name, used_at| {
+            let checkout = temp.path().join(name);
+            fs::create_dir(&checkout).expect("checkout");
+            let cache = claim(&store, 8192, 4096, &checkout, None).expect("cache");
+            let bucket = cache.dir.parent().expect("cache bucket");
+            let mut entry = disk::entry(bucket, boot).expect("cache entry");
+            entry.used_at = used_at;
+            disk::save(bucket, &entry).expect("record last use");
+            fs::write(cache.dir.join("artifact"), [1; 4096]).expect("retained output");
+            cache.dir.clone()
+        };
+        let recent = seed("recent", 2);
+        let oldest = seed("oldest", 1);
+        let next = temp.path().join("next");
+        fs::create_dir(&next).expect("next checkout");
+        let admitted =
+            claim(&store, 8192, 4096, &next, None).expect("one idle eviction makes room");
+        assert!(!oldest.exists());
+        assert!(recent.join("artifact").is_file());
+
+        let view = inventory(Some(&store)).expect("inventory");
+        let [active, idle] = view.checkouts.as_slice() else {
+            panic!("expected one active and one idle cache: {view:?}");
+        };
+        assert_eq!(
+            (active.checkout.as_path(), active.reserved_growth_bytes),
+            (next.as_path(), 4096)
+        );
+        assert_eq!((idle.retained_bytes, idle.reserved_growth_bytes), (4096, 0));
+        assert_eq!(view.occupied_bytes, 4096);
+        assert!(admitted.dir.is_dir());
+    }
+
+    #[test]
     fn interrupted_create_and_retire_keep_other_checkouts_available() {
         let temp = fixture_tmpfs();
         let store = Store::at(&temp.path().join("queue")).expect("queue");
@@ -578,11 +680,20 @@ mod tests {
         let sessions = previous.parent().expect("sessions");
         fs::write(sessions.join("s-a-1.lock"), []).expect("previous lock");
         fs::write(sessions.join("s-b-2.lock"), []).expect("current lock");
+        let next = temp.path().join("another-checkout");
+        fs::create_dir(&next).expect("next checkout");
         drop(cache);
         let boot = crate::store::boot_id().expect("boot");
         let entry = disk::entry(bucket, boot).expect("owned cache");
         // Simulate the kernel's same-device bind-mount rejection without making a mount.
         tree::with_mount_boundary(Path::new("mounted"), || {
+            let refusal = claim(&store, 8192, 4096, &next, None)
+                .err()
+                .expect("no RAM placement when a retained target cannot be reclaimed");
+            assert_eq!(
+                refusal.raw_os_error(),
+                Some(rustix::io::Errno::XDEV.raw_os_error())
+            );
             let pin = disk::pin(bucket).expect("pin");
             let error = disk::evict(bucket, &entry, pin).expect_err("refuse mounted target");
             assert_eq!(
