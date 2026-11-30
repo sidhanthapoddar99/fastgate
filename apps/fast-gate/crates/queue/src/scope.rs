@@ -36,9 +36,11 @@ mod oom;
 mod ownership;
 pub use oom::HeldUnit;
 pub(crate) use oom::{memory_kills, scope_killed_for_launch};
-#[cfg(test)]
-pub(crate) use ownership::with_stalled_pin;
 pub(crate) use ownership::{SliceOwnership, description};
+#[cfg(test)]
+pub(crate) use ownership::{
+    stall_probe, take_counter_stall, with_stalled_counter, with_stalled_pin,
+};
 
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]

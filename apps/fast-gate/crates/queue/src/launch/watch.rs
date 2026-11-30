@@ -1,5 +1,6 @@
 //! The live memory and PSI readings the queue uses for admission and to choose memory retirements.
 
+use crate::bounded_io::{MonotonicDeadline, monotonic_now};
 use crate::machine::{self, parse};
 use fast_gate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
 use std::path::PathBuf;
@@ -20,6 +21,7 @@ pub enum StartWait {
 pub(super) enum StartWindow {
     No,
     Until(Duration),
+    LaneUntil(Duration),
     Unlimited,
 }
 
@@ -35,9 +37,9 @@ pub(super) struct StartTimers {
 
 impl StartTimers {
     pub(super) fn begin(memory: StartWindow) -> Self {
-        let cutoff = monotonic() + OPENING_TIMEOUT;
+        let cutoff = monotonic_now() + OPENING_TIMEOUT;
         let opening = match memory {
-            StartWindow::Until(end) => cutoff.min(end),
+            StartWindow::Until(end) | StartWindow::LaneUntil(end) => cutoff.min(end),
             _ => cutoff,
         };
         Self { opening, memory }
@@ -57,11 +59,13 @@ impl StartWait {
     pub(super) fn begin(self) -> GateResult<StartWindow> {
         let window = match self {
             Self::No => StartWindow::No,
-            Self::For(cap) => {
-                StartWindow::Until(monotonic().checked_add(cap).ok_or_else(clock_limit)?)
-            }
+            Self::For(cap) => StartWindow::Until(
+                MonotonicDeadline::after(cap)
+                    .ok_or_else(clock_limit)?
+                    .stamp(),
+            ),
             Self::Until(at) => StartWindow::Until(
-                monotonic()
+                monotonic_now()
                     .checked_add(at.saturating_duration_since(Instant::now()))
                     .ok_or_else(clock_limit)?,
             ),
@@ -73,9 +77,40 @@ impl StartWait {
 }
 
 impl StartWindow {
+    pub(super) fn for_lane(self) -> GateResult<Self> {
+        match self {
+            Self::Until(at) => Ok(Self::LaneUntil(at)),
+            _ => Err(Box::new(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "lane startup requires a finite deadline",
+            ))),
+        }
+    }
+
+    pub(super) fn lane_cutoff(self) -> Option<MonotonicDeadline> {
+        match self {
+            Self::LaneUntil(stamp) => Some(MonotonicDeadline::from_stamp(stamp)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn check_lane_cutoff(self) -> GateResult<()> {
+        if self.lane_cutoff().is_some_and(MonotonicDeadline::expired) {
+            return Err(Box::new(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the shared lane startup deadline elapsed",
+            )));
+        }
+        Ok(())
+    }
+
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         match self {
             Self::Until(at) => instant_at(at).map(Some),
+            Self::LaneUntil(at) => MonotonicDeadline::from_stamp(at)
+                .advisory(|| {})
+                .map(Some)
+                .ok_or_else(clock_limit),
             Self::No | Self::Unlimited => Ok(None),
         }
     }
@@ -83,7 +118,7 @@ impl StartWindow {
 
 fn instant_at(at: Duration) -> GateResult<Instant> {
     let now = Instant::now();
-    let tick = monotonic();
+    let tick = monotonic_now();
     if at >= tick {
         now.checked_add(at - tick)
     } else {
@@ -97,11 +132,6 @@ fn clock_limit() -> Box<Diagnostic> {
         &code::COMMAND_NOT_RUN,
         "the start time limit is too large for the monotonic clock",
     ))
-}
-
-fn monotonic() -> Duration {
-    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
 }
 
 /// Poll without holding admission between attempts. Each attempt checks the remaining time

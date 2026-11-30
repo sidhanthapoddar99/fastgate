@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 mod pin;
 mod retire;
 #[cfg(test)]
-pub(crate) use pin::with_stalled_pin;
+pub(crate) use pin::{stall_probe, take_counter_stall, with_stalled_counter, with_stalled_pin};
 
 const CREATED_PROPERTIES: &[&str] = &[
     "Description",

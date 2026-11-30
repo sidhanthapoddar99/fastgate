@@ -114,6 +114,7 @@ pub(super) fn args(
         match startup.memory {
             StartWindow::No => "-".into(),
             StartWindow::Until(cap) => stamp(cap).into(),
+            StartWindow::LaneUntil(cap) => format!("lane@{}", stamp(cap)).into(),
             StartWindow::Unlimited => "+".into(),
         },
         stamp(startup.opening).into(),
@@ -195,7 +196,10 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
     Some(match arg {
         "-" => StartWindow::No,
         "+" => StartWindow::Unlimited,
-        cap => StartWindow::Until(read_stamp(cap)?),
+        cap => match cap.strip_prefix("lane@") {
+            Some(cap) => StartWindow::LaneUntil(read_stamp(cap)?),
+            None => StartWindow::Until(read_stamp(cap)?),
+        },
     })
 }
 
@@ -236,7 +240,16 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     }
-    let Ok(mut ack) = AckFile::claim(&call.ack, call.registration.seq) else {
+    let Ok(deadline) = call.startup.opening_deadline() else {
+        return 3;
+    };
+    let Ok(mut ack) = crate::bounded_io::within(Some(deadline), || {
+        AckFile::claim(
+            &call.ack,
+            call.registration.seq,
+            call.startup.memory.lane_cutoff(),
+        )
+    }) else {
         return 3;
     };
     let Some(root) = call.ack.parent().and_then(Path::parent) else {
@@ -334,6 +347,10 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
+        self.startup
+            .memory
+            .check_lane_cutoff()
+            .map_err(|d| d.cause)?;
         let opening = self.startup.opening_deadline().map_err(|d| d.cause)?;
         let deadline = self.startup.memory.deadline().map_err(|d| d.cause)?;
         let prepared = crate::bounded_io::within(Some(opening), || {
@@ -449,6 +466,10 @@ impl Call {
             return Ok(None);
         }
         // The final authorization byte and the memory/cancel decision share admission.
+        self.startup
+            .memory
+            .check_lane_cutoff()
+            .map_err(|d| d.cause)?;
         let proof = pending.authorize().map_err(|e| e.to_string())?;
         a.release().map_err(|e| e.to_string())?;
         Ok(Some(proof))

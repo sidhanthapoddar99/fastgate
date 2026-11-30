@@ -127,18 +127,7 @@ impl LaunchRecord {
                 self.slice_ownership,
                 crate::scope::SliceOwnership::Owned { .. }
             ) {
-                match self.slice_ownership.pin_if_present(dir) {
-                    Ok(Some(pin)) => {
-                        return match owned_population(dir, &pin) {
-                            Ok(Some(true)) => Presence::Present,
-                            Ok(Some(false)) => Presence::Retiring,
-                            Ok(None) => Presence::Absent,
-                            Err(why) => Presence::Unknown(why),
-                        };
-                    }
-                    Ok(None) => return Presence::Absent,
-                    Err(why) => return Presence::Unknown(why.to_string()),
-                }
+                return owned_presence(dir, &self.slice_ownership);
             }
             // Old records have no ownership claim. Preserve their legacy liveness check.
             return match populated(dir) {
@@ -197,11 +186,28 @@ pub(crate) fn populated_owned(dir: &Path, pin: &OwnedFd) -> Result<bool, String>
     Ok(owned_population(dir, pin)?.unwrap_or(false))
 }
 
+pub(crate) fn owned_presence(dir: &Path, ownership: &crate::scope::SliceOwnership) -> Presence {
+    match ownership.pin_if_present(dir) {
+        Ok(Some(pin)) => match owned_population(dir, &pin) {
+            Ok(Some(true)) => Presence::Present,
+            Ok(Some(false)) => Presence::Retiring,
+            Ok(None) => Presence::Absent,
+            Err(why) => Presence::Unknown(why),
+        },
+        Ok(None) => Presence::Absent,
+        Err(why) => Presence::Unknown(why.to_string()),
+    }
+}
+
 fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
     let path = dir.join("cgroup.events");
     let error = |e| format!("{} cannot be read: {e}", path.display());
     let pin = pin.try_clone().map_err(error)?;
+    #[cfg(test)]
+    let stall = crate::scope::take_counter_stall();
     crate::bounded_io::with_deadline(move || {
+        #[cfg(test)]
+        crate::scope::stall_probe(stall);
         fast_gate_process::cgroup::retirement_file(&pin, "cgroup.events")
     })
     .map_err(error)?

@@ -9,26 +9,29 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+mod clock;
+pub(crate) use clock::{Deadline, MonotonicDeadline, monotonic_now};
+
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BYTES: usize = 1 << 20;
-const READER_THREADS: usize = 2;
+const POOL_THREADS: usize = 2;
 const BACKLOG: usize = 32;
 
 type Job = Box<dyn FnOnce() + Send>;
-type Readers = mpsc::SyncSender<Job>;
-type ReadSpace = (Mutex<()>, Condvar);
-static QUEUE_SPACE: ReadSpace = (Mutex::new(()), Condvar::new());
+type Workers = mpsc::SyncSender<Job>;
+type Space = (Mutex<()>, Condvar);
+static QUEUE_SPACE: Space = (Mutex::new(()), Condvar::new());
 
 fn pool<'a>(
-    storage: &'a OnceLock<io::Result<Readers>>,
+    storage: &'a OnceLock<io::Result<Workers>>,
     name: &str,
-    space: Option<&'static ReadSpace>,
-) -> io::Result<&'a Readers> {
+    space: Option<&'static Space>,
+) -> io::Result<&'a Workers> {
     storage
         .get_or_init(|| {
             let (send, receive) = mpsc::sync_channel::<Job>(BACKLOG);
             let receive = Arc::new(Mutex::new(receive));
-            for _ in 0..READER_THREADS {
+            for _ in 0..POOL_THREADS {
                 let receive = Arc::clone(&receive);
                 std::thread::Builder::new()
                     .name(name.into())
@@ -37,7 +40,7 @@ fn pool<'a>(
                             let next = receive.lock().ok().and_then(|rx| rx.recv().ok());
                             let Some(job) = next else { return };
                             if let Some((lock, available)) = space {
-                                // Coordinate the notification with the predicate check in submit_read.
+                                // Coordinate the notification with the predicate check in submit.
                                 let _space = lock
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -50,17 +53,17 @@ fn pool<'a>(
             Ok(send)
         })
         .as_ref()
-        .map_err(|e| io::Error::other(format!("queue readers could not be started: {e}")))
+        .map_err(|e| io::Error::other(format!("{name} workers could not be started: {e}")))
 }
 
-fn readers() -> io::Result<&'static Readers> {
-    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
+fn readers() -> io::Result<&'static Workers> {
+    static READERS: OnceLock<io::Result<Workers>> = OnceLock::new();
     pool(&READERS, "fast-gate-read", Some(&QUEUE_SPACE))
 }
 
 /// A bounded pool owned by one disk observer. Admission never shares these workers with peers.
 #[derive(Default)]
-pub(crate) struct DiskWorkers(OnceLock<io::Result<Readers>>);
+pub(crate) struct DiskWorkers(OnceLock<io::Result<Workers>>);
 
 impl DiskWorkers {
     pub(crate) fn submit(
@@ -113,15 +116,43 @@ pub(crate) fn call_deadline() -> Option<Instant> {
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    let (send, receive) = mpsc::sync_channel(1);
     let end = Instant::now() + READ_TIMEOUT;
     let deadline = call_deadline().map_or(end, |at| at.min(end));
+    read_before(Deadline::Local(deadline), read)
+}
+
+pub(crate) fn read_before<T: Send + 'static>(
+    deadline: Deadline,
+    read: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    run(readers()?, &QUEUE_SPACE, deadline, read)
+}
+
+/// A wedged lane write cannot occupy the workers that keep queue reads healthy. Use the caller's
+/// shared startup cutoff all the way through completion, including a queued or in-flight append.
+pub(crate) fn write_before<T: Send + 'static>(
+    deadline: MonotonicDeadline,
+    write: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    static WRITERS: OnceLock<io::Result<Workers>> = OnceLock::new();
+    static SPACE: Space = (Mutex::new(()), Condvar::new());
+    let writers = pool(&WRITERS, "fast-gate-lane-write", Some(&SPACE))?;
+    run(writers, &SPACE, Deadline::Monotonic(deadline), write)
+}
+
+fn run<T: Send + 'static>(
+    workers: &Workers,
+    space: &Space,
+    deadline: Deadline,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let (send, receive) = mpsc::sync_channel(1);
     let job = Box::new(move || {
-        if Instant::now() < deadline {
-            let _ = send.send(read());
+        if !deadline.remaining().is_zero() {
+            let _ = send.send(work());
         }
     });
-    submit_read(job, deadline)?;
+    submit(workers, space, job, deadline)?;
     let result = receive
         .recv_timeout(time_left(deadline)?)
         .map_err(|_| read_timeout())?;
@@ -129,34 +160,33 @@ pub(crate) fn with_deadline<T: Send + 'static>(
     result
 }
 
-/// Wait for a bounded queue slot and use the same deadline for the read itself.
-fn submit_read(mut job: Job, deadline: Instant) -> io::Result<()> {
-    let readers = readers()?;
-    let (lock, available) = &QUEUE_SPACE;
+/// Wait for a worker slot using the same deadline as the operation itself.
+fn submit(workers: &Workers, space: &Space, mut job: Job, deadline: Deadline) -> io::Result<()> {
+    let (lock, available) = space;
     let mut space = lock
         .lock()
-        .map_err(|_| io::Error::other("queue reader capacity could not be checked"))?;
+        .map_err(|_| io::Error::other("queue worker capacity could not be checked"))?;
     loop {
         let left = time_left(deadline)?;
-        match readers.try_send(job) {
+        match workers.try_send(job) {
             Ok(()) => return Ok(()),
             Err(mpsc::TrySendError::Disconnected(_)) => {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
-                    "queue readers stopped",
+                    "queue workers stopped",
                 ));
             }
             Err(mpsc::TrySendError::Full(pending)) => job = pending,
         }
         space = available
             .wait_timeout(space, left)
-            .map_err(|_| io::Error::other("queue reader capacity could not be checked"))?
+            .map_err(|_| io::Error::other("queue worker capacity could not be checked"))?
             .0;
     }
 }
 
-fn time_left(deadline: Instant) -> io::Result<Duration> {
-    let left = deadline.saturating_duration_since(Instant::now());
+fn time_left(deadline: Deadline) -> io::Result<Duration> {
+    let left = deadline.remaining();
     if left.is_zero() {
         Err(read_timeout())
     } else {
@@ -226,6 +256,9 @@ pub(crate) fn bytes(mut source: impl Read, limit: usize, timeout: Duration) -> i
 }
 
 #[cfg(test)]
+pub(crate) mod stalls;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -255,9 +288,9 @@ mod tests {
         let store = crate::Store::at(dir.path()).expect("store");
         use crate::model::Class;
         let readers = readers().expect("pool");
-        let release = Arc::new(std::sync::Barrier::new(READER_THREADS + 1));
-        let (ready, started) = mpsc::sync_channel(READER_THREADS);
-        for _ in 0..READER_THREADS {
+        let release = Arc::new(std::sync::Barrier::new(POOL_THREADS + 1));
+        let (ready, started) = mpsc::sync_channel(POOL_THREADS);
+        for _ in 0..POOL_THREADS {
             let (blocked, ready) = (Arc::clone(&release), ready.clone());
             readers
                 .try_send(Box::new(move || {
@@ -266,7 +299,7 @@ mod tests {
                 }))
                 .expect("occupy a reader");
         }
-        for _ in 0..READER_THREADS {
+        for _ in 0..POOL_THREADS {
             started.recv_timeout(READ_TIMEOUT).expect("reader occupied");
         }
         for _ in 0..BACKLOG {
@@ -317,6 +350,66 @@ mod tests {
             .expect("history");
         assert_eq!(history.runs, 4);
         assert_eq!(history.memory, 5 << 20);
+    }
+
+    #[test]
+    fn blocked_writers_keep_owned_cgroup_probes_available() {
+        let _serial = stalls::serial();
+        let dir = tempfile::tempdir().expect("fixture cgroup");
+        std::fs::write(dir.path().join("cgroup.events"), "populated 0\n").unwrap();
+        let stat = rustix::fs::stat(dir.path()).unwrap();
+        let ownership = crate::scope::SliceOwnership::Owned {
+            device: stat.st_dev,
+            inode: stat.st_ino,
+            invocation: "fixture".into(),
+        };
+        let mut held = Vec::new();
+        let mut callers = Vec::new();
+        for _ in 0..POOL_THREADS {
+            let (seen, caller, release) = withheld_write();
+            seen.recv_timeout(READ_TIMEOUT).expect("writer occupied");
+            callers.push(caller);
+            held.push(release);
+        }
+        for caller in callers {
+            assert_eq!(
+                caller.join().unwrap().unwrap_err().kind(),
+                io::ErrorKind::TimedOut
+            );
+        }
+        assert_eq!(
+            crate::store::owned_presence(dir.path(), &ownership),
+            crate::store::Presence::Retiring
+        );
+        std::fs::remove_file(dir.path().join("cgroup.events")).unwrap();
+        std::fs::remove_dir(dir.path()).unwrap();
+        assert_eq!(
+            crate::store::owned_presence(dir.path(), &ownership),
+            crate::store::Presence::Absent
+        );
+        for release in held {
+            release.send(()).expect("the writes are still held");
+        }
+    }
+
+    fn withheld_write() -> (
+        mpsc::Receiver<()>,
+        std::thread::JoinHandle<io::Result<()>>,
+        mpsc::Sender<()>,
+    ) {
+        let (entered, seen) = mpsc::channel();
+        let (release, held) = mpsc::channel();
+        let caller = std::thread::spawn(move || {
+            write_before(
+                MonotonicDeadline::after(Duration::from_millis(450)).unwrap(),
+                move || {
+                    entered.send(()).unwrap();
+                    held.recv_timeout(Duration::from_secs(5))
+                        .map_err(io::Error::other)
+                },
+            )
+        });
+        (seen, caller, release)
     }
 
     #[test]
