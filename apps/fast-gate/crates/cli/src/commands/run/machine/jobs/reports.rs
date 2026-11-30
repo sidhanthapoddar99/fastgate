@@ -1,12 +1,11 @@
 //! Validate the per-leaf documents and assemble one report for the original selection.
 
-use super::{
-    Ctx, Delivery, Diagnostic, Failure, LeafOutcome, Outcome, RunId, Work, fault, output_fault,
-};
+use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, Printed};
 use crate::frame::usage_error::quote;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::launch::TempUsage;
+use fast_gate_run::session::StopReason;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{Read, Seek};
@@ -114,6 +113,15 @@ impl Packet {
         Ok(())
     }
 
+    pub(super) fn with_unknown_case_counts(mut self) -> Self {
+        let doc = &mut self.worker.document;
+        doc["cases"] = empty_counts();
+        doc["failures"] = json!([]);
+        doc["width"] = json!(0);
+        doc["machine"] = json!({"load_max": null, "over_full": false});
+        self
+    }
+
     pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
         if json {
             return Ok(Outcome::supervised(Printed {
@@ -158,141 +166,97 @@ fn valid_pass(doc: &Value) -> bool {
             .all(|status| counts[*status] == 0)
 }
 
-/// Collect verified leaves until the selection ends or only a partial report can be shown.
-pub(super) fn assemble(
-    ctx: &Ctx<'_>,
-    work: &Work<'_>,
-    dir: &Path,
-    warnings: Vec<Diagnostic>,
-    interrupted: impl Fn() -> bool,
-    mut next_leaf: impl FnMut(&str) -> Result<LeafOutcome, Failure>,
-) -> Result<Delivery, Failure> {
-    let mut reports = Reports::new(work);
-    let targets = &work.picked.targets;
-    for (index, target) in targets.iter().enumerate() {
-        let stopped = match next_leaf(target) {
-            Ok(LeafOutcome::Report(leaf)) => match reports.push(leaf, &targets[index + 1..]) {
-                Ok(true) => break,
-                Ok(false) => continue,
-                Err(failure) => Err(failure),
-            },
-            Ok(LeafOutcome::Abort(outcome)) => Ok(outcome),
-            Err(failure) => Err(failure),
-        };
-        let printed = if interrupted() {
-            emit::failed(
-                ctx.json,
-                "run",
-                &stopped.err().map(|failure| failure.0).unwrap_or_default(),
-                130,
-            )
-        } else {
-            emit::result(ctx.json, "run", stopped)
-        };
-        return reports
-            .finish(ctx, dir, warnings, Some(printed))
-            .map(Delivery::Incomplete);
-    }
-    reports
-        .finish(ctx, dir, warnings, None)
-        .map(Delivery::Complete)
-}
-
-struct Reports<'a> {
+pub(super) struct Reports<'a> {
     work: &'a Work<'a>,
     packets: Vec<Packet>,
-    bytes: usize,
+    untouched: Vec<String>,
+    unsettled: Vec<String>,
+    stopped: Vec<String>,
 }
 
 impl<'a> Reports<'a> {
-    fn new(work: &'a Work<'a>) -> Self {
+    pub(super) fn new(work: &'a Work<'a>) -> Self {
         Self {
             work,
             packets: Vec::new(),
-            bytes: 0,
+            untouched: Vec::new(),
+            unsettled: Vec::new(),
+            stopped: Vec::new(),
         }
     }
 
-    fn push(&mut self, mut leaf: Packet, remaining: &[String]) -> Result<bool, Failure> {
-        self.bytes = self
-            .bytes
-            .checked_add(leaf.bytes)
-            .filter(|total| *total <= JOB_REPORT_LIMIT)
-            .ok_or_else(|| fault("the selected jobs exceeded the combined report memory limit"))?;
-        let stopped = !leaf.worker.document["stopped"].is_null();
-        if stopped {
-            let doc = &mut leaf.worker.document;
-            doc["stopped"]["untouched_targets"] = json!(remaining);
-            if !remaining.is_empty() {
-                let base = doc["stopped"]["rerun"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("{} --no-fail-fast", self.work.rerun));
-                let rerun = with_targets(base, remaining);
-                doc["stopped"]["rerun"] = json!(rerun);
-                doc["next"] = json!([rerun]);
-            }
-        }
+    pub(super) fn push(&mut self, leaf: Packet) {
         self.packets.push(leaf);
-        Ok(stopped)
     }
 
-    fn finish(
+    pub(super) fn refused(&mut self, target: &str, leaf: Packet) {
+        self.unsettled.push(target.into());
+        self.push(leaf.with_unknown_case_counts());
+    }
+
+    pub(super) fn untouched(&mut self, target: &str) {
+        self.untouched.push(target.into());
+    }
+
+    pub(super) fn unjudged(&mut self, target: &str) {
+        self.unsettled.push(target.into());
+    }
+
+    pub(super) fn stopped(&mut self, target: &str, why: &str) {
+        self.stopped.push(target.into());
+        let diagnostic = Diagnostic::warning(
+            &fast_gate_diag::codes::queue::CANCELLED,
+            format!("target `{target}`: {why}; case results are unknown"),
+        );
+        self.push(Packet {
+            worker: JobPacket {
+                document: json!({
+                    "cases": empty_counts(),
+                    "failures": [],
+                    "width": 0,
+                    "machine": {"load_max": null, "over_full": false},
+                    "diagnostics": [fast_gate_diag::render::json(&diagnostic)],
+                }),
+                diagnostics: fast_gate_diag::render::text(&diagnostic),
+                text: String::new(),
+                evidence: None,
+            },
+            exit: 0,
+            bytes: 0,
+            temp: None,
+        });
+    }
+
+    pub(super) fn finish(
         mut self,
         ctx: &Ctx<'_>,
         dir: &Path,
         warnings: Vec<Diagnostic>,
-        stopped: Option<Printed>,
+        steps: Vec<Value>,
+        stop: Option<(&str, StopReason)>,
     ) -> Result<Outcome, Failure> {
-        if self.work.filter.is_some() && self.packets.iter().any(|packet| !packet.filter_missed()) {
-            for packet in self
-                .packets
-                .iter_mut()
-                .filter(|packet| packet.filter_missed())
-            {
-                packet.spare_filter_miss()?;
-            }
-        }
-        let Some(first) = self.packets.first() else {
-            return stopped
-                .map(Outcome::supervised)
-                .ok_or_else(|| fault("the invocation has no worker receipts"));
+        self.normalize_filter_misses()?;
+        let floor = match stop {
+            Some((_, StopReason::CouldNotRun)) => 3,
+            Some(_) => 1,
+            None if !self.unsettled.is_empty() => 3,
+            None => 0,
         };
         let exit = self
             .packets
             .iter()
-            .map(|p| p.exit)
-            .chain(stopped.iter().map(|output| output.exit))
+            .map(|packet| packet.exit)
             .max()
-            .unwrap_or(3);
-        let mut doc = first.worker.document.clone();
-        doc["run_id"] = json!(self.work.run_id);
-        doc["run_dir"] = json!(dir);
+            .unwrap_or(0)
+            .max(floor)
+            .max(fast_gate_diag::exit_code(&warnings));
+        let mut doc = self.document(dir, steps)?;
         doc["ok"] = json!(exit == 0);
         doc["exit_code"] = json!(exit);
-        doc["targets"] = json!(collect(&self.packets, "targets")?);
-        doc["failures"] = json!(collect(&self.packets, "failures")?);
-        doc["diagnostics"] = json!(collect(&self.packets, "diagnostics")?);
-        doc["cases"] = counts(&self.packets)?;
-        merge_measurements(&mut doc, &self.packets)?;
-        if let Some(last) = self.packets.last() {
-            doc["stopped"] = last.worker.document["stopped"].clone();
-            if last.exit != 0 {
-                doc["next"] = last.worker.document["next"].clone();
-            }
-        }
-        let omitted = doc["stopped"]["untouched_targets"]
-            .as_array()
-            .map_or(0, Vec::len);
-        if stopped.is_none() && self.packets.len() + omitted != self.work.picked.targets.len() {
-            return Err(fault(
-                "the worker receipts do not cover the exact selection",
-            ));
-        }
+        self.merge_stop(&mut doc, stop);
         bound_failures(&mut doc, &self.packets)?;
         let mut diagnostics = String::new();
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
-        let unsettled = self.attach_stop(ctx, &mut doc, &mut diagnostics, stopped)?;
         let printed = if ctx.json {
             Printed {
                 exit,
@@ -306,43 +270,141 @@ impl<'a> Reports<'a> {
             Printed {
                 exit,
                 stderr: diagnostics,
-                stdout: self.text(&doc, dir, omitted, unsettled),
+                stdout: self.text(&doc, dir),
             }
         };
         Ok(Outcome::supervised(printed))
     }
 
-    fn attach_stop(
-        &self,
-        ctx: &Ctx<'_>,
-        doc: &mut Value,
-        diagnostics: &mut String,
-        stopped: Option<Printed>,
-    ) -> Result<&[String], Failure> {
-        let Some(stopped) = stopped else {
-            return Ok(&[]);
-        };
-        let unsettled = &self.work.picked.targets[self.packets.len()..];
-        doc["next"] = json!([with_targets(self.work.rerun.to_owned(), unsettled)]);
-        if ctx.json {
-            let report: Value = serde_json::from_str(&stopped.stdout).map_err(output_fault)?;
-            let earlier = doc["diagnostics"]
-                .as_array_mut()
-                .ok_or_else(|| fault("the invocation has no diagnostics list"))?;
-            let added = report["diagnostics"]
-                .as_array()
-                .ok_or_else(|| fault("the stopped job has no diagnostics list"))?;
-            earlier.extend(added.iter().cloned());
-            if let Some(usage) = report.get("tmpfs") {
-                doc["tmpfs"] = usage.clone();
+    fn normalize_filter_misses(&mut self) -> Result<(), Failure> {
+        if self.work.filter.is_some()
+            && self
+                .packets
+                .iter()
+                .any(|packet| packet.has_target() && !packet.filter_missed())
+        {
+            for packet in self
+                .packets
+                .iter_mut()
+                .filter(|packet| packet.filter_missed())
+            {
+                packet.spare_filter_miss()?;
             }
-        } else {
-            diagnostics.push_str(&stopped.stderr);
         }
-        Ok(unsettled)
+        Ok(())
     }
 
-    fn text(&self, doc: &Value, dir: &Path, omitted: usize, unsettled: &[String]) -> String {
+    fn document(&self, dir: &Path, steps: Vec<Value>) -> Result<Value, Failure> {
+        let mut doc = json!({
+            "schema_version": emit::SCHEMA_VERSION,
+            "command": "run",
+            "root": self.work.loaded.root,
+            "run_id": self.work.run_id,
+            "run_dir": dir,
+            "base": self.work.picked.base,
+            "no_work": null,
+            "queue": "machine",
+            "targets": self.packets.iter().flat_map(|packet| {
+                packet.worker.document["targets"].as_array().into_iter().flatten().cloned()
+            }).collect::<Vec<_>>(),
+            "cache": self.work.cache_notes,
+            "failures": collect(&self.packets, "failures")?,
+            "diagnostics": collect(&self.packets, "diagnostics")?,
+            "cases": counts(&self.packets)?,
+            "steps": steps,
+            "left_out": self.work.picked.left_out.iter().map(|(target, why)|
+                json!({"target": target, "why": why})).collect::<Vec<_>>(),
+            "stopped": null,
+            "next": [],
+        });
+        if let Some(usage) = self.packets.iter().filter_map(|p| p.temp).next() {
+            doc["tmpfs"] = json!(usage);
+        }
+        merge_measurements(&mut doc, &self.packets)?;
+        Ok(doc)
+    }
+
+    fn merge_stop(&self, doc: &mut Value, stop: Option<(&str, StopReason)>) {
+        if let Some((target, _)) = stop {
+            let worker = self
+                .packets
+                .iter()
+                .find(|packet| packet.worker.document["targets"][0]["name"] == target);
+            let mut stopped = worker
+                .map(|p| p.worker.document["stopped"].clone())
+                .unwrap_or_default();
+            if stopped.is_null() {
+                stopped = json!({
+                    "target": target,
+                    "first_case": worker.map(|p| p.worker.document["failures"][0]["case"].clone()),
+                    "not_run": null,
+                    "neighbourhood": [],
+                    "rerun": self.rerun_stopped(&[target.to_owned()]),
+                });
+            }
+            let pending = self
+                .untouched
+                .iter()
+                .chain(&self.stopped)
+                .filter(|name| *name != target)
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Some(rerun) = stopped["rerun"].as_str() {
+                stopped["rerun"] = json!(with_targets(rerun.to_owned(), &pending));
+            } else if !pending.is_empty() {
+                stopped["rerun"] = json!(self.rerun_stopped(&pending));
+            }
+            stopped["untouched_targets"] = json!(self.untouched);
+            if !self.stopped.is_empty() {
+                stopped["stopped_targets"] = json!(self.stopped);
+            }
+            if stopped["rerun"].is_string() {
+                doc["next"] = json!([stopped["rerun"]]);
+            }
+            if let Some(first) = stopped["first_case"].as_str()
+                && let Some(failures) = doc["failures"].as_array_mut()
+                && let Some(index) = failures
+                    .iter()
+                    .position(|failure| failure["target"] == target && failure["case"] == first)
+            {
+                failures[..=index].rotate_right(1);
+            }
+            doc["stopped"] = stopped;
+        }
+        if !self.unsettled.is_empty() {
+            let pending = self
+                .work
+                .picked
+                .targets
+                .iter()
+                .filter(|name| {
+                    self.unsettled.contains(name)
+                        || self.untouched.contains(name)
+                        || self.stopped.contains(name)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            doc["next"] = json!([with_targets(self.work.rerun.to_owned(), &pending)]);
+        } else if doc["next"][0].is_null()
+            && let Some(rerun) = doc["failures"][0]["rerun"].as_str()
+        {
+            doc["next"] = json!([rerun]);
+        }
+    }
+
+    fn rerun_stopped(&self, targets: &[String]) -> String {
+        let mut rerun = format!("{} --no-fail-fast", self.work.rerun);
+        if let Some(filter) = self.work.filter {
+            let redactor =
+                fast_gate_run::session::run_redactor(&self.work.loaded.config, Some(filter));
+            if redactor.apply(filter.text()) == filter.text() {
+                rerun.push_str(&format!(" {} {}", filter.flag(), quote(filter.text())));
+            }
+        }
+        with_targets(rerun, targets)
+    }
+
+    fn text(&self, doc: &Value, dir: &Path) -> String {
         use std::fmt::Write;
         let mut out = format!("fast-gate run: {}\n", self.work.picked.header);
         for packet in &self.packets {
@@ -352,6 +414,7 @@ impl<'a> Reports<'a> {
                     "summary:",
                     "left out:",
                     "machine:",
+                    "  cache ",
                     "run the remaining selection with",
                 ]
                 .iter()
@@ -375,10 +438,22 @@ impl<'a> Reports<'a> {
         if let Some(rerun) = doc["stopped"]["rerun"].as_str() {
             let _ = writeln!(out, "run the remaining selection with {rerun}");
         }
-        if !unsettled.is_empty() {
-            let _ = writeln!(out, "no result shown for {}", unsettled.join(", "));
+        if !self.stopped.is_empty() {
+            let _ = writeln!(
+                out,
+                "targets stopped after starting, case counts unknown: {}",
+                self.stopped.join(", ")
+            );
+        }
+        if !self.unsettled.is_empty() {
+            let _ = writeln!(out, "no result shown for {}", self.unsettled.join(", "));
             if let Some(rerun) = doc["next"][0].as_str() {
                 let _ = writeln!(out, "rerun: {rerun}");
+            }
+        }
+        if self.work.explain_cache || !self.work.quiet {
+            for note in self.work.cache_notes {
+                let _ = writeln!(out, "  cache {} — {}", note.target, note.why);
             }
         }
         let count = |status| {
@@ -394,7 +469,7 @@ impl<'a> Reports<'a> {
             self.work.picked.targets.len(),
             count("passed"),
             count("failed"),
-            count("not_run") + omitted,
+            count("not_run") + self.untouched.len() + self.stopped.len() + self.unsettled.len(),
             count("no_tests"),
             c["selected"],
             c["passed"],
@@ -411,6 +486,10 @@ impl<'a> Reports<'a> {
         );
         out
     }
+}
+
+fn empty_counts() -> Value {
+    json!({"selected": 0, "passed": 0, "failed": 0, "not_run": 0, "unjudged": 0, "skipped": 0})
 }
 
 pub(super) fn counts(packets: &[Packet]) -> Result<Value, Failure> {

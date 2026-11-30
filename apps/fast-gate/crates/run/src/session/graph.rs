@@ -97,6 +97,7 @@ enum Admission {
 /// Owns the selected dependency graph and fail-fast policy. The queue owns resource admission.
 pub struct Graph<H> {
     jobs: BTreeMap<JobId, Node<H>>,
+    order: Vec<JobId>,
     admission: Admission,
     fail_fast: bool,
 }
@@ -111,6 +112,7 @@ impl<H: Eq> Graph<H> {
         fail_fast: bool,
     ) -> Result<Self, String> {
         let mut jobs = BTreeMap::new();
+        let mut order = Vec::new();
         for target in targets {
             let leaves = graph.leaves(target).ok_or_else(|| target.clone())?;
             for leaf in leaves {
@@ -120,10 +122,16 @@ impl<H: Eq> Graph<H> {
                     continue;
                 }
                 for step in &leaf.needs {
-                    jobs.entry(step.clone()).or_insert_with(|| Node {
-                        needs: BTreeSet::new(),
-                        phase: Phase::Pending,
+                    jobs.entry(step.clone()).or_insert_with(|| {
+                        order.push(step.clone());
+                        Node {
+                            needs: BTreeSet::new(),
+                            phase: Phase::Pending,
+                        }
                     });
+                }
+                if !jobs.contains_key(&leaf.id) {
+                    order.push(leaf.id.clone());
                 }
                 jobs.insert(
                     leaf.id.clone(),
@@ -136,6 +144,7 @@ impl<H: Eq> Graph<H> {
         }
         Ok(Self {
             jobs,
+            order,
             admission: Admission::Open,
             fail_fast,
         })
@@ -152,6 +161,13 @@ impl<H: Eq> Graph<H> {
         {
             return Err(EventError::UnexpectedEvent);
         }
+        let first_prepare = self
+            .order
+            .iter()
+            .position(|id| matches!(id, JobId::Step(_)))
+            .expect("preparation has a node");
+        self.order.retain(|id| !matches!(id, JobId::Step(_)));
+        self.order.insert(first_prepare, JobId::Prepare);
         self.jobs.retain(|id, _| !matches!(id, JobId::Step(_)));
         for node in self.jobs.values_mut().filter(|node| !node.needs.is_empty()) {
             node.needs = [JobId::Prepare].into();
@@ -167,7 +183,7 @@ impl<H: Eq> Graph<H> {
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &JobId> {
-        self.jobs.keys()
+        self.order.iter()
     }
 
     pub fn state(&self, id: &JobId) -> Option<State<'_>> {
@@ -202,8 +218,7 @@ impl<H: Eq> Graph<H> {
         mut submit: impl FnMut(&JobId) -> Result<H, E>,
     ) -> Result<(), E> {
         let ready: Vec<_> = self
-            .jobs
-            .keys()
+            .nodes()
             .filter(|id| self.state(id) == Some(State::Ready))
             .cloned()
             .collect();

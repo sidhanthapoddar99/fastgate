@@ -1,8 +1,11 @@
-//! Drive the exact ready tickets of one compound target through verified retirement.
+//! Drive the selected graph's exact ready tickets through verified retirement.
 
 mod report;
 
-use super::{Driver, Launching, Leaf, Prepared, fault, output_fault, reports, staging};
+use super::{
+    Delivery, Driver, Launching, Leaf, Prepared, Selection, fault, leaf_width, output_fault,
+    reports, staging,
+};
 use crate::frame::{LogDirectory, TargetJob};
 use fast_gate_config::JobId;
 use fast_gate_diag::Diagnostic;
@@ -15,7 +18,7 @@ use fast_gate_queue::{Ended, JobAdmission, QueuedJob, Request, RunId};
 use fast_gate_run::folder::Folder;
 use fast_gate_run::session::{
     PrepareMode, StopReason,
-    graph::{Completion, Graph, Observation},
+    graph::{Completion, Graph, Observation, State},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -48,7 +51,16 @@ impl Settled {
             Self::Judged(packet) if packet.filter_missed() => Completion::Filtered,
             Self::Judged(packet) => match &packet.worker.evidence {
                 Some(evidence) if packet.exit == 1 => {
-                    Completion::Failed(evidence.reason.unwrap_or(StopReason::CouldNotRun))
+                    Completion::Failed(evidence.reason.unwrap_or_else(|| {
+                        if packet.worker.document["cases"]["failed"]
+                            .as_u64()
+                            .is_some_and(|count| count > 0)
+                        {
+                            StopReason::CaseFailure
+                        } else {
+                            StopReason::BuildFailure
+                        }
+                    }))
                 }
                 _ => Completion::Unjudged,
             },
@@ -67,29 +79,20 @@ struct Batch {
     registrations: BTreeMap<JobId, Registration>,
     waiting: BTreeMap<JobId, Pending>,
     results: BTreeMap<JobId, Settled>,
+    report_bytes: usize,
 }
 
 impl Driver<'_, '_> {
     pub(super) fn audit_prepare(
         &self,
-        target: &str,
+        selection: Selection<'_>,
         dir: &Folder,
         warnings: Vec<Diagnostic>,
     ) -> Result<super::Outcome, Failure> {
-        let mut graph = Graph::<Registration>::select(
-            &self.work.loaded.config.graph,
-            &[target.into()],
-            self.work.filter,
-            false,
-        )
-        .map_err(|name| fault(format!("the selected target {name} has no graph")))?;
-        let plan = staging::Plan::select(self.work, &graph);
-        let Some((plan, output)) = plan.zip(super::stage_candidate(self.work)) else {
-            return Err(fault(
-                super::serial_reason(self.home, self.work)
-                    .unwrap_or_else(|| "the target has no declared shared prepare output".into()),
-            ));
-        };
+        let Selection { mut graph, prepare } = selection;
+        let prepare = prepare.ok_or_else(|| fault("the selection has no shared preparation"))?;
+        let key = staging::proof::require_key(self.work, &prepare)?;
+        let target = prepare.target;
         graph
             .group_prepares()
             .map_err(|_| fault("the graph could not group its prepare jobs"))?;
@@ -97,14 +100,8 @@ impl Driver<'_, '_> {
             .nodes()
             .map(|id| (id.clone(), RunId::generate()))
             .collect();
-        let stage = staging::Group::new(
-            self.invocation,
-            plan,
-            output.clone(),
-            PrepareMode::Audit,
-            &ids,
-        );
-        let mut jobs = self.freeze(target, &ids, dir, Some(&stage))?;
+        let stage = staging::Group::new(self.invocation, prepare, PrepareMode::Audit, &ids);
+        let mut jobs = self.freeze(&ids, dir, Some(&stage))?;
         stage.declare(self, &mut jobs)?;
         let (request, prepared) = jobs
             .remove(&JobId::Prepare)
@@ -123,7 +120,7 @@ impl Driver<'_, '_> {
             }
             (Err(fault), _) | (_, Err(fault)) => return Err(fault),
         };
-        staging::proof::save(self)?;
+        staging::proof::save(self, key)?;
         Ok(super::Outcome::new()
             .text(format!(
                 "fast-gate audit {target} verified the prepare writes\nlog: {}\n",
@@ -176,23 +173,13 @@ impl Driver<'_, '_> {
 
     pub(super) fn parallel(
         &self,
-        parent: &str,
-        parts: &[String],
+        selection: Selection<'_>,
         dir: &Folder,
         warnings: Vec<Diagnostic>,
-    ) -> Result<reports::Packet, Failure> {
+    ) -> Result<Delivery, Failure> {
         let started = Instant::now();
-        let mut graph = Graph::select(
-            &self.work.loaded.config.graph,
-            &[parent.into()],
-            self.work.filter,
-            self.work.fail_fast,
-        )
-        .map_err(|name| fault(format!("the selected target {name} has no graph")))?;
-        let prepared = super::staged(self.home, self.work).and_then(|output| {
-            staging::Plan::select(self.work, &graph).map(|plan| (plan, output.clone()))
-        });
-        if prepared.is_some() {
+        let Selection { mut graph, prepare } = selection;
+        if prepare.is_some() {
             graph
                 .group_prepares()
                 .map_err(|_| fault("the graph could not group its prepare jobs"))?;
@@ -201,10 +188,9 @@ impl Driver<'_, '_> {
             .nodes()
             .map(|id| (id.clone(), RunId::generate()))
             .collect();
-        let stage = prepared.map(|(plan, output)| {
-            staging::Group::new(self.invocation, plan, output, PrepareMode::Run, &ids)
-        });
-        let mut frozen = self.freeze(parent, &ids, dir, stage.as_ref())?;
+        let stage = prepare
+            .map(|prepare| staging::Group::new(self.invocation, prepare, PrepareMode::Run, &ids));
+        let mut frozen = self.freeze(&ids, dir, stage.as_ref())?;
         if let Some(stage) = &stage {
             stage.declare(self, &mut frozen)?;
         }
@@ -216,9 +202,11 @@ impl Driver<'_, '_> {
             registrations: BTreeMap::new(),
             waiting: BTreeMap::new(),
             results: BTreeMap::new(),
+            report_bytes: 0,
         };
         self.drive(&mut batch)?;
         let mut warnings = warnings;
+        let producer = batch.stage.as_ref().map(|stage| stage.target.clone());
         if let Some(stage) = batch.stage.take()
             && let Err(failure) = stage.retire(
                 self,
@@ -226,38 +214,53 @@ impl Driver<'_, '_> {
             )
         {
             warnings.extend(failure.0);
-            batch.results.insert(
-                JobId::Prepare,
-                Settled::Unjudged(fault("the generated view did not retire")),
-            );
         }
-        report::render(self, parent, parts, dir, batch, warnings, started.elapsed())
+        report::render_selection(
+            self,
+            dir,
+            batch,
+            warnings,
+            started.elapsed(),
+            producer.as_deref(),
+        )
     }
 
-    pub(super) fn freeze(
+    fn freeze(
         &self,
-        parent: &str,
         ids: &BTreeMap<JobId, RunId>,
         dir: &Folder,
         stage: Option<&staging::Group>,
     ) -> Result<BTreeMap<JobId, (Request, Prepared)>, Failure> {
         let mut plans = BTreeMap::new();
         for (id, run) in ids {
-            let part = match id {
-                JobId::Prepare => None,
-                JobId::Part { name, .. } => Some(name.clone()),
-                _ => return Err(fault("the parts graph selected a foreign job")),
+            let (target, part) = match id {
+                JobId::Prepare => {
+                    let stage =
+                        stage.ok_or_else(|| fault("the producer has no declared output"))?;
+                    (&stage.target, None)
+                }
+                JobId::Target(name) => (name, None),
+                JobId::Part { parent, name } => (parent, Some(name.clone())),
+                JobId::Step(_) => {
+                    return Err(fault("the graph selected an ungrouped prepare step"));
+                }
             };
             let plan = TargetJob {
                 selection: self.work.picked.targets.clone(),
-                target: parent.into(),
+                target: target.clone(),
                 part,
                 staging: stage.and_then(|stage| stage.assignment(id)),
                 registration: self.invocation.clone(),
                 invocation: self.invocation.clone(),
                 logs: LogDirectory::Invocation(dir.identity()),
             };
-            let job = self.register(plan, run.clone(), Vec::new())?;
+            let width = match id {
+                JobId::Prepare => 1,
+                _ => {
+                    leaf_width(&self.work.loaded.config.runs[plan.part.as_ref().unwrap_or(target)])
+                }
+            };
+            let job = self.register(plan, run.clone(), width, Vec::new())?;
             plans.insert(id.clone(), job);
         }
         Ok(plans)
@@ -268,7 +271,7 @@ impl Driver<'_, '_> {
             let (request, plan) = batch
                 .frozen
                 .remove(id)
-                .ok_or_else(|| fault("the ready part has no frozen job"))?;
+                .ok_or_else(|| fault("the ready node has no frozen job"))?;
             let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
             let uses = batch
                 .stage
@@ -298,9 +301,9 @@ impl Driver<'_, '_> {
                 thread::Builder::new()
                     .spawn_scoped(scope, move || {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            self.run_part(prepared, job, writer)
+                            self.run_leaf(prepared, job, writer)
                         }))
-                        .unwrap_or_else(|_| Err(fault("a part supervisor panicked")));
+                        .unwrap_or_else(|_| Err(fault("a job supervisor panicked")));
                         let _ = send.send((id, result));
                     })
                     .map_err(output_fault)?;
@@ -310,7 +313,7 @@ impl Driver<'_, '_> {
                 // Commit the fence before the scope joins any running workers.
                 let _ = self.ledger.close_invocation(
                     self.invocation,
-                    Close::Stop("a part could not be verified".into()),
+                    Close::Stop("a job could not be verified".into()),
                 );
             })
         })
@@ -376,7 +379,7 @@ impl Driver<'_, '_> {
                 }
                 JobAdmission::Granted(job) => {
                     if job.grant().registration != batch.registrations[&id] {
-                        return Err(fault("the queue granted a different part registration"));
+                        return Err(fault("the queue granted a different job registration"));
                     }
                     let writer = if let Some(stage) = &mut batch.stage {
                         stage.reader_granted(&batch.registrations[&id])?;
@@ -390,7 +393,7 @@ impl Driver<'_, '_> {
                     if job.invocation() != self.invocation
                         || job.id() != &batch.registrations[&id].run
                     {
-                        return Err(fault("the queue settled a different part registration"));
+                        return Err(fault("the queue settled a different job registration"));
                     }
                     let Some(Verdict::NotRun(reason)) = job.result() else {
                         return Err(fault("the closed ticket supplied no verdict"));
@@ -405,7 +408,7 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    fn run_part(
+    fn run_leaf(
         &self,
         prepared: Prepared,
         job: AdmittedJob,
@@ -429,7 +432,7 @@ impl Driver<'_, '_> {
                 .publish(leaf, output, &registration, self)
                 .map(|stage| Settled::Prepared(Box::new(stage)));
         }
-        leaf.part()
+        leaf.settled()
     }
 
     fn settle_grant(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
@@ -474,21 +477,22 @@ impl Driver<'_, '_> {
             .registrations
             .iter()
             .find_map(|(id, handle)| (*handle == registration).then(|| id.clone()))
-            .ok_or_else(|| fault("the fail-fast fence names a different part registration"))?;
+            .ok_or_else(|| fault("the fail-fast fence names a different job registration"))?;
         batch
             .graph
             .observe(&id, registration, Observation::CaseFailed)
-            .map_err(|_| fault("the failing part had already settled"))?;
+            .map_err(|_| fault("the failing job had already settled"))?;
         Ok(())
     }
 
     fn settle(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
         self.observe_trigger(batch)?;
+        let result = batch.retain_report(result);
         let completed = Observation::Finished(result.completion());
         let close = batch
             .graph
             .observe(&id, batch.registrations[&id].clone(), completed)
-            .map_err(|_| fault("received a result for a part that was not active"))?;
+            .map_err(|_| fault("received a result for a job that was not active"))?;
         if let Some(reason) = close {
             self.ledger
                 .close_invocation(self.invocation, Close::Stop(format!("{id:?}: {reason:?}")))?;
@@ -499,6 +503,35 @@ impl Driver<'_, '_> {
 }
 
 impl Batch {
+    fn retain_report(&mut self, result: Settled) -> Settled {
+        if let Settled::Judged(packet) = &result {
+            let Some(bytes) = self
+                .report_bytes
+                .checked_add(packet.bytes)
+                .filter(|bytes| *bytes <= crate::frame::emit::JOB_REPORT_LIMIT)
+            else {
+                return Settled::Unjudged(fault(
+                    "the selected jobs exceeded the combined report memory limit",
+                ));
+            };
+            self.report_bytes = bytes;
+        }
+        result
+    }
+
+    fn take(&mut self, id: &JobId) -> Result<Option<Settled>, Failure> {
+        if let Some(result) = self.results.remove(id) {
+            return Ok(Some(result));
+        }
+        match self.graph.state(id) {
+            None => Ok(None),
+            Some(State::Blocked(_) | State::NotRun(_)) => Ok(Some(Settled::NotRun(
+                "the graph stopped before submission".into(),
+            ))),
+            Some(_) => Err(fault(format!("there is no receipt for {id:?}"))),
+        }
+    }
+
     fn next_poll(&self) -> Duration {
         self.waiting
             .values()
@@ -510,7 +543,7 @@ impl Batch {
 }
 
 impl Leaf {
-    fn part(self) -> Result<Settled, Failure> {
+    fn settled(self) -> Result<Settled, Failure> {
         let ended = &self.retired.finished().ended;
         let result = match ended {
             Ended::Exited(status) if self.retired.finished().left == 0 => {
@@ -528,14 +561,20 @@ impl Leaf {
                         self.retired.finished().temp,
                     )?;
                     let rows = packet.worker.document["targets"][0]["parts"].as_array();
-                    let expected = rows.is_some_and(|rows| {
-                        rows.len() == 1 && rows[0]["name"].as_str() == self.part.as_deref()
-                    });
+                    let expected = match &self.part {
+                        Some(name) => {
+                            rows.is_some_and(|rows| rows.len() == 1 && rows[0]["name"] == *name)
+                        }
+                        None => rows.is_none_or(Vec::is_empty),
+                    };
+                    if !packet.has_target() {
+                        return Ok(packet);
+                    }
                     let evidence = packet.worker.evidence.as_ref().filter(|evidence| {
                         exit != 0 || (!evidence.filter_missed && evidence.reason.is_none())
                     });
                     if !expected || evidence.is_none() {
-                        return Err(fault("the worker did not report its exact part"));
+                        return Err(fault("the worker did not report its exact leaf"));
                     }
                     Ok(packet)
                 });
@@ -550,10 +589,10 @@ impl Leaf {
             Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),
             Ended::NotRun(reason) => Settled::NotRun(reason.clone()),
             Ended::Retired(reason) => Settled::Unjudged(fault(reason)),
-            _ => Settled::Unjudged(fault("the part has no verified worker report")),
+            _ => Settled::Unjudged(fault("the job has no verified worker report")),
         };
         self.retired
-            .finish(Verdict::Unjudged("no judged part report".into()))?;
+            .finish(Verdict::Unjudged("no judged worker report".into()))?;
         Ok(result)
     }
 }

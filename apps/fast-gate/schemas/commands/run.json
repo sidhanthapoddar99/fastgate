@@ -201,6 +201,11 @@
           "items": { "type": "string" },
           "description": "Known selected cases left unrun in the stopped target. If that target could not be inventoried, this is null."
         },
+        "stopped_targets": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Targets that started and were stopped before a verified result. Their case counts are unknown."
+        },
         "untouched_targets": {
           "type": "array",
           "items": { "type": "string" },

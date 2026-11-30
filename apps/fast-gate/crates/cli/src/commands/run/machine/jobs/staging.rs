@@ -120,7 +120,45 @@ fn insert<'a>(
         .extend(first.filter(|step| seen.insert(step)).cloned());
 }
 
+pub(super) struct Candidate<'a> {
+    pub target: &'a str,
+    pub plan: Plan,
+    pub output: &'a PrepareOutput,
+}
+
+impl<'a> Candidate<'a> {
+    pub fn new(config: &'a Config, plan: Plan) -> Result<Self, String> {
+        let mut contract = None;
+        for reader in &plan.readers {
+            let name = match reader {
+                JobId::Target(name) | JobId::Part { parent: name, .. } => name,
+                _ => unreachable!("only test leaves read a prepare output"),
+            };
+            let (target, run) = config.runs.get_key_value(name).expect("a selected target");
+            let output = run.prepare_output.as_ref().ok_or_else(|| {
+                format!("serial execution preserves the shared preparation for `{target}`, which has no prepare-output contract")
+            })?;
+            if let Some((first, expected)) = contract {
+                if output != expected {
+                    return Err(format!(
+                        "serial execution preserves the different prepare-output contracts for `{first}` and `{target}`"
+                    ));
+                }
+            } else {
+                contract = Some((target.as_str(), output));
+            }
+        }
+        let (target, output) = contract.expect("preparation has a selected reader");
+        Ok(Self {
+            target,
+            plan,
+            output,
+        })
+    }
+}
+
 pub(super) struct Group {
+    pub target: String,
     generation: GenerationId,
     plan: Plan,
     readers: BTreeSet<RunId>,
@@ -151,16 +189,21 @@ pub(super) struct Published {
 impl Group {
     pub fn new(
         invocation: &Registration,
-        plan: Plan,
-        output: PrepareOutput,
+        candidate: Candidate<'_>,
         mode: PrepareMode,
         ids: &BTreeMap<JobId, RunId>,
     ) -> Self {
+        let Candidate {
+            target,
+            plan,
+            output,
+        } = candidate;
         Self {
+            target: target.into(),
             generation: GenerationId::planned(invocation.clone(), ids[&JobId::Prepare].clone()),
             readers: plan.readers.iter().map(|id| ids[id].clone()).collect(),
             plan,
-            output,
+            output: output.clone(),
             mode,
             phase: Phase::Waiting,
         }
@@ -312,7 +355,8 @@ impl WriterPlan {
         registration: &Registration,
         driver: &Driver<'_, '_>,
     ) -> Result<Published, Failure> {
-        let (steps, started) = match self.steps(&leaf) {
+        let audit = super::audit_command(driver.work);
+        let (steps, started) = match self.steps(&leaf, Some(&audit)) {
             Ok(steps) => steps,
             Err(failure) => {
                 leaf.retired.finish(Verdict::Unjudged(
@@ -353,7 +397,7 @@ impl WriterPlan {
     }
 
     pub(super) fn audit(&self, leaf: Leaf) -> Result<Vec<Value>, Failure> {
-        let checked = self.steps(&leaf).map(|(steps, _)| steps);
+        let checked = self.steps(&leaf, None).map(|(steps, _)| steps);
         let reported = if checked.is_ok() {
             Verdict::Pass
         } else {
@@ -363,7 +407,7 @@ impl WriterPlan {
         checked
     }
 
-    fn steps(&self, leaf: &Leaf) -> Result<(Vec<Value>, SystemTime), Failure> {
+    fn steps(&self, leaf: &Leaf, audit: Option<&str>) -> Result<(Vec<Value>, SystemTime), Failure> {
         let finish = leaf.retired.finished();
         let worker = match &finish.ended {
             Ended::Exited(status) => format!("the prepare worker ended with {status}"),
@@ -432,10 +476,9 @@ impl WriterPlan {
         {
             let reason = doc["prepare_failure"].as_str().unwrap_or(&worker);
             let mut diagnostic = Diagnostic::error(&code::COMMAND_NOT_RUN, reason);
-            if self.mode == PrepareMode::Run {
+            if let Some(audit) = audit {
                 diagnostic = diagnostic.note(format!(
-                    "A denied write is one possible cause. Run `fast-gate audit {} --prepare` to name the path.",
-                    leaf.target
+                    "A denied write is one possible cause. Run `{audit}` to name the path."
                 ));
             }
             if let Some(log) = steps

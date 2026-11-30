@@ -110,7 +110,7 @@ fn independent_jobs_publish_before_any_grant_and_a_shared_step_unlocks_each_cons
     assert_eq!(graph.state(&part("second")), Some(State::Ready));
     assert_eq!(graph.state(&part("first")), Some(State::Waiting));
     queue.publish(&mut graph);
-    assert_eq!(&queue.submitted[3..], &[target("consumer"), part("second")]);
+    assert_eq!(&queue.submitted[3..], &[part("second"), target("consumer")]);
     assert_eq!(
         queue.retired(&mut graph, &step("local"), Completion::Passed),
         None
@@ -192,7 +192,7 @@ fn opting_out_keeps_independent_work_eligible_but_a_failed_need_stays_blocked() 
         None
     );
     queue.publish(&mut graph);
-    assert_eq!(&queue.submitted[3..], &[target("consumer"), part("second")]);
+    assert_eq!(&queue.submitted[3..], &[part("second"), target("consumer")]);
     assert_eq!(graph.state(&part("first")), Some(State::Blocked(&failed)));
 }
 

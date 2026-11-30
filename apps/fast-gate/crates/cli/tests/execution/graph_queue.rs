@@ -1124,3 +1124,78 @@ test "$(wc -c < "$FASTGATE_RUN_DIR/studio/large")" = "$bytes"
     assert_eq!(code, 0, "{retried}");
     assert_eq!(retried["cases"]["passed"], 2, "{retried}");
 }
+
+#[test]
+#[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
+fn the_cli_shares_one_prepare_across_top_level_targets() {
+    let parent = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let mut sample = common::Sample::new();
+    sample.dir = parent;
+    let root = sample.dir.path();
+    common::git(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"
+[share]
+cpu = "3"
+
+[step.shared]
+command = ["sh", "-ec", '''
+printf 'shared\n' >> private/calls
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+printf ready > "$FASTGATE_RUN_DIR/studio/shared"
+''']
+
+[step.extra]
+command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/studio/shared"; touch "$FASTGATE_RUN_DIR/studio/extra"']
+
+[target.first]
+runner = "command"
+needs = ["shared"]
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
+command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/shared")" = ready']
+
+[target.second]
+runner = "command"
+needs = ["shared", "extra"]
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
+command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test -e "$FASTGATE_RUN_DIR/studio/extra"']
+"#,
+    )
+    .unwrap();
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "first", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    let (serial, code) = stage_command(&sample, disk.path(), &["run", "first", "second"], false);
+    assert_eq!(code, 1, "{serial}");
+    assert!(
+        serial["diagnostics"]
+            .to_string()
+            .contains("audit first second --prepare"),
+        "{serial}"
+    );
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "first", "second", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    std::fs::remove_file(root.join("private/calls")).unwrap();
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "first", "second"], false);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert_eq!(doc["steps"].as_array().unwrap().len(), 2, "{doc}");
+    assert_eq!(doc["steps"][0]["name"], "shared", "{doc}");
+    assert_eq!(doc["steps"][1]["name"], "extra", "{doc}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("private/calls")).unwrap(),
+        "shared\n"
+    );
+    assert!(output_backing_empty(disk.path()));
+}
