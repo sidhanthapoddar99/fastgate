@@ -104,16 +104,28 @@ fn a_new_module_changes_the_result_for_an_unchanged_file() {
 
 #[test]
 fn each_tool_is_held_to_the_cores_it_was_given() {
+    let threads = std::thread::available_parallelism()
+        .expect("fixture CPU allowance")
+        .get()
+        .min(3);
     let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
     p.run_with(
         &p.unit(Tool::Ruff, &["pkg"], &[]),
         fast_gate_lint::Mode::Check,
         3,
     );
-    assert!(p.calls().contains("rayon: 3"), "{}", p.calls());
+    assert!(
+        p.calls().contains(&format!("rayon: {threads}")),
+        "{}",
+        p.calls()
+    );
     let t = Project::new(Tool::Tsc, &[("app/tsconfig.json", "{}"), ("app/a.ts", "")]);
     t.run_with(&t.unit(Tool::Tsc, &[], &[]), fast_gate_lint::Mode::Check, 3);
-    assert!(t.calls().contains("--checkers 3"), "{}", t.calls());
+    assert!(
+        t.calls().contains(&format!("--checkers {threads}")),
+        "{}",
+        t.calls()
+    );
 }
 
 #[test]
