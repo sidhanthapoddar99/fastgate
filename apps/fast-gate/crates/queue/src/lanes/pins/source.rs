@@ -65,6 +65,10 @@ impl Binding {
         Ok(())
     }
 
+    pub fn expects_mount(&self) -> bool {
+        matches!(self.phase, Provider::Expected)
+    }
+
     pub fn outstanding(&self) -> bool {
         !matches!(self.phase, Provider::Expected | Provider::Retired)
     }
@@ -126,7 +130,8 @@ impl LanePins {
     ) -> bool {
         self.can_publish_source(generation, writer)
             && self.source.as_ref().is_some_and(|binding| {
-                binding.expected.manifest == manifest
+                binding.expects_mount()
+                    && binding.expected.manifest == manifest
                     && binding.expected.policy == policy
                     && binding.expected.logical_root == logical_root
             })

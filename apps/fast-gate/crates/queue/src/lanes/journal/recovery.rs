@@ -1,4 +1,4 @@
-use super::{Child, Kind, Object};
+use super::{Child, Kind, LockedRoot, Object};
 use crate::lanes::RootIdentity;
 use crate::lanes::fs::{directory, entry};
 use rustix::fd::{AsFd, OwnedFd};
@@ -10,11 +10,15 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
-pub(super) fn object(intent: &Object, inventory: &BTreeMap<PathBuf, Child>) -> io::Result<()> {
+pub(super) fn object(
+    controller: &LockedRoot,
+    intent: &Object,
+    inventory: &BTreeMap<PathBuf, Child>,
+) -> io::Result<()> {
     intent.validate()?;
     let parent = intent.open_parent()?;
-    if let Kind::Mount { label } = &intent.kind {
-        crate::lanes::mirror::recover_mount(intent, label)?;
+    if matches!(&intent.kind, Kind::Mount { .. } | Kind::MountPending { .. }) {
+        crate::lanes::mirror::recover_mount(controller, intent)?;
     }
     remove_root(&parent, intent, inventory)?;
     fs::fsync(&parent)?;
