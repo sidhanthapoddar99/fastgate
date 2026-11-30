@@ -386,8 +386,7 @@ fn a_cancel_after_finished_launcher_does_not_rewrite_success() {
 fn a_legacy_ended_group_with_live_members_can_still_be_cancelled() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
-    let mut q = helper::queue(dir.path());
-    q.scopes = false;
+    let q = unscoped_healthy(dir.path());
     let mut lease = q
         .admit(
             helper::request("legacy", "p", Class::Suite, 1),
