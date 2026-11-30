@@ -116,6 +116,13 @@ pub(crate) fn read(home: &Path, project: &ProjectId, name: &str) -> Result<Optio
         if record.inputs.iter().any(|input| !relative(&input.path)) {
             return Err("the stored audit contains an invalid input path".to_owned());
         }
+        if record
+            .environment
+            .iter()
+            .any(|name| !fast_gate_observe::valid_environment_name(name))
+        {
+            return Err("the stored audit contains an invalid environment name".to_owned());
+        }
     }
     Ok(Some(audit))
 }

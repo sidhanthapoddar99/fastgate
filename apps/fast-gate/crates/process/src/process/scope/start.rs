@@ -82,7 +82,7 @@ shopt -s execfail || exit 125
 "#);
     for name in names {
         if !valid_name(name) {
-            return Err(format!("fast-gate cannot export target variable `{name}`"));
+            return Err("the child environment has an invalid variable name".into());
         }
         text.push_str(&format!("check_name {name} || exit 125\n"));
     }

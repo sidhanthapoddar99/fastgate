@@ -73,7 +73,17 @@ pub enum Unkeyable {
     IoUring,
     UnobservedStep(String),
     InheritedEnvironment,
+    InvalidEnvironmentName,
     Filtered,
+}
+
+/// Checks a variable name without admitting a value or other payload into a recording.
+pub fn valid_environment_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
+        && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }
 
 /// Evidence from the active launcher. Persisted audits never deserialize into this type.

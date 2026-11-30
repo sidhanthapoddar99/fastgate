@@ -388,3 +388,26 @@ environment = []
         "{check:#}"
     );
 }
+
+#[test]
+fn an_audit_environment_assignment_is_rejected_without_persisting_its_value() {
+    let sample = Sample::new();
+    let value = "fixture-private-environment-value";
+    let config = format!(
+        r#"
+[target.t]
+runner = "command"
+command = ["/bin/true"]
+[target.t.audit]
+environment = ["VALID_NAME", "TOKEN={value}"]
+"#
+    );
+    std::fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
+
+    let (audit, out) = sample.json(&["audit", "t"]);
+    assert_eq!(out.status.code(), Some(2), "{audit:#}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("must be variable names"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(value));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains(value));
+    assert!(!sample.home.path().join("fastgate/runs").exists());
+}

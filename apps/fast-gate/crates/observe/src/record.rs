@@ -64,7 +64,13 @@ impl Recorder {
     }
 
     pub fn environment(&mut self, names: impl IntoIterator<Item = String>) {
-        self.evidence.environment.extend(names);
+        for name in names {
+            if crate::valid_environment_name(&name) {
+                self.evidence.environment.insert(name);
+            } else {
+                self.refuse(Unkeyable::InvalidEnvironmentName);
+            }
+        }
     }
 
     /// A missing tracer can leave the normal workload runnable, but the result cannot get a key.
@@ -224,6 +230,29 @@ fn supported() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recorder_keeps_environment_names_only() {
+        let mut recorder = Recorder::new(
+            Policy::project("/fixture".into()),
+            RunIdentity {
+                run_id: "run".into(),
+                target: "target".into(),
+                lane: "whole".into(),
+            },
+        );
+        recorder.environment(["_VALID2", "OTHER", "OTHER=fixture-secret", ""].map(str::to_owned));
+        let evidence = recorder.finish();
+        assert_eq!(
+            evidence.declared_environment(),
+            &BTreeSet::from(["_VALID2".into(), "OTHER".into()])
+        );
+        assert!(
+            evidence
+                .unkeyable()
+                .contains(&Unkeyable::InvalidEnvironmentName)
+        );
+    }
 
     #[test]
     fn contradictory_or_unknown_presence_cannot_supply_a_key() {

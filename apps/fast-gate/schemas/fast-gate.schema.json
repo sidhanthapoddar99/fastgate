@@ -552,7 +552,8 @@
         "environment": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
           "description": "If set, inherit exactly these variables for a recorded command. An empty list inherits none."
         }

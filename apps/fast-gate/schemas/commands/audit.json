@@ -49,7 +49,7 @@
               },
               "unkeyable": { "type": "array", "items": { "type": ["string", "object"] } },
               "reads_git": { "type": "boolean" },
-              "environment": { "type": "array", "items": { "type": "string" } }
+              "environment": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" } }
             }
           }
         }

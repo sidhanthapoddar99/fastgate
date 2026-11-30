@@ -45,8 +45,32 @@ pub struct TargetAudit {
     /// Fail check on an undeclared read or a missing, incomplete or stale audit for this target.
     pub strict: bool,
     /// If set, inherit exactly these variables for a recorded command. An empty list inherits none.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "environment_names"
+    )]
+    #[schemars(extend("items" = {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}))]
     pub environment: Option<Vec<String>>,
+}
+
+fn environment_names<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    let names = Option::<Vec<String>>::deserialize(input)?;
+    for name in names.iter().flatten() {
+        let mut bytes = name.bytes();
+        if !bytes
+            .next()
+            .is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
+            || !bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
+        {
+            return Err(serde::de::Error::custom(
+                "audit environment entries must be variable names",
+            ));
+        }
+    }
+    Ok(names)
 }
 
 fn positive_age<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
