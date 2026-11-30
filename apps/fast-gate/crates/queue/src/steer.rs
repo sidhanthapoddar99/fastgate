@@ -5,9 +5,8 @@
 //!
 //! A cancel never signals a process found by scanning for its name. A waiting run reads its cancel
 //! at its next check and leaves. A running run's launcher reads the mark too, and ends the run's
-//! tree; the cancel also signals where the launch record says the run is: every process of its
-//! slice, each pinned and checked to be in the slice, or without systemd the launcher, pinned and
-//! checked by its start time. A run not started yet sees the cancel before its command starts.
+//! tree. The cancel wakes a live launcher through its pidfd or retires an orphaned slice
+//! through its recorded invocation. A run still starting checks the mark before executing.
 //! Where the run is cannot always be told: then the cancel is marked, and is exit 3.
 
 use crate::admit::Queue;
@@ -26,8 +25,7 @@ pub enum Reached {
     Waiter,
     /// A run whose command had not started; it never will.
     BeforeLaunch,
-    /// The run's slice: every process in it was sent SIGTERM, and its launcher ends what is left
-    /// after the grace.
+    /// The run's slice, reached through its launcher or the recorded systemd invocation.
     Scope { name: String },
     /// The launcher of a run without systemd, sent SIGTERM, which ends its process group.
     Group { leader: u32 },
@@ -308,30 +306,27 @@ fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
             supervisor,
             ownership,
         }) => {
-            if Slice::from_dir(&dir).is_none_or(|s| s.name != name) {
+            let Some(slice) = Slice::from_dir(&dir).filter(|s| s.name == name) else {
                 return Err(unknown(&format!(
                     "{} is not the run's slice",
                     dir.display()
                 )));
-            }
-            let _held = ownership.pin(&dir).map_err(|why| unknown(&why))?;
-            match crate::machine::members::signal(&dir, rustix::process::Signal::TERM, None) {
-                Ok(0) if starting => Reached::BeforeLaunch,
-                Ok(0) => Reached::Ended,
-                Ok(_) => {
-                    if let Some((pid, started)) = supervisor
-                        && !procs::running(pid, started).map_err(|why| unknown(&why))?
-                    {
-                        // No launcher is left to escalate. The verified unique cgroup still
-                        // identifies the whole cancelled run.
-                        crate::machine::members::signal(&dir, rustix::process::Signal::KILL, None)
-                            .map_err(|why| unknown(&why))?;
-                    }
-                    Reached::Scope { name }
-                }
-                Err(why) => return Err(unknown(&why)),
+            };
+            if starting {
+                Reached::BeforeLaunch
+            } else if let Some((pid, started)) = supervisor
+                && procs::signal_pinned(pid, started).map_err(|why| unknown(&why))?
+            {
+                Reached::Scope { name }
+            } else if slice.stop_owned(&ownership, true) {
+                Reached::Scope { name }
+            } else {
+                return Err(unknown(
+                    "the recorded slice invocation could not be retired",
+                ));
             }
         }
+
         Some(Target::Group {
             leader,
             started,
@@ -356,18 +351,20 @@ fn reach_group(
     match procs::group_presence(leader, started) {
         Presence::Absent => return Ok(Reached::Ended),
         Presence::Unknown(why) => return Err(why),
-        Presence::Present => {}
+        Presence::Retiring | Presence::Present => {}
     }
     if let Some((registration, name, store)) = registration {
         let ack = crate::launch::acknowledged_process(&store, &registration, &name)?;
         let path = store.dir("launch").join(&name);
+        let mut reached = false;
         for anchor in ack
             .into_iter()
             .chain(crate::machine::group::anchors(&path)?)
         {
-            if crate::machine::group::stop_anchored(leader, anchor)? {
-                return Ok(Reached::Group { leader });
-            }
+            reached |= procs::signal_identity(anchor.0, anchor.1, rustix::process::Signal::KILL)?;
+        }
+        if reached {
+            return Ok(Reached::Group { leader });
         }
     }
     Err("its process group is populated but no recorded member still identifies it".into())

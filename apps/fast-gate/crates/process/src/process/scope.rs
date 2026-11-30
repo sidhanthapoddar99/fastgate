@@ -8,24 +8,24 @@
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
 use super::manager::{self, command as manager_command};
-use crate::client::{self, Capture};
+use crate::cgroup;
+use crate::client;
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The variable that names the target's slice to every child, so a wrapper can put its own scope
 /// in it.
 pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
-/// How long a new slice's folder may take to appear after systemd accepts the job.
-const APPEAR: Duration = Duration::from_secs(10);
-
 mod claim;
 mod retire_unit;
+mod target_io;
 pub use claim::SliceClaim;
 use claim::{Identity, Observed};
+pub use retire_unit::retire_invocation;
 use retire_unit::stop_object;
 
 /// The run's own slice, the parent of every target's.
@@ -34,6 +34,7 @@ pub struct RunSlice {
     pub name: String,
     pub dir: PathBuf,
     claim: SliceClaim,
+    pin: Option<Arc<OwnedFd>>,
 }
 
 /// Whether a failed start could have left a live or pending unit.
@@ -51,7 +52,16 @@ impl RunSlice {
         parent: Option<&Path>,
         record: impl Fn(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
-        let manager = manager::guarded().map_err(StartFailure::Unsubmitted)?;
+        Self::start_until(run_id, parent, client::default_deadline(), record)
+    }
+
+    pub fn start_until(
+        run_id: &str,
+        parent: Option<&Path>,
+        deadline: Instant,
+        record: impl Fn(&SliceClaim) -> Result<(), String>,
+    ) -> Result<Self, StartFailure> {
+        let manager = manager::guarded_until(deadline).map_err(StartFailure::Unsubmitted)?;
         Self::start_guarded(run_id, parent, manager, record)
     }
 
@@ -61,19 +71,29 @@ impl RunSlice {
         manager: manager::GuardedManager,
         record: impl Fn(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
-        let mut slice = Self::prepared(run_id, parent, || Ok(manager.dir()), &record)?;
-        start_transient(&slice.claim)?;
-        let confirmed = slice.confirm().and_then(|identity| {
+        let deadline = manager.deadline;
+        Self::prepared(run_id, parent, || Ok(manager.dir), &record)?.activate(deadline, record)
+    }
+
+    fn activate(
+        mut self,
+        deadline: Instant,
+        record: impl FnOnce(&SliceClaim) -> Result<(), String>,
+    ) -> Result<Self, StartFailure> {
+        let slice = &mut self;
+        start_transient(&slice.claim, deadline)?;
+        let confirmed = slice.confirm(deadline).and_then(|(pin, identity)| {
             slice.claim.bind(identity);
+            slice.pin = Some(Arc::new(pin));
             record(&slice.claim)
         });
         if let Err(why) = confirmed {
-            return Err(match slice.stop() {
+            return Err(match slice.stop_until(deadline) {
                 Ok(()) => StartFailure::Retired(why),
                 Err(cleanup) => StartFailure::Uncertain(format!("{why}; cleanup: {cleanup}")),
             });
         }
-        Ok(slice)
+        Ok(self)
     }
 
     fn prepared(
@@ -101,20 +121,29 @@ impl RunSlice {
         };
         let claim = SliceClaim::new(&name).map_err(StartFailure::Unsubmitted)?;
         record(&claim).map_err(StartFailure::Unsubmitted)?;
-        Ok(Self { dir, name, claim })
+        Ok(Self {
+            dir,
+            name,
+            claim,
+            pin: None,
+        })
     }
 
     /// The slice exists and its `memory.swap.max` reads 0.
-    fn confirm(&self) -> Result<Identity, String> {
+    fn confirm(&self, deadline: Instant) -> Result<(OwnedFd, Identity), String> {
         // The folder can appear before systemd writes the slice's limits, so the limit is read
         // until it holds; a read every 2 ms keeps the wait short.
         let path = self.dir.join("memory.swap.max");
-        let read = || std::fs::read_to_string(&path).map(|v| v.trim().to_owned());
-        if wait_every(APPEAR, Duration::from_millis(2), || {
+        let read = || {
+            let path = path.clone();
+            cgroup::within(deadline, move || std::fs::read_to_string(path))
+                .map(|v| v.trim().to_owned())
+        };
+        if wait_until(deadline, Duration::from_millis(2), || {
             read().is_ok_and(|v| v == "0")
         }) {
-            return match self.claim.observe(&self.dir)? {
-                Observed::Bound(_pin, identity) => Ok(identity),
+            return match self.claim.observe(&self.dir, deadline)? {
+                Observed::Bound(pin, identity) => Ok((pin, identity)),
                 Observed::Absent => Err("the runner slice did not realize its ownership".into()),
             };
         }
@@ -140,63 +169,31 @@ impl RunSlice {
             dir: self.dir.join(&name),
             name,
             scopes: AtomicU32::new(0),
+            parent: self.pin.clone(),
+            activation: OnceLock::new(),
+            retirement: OnceLock::new(),
         }
     }
 
     /// Stops the verified activation and waits for its original cgroup to retire.
     pub fn stop(&self) -> Result<(), String> {
-        self.stop_with(stop_object)
+        self.stop_until(client::default_deadline())
+    }
+
+    /// Try cleanup within the owning operation's deadline. On failure the claim remains valid.
+    pub fn stop_until(&self, deadline: Instant) -> Result<(), String> {
+        if Instant::now() >= deadline {
+            return Err("the runner slice stop deadline elapsed".into());
+        }
+        self.stop_with(deadline, |object, pin| stop_object(object, pin, deadline))
     }
 
     fn stop_with(
         &self,
+        deadline: Instant,
         stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.claim.recover(&self.dir, stop)
-    }
-}
-
-/// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
-/// file behind and goes away when the slice stops.
-fn start_transient(claim: &SliceClaim) -> Result<(), StartFailure> {
-    let mut cmd = manager_command("busctl");
-    let description = claim.description();
-    cmd.args([
-        "--user",
-        "--timeout=10s",
-        "call",
-        "org.freedesktop.systemd1",
-        "/org/freedesktop/systemd1",
-        "org.freedesktop.systemd1.Manager",
-        "StartTransientUnit",
-        "ssa(sv)a(sa(sv))",
-        claim.name(),
-        "fail",
-        "2",
-        "Description",
-        "s",
-        &description,
-        "MemorySwapMax",
-        "t",
-        "0",
-        "0",
-    ]);
-    start_with(&mut cmd, claim.name(), Duration::from_secs(10))
-}
-
-fn start_with(cmd: &mut Command, name: &str, limit: Duration) -> Result<(), StartFailure> {
-    let (status, stderr) = client::run(cmd, Capture::Stderr, limit).map_err(|why| {
-        StartFailure::Uncertain(format!(
-            "could not read the slice {name} start result: {why}"
-        ))
-    })?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(StartFailure::Uncertain(format!(
-            "`busctl --user` could not start slice {name}: {}",
-            String::from_utf8_lossy(&stderr).trim()
-        )))
+        self.claim.recover(&self.dir, deadline, stop)
     }
 }
 
@@ -208,7 +205,7 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 pub const REFUSED_EXIT: i32 = 125;
 
 mod start;
-use start::{Environment, check_script, wait_script};
+use start::{Environment, check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};
 
 /// The variables that carry `env`'s values through the guard's own programs to the command, under
@@ -303,6 +300,9 @@ pub struct Slice {
     /// stops.
     dir: PathBuf,
     scopes: AtomicU32,
+    parent: Option<Arc<OwnedFd>>,
+    activation: OnceLock<Result<RunSlice, String>>,
+    retirement: OnceLock<Result<(), String>>,
 }
 
 impl Slice {
@@ -368,10 +368,8 @@ impl Slice {
                 .then_some(dir)
         };
         let mut placed = None;
-        let place_in = deadline.map_or(APPEAR, |end| {
-            end.saturating_duration_since(Instant::now()).min(APPEAR)
-        });
-        wait_every(place_in, Duration::from_millis(2), || {
+        let deadline = deadline.unwrap_or_else(client::default_deadline);
+        wait_until(deadline, Duration::from_millis(2), || {
             placed = read();
             placed.is_some()
         });
@@ -382,27 +380,6 @@ impl Slice {
             )
         })
     }
-
-    /// The slice's cgroup folder, once a child has made it.
-    pub fn locate(&self) -> Option<&Path> {
-        self.dir.is_dir().then_some(self.dir.as_path())
-    }
-
-    /// The most memory the slice's processes held at once, in bytes.
-    pub fn peak_bytes(&self) -> Option<u64> {
-        read_number(&self.locate()?.join("memory.peak"))
-    }
-
-    /// Whether no process is left in the slice: its count reads 0, or its folder is known not to
-    /// exist. A folder that cannot be looked at, or a count that cannot be read, is not retired.
-    pub fn retired(&self) -> Result<bool, String> {
-        emptied(&self.dir)
-    }
-
-    /// Kills every process in the slice.
-    pub fn kill(&self) -> bool {
-        kill_dir(&self.dir)
-    }
 }
 
 /// The live user manager has an I/O controller it can enable for target scopes.
@@ -411,11 +388,6 @@ pub fn io_available() -> bool {
         .ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("cgroup.controllers")).ok())
         .is_some_and(|controllers| controllers.split_whitespace().any(|name| name == "io"))
-}
-
-/// Kills every process in the cgroup at `dir`.
-fn kill_dir(dir: &Path) -> bool {
-    std::fs::write(dir.join("cgroup.kill"), "1").is_ok()
 }
 
 pub fn run_slice_name(run: &str) -> String {
@@ -436,12 +408,16 @@ pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize
 }
 
 pub(crate) fn recover(run: &str, record: &str) -> Result<(), String> {
-    recover_with(run, record, stop_object)
+    let deadline = client::default_deadline();
+    recover_with(run, record, deadline, |object, pin| {
+        stop_object(object, pin, deadline)
+    })
 }
 
 fn recover_with(
     run: &str,
     record: &str,
+    deadline: Instant,
     stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
 ) -> Result<(), String> {
     let claim: SliceClaim = serde_json::from_str(record)
@@ -450,7 +426,7 @@ fn recover_with(
     let own = run_slice_name(run);
     let manager = manager::manager_dir()?;
     if name == own {
-        return claim.recover(&manager.join(name), stop);
+        return claim.recover(&manager.join(name), deadline, stop);
     }
     let parent = name
         .strip_suffix(&format!("-{own}"))
@@ -470,31 +446,11 @@ fn recover_with(
         }
     }
     dir.push(format!("{parent}.slice"));
-    claim.recover(&dir.join(name), stop)
+    claim.recover(&dir.join(name), deadline, stop)
 }
 
 fn missing(dir: &Path) -> bool {
     matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// Whether no process is left in the cgroup at `dir`: its count reads 0, or the folder is gone.
-/// A count that cannot be read in a folder that is there is not empty.
-fn emptied(dir: &Path) -> Result<bool, String> {
-    let path = dir.join("pids.current");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => text
-            .trim()
-            .parse::<u64>()
-            .map(|n| n == 0)
-            .map_err(|e| format!("{} had no valid process count: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            match std::fs::symlink_metadata(dir) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
-                _ => Err(format!("{} could not be read: {e}", path.display())),
-            }
-        }
-        Err(e) => Err(format!("{} could not be read: {e}", path.display())),
-    }
 }
 
 fn clean(run_id: &str) -> String {
@@ -506,20 +462,24 @@ fn clean(run_id: &str) -> String {
 
 /// Polls `done` every 20 ms until it holds or `limit` passes; whether it held.
 pub fn wait(limit: Duration, done: impl FnMut() -> bool) -> bool {
-    wait_every(limit, Duration::from_millis(20), done)
+    wait_until(Instant::now() + limit, Duration::from_millis(20), done)
 }
 
-/// Polls `done` every `step` until it holds or `limit` passes; whether it held.
-fn wait_every(limit: Duration, step: Duration, mut done: impl FnMut() -> bool) -> bool {
-    let until = Instant::now() + limit;
+/// Polls `done` every `step` until it holds or the deadline passes.
+pub(super) fn wait_until(
+    deadline: Instant,
+    step: Duration,
+    mut done: impl FnMut() -> bool,
+) -> bool {
     loop {
         if done() {
             return true;
         }
-        if Instant::now() >= until {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return false;
         }
-        std::thread::sleep(step);
+        std::thread::sleep(step.min(remaining));
     }
 }
 

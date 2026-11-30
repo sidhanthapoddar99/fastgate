@@ -116,7 +116,7 @@ pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
         &mut user_command("systemctl"),
         unit,
         names,
-        crate::bounded_io::remaining(client::TIMEOUT),
+        client::deadline(),
     )
 }
 

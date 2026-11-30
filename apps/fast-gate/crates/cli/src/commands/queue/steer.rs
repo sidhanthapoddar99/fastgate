@@ -17,7 +17,11 @@ fn target(m: &ArgMatches) -> Result<Mark, Failure> {
         return Ok(Mark::Project(ProjectId::explicit(p)?.as_str().to_owned()));
     }
     let Some(r) = m.get_one::<String>("run") else {
-        return Err(Diagnostic::error(&fast_gate_diag::codes::cli::USAGE, "name a run or --project").into());
+        return Err(Diagnostic::error(
+            &fast_gate_diag::codes::cli::USAGE,
+            "name a run or --project",
+        )
+        .into());
     };
     Ok(Mark::Run(RunId::new(r)?))
 }
@@ -106,10 +110,10 @@ fn line(c: &Cancelled) -> String {
         Reached::Waiter => format!("run {run} leaves the queue\n"),
         Reached::BeforeLaunch => format!("run {run} is cancelled before its command starts\n"),
         Reached::Scope { name } => {
-            format!("run {run}: SIGTERM sent to every process in its slice {name}\n")
+            format!("run {run}: retirement requested for slice {name}\n")
         }
         Reached::Group { leader } => {
-            format!("run {run}: SIGTERM sent to its launcher {leader}, which ends its group\n")
+            format!("run {run}: retirement requested for process group {leader}\n")
         }
         Reached::Ended => format!("run {run}'s command had already ended\n"),
     }

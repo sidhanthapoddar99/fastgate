@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-config"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-lint",
@@ -230,14 +230,14 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-diag"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "fast-gate-findings"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "serde",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-git"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "tempfile",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-home"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-lint"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-process"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-select"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "globset",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-testcode"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",

@@ -51,6 +51,7 @@ mod stat_tests {
         let p = |parent| Proc {
             parent,
             group: 0,
+            session: 0,
             started: 0,
             zombie: false,
         };
@@ -117,6 +118,7 @@ mod kill_tests {
         Proc {
             parent,
             group: parent,
+            session: 0,
             started: 0,
             zombie: false,
         }
