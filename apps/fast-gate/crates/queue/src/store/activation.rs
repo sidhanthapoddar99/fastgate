@@ -1,8 +1,7 @@
 //! Activate the job ledger beside v1, with both formats serialized by the old admission lock.
 
 use super::{
-    Admission, LIVE, Liveness, Store, StoreKind, check_dir, io, layout, local, make_dir, pin,
-    read_small,
+    Admission, LIVE, Liveness, Store, StoreKind, check_dir, io, local, make_dir, read_small,
 };
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use fast_gate_home::atomic::{self, Written};
@@ -12,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod fence;
+mod identity;
 use fence::Fence;
+use identity::{Live, Stable};
 
 pub(super) const LEDGER: &str = "v2";
 const MANIFEST: &str = "jobs.activation";
@@ -23,6 +24,7 @@ pub struct JobLedger {
     root: PathBuf,
     legacy: Store,
     binding: Binding,
+    live: Live,
 }
 
 impl JobLedger {
@@ -60,7 +62,9 @@ impl JobLedger {
         if paths.read()?.as_ref() != Some(&expected) {
             return Err(uncertain("the active job ledger manifest changed"));
         }
-        self.binding.verify(&self.legacy, &self.root)?;
+        if Live::read(&self.legacy, &self.root)? != self.live {
+            return Err(uncertain("the open job ledger's directories were replaced"));
+        }
         Fence::new(&self.legacy, &self.binding)?.verify()
     }
 
@@ -72,7 +76,7 @@ impl JobLedger {
             root: self.root.clone(),
             lock: self.legacy.lock.clone(),
             kept: self.legacy.kept.clone(),
-            pinned: self.binding.v2.clone(),
+            pinned: self.live.job_pins.clone(),
             kept_pin: self.legacy.kept_pin,
         })
     }
@@ -82,7 +86,7 @@ impl JobLedger {
         let Some(Activation::Active(binding)) = paths.read()? else {
             return Ok(None);
         };
-        let ledger = legacy.job_ledger(paths.v2, binding);
+        let ledger = legacy.job_ledger(paths.v2, binding)?;
         ledger.verify_active()?;
         Ok(Some(ledger))
     }
@@ -103,8 +107,7 @@ enum Activation {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Binding {
-    v1: Vec<(u64, u64)>,
-    v2: Vec<(u64, u64)>,
+    identity: Stable,
     nonce: String,
 }
 
@@ -113,16 +116,13 @@ impl Binding {
         let nonce_path = Path::new("/proc/sys/kernel/random/uuid");
         let nonce = fs::read_to_string(nonce_path).map_err(|e| io(nonce_path, "read", &e))?;
         Ok(Self {
-            v1: pin(legacy.root())?,
-            v2: pin(v2)?,
+            identity: Live::read(legacy, v2)?.identify(legacy, v2)?,
             nonce: nonce.trim().to_owned(),
         })
     }
 
-    fn verify(&self, legacy: &Store, v2: &Path) -> Result<()> {
-        legacy.check_pinned()?;
-        layout(v2)?;
-        if pin(legacy.root())? != self.v1 || pin(v2)? != self.v2 {
+    fn bind(&self, actual: &Stable) -> Result<()> {
+        if self.identity != *actual {
             return Err(uncertain(
                 "the job ledger or its legacy ledger was replaced",
             ));
@@ -209,10 +209,10 @@ impl Store {
         let paths = Paths::for_store(self);
         let binding = match paths.read()? {
             Some(Activation::Active(binding)) => {
-                binding.verify(self, &paths.v2)?;
-                Fence::new(self, &binding)?.verify()?;
+                let ledger = self.job_ledger(paths.v2, binding)?;
+                ledger.verify_active()?;
                 sync_directory(paths.manifest.parent().expect("a manifest has a parent"))?;
-                return Ok(self.job_ledger(paths.v2, binding));
+                return Ok(ledger);
             }
             Some(Activation::Installing(binding)) => binding,
             None => {
@@ -222,8 +222,8 @@ impl Store {
                 binding
             }
         };
-        binding.verify(self, &paths.v2)?;
-        let fence = Fence::new(self, &binding)?;
+        let ledger = self.job_ledger(paths.v2, binding)?;
+        let fence = Fence::new(self, &ledger.binding)?;
         if !fence.complete()? {
             self.drain_legacy(&a)?;
             fence.publish_launch()?;
@@ -233,19 +233,22 @@ impl Store {
         }
         fence.verify()?;
         fence.flush()?;
-        let state = Activation::Active(binding.clone());
+        let state = Activation::Active(ledger.binding.clone());
         let bytes = encode(&paths.manifest, &state)?;
         durable(&paths.manifest, atomic::write(&paths.manifest, &bytes)?)?;
         after(Cut::Active)?;
-        Ok(self.job_ledger(paths.v2, binding))
+        Ok(ledger)
     }
 
-    fn job_ledger(&self, root: PathBuf, binding: Binding) -> JobLedger {
-        JobLedger {
+    fn job_ledger(&self, root: PathBuf, binding: Binding) -> Result<JobLedger> {
+        let live = Live::read(self, &root)?;
+        binding.bind(&live.identify(self, &root)?)?;
+        Ok(JobLedger {
             root,
             legacy: self.clone(),
             binding,
-        }
+            live,
+        })
     }
 
     fn drain_legacy(&self, a: &Admission) -> Result<()> {

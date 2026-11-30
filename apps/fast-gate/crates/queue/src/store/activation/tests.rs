@@ -344,6 +344,36 @@ fn the_actual_old_planner_cannot_cross_the_job_activation_fence() {
 
 #[test]
 #[ignore = "requires the pinned 0.1.13 planner and fixture peer"]
+fn a_reboot_can_renumber_the_device_but_cannot_replace_the_job_directories() {
+    let fixture = LegacyFixture::new();
+    let ledger = fixture.v1.activate_jobs().expect("activate");
+    let paths = Paths::for_store(&fixture.v1);
+    let Activation::Active(binding) = paths.read().unwrap().unwrap() else {
+        panic!("missing active binding");
+    };
+    let reopened = Live::read(&fixture.v1, ledger.root()).expect("sample current directories");
+    let renumbered = reopened.renumbered_sample(&binding.identity);
+    binding
+        .bind(&renumbered)
+        .expect("the persisted identity survives a changed device number");
+    fixture.assert_refused();
+    drop(ledger);
+
+    fs::rename(&paths.v2, paths.v2.with_extension("original")).unwrap();
+    make_dir(&paths.v2).unwrap();
+    for name in LIVE {
+        make_dir(&paths.v2.join(name)).unwrap();
+    }
+    let refused = fixture
+        .v1
+        .activate_jobs()
+        .expect_err("the new directories are unrelated");
+    assert!(refused.cause.contains("was replaced"), "{refused}");
+    fixture.assert_refused();
+}
+
+#[test]
+#[ignore = "requires the pinned 0.1.13 planner and fixture peer"]
 fn activation_and_the_actual_old_planner_contend_on_one_admission_lock() {
     let fixture = LegacyFixture::new();
     let marker = fixture.private.path().join("legacy-contender");
