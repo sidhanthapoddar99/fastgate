@@ -4,6 +4,7 @@
 use super::ack_name;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::Registration;
+use crate::scope::SliceMemory;
 use crate::store::Store;
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
@@ -40,6 +41,7 @@ pub(super) struct Ack {
     pub trouble: Option<String>,
     pub left: usize,
     pub end: Option<ExitStatus>,
+    pub memory: Option<SliceMemory>,
 }
 
 /// Reserve before spawning. Exclusive creation, a process-local counter and the durable sequence
@@ -269,6 +271,18 @@ impl AckFile {
         let one = text.replace('\n', " ");
         self.0.write_all(format!("{one}\n").as_bytes())
     }
+
+    pub(super) fn end(
+        &mut self,
+        status: ExitStatus,
+        memory: Option<&SliceMemory>,
+    ) -> std::io::Result<()> {
+        let raw = status.into_raw();
+        match memory {
+            Some(memory) => self.line(&format!("end {raw} {}", serde_json::to_string(memory)?)),
+            None => self.line(&format!("end {raw}")),
+        }
+    }
 }
 
 /// Notices can alternate if memory drops during attachment or authorization.
@@ -429,6 +443,7 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         trouble: None,
         left: 0,
         end: None,
+        memory: None,
     };
     for line in lines {
         match line.split_once(' ') {
@@ -439,11 +454,18 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
             }
             Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
             Some(("left", n)) => ack.left = n.parse().map_err(|_| odd(line))?,
-            Some(("end", raw))
+            Some(("end", result))
                 if ack.end.is_none()
                     && matches!(ack.start, Start::Started(..) | Start::Uncertain) =>
             {
+                let (raw, memory) = result
+                    .split_once(' ')
+                    .map_or((result, None), |(raw, memory)| (raw, Some(memory)));
                 ack.end = Some(ExitStatus::from_raw(raw.parse().map_err(|_| odd(line))?));
+                ack.memory = memory
+                    .map(serde_json::from_str)
+                    .transpose()
+                    .map_err(|_| odd(line))?;
             }
             _ => return Err(odd(line)),
         }

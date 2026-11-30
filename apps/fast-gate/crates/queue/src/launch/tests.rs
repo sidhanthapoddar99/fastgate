@@ -85,13 +85,13 @@ fn full_width(store: &Store, root: &Path) -> fast_gate_diag::Result<Lease> {
     fixture_queue(store).admit(fixture_request(root, run, 2), Wait::No, &mut |_| {})
 }
 
-struct Monitor<'a> {
+pub(super) struct Monitor<'a> {
     slice: &'a Slice,
-    owner: SliceOwnership,
+    pub(super) owner: SliceOwnership,
 }
 
 impl<'a> Monitor<'a> {
-    fn accepted(slice: &'a Slice, ack: &str, cap: u64, weight: u32) -> Self {
+    pub(super) fn accepted(slice: &'a Slice, ack: &str, cap: u64, weight: u32) -> Self {
         let owner = slice
             .create(ack, cap, weight)
             .expect("systemd accepted the unit");

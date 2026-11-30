@@ -349,7 +349,7 @@ pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
     pub(super) units: Option<[HeldUnit; 2]>,
     pub(super) output: Option<crate::store::OutputWatch>,
-    scope_owner: crate::scope::SliceOwnership,
+    pub(super) scope_owner: crate::scope::SliceOwnership,
 }
 
 impl Call {

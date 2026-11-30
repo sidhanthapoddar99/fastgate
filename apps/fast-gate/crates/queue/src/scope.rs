@@ -35,7 +35,7 @@ mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::scope_killed_for_launch;
+pub(crate) use oom::SliceMemory;
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{
@@ -203,7 +203,7 @@ impl Slice {
         deadline: Instant,
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<[HeldUnit; 2]>, String> {
-        let _monitor = owned.pin(&self.dir)?;
+        let monitor = owned.pin(&self.dir)?;
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(
@@ -212,7 +212,7 @@ impl Slice {
             ));
         }
         oom::verify_monitor(&self.name)?;
-        let slice = HeldUnit::hold_until(&self.dir, Some(deadline))?;
+        let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
     }
 

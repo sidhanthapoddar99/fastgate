@@ -8,6 +8,9 @@ use rustix::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const POLL: Duration = Duration::from_millis(20);
+const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
+
 pub(super) fn pinned(
     group: OwnedFd,
     invocation: &str,
@@ -38,23 +41,32 @@ fn pinned_with(
         if matches!(first, Ok(true)) {
             return Ok(());
         }
-        if Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return Err(first.err().unwrap_or_else(linked));
         }
-        let manager_error = match request(invocation, deadline) {
+        // Leave one bounded reader window after a manager timeout. Short calls share the
+        // remaining time proportionally so that Kill and Stop still have time to run.
+        let reserved = (remaining / 4).clamp(Duration::from_nanos(1), bounded_io::READ_TIMEOUT);
+        let manager_end = deadline - reserved;
+        let manager_error = match request(invocation, manager_end) {
             Ok(submitted) => submitted.kill_error,
             Err(error) => Some(error),
         };
-        verify_unlink(deadline, wait, manager_error, first.err(), || probe(&group))
+        verify_unlink(
+            manager_error,
+            first.err(),
+            || probe(&group),
+            || wait && retry_before(deadline),
+        )
     })
 }
 
 fn verify_unlink(
-    deadline: Instant,
-    wait: bool,
     manager_error: Option<RetirementError>,
     mut read_error: Option<RetirementError>,
     mut probe: impl FnMut() -> Result<bool, RetirementError>,
+    mut retry: impl FnMut() -> bool,
 ) -> Result<(), RetirementError> {
     loop {
         match probe() {
@@ -62,12 +74,7 @@ fn verify_unlink(
             Ok(false) => {}
             Err(error) => read_error = Some(error),
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if !wait || remaining.is_zero() {
-            break;
-        }
-        std::thread::sleep(remaining.min(Duration::from_millis(20)));
-        if Instant::now() >= deadline {
+        if !retry() {
             break;
         }
     }
@@ -80,6 +87,20 @@ fn verify_unlink(
         }
         None => read_error.unwrap_or_else(linked),
     })
+}
+
+fn retry_before(deadline: Instant) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let Some(delay) = retry_delay(remaining) else {
+        return false;
+    };
+    std::thread::sleep(delay);
+    Instant::now() < deadline
+}
+
+fn retry_delay(remaining: Duration) -> Option<Duration> {
+    // In the last partial interval leave time on both sides of the next probe.
+    (remaining > MIN_PROBE_WINDOW).then(|| POLL.min(remaining / 2))
 }
 
 fn unlinked(group: &Arc<OwnedFd>) -> Result<bool, RetirementError> {
@@ -119,7 +140,7 @@ mod tests {
             true,
             |invocation, cutoff| {
                 assert_eq!(invocation, INVOCATION);
-                assert_eq!(cutoff, deadline);
+                assert!(cutoff < deadline);
                 fs::remove_dir(&path).expect("another collector removes the old inode");
                 fs::create_dir(&path).expect("a different inode reuses the name");
                 Err(RetirementError::new(
@@ -196,7 +217,7 @@ mod tests {
             true,
             |invocation, end| {
                 assert_eq!(invocation, INVOCATION);
-                assert_eq!(end, cutoff);
+                assert!(end < cutoff);
                 fs::remove_dir(&path).expect("the manager removed the original cgroup");
                 Ok(StopSubmitted { kill_error: None })
             },
@@ -212,5 +233,60 @@ mod tests {
             },
         )
         .expect("the verified request ran and subsequent unlink was proved");
+    }
+
+    #[test]
+    fn a_lost_manager_reply_leaves_time_to_read_the_unlinked_pin() {
+        let (_root, path, pin) = fixture();
+        let cutoff = Instant::now() + Duration::from_millis(800);
+        pinned_with(
+            pin,
+            INVOCATION,
+            cutoff,
+            true,
+            |_, manager_end| {
+                fs::remove_dir(path).expect("the Stop took effect");
+                std::thread::sleep(manager_end.saturating_duration_since(Instant::now()));
+                Err(RetirementError::new(
+                    RetirementStage::Stop,
+                    "Stop reply timed out",
+                ))
+            },
+            unlinked,
+        )
+        .expect("unlink is readable after the manager spent its whole share");
+    }
+
+    #[test]
+    fn the_final_partial_interval_can_observe_collection() {
+        let (_root, path, pin) = fixture();
+        let group = Arc::new(pin);
+        let mut remaining = POLL / 2;
+        let mut attempts = 0;
+        verify_unlink(
+            Some(RetirementError::new(
+                RetirementStage::Stop,
+                "Stop reply timed out",
+            )),
+            None,
+            || {
+                attempts += 1;
+                unlinked(&group)
+            },
+            || {
+                let Some(delay) = retry_delay(remaining) else {
+                    return false;
+                };
+                assert!(
+                    delay < remaining,
+                    "the retry leaves time for a bounded read"
+                );
+                remaining -= delay;
+                fs::remove_dir(&path).expect("systemd collects in the last partial interval");
+                true
+            },
+        )
+        .expect("the partial-interval probe proves unlink");
+        assert_eq!(attempts, 2);
     }
 }

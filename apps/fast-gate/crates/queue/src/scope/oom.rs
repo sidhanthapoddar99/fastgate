@@ -1,24 +1,33 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
 use super::{Slice, SliceOwnership, client, quiet, user_command};
-use crate::machine::{self, Usage};
+use crate::machine;
 use fast_gate_process::cgroup;
 use fast_gate_process::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
 use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// Counters verified by the launcher before it leaves the otherwise empty slice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SliceMemory {
+    pub(crate) owner: SliceOwnership,
+    pub(crate) kills: u64,
+    pub(crate) cpu_usec: Option<u64>,
+}
 
 impl Slice {
     pub(crate) fn final_memory(
         &self,
         owner: &SliceOwnership,
         pin: &OwnedFd,
-    ) -> Result<(Option<Usage>, u64), String> {
-        let usage = machine::usage_from_pin(pin);
+    ) -> Result<SliceMemory, String> {
+        let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
         let pin = pin.try_clone().map_err(|e| e.to_string())?;
         let path = self.dir.join("memory.events");
         let events = crate::bounded_io::with_deadline(move || {
@@ -34,10 +43,11 @@ impl Slice {
         // The pin was bound to this activation before sampling. Seeing the same invocation
         // and inode after the read rules out a restart that retained the inode.
         self.verify_sample_owner(owner)?;
-        Ok((
-            usage,
-            memory_kills(&events).map_err(|e| format!("{} {e}", path.display()))?,
-        ))
+        Ok(SliceMemory {
+            owner: owner.clone(),
+            kills: memory_kills(&events).map_err(|e| format!("{} {e}", path.display()))?,
+            cpu_usec,
+        })
     }
 
     fn verify_sample_owner(&self, owner: &SliceOwnership) -> Result<(), String> {
@@ -81,6 +91,22 @@ pub struct HeldUnit {
 }
 
 impl HeldUnit {
+    pub(super) fn from_slice(dir: &Path, fd: OwnedFd) -> Self {
+        Self {
+            dir: dir.to_owned(),
+            fd: Arc::new(fd),
+            scope: None,
+        }
+    }
+
+    pub(crate) fn final_memory(
+        &self,
+        slice: &Slice,
+        owner: &SliceOwnership,
+    ) -> Result<SliceMemory, String> {
+        slice.final_memory(owner, &self.fd)
+    }
+
     /// Pin an owned cgroup while the command is still gated. Scope group-kill policy is checked
     /// here, once, from the bit set by systemd's OOMPolicy property.
     pub fn hold(dir: &Path) -> Result<Self, String> {
@@ -254,10 +280,6 @@ pub(super) fn verify_monitor(unit: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-pub(crate) fn scope_killed_for_launch(unit: &str, ack: &str) -> Result<bool, String> {
-    scope_killed(unit, "Description", &super::description(ack))
 }
 
 fn scope_killed(unit: &str, identity: &str, expected: &str) -> Result<bool, String> {
