@@ -18,8 +18,19 @@ pub(super) struct Pick {
     pub paths: BTreeSet<String>,
     pub files: Vec<String>,
     pub tracked: Vec<String>,
-    pub units: Vec<String>,
-    whole: BTreeMap<String, BTreeSet<String>>,
+    pub units: Vec<UnitPick>,
+}
+
+#[derive(Serialize)]
+pub(super) struct UnitPick {
+    pub name: String,
+    scope: UnitScope,
+}
+
+#[derive(Serialize)]
+enum UnitScope {
+    Full,
+    Changed,
 }
 
 pub(super) fn pick(
@@ -38,6 +49,17 @@ pub(super) fn pick(
         Some(target) => named(loaded, target)?,
         None => selected(loaded, &changed, &whole)?,
     };
+    let units: Vec<_> = units
+        .into_iter()
+        .map(|name| {
+            let scope = if !changed.outside.is_empty() || whole.contains_key(&name) {
+                UnitScope::Full
+            } else {
+                UnitScope::Changed
+            };
+            UnitPick { name, scope }
+        })
+        .collect();
     let tracked = if units.is_empty() {
         Vec::new()
     } else {
@@ -49,7 +71,6 @@ pub(super) fn pick(
         files: project_files,
         tracked,
         units,
-        whole,
     })
 }
 
@@ -57,15 +78,14 @@ impl Pick {
     pub(super) fn jobs<'a>(&'a self, loaded: &'a Loaded) -> Vec<Job<'a>> {
         self.units
             .iter()
-            .map(|name| {
-                let check = &loaded.config.checks[name];
+            .map(|picked| {
+                let check = &loaded.config.checks[&picked.name];
                 Job {
                     unit: &check.unit,
                     limit: check.timeout,
-                    scope: if self.whole.contains_key(name) {
-                        Scope::Full
-                    } else {
-                        Scope::Changed(&self.paths)
+                    scope: match picked.scope {
+                        UnitScope::Full => Scope::Full,
+                        UnitScope::Changed => Scope::Changed(&self.paths),
                     },
                 }
             })

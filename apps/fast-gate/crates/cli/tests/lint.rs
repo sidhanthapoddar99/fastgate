@@ -158,3 +158,29 @@ fn oxlint_suppression_writers_are_refused_before_any_child() {
         assert!(!root.join("app/oxlint-suppressions.json").exists());
     }
 }
+
+#[test]
+fn an_outside_root_fallback_checks_full_units_with_or_without_inside_edits() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let package = root.join("package");
+    fs::create_dir(&package).unwrap();
+    for name in ["app", "fast-gate.toml"] {
+        fs::rename(root.join(name), package.join(name)).unwrap();
+    }
+    fs::write(root.join("shared.txt"), "before\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &["commit", "-qm", "lint a package inside a repository"],
+    );
+    fs::write(root.join("shared.txt"), "changed\n").unwrap();
+    for source in ["original\n", "changed\n"] {
+        fs::write(package.join("app/a.py"), source).unwrap();
+        let output = sample.run_in(&package, &["lint", "--json"], &[]);
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(code(&output), 1, "{doc}");
+        assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+        assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+    }
+}

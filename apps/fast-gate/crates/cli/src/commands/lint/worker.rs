@@ -90,14 +90,14 @@ fn check(reference: &str, loaded: &Loaded, pick: &Pick, lease: &Lease) -> Result
     };
     let mut results = Vec::new();
     let mut skipped = Vec::new();
-    for (name, result) in pick
+    for (picked, result) in pick
         .units
         .iter()
         .zip(run_jobs(&pick.jobs(loaded), ctx, threads))
     {
         match result {
             Some(result) => results.push(result),
-            None => skipped.push(name.clone()),
+            None => skipped.push(picked.name.clone()),
         }
     }
     let mut report = super::outcome(reference, loaded, pick, &results, &skipped);
