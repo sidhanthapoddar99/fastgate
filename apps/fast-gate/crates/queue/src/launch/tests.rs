@@ -4,6 +4,10 @@ use crate::store::{Liveness, liveness};
 use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Wait};
 
 fn planned(root: &Path) -> (Store, Lease, Slice) {
+    planned_in_layout(root, false)
+}
+
+fn planned_in_layout(root: &Path, jobs: bool) -> (Store, Lease, Slice) {
     assert!(scope::available(), "the monitor proof needs a user manager");
     use std::os::unix::fs::DirBuilderExt;
     let private = root.join("fastgate");
@@ -12,6 +16,15 @@ fn planned(root: &Path) -> (Store, Lease, Slice) {
         .create(&private)
         .expect("private runtime");
     let store = Store::at(&private.join("queue")).expect("store");
+    let store = if jobs {
+        store
+            .activate_jobs()
+            .expect("activate jobs")
+            .store()
+            .expect("v2 store")
+    } else {
+        store
+    };
     let queue = fixture_queue(&store);
     let run = RunId::new("pending-monitor").expect("id");
     let mut lease = queue
@@ -200,7 +213,7 @@ fn the_deadline_after_claim_frees_the_grant_without_submitting() {
 #[test]
 fn a_manager_client_spawn_failure_frees_the_grant() {
     let root = tempfile::tempdir().expect("private store");
-    let (store, mut lease, slice) = planned(root.path());
+    let (store, mut lease, slice) = planned_in_layout(root.path(), true);
     let id = lease.run().clone();
     let mut submitted = None;
     let fault = lease
