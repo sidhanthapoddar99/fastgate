@@ -31,7 +31,7 @@ fn retained_cargo_anchors_fence_delta_and_full_capture() {
     let (temp, lane, mut pins, mut owner) = fixture();
     let parent = File::open(temp.path()).unwrap();
     let root = temp.path().join("base");
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("base")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("base")).unwrap();
     let a = pins.begin_write(owner.clone()).unwrap();
     let old = Snapshot::new([file("change", b"A")]).unwrap();
     mirror.prepare(&a, &old).unwrap();
@@ -148,7 +148,7 @@ fn output_root(dir: &File) -> CargoOutputRoot<'_> {
 fn delta_matches_a_cold_snapshot_and_retains_only_live_packs() {
     let (temp, lane, mut pins, mut owner) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut base = Mirror::create(lane.clone(), &parent, OsStr::new("base")).unwrap();
+    let mut base = Mirror::create_unclaimed(lane.clone(), &parent, OsStr::new("base")).unwrap();
     let a = pins.begin_write(owner.clone()).unwrap();
     let original = Snapshot::new([
         file("keep", b"same"),
@@ -203,7 +203,7 @@ fn delta_matches_a_cold_snapshot_and_retains_only_live_packs() {
         file("keep", b"same"),
     ])
     .unwrap();
-    let mut cold = Mirror::create(lane, &parent, OsStr::new("cold")).unwrap();
+    let mut cold = Mirror::create_unclaimed(lane, &parent, OsStr::new("cold")).unwrap();
     cold.prepare(&b, &expected).unwrap();
     let reset = cold
         .capture_cache_source(eligible(), &pins, (&b, &owner), CAP)
@@ -220,7 +220,7 @@ fn delta_matches_a_cold_snapshot_and_retains_only_live_packs() {
 fn skipped_sources_and_stale_or_partial_updates_have_no_authority() {
     let (temp, lane, mut pins, mut owner) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("stage")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("stage")).unwrap();
     let a = pins.begin_write(owner.clone()).unwrap();
     assert!(
         mirror
@@ -268,7 +268,7 @@ fn skipped_sources_and_stale_or_partial_updates_have_no_authority() {
 fn an_outstanding_view_reference_prevents_advance() {
     let (temp, lane, mut pins, mut owner) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("stage")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("stage")).unwrap();
     let a = pins.begin_write(owner.clone()).unwrap();
     mirror
         .prepare(&a, &Snapshot::new([file("known", b"v")]).unwrap())

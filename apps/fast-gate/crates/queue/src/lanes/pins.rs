@@ -71,6 +71,7 @@ pub struct LanePins {
     generation: Generation,
     state: State,
     source: Option<Binding>,
+    stage: Option<RootIdentity>,
     warm: Option<CargoAnchor>,
 }
 
@@ -85,6 +86,7 @@ impl LanePins {
             },
             state: State::Vacant,
             source: None,
+            stage: None,
             warm: None,
         }
     }
@@ -148,6 +150,32 @@ impl LanePins {
     pub fn cargo_reuse(&self, generation: &Generation) -> Result<Option<&CargoAnchor>, PinError> {
         self.check_generation(generation)?;
         Ok(self.warm.as_ref())
+    }
+
+    pub(super) fn available_stage(
+        &mut self,
+        generation: &Generation,
+        owner: &Registration,
+    ) -> Result<&mut Option<RootIdentity>, PinError> {
+        self.check_writer(generation, owner)?;
+        if self.stage.is_some() {
+            return Err(PinError::Busy);
+        }
+        Ok(&mut self.stage)
+    }
+
+    pub(super) fn staging_retirement(
+        &mut self,
+        generation: &Generation,
+        owner: RootIdentity,
+    ) -> Result<&mut Option<RootIdentity>, PinError> {
+        if !self.is_retiring(generation) || self.stage != Some(owner) {
+            return Err(PinError::Stale);
+        }
+        if self.source.as_ref().is_some_and(Binding::outstanding) {
+            return Err(PinError::Busy);
+        }
+        Ok(&mut self.stage)
     }
 
     /// Install the source identity from the exact authorized mutation intent once.
@@ -403,7 +431,7 @@ impl LanePins {
         if !matches!(self.state, State::Retiring) {
             return Err(PinError::Stale);
         }
-        if self.source.as_ref().is_some_and(Binding::outstanding) {
+        if self.stage.is_some() || self.source.as_ref().is_some_and(Binding::outstanding) {
             return Err(PinError::Busy);
         }
         self.state = State::Vacant;

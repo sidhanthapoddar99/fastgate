@@ -221,7 +221,7 @@ mod tests {
     fn publication_startup_recovers_after_helper_and_session_failures() {
         let (temp, lane, mut pins, owner) = fixture();
         let parent = File::open(temp.path()).unwrap();
-        let mut mirror = Mirror::create(lane, &parent, OsStr::new("staging")).unwrap();
+        let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("staging")).unwrap();
         let generation = pins.begin_write(owner).unwrap();
         let snapshot = Snapshot::new([(
             "input".into(),

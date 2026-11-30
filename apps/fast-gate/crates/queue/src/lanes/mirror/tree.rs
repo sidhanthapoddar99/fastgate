@@ -18,6 +18,29 @@ pub(super) fn verify(
     manifest: &MirrorManifest,
     inventory: &Inventory,
 ) -> Result<()> {
+    if inventory.len() != manifest.entries.len() {
+        return Err(Errno::STALE);
+    }
+    verify_inventory(root, inventory, |path, identity| {
+        let expected = manifest.entries.get(path).ok_or(Errno::STALE)?;
+        check_entry(root, path, expected, identity)?;
+        Ok(*expected == Entry::Directory)
+    })
+}
+
+pub(super) fn verify_owned(root: &OwnedFd, inventory: &Inventory) -> Result<()> {
+    verify_inventory(root, inventory, |path, identity| {
+        let (parent, name) = parent(root, path)?;
+        let stat = fs::fstat(checked_entry(&parent, name, identity)?)?;
+        Ok(FileType::from_raw_mode(stat.st_mode) == FileType::Directory)
+    })
+}
+
+fn verify_inventory(
+    root: &OwnedFd,
+    inventory: &Inventory,
+    is_directory: impl Fn(&Path, RootIdentity) -> Result<bool>,
+) -> Result<()> {
     let mut pending = vec![PathBuf::new()];
     let mut seen = 0;
     while let Some(dir) = pending.pop() {
@@ -33,16 +56,14 @@ pub(super) fn verify(
                 continue;
             }
             let path = dir.join(OsStr::from_bytes(name));
-            let expected = manifest.entries.get(&path).ok_or(Errno::STALE)?;
             let identity = *inventory.get(&path).ok_or(Errno::STALE)?;
-            check_entry(root, &path, expected, identity)?;
-            if *expected == Entry::Directory {
+            if is_directory(&path, identity)? {
                 pending.push(path);
             }
             seen += 1;
         }
     }
-    if seen != manifest.entries.len() {
+    if seen != inventory.len() {
         return Err(Errno::STALE);
     }
     Ok(())
@@ -130,19 +151,20 @@ pub(super) fn reconcile(
     old: &MirrorManifest,
     snapshot: &Snapshot<'_>,
     inventory: &mut Inventory,
+    mut before_finish: impl FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
     let new = snapshot.manifest();
     for (path, entry) in old.entries.iter().rev() {
         if new.entries.get(path) == Some(entry) {
             continue;
         }
-        let identity = inventory.remove(path).ok_or(Errno::STALE)?;
-        remove_entry(root, path, entry, identity)?;
+        let identity = *inventory.get(path).ok_or(Errno::STALE)?;
+        remove_entry(root, path, identity)?;
+        inventory.remove(path);
     }
     for (path, entry) in &new.entries {
         if old.entries.get(path) != Some(entry) {
-            let identity = create_entry(root, path, entry, snapshot)?;
-            inventory.insert(path.clone(), identity);
+            create_entry(root, path, entry, snapshot, inventory, &mut before_finish)?;
         }
     }
     Ok(())
@@ -153,14 +175,17 @@ fn create_entry(
     path: &Path,
     expected: &Entry,
     snapshot: &Snapshot<'_>,
-) -> Result<RootIdentity> {
+    inventory: &mut Inventory,
+    before_finish: &mut impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     let (fd, name) = parent(root, path)?;
     match expected {
         Entry::Directory => {
             fs::mkdirat(&fd, name, Mode::RWXU)?;
             let created = directory(fd, Path::new(name))?;
+            remember(inventory, path, &created)?;
             fs::fchmod(&created, Mode::from_raw_mode(0o755))?;
-            RootIdentity::read(created)
+            before_finish(path)
         }
         Entry::File { mode, .. } => {
             let bytes = snapshot.files.get(path).ok_or(Errno::INVAL)?;
@@ -171,16 +196,23 @@ fn create_entry(
                 Mode::empty(),
                 WITHIN,
             )?;
-            let identity = RootIdentity::read(&file)?;
+            remember(inventory, path, &file)?;
             fs::fchmod(&file, Mode::from_raw_mode(*mode))?;
-            File::from(file).write_all(bytes).map_err(io_error)?;
-            Ok(identity)
+            before_finish(path)?;
+            File::from(file).write_all(bytes).map_err(io_error)
         }
         Entry::Symlink(target) => {
             fs::symlinkat(target, &fd, name)?;
-            RootIdentity::read(entry(fd, name)?)
+            remember(inventory, path, &entry(fd, name)?)?;
+            before_finish(path)
         }
     }
+}
+
+fn remember(inventory: &mut Inventory, path: &Path, fd: &OwnedFd) -> Result<()> {
+    let identity = RootIdentity::read(fd)?;
+    inventory.insert(path.to_owned(), identity);
+    Ok(())
 }
 
 fn checked_entry(parent: &OwnedFd, name: &OsStr, identity: RootIdentity) -> Result<OwnedFd> {
@@ -191,15 +223,10 @@ fn checked_entry(parent: &OwnedFd, name: &OsStr, identity: RootIdentity) -> Resu
     Ok(fd)
 }
 
-pub(super) fn remove_entry(
-    root: &OwnedFd,
-    path: &Path,
-    entry: &Entry,
-    identity: RootIdentity,
-) -> Result<()> {
+pub(super) fn remove_entry(root: &OwnedFd, path: &Path, identity: RootIdentity) -> Result<()> {
     let (fd, name) = parent(root, path)?;
     let checked = checked_entry(&fd, name, identity)?;
-    let flags = if *entry == Entry::Directory {
+    let flags = if FileType::from_raw_mode(fs::fstat(&checked)?.st_mode) == FileType::Directory {
         AtFlags::REMOVEDIR
     } else {
         AtFlags::empty()

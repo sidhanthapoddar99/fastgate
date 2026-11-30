@@ -61,7 +61,7 @@ impl Mirror {
         frozen_bytes: NonZeroU64,
     ) -> io::Result<Arc<SourceTree>> {
         let tree = self.freeze_source(generation, frozen_bytes)?;
-        let Contents::Prepared(_, manifest, _) = &self.contents else {
+        let Contents::Prepared(_, manifest) = &self.contents else {
             return Err(Errno::STALE.into());
         };
         self.verify_freshness(pins, generation, manifest, |path| {
@@ -76,10 +76,8 @@ impl Mirror {
         frozen_bytes: NonZeroU64,
     ) -> io::Result<Arc<SourceTree>> {
         let manifest = self.verify(generation)?;
-        let Contents::Prepared(_, _, inventory) = &self.contents else {
-            return Err(Errno::STALE.into());
-        };
-        let freeze = FrozenTree::capture(&self.root.fd, manifest, inventory, frozen_bytes.get())?;
+        let freeze =
+            FrozenTree::capture(&self.root.fd, manifest, &self.inventory, frozen_bytes.get())?;
         self.root.verify_name()?;
         Ok(Arc::new(SourceTree::from_frozen(freeze, manifest)?))
     }

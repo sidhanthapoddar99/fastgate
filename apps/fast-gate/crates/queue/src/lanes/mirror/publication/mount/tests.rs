@@ -10,7 +10,7 @@ use std::num::NonZeroU64;
 fn retirement_reconciles_a_detached_mount_and_retries_a_transient_observation() {
     let (temp, lane, mut pins, owner) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("stage")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("stage")).unwrap();
     let generation = pins.begin_write(owner).unwrap();
     let snapshot = Snapshot::new([(
         "input".into(),

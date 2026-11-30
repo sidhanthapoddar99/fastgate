@@ -107,7 +107,7 @@ impl OwnedRoot {
             RenameFlags::NOREPLACE,
         )?;
         self.name = name.to_owned();
-        self.verify_name()
+        Ok(())
     }
 
     pub fn remove_empty(&self) -> Result<()> {

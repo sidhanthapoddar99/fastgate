@@ -41,18 +41,18 @@ fn frozen_bytes_are_sealed_and_use_the_verified_limit() {
     let (_temp, lane, mut pins, grant) = fixture();
     let temp = tempfile::tempdir().unwrap();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("stage")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("stage")).unwrap();
     let generation = pins.begin_write(grant).unwrap();
     let snapshot = Snapshot::new([file("keep", b"anchor")]).unwrap();
     mirror.prepare(&generation, &snapshot).unwrap();
-    let Contents::Prepared(_, manifest, inventory) = &mirror.contents else {
+    let Contents::Prepared(_, manifest) = &mirror.contents else {
         panic!("mirror did not prepare");
     };
-    let err = FrozenTree::capture(&mirror.root.fd, manifest, inventory, 2)
+    let err = FrozenTree::capture(&mirror.root.fd, manifest, &mirror.inventory, 2)
         .err()
         .unwrap();
     assert_eq!(err.raw_os_error(), Some(Errno::FBIG.raw_os_error()));
-    let frozen = FrozenTree::capture(&mirror.root.fd, manifest, inventory, 20).unwrap();
+    let frozen = FrozenTree::capture(&mirror.root.fd, manifest, &mirror.inventory, 20).unwrap();
     use std::os::unix::fs::FileExt;
     assert_eq!(
         frozen
@@ -70,7 +70,7 @@ fn frozen_bytes_are_sealed_and_use_the_verified_limit() {
 fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
     let (temp, lane, mut pins, mut grant) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("stage")).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("stage")).unwrap();
     let first = pins.begin_write(grant.clone()).unwrap();
     let initial = Snapshot::new([
         file("keep", b"anchor"),
@@ -89,7 +89,8 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
             .unwrap();
     }
     expect_snapshot(&mut pins, &first, &grant, &initial);
-    let mut other = Mirror::create(first.lane().clone(), &parent, OsStr::new("other")).unwrap();
+    let mut other =
+        Mirror::create_unclaimed(first.lane().clone(), &parent, OsStr::new("other")).unwrap();
     let conflicting = Snapshot::new([file("change", b"unexpected")]).unwrap();
     other.prepare(&first, &conflicting).unwrap();
     assert!(
@@ -191,14 +192,14 @@ fn expect_snapshot(
 #[test]
 #[ignore = "requires an approved unprivileged FUSE mount"]
 fn next_writer_waits_for_provider_retirement_and_reuses_the_sealed_pack() {
-    let (temp, lane, mut pins, owner) = fixture();
+    let (temp, _, mut pins, owner) = fixture();
     let parent = File::open(temp.path()).unwrap();
-    let mut mirror = Mirror::create(lane, &parent, OsStr::new("stage")).unwrap();
     let a = pins.begin_write(owner.clone()).unwrap();
+    let mut mirror = Mirror::create(&mut pins, (&a, &owner), &parent, OsStr::new("stage")).unwrap();
     let initial = Snapshot::new([file("change", b"A")]).unwrap();
     mirror.prepare(&a, &initial).unwrap();
     expect_snapshot(&mut pins, &a, &owner, &initial);
-    let mut cached = mirror
+    let cached = mirror
         .capture_cache_source(
             CacheSourceUse::Eligible {
                 view_policy: [11; 32],
@@ -236,6 +237,17 @@ fn next_writer_waits_for_provider_retirement_and_reuses_the_sealed_pack() {
     active.retire(&mut pins).unwrap();
 
     let b = pins.begin_write(next.clone()).unwrap();
+    advance_and_evict(&mut mirror, cached, &mut pins, (&b, &next), temp.path());
+}
+
+fn advance_and_evict(
+    mirror: &mut Mirror,
+    mut cached: CachedSource,
+    pins: &mut LanePins,
+    owner: (&Generation, &Registration),
+    parent: &Path,
+) {
+    let (b, next) = owner;
     let delta = SourceDelta::from_verified_changes(
         cached.manifest_digest().unwrap(),
         SystemTime::now(),
@@ -248,14 +260,33 @@ fn next_writer_waits_for_provider_retirement_and_reuses_the_sealed_pack() {
         )],
     )
     .unwrap();
-    cached.advance(&pins, (&b, &next), &delta, CAP).unwrap();
+    cached.advance(pins, owner, &delta, CAP).unwrap();
+    let expected = Snapshot::new([file("change", b"B")]).unwrap();
     assert_eq!(
         cached.manifest_digest().unwrap(),
-        Snapshot::new([file("change", b"B")])
-            .unwrap()
-            .manifest()
-            .digest()
+        expected.manifest().digest()
     );
+    expect_snapshot(pins, b, next, &expected);
+    let plan = MountIntent::plan(parent).unwrap();
+    let mut active = cached.publish(pins, next, &plan, Path::new(VIEW)).unwrap();
+    let request = active
+        .claim(pins, next)
+        .unwrap()
+        .mount_request(CAP)
+        .unwrap()
+        .provider()
+        .to_path_buf();
+    assert_eq!(fs::read(request.join("change")).unwrap(), b"B");
+    pins.publish(b, next, []).unwrap();
+    pins.begin_retirement(b).unwrap();
+    assert_eq!(mirror.evict(pins, b), Err(Errno::BUSY));
+    active.retire(pins).unwrap();
+    drop(cached);
+    assert!(pins.finish_retirement(b).is_err());
+    assert_eq!(fs::read(parent.join("stage/change")).unwrap(), b"A");
+    mirror.evict(pins, b).unwrap();
+    pins.finish_retirement(b).unwrap();
+    assert!(!parent.join("stage").exists());
 }
 
 fn rejects_alternative_providers(
