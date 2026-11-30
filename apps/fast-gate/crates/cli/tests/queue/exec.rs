@@ -85,38 +85,54 @@ fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
 #[test]
 fn interrupting_an_inherited_exec_spares_its_enclosing_run() {
     let s = sample();
-    let script = r#"
-"$1" queue exec --json --edit --memory 8MiB -- sh -c 'touch nested-ready; exec sleep 60' >nested.json &
-nested=$!
-for attempt in $(seq 1 300); do
-    [ -e nested-ready ] && break
-    sleep 0.05
-done
-[ -e nested-ready ] || exit 81
-kill -TERM "$nested" || exit 82
-wait "$nested"
-[ "$?" = 130 ] || exit 83
-touch enclosing-finished
-"#;
-    let out = s.run(&[
+    let helper = std::env::current_exe().expect("queue test binary");
+    let out = s.run_env(
+        &[
+            "queue",
+            "exec",
+            "--edit",
+            "--memory",
+            "64MiB",
+            "--",
+            helper.to_str().expect("test binary path"),
+            "--exact",
+            "exec::inherited_interrupt_child",
+            "--nocapture",
+        ],
+        &[("FG_TEST_INHERITED_INTERRUPT", "1")],
+    );
+    assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
+    assert!(s.dir.path().join("enclosing-finished").exists());
+}
+
+#[test]
+fn inherited_interrupt_child() {
+    if std::env::var_os("FG_TEST_INHERITED_INTERRUPT").is_none() {
+        return;
+    }
+    // This helper runs inside the enclosing lease and is the foreground child's parent.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
+    command.args([
         "queue",
         "exec",
+        "--json",
         "--edit",
         "--memory",
-        "64MiB",
+        "8MiB",
         "--",
         "sh",
         "-c",
-        script,
-        "shell",
-        env!("CARGO_BIN_EXE_fast-gate"),
+        "touch nested-ready; exec sleep 60",
     ]);
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    let nested = std::fs::read(s.dir.path().join("nested.json")).expect("nested report");
-    let doc: Value = serde_json::from_slice(&nested).expect("one nested report");
+    let out = crate::common::interrupt::interrupt_when_ready(
+        &mut command,
+        std::path::Path::new("nested-ready"),
+    );
+    assert_eq!(code(&out), 130, "{}{}", stdout(&out), stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one nested report");
     assert_eq!(doc["exit_code"], 130, "{doc}");
     assert_eq!(doc["exec"]["ended"], "cancelled", "{doc}");
-    assert!(s.dir.path().join("enclosing-finished").exists());
+    std::fs::write("enclosing-finished", "").expect("enclosing process survived");
 }
 
 #[test]
