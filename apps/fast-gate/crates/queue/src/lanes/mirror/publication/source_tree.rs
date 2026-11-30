@@ -1,5 +1,5 @@
-use super::digest::{DigestIndex, hash};
 use super::freeze::{Data, FrozenTree};
+use crate::lanes::mirror::digest::DigestIndex;
 use crate::lanes::mirror::manifest::{Entry, MirrorManifest};
 use fuser::{FileAttr, FileType, INodeNo};
 use rustix::fs::{self, MemfdFlags, SealFlags};
@@ -73,7 +73,7 @@ impl SourceTree {
             file: frozen.archive,
         });
         for node in frozen.nodes {
-            let facts = manifest.entries.get(&node.path).map(entry_hash);
+            let facts = manifest.entries.get(&node.path).map(Entry::digest);
             let data = match node.data {
                 Data::Directory => Stored::Directory,
                 Data::Link(path) => {
@@ -229,11 +229,12 @@ impl SourceTree {
             file.write_all(bytes)?;
             let digest = Sha256::digest(bytes).into();
             let mode = if executable { 0o755 } else { 0o644 };
-            let facts = entry_hash(&Entry::File {
+            let facts = Entry::File {
                 digest,
                 size: len,
                 mode: u32::from(mode),
-            });
+            }
+            .digest();
             batch.push(BatchEntry {
                 path: path.to_owned(),
                 offset: size,
@@ -287,7 +288,7 @@ impl SourceTree {
                 Stored::Directory,
                 0o755,
                 stamp,
-                Some(entry_hash(&Entry::Directory)),
+                Some(Entry::Directory.digest()),
             )?;
         }
         Ok(())
@@ -337,16 +338,6 @@ struct BatchEntry {
     len: u64,
     mode: u16,
     facts: [u8; 32],
-}
-
-fn entry_hash(entry: &Entry) -> [u8; 32] {
-    match entry {
-        Entry::Directory => hash(b"directory", &[]),
-        Entry::File { digest, size, mode } => {
-            hash(b"file", &[&mode.to_be_bytes(), &size.to_be_bytes(), digest])
-        }
-        Entry::Symlink(target) => hash(b"symlink", &[target.as_os_str().as_encoded_bytes()]),
-    }
 }
 
 fn attributes(id: u64, node: &Stored, mode: u16, stamp: SystemTime) -> FileAttr {

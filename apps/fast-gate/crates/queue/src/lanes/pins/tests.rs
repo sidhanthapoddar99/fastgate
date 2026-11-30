@@ -19,6 +19,57 @@ fn grant(run: &str, seq: u64) -> Registration {
 }
 
 #[test]
+fn source_intent_accepts_only_one_exact_provider() {
+    let mut slot = pins("project", "epoch");
+    let writer = grant("producer", 1);
+    let generation = slot.begin_write(writer.clone()).unwrap();
+    let expected = SourceIntent {
+        manifest: [1; 32],
+        policy: [2; 32],
+        logical_root: "/workspace".into(),
+    };
+    let provider = RootIdentity {
+        device: 1,
+        inode: 2,
+        mount: 3,
+    };
+    let other = RootIdentity {
+        mount: 4,
+        ..provider
+    };
+    slot.expect_source(&generation, &writer, expected.clone())
+        .unwrap();
+    assert_eq!(slot.publish(&generation, &writer, []), Err(PinError::Stale));
+    for mismatched in [
+        SourceIntent {
+            manifest: [8; 32],
+            ..expected.clone()
+        },
+        SourceIntent {
+            policy: [8; 32],
+            ..expected.clone()
+        },
+        SourceIntent {
+            logical_root: "/other".into(),
+            ..expected.clone()
+        },
+    ] {
+        assert_eq!(
+            slot.bind_publication(&generation, &writer, &mismatched, other),
+            Err(PinError::Stale)
+        );
+    }
+    slot.bind_publication(&generation, &writer, &expected, provider)
+        .unwrap();
+    assert_eq!(
+        slot.bind_publication(&generation, &writer, &expected, other),
+        Err(PinError::Stale)
+    );
+    assert!(slot.matches_publication(&generation, &expected, provider));
+    assert!(!slot.matches_publication(&generation, &expected, other));
+}
+
+#[test]
 fn transfer_protects_waiting_and_running_readers_before_reuse() {
     let mut slot = pins("project", "first");
     let producer = grant("producer", 1);

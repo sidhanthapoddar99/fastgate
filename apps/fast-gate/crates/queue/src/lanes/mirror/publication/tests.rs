@@ -88,9 +88,25 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
             .set_times(FileTimes::new().set_modified(UNIX_EPOCH + STAMP))
             .unwrap();
     }
+    expect_snapshot(&mut pins, &first, &grant, &initial);
+    let mut other = Mirror::create(first.lane().clone(), &parent, OsStr::new("other")).unwrap();
+    let conflicting = Snapshot::new([file("change", b"unexpected")]).unwrap();
+    other.prepare(&first, &conflicting).unwrap();
+    assert!(
+        other
+            .publish(
+                &mut pins,
+                (&first, &grant),
+                temp.path(),
+                Path::new(VIEW),
+                [11; 32],
+                CAP
+            )
+            .is_err()
+    );
     let mut pub_a = mirror
         .publish(
-            &pins,
+            &mut pins,
             (&first, &grant),
             temp.path(),
             Path::new(VIEW),
@@ -98,6 +114,7 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
             CAP,
         )
         .unwrap();
+    rejects_alternative_providers(&pub_a, &other, &pins, &first, &grant, temp.path());
     assert_eq!(
         pub_a.retire(&pins).unwrap_err().raw_os_error(),
         Some(Errno::BUSY.raw_os_error())
@@ -133,9 +150,10 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
     ])
     .unwrap();
     mirror.prepare(&second, &b).unwrap();
+    expect_snapshot(&mut pins, &second, &grant, &b);
     let mut pub_b = mirror
         .publish(
-            &pins,
+            &mut pins,
             (&second, &grant),
             temp.path(),
             Path::new(VIEW),
@@ -149,6 +167,47 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
     pins.begin_retirement(&second).unwrap();
     pub_b.retire(&pins).unwrap();
     pins.finish_retirement(&second).unwrap();
+}
+
+fn expect_snapshot(
+    pins: &mut LanePins,
+    generation: &Generation,
+    owner: &Registration,
+    snapshot: &Snapshot<'_>,
+) {
+    pins.expect_source(
+        generation,
+        owner,
+        SourceIntent {
+            manifest: snapshot.manifest().digest(),
+            policy: [11; 32],
+            logical_root: VIEW.into(),
+        },
+    )
+    .unwrap();
+}
+
+fn rejects_alternative_providers(
+    approved: &PublishedSource,
+    other: &Mirror,
+    pins: &LanePins,
+    generation: &Generation,
+    owner: &Registration,
+    parent: &Path,
+) {
+    for tree in [
+        other.freeze_source(generation, CAP).unwrap(),
+        Arc::clone(approved.tree.as_ref().unwrap()),
+    ] {
+        let mut alternative =
+            PublishedSource::mount(tree, generation, parent, Path::new(VIEW), [11; 32]).unwrap();
+        let mount = alternative.mount.as_mut().unwrap();
+        let bytes = fs::read(mount.path().join("change")).unwrap();
+        assert!(bytes == b"unexpected" || bytes == b"A");
+        assert!(alternative.claim(pins, owner).is_err());
+        alternative.mount.as_mut().unwrap().retire().unwrap();
+    }
+    assert!(approved.claim(pins, owner).is_ok());
 }
 
 fn exercise_a(publication: &PublishedSource, pins: &LanePins, owner: &Registration, stage: &Path) {

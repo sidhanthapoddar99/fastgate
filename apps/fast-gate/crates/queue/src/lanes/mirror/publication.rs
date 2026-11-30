@@ -1,7 +1,6 @@
 //! A kernel-mounted source view over a sealed snapshot. All mounts and checks run outside
 //! the account-wide admission lock, against a caller-funded grant and an owned mount parent.
 
-mod digest;
 mod filesystem;
 mod freeze;
 mod mount;
@@ -10,7 +9,7 @@ mod source_tree;
 
 use super::{Contents, Mirror};
 use crate::lanes::fs::{RootIdentity, entry};
-use crate::lanes::{Generation, LanePins};
+use crate::lanes::{Generation, LanePins, SourceIntent};
 use crate::model::Registration;
 use freeze::FrozenTree;
 use mount::{Mount, read_only_identity};
@@ -29,9 +28,7 @@ pub use delta::{CacheSourceUse, CachedSource, SourceChange, SourceDelta};
 pub struct PublishedSource {
     mount: Option<Mount>,
     generation: Generation,
-    manifest: [u8; 32],
-    policy: [u8; 32],
-    logical_root: PathBuf,
+    intent: SourceIntent,
     tree: Option<Arc<SourceTree>>,
 }
 
@@ -41,7 +38,7 @@ impl Mirror {
     /// The coordinator must also fund the staging tree, metadata and kernel page-cache growth.
     pub fn publish(
         &self,
-        pins: &LanePins,
+        pins: &mut LanePins,
         owner: (&Generation, &Registration),
         mount_parent: &Path,
         logical_root: &Path,
@@ -53,7 +50,7 @@ impl Mirror {
             return Err(Errno::STALE.into());
         }
         let source = self.freeze_source(generation, frozen_bytes)?;
-        PublishedSource::mount(source, generation, mount_parent, logical_root, policy)
+        PublishedSource::mount_expected(source, pins, owner, mount_parent, logical_root, policy)
     }
 
     fn freeze_source(
@@ -72,6 +69,31 @@ impl Mirror {
 }
 
 impl PublishedSource {
+    fn mount_expected(
+        tree: Arc<SourceTree>,
+        pins: &mut LanePins,
+        owner: (&Generation, &Registration),
+        mount_parent: &Path,
+        logical_root: &Path,
+        policy: [u8; 32],
+    ) -> io::Result<Self> {
+        let (generation, registration) = owner;
+        if !pins.expects_publication(
+            generation,
+            registration,
+            tree.digest(),
+            policy,
+            logical_root,
+        ) {
+            return Err(Errno::STALE.into());
+        }
+        let publication = Self::mount(tree, generation, mount_parent, logical_root, policy)?;
+        let provider = publication.mount.as_ref().ok_or(Errno::STALE)?.identity();
+        pins.bind_publication(generation, registration, &publication.intent, provider)
+            .map_err(|_| Errno::STALE)?;
+        Ok(publication)
+    }
+
     fn mount(
         tree: Arc<SourceTree>,
         generation: &Generation,
@@ -85,9 +107,11 @@ impl PublishedSource {
         Ok(Self {
             mount: Some(mount),
             generation: generation.clone(),
-            manifest: tree.digest(),
-            policy,
-            logical_root: logical_root.to_path_buf(),
+            intent: SourceIntent {
+                manifest: tree.digest(),
+                policy,
+                logical_root: logical_root.to_path_buf(),
+            },
             tree: Some(tree),
         })
     }
@@ -103,6 +127,9 @@ impl PublishedSource {
             return Err(Errno::STALE.into());
         }
         let mount = self.mount.as_ref().ok_or(Errno::STALE)?;
+        if !pins.matches_publication(&self.generation, &self.intent, mount.identity()) {
+            return Err(Errno::STALE.into());
+        }
         mount.verify_name()?;
         Ok(SourceGrant {
             source: self,
@@ -119,7 +146,11 @@ impl PublishedSource {
             // Keep the owner usable when the caller has not obtained retirement authority.
             return Err(Errno::BUSY.into());
         }
-        self.mount.as_mut().ok_or(Errno::STALE)?.retire()?;
+        let mount = self.mount.as_mut().ok_or(Errno::STALE)?;
+        if !pins.matches_publication(&self.generation, &self.intent, mount.identity()) {
+            return Err(Errno::STALE.into());
+        }
+        mount.retire()?;
         self.mount = None;
         self.tree = None;
         Ok(())
@@ -144,11 +175,11 @@ impl SourceGrant<'_> {
     }
 
     pub fn manifest_digest(&self) -> [u8; 32] {
-        self.source.manifest
+        self.source.intent.manifest
     }
 
     pub fn view_policy(&self) -> [u8; 32] {
-        self.source.policy
+        self.source.intent.policy
     }
 
     pub fn provider_root(&self) -> RootIdentity {
@@ -161,7 +192,7 @@ impl SourceGrant<'_> {
         self.mount.verify_name()?;
         Ok(SourceMount {
             provider: self.mount.path(),
-            logical_root: &self.source.logical_root,
+            logical_root: &self.source.intent.logical_root,
             private_shm_bytes,
         })
     }

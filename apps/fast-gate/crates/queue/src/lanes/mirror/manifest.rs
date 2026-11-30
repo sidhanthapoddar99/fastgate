@@ -1,7 +1,6 @@
 use rustix::io::{Errno, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 /// Bytes supplied by the already-authorized snapshot capture for one allowlisted path.
@@ -21,50 +20,48 @@ pub(super) enum Entry {
     Symlink(PathBuf),
 }
 
+impl Entry {
+    pub(super) fn digest(&self) -> [u8; 32] {
+        match self {
+            Self::Directory => hash(b"directory", &[]),
+            Self::File { digest, size, mode } => {
+                hash(b"file", &[&mode.to_be_bytes(), &size.to_be_bytes(), digest])
+            }
+            Self::Symlink(target) => hash(b"symlink", &[target.as_os_str().as_encoded_bytes()]),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct MirrorManifest {
     pub(super) entries: BTreeMap<PathBuf, Entry>,
+    digest: [u8; 32],
 }
 
 impl MirrorManifest {
     pub(super) fn empty() -> Self {
         Self {
             entries: BTreeMap::new(),
+            digest: DigestIndex::default().digest(),
         }
+    }
+
+    fn from_entries(entries: BTreeMap<PathBuf, Entry>) -> Result<Self> {
+        let mut index = DigestIndex::default();
+        for (path, entry) in &entries {
+            index.put(path, &entry.digest()).map_err(|_| Errno::STALE)?;
+        }
+        Ok(Self {
+            entries,
+            digest: index.digest(),
+        })
     }
 
     /// Digest the logical names, kinds, defined modes, link targets and regular content. It is
     /// independent of the device, inode, generation and incidental filesystem timestamps.
     pub fn digest(&self) -> [u8; 32] {
-        let mut digest = Sha256::new();
-        digest.update(b"fast-gate-mirror-manifest-v1\0");
-        for (path, entry) in &self.entries {
-            field(&mut digest, path.as_os_str().as_bytes());
-            match entry {
-                Entry::Directory => digest.update([0]),
-                Entry::File {
-                    digest: file,
-                    size,
-                    mode,
-                } => {
-                    digest.update([1]);
-                    digest.update(size.to_be_bytes());
-                    digest.update(mode.to_be_bytes());
-                    digest.update(file);
-                }
-                Entry::Symlink(target) => {
-                    digest.update([2]);
-                    field(&mut digest, target.as_os_str().as_bytes());
-                }
-            }
-        }
-        digest.finalize().into()
+        self.digest
     }
-}
-
-fn field(digest: &mut Sha256, bytes: &[u8]) {
-    digest.update((bytes.len() as u64).to_be_bytes());
-    digest.update(bytes);
 }
 
 /// An exact allowlist of tracked files and already-declared extras. The capture caller must
@@ -114,7 +111,7 @@ impl<'a> Snapshot<'a> {
             }
         }
         Ok(Self {
-            manifest: MirrorManifest { entries },
+            manifest: MirrorManifest::from_entries(entries)?,
             files,
         })
     }
@@ -130,7 +127,7 @@ pub(super) fn validate_path(path: &Path) -> Result<()> {
         let Component::Normal(name) = component else {
             return Err(Errno::INVAL);
         };
-        let bytes = name.as_bytes();
+        let bytes = name.as_encoded_bytes();
         if bytes.contains(&0)
             || matches!(bytes, b".git" | b".cswap" | b".env")
             || (bytes.starts_with(b".env.") && bytes != b".env.template")
@@ -144,3 +141,4 @@ pub(super) fn validate_path(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+use super::digest::{DigestIndex, hash};

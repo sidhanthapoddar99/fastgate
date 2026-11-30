@@ -9,7 +9,7 @@ pub use mirror::{
     CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, PublishedSource, Snapshot,
     Source, SourceChange, SourceDelta, SourceGrant, SourceMount,
 };
-pub use pins::{Generation, LanePins, PinError};
+pub use pins::{Generation, LanePins, PinError, SourceIntent};
 
 use fast_gate_home::ProjectId;
 use std::io;

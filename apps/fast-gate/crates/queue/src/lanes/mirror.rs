@@ -1,5 +1,6 @@
 //! Materialize an explicit source snapshot under an owned directory before protected publication.
 
+mod digest;
 mod eviction;
 mod manifest;
 mod publication;

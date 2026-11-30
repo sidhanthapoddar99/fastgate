@@ -1,4 +1,4 @@
-//! A compressed binary Merkle tree keyed by the hash of each normalized relative path.
+//! A compressed binary Merkle tree keyed by the hash of each normalized relative source path.
 //! The shape and digest depend on membership and content, not the order of edits.
 
 use sha2::{Digest, Sha256};

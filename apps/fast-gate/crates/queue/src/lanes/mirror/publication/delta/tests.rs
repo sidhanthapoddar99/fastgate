@@ -132,7 +132,7 @@ fn skipped_sources_and_stale_or_partial_updates_have_no_authority() {
     assert!(cache.manifest_digest().is_err());
     assert!(
         cache
-            .publish(&pins, &owner, temp.path(), Path::new("/source"))
+            .publish(&mut pins, &owner, temp.path(), Path::new("/source"))
             .is_err()
     );
 }

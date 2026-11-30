@@ -90,7 +90,7 @@ impl Mirror {
 impl CachedSource {
     pub fn publish(
         &self,
-        pins: &LanePins,
+        pins: &mut LanePins,
         registration: &Registration,
         mount_parent: &Path,
         logical_root: &Path,
@@ -99,9 +99,10 @@ impl CachedSource {
             return Err(Errno::STALE.into());
         }
         let tree = self.tree.as_ref().ok_or(Errno::STALE)?;
-        PublishedSource::mount(
+        PublishedSource::mount_expected(
             Arc::clone(tree),
-            &self.generation,
+            pins,
+            (&self.generation, registration),
             mount_parent,
             logical_root,
             self.policy,

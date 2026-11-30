@@ -1,7 +1,8 @@
-use super::LaneId;
+use super::{LaneId, RootIdentity};
 use crate::model::{Registration, RunId};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 /// The lane generation for one controller epoch. A prior coordinator's tokens cannot operate
 /// on a recovered pool, even if the slot and numeric sequence are the same.
@@ -58,12 +59,26 @@ enum State {
     Retiring,
 }
 
+/// The logical source committed by the coordinator's write intent before publication.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceIntent {
+    pub manifest: [u8; 32],
+    pub policy: [u8; 32],
+    pub logical_root: PathBuf,
+}
+
+struct SourceBinding {
+    expected: SourceIntent,
+    provider: Option<RootIdentity>,
+}
+
 /// The coordinator's resident ownership for one slot. Methods apply only already authorized
 /// grants, verified terminal events and funded transitions. Ownership has no release on token
 /// drop. Recovery, durable fencing and process verification are the coordinator's responsibility.
 pub struct LanePins {
     generation: Generation,
     state: State,
+    source: Option<SourceBinding>,
 }
 
 impl LanePins {
@@ -76,6 +91,7 @@ impl LanePins {
                 sequence: 0,
             },
             state: State::Vacant,
+            source: None,
         }
     }
 
@@ -93,7 +109,71 @@ impl LanePins {
             .checked_add(1)
             .ok_or(PinError::Exhausted)?;
         self.state = State::Writing(writer);
+        self.source = None;
         Ok(self.generation.clone())
+    }
+
+    /// Install the source identity from the exact authorized mutation intent once.
+    pub fn expect_source(
+        &mut self,
+        generation: &Generation,
+        writer: &Registration,
+        expected: SourceIntent,
+    ) -> Result<(), PinError> {
+        self.check_writer(generation, writer)?;
+        if self.source.is_some() {
+            return Err(PinError::Busy);
+        }
+        self.source = Some(SourceBinding {
+            expected,
+            provider: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn expects_publication(
+        &self,
+        generation: &Generation,
+        writer: &Registration,
+        manifest: [u8; 32],
+        policy: [u8; 32],
+        logical_root: &Path,
+    ) -> bool {
+        self.can_publish_source(generation, writer)
+            && self.source.as_ref().is_some_and(|binding| {
+                binding.provider.is_none()
+                    && binding.expected.manifest == manifest
+                    && binding.expected.policy == policy
+                    && binding.expected.logical_root == logical_root
+            })
+    }
+
+    pub(super) fn bind_publication(
+        &mut self,
+        generation: &Generation,
+        writer: &Registration,
+        intent: &SourceIntent,
+        provider: RootIdentity,
+    ) -> Result<(), PinError> {
+        self.check_writer(generation, writer)?;
+        let binding = self.source.as_mut().ok_or(PinError::Stale)?;
+        if binding.expected != *intent || binding.provider.is_some() {
+            return Err(PinError::Stale);
+        }
+        binding.provider = Some(provider);
+        Ok(())
+    }
+
+    pub(super) fn matches_publication(
+        &self,
+        generation: &Generation,
+        intent: &SourceIntent,
+        provider: RootIdentity,
+    ) -> bool {
+        self.generation == *generation
+            && self.source.as_ref().is_some_and(|binding| {
+                binding.expected == *intent && binding.provider == Some(provider)
+            })
     }
 
     /// Replace the verified retired writer with every declared consumer in one transition.
@@ -106,6 +186,13 @@ impl LanePins {
     ) -> Result<(), PinError> {
         self.check_writer(generation, retired)?;
         let mut readers = BTreeMap::new();
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|binding| binding.provider.is_none())
+        {
+            return Err(PinError::Stale);
+        }
         for job in consumers {
             if readers.insert(job, Reader::Waiting).is_some() {
                 return Err(PinError::DuplicateConsumer);
@@ -213,6 +300,7 @@ impl LanePins {
             return Err(PinError::Stale);
         }
         self.state = State::Vacant;
+        self.source = None;
         Ok(())
     }
 
