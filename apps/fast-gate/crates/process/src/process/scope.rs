@@ -235,7 +235,7 @@ pub fn start_isolated_prefix(
     start_prefix_with(slice, marker, names, true, &[])
 }
 
-/// Starts a recorded producer with a checked descriptor table and empty standard input.
+/// Starts a recorded or sealed producer with a checked descriptor table and empty standard input.
 pub fn start_recorded_prefix(
     slice: Option<&Slice>,
     marker: &Path,

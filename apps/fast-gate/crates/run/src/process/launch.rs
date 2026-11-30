@@ -171,7 +171,8 @@ impl Launcher {
             .into_iter()
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
-        let prefix = if trace.is_some() {
+        // The recorded startup also clears inherited descriptors before a sealed write.
+        let prefix = if trace.is_some() || sealed.is_some() {
             scope::start_recorded_prefix(slice.as_ref(), &marker, &names, self.isolated)
         } else if self.isolated {
             scope::start_isolated_prefix(slice.as_ref(), &marker, &names)

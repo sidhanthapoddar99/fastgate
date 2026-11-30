@@ -14,6 +14,7 @@ use fast_gate_queue::{
 };
 use fast_gate_run::session::graph::{Completion, Graph, Observation, State};
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 const MIB: u64 = 1 << 20;
@@ -717,8 +718,16 @@ fn stage_command(
     args: &[&str],
     plant_write: bool,
 ) -> (serde_json::Value, i32) {
-    let out = sample
-        .command()
+    run_stage(&mut sample.command(), queue, args, plant_write)
+}
+
+fn run_stage(
+    command: &mut Command,
+    queue: &Path,
+    args: &[&str],
+    plant_write: bool,
+) -> (serde_json::Value, i32) {
+    let out = command
         .args(args)
         .arg("--json")
         .env("FASTGATE_PRIVATE_QUEUE", queue)
@@ -1018,7 +1027,7 @@ command = ["touch", "read"]
         ("move-old", "predates the producer"),
     ] {
         std::fs::write(root.join(marker), []).unwrap();
-        let (doc, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+        let (doc, code) = stage_under_flock(&sample, disk.path());
         assert_eq!(code, 3, "{doc}");
         let diagnostics = doc["diagnostics"].to_string();
         assert!(
@@ -1033,6 +1042,22 @@ command = ["touch", "read"]
         );
         assert!(!root.join("read").exists(), "{doc}");
     }
+}
+
+/// Like a caller holding a lock while launching the CLI, with the lock FD inherited.
+fn stage_under_flock(sample: &common::Sample, queue: &Path) -> (serde_json::Value, i32) {
+    let cli = sample.command();
+    let mut command = Command::new("/usr/bin/flock");
+    command
+        .env_clear()
+        .envs(
+            cli.get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
+        .current_dir(sample.dir.path())
+        .arg(sample.home.path().join("held-prepare.lock"))
+        .arg(cli.get_program());
+    run_stage(&mut command, queue, &["run", "bundle"], false)
 }
 
 #[test]
