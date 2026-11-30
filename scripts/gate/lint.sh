@@ -12,6 +12,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/gate/_gate.sh"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
+source "$CTL_ROOT/scripts/gate/_queue.sh"
 gate_quiet_reexec "$@"
 
 usage() { print_help "gate lint" "Lint every app (non-mutating)." \
@@ -32,6 +33,7 @@ Options
 
 Cores and compiler jobs come from the TESTING section of .env (ctl gate --help)."; }
 
+FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
 staged=0 names=()
 while (( $# )); do case "$1" in
@@ -40,7 +42,7 @@ while (( $# )); do case "$1" in
   *)        names+=("$1") ;;
 esac; shift; done
 gate_target_select lint ${names[@]+"${names[@]}"}
-test_settings_init
+fg_gate_worker lint "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
 rc=0 ran=0 compiling=()
 # touched <dir> — with --staged: 0 only if a staged file lives under <dir>
 touched() { (( staged )) || return 0; git diff --cached --name-only --diff-filter=ACMR -- "$1" | grep -q .; }

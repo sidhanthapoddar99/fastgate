@@ -8,6 +8,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/gate/_gate.sh"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
+source "$CTL_ROOT/scripts/gate/_queue.sh"
 gate_quiet_reexec "$@"
 
 usage() { print_help "gate typecheck" "Typecheck every app (tsc · mypy · cargo check · go vet)." \
@@ -27,6 +28,7 @@ Options
 
 Cores and compiler jobs come from the TESTING section of .env (ctl gate --help)."; }
 
+FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
 names=()
 while (( $# )); do case "$1" in
@@ -34,7 +36,7 @@ while (( $# )); do case "$1" in
   *)  names+=("$1") ;;
 esac; shift; done
 gate_target_select typecheck ${names[@]+"${names[@]}"}
-test_settings_init
+fg_gate_worker typecheck "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
 rc=0 ran=0
 for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   read -r name dir ecosystem <<< "$row"

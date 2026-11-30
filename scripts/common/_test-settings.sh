@@ -51,12 +51,28 @@ TEST_DB_WORKERS_LIMIT=64 # the most TEST_DB_WORKERS may name: each worker above 
 # name: load, check and apply the settings, and print what the run uses. Each argument is a flag's
 # value, empty when the flag was not given. The gate runs these steps itself, around its lock.
 test_settings_init() {
+  test_settings_prepare "$@"
+  test_settings_line
+}
+
+test_settings_prepare() {
   test_settings_load
   test_settings_resolve "${1:-}" "${2:-}" "${3:-}"
   test_cpus_apply
   test_jobs_apply
   test_db_workers_apply
-  test_settings_line
+}
+
+# Apply the verified resource envelope after the normal flag and environment precedence.
+test_settings_apply_grant() {
+  local threads=$1 bytes=$2 build_jobs=$3 test_threads=$4
+  [[ $threads =~ ^[1-9][0-9]{0,4}$ && $bytes =~ ^[1-9][0-9]{0,14}$ &&
+     $build_jobs =~ ^[1-9][0-9]{0,4}$ && $test_threads =~ ^[1-9][0-9]{0,4}$ ]] || return 1
+  (( build_jobs <= threads && test_threads <= threads && bytes >= 1048576 )) || return 1
+  (( CARGO_BUILD_JOBS <= build_jobs )) || CARGO_BUILD_JOBS=$build_jobs
+  export CARGO_BUILD_JOBS RUST_TEST_THREADS="$test_threads"
+  export TEST_MEMORY="$(( bytes / 1048576 ))M"
+  TEST_JOBS_WORDS="inside a verified $threads-thread grant"
 }
 
 # test_settings_load — load the root .env before any TEST_* value is read. The shell's own

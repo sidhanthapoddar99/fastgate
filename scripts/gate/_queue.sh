@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# The repo's heavy workers keep their own arguments and verdicts under one outer grant.
+
+# Read the account home the machine queue uses, independent of a worktree's environment.
+fg_queue_state() {
+  local name password uid group description home shell
+  IFS=: read -r name password uid group description home shell < <(getent passwd "$EUID")
+  [[ $uid == "$EUID" && $home == /* ]] || return 1
+  printf '%s/.local/state/fast-gate-dev\n' "${home%/}"
+}
+
+fg_queue_unavailable() {
+  printf '✗ gate queue: %s\n' "$*" >&2
+  exit 3
+}
+
+# Read only a real cgroup v2 membership. The path is used below to inspect the kernel limit.
+fg_queue_cgroup() {
+  local line
+  IFS= read -r line < /proc/self/cgroup || return 1
+  [[ $line == 0::/* && $line != *'/../'* && $line != *'/./'* ]] || return 1
+  printf '%s\n' "${line#0::}"
+}
+
+fg_queue_limit_matches() {
+  local dir="/sys/fs/cgroup$1" cap swap
+  [[ $(stat -f -c %T -- "$dir") == cgroup2fs ]] || return 1
+  IFS= read -r cap < "$dir/memory.max" || return 1
+  IFS= read -r swap < "$dir/memory.swap.max" || return 1
+  [[ $cap == "$2" && $swap == 0 ]]
+}
+
+fg_queue_verify_inner() {
+  local session="$FG_CTL_QUEUE_SESSION" current slice memory threads build_jobs test_threads checkout
+  [[ -d $session && -O $session && ! -L $session && -f $session/scope && ! -L $session/scope ]] ||
+    fg_queue_unavailable "the enclosing job has no verified scope record"
+  {
+    IFS= read -r current
+    IFS= read -r slice
+    IFS= read -r memory
+    IFS= read -r threads
+    IFS= read -r build_jobs
+    IFS= read -r test_threads
+  } < "$session/scope" || fg_queue_unavailable "the enclosing scope record is incomplete"
+  [[ -f $session/checkout && ! -L $session/checkout ]] &&
+    IFS= read -r checkout < "$session/checkout" && [[ $checkout == "$CTL_ROOT" ]] ||
+      fg_queue_unavailable "the nested worker belongs to a different checkout"
+  [[ $(fg_queue_cgroup) == "$current" && $current == "$slice/"* &&
+    ${FASTGATE_LEASE:-} == "${session##*/}" && $memory == "${FASTGATE_LEASE_MEMORY:-}" &&
+    $threads == "${FASTGATE_LEASE_THREADS:-}" ]] &&
+    fg_queue_limit_matches "$slice" "$memory" ||
+      fg_queue_unavailable "the worker is outside its verified lease or the memory limit changed"
+  test_settings_apply_grant "$threads" "$memory" "$build_jobs" "$test_threads" ||
+    fg_queue_unavailable "the enclosing lease's worker limits are invalid"
+}
+
+# Called after the worker validates its arguments and resolves TESTING. Returns only when the
+# original worker should continue, either on the template's legacy path or inside its own scope.
+fg_gate_admit() {
+  local name="$1" script="$2" state
+  shift 2
+  FG_GATE_ROUTE=legacy
+  if [[ -n ${FG_CTL_QUEUE_SESSION:-} ]]; then
+    fg_queue_verify_inner
+    FG_GATE_ROUTE=queued
+    return
+  fi
+  [[ -z ${GATE_LID:-} && ${FG_CTL_LEGACY:-} != 1 ]] || return 0
+  state=$(fg_queue_state) || fg_queue_unavailable "cannot find the account's pin directory"
+  [[ -e $state/active || -L $state/active ]] || return 0
+  export FG_CTL_REQUEST_BUILD_JOBS="${TEST_BUILD_JOBS:-}"
+  exec bash "$CTL_ROOT/scripts/gate/queue-run.sh" active "$name" "$CTL_ROOT" -- bash "$script" "$@"
+}
+
+fg_gate_worker() {
+  local name="$1" script="$2"
+  shift 2
+  test_settings_prepare
+  fg_gate_admit "$name" "$script" "$@"
+  test_settings_line
+}

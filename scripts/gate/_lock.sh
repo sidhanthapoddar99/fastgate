@@ -50,20 +50,26 @@ gate_lock_open() {
   [[ -O $GATE_LOCK_FILE ]] || die "the gate lock $GATE_LOCK_FILE belongs to another user — set GATE_LOCK_FILE to a path of your own"
 }
 
+# Keep a waiting or running gate visible to the worktree commands.
+gate_checkout_busy_take() {
+  local own
+  # The checkout's own lock, held from before the wait to the end of the run. It lives in the git
+  # folder, where git status never sees it. Outside a git checkout no worktree needs it.
+  if own=$(git -C "${1:-$CTL_ROOT}" rev-parse --absolute-git-dir 2>/dev/null); then
+    exec {GATE_CHECKOUT_FD}>>"$own/ctl-gate.lock" || die "cannot open the checkout's gate lock $own/ctl-gate.lock"
+    flock -s "$GATE_CHECKOUT_FD" || die "could not take the checkout's gate lock $own/ctl-gate.lock"
+  fi
+}
+
 # gate_lock_take <verb> [args…] — hold the lock for the rest of this process and its children,
 # waiting while another run holds it.
 gate_lock_take() {
-  local verb="$1" started step line held own
+  local verb="$1" started step line held
   shift
   [[ -z ${GATE_LID:-} ]] || return 0     # the inner half of a lidded run holds it through its parent
   command -v flock >/dev/null 2>&1 || die "the gate lock needs flock (util-linux)"
   gate_lock_open
-  # The checkout's own lock, held from before the wait to the end of the run. It lives in the git
-  # folder, where git status never sees it. Outside a git checkout no worktree needs it.
-  if own=$(git -C "$CTL_ROOT" rev-parse --absolute-git-dir 2>/dev/null); then
-    exec {GATE_CHECKOUT_FD}>>"$own/ctl-gate.lock" || die "cannot open the checkout's gate lock $own/ctl-gate.lock"
-    flock -s "$GATE_CHECKOUT_FD" || die "could not take the checkout's gate lock $own/ctl-gate.lock"
-  fi
+  gate_checkout_busy_take
   if ! flock -n "$GATE_LOCK_FD"; then
     started="$(_gl_get started)"; step="$(_gl_get step)"; held="$(_gl_get verb) $(_gl_get args)"
     _gl_say "· another gate run holds the lock: ${held% } in $(_gl_get checkout) (pid $(_gl_get pid))"
