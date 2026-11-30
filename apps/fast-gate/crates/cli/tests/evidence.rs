@@ -374,7 +374,7 @@ fn a_repeated_inventory_id_cannot_reuse_one_passing_row() {
         &fixture::workspace(),
         home.path(),
         &["run", "all", "--json"],
-        &[("PATH", &path), ("FASTGATE_GUARD", "off")],
+        &[("PATH", &path)],
     );
     let doc = json(&out);
     assert_eq!(code(&out), 3, "{doc}");

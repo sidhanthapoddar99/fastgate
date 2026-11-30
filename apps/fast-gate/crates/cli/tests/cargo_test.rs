@@ -1,4 +1,4 @@
-//! Real Cargo, libtest and rustdoc through the runner and its private queue.
+//! Real Cargo, libtest and rustdoc through the guarded runner.
 
 mod common;
 
@@ -6,7 +6,6 @@ use common::{Sample, code, fixture, stdout};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::{Mutex, PoisonError};
 
 const CONFIG: &str = "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'rust'\n";
 const NEXTEST: &str = "[target.rust]\nrunner = 'rust'\n";
@@ -80,26 +79,15 @@ fn ignored_case() {}
 "#;
 
 fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
-    // Each test has its own queue. On one CPU they need a shared turn to run Cargo so
-    // competing fixture builds do not exhaust a real queue read deadline.
-    static SINGLE_CPU: Mutex<()> = Mutex::new(());
-    let single_cpu = std::thread::available_parallelism()
-        .expect("fixture CPU allowance")
-        .get()
-        == 1;
-    let _turn = single_cpu.then(|| SINGLE_CPU.lock().unwrap_or_else(PoisonError::into_inner));
     let command = ["run", "rust", "--json"]
         .into_iter()
         .chain(args.iter().copied())
         .collect::<Vec<_>>();
-    // These fixtures check case selection and evidence. Their independent queues can launch
-    // together, so use process-group containment and leave systemd setup to the queue fixtures.
-    let env = [&[("FASTGATE_GUARD", "off")][..], env].concat();
     let out = fixture::run(
         sample.dir.path(),
         &sample.home.path().join("fastgate"),
         &command,
-        &env,
+        env,
     );
     let doc =
         serde_json::from_slice(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
