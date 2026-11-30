@@ -85,14 +85,11 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
     {
         fails[..=i].rotate_right(1);
     }
-    let (fail_text, truncated) = failures::text(&fails, s.max_output);
+    let (_, truncated) = failures::text(&fails, s.max_output);
     let mut total = Counts::default();
     let mut body = format!("fast-gate run: {}\n", s.picked.header);
     if let Some(stop) = stop {
         body.push_str(&super::stopped::first(stop));
-        if !s.quiet {
-            body.push_str(&fail_text);
-        }
         body.push_str(&super::stopped::remainder(s, stop));
     }
     for t in &s.report.targets {
@@ -104,10 +101,6 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
                 let _ = writeln!(body, "  {}  {}", part.status_name(), part.name());
             }
         }
-    }
-    // The failures' own text says what it left out and where it is, within its line limit.
-    if !s.quiet && stop.is_none() {
-        body.push_str(&fail_text);
     }
     if s.explain_cache || !s.quiet {
         for note in s.cache_notes {

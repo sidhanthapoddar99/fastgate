@@ -16,7 +16,16 @@ pub enum Event<'a> {
     /// The first failure's neighbourhood is about to run.
     Around(&'a str),
     /// A case ended, as shown: with secrets masked.
-    Case(&'a str, &'a CaseResult),
+    Case(CaseEvent<'a>),
+}
+
+/// A runner's observation before the complete target is judged.
+pub struct CaseEvent<'a> {
+    pub target: &'a str,
+    pub part: Option<&'a str>,
+    pub result: &'a CaseResult,
+    pub filterable: bool,
+    pub log: &'a std::path::Path,
 }
 
 /// What one target's drive gives.
@@ -34,6 +43,7 @@ struct Collect<'p> {
     results: Vec<CaseResult>,
     progress: &'p mut dyn FnMut(Event<'_>),
     launcher: &'p Launcher,
+    filterable: bool,
 }
 
 /// A result with secrets masked in its ID, output and message, as in the logs, because people
@@ -48,7 +58,13 @@ fn masked(launcher: &Launcher, r: &CaseResult) -> CaseResult {
 
 impl ResultSink for Collect<'_> {
     fn case(&mut self, result: CaseResult) {
-        (self.progress)(Event::Case(&self.target, &masked(self.launcher, &result)));
+        (self.progress)(Event::Case(CaseEvent {
+            target: &self.target,
+            part: None,
+            result: &masked(self.launcher, &result),
+            filterable: self.filterable,
+            log: self.launcher.log_path(),
+        }));
         self.results.push(result);
     }
 }
@@ -67,6 +83,7 @@ pub fn drive<R: Runner>(
         results: Vec::new(),
         progress,
         launcher: ctx.launcher,
+        filterable: caps.filter,
     };
     let executed = runner.execute(ctx, filter, phase, &mut sink);
     let selection = selected(

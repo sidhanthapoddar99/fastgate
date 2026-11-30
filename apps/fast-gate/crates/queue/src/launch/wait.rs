@@ -98,7 +98,41 @@ pub(super) fn remove_receipt(ack: &Path, group: bool) {
     }
 }
 
+fn command_of(start: &Start) -> Option<(u32, u64)> {
+    match start {
+        Start::Started(pid, birth) => Some((*pid, *birth)),
+        _ => None,
+    }
+}
+
+pub(super) struct CommandObserver(
+    Box<dyn FnMut(u32, u64) -> bool + Send + Sync + std::panic::UnwindSafe>,
+);
+
+impl std::fmt::Debug for CommandObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CommandObserver")
+    }
+}
+
 impl Started {
+    /// Observe the exact command after the launcher has verified exec. The observer must be
+    /// nonblocking and returns true once it no longer needs callbacks.
+    pub fn observe_command(
+        &mut self,
+        observe: impl FnMut(u32, u64) -> bool + Send + Sync + std::panic::UnwindSafe + 'static,
+    ) {
+        self.progress = Some(CommandObserver(Box::new(observe)));
+    }
+
+    fn poll_command(&mut self, identity: Option<(u32, u64)>) {
+        if let (Some((pid, birth)), Some(progress)) = (identity, self.progress.as_mut())
+            && (progress.0)(pid, birth)
+        {
+            self.progress = None;
+        }
+    }
+
     /// The process ID of the launcher, the command's parent.
     pub fn pid(&self) -> u32 {
         self.child.id()
@@ -111,13 +145,10 @@ impl Started {
 
     /// The command's process ID and birth tick from this launch's start receipt.
     pub fn command_identity(&self) -> Option<(u32, u64)> {
-        match read_ack(&self.ack, self.registration.seq) {
-            Ok(Some(Ack {
-                start: Start::Started(pid, birth),
-                ..
-            })) => Some((pid, birth)),
-            _ => None,
-        }
+        read_ack(&self.ack, self.registration.seq)
+            .ok()
+            .flatten()
+            .and_then(|ack| command_of(&ack.start))
     }
 
     /// Waits for the run to end, sampling its memory, then confirms that its slice is empty and
@@ -321,6 +352,7 @@ impl Started {
         let mut startup = Startup::Opening(opening);
         let memory = self.startup.memory.deadline()?;
         let mut asked = false;
+        let mut command = None;
         loop {
             self.check_poll_cutoff(cutoff)?;
             if let Some(foreground) = &self.foreground
@@ -349,6 +381,7 @@ impl Started {
                 observe(&slice.dir());
                 self.sample_slice(slice, startup, &mut sampled);
             }
+            self.poll_command(command);
             self.check_poll_cutoff(cutoff)?;
             let wait = cutoff.map_or(POLL, |end| end.remaining().min(POLL));
             let exited = match &self.foreground {
@@ -358,6 +391,7 @@ impl Started {
                 None => machine::procs::exited_within(pidfd, wait),
             };
             if exited.map_err(|why| self.unknown(&why))? {
+                self.poll_command(command);
                 let status = self
                     .child
                     .wait()
@@ -377,7 +411,9 @@ impl Started {
                 })
                 .map_err(|why| self.unknown(&why))?;
                 self.check_poll_cutoff(cutoff)?;
-                startup = startup.observe(ack.as_ref().map(|a| &a.start), memory, Instant::now());
+                let start = ack.as_ref().map(|a| &a.start);
+                command = start.and_then(command_of);
+                startup = startup.observe(start, memory, Instant::now());
                 if let Some(why) = startup.overdue(Instant::now()) {
                     return Err(self.unknown(why));
                 }
@@ -688,6 +724,7 @@ mod tests {
             began: Instant::now(),
             startup: crate::launch::StartTimers::begin(crate::launch::StartWindow::No),
             foreground: None,
+            progress: None,
             warnings: Vec::new(),
         }
     }

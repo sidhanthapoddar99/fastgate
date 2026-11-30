@@ -532,6 +532,7 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         began: Instant::now(),
         startup: StartTimers::begin(StartWindow::No),
         foreground: None,
+        progress: None,
         warnings: Vec::new(),
     };
     let settled = with_blocked_pin(|end| started.settle(Some(end), None, None, &|| false));

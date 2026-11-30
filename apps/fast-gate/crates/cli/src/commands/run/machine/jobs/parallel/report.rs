@@ -1,9 +1,9 @@
 //! Assemble a compound target from the verified outcome of each selected part.
 
-use super::super::{Delivery, Driver, Failure, fault, output_fault, reports};
+use super::super::{Delivery, Driver, Failure, fault, reports};
 use super::{Batch, Publication, Settled};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket};
-use crate::runview::{failures, record};
+use crate::runview::record;
 use fast_gate_config::JobId;
 use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use fast_gate_run::folder::Folder;
@@ -310,7 +310,7 @@ fn render(
     } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
         document["next"] = json!([rerun]);
     }
-    let text = merged.text(driver, status, target, &document)?;
+    let text = merged.text(driver, status, target, &document);
     let mut diagnostics = merged
         .packets
         .iter()
@@ -487,25 +487,11 @@ impl Merge {
         stop
     }
 
-    fn text(
-        &self,
-        driver: &Driver<'_, '_>,
-        status: &str,
-        target: &str,
-        doc: &Value,
-    ) -> Result<String, Failure> {
+    fn text(&self, driver: &Driver<'_, '_>, status: &str, target: &str, doc: &Value) -> String {
         let mut text = format!("fast-gate run: {}\n", driver.work.picked.header);
         if !driver.work.quiet {
             let _ = writeln!(text, "  {status:<8} {target}");
             text.push_str(&self.lines);
-            let mut failed: Vec<failures::Failure> =
-                serde_json::from_value(doc["failures"].clone()).map_err(output_fault)?;
-            if let Some(first) = doc["stopped"]["first_case"].as_str()
-                && let Some(index) = failed.iter().position(|failure| failure.case == first)
-            {
-                failed[..=index].rotate_right(1);
-            }
-            text.push_str(&failures::text(&failed, driver.work.max_output).0);
         }
         if !self.untouched.is_empty() {
             let _ = writeln!(text, "untouched parts: {}", self.untouched.join(", "));
@@ -521,7 +507,7 @@ impl Merge {
             "machine: queue machine, width {}; logs: {}",
             doc["width"], doc["run_dir"]
         );
-        Ok(text)
+        text
     }
 }
 

@@ -20,6 +20,7 @@ commands! {
     plan,
     run,
     times,
+    why,
     help,
     explain,
     schema,

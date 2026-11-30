@@ -478,6 +478,7 @@ impl Driver<'_, '_> {
             left_out: self.work.picked.left_out.clone(),
             selection: None,
             base: self.work.picked.base.clone(),
+            reasons: Default::default(),
         };
         let work = Work {
             picked: &picked,
@@ -522,6 +523,7 @@ impl Driver<'_, '_> {
             left_out: self.work.picked.left_out.clone(),
             selection: None,
             base: self.work.picked.base.clone(),
+            reasons: Default::default(),
         };
         let work = Work {
             picked: &picked,
@@ -569,8 +571,10 @@ impl Driver<'_, '_> {
             reserve_prepare_cache(&mut request, &work, std::slice::from_ref(&plan.target))?;
         }
         request.ask.threads_max = threads_max;
-        if !matches!(plan.staging.as_deref(), Some(crate::frame::worker::StagingJob::Produce { .. }))
-            && let Some(width) = work.loaded.config.runs[name].kind.command_width()
+        if !matches!(
+            plan.staging.as_deref(),
+            Some(crate::frame::worker::StagingJob::Produce { .. })
+        ) && let Some(width) = work.loaded.config.runs[name].kind.command_width()
         {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
@@ -640,8 +644,19 @@ impl Driver<'_, '_> {
             return Ok(Launching::NotRun);
         }
         prepared.plan.registration = job.grant().registration;
-        let args = crate::frame::worker_args(&WorkerPlan::Target(prepared.plan.clone()))
-            .map_err(output_fault)?;
+        let channel = crate::frame::events::worker::Channel::new(
+            self.ctx.live,
+            prepared.run.as_str(),
+            vec![prepared.plan.target.clone()],
+            prepared.plan.part.clone(),
+        );
+        let args = crate::frame::worker_args_with(
+            &WorkerPlan::Target(prepared.plan.clone()),
+            channel
+                .as_ref()
+                .map(crate::frame::events::worker::Channel::address),
+        )
+        .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);
@@ -649,10 +664,13 @@ impl Driver<'_, '_> {
                 cmd.stderr(std::process::Stdio::null());
             }
         })?;
-        let Launch::Started(started) = start else {
+        let Launch::Started(mut started) = start else {
             job.finish_unstarted("the job was cancelled before launch".into())?;
             return Ok(Launching::NotRun);
         };
+        if let Some(channel) = channel {
+            channel.observe(&mut started);
+        }
         Ok(Launching::Started(Box::new(Active {
             prepared,
             job,
@@ -672,6 +690,7 @@ impl Driver<'_, '_> {
             left_out: self.work.picked.left_out.clone(),
             selection: None,
             base: self.work.picked.base.clone(),
+            reasons: Default::default(),
         };
         let work = Work {
             picked: &picked,
@@ -809,6 +828,7 @@ impl Leaf {
         let measured = MeasuredRun::exited(receipt);
         let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;
+        packet.observe(ctx);
         record_verified(self.history, measured, &job, &packet);
         if packet.has_target() {
             Ok(LeafOutcome::Report(packet))

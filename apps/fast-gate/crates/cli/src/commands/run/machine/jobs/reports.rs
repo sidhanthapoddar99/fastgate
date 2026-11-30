@@ -80,6 +80,15 @@ impl Packet {
         })
     }
 
+    pub(super) fn observe(&self, ctx: &Ctx<'_>) {
+        if let Some(live) = ctx.live
+            && live.accepts_failures()
+            && let Some(failure) = crate::runview::failures::first_reported(&self.worker.document)
+        {
+            live.failure(self.worker.document["run_id"].as_str(), None, failure);
+        }
+    }
+
     pub(super) fn has_target(&self) -> bool {
         self.worker.document["targets"].is_array()
     }
@@ -158,6 +167,7 @@ impl Packet {
     pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
         if json {
             return Ok(Outcome::supervised(Printed {
+                run_document: None,
                 stdout: emit::bounded_json(&self.worker.document, JOB_REPORT_LIMIT)
                     .map_err(output_fault)?,
                 stderr: String::new(),
@@ -169,6 +179,7 @@ impl Packet {
             self.worker.text.push('\n');
         }
         Ok(Outcome::supervised(Printed {
+            run_document: Some(self.worker.document),
             stdout: self.worker.text,
             stderr: self.worker.diagnostics,
             exit: self.exit,
@@ -342,6 +353,7 @@ impl<'a> Reports<'a> {
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
         let printed = if ctx.json {
             Printed {
+                run_document: None,
                 exit,
                 stderr: String::new(),
                 stdout: emit::bounded_json(&doc, JOB_REPORT_LIMIT).map_err(output_fault)?,
@@ -354,6 +366,7 @@ impl<'a> Reports<'a> {
                 exit,
                 stderr: diagnostics,
                 stdout: self.text(&doc, dir),
+                run_document: Some(doc),
             }
         };
         Ok(Outcome::supervised(printed))
