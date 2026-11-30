@@ -155,7 +155,7 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
         let b_context = context(&b);
         let view = Mount::at(&b.checkout);
         assert_ne!(source.0.binding(), view.0.binding());
-        let ready = Prepared::prepare(
+        let mut ready = Prepared::prepare(
             &view,
             &later,
             b.key(&b_context, &cache),
@@ -168,7 +168,28 @@ fn a_candidate_input_set_travels_between_slots_and_still_checks_the_bytes() {
             matches!(ready.lookup(&cache, now, true).unwrap(), Lookup::Hit(pass) if pass.run_id == first.run_id),
             expected_hit
         );
+        if expected_hit {
+            refuse_held_result(&mut ready, &cache, now);
+        }
     }
+}
+
+fn refuse_held_result(ready: &mut Prepared<'_>, cache: &Cache, now: SystemTime) {
+    let began = Instant::now();
+    ready.deadline = began + Duration::from_millis(700);
+    let (entered, release) = crate::store::held::hold_receipt();
+    let error = ready.credit_hit(cache, now, true).unwrap_err();
+    entered
+        .try_recv()
+        .expect("the strong receipt reader stalled");
+    release.send(()).unwrap();
+    assert!(
+        error
+            .0
+            .contains("cache entry could not be read before the deadline"),
+        "{error:?}"
+    );
+    assert!(began.elapsed() < Duration::from_secs(2));
 }
 
 fn identity(run_id: &str) -> RunIdentity {

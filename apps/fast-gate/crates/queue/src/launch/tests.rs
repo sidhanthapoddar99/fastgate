@@ -334,9 +334,11 @@ fn assert_old_admits(old: &std::ffi::OsStr, root: &Path, run: &str) {
 fn stalled_lane_counter_refuses_startup() {
     use crate::scope::with_stalled_counter;
     let root = tempfile::tempdir().unwrap();
-    let dir = root.path();
+    let dir = root.path().join("fastgate_lane.slice");
+    std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("cgroup.events"), "populated 1\n").unwrap();
-    let stat = rustix::fs::stat(dir).unwrap();
+    let slice = Slice::from_dir(&dir).expect("lane scope");
+    let stat = rustix::fs::stat(&dir).unwrap();
     let owned = SliceOwnership::Owned {
         device: stat.st_dev,
         inode: stat.st_ino,
@@ -344,9 +346,12 @@ fn stalled_lane_counter_refuses_startup() {
     };
     let started = Instant::now();
     let result = with_stalled_counter(|| {
-        crate::bounded_io::within(Some(started + Duration::from_millis(200)), || {
-            bound_lane_scope(dir, &owned)
-        })
+        bind_lane_scope(
+            Some(&slice),
+            &owned,
+            started + Duration::from_millis(200),
+            &mut |_, _| panic!("a stalled lane must not reach the authorization journal"),
+        )
     });
     assert!(
         result

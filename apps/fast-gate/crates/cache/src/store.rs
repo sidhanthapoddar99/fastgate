@@ -1,4 +1,6 @@
 mod disk;
+#[cfg(test)]
+pub(crate) mod held;
 
 use crate::key::{Key, Snapshot, feed};
 use crate::{Input, Observation, Unkeyable, evidence};
@@ -214,14 +216,29 @@ impl Cache {
     }
 
     pub fn find(&self, key: &Key, now: SystemTime) -> Lookup {
-        if self.recheck_home().is_err() {
-            return Lookup::Miss("the cache home changed");
-        }
+        self.find_before(key, now, probe::deadline(None))
+            .unwrap_or(Lookup::Miss("the passing result could not be read"))
+    }
+
+    pub(crate) fn find_before(
+        &self,
+        key: &Key,
+        now: SystemTime,
+        deadline: Instant,
+    ) -> Result<Lookup, Unkeyable> {
         let key = key.hex();
-        let (file, bytes) = match self.directory.read(&key, MAX_RECEIPT) {
-            Ok(Some(receipt)) => receipt,
-            Ok(None) => return Lookup::Miss("no passing result for these inputs"),
-            Err(_) => return Lookup::Miss("the passing result could not be read"),
+        let found = self.read_before(key.clone(), MAX_RECEIPT, deadline)?;
+        Ok(self.verify_receipt(&key, found, now))
+    }
+
+    fn verify_receipt(
+        &self,
+        key: &str,
+        found: Option<(String, Vec<u8>)>,
+        now: SystemTime,
+    ) -> Lookup {
+        let Some((file, bytes)) = found else {
+            return Lookup::Miss("no passing result for these inputs");
         };
         let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) else {
             return Lookup::Miss("the passing result is malformed");
@@ -253,20 +270,7 @@ impl Cache {
         deadline: Instant,
     ) -> Result<Option<BTreeSet<Input>>, Unkeyable> {
         let key = format!("inputs-{}", selector.hex());
-        let directory = Arc::clone(&self.directory);
-        let home = self.home.clone();
-        let identity = self.home_identity;
-        let found = probe::within(deadline, move || {
-            if HomeIdentity::get(&home)? != identity {
-                return Err(Unkeyable("the cache home changed".into()));
-            }
-            directory
-                .read(&key, MAX_INPUT_HINT)
-                .map_err(|_| Unkeyable("the prior input set could not be read".into()))
-        })
-        .map_err(|_| {
-            Unkeyable("the prior input set could not be read before the deadline".into())
-        })??;
+        let found = self.read_before(key, MAX_INPUT_HINT, deadline)?;
         let Some((file, bytes)) = found else {
             return Ok(None);
         };
@@ -278,6 +282,32 @@ impl Cache {
             ));
         }
         Ok(Some(hint.paths))
+    }
+
+    fn read_before(
+        &self,
+        key: String,
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<Option<(String, Vec<u8>)>, Unkeyable> {
+        let directory = Arc::clone(&self.directory);
+        let home = self.home.clone();
+        let identity = self.home_identity;
+        #[cfg(test)]
+        let before_read = (limit == MAX_RECEIPT).then(held::take);
+        probe::within(deadline, move || {
+            #[cfg(test)]
+            if let Some(before_read) = before_read {
+                before_read();
+            }
+            if HomeIdentity::get(&home)? != identity {
+                return Err(Unkeyable("the cache home changed".into()));
+            }
+            directory
+                .read(&key, limit)
+                .map_err(|_| Unkeyable("the cache entry could not be read".into()))
+        })
+        .map_err(|_| Unkeyable("the cache entry could not be read before the deadline".into()))?
     }
 
     /// The supervisor publishes only after the recorded worker and its whole tree ended cleanly.

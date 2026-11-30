@@ -223,7 +223,7 @@ impl<'a> Prepared<'a> {
         }
         self.pin.recheck_grant(self.deadline)?;
         self.pin.entered().recheck_before(self.deadline)?;
-        let decision = cache.find(self.before.key(), now);
+        let decision = cache.find_before(self.before.key(), now, self.deadline)?;
         if matches!(decision, Lookup::Hit(_))
             && !self.before.unchanged(&self.again(now, self.deadline)?)
         {
