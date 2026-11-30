@@ -5,6 +5,7 @@ pub mod amount;
 pub mod check;
 pub(crate) mod checks;
 pub mod duration;
+pub mod graph;
 mod names;
 mod paths;
 pub use paths::ExternalInput;

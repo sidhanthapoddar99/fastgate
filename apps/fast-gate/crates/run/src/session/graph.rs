@@ -1,0 +1,229 @@
+//! Dependency readiness for one frozen selection. Queue handles identify submitted work.
+
+use super::{StopReason, parts::Selection};
+use crate::contract::Filter;
+use fast_gate_config::{JobId, RunGraph};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The terminal evidence a queue adapter may give the graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Completion {
+    /// A verified pass, retired tree and verified publication of any required outputs.
+    Passed,
+    Failed(StopReason),
+    NotRun,
+    Stopped,
+    /// The queue could not verify the evidence and still owns any uncertain resources.
+    Unjudged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Observation {
+    /// A verified case failure, before the worker finishes reconciliation.
+    CaseFailed,
+    Finished(Completion),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State<'a> {
+    Waiting,
+    Ready,
+    Submitted,
+    Finished(Completion),
+    Blocked(&'a JobId),
+    NotRun(StopReason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventError {
+    UnknownJob,
+    UnexpectedEvent,
+}
+
+enum Phase<H> {
+    Pending,
+    Submitted(H),
+    CaseFailed(H),
+    Finished(Completion),
+}
+
+enum Move<H> {
+    Submit(H),
+    SubmitFailed,
+    Observe(H, Observation),
+}
+
+impl<H: Eq> Phase<H> {
+    fn advance(&mut self, event: Move<H>) -> Result<(), EventError> {
+        use Observation::{CaseFailed, Finished};
+        let next = match (&*self, event) {
+            (Self::Pending, Move::Submit(handle)) => Self::Submitted(handle),
+            (Self::Pending, Move::SubmitFailed) => Self::Finished(Completion::Unjudged),
+            (Self::Submitted(owned), Move::Observe(handle, CaseFailed)) if *owned == handle => {
+                Self::CaseFailed(handle)
+            }
+            (Self::Submitted(owned), Move::Observe(handle, Finished(result)))
+                if *owned == handle =>
+            {
+                Self::Finished(result)
+            }
+            (Self::CaseFailed(owned), Move::Observe(handle, Finished(result)))
+                if *owned == handle
+                    && !matches!(result, Completion::Passed | Completion::NotRun) =>
+            {
+                Self::Finished(result)
+            }
+            _ => return Err(EventError::UnexpectedEvent),
+        };
+        *self = next;
+        Ok(())
+    }
+}
+
+struct Node<H> {
+    needs: BTreeSet<JobId>,
+    phase: Phase<H>,
+}
+
+enum Admission {
+    Open,
+    Closed(StopReason),
+}
+
+/// Owns the selected dependency graph and fail-fast policy. The queue owns resource admission.
+pub struct Graph<H> {
+    jobs: BTreeMap<JobId, Node<H>>,
+    admission: Admission,
+    fail_fast: bool,
+}
+
+impl<H: Eq> Graph<H> {
+    /// Select the executable leaves and share each named preparation job across the selection.
+    /// An unknown executable target is returned by name.
+    pub fn select(
+        graph: &RunGraph,
+        targets: &[String],
+        filter: Option<&Filter>,
+        fail_fast: bool,
+    ) -> Result<Self, String> {
+        let mut jobs = BTreeMap::new();
+        for target in targets {
+            let leaves = graph.leaves(target).ok_or_else(|| target.clone())?;
+            for leaf in leaves {
+                if let JobId::Part { name, .. } = &leaf.id
+                    && matches!(Selection::for_part(name, filter), Selection::Excluded)
+                {
+                    continue;
+                }
+                for step in &leaf.needs {
+                    jobs.entry(step.clone()).or_insert_with(|| Node {
+                        needs: BTreeSet::new(),
+                        phase: Phase::Pending,
+                    });
+                }
+                jobs.insert(
+                    leaf.id.clone(),
+                    Node {
+                        needs: leaf.needs.clone(),
+                        phase: Phase::Pending,
+                    },
+                );
+            }
+        }
+        Ok(Self {
+            jobs,
+            admission: Admission::Open,
+            fail_fast,
+        })
+    }
+
+    pub fn state(&self, id: &JobId) -> Option<State<'_>> {
+        let node = self.jobs.get(id)?;
+        Some(match node.phase {
+            Phase::Pending => self.pending(node),
+            Phase::Submitted(_) | Phase::CaseFailed(_) => State::Submitted,
+            Phase::Finished(result) => State::Finished(result),
+        })
+    }
+
+    fn pending<'a>(&'a self, node: &'a Node<H>) -> State<'a> {
+        let mut ready = true;
+        for need in &node.needs {
+            match self.jobs[need].phase {
+                Phase::Finished(Completion::Passed) => {}
+                Phase::Finished(_) | Phase::CaseFailed(_) => return State::Blocked(need),
+                _ => ready = false,
+            }
+        }
+        match self.admission {
+            Admission::Closed(reason) => State::NotRun(reason),
+            Admission::Open if ready => State::Ready,
+            Admission::Open => State::Waiting,
+        }
+    }
+
+    /// Publish every ready node. Submission returns an exact handle before waiting for a grant.
+    /// On a submit error, the caller must close its queue invocation to settle outstanding jobs.
+    pub fn submit_ready<E>(
+        &mut self,
+        mut submit: impl FnMut(&JobId) -> Result<H, E>,
+    ) -> Result<(), E> {
+        let ready: Vec<_> = self
+            .jobs
+            .keys()
+            .filter(|id| self.state(id) == Some(State::Ready))
+            .cloned()
+            .collect();
+        for id in ready {
+            let phase = &mut self.jobs.get_mut(&id).expect("a selected job").phase;
+            let result = submit(&id);
+            let event = match result {
+                Ok(handle) => Move::Submit(handle),
+                Err(error) => {
+                    phase
+                        .advance(Move::SubmitFailed)
+                        .expect("a ready job is pending");
+                    self.stop(StopReason::CouldNotRun);
+                    return Err(error);
+                }
+            };
+            phase.advance(event).expect("a ready job is pending");
+        }
+        Ok(())
+    }
+
+    /// An accepted failure can request a queue close at the exact observed registration.
+    /// Only the first such request is returned.
+    pub fn observe(
+        &mut self,
+        id: &JobId,
+        handle: H,
+        event: Observation,
+    ) -> Result<Option<StopReason>, EventError> {
+        let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
+        node.phase.advance(Move::Observe(handle, event))?;
+        let failure = match event {
+            Observation::CaseFailed => Some(StopReason::CaseFailure),
+            Observation::Finished(Completion::Failed(reason)) => Some(reason),
+            Observation::Finished(
+                Completion::Stopped | Completion::NotRun | Completion::Unjudged,
+            ) => Some(StopReason::CouldNotRun),
+            Observation::Finished(Completion::Passed) => None,
+        };
+        Ok(failure.and_then(|reason| self.stop(reason)))
+    }
+
+    fn stop(&mut self, reason: StopReason) -> Option<StopReason> {
+        if matches!(self.admission, Admission::Open)
+            && (self.fail_fast || reason != StopReason::CaseFailure)
+        {
+            self.admission = Admission::Closed(reason);
+            Some(reason)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

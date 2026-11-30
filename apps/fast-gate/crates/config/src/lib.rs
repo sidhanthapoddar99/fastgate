@@ -18,6 +18,7 @@ pub mod view;
 
 pub use build::amount::{self, Amount};
 pub use build::checks::Check;
+pub use build::graph::{JobId, RunGraph};
 pub use build::resolve::Config;
 pub use build::runs::{
     CargoTest, CargoTestScope, DEFAULT_TIMEOUT, Nextest, Run, RunKind, RustBuild, RustTargets,

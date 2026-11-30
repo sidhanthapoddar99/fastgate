@@ -8,6 +8,7 @@
 
 mod around;
 mod fail_fast;
+pub mod graph;
 mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;

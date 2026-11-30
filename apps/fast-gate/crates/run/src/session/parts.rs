@@ -87,14 +87,14 @@ pub(super) fn run(
     report
 }
 
-enum Selection {
+pub(super) enum Selection {
     All,
     Case(Filter),
     Excluded,
 }
 
 impl Selection {
-    fn for_part(part: &str, filter: Option<&Filter>) -> Self {
+    pub(super) fn for_part(part: &str, filter: Option<&Filter>) -> Self {
         let Some(Filter::Case(id)) = filter else {
             return Self::All;
         };
