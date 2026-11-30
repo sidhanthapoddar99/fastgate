@@ -3,13 +3,14 @@
 use super::*;
 use crate::common::interrupt::RefusedStop;
 use crate::common::{code, stderr, stdout};
+use fast_gate_queue::RunId;
 use serde_json::Value;
 use std::time::Duration;
 
 #[test]
 fn an_interrupt_during_owned_setup_never_spawns_the_payload() {
     use crate::common::interrupt::interrupt_at_barrier;
-    use fast_gate_queue::{RunId, Store, TreeState};
+    use fast_gate_queue::{Store, TreeState};
     use std::os::unix::fs::PermissionsExt;
 
     if crate::common::guard_off() {
@@ -75,13 +76,14 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     );
 }
 
+const PENDING_SCOPE_RUN: &str = "pending-scope";
 const PENDING_SCOPE_ARGS: &[&str] = &[
     "queue",
     "exec",
     "--json",
     "--edit",
     "--run",
-    "pending-scope",
+    PENDING_SCOPE_RUN,
     "--memory",
     "64MiB",
 ];
@@ -140,13 +142,10 @@ fn await_scope_probe(fx: &RefusedStop) {
     }
 }
 
-fn scope_probe_retired(fx: &RefusedStop) -> String {
-    use fast_gate_queue::{RunId, TreeState};
-
+fn scope_probe_ack(fx: &RefusedStop, run: &RunId) -> String {
     let store = fx.store();
-    let run = RunId::new("pending-scope").expect("run ID");
     let record = store
-        .launch_record(&run)
+        .launch_record(run)
         .expect("launch lookup")
         .expect("record");
     let ack = store
@@ -154,25 +153,31 @@ fn scope_probe_retired(fx: &RefusedStop) -> String {
         .join("launch")
         .join(record.ack.expect("acknowledgement"));
     let end = Instant::now() + Duration::from_secs(4);
-    let terminal = loop {
+    loop {
         let text = std::fs::read_to_string(&ack).expect("read acknowledgement");
         if let Some(line) = text
             .lines()
             .find(|line| *line == "cancelled" || line.starts_with("failed "))
         {
-            break line.to_owned();
+            return line.to_owned();
         }
         assert!(Instant::now() < end, "scope polling did not finish: {text}");
         std::thread::sleep(Duration::from_millis(20));
-    };
+    }
+}
+
+fn assert_scope_probe_retired(fx: &RefusedStop, run: &RunId) {
+    use fast_gate_queue::TreeState;
+
+    let store = fx.store();
     assert!(!fx.sample.dir.path().join("scope-payload-ran").exists());
     assert!(
-        fx.assert_retirement_pending(&run) > 0,
+        fx.assert_retirement_pending(run) > 0,
         "an unproved slice stays charged"
     );
 
     let end = Instant::now() + Duration::from_secs(5);
-    while store.tree(&run).expect("tree") != TreeState::Exited {
+    while store.tree(run).expect("tree") != TreeState::Exited {
         assert!(
             Instant::now() < end,
             "the cleaner did not retire the owned slice"
@@ -180,7 +185,6 @@ fn scope_probe_retired(fx: &RefusedStop) -> String {
         store.cleanup();
         std::thread::sleep(Duration::from_millis(20));
     }
-    terminal
 }
 
 #[test]
@@ -203,12 +207,14 @@ fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
         "{limit}"
     );
     assert_eq!(starter.ends(Duration::from_secs(24)), Some(3));
-    let terminal = scope_probe_retired(&fx);
+    let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
+    let terminal = scope_probe_ack(&fx, &run);
     assert!(began.elapsed() < Duration::from_secs(28), "{terminal}");
     assert!(
         terminal == "cancelled" || terminal.contains("start deadline expired"),
         "{terminal}"
     );
+    assert_scope_probe_retired(&fx, &run);
 }
 
 #[test]
@@ -219,10 +225,12 @@ fn a_cancel_mark_stops_missing_scope_invocation_probes() {
     let fx = pending_scope();
     let mut starter = start_pending_scope(&fx, &[]);
     await_scope_probe(&fx);
-    let cancel = fx.sample.run(&["queue", "cancel", "pending-scope"]);
+    let cancel = fx.sample.run(&["queue", "cancel", PENDING_SCOPE_RUN]);
     assert_eq!(code(&cancel), 0, "{}", stderr(&cancel));
     assert_eq!(starter.ends(Duration::from_secs(6)), Some(3));
-    assert_eq!(scope_probe_retired(&fx), "cancelled");
+    let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
+    assert_eq!(scope_probe_ack(&fx, &run), "cancelled");
+    assert_scope_probe_retired(&fx, &run);
 }
 
 #[test]
@@ -241,13 +249,15 @@ fn foreground_interrupt_stops_missing_scope_invocation_probes() {
         &fx.sample.dir.path().join("scope-probed"),
     );
     assert_eq!(code(&out), 130, "{}", stdout(&out));
-    assert_eq!(scope_probe_retired(&fx), "cancelled");
+    let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
+    assert_eq!(scope_probe_ack(&fx, &run), "cancelled");
+    assert_scope_probe_retired(&fx, &run);
 }
 
 #[test]
 fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
     use crate::common::interrupt::interrupt_when_ready;
-    use fast_gate_queue::{RunId, Store, TreeState};
+    use fast_gate_queue::{Store, TreeState};
 
     let s = sample();
     let out = interrupt_when_ready(
@@ -286,7 +296,6 @@ fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
 #[test]
 fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
     use crate::common::interrupt::interrupt_when_ready;
-    use fast_gate_queue::RunId;
 
     if crate::common::guard_off() {
         return;
