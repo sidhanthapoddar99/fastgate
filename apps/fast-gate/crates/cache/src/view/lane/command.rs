@@ -25,7 +25,7 @@ use std::{
     ffi::OsString,
     path::{Component, Path},
     process::Stdio,
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub struct CommandRecipe<'a> {
@@ -401,6 +401,7 @@ impl CommandRecording<'_, '_> {
         input: &str,
         interrupt: &Interrupt,
         source_old_enough: bool,
+        runtime: Duration,
     ) -> fast_gate_diag::Result<CommandResult> {
         let grant = self.prepared.source.grant;
         if !job.matches_target(
@@ -430,8 +431,9 @@ impl CommandRecording<'_, '_> {
                 published: false,
             });
         };
+        let cutoff = MonotonicDeadline::after(runtime).unwrap_or(self.launch.cutoff());
         let authorized = grant.authorize_launch(self.launch);
-        let retired = job.retire_observed(*started, interrupt, |_| {})?;
+        let retired = job.retire_until(*started, interrupt, cutoff)?;
         let finished = retired.finished();
         let (exit, verdict) = command_verdict(finished, authorized.is_ok(), interrupt.requested());
         let wall_ms = finished.wall_ms;

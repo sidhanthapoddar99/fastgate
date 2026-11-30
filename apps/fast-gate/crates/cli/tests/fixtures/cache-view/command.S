@@ -15,6 +15,8 @@ _start:
         je literal_probe
         cmpb $97, (%rsi)               /* affinity probe */
         je affinity_probe
+        cmpb $104, (%rsi)              /* protected runtime cap probe */
+        je wait_for_retirement
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
@@ -66,6 +68,8 @@ error:
 done:
         movl $60, %eax                  /* exit */
         syscall
+wait_for_retirement:
+        jmp wait_for_retirement
 affinity_probe:
         subq $128, %rsp
         movl $204, %eax                 /* sched_getaffinity */

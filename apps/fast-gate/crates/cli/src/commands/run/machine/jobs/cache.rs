@@ -17,7 +17,7 @@ use std::{
     ffi::OsString,
     num::NonZeroU64,
     path::{Path, PathBuf},
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub(super) fn attempt(
@@ -64,6 +64,7 @@ struct Eligible<'a> {
     policy: NativePolicy,
     env: BTreeMap<OsString, OsString>,
     settings: Vec<u8>,
+    timeout: Duration,
 }
 
 impl<'a> Eligible<'a> {
@@ -98,6 +99,7 @@ impl<'a> Eligible<'a> {
             policy,
             env,
             settings: format!("{run:?}").into_bytes(),
+            timeout: run.timeout,
         })
     }
 }
@@ -228,7 +230,13 @@ impl Prepared {
         let job = admitted
             .take()
             .expect("the sealed execution owns its admitted job");
-        let result = recording.run_job(job, input, driver.interrupt, self.files.old_enough(now))?;
+        let result = recording.run_job(
+            job,
+            input,
+            driver.interrupt,
+            self.files.old_enough(now),
+            command.timeout,
+        )?;
         Ok(Some(report::Result {
             decision: if result.published {
                 Decision::Miss

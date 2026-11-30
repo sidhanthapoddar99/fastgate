@@ -127,11 +127,12 @@ impl Started {
 
     pub(super) fn wait_job(
         self,
+        cutoff: Option<MonotonicDeadline>,
         interrupt: Option<&super::Interrupt>,
         observe: impl FnMut(&Path),
     ) -> fast_gate_diag::Result<Finished> {
         self.wait_with(
-            None,
+            cutoff,
             || interrupt.is_some_and(super::Interrupt::requested),
             observe,
             ReceiptOwner::Job,
