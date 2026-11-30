@@ -2,6 +2,7 @@
 
 mod deep;
 mod edges;
+mod membership;
 mod rules;
 mod run;
 mod shared;

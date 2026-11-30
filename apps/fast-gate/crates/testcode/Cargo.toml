@@ -24,7 +24,9 @@ tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
 
 [dev-dependencies]
+syn.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
