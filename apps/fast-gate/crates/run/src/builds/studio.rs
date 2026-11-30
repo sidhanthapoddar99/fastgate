@@ -206,10 +206,7 @@ mod tests {
             "--target-dir",
             expected.to_str().unwrap(),
         ]);
-        assert_eq!(
-            env.lines().take(2).collect::<Vec<_>>(),
-            vec![ram.to_str().unwrap(); 2]
-        );
+        assert_eq!(env.lines().take(2).collect::<Vec<_>>(), vec![""; 2]);
         assert!(env.ends_with(&format!("--target-dir\n{}\n", ram.display())));
         assert!(marker.exists());
         fs::remove_file(&marker).expect("clear fixture marker");

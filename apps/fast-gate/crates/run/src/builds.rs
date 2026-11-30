@@ -37,15 +37,22 @@ impl Placement {
         }
     }
 
-    pub(crate) fn environment(&self) -> Vec<(String, String)> {
-        match self {
-            Self::Disk(_) | Self::Mixed => Vec::new(),
-            Self::Ram(path) => [TARGET, BUILD]
-                .into_iter()
-                .map(|key| (key.into(), path.to_string_lossy().into_owned()))
-                .collect(),
-            Self::RamBuildDir(path) => vec![(BUILD.into(), path.to_string_lossy().into_owned())],
-        }
+    /// Cargo CLI overrides affect this invocation without reaching the tests it runs.
+    pub(crate) fn cargo_command(&self, mut args: Vec<String>) -> Vec<String> {
+        let flags = match self {
+            Self::Disk(_) | Self::Mixed => return args,
+            Self::Ram(path) => vec!["--target-dir".into(), path.to_string_lossy().into_owned()],
+            Self::RamBuildDir(path) => {
+                let value = toml::Value::String(path.to_string_lossy().into_owned());
+                vec!["--config".into(), format!("build.build-dir={value}")]
+            }
+        };
+        let before_harness = args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len());
+        args.splice(before_harness..before_harness, flags);
+        args
     }
 }
 
@@ -256,24 +263,35 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         fs::create_dir(&cache).expect("cache");
         let mut run = runner();
 
-        assert!(
-            placement(root, &run, Err("disabled"))
-                .environment()
-                .is_empty()
+        let args = || {
+            vec![
+                "cargo".into(),
+                "test".into(),
+                "--".into(),
+                "--ignored".into(),
+            ]
+        };
+        assert_eq!(
+            placement(root, &run, Err("disabled")).cargo_command(args()),
+            args()
         );
         let placed = placement(root, &run, Ok(&cache));
-        let env = placed.environment();
-        assert_eq!(env.len(), 2, "{placed:?}");
-        assert_eq!(env[0].1, env[1].1);
+        let command = placed.cargo_command(args());
+        assert_eq!(command[2], "--target-dir");
+        assert!(Path::new(&command[3]).starts_with(&cache));
+        assert_eq!(&command[4..], &["--", "--ignored"]);
         assert_eq!(placed, placement(root, &run, Ok(&cache)));
         let RunKind::CargoTest(settings) = &mut run.kind else {
             unreachable!()
         };
         settings.target_dir = Some("final".into());
-        let env = placement(root, &run, Ok(&cache)).environment();
-        assert_eq!(env.len(), 1);
-        assert_eq!(env[0].0, BUILD);
+        let command = placement(root, &run, Ok(&cache)).cargo_command(args());
+        assert_eq!(command[2], "--config");
+        assert!(command[3].starts_with("build.build-dir="));
         run.env.insert(BUILD.into(), "/some/custom/target".into());
-        assert!(placement(root, &run, Ok(&cache)).environment().is_empty());
+        assert_eq!(
+            placement(root, &run, Ok(&cache)).cargo_command(args()),
+            args()
+        );
     }
 }

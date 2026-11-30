@@ -97,6 +97,7 @@ pub(super) fn run(
         width: t.share.width(),
         priorities: req.priorities.get(t.name).unwrap_or(&none),
         launcher: &launcher,
+        cargo_placement: route.cargo_placement(),
     };
     progress(Event::Start(t.name));
     let started = Instant::now();
@@ -205,9 +206,16 @@ impl Route {
         }
     }
 
+    fn cargo_placement(&self) -> Option<&Placement> {
+        match self {
+            Self::Native(placement) => Some(placement),
+            Self::Studio(_) => None,
+        }
+    }
+
     fn environment(&self) -> Vec<(String, String)> {
         match self {
-            Self::Native(placement) => placement.environment(),
+            Self::Native(_) => Vec::new(),
             Self::Studio(entry) => entry.environment().to_vec(),
         }
     }
@@ -314,4 +322,86 @@ pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
         format!("target `{name}` was asked for, but the config has no run for it"),
     );
     faulted(name, req.dir.path().join(format!("{name}.log")), d)
+}
+
+#[cfg(test)]
+mod cargo_placement_tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    #[test]
+    fn independent_nested_cargo_fixtures_keep_their_own_targets() {
+        let fixture = tempfile::tempdir_in("/dev/shm").expect("fixture tmpfs");
+        let root = fixture.path();
+        for (name, source) in [
+            (
+                "first",
+                "#[test] fn first() { println!(\"proof-of-first\"); }",
+            ),
+            (
+                "second",
+                "#[test] fn second() { println!(\"proof-of-second\"); }",
+            ),
+        ] {
+            let nested = root.join(name);
+            fs::create_dir_all(nested.join("src")).expect("nested crate");
+            fs::write(
+                nested.join("Cargo.toml"),
+                "[package]\nname = 'same-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+            )
+            .expect("nested manifest");
+            fs::write(nested.join("src/lib.rs"), source).expect("nested sources");
+        }
+        fs::create_dir(root.join("src")).expect("outer sources");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = 'outer-fixture'\nedition = '2024'\n",
+        )
+        .expect("outer manifest");
+        fs::write(
+            root.join("src/lib.rs"),
+            r#"
+#[test]
+fn nested_cargo() {
+    use std::{path::Path, process::Command};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["first", "second"] {
+        let nested = root.join(name);
+        let output = Command::new(env!("CARGO"))
+            .args(["test", "--offline", "--quiet", "--", "--nocapture"])
+            .current_dir(&nested)
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("proof-of-{name}")));
+        assert!(nested.join("target/debug").is_dir(), "nested Cargo used a foreign target");
+    }
+}
+"#,
+        )
+        .expect("code that invokes both nested workers");
+        let ram = root.join("ram").join("outer");
+        let route = Route::Native(Placement::Ram(ram.clone()));
+        let base = ["cargo", "test", "--offline", "--quiet"]
+            .map(String::from)
+            .to_vec();
+        let argv = route
+            .cargo_placement()
+            .expect("managed route")
+            .cargo_command(base);
+        let output = Command::new(env!("CARGO"))
+            .args(&argv[1..])
+            .current_dir(root)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_BUILD_BUILD_DIR")
+            .envs(route.environment())
+            .output()
+            .expect("outer Cargo");
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            ram.join("debug").is_dir(),
+            "the outer target uses the admitted placement"
+        );
+    }
 }
