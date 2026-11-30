@@ -1,55 +1,60 @@
 //! The floor while a run works: its command is ended when available memory falls below the floor,
 //! or cannot be read, after the run was admitted.
 
-use super::{helper, serial};
+use super::{held, helper, serial};
 use fast_gate_queue::{Class, Ended, Launch, Wait};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Runs `sleep 30` under a lease whose watch reads `meminfo`, and once the command runs, lets
-/// `change` alter that file. Returns how the run ended and how long it took.
-fn run_then(dir: &Path, change: impl FnOnce(&Path) + Send + 'static) -> (Ended, Duration) {
+/// Hold a live payload on a channel until the floor retires it.
+fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Ended {
+    use fast_gate_queue::machine::procs::exited_within;
     let meminfo = dir.join("meminfo");
     std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("32 GiB free");
     let mut q = helper::queue(dir);
     q.meminfo = meminfo.clone();
     let request = helper::request("r", "p", Class::Suite, 1);
     let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("a lease");
-    let ready = dir.join("payload-started");
+    let natural = dir.join("normal-exit");
+    let (gate, input) = held::Gate::new();
     let payload = [
-        "sh".into(),
+        "/bin/bash".into(),
         "-c".into(),
-        r#": > "$1" && exec sleep 30"#.into(),
+        format!("{}\n: > \"$1\"", held::hold_script()).into(),
         "floor-fixture".into(),
-        ready.clone().into_os_string(),
+        natural.clone().into_os_string(),
     ];
-    let Launch::Started(started) = lease.launch(&payload, |_| {}).expect("launch") else {
+    let Launch::Started(started) = lease
+        .launch(&payload, |cmd| {
+            cmd.stdin(input);
+        })
+        .expect("launch")
+    else {
         panic!("no cancel was asked for");
     };
-    let watcher = std::thread::spawn(move || {
-        // The launch record can say Running while the payload is still gated.
-        let end = Instant::now() + Duration::from_secs(20);
-        while !ready.is_file() {
-            assert!(
-                Instant::now() < end,
-                "the payload never wrote its start marker"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let began = Instant::now();
-        change(&meminfo);
-        began
-    });
-    let finished = started.wait().expect("the run ends");
-    let began = watcher.join().expect("the watcher");
-    (finished.ended, began.elapsed())
+    let mut run = helper::HeldLaunch::new(started, gate);
+    let proof = run.gate.ready();
+    change(&meminfo);
+    // The watchdog cannot make a retirement pass. If the launcher stays live, unwind
+    // closes the fixture channel and reaps the launcher.
+    assert_eq!(
+        exited_within(&proof.launcher, Duration::from_secs(15)),
+        Ok(true),
+        "the floor did not retire the live payload"
+    );
+    let ended = run.wait().expect("the run ends").ended;
+    assert!(
+        !natural.exists(),
+        "the payload reached its normal exit: {ended:?}"
+    );
+    ended
 }
 
 #[test]
 fn a_drop_below_the_floor_after_admission_stops_the_run() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
-    let (ended, took) = run_then(dir.path(), |m| {
+    let ended = run_then(dir.path(), |m| {
         let next = m.with_extension("next");
         std::fs::write(&next, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
         std::fs::rename(next, m).expect("replace the reading");
@@ -58,22 +63,17 @@ fn a_drop_below_the_floor_after_admission_stops_the_run() {
         panic!("{ended:?}");
     };
     assert!(why.contains("below the floor of 1.0 GiB"), "{why}");
-    assert!(
-        took < Duration::from_secs(10),
-        "stopped at once, not after 30 s: {took:?}"
-    );
 }
 
 #[test]
 fn an_unreadable_reading_stops_the_run() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
-    let (ended, took) = run_then(dir.path(), |m| std::fs::remove_file(m).expect("rm"));
+    let ended = run_then(dir.path(), |m| std::fs::remove_file(m).expect("rm"));
     let Ended::Retired(why) = ended else {
         panic!("{ended:?}");
     };
     assert!(why.contains("could not be read"), "{why}");
-    assert!(took < Duration::from_secs(10), "{took:?}");
 }
 
 #[test]
