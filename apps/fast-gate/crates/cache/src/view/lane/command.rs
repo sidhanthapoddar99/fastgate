@@ -7,7 +7,7 @@ use super::paths::Checkout;
 use super::{LaneSource, unavailable};
 use crate::view::{Reads, RecipeKey};
 use crate::{Cache, Candidate, Context, Input, Lookup, Prepared, Unkeyable, key::feed};
-use fast_gate_observe::{MOUNTED_TRACE, Recorder, RunIdentity};
+use fast_gate_observe::{Recorder, RunIdentity};
 use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending};
 use fast_gate_queue::{Ended, Launch, Lease};
 use sha2::{Digest, Sha256};
@@ -157,12 +157,7 @@ impl PreparedCommand<'_> {
 
     /// A whole command without a report passes on a clean exit and a complete live trace.
     /// The caller cannot attach a trace, verdict or completion from another execution.
-    pub fn execute(
-        self,
-        lease: &mut Lease,
-        fifo: &Path,
-        deadline: Instant,
-    ) -> Result<Candidate, Unkeyable> {
+    pub fn execute(self, lease: &mut Lease, deadline: Instant) -> Result<Candidate, Unkeyable> {
         let deadline = deadline.min(self.source.deadline);
         if lease.registration() != *self.source.grant.registration() {
             return Err(Unkeyable(
@@ -194,7 +189,7 @@ impl PreparedCommand<'_> {
                 .filter_map(|key| key.to_str().map(str::to_owned)),
         );
         let trace = recorder
-            .begin_mounted(Some(deadline), fifo)
+            .begin(Some(deadline))
             .map_err(unavailable)?
             .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
         let mut launch = self.launch(&program, &trace, deadline)?;
@@ -246,6 +241,7 @@ impl PreparedCommand<'_> {
             .grant
             .mount_request_before(self.source.shm, deadline)
             .map_err(unavailable)?;
+        let (writer, tracer) = trace.inherited_output();
         Pending::new(
             &Command {
                 helper: self.recipe.helper,
@@ -257,11 +253,9 @@ impl PreparedCommand<'_> {
                 args: &self.args,
                 environment: self.checked.recipe.context().environment,
                 machine: self.recipe.machine,
-                trace_pipe: trace
-                    .mount_from()
-                    .map(|from| (from, Path::new(MOUNTED_TRACE))),
+                trace_output: Some(writer),
             },
-            &trace.prefix(),
+            &tracer,
         )
         .map_err(unavailable)
     }
@@ -281,11 +275,12 @@ fn start(
     deadline: Instant,
 ) -> Result<Box<fast_gate_queue::launch::Started>, Unkeyable> {
     let stdin = launch.take_stdin().map_err(unavailable)?;
+    let stderr = launch.take_stderr();
     match grant.launch_before(
         lease,
         launch.argv(),
         |cmd| {
-            cmd.stdin(stdin).stdout(Stdio::null()).stderr(Stdio::null());
+            cmd.stdin(stdin).stdout(Stdio::null()).stderr(stderr);
         },
         deadline,
     ) {

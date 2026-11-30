@@ -9,14 +9,13 @@ use classification::Classifier;
 use std::{
     collections::BTreeMap,
     io,
-    os::fd::{AsRawFd, OwnedFd},
-    path::{Path, PathBuf},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
 const FINALIZATION_BUDGET: Duration = Duration::from_secs(2);
 const STRACE: &str = "/usr/bin/strace";
-pub const MOUNTED_TRACE: &str = "/fast-gate-trace";
 const SYSCALLS: &str = concat!(
     "%file,%process,mmap,mmap2,getdents,getdents64,pipe,pipe2,read,readv,pread64,preadv,preadv2,",
     "%network,%ipc,mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
@@ -77,23 +76,6 @@ impl Recorder {
 
     /// A missing tracer can leave the normal workload runnable, but the result cannot get a key.
     pub fn begin(&mut self, deadline: Option<Instant>) -> io::Result<Option<Trace>> {
-        self.begin_with_pipe(deadline, None)
-    }
-
-    /// Use a kernel pipe with a mountable name in the supervisor's private scratch.
-    pub fn begin_mounted(
-        &mut self,
-        deadline: Option<Instant>,
-        fifo: &Path,
-    ) -> io::Result<Option<Trace>> {
-        self.begin_with_pipe(deadline, Some(fifo))
-    }
-
-    fn begin_with_pipe(
-        &mut self,
-        deadline: Option<Instant>,
-        fifo: Option<&Path>,
-    ) -> io::Result<Option<Trace>> {
         if self
             .evidence
             .unkeyable
@@ -116,12 +98,7 @@ impl Recorder {
             .working_dir
             .as_ref()
             .unwrap_or(&self.classifier.policy.root);
-        match Trace::start(
-            cwd.clone(),
-            self.scratch.clone(),
-            self.payload.clone(),
-            fifo,
-        ) {
+        match Trace::start(cwd.clone(), self.scratch.clone(), self.payload.clone()) {
             Ok(trace) => {
                 self.started += 1;
                 Ok(Some(trace))
@@ -227,7 +204,6 @@ fn contradictory_presence(evidence: &Evidence) -> bool {
 pub struct Trace {
     writer: OwnedFd,
     reader: bounded::TraceReader,
-    fifo: Option<NamedPipe>,
 }
 
 impl Trace {
@@ -235,32 +211,25 @@ impl Trace {
         root: PathBuf,
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
-        fifo: Option<&Path>,
     ) -> io::Result<Self> {
-        let fifo = fifo.map(NamedPipe::create).transpose()?;
-        let (writer, reader) = bounded::TraceReader::start(
-            root,
-            scratch,
-            payload,
-            fifo.as_ref().map(|pipe| pipe.0.as_path()),
-        )?;
-        Ok(Self {
-            writer,
-            reader,
-            fifo,
-        })
+        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload)?;
+        Ok(Self { writer, reader })
     }
 
     pub fn prefix(&self) -> Vec<String> {
-        let output = if self.fifo.is_some() {
-            MOUNTED_TRACE.to_owned()
-        } else {
-            format!(
-                "/proc/{}/fd/{}",
-                std::process::id(),
-                self.writer.as_raw_fd()
-            )
-        };
+        Self::prefix_to(&format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            self.writer.as_raw_fd()
+        ))
+    }
+
+    /// The protected supervisor attaches this exact writer to strace's inherited stderr.
+    pub fn inherited_output(&self) -> (BorrowedFd<'_>, Vec<String>) {
+        (self.writer.as_fd(), Self::prefix_to("/proc/self/fd/2"))
+    }
+
+    fn prefix_to(output: &str) -> Vec<String> {
         [
             STRACE,
             "-f",
@@ -273,7 +242,7 @@ impl Trace {
             "-e",
             &format!("trace={SYSCALLS}"),
             "-o",
-            &output,
+            output,
             "--",
         ]
         .into_iter()
@@ -281,36 +250,10 @@ impl Trace {
         .collect()
     }
 
-    pub fn mount_from(&self) -> Option<&Path> {
-        self.fifo.as_ref().map(|pipe| pipe.0.as_path())
-    }
-
     fn finish(self, until: Instant) -> io::Result<trace::Parsed> {
-        let Self {
-            writer,
-            reader,
-            fifo: _fifo,
-        } = self;
+        let Self { writer, reader } = self;
         drop(writer);
         reader.finish(until)
-    }
-}
-
-struct NamedPipe(PathBuf);
-
-impl NamedPipe {
-    fn create(path: &Path) -> io::Result<Self> {
-        nix::unistd::mkfifo(
-            path,
-            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
-        )?;
-        Ok(Self(path.to_owned()))
-    }
-}
-
-impl Drop for NamedPipe {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
     }
 }
 

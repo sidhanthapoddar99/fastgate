@@ -13,7 +13,7 @@ use std::{
     fs::File,
     num::{NonZeroU16, NonZeroU64},
     os::{
-        fd::OwnedFd,
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{fs::DirBuilderExt, net::UnixStream},
     },
     time::Instant,
@@ -36,6 +36,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let metadata = identity("fuse-metadata");
     let duplex = identity("fuse-duplex");
     let held = identity("fuse-stalled-ready");
+    let wrong_trace = identity("fuse-wrong-trace");
     let changed_machine = identity("fuse-changed-machine");
     let mut writer = reserve(&queue, &f, &first);
     let second_id = RunId::new(&second.run_id).unwrap();
@@ -126,10 +127,11 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let held_id = RunId::new(&held.run_id).unwrap();
     let meta_id = RunId::new(&metadata.run_id).unwrap();
     let changed_id = RunId::new(&changed_machine.run_id).unwrap();
+    let trace_id = RunId::new(&wrong_trace.run_id).unwrap();
     pins.publish(
         &generation,
         &registration,
-        [second_id, duplex_id, held_id, meta_id, changed_id],
+        [second_id, duplex_id, held_id, meta_id, changed_id, trace_id],
     )
     .unwrap();
     let mut reader = reserve(&queue, &f, &second);
@@ -202,6 +204,16 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),
         &recipe(&context, &helper, &argv(), &wrong_machine),
+    );
+    drop(reader);
+    pins.reader_retired(&generation, &reader_id).unwrap();
+    let mut reader = reserve(&queue, &f, &wrong_trace);
+    let reader_id = reader.registration();
+    pins.start_reader(&generation, reader_id.clone()).unwrap();
+    deny_replaced_trace(
+        &mut reader,
+        &publication.claim(&pins, &reader_id).unwrap(),
+        &recipe(&context, &helper, &argv(), &machine),
     );
     drop(reader);
     pins.reader_retired(&generation, &reader_id).unwrap();
@@ -298,15 +310,15 @@ fn verify_command(
         matches!(prepare().credit_hit(now, true).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
     );
     let deadline = Instant::now() + Duration::from_secs(15);
-    let fifo = f.dir.path().join("trace-pipe");
     let other = identity(&format!("{}-unrelated", run.run_id));
     let mut unrelated = reserve(&f.queue(), f, &other);
-    let why = prepare()
-        .execute(&mut unrelated, &fifo, deadline)
-        .unwrap_err();
+    let why = prepare().execute(&mut unrelated, deadline).unwrap_err();
     assert!(why.0.contains("another queue lease"), "{why:?}");
-    reject_wrong_target(&source, lease, run, recipe, inputs, &cache, &fifo);
-    let why = prepare().execute(lease, &fifo, deadline).unwrap_err();
+    reject_wrong_target(&source, lease, run, recipe, inputs, &cache);
+    let old_trace_name = f.dir.path().join("trace-pipe");
+    fs::write(&old_trace_name, b"foreign entry").unwrap();
+    let why = prepare().execute(lease, deadline).unwrap_err();
+    assert_eq!(fs::read(old_trace_name).unwrap(), b"foreign entry");
     assert!(why.0.contains("unbound ambient"), "{why:?}");
     println!(
         "{} retired with a complete trace and without cache credit",
@@ -321,7 +333,6 @@ fn reject_wrong_target(
     command: &CommandRecipe<'_>,
     inputs: &BTreeSet<Input>,
     cache: &Cache,
-    fifo: &Path,
 ) {
     let wrong = RunIdentity {
         target: "other-target".into(),
@@ -345,7 +356,7 @@ fn reject_wrong_target(
         )
         .unwrap();
     let why = prepared
-        .execute(lease, fifo, Instant::now() + Duration::from_secs(5))
+        .execute(lease, Instant::now() + Duration::from_secs(5))
         .unwrap_err();
     assert!(why.0.contains("another queue target"), "{why:?}");
 }
@@ -373,11 +384,7 @@ fn deny_namespace_metadata(
             .unwrap()
     };
     let why = prepare()
-        .execute(
-            lease,
-            &f.dir.path().join("trace-metadata"),
-            Instant::now() + Duration::from_secs(15),
-        )
+        .execute(lease, Instant::now() + Duration::from_secs(15))
         .unwrap_err();
     assert!(why.0.contains("metadata from the entered view"), "{why:?}");
     assert!(matches!(
@@ -413,13 +420,14 @@ fn probe_mount_id(provider: &Path) -> Vec<u8> {
 }
 
 fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
-    let mut launch = pending_without_trace(grant, recipe);
+    let mut launch = pending(grant, recipe, None);
     let (_other, duplex) = UnixStream::pair().unwrap();
     let started = start_fixture(
         grant,
         lease,
         &mut launch,
         Stdio::from(OwnedFd::from(duplex)),
+        Stdio::null(),
     );
     let proof = grant.authorize_launch(launch, Instant::now() + Duration::from_secs(15));
     let finished = started.wait().unwrap();
@@ -428,8 +436,8 @@ fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecip
 }
 
 fn deny_wrong_machine(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
-    let mut launch = pending_without_trace(grant, recipe);
-    let started = start_fixture(grant, lease, &mut launch, Stdio::null());
+    let mut launch = pending(grant, recipe, None);
+    let started = start_fixture(grant, lease, &mut launch, Stdio::null(), Stdio::null());
     let proof = launch.authorize(Instant::now() + Duration::from_secs(10), |_| {
         panic!("differing machine facts must stop authorization before the root check")
     });
@@ -443,6 +451,7 @@ fn start_fixture(
     lease: &mut Lease,
     launch: &mut Pending,
     stdout: Stdio,
+    stderr: Stdio,
 ) -> Box<fast_gate_queue::Started> {
     let stdin = launch.take_stdin().unwrap();
     let Launch::Started(started) = grant
@@ -450,7 +459,7 @@ fn start_fixture(
             lease,
             launch.argv(),
             |cmd| {
-                cmd.stdin(stdin).stdout(stdout).stderr(Stdio::null());
+                cmd.stdin(stdin).stdout(stdout).stderr(stderr);
             },
             Instant::now() + Duration::from_secs(15),
         )
@@ -461,7 +470,11 @@ fn start_fixture(
     started
 }
 
-fn pending_without_trace(grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) -> Pending {
+fn pending(
+    grant: &SourceGrant<'_>,
+    recipe: &CommandRecipe<'_>,
+    trace_output: Option<BorrowedFd<'_>>,
+) -> Pending {
     let mount = grant.mount_request(CAP).unwrap();
     Pending::new(
         &Command {
@@ -474,11 +487,29 @@ fn pending_without_trace(grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) ->
             args: recipe.args,
             environment: recipe.context.environment,
             machine: recipe.machine,
-            trace_pipe: None,
+            trace_output,
         },
         &[],
     )
     .unwrap()
+}
+
+fn deny_replaced_trace(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
+    let (_input, expected) = std::io::pipe().unwrap();
+    let (_replacement_input, replacement) = std::io::pipe().unwrap();
+    let mut launch = pending(grant, recipe, Some(expected.as_fd()));
+    let started = start_fixture(
+        grant,
+        lease,
+        &mut launch,
+        Stdio::null(),
+        Stdio::from(replacement),
+    );
+    let proof = launch.authorize(Instant::now() + Duration::from_secs(10), |_| {
+        panic!("a different inherited trace writer must stop before READY")
+    });
+    assert!(proof.is_err());
+    assert!(matches!(started.wait().unwrap().ended, Ended::Exited(status) if !status.success()));
 }
 
 fn deny_stalled_authorization(
@@ -486,8 +517,8 @@ fn deny_stalled_authorization(
     grant: &SourceGrant<'_>,
     recipe: &CommandRecipe<'_>,
 ) {
-    let mut launch = pending_without_trace(grant, recipe);
-    let started = start_fixture(grant, lease, &mut launch, Stdio::null());
+    let mut launch = pending(grant, recipe, None);
+    let started = start_fixture(grant, lease, &mut launch, Stdio::null(), Stdio::null());
     let (release, held) = std::sync::mpsc::sync_channel(1);
     let mut ready = false;
     let deadline = Instant::now() + Duration::from_secs(3);

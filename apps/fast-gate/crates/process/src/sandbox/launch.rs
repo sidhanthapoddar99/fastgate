@@ -7,14 +7,17 @@ mod environment;
 pub use ambient::DeclaredFacts;
 pub use entry::dispatch;
 
-use entry::{DISPATCH, EXECUTE, READY, Setup};
+use entry::{DISPATCH, EXECUTE, READY, Setup, TraceSink};
 use environment::{Environment, Variables};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
 use std::{
     ffi::OsString,
     io::{self, IoSliceMut, Write},
     num::NonZeroU64,
-    os::{fd::OwnedFd, unix::net::UnixStream},
+    os::{
+        fd::{BorrowedFd, OwnedFd},
+        unix::net::UnixStream,
+    },
     path::Path,
     process::Stdio,
     time::Instant,
@@ -34,12 +37,13 @@ pub struct Command<'a> {
     pub args: &'a [OsString],
     pub environment: &'a Variables,
     pub machine: Option<&'a DeclaredFacts>,
-    pub trace_pipe: Option<(&'a Path, &'a Path)>,
+    pub trace_output: Option<BorrowedFd<'a>>,
 }
 
 pub struct Pending {
     argv: Vec<OsString>,
     child: Option<UnixStream>,
+    trace_output: Option<OwnedFd>,
     supervisor: UnixStream,
     environment: Environment,
     helper_digest: [u8; 32],
@@ -67,11 +71,16 @@ impl Pending {
             machine.verify_env(command.environment)?;
         }
         let environment = Environment::encode(command.environment)?;
+        let trace_output = command
+            .trace_output
+            .map(|fd| rustix::io::fcntl_dupfd_cloexec(fd, 0))
+            .transpose()?;
         let config = serde_json::to_string(&Setup {
             root: command.logical_root.to_owned(),
             shm: SharedMemoryBaseline::capture()?,
             shm_limit: command.private_shm_bytes,
             declare_machine: command.machine.is_some(),
+            trace: trace_output.as_ref().map(TraceSink::identify).transpose()?,
         })?;
         let mut argv: Vec<OsString> = [
             "/usr/bin/bwrap",
@@ -130,19 +139,6 @@ impl Pending {
                 .map(OsString::from),
             );
         }
-        if let Some((from, to)) = command.trace_pipe {
-            if !to.is_absolute()
-                || to.starts_with(command.logical_root)
-                || command.logical_root.starts_with(to)
-            {
-                return Err(io::ErrorKind::InvalidInput.into());
-            }
-            argv.extend([
-                "--bind".into(),
-                from.as_os_str().into(),
-                to.as_os_str().into(),
-            ]);
-        }
         argv.extend([
             "--chdir".into(),
             command.logical_root.as_os_str().into(),
@@ -160,6 +156,7 @@ impl Pending {
         Ok(Self {
             argv,
             child: Some(child),
+            trace_output,
             supervisor,
             environment,
             helper_digest: command.helper_digest,
@@ -177,6 +174,12 @@ impl Pending {
             .map(OwnedFd::from)
             .map(Stdio::from)
             .ok_or_else(|| io::Error::other("the protected control socket was already attached"))
+    }
+
+    pub fn take_stderr(&mut self) -> Stdio {
+        self.trace_output
+            .take()
+            .map_or_else(Stdio::null, Stdio::from)
     }
 
     /// The provider checks the actual directory descriptor before allowing the child to exec.

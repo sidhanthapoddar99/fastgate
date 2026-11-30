@@ -28,6 +28,41 @@ pub(super) struct Setup {
     pub shm: SharedMemoryBaseline,
     pub shm_limit: NonZeroU64,
     pub declare_machine: bool,
+    pub trace: Option<TraceSink>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct TraceSink {
+    device: u64,
+    inode: u64,
+}
+
+impl TraceSink {
+    pub fn identify(fd: impl AsFd) -> io::Result<Self> {
+        let stat = fs::fstat(&fd)?;
+        let flags = fs::fcntl_getfl(fd)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::Fifo
+            || flags & OFlags::ACCMODE != OFlags::WRONLY
+        {
+            return Err(io::Error::other(
+                "the trace descriptor is not a write-only pipe",
+            ));
+        }
+        Ok(Self {
+            device: stat.st_dev,
+            inode: stat.st_ino,
+        })
+    }
+
+    fn close_for_payload(self) -> io::Result<()> {
+        if self != Self::identify(std::io::stderr())? {
+            return Err(io::Error::other("the trace descriptor changed before exec"));
+        }
+        let null = File::options().write(true).open("/dev/null")?;
+        verify_null(&null, OFlags::WRONLY)?;
+        nix::unistd::dup2_stderr(null)?;
+        Ok(())
+    }
 }
 
 pub fn dispatch() -> Option<ExitCode> {
@@ -49,6 +84,9 @@ pub fn dispatch() -> Option<ExitCode> {
 
 fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io::Result<()> {
     clean_descriptors(Dir::new(File::open("/proc/self/fd")?)?)?;
+    if let Some(trace) = setup.trace {
+        trace.close_for_payload()?;
+    }
     verify_outputs()?;
     let scope = program
         .strip_prefix(&setup.root)

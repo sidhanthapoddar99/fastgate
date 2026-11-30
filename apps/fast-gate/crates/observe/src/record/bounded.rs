@@ -11,7 +11,7 @@ use std::{
     fs::File,
     io::{self, BufReader, Read},
     os::fd::OwnedFd,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::mpsc::{Receiver, RecvTimeoutError, sync_channel},
     thread,
     time::Instant,
@@ -28,12 +28,8 @@ impl TraceReader {
         root: PathBuf,
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
-        fifo: Option<&Path>,
     ) -> io::Result<(OwnedFd, Self)> {
-        let (rd, writer) = match fifo {
-            Some(path) => open_fifo(path)?,
-            None => pipe2(OFlag::O_CLOEXEC)?,
-        };
+        let (rd, writer) = pipe2(OFlag::O_CLOEXEC)?;
         let (cancelled, cancel) = pipe2(OFlag::O_CLOEXEC)?;
         fcntl_setfl(&rd, OFlags::NONBLOCK)?;
         let source = Pipe {
@@ -55,23 +51,6 @@ impl TraceReader {
     pub fn finish(self, until: Instant) -> io::Result<trace::Parsed> {
         wait(&self.result, until)
     }
-}
-
-fn open_fifo(path: &Path) -> io::Result<(OwnedFd, OwnedFd)> {
-    use rustix::fs::{self, FileType, Mode};
-    let flags = OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let rd = fs::open(path, flags | OFlags::RDONLY, Mode::empty())?;
-    let wr = fs::open(path, flags | OFlags::WRONLY, Mode::empty())?;
-    let left = fs::fstat(&rd)?;
-    let right = fs::fstat(&wr)?;
-    if FileType::from_raw_mode(left.st_mode) != FileType::Fifo
-        || (left.st_dev, left.st_ino) != (right.st_dev, right.st_ino)
-    {
-        return Err(io::Error::other(
-            "the trace channel is not the private pipe",
-        ));
-    }
-    Ok((rd, wr))
 }
 
 struct Pipe {
