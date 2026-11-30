@@ -340,6 +340,16 @@ pub fn reason_text(r: &Reason) -> String {
             crate::bytes(*available),
             crate::bytes(*floor)
         ),
+        Reason::DiskImpossible {
+            path,
+            capacity,
+            floor,
+        } => format!(
+            "its disk floor of {} exceeds the capacity of {} at {}",
+            crate::bytes(*floor),
+            crate::bytes(*capacity),
+            path.display()
+        ),
         Reason::DiskUnknown { path, why } => {
             format!("disk space for {} is unknown: {why}", path.display())
         }

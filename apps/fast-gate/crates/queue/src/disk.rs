@@ -50,13 +50,15 @@ impl Policy {
     }
 
     pub(crate) fn check(&self) -> fast_gate_diag::Result<()> {
-        match self.blocked() {
-            Some(reason) => Err(Box::new(Diagnostic::error(
+        let Some(reason) = self.blocked() else {
+            return Ok(());
+        };
+        Err(unusable(&reason).unwrap_or_else(|| {
+            Box::new(Diagnostic::error(
                 &code::WOULD_WAIT,
                 crate::view::reason_text(&reason),
-            ))),
-            None => Ok(()),
-        }
+            ))
+        }))
     }
 
     pub(crate) fn reclaim(&self, store: &Store) {
@@ -65,6 +67,18 @@ impl Policy {
             store.prune_for_space();
         }
     }
+}
+
+pub(crate) fn unusable(reason: &Reason) -> Option<Box<Diagnostic>> {
+    let code = match reason {
+        Reason::DiskImpossible { .. } => &code::NEVER_FITS,
+        Reason::DiskUnknown { .. } => &code::MACHINE_UNREADABLE,
+        _ => return None,
+    };
+    Some(Box::new(Diagnostic::error(
+        code,
+        crate::view::reason_text(reason),
+    )))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -99,6 +113,13 @@ impl Space {
     }
 
     fn blocked(self) -> Option<Reason> {
+        if self.floor > self.total {
+            return Some(Reason::DiskImpossible {
+                path: self.path,
+                capacity: self.total,
+                floor: self.floor,
+            });
+        }
         (self.available < self.floor).then_some(Reason::DiskFloor {
             path: self.path,
             available: self.available,

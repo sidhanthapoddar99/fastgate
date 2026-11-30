@@ -117,6 +117,12 @@ pub enum Reason {
         available: u64,
         floor: u64,
     },
+    /// No filesystem state can satisfy this floor.
+    DiskImpossible {
+        path: PathBuf,
+        capacity: u64,
+        floor: u64,
+    },
     /// Its output filesystem cannot be identified or its free space could not be read.
     DiskUnknown {
         path: PathBuf,

@@ -110,6 +110,9 @@ pub(super) fn plan_for(
         if held.is_none()
             && let Some(reason) = ticket.disk.as_ref().and_then(crate::disk::Policy::blocked)
         {
+            if own && let Some(error) = crate::disk::unusable(&reason) {
+                return Err(error);
+            }
             refused.push((run, super::Verdict::Waits { reason, place: 0 }));
             continue;
         }
@@ -245,19 +248,36 @@ mod tests {
     }
 
     #[test]
-    fn the_disk_floor_blocks_admission_and_reports_why() {
+    fn an_impossible_disk_floor_fails_before_the_ordinary_wait() {
         let dir = tempfile::tempdir().expect("temp");
         let mut queue = queue(dir.path(), 0);
         queue.limits.disk_floor = Amount::Count(u64::MAX);
         let request = request("disk-blocked", 1, Path::new("/"));
         let blocked = queue
-            .admit(request, Wait::No, &mut |_| {})
-            .expect_err("no disk has as much space available as the floor");
-        assert_eq!(blocked.code.id, code::WOULD_WAIT.id);
-        assert!(
-            blocked.cause.contains("below the disk floor"),
-            "{blocked:?}"
-        );
+            .admit(request, Wait::yes(), &mut |_| {
+                panic!("an impossible floor cannot become attainable");
+            })
+            .expect_err("impossible disk floor");
+        assert_eq!(blocked.code.id, code::NEVER_FITS.id);
+        assert!(blocked.cause.contains("disk floor") && blocked.cause.contains("capacity"));
+    }
+
+    #[test]
+    fn an_unprovable_disk_destination_returns_once_with_its_reason() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), 0);
+        queue.limits.disk_floor = Amount::Count(1);
+        let output = dir.path().join("unavailable-output");
+        std::os::unix::fs::symlink(dir.path().join("missing"), &output)
+            .expect("missing mount path");
+        queue.disk_paths.push(output);
+        let error = queue
+            .admit(request("unknown", 1, dir.path()), Wait::yes(), &mut |_| {
+                panic!("unknown disk returns once");
+            })
+            .expect_err("unavailable disk");
+        assert_eq!(error.code.id, code::MACHINE_UNREADABLE.id);
+        assert!(error.cause.contains("unavailable-output"), "{error:?}");
     }
 
     #[test]

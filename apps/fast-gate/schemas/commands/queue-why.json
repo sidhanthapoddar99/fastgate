@@ -80,6 +80,7 @@
             "floor",
             "cgroup",
             "disk-floor",
+            "disk-impossible",
             "disk-unknown",
             "slot",
             "lock",
