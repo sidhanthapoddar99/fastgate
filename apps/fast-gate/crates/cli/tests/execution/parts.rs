@@ -296,12 +296,12 @@ parts = ["first", "second"]
 [target.first]
 runner = "command"
 selection = "opt-in"
-timeout = "8s"
-command = ["sh", "-c", 'touch first.ready; until test -f second.ready; do sleep .02; done; exit FIRST_EXIT']
+timeout = "45s"
+command = ["sh", "-c", 'trap "touch first.finished" EXIT; touch first.ready; until test -f second.ready; do sleep .02; done; exit FIRST_EXIT']
 [target.second]
 runner = "command"
 selection = "opt-in"
-timeout = "8s"
+timeout = "45s"
 command = ["sh", "-c", 'touch second.ready; until test -f first.ready; do sleep .02; done; SECOND_END']
 "#;
 
@@ -366,9 +366,10 @@ fn fail_fast_stops_a_started_sibling_and_opt_outs_keep_it_running() {
     for mode in ["default", "--no-fail-fast", "config"] {
         let sample = Sample::new();
         let peer = if mode == "default" {
-            "sleep 6; touch completed"
+            // Leave this producer running until fail-fast retires its scope.
+            "until test -f release; do sleep .02; done; touch completed"
         } else {
-            "sleep .2; touch completed"
+            "until test -f first.finished; do sleep .02; done; touch completed"
         };
         let mut source = INDEPENDENT
             .replace("FIRST_EXIT", "1")
