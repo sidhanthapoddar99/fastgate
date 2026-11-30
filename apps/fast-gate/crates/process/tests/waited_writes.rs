@@ -1,3 +1,4 @@
+use super::capture_fallback::in_fallback;
 use fast_gate_process::process::{owned, writes::Window};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
@@ -7,11 +8,18 @@ use std::process::{Child, Command, Stdio};
 
 #[test]
 fn simultaneous_writers_cannot_share_one_attributed_counter() {
-    let directory = tempfile::tempdir().expect("private writing fixture");
+    // RUSAGE_CHILDREN belongs to the process, so keep other integration cases out of these reads.
+    in_fallback(
+        "waited_writes::simultaneous_writers_cannot_share_one_attributed_counter",
+        check_writer_counters,
+    );
+}
+
+fn check_writer_counters(directory: &Path) {
     let a = Window::open();
-    let mut first = writer(directory.path(), "a", "1");
+    let mut first = writer(directory, "a", "1");
     let b = Window::open();
-    let mut second = writer(directory.path(), "b", "8");
+    let mut second = writer(directory, "b", "8");
 
     for child in [&mut first, &mut second] {
         child
@@ -28,11 +36,7 @@ fn simultaneous_writers_cannot_share_one_attributed_counter() {
         second.join().expect("second writer");
     });
     for (name, size) in [("a", 4096), ("b", 32768)] {
-        let observed = directory
-            .path()
-            .join(name)
-            .metadata()
-            .expect("writer output");
+        let observed = directory.join(name).metadata().expect("writer output");
         assert_eq!(observed.len(), size);
     }
     let reason = Err("another launcher overlapped the waited-child counter");

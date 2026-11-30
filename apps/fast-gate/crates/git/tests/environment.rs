@@ -1,9 +1,7 @@
 //! The git variables a calling process passes down: a hook's own index, a variable that names
 //! another checkout, and config given through the environment.
 
-mod common;
-
-use common::{CHILD, hook_index, in_child, none, repo, write};
+use crate::common::{CHILD, hook_index, in_child, none, repo, write};
 use fast_gate_git::Repo;
 use std::ffi::OsStr;
 use std::fs;
@@ -11,7 +9,7 @@ use std::path::Path;
 
 #[test]
 fn a_hooks_own_index_is_read_when_it_belongs_to_this_checkout() {
-    const NAME: &str = "a_hooks_own_index_is_read_when_it_belongs_to_this_checkout";
+    const NAME: &str = "environment::a_hooks_own_index_is_read_when_it_belongs_to_this_checkout";
     if std::env::var_os(CHILD).is_some() {
         let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
         let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
@@ -48,7 +46,7 @@ fn open_as_expected() {
 
 #[test]
 fn a_git_variable_naming_another_checkout_stops_with_exit_3() {
-    const NAME: &str = "a_git_variable_naming_another_checkout_stops_with_exit_3";
+    const NAME: &str = "environment::a_git_variable_naming_another_checkout_stops_with_exit_3";
     if std::env::var_os(CHILD).is_some() {
         return open_as_expected();
     }
@@ -83,7 +81,7 @@ fn a_git_variable_naming_another_checkout_stops_with_exit_3() {
 
 #[test]
 fn config_passed_by_environment_reaches_git() {
-    const NAME: &str = "config_passed_by_environment_reaches_git";
+    const NAME: &str = "environment::config_passed_by_environment_reaches_git";
     if std::env::var_os(CHILD).is_some() {
         let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
         let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
