@@ -193,10 +193,15 @@ fn spawn_tracked(
                 .map(drop)
         },
         move || {
-            if !permitted() {
-                return Err(io::ErrorKind::Interrupted.into());
-            }
-            cmd.spawn()
+            crate::process::reaper::spawn_with(|| {
+                if Instant::now() >= deadline {
+                    return Err(elapsed());
+                }
+                if !permitted() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                cmd.spawn()
+            })
         },
     )
 }
