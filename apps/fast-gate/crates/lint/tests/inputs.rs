@@ -104,16 +104,28 @@ fn a_new_module_changes_the_result_for_an_unchanged_file() {
 
 #[test]
 fn each_tool_is_held_to_the_cores_it_was_given() {
+    let threads = std::thread::available_parallelism()
+        .expect("fixture CPU allowance")
+        .get()
+        .min(3);
     let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
     p.run_with(
         &p.unit(Tool::Ruff, &["pkg"], &[]),
         fast_gate_lint::Mode::Check,
         3,
     );
-    assert!(p.calls().contains("rayon: 3"), "{}", p.calls());
+    assert!(
+        p.calls().contains(&format!("rayon: {threads}")),
+        "{}",
+        p.calls()
+    );
     let t = Project::new(Tool::Tsc, &[("app/tsconfig.json", "{}"), ("app/a.ts", "")]);
     t.run_with(&t.unit(Tool::Tsc, &[], &[]), fast_gate_lint::Mode::Check, 3);
-    assert!(t.calls().contains("--checkers 3"), "{}", t.calls());
+    assert!(
+        t.calls().contains(&format!("--checkers {threads}")),
+        "{}",
+        t.calls()
+    );
 }
 
 #[test]
@@ -636,9 +648,11 @@ esac
 #[test]
 fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
     let mut p = Project::new(Tool::Oxlint, &[]);
-    for index in 0..1_440 {
-        let path = format!("app/src/{index:04}{}.ts", "a".repeat(210));
-        let text = if index % 460 == 0 {
+    // Long shared path components reach the command-line batch limit with fewer files.
+    let folder = vec!["a".repeat(218); 15].join("/");
+    for index in 0..90 {
+        let path = format!("app/src/{folder}/{index:04}.ts");
+        let text = if index % 32 == 0 {
             "warn"
         } else {
             "let x = 1;"
@@ -647,7 +661,7 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
     }
     let budget = ReportBudget::new(1 << 20, 2);
     let result = fast_gate_lint::run::run(
-        &p.unit(Tool::Oxlint, &["src/*.ts"], &[]),
+        &p.unit(Tool::Oxlint, &["src/**/*.ts"], &[]),
         Ctx {
             root: p.root(),
             project_files: &p.files,
