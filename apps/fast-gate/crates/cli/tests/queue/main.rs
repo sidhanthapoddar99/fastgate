@@ -154,7 +154,15 @@ pub(crate) fn settles(s: &Sample, running: usize, waiting: usize) -> Value {
     }
 }
 
-/// Starts a run that takes every thread of the edit lane and holds it.
+/// The steering fixtures need two threads only when the caller can ask for them.
+pub(crate) fn waiter_width() -> String {
+    fast_gate_queue::machine::own_threads()
+        .expect("fixture CPU allowance")
+        .min(2)
+        .to_string()
+}
+
+/// Starts a run that occupies the edit lane, or the whole budget on a one-CPU caller.
 pub(crate) fn fill(s: &Sample) -> Bg {
     // The machine's online count also includes CPUs outside the test runner's affinity.
     // Keep those CPUs in reserve in this private fixture so the queue actually budgets the
@@ -168,6 +176,7 @@ pub(crate) fn fill(s: &Sample) -> Bg {
     let threads = queue(s)["budget"]["lane_threads"]
         .as_u64()
         .expect("threads")
+        .max(1)
         .to_string();
     let bg = Bg::start(
         s,
@@ -183,7 +192,7 @@ pub(crate) fn fill(s: &Sample) -> Bg {
             "8MiB",
             "--",
             "sleep",
-            "60",
+            "infinity",
         ],
     );
     settles(s, 1, 0);
@@ -191,8 +200,7 @@ pub(crate) fn fill(s: &Sample) -> Bg {
 }
 
 pub(crate) fn wait_one(s: &Sample, run: &str) -> Bg {
-    // Two threads: with the lane full, at most one is left outside it, so the run waits whatever
-    // the machine's other load, and whether or not the full run's CPU was sampled yet.
+    // A full lane leaves at most one thread outside it, and a single-CPU holder leaves none.
     Bg::start(
         s,
         &[
@@ -202,7 +210,7 @@ pub(crate) fn wait_one(s: &Sample, run: &str) -> Bg {
             "--run",
             run,
             "--threads",
-            "2",
+            &waiter_width(),
             "--memory",
             "8MiB",
             "--",

@@ -112,6 +112,7 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     let s = sample();
     let _full = fill(&s);
     let cap = Capped::new();
+    let width = waiter_width();
     let args = [
         "queue",
         "exec",
@@ -119,7 +120,7 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
         "--run",
         "w",
         "--threads",
-        "2",
+        &width,
         "--memory",
         "2GiB",
         "--",

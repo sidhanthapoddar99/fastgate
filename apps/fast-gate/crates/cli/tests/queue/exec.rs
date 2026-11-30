@@ -8,25 +8,33 @@ use std::time::Duration;
 #[test]
 fn exec_passes_the_lease_width_down() {
     let s = sample();
+    let width = waiter_width();
     let line =
         "echo $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $FASTGATE_LEASE_THREADS $FASTGATE_LEASE";
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--edit",
-        "--run",
-        "w",
-        "--threads",
-        "2",
-        "--memory",
-        "8MiB",
-        "--",
-        "sh",
-        "-c",
-        line,
-    ]);
+    let out = s.run_env(
+        &[
+            "queue",
+            "exec",
+            "--edit",
+            "--run",
+            "w",
+            "--threads",
+            &width,
+            "--memory",
+            "8MiB",
+            "--",
+            "sh",
+            "-c",
+            line,
+        ],
+        &[("CARGO_BUILD_JOBS", "99"), ("NEXTEST_TEST_THREADS", "99")],
+    );
     assert_eq!(code(&out), 0, "{}", stderr(&out));
-    assert!(stdout(&out).starts_with("2 2 2 w\n"), "{}", stdout(&out));
+    assert!(
+        stdout(&out).starts_with(&format!("{width} {width} {width} w\n")),
+        "{}",
+        stdout(&out)
+    );
 }
 
 #[test]
