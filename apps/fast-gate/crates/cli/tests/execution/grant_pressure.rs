@@ -1,11 +1,10 @@
-//! Bounded job-local allocation with a real learned grant and verified cold retry.
+//! A real job can outgrow its admission forecast without being throttled or rerun.
 
 use crate::common::{Sample, code};
 use std::fs;
 
 const MIB: u64 = 1 << 20;
 const COLD: u64 = 384 * MIB;
-const LEARNED: u64 = 256 * MIB;
 
 fn sample() -> Sample {
     let sample = Sample::new();
@@ -39,28 +38,34 @@ for group in (path, *path.parents):
         limit = (group / "memory.max").read_text().strip()
         if limit != "max":
             with Path("grants").open("a") as receipt:
-                receipt.write(limit + "\n")
+                receipt.write(limit + " " + (group / "memory.high").read_text())
             break
 else:
     raise RuntimeError("no job grant")
-(Path(os.environ["TMPDIR"]) / "marker").write_bytes(bytes(4096))
-payload = bytearray(int(Path("asked").read_text()) << 20)
+size = int(Path("asked").read_text())
+(Path(os.environ["TMPDIR"]) / "marker").write_bytes(bytes((16 << 20) if size > 64 else 4096))
+payload = bytearray(size << 20)
 payload[::4096] = b'x' * (len(payload) // 4096)
+with Path("allocated").open("a") as receipt:
+    receipt.write((group / "memory.current").read_text())
 "#,
     )
     .unwrap();
     fs::write(root.join("asked"), "64").unwrap();
     let (doc, out) = sample.json(&["run", "work"]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(grants(&sample), [COLD]);
+    assert_eq!(grants(&sample), [(COLD, "max".into())]);
     sample
 }
 
-fn grants(sample: &Sample) -> Vec<u64> {
+fn grants(sample: &Sample) -> Vec<(u64, String)> {
     fs::read_to_string(sample.dir.path().join("grants"))
         .unwrap()
         .lines()
-        .map(|line| line.parse().unwrap())
+        .map(|line| {
+            let (hard, high) = line.split_once(' ').expect("memory limits");
+            (hard.parse().unwrap(), high.into())
+        })
         .collect()
 }
 
@@ -87,7 +92,7 @@ fn measured_work_peaks(sample: &Sample) -> Vec<u64> {
 }
 
 #[test]
-fn a_learned_limit_kill_retries_the_graph_leaf_and_records_the_new_peak() {
+fn a_warm_job_can_exceed_its_forecast_and_still_uses_its_cold_caps() {
     if crate::common::guard_off() {
         return;
     }
@@ -98,20 +103,23 @@ fn a_learned_limit_kill_retries_the_graph_leaf_and_records_the_new_peak() {
     let (doc, out) = sample.json(&["run", "work", "peer"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
-    assert_eq!(grants(&sample), [COLD, LEARNED, COLD]);
-    assert!(
-        doc.to_string().contains("retrying once at the cold grant"),
-        "{doc}"
+    assert_eq!(
+        grants(&sample),
+        [(COLD, "max".into()), (COLD, "max".into())]
     );
 
     let peaks = measured_work_peaks(&sample);
     assert_eq!(peaks.len(), 2, "{peaks:?}");
     assert_eq!(&peaks[..1], seed);
-    assert!(peaks[1] > 0, "{peaks:?}");
+    // A short allocation can finish between supervisor samples, so use the kernel
+    // reading captured by the payload while it still holds the allocation.
+    let allocated = fs::read_to_string(sample.dir.path().join("allocated")).unwrap();
+    let current: u64 = allocated.lines().last().unwrap().parse().unwrap();
+    assert!(current > 256 * MIB, "{allocated}");
 }
 
 #[test]
-fn a_job_that_also_exceeds_its_capped_cold_grant_is_unjudged() {
+fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
     if crate::common::guard_off() {
         return;
     }
@@ -119,9 +127,10 @@ fn a_job_that_also_exceeds_its_capped_cold_grant_is_unjudged() {
     fs::write(sample.dir.path().join("asked"), "420").unwrap();
     let (doc, out) = sample.json(&["run", "work"]);
     assert_eq!(code(&out), 3, "{doc}");
-    assert!(
-        doc.to_string().contains("run memory limit exceeded"),
-        "{doc}"
+    assert!(doc.to_string().contains("OOM kill"), "{doc}");
+    assert!(doc["cases"].is_null(), "{doc}");
+    assert_eq!(
+        grants(&sample),
+        [(COLD, "max".into()), (COLD, "max".into())]
     );
-    assert_eq!(grants(&sample), [COLD, LEARNED, COLD]);
 }

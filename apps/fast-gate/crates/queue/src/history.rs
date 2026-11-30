@@ -239,20 +239,6 @@ impl Store {
         }))
     }
 
-    /// Allocate each temporary area from its own observed peak. Legacy samples carry
-    /// only process memory and cannot shrink either temporary limit.
-    pub fn run_resources(
-        &self,
-        project: &str,
-        target: &str,
-        class: Class,
-        cold_memory: u64,
-    ) -> fast_gate_diag::Result<(u64, TempLimits)> {
-        Ok(self
-            .workload_history(project, target, class)?
-            .resources(cold_memory))
-    }
-
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
         let class = match class {
             Class::Edit => "edit",
@@ -265,25 +251,10 @@ impl Store {
 }
 
 impl WorkloadHistory {
-    pub fn resources(&self, cold_memory: u64) -> (u64, TempLimits) {
-        let cold = TempLimits::for_memory(cold_memory);
+    /// Recent peak plus headroom, solely for admission. Temporary caps use the hard limit.
+    pub fn memory_request(&self) -> Option<std::num::NonZeroU64> {
         let measured: Vec<_> = self.peaks.runs.iter().map(|s| s.measured).collect();
-        let memory = estimate(&measured).map_or(cold_memory, |e| e.memory);
-        let temp = self
-            .peaks
-            .runs
-            .iter()
-            .filter_map(|s| s.temp_peaks)
-            .reduce(|a, b| TempLimits {
-                tmpdir: a.tmpdir.max(b.tmpdir),
-                scratch: a.scratch.max(b.scratch),
-            })
-            .map_or(cold, |peak| TempLimits {
-                // Short-lived compiler and rustdoc files can fall between samples.
-                tmpdir: learned_temp_limit(peak.tmpdir, cold.tmpdir, 8 << 20),
-                scratch: learned_temp_limit(peak.scratch, cold.scratch, 1 << 20),
-            });
-        (memory.max(temp.tmpdir.saturating_add(temp.scratch)), temp)
+        std::num::NonZeroU64::new(estimate(&measured)?.memory.max(256 << 20))
     }
 }
 
@@ -308,16 +279,6 @@ fn update_peaks(
     let text = encode(path, &mut peaks)?;
     std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
     std::fs::rename(&tmp, path).map_err(|e| io(&tmp, "written", &e))
-}
-
-fn learned_temp_limit(peak: u64, cold: u64, margin: u64) -> u64 {
-    if peak == 0 {
-        cold
-    } else {
-        with_headroom(peak)
-            .max(peak.saturating_add(margin))
-            .min(cold)
-    }
 }
 
 /// Keep the newest sample and the file's own fields. If they cannot fit, keep the previous file.
@@ -444,68 +405,8 @@ mod tests {
     }
 
     #[test]
-    fn each_route_learns_its_temporary_peaks_only_from_an_exited_run() {
+    fn unmeasured_temporary_peaks_still_supply_a_measured_memory_request() {
         use std::os::unix::process::ExitStatusExt;
-        const MIB: u64 = 1 << 20;
-        const COLD: u64 = 4096 * MIB;
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path()).unwrap();
-        let class = Class::Suite;
-        let route = "published-part";
-        store.record_run("p", route, class, m(64 * MIB, 1)).unwrap();
-        assert_eq!(
-            store.run_resources("p", route, class, COLD).unwrap().1,
-            TempLimits::COLD
-        );
-        let mut finished = Finished {
-            ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
-            wall_ms: 2,
-            measured: Some(m(64 * MIB, 2)),
-            left: 0,
-            warnings: Vec::new(),
-            temp: TempUsage::from_line(&format!(
-                "{} {} - {} {}",
-                4 * MIB,
-                32 * MIB,
-                TempLimits::COLD.tmpdir,
-                TempLimits::COLD.scratch,
-            )),
-            unmeasured: None,
-        };
-        store
-            .record_finished_run("p", route, class, &finished)
-            .unwrap();
-        let resources = store.run_resources("p", route, class, COLD).unwrap();
-        assert_eq!(resources.0, 80 * MIB);
-        assert_eq!(
-            resources.1,
-            TempLimits {
-                tmpdir: 12 * MIB,
-                scratch: 40 * MIB
-            }
-        );
-        finished.ended = Ended::Retired("runner scratch memory cap exceeded".into());
-        finished.temp.as_mut().unwrap().scratch_peak_bytes = MIB;
-        store
-            .record_finished_run("p", route, class, &finished)
-            .unwrap();
-        assert_eq!(
-            store.run_resources("p", route, class, COLD).unwrap(),
-            resources
-        );
-        assert_eq!(store.estimate("p", route, class).unwrap().unwrap().runs, 2);
-        assert_eq!(
-            store
-                .run_resources("p", "ordinary-part", class, COLD)
-                .unwrap(),
-            (COLD, TempLimits::COLD)
-        );
-    }
-
-    #[test]
-    fn unmeasured_temporary_peaks_keep_cold_caps_and_measured_memory() {
-        use std::os::unix::process::ExitStatusExt;
-        const COLD: u64 = 4096 << 20;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
         let finished = Finished {
@@ -530,7 +431,7 @@ mod tests {
         let history = store.workload_history("p", "part", Class::Suite).unwrap();
         assert_eq!(history.peaks.runs.len(), 1);
         assert!(history.peaks.runs[0].temp_peaks.is_none());
-        assert_eq!(history.resources(COLD).1, TempLimits::COLD);
+        assert_eq!(history.memory_request().unwrap().get(), 256 << 20);
     }
 
     #[test]
@@ -557,7 +458,7 @@ mod tests {
         old.invalidate().unwrap();
         late.record_pass(measured(), Some((512, 768))).unwrap();
         assert_eq!(load().output_budgets(cold), (cold, cold.get()));
-        assert_eq!(load().resources(4 << 30).0, 4 << 30);
+        assert_eq!(load().memory_request(), None);
         assert!(
             store
                 .estimate("p", "prepare", Class::Suite)

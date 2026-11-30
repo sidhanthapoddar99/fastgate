@@ -62,6 +62,7 @@ pub(super) fn run(
                 ask: Ask {
                     threads_min: 1,
                     threads_max: u32::MAX,
+                    memory_request: None,
                     memory: pick
                         .kind
                         .initial_memory()
@@ -243,9 +244,7 @@ fn worker_exit(kind: Kind, finished: Finished) -> Result<u8, Failure> {
         )
         .into()),
         Ended::NotRun(why) => Err(fault(why)),
-        Ended::MemoryLimit(why) | Ended::Retired(why) => {
-            Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into())
-        }
+        Ended::Retired(why) => Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into()),
     }
 }
 

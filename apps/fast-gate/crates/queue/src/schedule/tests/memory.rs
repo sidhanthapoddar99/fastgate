@@ -197,3 +197,67 @@ fn an_unmeasured_grant_counts_against_the_floor_until_its_run_ends() {
     );
     assert!(matches!(reason(&p, "a"), Reason::Floor { .. }), "{p:?}");
 }
+
+fn forecast(run: &str, at: u64, hard_gib: u64) -> Ticket {
+    let mut t = ticket(run, "p", Class::Suite, (1, 1), hard_gib, at);
+    t.ask.memory_request = std::num::NonZeroU64::new(GIB / 2);
+    t
+}
+
+#[test]
+fn a_small_machine_can_pack_two_warm_jobs_and_leave_room_for_one_to_grow() {
+    let m = Machine::fixed(4, 8 * GIB, 8 * GIB);
+    let p = run(&m, &[], vec![forecast("a", 0, 4), forecast("b", 1, 4)]);
+    assert_eq!(granted(&p), vec![("a".into(), 1), ("b".into(), 1)]);
+    for (_, verdict) in p.entries {
+        assert!(matches!(verdict, Verdict::Granted { memory, .. } if memory == 4 * GIB));
+    }
+}
+
+#[test]
+fn new_admission_charges_live_growth_and_refuses_an_unmeasured_forecast() {
+    let m = Machine::fixed(4, 8 * GIB, 8 * GIB);
+    let mut work = live(forecast("active", 0, 4), 1);
+    let next = vec![forecast("next", 1, 4)];
+    work.memory_now = Some(GIB);
+    assert_eq!(work.charged(), GIB);
+    let p = run(&m, &[work.clone()], next.clone());
+    assert_eq!(granted(&p), vec![("next".into(), 1)]);
+    for reading in [Some(3 * GIB), None] {
+        work.memory_now = reading;
+        let p = run(&m, &[work.clone()], next.clone());
+        assert!(matches!(reason(&p, "next"), Reason::Floor { .. }));
+    }
+}
+
+#[test]
+fn a_tight_cgroup_cannot_spend_the_largest_growth_reserve() {
+    let mut active = live(forecast("active", 0, 4), 1);
+    active.lease.ticket.bounds = vec![PathBuf::from(CG)];
+    active.memory_now = Some(GIB);
+    let next = forecast("next", 1, 2);
+    let p = plan_at(&[active.clone()], &[under(next.clone(), 5, 0)], 1_000);
+    assert_eq!(granted(&p), vec![("next".into(), 1)]);
+    let p = plan_at(&[active], &[under(next, 4, 0)], 1_000);
+    assert_eq!(
+        reason(&p, "next"),
+        Reason::Cgroup {
+            need: 3 * GIB + GIB / 2,
+            room: 3 * GIB,
+        }
+    );
+}
+
+#[test]
+fn the_project_share_reserves_growth_and_a_legacy_ask_charges_its_full_cap() {
+    let m = Machine::fixed(4, 8 * GIB, 8 * GIB);
+    let mut first = forecast("a", 0, 4);
+    first.cap.memory = Some(4 * GIB);
+    let mut next = forecast("b", 1, 4);
+    let p = run(&m, &[], vec![first.clone(), next.clone()]);
+    assert!(matches!(reason(&p, "b"), Reason::ShareMemory { .. }));
+    first.cap = Cap::default();
+    next.ask.memory_request = None;
+    let p = run(&m, &[], vec![first, next]);
+    assert!(granted(&p).len() == 1, "{p:?}");
+}

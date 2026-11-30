@@ -105,6 +105,7 @@ impl Fixture {
                     ask: Ask {
                         threads_min: 1,
                         threads_max: 1,
+                        memory_request: None,
                         memory: ASK,
                         temp: None,
                         slots: Default::default(),
@@ -519,6 +520,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
         ask: Ask {
             threads_min: 1,
             threads_max: 1,
+            memory_request: None,
             memory: ASK,
             temp: None,
             locks: Default::default(),
@@ -693,8 +695,7 @@ printf "reader-b finished\n"
         assert!(output_backing_empty(queue_disk.path()));
     }
     std::fs::write(root.join("exceed-scratch"), []).unwrap();
-    assert_learned_scratch_stop(&sample, queue_disk.path());
-    clear_stage_markers(root);
+    // A reader can exceed its earlier scratch peak and finish within its cold cap.
     let (doc, code) = stage_command(&sample, queue_disk.path(), &["run", "bundle"], false);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 3, "{doc}");
@@ -712,19 +713,6 @@ fn output_backing_empty(queue_disk: &Path) -> bool {
         std::fs::read_dir(entry.path().join(".fastgate-outputs"))
             .map_or(true, |mut entries| entries.next().is_none())
     })
-}
-
-fn assert_learned_scratch_stop(sample: &common::Sample, queue_disk: &Path) {
-    let (doc, code) = stage_command(sample, queue_disk, &["run", "bundle"], false);
-    assert_eq!(code, 3, "{doc}");
-    assert_eq!(doc["cases"]["failed"], 0, "{doc}");
-    assert!(
-        doc["diagnostics"]
-            .to_string()
-            .contains("runner scratch memory cap exceeded"),
-        "{doc}"
-    );
-    assert!(output_backing_empty(queue_disk));
 }
 
 fn stage_command(

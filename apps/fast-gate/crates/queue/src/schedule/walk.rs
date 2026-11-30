@@ -1,6 +1,7 @@
 //! One pass over the waiters in order: each gets the room left after the runs before it, and a
 //! waiter that cannot start may hold back those after it.
 
+use super::memory::Memory;
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
 use crate::model::{Budget, LockMode, Priority, RunId, Ticket};
@@ -8,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// For each cgroup a waiter names, what the running leases under it count against its limit.
-pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathBuf, u64> {
+pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathBuf, Memory> {
     let mut spent = BTreeMap::new();
     for b in waiters.iter().flat_map(|w| &w.bounds) {
         if spent.contains_key(&b.dir) {
@@ -21,8 +22,8 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
         let sum = leases
             .iter()
             .filter(under)
-            .map(Live::charged)
-            .fold(0_u64, u64::saturating_add);
+            .map(Memory::running)
+            .fold(Memory::default(), Memory::add);
         spent.insert(b.dir.clone(), sum);
     }
     spent
@@ -35,7 +36,7 @@ pub(super) struct Walk {
     /// after it, only the edit lane passes.
     pub ahead: Option<Ahead>,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
-    pub spent: BTreeMap<PathBuf, u64>,
+    pub spent: BTreeMap<PathBuf, Memory>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
     pub claims: BTreeMap<String, Vec<Claim>>,
 }
@@ -107,9 +108,11 @@ impl Walk {
         let t = &w.ticket;
         match check {
             Ok(threads) => {
-                self.room.take(t, threads, t.ask.memory, true);
+                let request = Memory::waiting(t);
+                self.room.take(t, threads, request, true);
                 for b in &w.bounds {
-                    *self.spent.entry(b.dir.clone()).or_default() += t.ask.memory;
+                    let spent = self.spent.entry(b.dir.clone()).or_default();
+                    *spent = spent.add(request);
                 }
                 Verdict::Granted {
                     threads,
@@ -256,15 +259,18 @@ impl Walk {
 }
 
 /// Whether every cgroup above the waiter has room for its ask, after what is spent under it.
-fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, u64>) -> Result<(), Reason> {
-    let need = w.ticket.ask.memory;
-    for b in w.bounds.iter().filter(|_| need > 0) {
+fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Memory>) -> Result<(), Reason> {
+    let request = Memory::waiting(&w.ticket);
+    for b in w.bounds.iter().filter(|_| request.debit > 0) {
         let m = b
             .read
             .as_ref()
             .map_err(|why| Reason::Unprobed { why: why.clone() })?;
-        let used = spent.get(&b.dir).copied().unwrap_or(0);
-        let room = m.room().saturating_sub(used);
+        let used = spent.get(&b.dir).copied().unwrap_or_default();
+        // These readings were taken separately. The ancestor's raw current may already
+        // include the jobs, but it cannot prove how much of this debit it includes.
+        let need = used.add(request).reserved().saturating_sub(used.debit);
+        let room = m.room().saturating_sub(used.debit);
         if room < need {
             return Err(Reason::Cgroup { need, room });
         }

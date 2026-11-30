@@ -69,6 +69,7 @@ fn fixture_request(root: &Path, run: RunId, threads: u32) -> Request {
         ask: Ask {
             threads_min: threads,
             threads_max: threads,
+            memory_request: None,
             memory: 256 << 20,
             temp: None,
             slots: Default::default(),

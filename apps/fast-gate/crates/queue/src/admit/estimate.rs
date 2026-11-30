@@ -91,6 +91,7 @@ mod tests {
             ask: Ask {
                 threads_min: 1,
                 threads_max: 1,
+                memory_request: None,
                 memory: ask,
                 temp: None,
                 slots: Default::default(),

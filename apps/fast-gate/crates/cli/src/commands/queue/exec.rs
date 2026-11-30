@@ -203,7 +203,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             Ended::Exited(_) => "exited",
             Ended::Cancelled(_) => "cancelled",
             Ended::NotRun(_) => "not-run",
-            Ended::MemoryLimit(_) | Ended::Retired(_) => "retired",
+            Ended::Retired(_) => "retired",
         },
         exit_code: status.and_then(|s| s.code()),
         signal: status.and_then(|s| s.signal()),
@@ -376,6 +376,7 @@ fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
         ask: Ask {
             threads_min: min,
             threads_max: max,
+            memory_request: None,
             memory,
             temp: None,
             slots: Default::default(),
@@ -429,7 +430,7 @@ fn outcome(
         .unwrap_or_default();
     let how = match (ended, r.exit_code, r.signal) {
         (Ended::NotRun(why), ..) => format!("could not start it: {why}"),
-        (Ended::MemoryLimit(why) | Ended::Retired(why), ..) => format!("was stopped: {why}"),
+        (Ended::Retired(why), ..) => format!("was stopped: {why}"),
         (Ended::Cancelled(None), ..) => "was cancelled before it started".to_owned(),
         (Ended::Cancelled(Some(_)), ..) => "was cancelled".to_owned(),
         (_, Some(c), _) => format!("exited {c}"),
@@ -458,7 +459,7 @@ fn outcome(
             &code::COMMAND_NOT_RUN,
             format!("run {} could not start `{shown}`: {why}", r.run),
         )),
-        (Ended::MemoryLimit(why) | Ended::Retired(why), _) => Some(Diagnostic::error(
+        (Ended::Retired(why), _) => Some(Diagnostic::error(
             &code::FLOOR_BROKEN,
             format!("run {} was stopped: {why}", r.run),
         )),
@@ -517,6 +518,7 @@ mod tests {
                     ask: Ask {
                         threads_min: 1,
                         threads_max: 1,
+                        memory_request: None,
                         memory: 1 << 20,
                         temp: None,
                         slots: Default::default(),

@@ -29,11 +29,13 @@ pub fn weight(class: crate::model::Class) -> u32 {
 /// The start of every unit name fast-gate makes.
 const PREFIX: &str = "fastgate_";
 /// Start monitoring a test's own descendants before the default global 60% threshold.
+#[cfg(test)]
+const OOMD_PRESSURE: &str = "40%";
 mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::{MemoryKill, memory_kill, scope_killed_for_launch};
+pub(crate) use oom::{memory_kills, scope_killed_for_launch};
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{
@@ -160,11 +162,12 @@ impl Slice {
         )
     }
 
-    /// Enforce the hard cap and leave pressure retirement to the launcher.
+    /// Enforce the hard cap and subscribe oomd as an independent pressure backstop.
     #[cfg(test)]
     fn cap(&self, bytes: u64) -> Result<(), String> {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
+        let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
         if !quiet(user_command("systemctl").args([
             "--user",
             "set-property",
@@ -175,8 +178,8 @@ impl Slice {
             "MemorySwapMax=0",
             "MemoryAccounting=yes",
             "TasksAccounting=yes",
-            "ManagedOOMMemoryPressure=auto",
-            "ManagedOOMSwap=auto",
+            "ManagedOOMMemoryPressure=kill",
+            &pressure,
         ])) {
             return Err(format!(
                 "systemd did not configure the memory and oomd policy for {} at {bytes} bytes",
@@ -203,7 +206,7 @@ impl Slice {
             ));
         }
         verify_no_throttle(&self.dir)?;
-        oom::verify_pressure_policy(&self.name)?;
+        oom::verify_monitor(&self.name)?;
         let slice = HeldUnit::hold_until(&self.dir, Some(deadline))?;
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
     }
@@ -482,18 +485,43 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_has_kernel_group_kill_without_subscribing_the_slice_to_oomd() {
+    fn oomd_monitors_the_owned_slice_at_the_configured_threshold() {
         assert!(available(), "the test needs the user manager");
         let (slice, mut child) = occupied_slice();
         let configured = slice.cap(64 << 20);
         let group = read_memory_limit(&slice.dir().join(&slice.scope), "memory.oom.group");
-        let policy = oom::verify_pressure_policy(&slice.name);
+        let output = user_command("systemctl")
+            .args([
+                "--user",
+                "show",
+                "-p",
+                "ManagedOOMMemoryPressure",
+                "-p",
+                "ManagedOOMMemoryPressureLimit",
+                &slice.name,
+            ])
+            .output();
         slice.stop();
         child.wait().expect("reap the fixture");
-
-        configured.expect("the hard cap was installed");
+        configured.expect("the pressure policy was installed");
         assert_eq!(group.expect("kernel's launcher group"), 1);
-        policy.expect("the owned slice does not subscribe to oomd");
+        let output = output.expect("query the unit");
+        assert!(output.status.success(), "{output:?}");
+        let output = String::from_utf8(output.stdout).expect("properties");
+        assert!(
+            output
+                .lines()
+                .any(|line| line == "ManagedOOMMemoryPressure=kill"),
+            "{output}"
+        );
+        let limit: u32 = output
+            .lines()
+            .find_map(|line| line.strip_prefix("ManagedOOMMemoryPressureLimit="))
+            .expect("pressure limit")
+            .parse()
+            .expect("scaled limit");
+        let scale = u64::from(u32::MAX);
+        assert_eq!((u64::from(limit) * 10_000 + scale / 2) / scale, 4_000);
     }
 
     #[test]

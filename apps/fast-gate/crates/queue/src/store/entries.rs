@@ -129,9 +129,9 @@ impl Store {
         let now = now_ms();
         let mut scan = Scan::default();
         for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
-            let slice = match self.launch_record(lease.run()) {
+            let record = match self.launch_record(lease.run()) {
                 Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
-                    record.slice_dir
+                    Some(record)
                 }
                 result => {
                     let why = match result {
@@ -147,12 +147,22 @@ impl Store {
                 }
             };
             // A claim follows the slice of the run it is part of, whose use that run counts.
-            let own = slice.as_deref().filter(|_| !lease.ticket.ask.claims_only());
-            let used = own.and_then(crate::machine::usage);
+            let own = record
+                .as_ref()
+                .and_then(|record| record.slice_dir.as_deref())
+                .filter(|_| !lease.ticket.ask.claims_only());
+            let used = own.and_then(|dir| {
+                if lease.ticket.ask.memory_request.is_some() {
+                    record.as_ref()?.slice_ownership.sample(dir)
+                } else {
+                    let usage = crate::machine::usage(dir)?;
+                    Some((usage.current, usage.cpu_usec))
+                }
+            });
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
-                memory_now: used.as_ref().map(|u| u.memory),
-                cpu_usec: used.and_then(|u| u.cpu_usec),
+                memory_now: used.map(|(memory, _)| memory),
+                cpu_usec: used.and_then(|(_, cpu)| cpu),
                 cpu_threads: None,
                 slice: own.map(Path::to_path_buf),
                 lease,
@@ -429,6 +439,7 @@ mod tests {
                 ask: Ask {
                     threads_min: threads,
                     threads_max: threads,
+                    memory_request: None,
                     memory,
                     temp: None,
                     slots: Default::default(),
@@ -466,7 +477,7 @@ mod tests {
         let slice = dir.path().join("app-fastgate_r.slice");
         std::fs::create_dir(&slice).expect("slice");
         std::fs::write(slice.join("memory.current"), "1073741824\n").expect("write");
-        std::fs::write(slice.join("memory.stat"), "inactive_file 0\n").expect("write");
+        std::fs::write(slice.join("memory.stat"), "inactive_file 16777216\n").expect("write");
         let a = store.admission().expect("lock");
         let mut record = LaunchRecord::admitted();
         record.slice_dir = Some(slice.clone());

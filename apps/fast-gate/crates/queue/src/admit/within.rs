@@ -32,6 +32,7 @@ impl Queue {
             ask: Ask {
                 threads_min: 0,
                 threads_max: 0,
+                memory_request: None,
                 memory: 0,
                 temp: None,
                 slots: Default::default(),
@@ -199,6 +200,7 @@ pub(crate) fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask,
     let mut claim = Ask {
         threads_min: 0,
         threads_max: 0,
+        memory_request: None,
         memory: 0,
         temp: None,
         slots: Default::default(),
@@ -290,6 +292,7 @@ mod tests {
         Ask {
             threads_min: 1,
             threads_max: 1,
+            memory_request: None,
             memory: 1,
             temp: None,
             slots: Default::default(),

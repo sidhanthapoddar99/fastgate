@@ -133,9 +133,7 @@ pub enum Ended {
     Cancelled(Option<ExitStatus>),
     /// It could not be started: why.
     NotRun(String),
-    /// The verified job slice hit its own hard memory cap and the kernel killed work.
-    MemoryLimit(String),
-    /// A guard or external killer stopped the run: why.
+    /// The floor stopped holding while it ran, so it was ended: why.
     Retired(String),
 }
 

@@ -266,3 +266,23 @@ fn a_collision_leaves_the_preexisting_slice_policy_and_identity_intact() {
     assert_eq!(max, Ok(256 << 20));
     assert!(stopped, "the original unit could not be stopped");
 }
+
+#[test]
+fn a_forecast_gets_no_usage_credit_from_a_replacement_slice() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let dir = temp.path().join("slice");
+    std::fs::create_dir(&dir).expect("slice");
+    std::fs::write(dir.join("memory.current"), "1048576").expect("counter");
+    let stat = rustix::fs::stat(&dir).expect("identity");
+    let owner = SliceOwnership::Owned {
+        device: stat.st_dev,
+        inode: stat.st_ino,
+        invocation: "fixture".into(),
+    };
+    assert_eq!(owner.sample(&dir), Some((1048576, None)));
+
+    std::fs::rename(&dir, temp.path().join("old")).expect("move original");
+    std::fs::create_dir(&dir).expect("replacement");
+    std::fs::write(dir.join("memory.current"), "0").expect("counter");
+    assert_eq!(owner.sample(&dir), None);
+}

@@ -30,17 +30,6 @@ pub struct TargetJob {
     pub registration: Registration,
     pub invocation: Registration,
     pub logs: LogDirectory,
-    #[serde(default)]
-    pub memory: JobMemory,
-}
-
-/// A learned grant defers the invocation's case fence until this attempt has retired.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobMemory {
-    #[default]
-    Cold,
-    Learned,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -77,7 +66,6 @@ impl TargetJob {
             &self.part,
             &self.staging,
             &self.logs,
-            &self.memory,
         ))
     }
 }
@@ -154,7 +142,6 @@ mod tests {
                 ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
-            memory: JobMemory::Cold,
         };
         let current = job.selection.clone();
         assert!(WorkerPlan::Target(job).matches(&current));
@@ -174,7 +161,6 @@ mod tests {
                 ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
-            memory: JobMemory::Cold,
         };
         assert!(!WorkerPlan::Target(job).matches(&current));
         let legacy: WorkerPlan = serde_json::from_str(r#"["first","second"]"#).unwrap();

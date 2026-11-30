@@ -32,29 +32,6 @@ pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
     Ok(killed.max(grouped))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MemoryKill {
-    None,
-    Kernel(u64),
-    AtLimit(u64),
-}
-
-pub(crate) fn memory_kill(dir: &Path) -> Result<MemoryKill, String> {
-    let killed = memory_kills(dir)?;
-    if killed == 0 {
-        return Ok(MemoryKill::None);
-    }
-    let local_limit = crate::bounded_io::text(&dir.join("memory.events.local"))
-        .ok()
-        .and_then(|text| crate::machine::parse::keyed(&text, "oom"))
-        .is_some_and(|count| count > 0);
-    Ok(if local_limit {
-        MemoryKill::AtLimit(killed)
-    } else {
-        MemoryKill::Kernel(killed)
-    })
-}
-
 /// Keeps the cgroup inode readable even if systemd collects a successful unit.
 pub struct HeldUnit {
     dir: PathBuf,
@@ -218,12 +195,22 @@ pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
     )
 }
 
-pub(super) fn verify_pressure_policy(unit: &str) -> Result<(), String> {
-    let output = properties(unit, &["ManagedOOMMemoryPressure", "ManagedOOMSwap"])?;
-    for name in ["ManagedOOMMemoryPressure", "ManagedOOMSwap"] {
-        if property(&output, name) != Some("auto") {
-            return Err(format!("{unit} did not apply {name}=auto"));
-        }
+pub(super) fn verify_monitor(unit: &str) -> Result<(), String> {
+    let output = properties(
+        unit,
+        &["ManagedOOMMemoryPressure", "ManagedOOMMemoryPressureLimit"],
+    )?;
+    let pressure = output.lines().any(|l| l == "ManagedOOMMemoryPressure=kill");
+    let scale = u64::from(u32::MAX);
+    let limit = output
+        .lines()
+        .find_map(|l| l.strip_prefix("ManagedOOMMemoryPressureLimit="))
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(|n| (u64::from(n) * 10_000 + scale / 2) / scale);
+    if !pressure || limit != Some(4_000) {
+        return Err(format!(
+            "{unit} did not apply ManagedOOMMemoryPressure=kill at 40%"
+        ));
     }
     Ok(())
 }
@@ -298,22 +285,6 @@ mod tests {
             scope_identity(unit, &dir, &fd, &shown(ino, invocation)),
             Ok(Some(invocation.to_owned()))
         );
-    }
-
-    #[test]
-    fn retry_evidence_requires_the_owned_slice_limit_and_a_kernel_kill() {
-        let dir = tempfile::tempdir().unwrap();
-        let group = dir.path();
-        let tree = group.join("memory.events");
-        let local = group.join("memory.events.local");
-        std::fs::write(&tree, "oom_kill 1\n").unwrap();
-        assert_eq!(memory_kill(group), Ok(MemoryKill::Kernel(1)));
-        std::fs::write(&local, "oom 0\n").unwrap();
-        assert_eq!(memory_kill(group), Ok(MemoryKill::Kernel(1)));
-        std::fs::write(&local, "oom 1\n").unwrap();
-        assert_eq!(memory_kill(group), Ok(MemoryKill::AtLimit(1)));
-        std::fs::write(&tree, "oom_kill 0\n").unwrap();
-        assert_eq!(memory_kill(group), Ok(MemoryKill::None));
     }
 
     #[test]

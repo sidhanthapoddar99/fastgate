@@ -58,6 +58,7 @@ fn queue_lease(store: &Store, writer: &Registration) -> LeaseFile {
         ask: Ask {
             threads_min: 1,
             threads_max: 1,
+            memory_request: None,
             memory: 16,
             temp: None,
             slots: Default::default(),

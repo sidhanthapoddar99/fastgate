@@ -32,6 +32,7 @@ fn running(queue: &Queue, dir: &Path, run: &str) -> (crate::Lease, Registration,
                 ask: Ask {
                     threads_min: 1,
                     threads_max: 1,
+                    memory_request: None,
                     memory: GIB,
                     temp: None,
                     slots: Default::default(),

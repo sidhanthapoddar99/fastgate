@@ -36,6 +36,7 @@ fn request(run: &str, class: Class, memory: u64) -> Request {
         ask: Ask {
             threads_min: 1,
             threads_max: 1,
+            memory_request: None,
             memory,
             temp: None,
             slots: Default::default(),

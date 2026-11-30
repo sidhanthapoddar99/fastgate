@@ -7,6 +7,7 @@
 //!   the floor and the memory reserve after the ask. Independent usage reads cannot credit a
 //!   grant: the kernel may already have returned those bytes to available memory.
 
+use super::memory::Memory;
 use super::{Live, Reason};
 use crate::machine::Machine;
 use crate::model::{Budget, Cap, Class, LockMode, Registration, Ticket};
@@ -27,6 +28,9 @@ pub struct Room {
     /// Threads left after fast-gate's leases alone.
     ledger_threads: i64,
     memory: i64,
+    growth: u64,
+    suite_growth: u64,
+    edit_growth: u64,
     /// Available memory now, less outstanding grants.
     live: i64,
     floor: i64,
@@ -60,17 +64,21 @@ struct ProjectShare {
 struct Share {
     threads: i64,
     memory: i64,
+    growth: u64,
     cap: Cap,
 }
 
 impl Share {
-    fn free(self, cap: Cap, budget: &Budget) -> (i64, i64) {
+    fn free(self, cap: Cap, budget: &Budget, growth: u64) -> (i64, i64) {
         let cap = self.cap.strictest(cap).resolved(budget);
         (
             cap.threads
                 .map_or(i64::MAX, |maximum| i64::from(maximum) - self.threads),
-            cap.memory
-                .map_or(i64::MAX, |maximum| as_i64(maximum) - self.memory),
+            cap.memory.map_or(i64::MAX, |maximum| {
+                as_i64(maximum)
+                    .saturating_sub(self.memory)
+                    .saturating_sub(as_i64(self.growth.max(growth)))
+            }),
         )
     }
 
@@ -100,6 +108,9 @@ impl Room {
             threads: i64::from(budget.threads) - held_threads - over_threads,
             ledger_threads: i64::from(budget.threads) - held_threads,
             memory: as_i64(budget.memory) - held_memory,
+            growth: 0,
+            suite_growth: 0,
+            edit_growth: 0,
             live: as_i64(machine.memory_available) - held_memory,
             floor: as_i64(budget.floor.max(budget.reserve_memory)),
             lane_threads: i64::from(budget.lane_threads),
@@ -121,7 +132,12 @@ impl Room {
             locks: BTreeMap::new(),
         };
         for l in leases {
-            room.take(&l.lease.ticket, l.lease.grant.threads, l.charged(), false);
+            room.take(
+                &l.lease.ticket,
+                l.lease.grant.threads,
+                Memory::running(l),
+                false,
+            );
         }
         room
     }
@@ -150,7 +166,10 @@ impl Room {
         if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
             return 0;
         }
-        self.memory.min(self.live.saturating_sub(self.floor)).max(0) as u64
+        self.memory
+            .min(self.live.saturating_sub(self.floor))
+            .saturating_sub(as_i64(self.growth))
+            .max(0) as u64
     }
 
     /// A different waiter may have a tighter budget. Keep all existing debits and rebase the
@@ -231,27 +250,30 @@ impl Room {
         if let Some(p) = self.pressure.filter(|p| *p >= PRESSURE_STOP) {
             return Err(Reason::Pressure { full10: p });
         }
-        let need = as_i64(t.ask.memory);
-        if self.live - need < self.floor {
+        let request = Memory::waiting(t);
+        let floor_need = request
+            .debit
+            .saturating_add(self.growth.max(request.growth));
+        if self.live.saturating_sub(as_i64(floor_need)) < self.floor {
             return Err(Reason::Floor {
                 available: self.live.max(0) as u64,
                 floor: self.floor as u64,
-                need: t.ask.memory,
+                need: floor_need,
                 machine_available: self.available,
                 charged: as_i64(self.available).saturating_sub(self.live).max(0) as u64,
                 reserve: self.budget.reserve_memory,
             });
         }
-        let (threads, memory) = self.free_for(t, share_lane);
+        let (threads, memory) = self.free_for(t, request, share_lane);
         if threads < i64::from(t.ask.threads_min) {
             return Err(Reason::Threads {
                 need: t.ask.threads_min,
                 free: threads.max(0) as u32,
             });
         }
-        if memory < need {
+        if memory < as_i64(request.debit) {
             return Err(Reason::Memory {
-                need: t.ask.memory,
+                need: request.debit,
                 free: memory.max(0) as u64,
             });
         }
@@ -289,29 +311,41 @@ impl Room {
     /// edit lane for a suite. Load outside fast-gate shrinks a suite's threads, but not the edit
     /// lane's: one more test on a busy machine costs little, and the edit loop must never starve.
     /// Memory has no such exception.
-    fn free_for(&self, t: &Ticket, share_lane: bool) -> (i64, i64) {
+    fn free_for(&self, t: &Ticket, request: Memory, share_lane: bool) -> (i64, i64) {
+        let growth = as_i64(self.growth.max(request.growth));
         match t.who.class {
-            Class::Edit => (self.edit_threads(t, share_lane), self.memory),
-            Class::Suite => (
-                self.threads - self.lane_threads.max(0),
-                self.memory - self.lane_memory.max(0),
+            Class::Edit => (
+                self.edit_threads(t, share_lane),
+                self.memory.saturating_sub(growth),
             ),
+            Class::Suite => {
+                let lane = self.lane_memory.max(0);
+                let suite_growth = as_i64(self.suite_growth.max(request.growth));
+                (
+                    self.threads - self.lane_threads.max(0),
+                    self.memory
+                        .saturating_sub(growth.max(lane.saturating_add(suite_growth))),
+                )
+            }
         }
     }
 
     /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
     /// stops it.
     pub(super) fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
+        let request = Memory::waiting(t);
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
-        let (project_threads, project_memory) = project
-            .map(|p| p.total)
-            .unwrap_or_default()
-            .free(t.cap, &self.budget);
-        let (local_threads, local_memory) = checkout
-            .copied()
-            .unwrap_or_default()
-            .free(t.checkout_cap, &self.budget);
+        let (project_threads, project_memory) =
+            project
+                .map(|p| p.total)
+                .unwrap_or_default()
+                .free(t.cap, &self.budget, request.growth);
+        let (local_threads, local_memory) = checkout.copied().unwrap_or_default().free(
+            t.checkout_cap,
+            &self.budget,
+            request.growth,
+        );
         let (threads, memory) = (
             project_threads.min(local_threads),
             project_memory.min(local_memory),
@@ -322,9 +356,9 @@ impl Room {
                 free: threads.max(0) as u32,
             });
         }
-        if memory < as_i64(t.ask.memory) {
+        if memory < as_i64(request.debit) {
             return Err(Reason::ShareMemory {
-                need: t.ask.memory,
+                need: request.debit,
                 free: memory.max(0) as u64,
             });
         }
@@ -411,12 +445,13 @@ impl Room {
 
     /// Takes a grant out of the room. Existing grants were already charged against both ledgers
     /// when this room was made.
-    pub fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
+    pub fn take(&mut self, t: &Ticket, threads: u32, charge: Memory, new: bool) {
         self.busy |= !t.ask.claims_only();
         if t.ask.alone {
             self.alone = Some(t.registration());
         }
-        let (threads, memory) = (i64::from(threads), as_i64(memory));
+        let (threads, memory) = (i64::from(threads), as_i64(charge.debit));
+        self.growth = self.growth.max(charge.growth);
         if new {
             self.threads -= threads;
             self.ledger_threads -= threads;
@@ -426,15 +461,17 @@ impl Room {
         if t.who.class == Class::Edit {
             self.lane_threads -= threads;
             self.lane_memory -= memory;
+            self.edit_growth = self.edit_growth.max(charge.growth);
+        } else {
+            self.suite_growth = self.suite_growth.max(charge.growth);
         }
         self.note_share(t);
         let project = self.projects.entry(t.who.project.clone()).or_default();
-        project.total.charge(threads, memory);
-        project
-            .checkouts
-            .entry(t.who.worktree.clone())
-            .or_default()
-            .charge(threads, memory);
+        let checkout = project.checkouts.entry(t.who.worktree.clone()).or_default();
+        for share in [&mut project.total, checkout] {
+            share.charge(threads, memory);
+            share.growth = share.growth.max(charge.growth);
+        }
         for (name, slot) in &t.ask.slots {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
             s.0 += i64::from(slot.taken(threads as u32));
@@ -462,9 +499,13 @@ impl Room {
     /// least does not fit there.
     pub fn in_lane(&self, t: &Ticket, threads: u32) -> Option<u32> {
         let lane = i64::from(threads).min(self.lane_threads);
+        let request = Memory::waiting(t);
+        let need = request
+            .debit
+            .saturating_add(self.edit_growth.max(request.growth));
         let fits = t.who.class == Class::Edit
             && lane >= i64::from(t.ask.threads_min)
-            && as_i64(t.ask.memory) <= self.lane_memory;
+            && as_i64(need) <= self.lane_memory;
         fits.then_some(lane as u32)
     }
 

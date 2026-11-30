@@ -244,6 +244,9 @@ impl Queue {
         let (pid, pid_start) = machine::procs::this_process()?;
         let own = self.own_threads(&machine)?;
         let mut ask = req.ask;
+        if slice.is_none() {
+            ask.memory_request = None;
+        }
         let too_wide = (ask.threads_min > own).then(|| {
             let need = ask.threads_min;
             format!("it needs at least {need} threads, and this process may run on {own}")
@@ -449,6 +452,7 @@ mod tests {
         Ask {
             threads_min: 2,
             threads_max: 4,
+            memory_request: None,
             memory: 1,
             temp: None,
             slots: Default::default(),
