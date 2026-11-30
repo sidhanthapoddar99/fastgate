@@ -22,7 +22,38 @@ const BENEATH: ResolveFlags = NO_LINKS
     .union(ResolveFlags::BENEATH)
     .union(ResolveFlags::NO_XDEV);
 
-pub fn prefix(roots: &[PathBuf], env: &mut [(String, String)]) -> io::Result<Vec<String>> {
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub enum Root {
+    Directory(PathBuf),
+    File(PathBuf),
+}
+
+impl Root {
+    pub fn names(&self, path: &Path) -> bool {
+        match self {
+            Self::Directory(root) => path.starts_with(root),
+            Self::File(file) => path == file,
+        }
+    }
+
+    fn open(&self) -> io::Result<(OwnedFd, AccessMode)> {
+        match self {
+            Self::Directory(path) => Ok((open_dir(path)?, AccessMode::Scratch)),
+            Self::File(path) => Ok((
+                fs::openat2(
+                    fs::CWD,
+                    path,
+                    OFlags::PATH | OFlags::CLOEXEC,
+                    Mode::empty(),
+                    NO_LINKS,
+                )?,
+                AccessMode::WriteFile,
+            )),
+        }
+    }
+}
+
+pub fn prefix(roots: &[Root], env: &mut [(String, String)]) -> io::Result<Vec<String>> {
     let current = std::env::current_exe()?;
     let mut argv = vec![
         current.into_os_string().into_string().map_err(|_| {
@@ -66,6 +97,25 @@ pub fn directory(base: &Path, relative: &Path) -> io::Result<PathBuf> {
     Ok(base.join(relative))
 }
 
+/// Precreate an exact lock file so its payload can open it without the right to create siblings.
+pub fn file(base: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let name = relative
+        .file_name()
+        .ok_or_else(|| io::Error::other("a declared writable file needs a name"))?;
+    let parent = directory(base, relative.parent().unwrap_or(Path::new("")))?;
+    let handle = open_dir(&parent)?;
+    let created = fs::openat(
+        &handle,
+        name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    );
+    match created {
+        Ok(_) | Err(rustix::io::Errno::EXIST) => Ok(parent.join(name)),
+        Err(why) => Err(why.into()),
+    }
+}
+
 fn open_dir(path: &Path) -> io::Result<OwnedFd> {
     if !path.is_absolute() {
         return Err(io::Error::other(
@@ -86,7 +136,7 @@ pub(super) fn enter(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
 }
 
 fn execute(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
-    let roots: Vec<PathBuf> = serde_json::from_str(&take_text(args)?)?;
+    let roots: Vec<Root> = serde_json::from_str(&take_text(args)?)?;
     let keys: Vec<String> = serde_json::from_str(&take_text(args)?)?;
     if roots.is_empty() || args.next().as_deref() != Some(OsStr::new("--")) {
         return Err(io::Error::other(
@@ -111,14 +161,14 @@ fn execute(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::Result<()
     verify_pipe_or_null(std::io::stderr(), OFlags::WRONLY)?;
     let handles = roots
         .iter()
-        .map(|path| open_dir(path))
+        .map(Root::open)
         .collect::<io::Result<Vec<_>>>()?;
     let null = fs::open(c"/dev/null", OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
     let grants = handles
         .iter()
-        .map(|fd| Grant {
+        .map(|(fd, access)| Grant {
             fd: fd.as_fd(),
-            access: AccessMode::Scratch,
+            access: *access,
         })
         .chain([Grant {
             fd: null.as_fd(),

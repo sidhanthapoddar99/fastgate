@@ -43,6 +43,7 @@ pub struct PrepareOutput {
     pub root: PathBuf,
     pub bytes: NonZeroU64,
     pub producer_private: Vec<PathBuf>,
+    pub producer_private_files: Vec<PathBuf>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -198,6 +199,7 @@ fn prepare_output_of(
         )?,
         bytes: config.value.bytes.value,
         producer_private: declared_write_paths(&config.value.producer_private, faults),
+        producer_private_files: declared_write_paths(&config.value.producer_private_files, faults),
     })
 }
 
@@ -220,7 +222,7 @@ fn declared_write_paths(paths: &[Sourced<String>], faults: &mut Vec<Diagnostic>)
         .filter_map(|raw| {
             relative_write_path(
                 raw,
-                "a writable directory must be relative to the project",
+                "a writable path must be relative to the project",
                 faults,
             )
         })

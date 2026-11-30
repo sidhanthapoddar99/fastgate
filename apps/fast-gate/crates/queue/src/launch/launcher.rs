@@ -13,6 +13,8 @@
 
 use super::ack::{AckFile, StartNote, StartNotes};
 use super::handoff::{ExecProof, Handoff, Pending};
+mod lane;
+
 use super::temp::{self, Owner, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
@@ -20,6 +22,7 @@ use crate::model::{Registration, RunId};
 use crate::scope::{HeldUnit, Slice};
 use crate::store::{Admission, LaunchRecord, Stage, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::deadline::MonotonicDeadline;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -122,6 +125,7 @@ pub(super) fn args(
 }
 
 /// A parsed call.
+#[derive(Clone)]
 pub(super) struct Call {
     pub(super) ack: PathBuf,
     pub(super) cancel: PathBuf,
@@ -203,17 +207,21 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
     })
 }
 
-fn stamp(at: Duration) -> String {
+fn stamp(at: MonotonicDeadline) -> String {
+    let at = at.stamp();
     format!("{}:{}", at.as_secs(), at.subsec_nanos())
 }
 
-fn read_stamp(encoded: &str) -> Option<Duration> {
+fn read_stamp(encoded: &str) -> Option<MonotonicDeadline> {
     let (seconds, nanos) = encoded.split_once(':')?;
     let nanos = nanos.parse().ok()?;
     if nanos >= 1_000_000_000 {
         return None;
     }
-    Some(Duration::new(seconds.parse().ok()?, nanos))
+    Some(MonotonicDeadline::from_stamp(Duration::new(
+        seconds.parse().ok()?,
+        nanos,
+    )))
 }
 
 /// `fast-gate __launch …`: runs the command under watch and returns the launcher's exit: the
@@ -240,10 +248,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     }
-    let Ok(deadline) = call.startup.opening_deadline() else {
-        return 3;
-    };
-    let Ok(mut ack) = crate::bounded_io::within(Some(deadline), || {
+    let Ok(mut ack) = crate::bounded_io::within_cutoff(Some(call.startup.opening), || {
         AckFile::claim(
             &call.ack,
             call.registration.seq,
@@ -325,6 +330,11 @@ pub fn launcher(args: &[OsString]) -> i32 {
     )
 }
 
+type OwnedSetup = (
+    Option<(Owner, crate::model::TempLimits)>,
+    Option<crate::store::OutputWatch>,
+);
+
 struct Attached {
     child: Child,
     proof: ExecProof,
@@ -344,7 +354,7 @@ impl Call {
     fn start(
         &self,
         store: &Store,
-        asked: &AtomicBool,
+        asked: &Arc<AtomicBool>,
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
@@ -354,9 +364,13 @@ impl Call {
             .map_err(|d| d.cause)?;
         let opening = self.startup.opening_deadline().map_err(|d| d.cause)?;
         let deadline = self.startup.memory.deadline().map_err(|d| d.cause)?;
-        let prepared = crate::bounded_io::within(Some(opening), || {
-            self.prepare(store, asked, temp_root, opening)
-        });
+        let prepared =
+            crate::bounded_io::within_cutoff(Some(self.startup.opening), || {
+                match self.startup.memory.lane_cutoff() {
+                    Some(cutoff) => self.prepare_lane(store, asked, temp_root, cutoff),
+                    None => self.prepare(store, asked, temp_root, opening),
+                }
+            });
         let Some(resources) = prepared.map_err(|why| timed_why(Some(opening), why))? else {
             return Ok(None);
         };
@@ -364,7 +378,9 @@ impl Call {
             return Ok(None);
         }
         let (child, pending) = self.spawn_gate(&resources, Some(opening))?;
-        let grant = self.grant(store, asked, ack, pending, deadline, &resources.scope_owner);
+        let grant = crate::bounded_io::within_cutoff(self.startup.memory.cutoff(), || {
+            self.grant(store, asked, ack, pending, deadline, &resources.scope_owner)
+        });
         match grant {
             Ok(Some(proof)) => Ok(Some(Attached {
                 child,
@@ -408,6 +424,19 @@ impl Call {
         if let Some(watcher) = &mut output {
             watcher.sample()?;
         }
+        self.prepare_resources(store, asked, record, (owner, output), temp_root, opening)
+    }
+
+    fn prepare_resources(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+        record: LaunchRecord,
+        owned: OwnedSetup,
+        temp_root: Option<&Path>,
+        opening: Instant,
+    ) -> Result<Option<Resources>, String> {
+        let (owner, output) = owned;
         let temp = match (owner, temp_root) {
             (None, None) => None,
             (Some((owner, limits)), Some(root)) => Some(
@@ -445,13 +474,17 @@ impl Call {
     fn grant(
         &self,
         store: &Store,
-        asked: &AtomicBool,
+        asked: &Arc<AtomicBool>,
         ack: &mut AckFile,
         pending: Pending,
         deadline: Option<Instant>,
         scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<Option<ExecProof>, String> {
-        let mut notes = StartNotes::new(ack, &self.ack);
+        let cutoff = self.startup.memory.lane_cutoff();
+        let mut notes = StartNotes::new(ack, &self.ack, cutoff);
+        if let Some(cutoff) = cutoff {
+            return self.grant_lane(store, asked, pending, scope_owner, &mut notes, cutoff);
+        }
         let wait = self.startup.memory != StartWindow::No;
         let check = super::check_start(
             deadline,
@@ -630,9 +663,27 @@ impl Call {
         &self,
         store: &Store,
         a: &Admission,
-        mut record: LaunchRecord,
+        record: LaunchRecord,
         scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<(), String> {
+        let record = self.attach_record(store, record, scope_owner)?;
+        store
+            .write_launch(a, &self.registration.run, &record)
+            .map_err(|d| d.cause)?;
+        if matches!(&self.tree, Tree::Slice(_)) {
+            store
+                .confirm_monitor(a, ack_name(&self.ack))
+                .map_err(|d| d.cause)?;
+        }
+        Ok(())
+    }
+
+    fn attach_record(
+        &self,
+        store: &Store,
+        mut record: LaunchRecord,
+        scope_owner: &crate::scope::SliceOwnership,
+    ) -> Result<LaunchRecord, String> {
         self.check_starter(store, &record)?;
         let supervisor = procs::this_process().map_err(|d| d.cause)?;
         record.supervisor = Some(supervisor);
@@ -646,15 +697,7 @@ impl Call {
         }
         // Publish the verified tree before the gated child can start its command.
         record.stage = Stage::Running;
-        store
-            .write_launch(a, &self.registration.run, &record)
-            .map_err(|d| d.cause)?;
-        if matches!(&self.tree, Tree::Slice(_)) {
-            store
-                .confirm_monitor(a, ack_name(&self.ack))
-                .map_err(|d| d.cause)?;
-        }
-        Ok(())
+        Ok(record)
     }
 
     fn spawn_gate(

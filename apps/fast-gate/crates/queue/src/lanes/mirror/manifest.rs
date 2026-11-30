@@ -1,6 +1,7 @@
+use fast_gate_diag::{Diagnostic, codes::git::PATH_NOT_UTF8};
 use rustix::io::{Errno, Result};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry as MapEntry};
 use std::path::{Component, Path, PathBuf};
 
 /// Bytes supplied by the already-authorized snapshot capture for one allowlisted path.
@@ -72,7 +73,9 @@ pub struct Snapshot<'a> {
 }
 
 impl<'a> Snapshot<'a> {
-    pub fn new(sources: impl IntoIterator<Item = (PathBuf, Source<'a>)>) -> Result<Self> {
+    pub fn new(
+        sources: impl IntoIterator<Item = (PathBuf, Source<'a>)>,
+    ) -> fast_gate_diag::Result<Self> {
         let mut entries = BTreeMap::new();
         let mut files = BTreeMap::new();
         for (path, source) in sources {
@@ -87,7 +90,7 @@ impl<'a> Snapshot<'a> {
                     .or_insert(Entry::Directory)
                 {
                     Entry::Directory => {}
-                    _ => return Err(Errno::INVAL),
+                    _ => return Err(invalid_source_path(&path)),
                 }
             }
             let entry = match source {
@@ -101,17 +104,22 @@ impl<'a> Snapshot<'a> {
                 }
                 Source::Symlink(target) => {
                     if target.is_absolute() || target.as_os_str().is_empty() {
-                        return Err(Errno::INVAL);
+                        return Err(invalid_source_path(&path));
                     }
                     Entry::Symlink(target.to_path_buf())
                 }
             };
-            if entries.insert(path, entry).is_some() {
-                return Err(Errno::INVAL);
+            match entries.entry(path) {
+                MapEntry::Vacant(slot) => {
+                    slot.insert(entry);
+                }
+                MapEntry::Occupied(slot) => return Err(invalid_source_path(slot.key())),
             }
         }
         Ok(Self {
-            manifest: MirrorManifest::from_entries(entries)?,
+            manifest: MirrorManifest::from_entries(entries).map_err(|error| {
+                crate::store::io(Path::new("."), "indexed as a lane source", &error.into())
+            })?,
             files,
         })
     }
@@ -121,7 +129,23 @@ impl<'a> Snapshot<'a> {
     }
 }
 
-pub(super) fn validate_path(path: &Path) -> Result<()> {
+pub(super) fn require_utf8(path: &Path) -> fast_gate_diag::Result<()> {
+    if path.to_str().is_none() {
+        return Err(Diagnostic::error(&PATH_NOT_UTF8, format!("{path:?} is not UTF-8")).into());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_path(path: &Path) -> fast_gate_diag::Result<()> {
+    require_utf8(path)?;
+    validate_normalized(path).map_err(|_| invalid_source_path(path))
+}
+
+pub(super) fn invalid_source_path(path: &Path) -> Box<Diagnostic> {
+    crate::store::io(path, "admitted as a lane source path", &Errno::INVAL.into())
+}
+
+fn validate_normalized(path: &Path) -> Result<()> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         let Component::Normal(name) = component else {
@@ -142,3 +166,6 @@ pub(super) fn validate_path(path: &Path) -> Result<()> {
     Ok(())
 }
 use super::digest::{DigestIndex, hash};
+
+#[cfg(test)]
+mod tests;

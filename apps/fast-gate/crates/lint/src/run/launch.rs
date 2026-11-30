@@ -1,0 +1,324 @@
+//! Observe executable resolution for the fresh version probe and for each native invocation.
+
+mod package;
+mod python;
+
+use super::{Ctx, Watch, invoke};
+use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
+use crate::unit::Unit;
+use fast_gate_diag::{Diagnostic, codes::lint as code};
+use fast_gate_process::process::owned::WorkPhase;
+use rustix::fs::{Access, AtFlags, CWD, accessat};
+use std::collections::BTreeSet;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub(super) struct Inputs {
+    entries: Entries,
+    receipt: FileReceipt,
+}
+
+impl Inputs {
+    pub(super) fn take(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Self> {
+        let entries = Entries::resolve(unit, ctx).map_err(|_| {
+            invoke::error(
+                &code::TOOL_MISSING,
+                format!(
+                    "{}: the configured tool or launcher could not be resolved",
+                    unit.name
+                ),
+            )
+        })?;
+        let bind = || -> io::Result<FileReceipt> {
+            let cwd = unit.cwd(ctx.root);
+            // Library callers without a foreground scanner retain their package file receipts.
+            let standalone = ctx.control.receipts.is_none();
+            let paths = InputPaths::collect(&entries, unit, &cwd, ctx.root, standalone)?;
+            let receipt = FileReceipt::take_paths(
+                paths.files.iter().map(String::as_str),
+                paths.dirs.iter().map(String::as_str),
+                paths.missing.iter().map(String::as_str),
+            )?;
+            if paths != InputPaths::collect(&entries, unit, &cwd, ctx.root, standalone)? {
+                return Err(invalid());
+            }
+            receipt.verify()?;
+            if let Some(sink) = ctx.control.receipts {
+                sink.observe_roots(paths.roots(unit, &entries, ctx.root, &cwd)?)?;
+            }
+            Ok(receipt)
+        };
+        let receipt = bind().map_err(|_| {
+            invoke::unreadable(unit, "the native launch inputs could not be verified")
+        })?;
+        Ok(Self { entries, receipt })
+    }
+
+    fn verify(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
+        if self.entries != Entries::resolve(unit, ctx).map_err(|_| changed(unit))?
+            || self.receipt.verify().is_err()
+        {
+            return Err(changed(unit));
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
+        self.verify(unit, ctx)?;
+        if let Some(sink) = ctx.control.receipts {
+            sink.add(self.receipt).map_err(|_| changed(unit))?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn guard<'a>(
+    inputs: &'a Inputs,
+    unit: &'a Unit,
+    ctx: &'a Ctx<'a>,
+    watch: &'a Watch,
+) -> impl Fn(
+    WorkPhase,
+    Option<Instant>,
+    &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+) -> fast_gate_diag::Result<()>
++ Sync
++ 'a {
+    move |phase, deadline, allow| {
+        if phase == WorkPhase::Handoff {
+            inputs.verify(unit, ctx)?;
+        }
+        let configs = if phase == WorkPhase::Handoff && unit.tool == crate::Tool::Mypy {
+            let limit = deadline.ok_or_else(|| config_changed(unit))?;
+            let pins = ConfigPins::take(ctx.root, &watch.configs, &watch.before, limit)
+                .map_err(|_| config_changed(unit))?;
+            Some((pins, limit))
+        } else {
+            None
+        };
+        let mut authorized = || {
+            if let Some((pins, limit)) = &configs {
+                pins.verify(*limit).map_err(|_| config_changed(unit))?;
+            }
+            allow()
+        };
+        if let Some(check) = ctx.control.before_child {
+            check(phase, deadline, &mut authorized)
+        } else {
+            authorized()
+        }
+    }
+}
+
+fn config_changed(unit: &Unit) -> Box<Diagnostic> {
+    invoke::error(
+        &code::INPUT_CHANGED,
+        format!(
+            "{}: mypy's verified config changed before launch or could not be rechecked",
+            unit.name
+        ),
+    )
+}
+
+fn changed(unit: &Unit) -> Box<Diagnostic> {
+    invoke::error(
+        &code::INPUT_CHANGED,
+        format!(
+            "{}: a native executable, launcher or package input changed",
+            unit.name
+        ),
+    )
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct InputPaths {
+    files: BTreeSet<String>,
+    dirs: BTreeSet<String>,
+    missing: BTreeSet<String>,
+}
+
+impl InputPaths {
+    fn collect(
+        entries: &Entries,
+        unit: &Unit,
+        cwd: &Path,
+        root: &Path,
+        standalone: bool,
+    ) -> io::Result<Self> {
+        let mut paths = Self::default();
+        let bun = if let Some(launcher) = &entries.launcher {
+            program_inputs(launcher, cwd, false, &mut paths.files)?;
+            if standalone {
+                package::inputs(launcher, &mut paths)?;
+            }
+            launcher.file_name().is_some_and(|name| name == "bun")
+        } else {
+            false
+        };
+        let bun_replaces_node = bun && unit.launcher.iter().any(|flag| flag == "--bun");
+        program_inputs(&entries.tool, cwd, bun_replaces_node, &mut paths.files)?;
+        if standalone {
+            package::inputs(&entries.tool, &mut paths)?;
+        }
+        if bun {
+            let tool = unit.executable.as_deref().unwrap_or(unit.tool.name());
+            package::bun_inputs(cwd, root, tool, &mut paths)?;
+        }
+        package::lockfiles(cwd, root, &mut paths)?;
+        Ok(paths)
+    }
+
+    fn roots(&self, unit: &Unit, entries: &Entries, root: &Path, cwd: &Path) -> io::Result<Roots> {
+        let mut roots = Roots::default();
+        for entry in entries.launcher.iter().chain([&entries.tool]) {
+            let physical = entry.canonicalize()?;
+            package::roots(&mut roots, root, entry, &physical)?;
+            roots.anchor(entry.to_owned());
+            roots.anchor(physical);
+        }
+        for file in &self.files {
+            roots.anchor(PathBuf::from(file));
+        }
+        if unit.tool == crate::Tool::Mypy {
+            python::observe(&mut roots, self, &entries.tool, cwd)?;
+        }
+        Ok(roots)
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Entries {
+    launcher: Option<PathBuf>,
+    tool: PathBuf,
+}
+
+impl Entries {
+    fn resolve(unit: &Unit, ctx: &Ctx<'_>) -> io::Result<Self> {
+        let cwd = unit.cwd(ctx.root);
+        let launcher = unit
+            .launcher
+            .first()
+            .map(|name| program(&cwd, name, true))
+            .transpose()?;
+        let name = unit.executable.as_deref().unwrap_or(unit.tool.name());
+        let installed = if name.contains('/') {
+            None
+        } else {
+            let wrapper = unit
+                .launcher
+                .first()
+                .and_then(|name| Path::new(name).file_name());
+            let directory = match wrapper.and_then(|name| name.to_str()) {
+                Some("uv") => Some(".venv/bin"),
+                Some("bun") => Some("node_modules/.bin"),
+                _ => None,
+            };
+            directory.and_then(|dir| {
+                cwd.ancestors()
+                    .take_while(|p| p.starts_with(ctx.root))
+                    .map(|at| at.join(dir).join(name))
+                    .find(|p| p.is_file())
+            })
+        };
+        let tool = match installed {
+            Some(path) => path,
+            None => program(&cwd, name, launcher.is_none())?,
+        };
+        Ok(Self { launcher, tool })
+    }
+}
+
+fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
+    if name.contains('/') {
+        let path = cwd.join(name);
+        if path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(invalid());
+        }
+        return candidate(path, executable).ok_or_else(invalid);
+    }
+    let path = std::env::var_os("PATH").ok_or_else(invalid)?;
+    std::env::split_paths(&path)
+        .find_map(|dir| candidate(cwd.join(dir).join(name), true))
+        .ok_or_else(invalid)
+}
+
+fn candidate(path: PathBuf, executable: bool) -> Option<PathBuf> {
+    (path.is_file()
+        && (!executable || accessat(CWD, &path, Access::EXEC_OK, AtFlags::EACCESS).is_ok()))
+    .then_some(path)
+}
+
+fn program_inputs(
+    path: &Path,
+    cwd: &Path,
+    bun_replaces_node: bool,
+    files: &mut BTreeSet<String>,
+) -> io::Result<()> {
+    let mut pending = vec![path.to_owned()];
+    while let Some(path) = pending.pop() {
+        if !files.insert(utf8(&path)?) {
+            continue;
+        }
+        let physical = path.canonicalize()?;
+        if fast_gate_observe::forbidden(&physical) {
+            return Err(invalid());
+        }
+        let file = fast_gate_home::regular::open(&physical)
+            .map_err(|_| invalid())?
+            .ok_or_else(invalid)?;
+        let mut head = Vec::new();
+        file.take(256).read_to_end(&mut head)?;
+        if head.starts_with(b"\x7fELF") || head.starts_with(b"#!") {
+            let interpreter =
+                fast_gate_observe::executable_interpreter(&physical).map_err(|_| invalid())?;
+            if let Some(interpreter) = interpreter {
+                if interpreter == Path::new("/usr/bin/env") {
+                    let name = env_program(&head)?;
+                    if !bun_replaces_node || name != "node" {
+                        pending.push(program(cwd, name, true)?);
+                    }
+                }
+                pending.push(interpreter);
+            }
+        }
+        if files.len() > 20_000 {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn env_program(head: &[u8]) -> io::Result<&str> {
+    let line = head
+        .split(|byte| *byte == b'\n')
+        .next()
+        .ok_or_else(invalid)?;
+    let text = std::str::from_utf8(line.strip_prefix(b"#!").ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
+    let mut args = text.split_ascii_whitespace().skip(1);
+    let first = args.next().ok_or_else(invalid)?;
+    let name = if first == "-S" {
+        args.next().ok_or_else(invalid)?
+    } else {
+        first
+    };
+    if name.starts_with('-') || name.contains('=') {
+        return Err(invalid());
+    }
+    Ok(name)
+}
+
+fn utf8(path: &Path) -> io::Result<String> {
+    path.to_str().map(str::to_owned).ok_or_else(invalid)
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "an unverified native launch input",
+    )
+}

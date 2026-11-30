@@ -98,7 +98,7 @@ command = ['true']
 runner = 'parts'
 parts = ['part']
 needs = ['prepare']
-prepare-output = { root = 'studio', bytes = 4194304, producer-private = ['logs/build'] }
+prepare-output = { root = 'studio', bytes = 4194304, producer-private = ['logs/build'], producer-private-files = ['logs/build.lock'] }
 [target.part]
 runner = 'command'
 reader-build-cache = ['build/target']
@@ -115,6 +115,10 @@ command = ['true']
     assert_eq!(
         output.producer_private,
         [std::path::PathBuf::from("logs/build")]
+    );
+    assert_eq!(
+        output.producer_private_files,
+        [std::path::PathBuf::from("logs/build.lock")]
     );
     assert_eq!(
         loaded.config.runs["part"].reader_build_cache,

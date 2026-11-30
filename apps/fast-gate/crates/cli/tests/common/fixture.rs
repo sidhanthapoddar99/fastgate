@@ -168,11 +168,11 @@ pub fn lock(root: &Path, name: &str) {
 }
 
 /// Runs fast-gate with its own home and scratch. Keep the Rust tool directories available for
-/// nextest, and drop inherited `FASTGATE_` settings apart from the guard's.
+/// nextest, and drop inherited fast-gate and landing settings apart from the guard's.
 pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
-    cmd.args(args).current_dir(dir);
+    cmd.args(args).current_dir(dir).env_remove("CTL_MERGE");
     for (k, _) in std::env::vars_os() {
         let k = k.to_string_lossy().into_owned();
         if (k.starts_with("FASTGATE_") && k != "FASTGATE_GUARD") || k.starts_with("FIXTURE_") {

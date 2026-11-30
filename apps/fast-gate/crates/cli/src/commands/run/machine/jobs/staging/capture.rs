@@ -40,7 +40,9 @@ impl Capture {
     ) -> io::Result<Self> {
         let root = fs::openat2(fs::CWD, root, DIR, Mode::empty(), NO_LINKS)?;
         let directory = fs::openat2(&root, logical, DIR, Mode::empty(), WITHIN)?;
-        let started = started.duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
+        let started = started
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?;
         let seconds = i64::try_from(started.as_secs()).map_err(io::Error::other)?;
         let mut capture = Self {
             files: Vec::new(),
@@ -52,7 +54,7 @@ impl Capture {
         Ok(capture)
     }
 
-    pub(super) fn snapshot(&self) -> rustix::io::Result<Snapshot<'_>> {
+    pub(super) fn snapshot(&self) -> fast_gate_diag::Result<Snapshot<'_>> {
         Snapshot::new(self.files.iter().map(|(name, file)| {
             (
                 name.clone(),
@@ -142,8 +144,8 @@ impl Capture {
 
     fn fresh(&self, fd: impl AsFd, path: &Path) -> io::Result<()> {
         let times = StatxFlags::BTIME | StatxFlags::CTIME;
-        let stat = fs::statx(fd, c"", AtFlags::EMPTY_PATH, times)
-            .map_err(|error| at(path, error))?;
+        let stat =
+            fs::statx(fd, c"", AtFlags::EMPTY_PATH, times).map_err(|error| at(path, error))?;
         if stat.stx_mask & times.bits() != times.bits() {
             return Err(at(path, "the inode's creation time could not be proved"));
         }
@@ -162,21 +164,46 @@ impl Capture {
             .checked_sub(len)
             .ok_or_else(|| io::Error::other("the generated snapshot exceeds its funded limit"))?;
         let mut bytes = Vec::new();
-        (&mut file).take(len.saturating_add(1)).read_to_end(&mut bytes)?;
+        (&mut file)
+            .take(len.saturating_add(1))
+            .read_to_end(&mut bytes)?;
         let after = fs::fstat(&file)?;
         if bytes.len() as u64 != len || !unchanged(before, &after) {
             return Err(at(&path, "the file changed during capture"));
         }
-        self.files.push((path, FileData { bytes, executable: before.st_mode & 0o111 != 0 }));
+        self.files.push((
+            path,
+            FileData {
+                bytes,
+                executable: before.st_mode & 0o111 != 0,
+            },
+        ));
         Ok(())
     }
 }
 
 fn unchanged(before: &Stat, after: &Stat) -> bool {
-    (before.st_dev, before.st_ino, before.st_size, before.st_mode, before.st_nlink,
-        before.st_ctime, before.st_ctime_nsec, before.st_mtime, before.st_mtime_nsec)
-        == (after.st_dev, after.st_ino, after.st_size, after.st_mode, after.st_nlink,
-            after.st_ctime, after.st_ctime_nsec, after.st_mtime, after.st_mtime_nsec)
+    (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mode,
+        before.st_nlink,
+        before.st_ctime,
+        before.st_ctime_nsec,
+        before.st_mtime,
+        before.st_mtime_nsec,
+    ) == (
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mode,
+        after.st_nlink,
+        after.st_ctime,
+        after.st_ctime_nsec,
+        after.st_mtime,
+        after.st_mtime_nsec,
+    )
 }
 
 fn at(path: &Path, why: impl std::fmt::Display) -> io::Error {

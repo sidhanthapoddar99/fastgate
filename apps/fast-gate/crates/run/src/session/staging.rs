@@ -4,6 +4,7 @@ use super::{OwnedSlice, Request, steps};
 use crate::machine::Share;
 use fast_gate_config::{Config, JobId};
 use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_process::sandbox::launch::writes::{self, Root};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -24,6 +25,7 @@ pub enum Staging<'a> {
         steps: &'a [String],
         root: &'a Path,
         private: &'a [PathBuf],
+        private_files: &'a [PathBuf],
         mode: PrepareMode,
     },
     Read {
@@ -80,21 +82,28 @@ pub(super) fn constrain(
     let Some(staging) = req.staging else {
         return Ok(launcher);
     };
-    let (extra, audit, allowed) = match staging {
+    let (extra, audit, allowed, files) = match staging {
         Staging::Produce {
             path,
             root,
             private,
+            private_files,
             mode,
             ..
-        } => (Some((path, root)), mode == PrepareMode::Audit, private),
+        } => (
+            Some((path, root)),
+            mode == PrepareMode::Audit,
+            private,
+            private_files,
+        ),
         Staging::Read { .. } => (
             None,
             false,
             run.map_or(&[][..], |r| r.reader_build_cache.as_slice()),
+            &[][..],
         ),
     };
-    let mut roots = vec![req.scratch.path().to_owned()];
+    let mut roots = vec![Root::Directory(req.scratch.path().to_owned())];
     let temporary = if std::env::var_os("FG_TEMP_CONTROL").is_some() {
         std::env::var_os("TMPDIR")
             .map(PathBuf::from)
@@ -107,22 +116,37 @@ pub(super) fn constrain(
     } else {
         req.scratch.staging()
     };
-    roots.push(temporary.clone());
+    roots.push(Root::Directory(temporary.clone()));
     if let Some((base, relative)) = extra {
-        roots.push(writable(base, relative)?);
+        roots.push(Root::Directory(writable(
+            base,
+            relative,
+            writes::directory,
+        )?));
     }
     for relative in allowed {
-        roots.push(writable(req.root, relative)?);
+        roots.push(Root::Directory(writable(
+            req.root,
+            relative,
+            writes::directory,
+        )?));
+    }
+    for relative in files {
+        roots.push(Root::File(writable(req.root, relative, writes::file)?));
     }
     Ok(launcher.with_write_boundary(roots, temporary, audit))
 }
 
-fn writable(base: &Path, relative: &Path) -> fast_gate_diag::Result<PathBuf> {
-    fast_gate_process::sandbox::launch::writes::directory(base, relative).map_err(|why| {
+fn writable(
+    base: &Path,
+    relative: &Path,
+    prepare: impl FnOnce(&Path, &Path) -> std::io::Result<PathBuf>,
+) -> fast_gate_diag::Result<PathBuf> {
+    prepare(base, relative).map_err(|why| {
         Diagnostic::error(
             &code::CANNOT_START,
             format!(
-                "could not verify writable directory `{}`: {why}",
+                "could not verify writable path `{}`: {why}",
                 base.join(relative).display(),
             ),
         )

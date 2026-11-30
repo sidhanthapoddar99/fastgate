@@ -20,12 +20,14 @@ mod tests {
 
     #[test]
     fn launch_calls_share_the_supplied_deadline_without_an_extra_cap() {
-        let end = Instant::now() + Duration::from_secs(30);
-        crate::bounded_io::within(Some(end), || {
-            assert_eq!(deadline(), end);
-            let earlier = end - Duration::from_secs(29);
-            crate::bounded_io::within(Some(earlier), || assert_eq!(deadline(), earlier));
-            assert_eq!(deadline(), end);
+        use crate::bounded_io::{MonotonicDeadline, call_cutoff, within_cutoff};
+        let end = MonotonicDeadline::after(Duration::from_secs(30)).expect("outer cutoff");
+        let earlier = MonotonicDeadline::after(Duration::from_secs(1)).expect("inner cutoff");
+        within_cutoff(Some(end), || {
+            assert_eq!(call_cutoff(), Some(end));
+            assert!(deadline().saturating_duration_since(Instant::now()) > Duration::from_secs(29));
+            within_cutoff(Some(earlier), || assert_eq!(call_cutoff(), Some(earlier)));
+            assert_eq!(call_cutoff(), Some(end));
         });
     }
 }

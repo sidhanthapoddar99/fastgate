@@ -1,11 +1,12 @@
 mod blocked_checkout;
+mod startup_ack;
 
 use super::*;
 use crate::machine::Machine;
 use crate::store::{Liveness, liveness};
 use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Wait};
 
-fn planned(root: &Path) -> (Store, Lease, Slice) {
+pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
     planned_in_layout(root, false)
 }
 
@@ -28,7 +29,15 @@ fn planned_in_layout(root: &Path, jobs: bool) -> (Store, Lease, Slice) {
         store
     };
     let queue = fixture_queue(&store);
-    let run = RunId::new("pending-monitor").expect("id");
+    let label = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("fixture root");
+    let run = RunId::new(&format!(
+        "pending-monitor-{}",
+        label.trim_start_matches('.')
+    ))
+    .expect("id");
     let mut lease = queue
         .admit(fixture_request(root, run.clone(), 1), Wait::No, &mut |_| {})
         .expect("lease");
@@ -203,9 +212,16 @@ fn the_deadline_after_claim_frees_the_grant_without_submitting() {
     let pending = check_monitor(&store, lease.run(), &slice, ack, SliceOwnership::claim(ack));
 
     let fault = lease
-        .submit_slice(&slice, &registration, ack, Some(Instant::now()), || {
-            panic!("the expired starter must not call the manager");
-        })
+        .submit_slice(
+            &slice,
+            &registration,
+            ack,
+            Some(Instant::now()),
+            None,
+            || {
+                panic!("the expired starter must not call the manager");
+            },
+        )
         .expect_err("startup expired");
     assert!(fault.cause.contains("deadline"), "{fault:?}");
     check_monitor(&store, lease.run(), &slice, ack, SliceOwnership::claim(ack));
@@ -643,9 +659,11 @@ fn assert_old_admits(old: &std::ffi::OsStr, root: &Path, run: &str) {
 fn stalled_lane_counter_refuses_startup() {
     use crate::scope::with_stalled_counter;
     let root = tempfile::tempdir().unwrap();
-    let dir = root.path();
+    let dir = root.path().join("fastgate_lane.slice");
+    std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("cgroup.events"), "populated 1\n").unwrap();
-    let stat = rustix::fs::stat(dir).unwrap();
+    let slice = Slice::from_dir(&dir).expect("lane scope");
+    let stat = rustix::fs::stat(&dir).unwrap();
     let owned = SliceOwnership::Owned {
         device: stat.st_dev,
         inode: stat.st_ino,
@@ -653,9 +671,12 @@ fn stalled_lane_counter_refuses_startup() {
     };
     let (result, elapsed) = with_stalled_counter(|| {
         let started = Instant::now();
-        let result = crate::bounded_io::within(Some(started + Duration::from_millis(200)), || {
-            bound_lane_scope(dir, &owned)
-        });
+        let result = bind_lane_scope(
+            Some(&slice),
+            &owned,
+            MonotonicDeadline::after(Duration::from_millis(200)).unwrap(),
+            &mut |_, _, _| panic!("a stalled lane must not reach the authorization journal"),
+        );
         (result, started.elapsed())
     });
     assert!(

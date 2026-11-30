@@ -5,6 +5,7 @@ use crate::case::CaseId;
 use crate::contract::RunCtx;
 use serde::{Deserialize, Deserializer, de};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// What one list gives.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -13,6 +14,7 @@ pub struct Listed {
     pub selected: Vec<CaseId>,
     /// Every case listed, selected or not, for the nearest-name hint.
     pub all: Vec<CaseId>,
+    pub(super) binary_paths: BTreeMap<String, Option<PathBuf>>,
 }
 
 /// Reads `cargo nextest list --message-format json` output. Strict, because a case lost here is a
@@ -33,6 +35,8 @@ pub fn parse(text: &str) -> Result<Listed, String> {
         if !ids.insert(id) {
             return Err(format!("the list repeats binary ID `{id}`"));
         }
+        out.binary_paths
+            .insert(id.to_owned(), suite.binary_path.clone());
         match suite.status.as_deref() {
             Some("listed") => cases(suite, id, &mut out)?,
             // A test program the filter left out is not run to list it.
@@ -94,6 +98,8 @@ struct List {
 struct Suite {
     #[serde(rename = "binary-id")]
     id: Option<String>,
+    #[serde(rename = "binary-path")]
+    binary_path: Option<PathBuf>,
     status: Option<String>,
     testcases: Option<Unique<TestCase>>,
 }

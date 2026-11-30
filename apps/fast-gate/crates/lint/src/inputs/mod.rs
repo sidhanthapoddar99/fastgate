@@ -8,8 +8,11 @@
 
 pub(crate) mod baseline;
 mod chains;
+pub(crate) mod config_pins;
 pub mod configs;
 mod listed;
+pub mod receipt;
+mod recent;
 pub mod snapshot;
 pub mod writes;
 
@@ -19,6 +22,7 @@ use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub use listed::listed;
 pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records, tsc_inventory};
+pub(crate) use recent::{Roots, nearest_package};
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
@@ -230,8 +234,8 @@ fn supply(
         return Ok(());
     }
     if matched.is_empty() {
-        let native = matches!(discovery, Discovery::Lists(_)) && !explicit;
-        if !native || !native_path(unit, root, &entry.normalized)? {
+        let native = matches!(discovery, Discovery::Lists(_) | Discovery::Walks) && !explicit;
+        if !native || !native_path(unit, root, &entry.normalized, discovery)? {
             return Err(format!(
                 "`{}` holds no file under `{}`",
                 entry.name,
@@ -252,7 +256,7 @@ fn supply(
     Ok(())
 }
 
-fn native_path(unit: &Unit, root: &Path, path: &str) -> Result<bool, String> {
+fn native_path(unit: &Unit, root: &Path, path: &str, discovery: Discovery) -> Result<bool, String> {
     let full = unit.cwd(root).join(path);
     let relative = full
         .strip_prefix(root)
@@ -261,7 +265,8 @@ fn native_path(unit: &Unit, root: &Path, path: &str) -> Result<bool, String> {
         return Ok(true);
     }
     match input::metadata(root, relative) {
-        Ok(Some(entry)) if entry.is_file() || entry.is_dir() => Ok(true),
+        Ok(Some(entry)) if entry.is_dir() => Ok(true),
+        Ok(Some(entry)) if entry.is_file() => Ok(discovery != Discovery::Walks),
         Ok(Some(_)) => Err(format!("`{path}` is a link or a special file")),
         Ok(None) => Ok(false),
         Err(e) => Err(format!("`{path}` could not be inspected: {e}")),

@@ -76,3 +76,28 @@ fn pool() -> io::Result<&'static Pool> {
 fn next(receive: &Mutex<mpsc::Receiver<Job>>) -> Option<Job> {
     receive.lock().ok()?.recv().ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stalled_provider_leaves_other_views_available() {
+        let (ready, started) = mpsc::sync_channel(1);
+        let (release, blocked) = mpsc::sync_channel(0);
+        let caller = thread::spawn(move || {
+            within(Instant::now() + Duration::from_secs(1), move || {
+                let _ = ready.send(());
+                let _ = blocked.recv();
+            })
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let healthy = within(Instant::now() + Duration::from_secs(5), || "healthy grant");
+        assert_eq!(healthy.unwrap(), "healthy grant");
+        assert_eq!(
+            caller.join().unwrap().unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        release.send(()).unwrap();
+    }
+}

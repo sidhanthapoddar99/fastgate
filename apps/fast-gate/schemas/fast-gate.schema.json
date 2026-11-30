@@ -757,6 +757,14 @@
           },
           "description": "Checkout-relative directories the producer may write besides its private output.",
           "default": []
+        },
+        "producer-private-files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Exact checkout-relative lock files the producer may open for writing.",
+          "default": []
         }
       },
       "required": [

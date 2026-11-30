@@ -103,9 +103,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
             .expect("launch lookup")
             .expect("active launch");
         let dir = record.slice_dir.as_ref().expect("verified slice");
-        let pin = std::fs::File::open(dir).expect("refused slice remains linked");
-        assert!(rustix::fs::fstat(&pin).expect("cgroup stat").st_nlink > 0);
-        assert_eq!(fast_gate_queue::store::populated(dir), Ok(false));
+        await_empty_linked_slice(dir);
         assert_eq!(store.tree(run).expect("tree verdict"), TreeState::Unknown);
         store
             .scan()
@@ -117,6 +115,34 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
             .lease
             .grant
             .threads
+    }
+}
+
+fn await_empty_linked_slice(dir: &Path) {
+    use fast_gate_process::cgroup::retirement_file;
+    use rustix::fs::{Mode, OFlags};
+
+    let pin = rustix::fs::open(
+        dir,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .expect("refused slice remains linked");
+    // The startup acknowledgement can arrive while the supervisor is still exiting.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let events = retirement_file(&pin, "cgroup.events")
+            .expect("read refused slice population")
+            .expect("refused slice remains linked");
+        if events.lines().any(|line| line == "populated 0") {
+            assert!(rustix::fs::fstat(&pin).expect("cgroup stat").st_nlink > 0);
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "refused slice did not drain: {events}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

@@ -2,8 +2,10 @@
 //! the account-wide admission lock, against a caller-funded grant and an owned mount parent.
 
 mod claims;
+mod directory;
 mod filesystem;
 mod freeze;
+mod launch;
 mod mount;
 mod projection;
 mod source_tree;
@@ -13,7 +15,9 @@ use crate::lanes::fs::{RootIdentity, entry};
 use crate::lanes::{Generation, LanePins, SourceIntent};
 use crate::model::Registration;
 use claims::{Claims, Controller, same_controller};
+pub use directory::DirectoryProjection;
 use freeze::FrozenTree;
+pub use launch::SourceExecution;
 pub(in crate::lanes) use mount::recover_mount;
 use mount::{Bind, Mount, read_only_identity};
 pub use mount::{MountIntent, PublicationStartupError};
@@ -24,6 +28,7 @@ use std::io;
 use std::num::NonZeroU64;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 mod delta;
 pub use delta::{CacheSourceUse, CachedSource, SourceChange, SourceDelta};
@@ -35,6 +40,7 @@ pub struct PublishedSource {
     intent: SourceIntent,
     tree: Option<Arc<SourceTree>>,
     controller: Option<Controller>,
+    directory_projection: DirectoryProjection,
 }
 
 impl Mirror {
@@ -218,6 +224,7 @@ impl PublishedSource {
             },
             tree: Some(tree),
             controller: None,
+            directory_projection: DirectoryProjection::current(),
         })
     }
 
@@ -228,6 +235,15 @@ impl PublishedSource {
         pins: &'a LanePins,
         registration: &Registration,
     ) -> io::Result<SourceGrant<'a>> {
+        self.claim_before(pins, registration, fast_gate_observe::probe::deadline(None))
+    }
+
+    pub fn claim_before<'a>(
+        &'a self,
+        pins: &'a LanePins,
+        registration: &Registration,
+        deadline: Instant,
+    ) -> io::Result<SourceGrant<'a>> {
         if !pins.holds_source(&self.generation, registration) {
             return Err(Errno::STALE.into());
         }
@@ -235,7 +251,7 @@ impl PublishedSource {
         if !pins.matches_publication(&self.generation, &self.intent, mount.identity()) {
             return Err(Errno::STALE.into());
         }
-        mount.verify_name()?;
+        mount.verify_name_before(deadline)?;
         Ok(SourceGrant {
             source: self,
             mount,
@@ -322,6 +338,10 @@ impl SourceGrant<'_> {
         self.source.tree.as_ref().map(|tree| tree.retained_bytes())
     }
 
+    pub fn directory_projection(&self) -> Option<DirectoryProjection> {
+        Some(self.source.directory_projection)
+    }
+
     pub fn provider_root(&self) -> RootIdentity {
         self.mount.identity()
     }
@@ -329,7 +349,15 @@ impl SourceGrant<'_> {
     /// Supply the source bind and private shared-memory parameters for one sandbox entry.
     /// The launcher mounts the source read-only and owns the shm setup and its verification.
     pub fn mount_request(&self, private_shm_bytes: NonZeroU64) -> io::Result<SourceMount<'_>> {
-        self.mount.verify_name()?;
+        self.mount_request_before(private_shm_bytes, fast_gate_observe::probe::deadline(None))
+    }
+
+    pub fn mount_request_before(
+        &self,
+        private_shm_bytes: NonZeroU64,
+        deadline: Instant,
+    ) -> io::Result<SourceMount<'_>> {
+        self.mount.verify_name_before(deadline)?;
         Ok(SourceMount {
             provider: self.mount.path(),
             logical_root: &self.source.intent.logical_root,
@@ -341,20 +369,14 @@ impl SourceGrant<'_> {
     /// mount gets its own mount ID. Its backing device and inode must still be this provider.
     /// Disallow nested mounts that could replace any file or directory in the frozen view.
     pub fn verify_entered(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
-        let root = root.as_fd();
-        let tree = self.source.tree.as_ref().ok_or(Errno::STALE)?;
-        let actual = check_projection(root, self.provider_root(), tree.paths())?;
-        Ok(EnteredSource {
-            identity: actual,
-            grant: self,
-        })
+        self.verify_entered_before(root, fast_gate_observe::probe::deadline(None))
     }
 
     /// The launcher's in-namespace check. Verify mount topology instead of touching every
     /// source entry. The caller opens the logical root inside the final, controlled namespace.
     pub fn verify_current_namespace(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
         let root = root.as_fd();
-        let actual = check_projection(root, self.provider_root(), std::iter::empty())?;
+        let actual = check_projection(root, self.provider_root(), std::iter::empty(), None)?;
         projection::without_submounts(root)?;
         Ok(EnteredSource {
             identity: actual,
@@ -367,12 +389,16 @@ fn check_projection<'a>(
     root: impl AsFd,
     expected: RootIdentity,
     paths: impl IntoIterator<Item = &'a Path>,
+    deadline: Option<Instant>,
 ) -> io::Result<RootIdentity> {
     let actual = read_only_identity(&root)?;
     if (actual.device, actual.inode) != (expected.device, expected.inode) {
         return Err(Errno::STALE.into());
     }
     for path in paths {
+        if let Some(deadline) = deadline {
+            fast_gate_observe::probe::remaining(deadline)?;
+        }
         entry(&root, path.as_os_str())?;
     }
     Ok(actual)
@@ -404,6 +430,10 @@ pub struct EnteredSource<'a> {
 }
 
 impl EnteredSource<'_> {
+    pub fn directory_projection(&self) -> Option<DirectoryProjection> {
+        self.grant.directory_projection()
+    }
+
     pub fn identity(&self) -> RootIdentity {
         self.identity
     }

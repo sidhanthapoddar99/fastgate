@@ -14,6 +14,8 @@ use std::path::Path;
 
 /// What the output shows beside the report.
 pub struct Shown<'a> {
+    pub cache_notes: &'a [super::cache::Note<'a>],
+    pub explain_cache: bool,
     pub picked: &'a Picked,
     pub report: &'a Report,
     pub run_id: &'a str,
@@ -106,6 +108,11 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
     // The failures' own text says what it left out and where it is, within its line limit.
     if !s.quiet && stop.is_none() {
         body.push_str(&fail_text);
+    }
+    if s.explain_cache || !s.quiet {
+        for note in s.cache_notes {
+            let _ = writeln!(body, "  cache {} — {}", note.target, note.why);
+        }
     }
     body.push_str(&summary(s, total));
     let mut o = Outcome::new().text(body);
@@ -227,6 +234,7 @@ fn fields(
             json!({"load_max": s.report.seen.load_max, "over_full": s.report.seen.over_full}),
         ),
         ("targets", json!(targets)),
+        ("cache", json!(s.cache_notes)),
         ("steps", json!(steps)),
         ("left_out", json!(left_out)),
         ("cases", json!(total)),

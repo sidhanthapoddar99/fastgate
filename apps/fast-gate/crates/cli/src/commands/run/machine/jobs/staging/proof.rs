@@ -24,7 +24,7 @@ pub(in super::super) fn save(driver: &Driver<'_, '_>) -> Result<(), Failure> {
     let key = key(driver.work)
         .ok_or_else(|| fault("the producer plan cannot be bound to a write audit"))?;
     let (directory, _) = driver.home.project_dir(Area::Cache, driver.work.project)?;
-    fast_gate_home::atomic::write(&directory.join(key), CERTIFICATE)?;
+    let _written = fast_gate_home::atomic::write(&directory.join(key), CERTIFICATE)?;
     Ok(())
 }
 

@@ -120,3 +120,67 @@ fn assert_no_swap_fallback(id: &str, scratch: &Scratch, placement: Placement<'_>
         ),
     }
 }
+
+#[test]
+fn a_direct_capture_timeout_leaves_an_unrelated_group_member_alive() {
+    const ROOT: &str = "FG_TEST_DIRECT_CAPTURE_GROUP";
+    const TEST: &str =
+        "process::capture::tests::a_direct_capture_timeout_leaves_an_unrelated_group_member_alive";
+    if let Some(root) = std::env::var_os(ROOT) {
+        return time_out_direct_capture(Path::new(&root));
+    }
+    let fixture = tempfile::tempdir().expect("capture fixture");
+    tree::with_parallel_children(|| {
+        let worker = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(ROOT, fixture.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("capture worker");
+        let leader = wait_for_pid(&fixture.path().join("leader"));
+        let descendant = wait_for_pid(&fixture.path().join("descendant"));
+        let mut unrelated = Command::new("sleep")
+            .arg("30")
+            .process_group(leader)
+            .spawn()
+            .expect("fixture sibling in the producer's group");
+        let output = worker.wait_with_output().unwrap();
+        let survived = unrelated.try_wait().unwrap().is_none();
+        let _ = crate::client::signal_child(&unrelated, rustix::process::Signal::KILL);
+        let _ = unrelated.wait();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(survived, "the unrelated fixture sibling must survive");
+        assert!(!Path::new("/proc").join(descendant.to_string()).exists());
+    })
+    .unwrap();
+}
+
+fn time_out_direct_capture(root: &Path) {
+    let session = Session::in_lease_tree(|_| Ok(())).unwrap();
+    let mut command = Command::new("sh");
+    command.current_dir(root).args([
+        "-c",
+        "sleep 30 & printf '%s\\n' \"$!\" > descendant; printf '%s\\n' \"$$\" > leader; wait",
+    ]);
+    let result = session.run(&command, false, Vec::new(), Duration::from_secs(4), 4096);
+    assert!(matches!(result, Err(Failed::Timeout(_))), "{result:?}");
+}
+
+fn wait_for_pid(path: &Path) -> i32 {
+    let mut pid = None;
+    assert!(
+        scope::wait(Duration::from_secs(7), || {
+            pid = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|s| s.trim().parse().ok());
+            pid.is_some()
+        }),
+        "missing pid from {}",
+        path.display()
+    );
+    pid.unwrap()
+}

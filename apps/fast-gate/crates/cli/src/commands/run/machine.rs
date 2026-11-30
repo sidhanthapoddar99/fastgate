@@ -453,7 +453,7 @@ fn queue_fault(d: Box<Diagnostic>) -> Failure {
     }
 }
 
-fn fault(why: impl Into<String>) -> Failure {
+pub(super) fn fault(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
 }
 

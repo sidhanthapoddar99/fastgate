@@ -66,6 +66,7 @@ pub struct Session {
 enum Placement<'a> {
     Independent,
     Leased(Option<&'a Path>),
+    LeaseTree,
 }
 
 /// The enclosing lease authorizes each producer, including at the payload gate.
@@ -93,8 +94,23 @@ impl Session {
         parent: Option<&Path>,
         register: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Self, Failed> {
-        let session = tree::with_parallel_children(|| Self::prepare(Placement::Leased(parent)))
-            .map_err(Failed::Start)??;
+        Self::registered(Placement::Leased(parent), register)
+    }
+
+    /// Serialize captures in this process under an already verified queue lease.
+    /// The lease owns the cgroup and its limits. Each capture still retires its descendants.
+    pub fn in_lease_tree(
+        register: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<Self, Failed> {
+        Self::registered(Placement::LeaseTree, register)
+    }
+
+    fn registered(
+        placement: Placement<'_>,
+        register: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<Self, Failed> {
+        let session =
+            tree::with_parallel_children(|| Self::prepare(placement)).map_err(Failed::Start)??;
         register(session.scratch.path()).map_err(Failed::Start)?;
         Ok(session)
     }
@@ -320,7 +336,19 @@ impl Session {
                 self.reap(child)?;
                 retire::slice(&slice, grace)
             }
-            None => self.retire_tree(child, grace),
+            None if !stopped => {
+                self.reap(child)?;
+                // A kernel ECHILD proves that the subreaper holds no adopted tree.
+                match tree::no_children() {
+                    Ok(true) => (Retire::Clean, None),
+                    Ok(false) => self.retire_tree(grace, || Ok(())),
+                    Err(why) => {
+                        let (retired, _) = self.retire_tree(grace, || Ok(()));
+                        (retired, Some(why))
+                    }
+                }
+            }
+            None => self.retire_tree(grace, || owned::reap(child)),
         };
         if retired == Retire::Unknown {
             self.scratch.retain_for_recovery();
@@ -333,9 +361,13 @@ impl Session {
         fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why)))
     }
 
-    fn retire_tree(&self, child: Child, grace: Duration) -> (Retire, Option<String>) {
+    fn retire_tree(
+        &self,
+        grace: Duration,
+        reap: impl FnOnce() -> Result<(), String>,
+    ) -> (Retire, Option<String>) {
         let mut reap_fault = None;
-        let (retired, fault) = retire::tree(grace, || reap_fault = owned::reap(child).err());
+        let (retired, fault) = retire::tree(grace, || reap_fault = reap().err());
         if retired == Retire::Unknown {
             owned::block_launches();
         }
@@ -381,7 +413,7 @@ fn guarded_slice(
         Placement::Leased(Some(parent)) => {
             (Some(parent), manager::guarded().map_err(Failed::Start)?)
         }
-        Placement::Leased(None) => return fallback(),
+        Placement::Leased(None) | Placement::LeaseTree => return fallback(),
     };
     owned::launching(|| open_slice(id, scratch, parent, manager)).map(Some)
 }

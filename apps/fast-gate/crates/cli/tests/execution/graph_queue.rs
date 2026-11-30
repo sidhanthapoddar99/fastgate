@@ -740,11 +740,12 @@ fn a_prepare_audit_names_outside_writes_and_requires_the_exact_plan() {
 [target.bundle]
 runner = "parts"
 parts = ["reader"]
-prepare-output = { root = "studio", bytes = 4194304, producer-private = ["permitted"] }
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["permitted"], producer-private-files = ["permitted.lock"] }
 
 [step.prepare]
 command = ["sh", "-ec", '''
 mkdir -p "$FASTGATE_RUN_DIR/studio"
+printf locked > permitted.lock
 printf verified > "$FASTGATE_RUN_DIR/studio/marker"
 if [ "$FIXTURE_OUTSIDE_WRITE" = yes ]; then
     (printf blocked > outside) || true

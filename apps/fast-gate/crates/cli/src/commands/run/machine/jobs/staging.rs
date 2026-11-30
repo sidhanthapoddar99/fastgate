@@ -49,6 +49,7 @@ pub(super) fn plan_digest(work: &Work<'_>, parent: &str, selected: &[String]) ->
             &output.root,
             output.bytes,
             &output.producer_private,
+            &output.producer_private_files,
             steps,
         ),
     )
@@ -172,6 +173,7 @@ impl Group {
                 steps: self.plan.steps.clone(),
                 root: self.output.root.clone(),
                 private: self.output.producer_private.clone(),
+                private_files: self.output.producer_private_files.clone(),
                 mode: self.mode,
             }
         } else if self.plan.readers.contains(id) {

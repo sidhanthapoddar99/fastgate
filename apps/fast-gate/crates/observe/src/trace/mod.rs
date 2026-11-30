@@ -38,6 +38,7 @@ pub(crate) struct Parsed {
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
     pipes: BTreeSet<u64>,
+    boundary: Option<(PathBuf, PathBuf)>,
 }
 
 impl Parsed {
@@ -136,31 +137,63 @@ impl Parsed {
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
         let args = fields::split(args)?;
         let result = result.trim();
+        if self.boundary.is_some() && !self.enter_payload(pid, name, &args, result)? {
+            return Some(());
+        }
         if self.writes.is_some() {
             writes::record(self, pid, name, &args, result)?;
         }
         calls::record(self, pid, name, &args, result)
     }
+
+    fn enter_payload(&mut self, pid: u32, name: &str, args: &[&str], result: &str) -> Option<bool> {
+        let (helper, payload) = self.boundary.as_mut()?;
+        if self.primary != Some(pid) || matches!(name, "clone" | "clone3" | "fork" | "vfork") {
+            return None;
+        }
+        if name != "execve" {
+            return helper.as_os_str().is_empty().then_some(false);
+        }
+        let path = fields::quoted(args.first()?)?;
+        if result != "0" {
+            return None;
+        }
+        if !helper.as_os_str().is_empty() {
+            if Path::new(&path) != helper.as_path() {
+                return None;
+            }
+            helper.clear();
+            return Some(false);
+        }
+        if Path::new(&path) != payload.as_path() {
+            return None;
+        }
+        self.boundary = None;
+        Some(true)
+    }
 }
 
 #[cfg(test)]
 pub(crate) fn read(source: impl BufRead, root: &Path, scratch: Option<PathBuf>) -> Parsed {
-    decode(source, root, scratch, false)
+    decode(source, root, scratch, None, false)
 }
 
 pub(crate) fn decode(
     mut source: impl BufRead,
     root: &Path,
     scratch: Option<PathBuf>,
+    boundary: Option<(PathBuf, PathBuf)>,
     record_writes: bool,
 ) -> Parsed {
     let mut parsed = Parsed {
         scratch,
+        boundary,
         writes: record_writes.then(BTreeSet::new),
         ..Parsed::default()
     };
     if consume(&mut source, root, &mut parsed).is_err()
         || parsed.primary_exit.is_none()
+        || parsed.boundary.is_some()
         || !parsed.live.is_empty()
         || !parsed.pending.is_empty()
         || !parsed.spawned.is_subset(&parsed.exited)

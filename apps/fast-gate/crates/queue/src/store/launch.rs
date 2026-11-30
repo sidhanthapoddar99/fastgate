@@ -293,13 +293,22 @@ impl Store {
         run: &RunId,
         record: &LaunchRecord,
     ) -> fast_gate_diag::Result<()> {
-        let path = self.launch_path(run);
+        let (path, bytes) = self.launch_update(run, record)?;
         let tmp = self.dir("leases").join(format!(".launch-{run}"));
+        std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+    }
+
+    pub(crate) fn launch_update(
+        &self,
+        run: &RunId,
+        record: &LaunchRecord,
+    ) -> fast_gate_diag::Result<(PathBuf, Vec<u8>)> {
+        let path = self.launch_path(run);
         let mut record = record.clone();
         record.boot_id = Some(super::boot_id()?.to_owned());
         let bytes = serde_json::to_vec(&record).map_err(|e| io(&path, "written", &e.into()))?;
-        std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+        Ok((path, bytes))
     }
 
     /// Get the launch state of this registration only. No caller may update a successor's

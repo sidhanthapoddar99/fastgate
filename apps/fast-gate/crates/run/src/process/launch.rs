@@ -3,6 +3,7 @@
 use super::{Ended, Launcher, lock, owned, scope};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_observe::{Evidence, Recorder, Trace, Unkeyable};
+use fast_gate_process::sandbox::launch::writes::{self, Root};
 use std::{
     os::unix::process::CommandExt,
     path::{Component, Path, PathBuf},
@@ -14,7 +15,7 @@ use std::{
 type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
 pub(super) struct WriteBoundary {
-    roots: Vec<PathBuf>,
+    roots: Vec<Root>,
     temporary: PathBuf,
     audit: bool,
 }
@@ -22,7 +23,7 @@ pub(super) struct WriteBoundary {
 impl Launcher {
     pub(crate) fn with_write_boundary(
         mut self,
-        roots: Vec<PathBuf>,
+        roots: Vec<Root>,
         temporary: PathBuf,
         audit: bool,
     ) -> Self {
@@ -152,10 +153,9 @@ impl Launcher {
             .writes
             .as_ref()
             .map(|boundary| {
-                fast_gate_process::sandbox::launch::writes::prefix(&boundary.roots, &mut env)
-                    .map_err(|why| {
-                        Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
-                    })
+                writes::prefix(&boundary.roots, &mut env).map_err(|why| {
+                    Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
+                })
             })
             .transpose()?;
         let slice = lock(&self.slice);
@@ -269,11 +269,11 @@ fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
     ))
 }
 
-fn within_write_roots(path: &Path, roots: &[PathBuf]) -> bool {
+fn within_write_roots(path: &Path, roots: &[Root]) -> bool {
     if path
         .components()
         .any(|part| matches!(part, Component::ParentDir))
-        || !roots.iter().any(|root| path.starts_with(root))
+        || !roots.iter().any(|root| root.names(path))
     {
         return false;
     }

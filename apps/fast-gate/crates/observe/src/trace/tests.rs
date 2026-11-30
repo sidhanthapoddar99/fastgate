@@ -6,6 +6,37 @@ fn parse(trace: &str) -> Parsed {
 }
 
 #[test]
+fn protected_tracing_requires_the_exact_payload_transition() {
+    let read = |input: &str| {
+        decode(
+            Cursor::new(input),
+            Path::new("/p"),
+            None,
+            Some(("/helper".into(), "/p/program".into())),
+            false,
+        )
+    };
+    let setup = "1 execve(\"/helper\", [...], 0x0) = 0\n\
+                 1 seccomp(0, 0, 0) = 0\n";
+    let payload = "1 execve(\"/p/program\", [...], 0x0) = 0\n";
+    let end = "1 +++ exited with 0 +++\n";
+    let okay = read(&format!("{setup}{payload}{end}"));
+    assert!(okay.faults.is_empty());
+    assert!(
+        okay.accesses
+            .iter()
+            .any(|seen| seen.path == Path::new("/p/program"))
+    );
+    for event in ["", "1 execve(\"/p/other\", [...], 0x0) = 0\n"] {
+        assert!(
+            read(&format!("{setup}{event}{end}"))
+                .faults
+                .contains(&Unkeyable::IncompleteTrace)
+        );
+    }
+}
+
+#[test]
 fn children_and_resumed_syscalls_keep_each_kind() {
     let parsed = parse(concat!(
         "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
@@ -60,6 +91,38 @@ fn children_and_resumed_syscalls_keep_each_kind() {
         None,
         Present
     ));
+}
+
+#[test]
+fn failed_descriptor_listing_has_an_unknown_outcome() {
+    let parsed = parse(concat!(
+        "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
+        "1 getdents64(4</p/assets>, 0x0, 4096) = -1 EIO (Input/output error)\n",
+        "1 +++ exited with 0 +++\n",
+    ));
+    assert!(parsed.accesses.contains(&Access {
+        kind: InputKind::DirectoryListing,
+        path: "/p/assets".into(),
+        resolved: Some("/p/assets".into()),
+        presence: Presence::Unknown,
+    }));
+}
+
+#[test]
+fn a_failed_read_without_a_resolved_path_still_blocks_credit() {
+    for event in [
+        "1 getdents64(4, 0x0, 4096) = -1 EBADF (Bad file descriptor)",
+        "1 getdents64(4</p/assets (deleted)>, 0x0, 4096) = -1 EIO (Input/output error)",
+        "1 read(4, 0x0, 512) = -1 EBADF (Bad file descriptor)",
+    ] {
+        let parsed = parse(&format!(
+            "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n{event}\n1 +++ exited with 0 +++\n"
+        ));
+        assert!(
+            parsed.faults.contains(&Unkeyable::UnverifiedDescriptor),
+            "{event}"
+        );
+    }
 }
 
 #[test]
@@ -179,6 +242,7 @@ fn the_prepare_trace_records_denials_descriptor_writes_and_metadata_mutations() 
             "1 +++ exited with 0 +++\n",
         )),
         Path::new("/p"),
+        None,
         None,
         true,
     );

@@ -58,14 +58,18 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
         .chain(project.iter().cloned());
     for path in candidates {
         let candidate = shown(root, &path);
-        let mut chain = Vec::new();
+        let mut chain = chains::Chain::default();
         let complete = chains::extended(
             unit.tool,
             &path,
             project.as_ref() == Some(&path),
             &mut chain,
         );
-        let chain = chain.iter().map(|path| shown(root, path));
+        let chain = chain
+            .used
+            .iter()
+            .chain(&chain.missing)
+            .map(|path| shown(root, path));
         if complete.is_err() {
             let known: Vec<_> = std::iter::once(candidate.clone()).chain(chain).collect();
             super::snapshot::check_configs(root, &known)?;
@@ -75,6 +79,59 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
         watched.extend(chain);
     }
     Ok(watched)
+}
+
+/// The actual TypeScript project and its inherited configs within the observed watch.
+pub(crate) fn typescript_project(
+    unit: &Unit,
+    root: &Path,
+    before: &super::snapshot::Snapshot,
+) -> Result<BTreeSet<String>, String> {
+    let cwd = unit.cwd(root);
+    let project = match &unit.project_file {
+        Some(file) => Some(cwd.join(file)),
+        None => cwd
+            .ancestors()
+            .map(|dir| dir.join("tsconfig.json"))
+            .find(|file| before.has_file(&shown(root, file))),
+    };
+    let Some(project) = project else {
+        return Ok(BTreeSet::new());
+    };
+    let mut chain = chains::Chain::default();
+    chains::extended(Tool::Tsc, &project, true, &mut chain)?;
+    chain.used.push(project);
+    let configs: BTreeSet<_> = chain.used.iter().map(|file| shown(root, file)).collect();
+    if configs.iter().any(|file| !before.has_file(file))
+        || chain
+            .missing
+            .iter()
+            .map(|file| shown(root, file))
+            .any(|file| !before.contains(&file) || before.has_file(&file))
+    {
+        return Err("the TypeScript project chain was not observed before launch".into());
+    }
+    Ok(configs)
+}
+
+/// The absent preferred spellings for explicit external TypeScript extends.
+pub(crate) fn external_typescript_candidates(
+    unit: &Unit,
+    root: &Path,
+    project: &BTreeSet<String>,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut candidates = BTreeSet::new();
+    for name in project {
+        let mut chain = chains::Chain::default();
+        chains::extended(unit.tool, &root.join(name), true, &mut chain)?;
+        candidates.extend(
+            chain
+                .missing
+                .into_iter()
+                .filter(|path| !path.starts_with(root)),
+        );
+    }
+    Ok(candidates)
 }
 
 /// Every folder from each file's own up to the filesystem root, and from the tool's folder up.
@@ -160,10 +217,12 @@ fn file_option(tool: Tool, flag: &str) -> bool {
 
 /// A path relative to the project root when it is inside it, else absolute.
 pub fn shown(root: &Path, path: &Path) -> String {
-    match path.strip_prefix(root) {
-        Ok(rel) => rel.to_string_lossy().into_owned(),
-        Err(_) => path.to_string_lossy().into_owned(),
-    }
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(test)]

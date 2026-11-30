@@ -4,5 +4,6 @@ mod frame;
 mod graph_queue;
 mod parts;
 mod plan;
+mod results_cache;
 mod run;
 mod steps;

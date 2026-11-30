@@ -5,8 +5,17 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Point {
+    CapProbe,
+    AckCreate,
+    AckOwnerWrite,
+    AdmissionIdentity,
+    AdmissionCheck,
+    SubmissionCheck,
+    ConfirmCheck,
+    StageWrite,
     ScopeFlush,
     StartupAck,
+    StartupAckRead,
 }
 
 pub(crate) struct Stall {

@@ -179,6 +179,9 @@ pub struct PrepareOutputDef {
     /// Checkout-relative directories the producer may write besides its private output.
     #[serde(default)]
     pub producer_private: Vec<Sourced<String>>,
+    /// Exact checkout-relative lock files the producer may open for writing.
+    #[serde(default)]
+    pub producer_private_files: Vec<Sourced<String>>,
 }
 
 /// A step several targets share, such as staging a build their tests read. It runs from the

@@ -16,6 +16,7 @@ pub enum Assignment {
         steps: Vec<String>,
         root: PathBuf,
         private: Vec<PathBuf>,
+        private_files: Vec<PathBuf>,
         mode: PrepareMode,
     },
     Read {
@@ -64,6 +65,7 @@ impl Entered<'_> {
                 steps,
                 root,
                 private,
+                private_files,
                 mode,
                 ..
             } => Staging::Produce {
@@ -72,6 +74,7 @@ impl Entered<'_> {
                 steps,
                 root,
                 private,
+                private_files,
                 mode: *mode,
             },
             Assignment::Read { completed, .. } => Staging::Read {
