@@ -109,6 +109,9 @@ pub(super) fn finish(
             "the audited source could not be verified at HEAD",
         ));
     }
+    if let Some(fault) = environment_fault(loaded, &target.name) {
+        all.push(fault);
+    }
     let passed = all.is_empty() && unkeyable.is_empty();
     let audit = store::Audit::new(
         commit,
@@ -170,6 +173,29 @@ fn findings(
     (inputs, incomplete)
 }
 
+fn environment_fault(loaded: &Loaded, name: &str) -> Option<Diagnostic> {
+    let bound = |name: &str| {
+        loaded.config.runs.get(name).is_some_and(|run| {
+            loaded.project.target[name]
+                .value
+                .audit
+                .environment
+                .as_ref()
+                .is_some_and(|names| fast_gate_run::session::has_persistent_environment(run, names))
+        })
+    };
+    let verified = match loaded.config.runs.get(name).map(|run| &run.kind) {
+        Some(fast_gate_config::RunKind::Parts(parts)) => parts.iter().all(|part| bound(part)),
+        _ => bound(name),
+    };
+    (!verified).then(|| {
+        need_audit(
+            name,
+            "the audit environment cannot be verified from the execution settings",
+        )
+    })
+}
+
 pub(super) fn check(loaded: &Loaded) -> Result<Vec<Diagnostic>, Failure> {
     let home = fast_gate_home::locate()?;
     let strict = loaded.project.target.values().any(|t| t.value.audit.strict);
@@ -225,7 +251,7 @@ fn check_target(
         Ok(None) => return Vec::new(),
         Err(why) => return vec![need_audit(name, &why)],
     };
-    let mut findings = Vec::new();
+    let mut findings: Vec<_> = environment_fault(loaded, name).into_iter().collect();
     for run in &audit.runs {
         let lane = &run.identity.lane;
         let target = if lane == "whole" { name } else { lane };

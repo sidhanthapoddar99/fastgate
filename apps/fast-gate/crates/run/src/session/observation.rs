@@ -72,14 +72,7 @@ pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
 /// The same exact environment used for a simple command and for its cache lookup. Returns none
 /// when a runner requires a private report or staging environment that the key cannot model yet.
 pub fn scrubbed_environment(run: &Run, names: &[String]) -> Option<BTreeMap<String, String>> {
-    if !matches!(run.kind, RunKind::Command { junit: false, .. }) || !run.needs.is_empty() {
-        return None;
-    }
-    if !names
-        .iter()
-        .chain(run.env.keys())
-        .all(|name| keyable_name(name))
-    {
+    if !can_scrub(run, names) {
         return None;
     }
     let mut env = run.env.clone();
@@ -92,6 +85,21 @@ pub fn scrubbed_environment(run: &Run, names: &[String]) -> Option<BTreeMap<Stri
     }
     env.insert("_".into(), "/usr/bin/strace".into());
     Some(env)
+}
+
+/// Saved audits bind settings in the project stamp. Ambient variables belong to live runs only.
+pub fn has_persistent_environment(run: &Run, names: &[String]) -> bool {
+    can_scrub(run, names) && names.iter().all(|name| run.env.contains_key(name))
+}
+
+fn can_scrub(run: &Run, names: &[String]) -> bool {
+    if !matches!(run.kind, RunKind::Command { junit: false, .. }) || !run.needs.is_empty() {
+        return false;
+    }
+    names
+        .iter()
+        .chain(run.env.keys())
+        .all(|name| keyable_name(name))
 }
 
 fn keyable_name(name: &str) -> bool {

@@ -9,7 +9,7 @@
 mod around;
 mod fail_fast;
 mod observation;
-pub use observation::{Observations, scrubbed_environment};
+pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
 mod steps;
 mod target;

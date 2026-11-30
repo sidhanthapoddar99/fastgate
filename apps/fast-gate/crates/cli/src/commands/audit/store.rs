@@ -67,6 +67,7 @@ impl Audit {
         }
     }
 
+    /// Candidate age and configuration only. The strict check verifies source and environment.
     pub fn fresh(&self, rules: &str, max_age: u32, target: &str) -> bool {
         self.version == VERSION
             && self.rules == rules

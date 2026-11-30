@@ -273,6 +273,65 @@ environment = []
 }
 
 #[test]
+fn ambient_environment_cannot_make_a_saved_audit_fresh() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let config = format!(
+        r#"{}
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", 'read line < "$INPUT_CHOICE"']
+owns = ["fixture-*"]
+[target.t.audit]
+strict = true
+environment = ["INPUT_CHOICE"]
+"#,
+        common::audit_system_roots()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    for name in ["fixture-one", "fixture-two"] {
+        std::fs::write(root.join(name), "fixture\n").unwrap();
+    }
+    common::git(root, &["add", "-A"]);
+    common::git(root, &["commit", "-qm", "audited inputs"]);
+
+    let out = sample.run_env(
+        &["audit", "t", "--json"],
+        &[("INPUT_CHOICE", "fixture-one")],
+    );
+    let recorded: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(recorded["audit"]["clean_source"], true, "{recorded:#}");
+    assert_eq!(recorded["audit"]["passed"], false, "{recorded:#}");
+    assert!(
+        recorded["audit"]["runs"][0]["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|input| { input["path"] == "fixture-one" && input["kind"] == "content" }),
+        "{recorded:#}"
+    );
+
+    for env in [&[("INPUT_CHOICE", "fixture-two")][..], &[]] {
+        let out = sample.run_env(&["check", "--json"], env);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(3), "{doc:#}");
+        assert!(
+            doc["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|finding| {
+                    finding["code"] == "FG6050"
+                        && finding["cause"]
+                            .as_str()
+                            .is_some_and(|why| why.contains("audit environment cannot be verified"))
+                }),
+            "{doc:#}"
+        );
+    }
+}
+
+#[test]
 fn a_required_step_can_supply_output_without_supplying_input_evidence() {
     let sample = Sample::new();
     let root = sample.dir.path();
