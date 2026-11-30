@@ -170,6 +170,11 @@ impl Group {
             &request.target,
             Some(self.output.bytes),
         )?;
+        let provider_ram = driver.queue.store.output_provider_budget(
+            &request.project,
+            &request.target,
+            Some(self.output.bytes),
+        )?;
         let id = driver.ledger.declare_output(
             driver.invocation,
             OutputManifest {
@@ -181,7 +186,7 @@ impl Group {
                     backing: request.worktree.clone(),
                 },
                 reader: ReaderRoom { threads, memory },
-                provider_ram: bytes.get(),
+                provider_ram: provider_ram.get(),
             },
         )?;
         if id != self.generation {

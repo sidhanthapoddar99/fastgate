@@ -598,6 +598,7 @@ touch prepare.live
 until test -f independent.live; do sleep .02; done
 mkdir "$FASTGATE_RUN_DIR/studio"
 printf expected > "$FASTGATE_RUN_DIR/studio/witness"
+dd if=/dev/zero of="$FASTGATE_RUN_DIR/studio/payload" bs=1024 count=512 status=none
 ''']
 
 [target.independent]
@@ -616,6 +617,7 @@ needs = ["prepare"]
 timeout = "15s"
 command = ["sh", "-ec", '''
 test "$(cat "$FASTGATE_RUN_DIR/studio/witness")" = expected
+test "$(wc -c < "$FASTGATE_RUN_DIR/studio/payload")" = 524288
 if (printf changed > "$FASTGATE_RUN_DIR/studio/witness") 2>/dev/null; then exit 7; fi
 test -n "$FASTGATE_OUTPUT_GENERATION"
 test "$FASTGATE_RUN_DIR" != "$FASTGATE_LOCAL_RUN_DIR"
@@ -634,17 +636,27 @@ touch reader-b.ok
 "#;
     let root = sample.dir.path();
     std::fs::write(root.join("fast-gate.toml"), source).unwrap();
-    let (doc, out) = sample.json(&["run", "bundle"]);
-    assert_eq!(common::code(&out), 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
-    assert_eq!(doc["steps"][0]["name"], "prepare", "{doc}");
-    assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
-    assert!(root.join("reader-a.ok").is_file());
-    assert!(root.join("reader-b.ok").is_file());
-    assert_eq!(
-        std::fs::read_dir(root.join(".fastgate-outputs"))
-            .unwrap()
-            .count(),
-        0
-    );
+    // The second publication uses history. The combined disk allocation is less
+    // than three copies of the payload, so it cannot also fund the provider.
+    for _ in 0..2 {
+        let (doc, out) = sample.json(&["run", "bundle"]);
+        assert_eq!(common::code(&out), 0, "{doc}");
+        assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+        assert_eq!(doc["steps"][0]["name"], "prepare", "{doc}");
+        assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
+        for marker in [
+            "prepare.live",
+            "independent.live",
+            "reader-a.ok",
+            "reader-b.ok",
+        ] {
+            std::fs::remove_file(root.join(marker)).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_dir(root.join(".fastgate-outputs"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
 }

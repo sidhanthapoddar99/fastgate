@@ -430,46 +430,78 @@ impl Store {
         target: &str,
         configured: Option<std::num::NonZeroU64>,
     ) -> fast_gate_diag::Result<std::num::NonZeroU64> {
-        read_output_peak(&self.output_peak_file(project, target))?
-            .or(configured)
-            .ok_or_else(|| {
-                Diagnostic::error(
-                    &code::COMMAND_NOT_RUN,
-                    format!(
-                        "output for {target} needs a measured peak or a project-declared budget"
-                    ),
-                )
-                .into()
-            })
+        output_budget(
+            &self.output_peak_file(project, target, "output-bytes"),
+            target,
+            configured,
+        )
     }
 
-    pub(crate) fn remember_output_peak(
+    /// Resolve provider RAM independently from allocated storage.
+    pub fn output_provider_budget(
+        &self,
+        project: &str,
+        target: &str,
+        configured: Option<std::num::NonZeroU64>,
+    ) -> fast_gate_diag::Result<std::num::NonZeroU64> {
+        output_budget(
+            &self.output_peak_file(project, target, "output-provider-ram"),
+            target,
+            configured,
+        )
+    }
+
+    pub(crate) fn remember_output_peaks(
         &self,
         project: &str,
         target: &str,
         peak: u64,
+        provider_ram: u64,
     ) -> fast_gate_diag::Result<()> {
-        let Some(peak) = std::num::NonZeroU64::new(peak) else {
-            return Ok(());
-        };
-        let path = self.output_peak_file(project, target);
-        make_dir(path.parent().expect("peak file has a directory"))?;
-        let _lock = lock(&path.with_extension("lock"))?;
-        let prior = read_output_peak(&path)?;
-        if prior.is_some_and(|value| value >= peak) {
-            return Ok(());
-        }
-        let bytes = serde_json::to_vec(&peak).map_err(|e| io(&path, "written", &e.into()))?;
-        match fast_gate_home::atomic::write(&path, &bytes)? {
-            fast_gate_home::atomic::Written::Durable => Ok(()),
-            fast_gate_home::atomic::Written::DurabilityUnknown(e) => Err(io(&path, "synced", &e)),
-        }
+        remember_output_peak(
+            &self.output_peak_file(project, target, "output-bytes"),
+            peak,
+        )?;
+        remember_output_peak(
+            &self.output_peak_file(project, target, "output-provider-ram"),
+            provider_ram,
+        )
     }
 
-    fn output_peak_file(&self, project: &str, target: &str) -> PathBuf {
+    fn output_peak_file(&self, project: &str, target: &str, measurement: &str) -> PathBuf {
         self.dir("peaks")
             .join(safe(project))
-            .join(format!("{}.output-bytes.json", safe(target)))
+            .join(format!("{}.{measurement}.json", safe(target)))
+    }
+}
+
+fn output_budget(
+    path: &Path,
+    target: &str,
+    configured: Option<std::num::NonZeroU64>,
+) -> fast_gate_diag::Result<std::num::NonZeroU64> {
+    read_output_peak(path)?.or(configured).ok_or_else(|| {
+        Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            format!("output for {target} needs a measured peak or a project-declared budget"),
+        )
+        .into()
+    })
+}
+
+fn remember_output_peak(path: &Path, peak: u64) -> fast_gate_diag::Result<()> {
+    let Some(peak) = std::num::NonZeroU64::new(peak) else {
+        return Ok(());
+    };
+    make_dir(path.parent().expect("peak file has a directory"))?;
+    let _lock = lock(&path.with_extension("lock"))?;
+    if read_output_peak(path)?.is_some_and(|value| value >= peak) {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec(&peak).map_err(|e| io(path, "written", &e.into()))?;
+    match fast_gate_home::atomic::write(path, &bytes)? {
+        fast_gate_home::atomic::Written::Durable => Ok(()),
+        fast_gate_home::atomic::Written::DurabilityUnknown(e) => Err(io(path, "synced", &e)),
     }
 }
 
@@ -497,7 +529,7 @@ mod output_peak_tests {
             configured
         );
         store
-            .remember_output_peak("project", "prepare", 64 << 10)
+            .remember_output_peaks("project", "prepare", 64 << 10, 0)
             .unwrap();
         assert_eq!(
             store
@@ -505,6 +537,13 @@ mod output_peak_tests {
                 .unwrap()
                 .get(),
             64 << 10
+        );
+        assert_eq!(
+            store
+                .output_provider_budget("project", "prepare", Some(configured))
+                .unwrap(),
+            configured,
+            "legacy disk-only history cannot size the provider's RAM",
         );
     }
 }

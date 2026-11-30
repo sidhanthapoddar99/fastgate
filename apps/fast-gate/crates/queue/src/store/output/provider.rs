@@ -8,6 +8,7 @@ use std::path::Path;
 
 pub(super) const NAME: &str = ".fastgate-provider";
 pub(super) const PAYLOAD: &str = "payload";
+pub(super) const PROVIDER_COPIES: u64 = 3;
 
 impl Store {
     pub(crate) fn output_provider_root(
@@ -63,7 +64,7 @@ impl Store {
 
 pub(super) fn provider_limit(ram: u64) -> Option<NonZeroU64> {
     // The snapshot builder can briefly hold input bytes, a sealed archive and page-cache data.
-    NonZeroU64::new(ram / 3)
+    NonZeroU64::new(ram / PROVIDER_COPIES)
 }
 
 fn child(parent: impl rustix::fd::AsFd, name: &str, path: &Path) -> Result<rustix::fd::OwnedFd> {

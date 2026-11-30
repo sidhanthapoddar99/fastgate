@@ -163,9 +163,10 @@ impl RetiredJob {
         };
         let result = self.record(Verdict::Pass)?;
         let peak = prepared.peak;
+        let provider_ram = prepared.provider_ram;
         store.publish_prepared_output(&registration, prepared)?;
         let who = &self.job.0.record().ticket.who;
-        let _ = store.remember_output_peak(&who.project, &who.target, peak);
+        let _ = store.remember_output_peaks(&who.project, &who.target, peak, provider_ram);
         super::wait::remove_receipt(&self.receipt, self.group);
         self.job.release_after(result)
     }
