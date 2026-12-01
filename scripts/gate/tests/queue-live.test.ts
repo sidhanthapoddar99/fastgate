@@ -1,18 +1,60 @@
-import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fixtureEnv } from "./fixture-env";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
 const key = process.env.FG_GATE_TEST_PIN;
-const binary = process.env.FG_GATE_TEST_BINARY;
-const live = key && binary ? test : test.skip;
+const staged = process.env.FG_GATE_TEST_BINARY;
+const live = key && staged ? test : test.skip;
+let home = "";
+let state = "";
+let binary = "";
+
+beforeAll(async () => {
+  if (!key || !staged) return;
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{40}$/.test(key) || !staged.endsWith(`/${key}/binary`)) {
+    throw new Error("give the installed pin key and binary");
+  }
+  await mkdir(join(root, "logs"), { recursive: true });
+  home = await mkdtemp(join(root, "logs", "gate-live-"));
+  state = join(home, ".local", "state", "fast-gate-dev");
+  const pin = join(state, "pins", key);
+  const tools = join(home, "bin");
+  await mkdir(pin, { recursive: true, mode: 0o700 });
+  await mkdir(tools, { mode: 0o700 });
+  binary = join(pin, "binary");
+  await copyFile(staged, binary);
+  await chmod(binary, 0o500);
+  await copyFile(join(dirname(staged), "source"), join(pin, "source"));
+  await chmod(join(pin, "source"), 0o600);
+  await writeFile(join(tools, "getent"), [
+    "#!/bin/bash",
+    'if [[ $* == "passwd $EUID" ]]; then',
+    '  printf "fixture:x:%s:%s::%s:/bin/bash\\n" "$EUID" "$(id -g)" "$FG_GATE_FIXTURE_HOME"',
+    "else",
+    '  exec /usr/bin/getent "$@"',
+    "fi",
+    "",
+  ].join("\n"), { mode: 0o500 });
+});
+
+afterAll(async () => {
+  if (!home) return;
+  const pending = await readdir(join(state, "pending")).catch(() => []);
+  if (pending.length > 0) throw new Error(`fixture still has unsettled evidence at ${state}`);
+  await rm(home, { recursive: true, force: true });
+});
 
 function launch(argv: string[], cwd = root) {
   const job = Bun.spawn(argv, {
     cwd,
     env: {
-      ...process.env,
+      ...fixtureEnv(),
+      PATH: `${join(home, "bin")}:${process.env.PATH}`,
+      FG_GATE_FIXTURE_HOME: home,
+      GATE_LOCK_FILE: join(home, "ctl-gate.lock"),
       TEST_MEMORY: "256M",
       TEST_BUILD_JOBS: "1",
       CARGO_BUILD_JOBS: "1",
@@ -145,7 +187,7 @@ async function runOverlap(cpu: number, memory: number, bothFit: boolean) {
       expect(first).not.toBe(second);
     } else {
       const row = await waitFor(async () => {
-        const snapshot = await launch([binary!, "queue", "--json"], a);
+        const snapshot = await launch([binary, "queue", "--json"], a);
         if (snapshot.code !== 0) throw new Error(snapshot.err + snapshot.out);
         return JSON.parse(snapshot.out).queue.waiting.find(
           (entry: { worktree: string }) => entry.worktree === b,
@@ -191,10 +233,9 @@ live("the live queue fences legacy and exact cancellation retires the job", asyn
   );
   try {
     const id = (await waitFor(() => marker(ready), "the cancellable payload")).trim();
-    const state = resolve(binary!, "../../..");
     const exclusive = await launch(["flock", "-n", "-x", join(state, "mode.lock"), "true"]);
     expect(exclusive.code).toBe(1);
-    const cancel = await launch([binary!, "queue", "cancel", id, "--json"]);
+    const cancel = await launch([binary, "queue", "cancel", id, "--json"]);
     expect(cancel.code).toBe(0);
     expect(JSON.parse(cancel.out).cancel[0].run).toBe(id);
     const ended = await job;
@@ -207,4 +248,31 @@ live("the live queue fences legacy and exact cancellation retires the job", asyn
     await job;
     await rm(fixture, { recursive: true, force: true });
   }
+}, 45_000);
+
+live("a staged pin serves an ordinary CTL test rung while active, then deactivates", async () => {
+  const active = await launch([ctl, "gate-queue", "activate", key!, "1", "256"]);
+  expect(active.code, active.err).toBe(0);
+  let run = "";
+  try {
+    const result = await launch([ctl, "test", "gate-queue"]);
+    expect(result.code, result.out + result.err).toBe(0);
+    expect(result.out).toContain("queued output arrives before exit");
+    expect(result.out).toContain("tests passed");
+    const receipts = [...result.err.matchAll(/^· gate queue receipt: (.+)$/gm)];
+    expect(receipts).toHaveLength(1);
+    expect(dirname(dirname(receipts[0][1]))).toBe(join(state, "receipts"));
+    const receipt = JSON.parse(await readFile(receipts[0][1], "utf8"));
+    expect(result.err).toContain(`gate queue log: ${receipt.exec.output}\n`);
+    expect(receipt.exec).toMatchObject({
+      target: "test", ended: "exited", exit_code: 0, left: 0, threads: 1, memory: 268435456,
+    });
+    run = receipt.exec.run;
+  } finally {
+    const legacy = await launch([ctl, "gate-queue", "deactivate"]);
+    expect(legacy.code, legacy.err).toBe(0);
+    const status = await launch([ctl, "gate-queue", "status"]);
+    expect(status.out.trim()).toBe("legacy is the default");
+  }
+  console.log(`Active test ${run} exited 0 with zero processes left, then the fixture deactivated.`);
 }, 45_000);

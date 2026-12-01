@@ -7,6 +7,7 @@ source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
+source "$CTL_ROOT/scripts/gate/_queue-output.sh"
 source "$CTL_ROOT/scripts/gate/_queue-receipt.sh"
 
 run_wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
@@ -40,7 +41,7 @@ fg_queue_run() {
   [[ -n $tests ]] || tests=$width
   [[ $tests =~ ^[1-9][0-9]{0,4}$ ]] || fg_queue_unavailable "RUST_TEST_THREADS must be positive"
   gate_checkout_busy_take "$worktree"
-  local staged session id rc=0 interrupted=0
+  local staged session id rc=0 interrupted=0 parent=$BASHPID reader=""
   staged=$(mktemp -d "$FG_QUEUE_STATE/ctl-XXXXXXXX") ||
     fg_queue_unavailable "cannot register the queue invocation"
   id=${staged##*/}
@@ -54,6 +55,8 @@ fg_queue_run() {
   mv -T -- "$staged" "$session"
   if (( interrupted )); then rc=130
   else
+    fg_queue_follow_log "$session" "$parent" &
+    reader=$!
     "$FG_QUEUE_BINARY" queue exec --json --run "$id" --target "$label" \
       --threads "1-$width" --memory "${memory}MiB" "${priority[@]}" -- \
       bash "$CTL_ROOT/scripts/gate/queue-enter.sh" "$session" "$worktree" \
@@ -61,6 +64,9 @@ fg_queue_run() {
   fi
   printf '%s\n' "$rc" > "$session/.pin-exit"
   mv -T -- "$session/.pin-exit" "$session/pin-exit"
+  if [[ -n $reader ]]; then
+    wait "$reader" || { trap '' INT; wait "$reader" || true; }
+  fi
   fg_queue_receipt "$session" "$rc"
 }
 
