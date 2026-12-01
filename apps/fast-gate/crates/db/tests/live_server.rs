@@ -53,7 +53,11 @@ fn docker(args: &[&str]) -> (bool, String) {
 
 #[test]
 fn the_server_is_found_only_as_recorded_and_only_its_own_containers_go() {
-    let _end = home().end();
+    if !common::in_fixture_queue(
+        "live_server::the_server_is_found_only_as_recorded_and_only_its_own_containers_go",
+    ) {
+        return;
+    }
     let dir = db_dir();
     std::fs::create_dir_all(&dir).expect("home");
 
@@ -145,6 +149,10 @@ fn a_stray_goes_and_a_held_server_stays(dir: &std::path::Path) {
         &format!("fastgate.db.home={tag}"),
         "--label",
         "fastgate.db.identity=aaaaaaaaaaaa",
+        "--label",
+        &common::fixture_label(),
+        "--memory",
+        "256m",
         IMAGE,
     ]);
     assert!(ok, "a stray");
@@ -202,7 +210,14 @@ fn a_container_holding_our_name_is_left_alone(dir: &std::path::Path, identity: &
         ident::CONTAINER_PREFIX,
         server::home_tag(dir)
     );
-    let (ok, foreign) = docker(&["create", "--name", &name, IMAGE]);
+    let (ok, foreign) = docker(&[
+        "create",
+        "--name",
+        &name,
+        "--label",
+        &common::fixture_label(),
+        IMAGE,
+    ]);
     assert!(ok, "a foreign container");
     let refused = server::ensure(dir, &spec()).expect_err("the name is taken");
     let kept = docker(&["inspect", &foreign]).0;
