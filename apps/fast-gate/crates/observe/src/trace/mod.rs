@@ -112,15 +112,20 @@ impl Parsed {
             && path.ancestors().any(|name| self.generated.contains(name))
     }
 
-    fn access(&mut self, access: Access) {
+    fn access(&mut self, mut access: Access) {
         if self.ordinary.is_some() {
-            if !self.generated_path(&access.path)
-                && !access
-                    .resolved
-                    .as_ref()
-                    .is_some_and(|path| self.generated_path(path))
-                && let Some(ordinary) = &mut self.ordinary
-            {
+            if self.generated_path(&access.path) {
+                let named = access.resolved.take().or_else(|| {
+                    (access.presence == Presence::Present && !crate::forbidden(&access.path))
+                        .then(|| access.path.canonicalize().ok())
+                        .flatten()
+                });
+                let Some(path) = named.filter(|path| !self.generated_path(path)) else {
+                    return;
+                };
+                access.path = path;
+            }
+            if let Some(ordinary) = &mut self.ordinary {
                 ordinary.access(&access);
             }
         } else if access.kind == InputKind::Executable || !self.generated.contains(&access.path) {

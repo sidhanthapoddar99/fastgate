@@ -1,4 +1,5 @@
 use super::*;
+use sha1::Sha1;
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Snapshot {
@@ -114,18 +115,42 @@ fn content(hash: &mut Sha256, path: &Path, before: &Revision) -> io::Result<()> 
     if Revision::from(&file.metadata()?) != *before {
         return Err(io::Error::other("input changed before reading"));
     }
+    let mut blob = Blob::new(before.size);
     let mut buffer = [0; 32 * 1024];
     loop {
         let count = file.read(&mut buffer)?;
         if count == 0 {
             break;
         }
-        hash.update(&buffer[..count]);
+        blob.update(&buffer[..count]);
     }
     if Revision::from(&file.metadata()?) != *before {
         return Err(io::Error::other("input changed while reading"));
     }
+    blob.feed(hash);
     Ok(())
+}
+
+// Frame the actual working bytes as Git blobs. A clean tracked file has the
+// same object ID in Git. The SHA-256 contribution also covers SHA-1 collisions.
+struct Blob(Sha1, Sha256);
+
+impl Blob {
+    fn new(size: u64) -> Self {
+        let mut blob = Self(Sha1::new(), Sha256::new());
+        blob.update(format!("blob {size}\0").as_bytes());
+        blob
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+        self.1.update(bytes);
+    }
+
+    fn feed(self, digest: &mut Sha256) {
+        digest.update(self.0.finalize());
+        digest.update(self.1.finalize());
+    }
 }
 
 fn listing(hash: &mut Sha256, path: &Path) -> io::Result<()> {
@@ -143,4 +168,23 @@ fn listing(hash: &mut Sha256, path: &Path) -> io::Result<()> {
         ]);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_working_bytes_use_gits_blob_framing() {
+        let mut blob = Blob::new(3);
+        blob.update(b"abc");
+        assert_eq!(
+            blob.0
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
+            "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f"
+        );
+    }
 }

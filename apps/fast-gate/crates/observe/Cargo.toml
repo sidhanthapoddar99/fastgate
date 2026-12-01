@@ -11,6 +11,7 @@ fast-gate-process.workspace = true
 nix.workspace = true
 rustix.workspace = true
 serde.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
