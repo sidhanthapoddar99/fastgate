@@ -178,11 +178,15 @@ impl GrantCache {
     fn refresh(&mut self, store: &Store, tick: u64) {
         if grants_due(self.at, tick) {
             self.at = Some(tick);
-            let cutoff = MonotonicDeadline::after(Duration::from_millis(75))
+            let cutoff = MonotonicDeadline::after(super::READER_WINDOW)
                 .expect("grant read window fits");
-            (self.pins, self.complete) =
-                bounded_io::within_cutoff(Some(cutoff), || store.pressure_grant_pins())
-                    .unwrap_or_default();
+            let store = store.clone();
+            (self.pins, self.complete) = bounded_io::pressure_before(cutoff, move || {
+                store
+                    .pressure_grant_pins()
+                    .map_err(|fault| std::io::Error::other(fault.cause))
+            })
+            .unwrap_or_default();
         }
     }
 

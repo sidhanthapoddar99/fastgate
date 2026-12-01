@@ -29,6 +29,7 @@ const CHECKPOINT: &str = "checkpoint.json";
 const OVERVIEW: &str = "overview.jsonl";
 const EPISODE: &str = "episode.jsonl";
 const LOCK: &str = "pressure-recorder.lock";
+const READER_WINDOW: Duration = Duration::from_millis(75);
 /// Observe pressure until the recorded traces can calibrate an admission policy.
 const START_HOLDS_ENABLED: bool = false;
 
@@ -221,7 +222,11 @@ pub fn record(queue: &crate::Queue, home: &Home) -> Option<Arc<()>> {
     if cfg!(test) || Store::uses_private_fixture() || std::env::var_os(crate::LEASE_ENV).is_some() {
         return None;
     }
-    let cgroup = crate::machine::cgroup::own().ok()?;
+    let cutoff = MonotonicDeadline::after(READER_WINDOW)?;
+    let (cgroup, boot) = crate::bounded_io::pressure_before(cutoff, || {
+        Ok(crate::machine::cgroup::own().ok().zip(boot_id().ok()))
+    })
+    .ok()??;
     if !outside_managed(&cgroup) {
         return None;
     }
@@ -233,7 +238,7 @@ pub fn record(queue: &crate::Queue, home: &Home) -> Option<Arc<()>> {
     let limits = queue.limits;
     std::thread::Builder::new()
         .name("fast-gate-pressure".into())
-        .spawn(move || sample_while(store, limits, &dir, &archive, &alive))
+        .spawn(move || sample_while(store, limits, boot, &dir, &archive, &alive))
         .ok()?;
     Some(active)
 }
@@ -242,8 +247,14 @@ fn outside_managed(cgroup: &Path) -> bool {
     !cgroup.ancestors().any(census::owned)
 }
 
-fn sample_while(store: Store, limits: crate::Limits, dir: &Path, archive: &Path, alive: &Weak<()>) {
-    let Ok(boot) = boot_id() else { return };
+fn sample_while(
+    store: Store,
+    limits: crate::Limits,
+    boot: &str,
+    dir: &Path,
+    archive: &Path,
+    alive: &Weak<()>,
+) {
     let lock_path = dir.join(LOCK);
     let mut leader = None;
     let mut sampler = None;

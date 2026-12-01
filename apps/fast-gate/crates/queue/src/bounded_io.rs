@@ -130,6 +130,26 @@ pub(crate) fn read_before<T: Send + 'static>(
     deadline: MonotonicDeadline,
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
+    read_on(deadline, readers, &QUEUE_SPACE, read)
+}
+
+/// Optional recorder scans cannot occupy the readers used for admission.
+pub(crate) fn pressure_before<T: Send + 'static>(
+    deadline: MonotonicDeadline,
+    read: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    static PRESSURE: OnceLock<io::Result<Workers>> = OnceLock::new();
+    static SPACE: Space = (Mutex::new(()), Condvar::new());
+    let pressure = || pool(&PRESSURE, "fast-gate-pressure-read", Some(&SPACE));
+    read_on(deadline, pressure, &SPACE, read)
+}
+
+fn read_on<T: Send + 'static>(
+    deadline: MonotonicDeadline,
+    workers: impl FnOnce() -> io::Result<&'static Workers>,
+    space: &Space,
+    read: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
     within_cutoff(Some(deadline), || {
         let deadline = call_cutoff().expect("read cutoff");
         if IN_READER.get() {
@@ -138,7 +158,7 @@ pub(crate) fn read_before<T: Send + 'static>(
             time_left(deadline)?;
             return result;
         }
-        run(readers()?, &QUEUE_SPACE, deadline, move || {
+        run(workers()?, space, deadline, move || {
             struct Reset;
             impl Drop for Reset {
                 fn drop(&mut self) {
@@ -479,6 +499,34 @@ mod tests {
             )
         });
         (seen, caller, release)
+    }
+
+    #[test]
+    fn stalled_recorder_reads_leave_the_admission_pool_available() {
+        let _serial = stalls::serial();
+        let (entered, ready) = mpsc::channel();
+        let mut stalled = Vec::new();
+        for _ in 0..POOL_THREADS {
+            let entered = entered.clone();
+            let (release, hold) = mpsc::channel();
+            let caller = std::thread::spawn(move || {
+                let deadline = MonotonicDeadline::after(Duration::from_secs(10)).unwrap();
+                pressure_before(deadline, move || {
+                    with_deadline(move || {
+                        entered.send(()).unwrap();
+                        hold.recv_timeout(Duration::from_secs(10))
+                            .map_err(io::Error::other)
+                    })
+                })
+            });
+            stalled.push((release, caller));
+            ready.recv_timeout(READ_TIMEOUT).expect("recorder worker entered");
+        }
+        assert_eq!(with_deadline(|| Ok(7)).unwrap(), 7);
+        for (release, caller) in stalled {
+            release.send(()).unwrap();
+            caller.join().unwrap().unwrap();
+        }
     }
 
     #[test]
