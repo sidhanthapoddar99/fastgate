@@ -274,10 +274,12 @@ mod tests {
         ShareRow {
             project: project.into(),
             runs: 1,
+            charged_runs: 1,
             threads_granted: 2,
             memory_granted: 1 << 30,
             cpu_threads: cpu,
             memory,
+            counted_in: Vec::new(),
         }
     }
 

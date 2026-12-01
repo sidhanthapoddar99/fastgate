@@ -146,7 +146,7 @@ fn badge(app: &App, page: Page) -> Option<(String, ratatui::style::Color)> {
     let s = app.status.as_ref()?;
     match page {
         Page::Now => {
-            let n = s.queue.read()?.running.len();
+            let n = s.queue.read()?.runs();
             (n > 0).then(|| (n.to_string(), t.ok()))
         }
         Page::Queue => {

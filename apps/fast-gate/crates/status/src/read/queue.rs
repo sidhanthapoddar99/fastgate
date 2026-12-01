@@ -189,6 +189,7 @@ fn running(r: &fast_gate_queue::view::Running, target: String, usual_ms: Option<
         pid: r.pid,
         holder_alive: r.holder_alive,
         charged: r.machine_charge,
+        parent_project: r.parent_project.clone(),
         claim: r.claim,
         note: (!note.is_empty()).then(|| note.join("; ")),
     }
@@ -258,19 +259,37 @@ pub fn share(rows: &[Running], unreadable_leases: u32, clock: Clock) -> Share {
         memory_measured,
         projects: projects
             .into_iter()
-            .map(|(project, runs)| {
-                let (cpu_threads, memory, ..) = sums(&runs);
-                ShareRow {
-                    project: project.to_owned(),
-                    runs: count(runs.len()),
-                    threads_granted: granted(&runs).0,
-                    memory_granted: granted(&runs).1,
-                    cpu_threads: cpu_threads.filter(|_| whole),
-                    memory: memory.filter(|_| whole),
-                }
-            })
+            .map(|(project, runs)| share_row(project, &runs, whole))
             .collect(),
     }
+}
+
+/// One project's share. A project whose runs are all inside other runs' grants has its use
+/// measured in those runs, so its own is unknown, never a measured 0.
+fn share_row(project: &str, runs: &[&Running], whole: bool) -> ShareRow {
+    let (cpu_threads, memory, ..) = sums(runs);
+    let charged_runs = runs.iter().filter(|r| r.charged).count();
+    let own = whole && charged_runs > 0;
+    ShareRow {
+        project: project.to_owned(),
+        runs: count(runs.len()),
+        charged_runs: count(charged_runs),
+        threads_granted: granted(runs).0,
+        memory_granted: granted(runs).1,
+        cpu_threads: cpu_threads.filter(|_| own),
+        memory: memory.filter(|_| own),
+        counted_in: counted_in(project, runs),
+    }
+}
+
+/// The other projects whose runs hold some of `project`'s `runs` in their grants, in name order.
+fn counted_in(project: &str, runs: &[&Running]) -> Vec<String> {
+    let parents: std::collections::BTreeSet<&str> = runs
+        .iter()
+        .filter_map(|r| r.parent_project.as_deref())
+        .filter(|parent| *parent != project)
+        .collect();
+    parents.into_iter().map(str::to_owned).collect()
 }
 
 /// The threads and memory admission charges for `runs`: a run inside a live parent's grant is
@@ -334,6 +353,7 @@ mod tests {
             pid: 1,
             holder_alive: true,
             charged: true,
+            parent_project: None,
             claim: false,
             note: None,
         }
@@ -398,6 +418,34 @@ mod tests {
             [3_000, 5_000, 5_000, 5_000]
         );
         assert_eq!(clock(5, 0).read_at_ms, 5);
+    }
+
+    #[test]
+    fn a_project_whose_runs_all_run_inside_another_projects_run_is_not_idle() {
+        let mut nested = running("b", Some(0.5), Some(10));
+        (nested.charged, nested.parent_project) = (false, Some("a".into()));
+        let rows = [running("a", Some(4.5), Some(200)), nested.clone()];
+        let s = share(&rows, 0, clock(0, 2));
+        let get = |name: &str| s.projects.iter().find(|p| p.project == name).expect(name);
+        assert_eq!((s.runs, s.cpu_threads, s.memory), (2, Some(4.5), Some(200)));
+        assert_eq!(
+            (get("a").cpu_threads, get("a").counted_in.len()),
+            (Some(4.5), 0)
+        );
+        let b = get("b");
+        assert_eq!((b.runs, b.charged_runs, b.threads_granted), (1, 0, 0));
+        assert_eq!((b.cpu_threads, b.memory), (None, None), "not a measured 0");
+        assert_eq!(b.counted_in, ["a"]);
+        // A run of its own keeps the project's measured use, and the nested one is still named.
+        let rows = [
+            running("a", Some(4.5), Some(200)),
+            nested,
+            running("b", Some(1.0), Some(20)),
+        ];
+        let s = share(&rows, 0, clock(0, 3));
+        let b = s.projects.iter().find(|p| p.project == "b").expect("b");
+        assert_eq!((b.runs, b.charged_runs, b.cpu_threads), (2, 1, Some(1.0)));
+        assert_eq!(b.counted_in, ["a"]);
     }
 
     #[test]

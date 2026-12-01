@@ -2,11 +2,8 @@
 //! system that has unnamed files.
 
 use super::*;
-use crate::scratch::ROOT_LOCK;
-use landlock::{
-    ABI, Access, AccessFs, BitFlags, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr,
-    RulesetStatus,
-};
+use crate::scratch::place::confine::confined;
+use landlock::{AccessFs, BitFlags};
 use std::os::unix::fs::DirBuilderExt;
 
 /// The open of a file system that has no unnamed files, failing with `ERRNO`.
@@ -25,37 +22,18 @@ fn root_lock(run: &Path) -> RootLock {
     RootLock::take(run.parent().expect("root")).expect("root lock")
 }
 
-/// Reserves `run` on a thread whose Landlock policy handles `handled` and grants it only on the
-/// root's existing lock file, as an outside confinement may: it grants each path it has learned,
-/// and a new placement name is never one of them. Only that thread is confined, and it takes the
-/// root lock under the policy.
+/// Reserves `run` under a Landlock policy that handles `handled` and grants it only on the root's
+/// lock file, taking the root lock under the policy.
 fn reserve_confined(
     run: PathBuf,
     handled: BitFlags<AccessFs>,
     open: OpenUnnamed,
 ) -> io::Result<()> {
     let root = run.parent().expect("root").to_path_buf();
-    drop(RootLock::take(&root).expect("a lock file from earlier runs"));
-    std::thread::spawn(move || {
-        let handled = handled & AccessFs::from_all(ABI::V1);
-        let lock_file = PathFd::new(root.join(ROOT_LOCK)).expect("lock file");
-        let granted = handled & AccessFs::from_file(ABI::V1);
-        let status = Ruleset::default()
-            .handle_access(handled)
-            .and_then(|rules| rules.create())
-            .and_then(|rules| rules.add_rule(PathBeneath::new(lock_file, granted)))
-            .and_then(|rules| rules.restrict_self())
-            .expect("Landlock policy");
-        assert_eq!(
-            status.ruleset,
-            RulesetStatus::FullyEnforced,
-            "this check needs Landlock, so it cannot pass without it"
-        );
+    confined(&root.clone(), handled, move || {
         let held = RootLock::take(&root)?;
         Claim::reserve_with(&run, &held, open).map(drop)
     })
-    .join()
-    .expect("confined thread")
 }
 
 fn placing(root: &Path) -> Vec<String> {

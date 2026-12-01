@@ -43,6 +43,9 @@ pub fn detail(app: &App) -> Vec<Line<'static>> {
         if r.claim {
             first.push_str(" · a claim: the run it is part of counts its use");
         }
+        if let Some(parent) = &r.parent_project {
+            first.push_str(&format!(" · inside {parent}'s run"));
+        }
         let second = match &r.note {
             Some(note) => format!("{} · {note}", r.worktree.display()),
             None => r.worktree.display().to_string(),
@@ -197,7 +200,7 @@ fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
     let charged = || q.running.iter().filter(|r| r.charged);
     let granted: u32 = charged().map(|r| r.threads).sum();
     let memory: u64 = charged().map(|r| r.memory).sum();
-    let claims = q.running.iter().filter(|r| r.claim).count();
+    let claims = q.running.len() - q.runs();
     let claimed = match claims {
         0 => String::new(),
         n => format!(
@@ -214,7 +217,7 @@ fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
                     b.threads,
                     fmt::bytes(memory),
                     fmt::bytes(b.memory),
-                    q.running.len() - claims,
+                    q.runs(),
                     q.waiting.len()
                 ),
                 t.s_text(),

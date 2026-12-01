@@ -1,6 +1,7 @@
 //! Shared outputs belong to one scratch run until its producer tree is known to be gone.
 
-use super::{BootId, ROOT_LOCK, Scratch, cannot, lock, lock_file, open_run, runtime_root};
+use super::place::{Replace, place, unnamed};
+use super::{BootId, RootLock, Scratch, cannot, lock_file, open_run, runtime_root};
 use super::{scratch_runtime, sweep_run};
 use nix::fcntl::{Flock, FlockArg};
 use std::fs::{File, OpenOptions};
@@ -66,7 +67,7 @@ impl Owner {
 
     /// The only writer of the owner record. An interrupted transfer leaves the old owner intact.
     fn transfer(self, root: &Path, run: &str) -> io::Result<()> {
-        let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive)?;
+        let serial = RootLock::take(root)?;
         if let Self::Run(previous) = self {
             let scratch = root.join(&previous);
             match scratch.symlink_metadata() {
@@ -88,10 +89,14 @@ impl Owner {
                 Err(e) => return Err(e),
             }
         }
-        let mut temp = tempfile::NamedTempFile::new_in(root)?;
-        temp.write_all(run.as_bytes())?;
-        temp.persist(root.join(OWNER)).map_err(|e| e.error)?;
-        Ok(())
+        place(
+            &serial,
+            root,
+            &root.join(OWNER),
+            Replace::Whole,
+            unnamed,
+            |file| file.write_all(run.as_bytes()),
+        )
     }
 }
 
@@ -127,7 +132,41 @@ fn verify(file: &File) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::place::confine::confined;
+    use landlock::AccessFs;
     use std::fs;
+
+    /// A policy that refuses reads under the root, as an outside confinement may, cannot strand a
+    /// temporary file of the owner record: the record is written into a file opened only for
+    /// writing.
+    #[test]
+    fn a_transfer_under_a_policy_that_refuses_reads_leaves_only_the_record() {
+        for handled in [AccessFs::ReadFile, AccessFs::WriteFile] {
+            let dir = tempfile::tempdir_in("/dev/shm").expect("scratch root");
+            let root = dir.path().to_path_buf();
+            let placed = confined(&root.clone(), handled.into(), move || {
+                Owner::Free.transfer(&root, "first")
+            });
+            let mut names: Vec<String> = fs::read_dir(dir.path())
+                .expect("root")
+                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            let want: &[&str] = match placed {
+                Ok(()) => &[".shared-outputs.owner", ".sweep-lock"],
+                Err(_) => &[".sweep-lock"],
+            };
+            assert_eq!(names, want, "{handled:?}: {placed:?}");
+        }
+        let dir = tempfile::tempdir_in("/dev/shm").expect("scratch root");
+        let root = dir.path().to_path_buf();
+        confined(&root.clone(), AccessFs::ReadFile.into(), move || {
+            Owner::Free.transfer(&root, "first")
+        })
+        .expect("a policy that refuses reads leaves writing alone");
+        let record = fs::read_to_string(dir.path().join(OWNER)).expect("the record");
+        assert_eq!(record, "first");
+    }
 
     #[test]
     fn ownership_moves_only_after_the_previous_scratch_retires() {

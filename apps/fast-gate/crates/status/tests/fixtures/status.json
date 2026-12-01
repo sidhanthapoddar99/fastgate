@@ -53,6 +53,7 @@
     "pid": 41230,
     "holder_alive": true,
     "charged": true,
+    "parent_project": null,
     "claim": false,
     "note": null
    },
@@ -72,6 +73,7 @@
     "pid": 41980,
     "holder_alive": true,
     "charged": true,
+    "parent_project": null,
     "claim": false,
     "note": null
    }
@@ -132,18 +134,22 @@
    {
     "project": "fast-gate-77ab01cd23ef",
     "runs": 1,
+    "charged_runs": 1,
     "threads_granted": 3,
     "memory_granted": 4294967296,
     "cpu_threads": null,
-    "memory": null
+    "memory": null,
+    "counted_in": []
    },
    {
     "project": "studio-3c1d2e4f5a6b",
     "runs": 1,
+    "charged_runs": 1,
     "threads_granted": 12,
     "memory_granted": 19327352832,
     "cpu_threads": 7.6,
-    "memory": 9663676416
+    "memory": 9663676416,
+    "counted_in": []
    }
   ]
  },

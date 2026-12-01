@@ -292,6 +292,7 @@
         "pid",
         "holder_alive",
         "charged",
+        "parent_project",
         "claim",
         "note"
       ],
@@ -367,6 +368,16 @@
         },
         "charged": {
           "type": "boolean"
+        },
+        "parent_project": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "claim": {
           "type": "boolean"
@@ -562,10 +573,12 @@
       "required": [
         "project",
         "runs",
+        "charged_runs",
         "threads_granted",
         "memory_granted",
         "cpu_threads",
-        "memory"
+        "memory",
+        "counted_in"
       ],
       "properties": {
         "project": {
@@ -574,6 +587,11 @@
         "runs": {
           "type": "integer",
           "minimum": 0
+        },
+        "charged_runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of its runs hold a grant of their own. The rest are inside other runs' grants, and their use is measured there."
         },
         "threads_granted": {
           "type": "integer",
@@ -603,6 +621,13 @@
               "type": "null"
             }
           ]
+        },
+        "counted_in": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The other projects whose runs hold some of this project's runs, and their use. While every run of the project is inside them, cpu_threads and memory are null."
         }
       }
     },

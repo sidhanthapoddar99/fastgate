@@ -55,10 +55,17 @@ impl Live {
 
 /// A child whose exact parent is absent still occupies machine capacity.
 pub(crate) fn machine_charge(ticket: &Ticket, live: &[Live]) -> bool {
-    unbacked(ticket, |parent| {
-        live.iter().any(|lease| {
-            !lease.lease.ticket.ask.claims_only() && lease.lease.ticket.registration() == *parent
-        })
+    holding_parent(ticket, live).is_none()
+}
+
+/// The live lease whose grant holds `ticket`: its exact allocation parent, registered before it,
+/// holding a lease that is more than claims. A run it holds is not charged to the machine again.
+pub(crate) fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'a Live> {
+    let parent = ticket
+        .allocation_parent()
+        .filter(|parent| parent.seq < ticket.seq)?;
+    live.iter().find(|lease| {
+        !lease.lease.ticket.ask.claims_only() && lease.lease.ticket.registration() == *parent
     })
 }
 
