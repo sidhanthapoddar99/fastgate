@@ -393,7 +393,6 @@ pub(super) fn refused(registration: &Registration, why: &str) -> Box<Diagnostic>
 mod tests {
     use super::*;
 
-    #[cfg(feature = "test-queue")]
     #[test]
     fn a_private_fixture_keeps_its_queue_under_a_foreign_scope() {
         const FIXTURE: &str = "FG_TEST_FOREIGN_QUEUE_ROOT";

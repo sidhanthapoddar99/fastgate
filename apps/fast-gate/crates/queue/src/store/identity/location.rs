@@ -1,5 +1,6 @@
 use super::super::{check_dir, io, local};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
+#[cfg(not(feature = "test-queue"))]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -54,6 +55,14 @@ fn choose_path(
     Ok(base.join("queue"))
 }
 
+#[cfg(feature = "test-queue")]
+fn account_home() -> Result<PathBuf> {
+    Err(unavailable(
+        "a test build must set FASTGATE_PRIVATE_QUEUE to select a private queue runtime",
+    ))
+}
+
+#[cfg(not(feature = "test-queue"))]
 fn account_home() -> Result<PathBuf> {
     let uid = rustix::process::geteuid().as_raw();
     crate::bounded_io::with_deadline(move || {
@@ -96,6 +105,14 @@ pub fn boot_id() -> Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_build_without_a_private_queue_refuses_the_account_home() {
+        let runtime = fixture_runtime(true, |_| None);
+        let error = choose_path(runtime, account_home).expect_err("the account home is fenced");
+        assert_eq!(error.code.id, code::QUEUE_LOCATION.id);
+        assert!(error.cause.contains(PRIVATE_QUEUE_ENV), "{error:?}");
+    }
 
     #[test]
     fn production_location_ignores_test_switches_and_alternate_homes() {
