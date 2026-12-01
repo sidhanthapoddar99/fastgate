@@ -78,7 +78,8 @@
           "properties": {
             "state": {"const": "read"},
             "samples": {"type": "array", "items": {"$ref": "#/$defs/pressure_sample"}},
-            "incomplete_tail": {"type": "boolean"}
+            "incomplete_tail": {"type": "boolean"},
+            "skipped_rows": {"$ref": "#/$defs/count"}
           }
         }
       ]

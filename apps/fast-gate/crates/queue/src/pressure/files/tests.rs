@@ -37,6 +37,27 @@ fn history_reads_only_complete_rows_and_the_writer_discards_a_partial_tail() {
 }
 
 #[test]
+fn a_corrupt_complete_row_preserves_the_rest_of_the_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pressure.jsonl");
+    append(&path, &row(1), ARCHIVE_BYTES).unwrap();
+    writable(&path, true)
+        .unwrap()
+        .write_all(b"corrupt\n")
+        .unwrap();
+    append(&path, &row(2), ARCHIVE_BYTES).unwrap();
+    writable(&path, true)
+        .unwrap()
+        .write_all(b"partial")
+        .unwrap();
+
+    let trace = history(&path, ARCHIVE_BYTES).unwrap().unwrap();
+    assert_eq!(trace.samples, [row(1), row(2)]);
+    assert_eq!(trace.skipped_rows, 1);
+    assert!(trace.incomplete_tail);
+}
+
+#[test]
 fn rotation_bounds_the_file_and_keeps_the_latest_rows_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pressure.jsonl");

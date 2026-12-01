@@ -8,6 +8,7 @@ use crate::model::{boot_ms, now_ms};
 use crate::store::Store;
 use fast_gate_home::regular;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -139,20 +140,10 @@ impl Sampler {
 
     fn capture(&mut self, store: &Store, row: &mut Sample, census_now: bool) {
         self.grants.refresh(store, row.tick_ms);
-        row.grants = self
-            .grants
-            .pins
-            .iter()
-            .map(super::GrantProbe::sample)
-            .collect();
+        let (grants, covers_census) = self.grants.sample();
+        row.grants = grants;
         row.grants_complete = self.grants.complete;
-        // A grant without a verified slice may share a nominally outside cgroup.
-        if !row.grants_complete
-            || row
-                .grants
-                .iter()
-                .any(|grant| grant.memory_current.is_none())
-        {
+        if !covers_census {
             self.outside = None;
         } else if census_now {
             let (groups, complete) = census::read(Instant::now() + Duration::from_millis(100));
@@ -180,6 +171,26 @@ impl GrantCache {
                 bounded_io::within_cutoff(Some(cutoff), || store.pressure_grant_pins())
                     .unwrap_or_default();
         }
+    }
+
+    fn sample(&self) -> (Vec<super::GrantMemory>, bool) {
+        // Parents precede their allocations. Only a measured slice or a proved ancestor
+        // keeps a grant's memory out of the outside census.
+        let mut covered = BTreeSet::new();
+        let rows = self
+            .pins
+            .iter()
+            .map(|probe| {
+                let row = probe.sample();
+                if row.memory_current.is_some()
+                    || probe.parent.as_ref().is_some_and(|id| covered.contains(id))
+                {
+                    covered.insert(&probe.registration);
+                }
+                row
+            })
+            .collect();
+        (rows, self.complete && covered.len() == self.pins.len())
     }
 }
 
