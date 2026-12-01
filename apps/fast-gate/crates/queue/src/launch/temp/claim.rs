@@ -2,7 +2,9 @@
 //! It stays in the root until the directory is gone, including across retries.
 
 use super::*;
+use fast_gate_home::flock::FileLock;
 use rustix::fs::AtFlags;
+use std::fs::TryLockError;
 const SIDECAR: &str = ".claim-";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -27,7 +29,7 @@ impl Claim {
         root: &Path,
         registration: Registration,
         owner: Owner,
-    ) -> io::Result<(Self, File)> {
+    ) -> io::Result<(Self, FileLock)> {
         let uuid = crate::bounded_io::text(Path::new("/proc/sys/kernel/random/uuid"))?;
         let uuid = uuid.trim();
         if !valid_uuid(uuid) {
@@ -47,7 +49,7 @@ impl Claim {
         Ok((claim, lock))
     }
 
-    pub(super) fn bind(&mut self, root: &Path, directory: &OwnedFd) -> io::Result<File> {
+    pub(super) fn bind(&mut self, root: &Path, directory: &OwnedFd) -> io::Result<FileLock> {
         let stat = fs::fstat(directory)?;
         self.phase = Phase::Bound {
             device: stat.st_dev,
@@ -56,18 +58,19 @@ impl Claim {
         self.publish(root)
     }
 
-    fn publish(&self, root: &Path) -> io::Result<File> {
+    fn publish(&self, root: &Path) -> io::Result<FileLock> {
         let mut tmp = tempfile::Builder::new()
             .prefix(".placing-")
             .tempfile_in(root)?;
-        tmp.as_file().lock()?;
+        let lock = FileLock::exclusive(tmp.as_file().try_clone()?)?;
         serde_json::to_writer(tmp.as_file_mut(), self)?;
         let marker = root.join(sidecar(self.name()));
         match self.phase {
             Phase::Reserved => tmp.persist_noclobber(marker),
             Phase::Bound { .. } => tmp.persist(marker),
         }
-        .map_err(|e| e.error)
+        .map_err(|e| e.error)?;
+        Ok(lock)
     }
 
     pub(super) fn name(&self) -> &OsStr {
@@ -144,14 +147,14 @@ pub(super) fn sweep_one(root: &OwnedFd, marker: &OsStr, boot: &str) -> io::Resul
     let Some((file, claim)) = read(root, marker)? else {
         return Ok(());
     };
-    match fs::flock(&file, fs::FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {}
-        Err(rustix::io::Errno::WOULDBLOCK) => return Ok(()),
-        Err(e) => return Err(e.into()),
-    }
+    let lock = match FileLock::try_exclusive(file) {
+        Ok(lock) => lock,
+        Err(TryLockError::WouldBlock) => return Ok(()),
+        Err(TryLockError::Error(e)) => return Err(e),
+    };
     // A sweeper can open the reserved sidecar while its owner is binding the new inode.
     // Holding a lock on the old sidecar never grants the right to remove its replacement.
-    let held = fs::fstat(&file)?;
+    let held = fs::fstat(&lock)?;
     let named = match fs::statat(root, marker, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(named) => named,
         Err(rustix::io::Errno::NOENT) => return Ok(()),
