@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn a_red_build_without_an_actionable_log_uses_the_diagnostic() {
     let mut printed = Printed {
+        signal: None,
         run_document: None,
         stdout: String::new(),
         stderr: String::new(),

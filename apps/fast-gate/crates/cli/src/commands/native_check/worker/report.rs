@@ -41,6 +41,7 @@ pub(super) fn open_provisional(
     let receipt = serde_json::from_str(receipt).map_err(|_| invalid())?;
     Ok((
         Printed {
+            signal: None,
             run_document: None,
             exit,
             stdout: body.to_owned(),

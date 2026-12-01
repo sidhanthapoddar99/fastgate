@@ -42,7 +42,15 @@ fn assert_refused(document: Value, json: bool) {
     };
     file.write_all(&serde_json::to_vec(&worker).unwrap())
         .unwrap();
-    let checked = Packet::read(file, &RunId::new("job").unwrap(), "target", 0, vec![], None, None);
+    let checked = Packet::read(
+        file,
+        &RunId::new("job").unwrap(),
+        "target",
+        0,
+        vec![],
+        None,
+        None,
+    );
     assert!(matches!(verdict(&checked), Verdict::Unjudged(_)));
     let result = checked.and_then(|report| report.render(json));
     assert!(matches!(result, Err(refusal) if refusal.exit_code() == 3));
@@ -104,7 +112,15 @@ fn cap_failure_packet(target: &str, part: Option<&str>, cause: &str, cap: Option
         diagnostics: String::new(),
     };
     serde_json::to_writer(&mut file, &worker).unwrap();
-    let result = Packet::read(file, &RunId::new("job").unwrap(), target, 1, vec![], None, cap);
+    let result = Packet::read(
+        file,
+        &RunId::new("job").unwrap(),
+        target,
+        1,
+        vec![],
+        None,
+        cap,
+    );
     assert!(matches!(verdict(&result), Verdict::Fail));
     result.unwrap()
 }
@@ -112,13 +128,21 @@ fn cap_failure_packet(target: &str, part: Option<&str>, cause: &str, cap: Option
 fn cap_failure_document(cause: &str, cap: Option<u64>) -> (Value, Printed) {
     let mut packet = cap_failure_packet("target", None, cause, cap);
     let mut printed = Printed {
+        signal: None,
         run_document: None,
         stdout: packet.worker.text,
         stderr: packet.worker.diagnostics,
         exit: packet.exit,
     };
     let doc = &mut packet.worker.document;
-    crate::runview::verdict::add(&mut printed, doc, 0, None, 0, crate::frame::events::Mode::Text);
+    crate::runview::verdict::add(
+        &mut printed,
+        doc,
+        0,
+        None,
+        0,
+        crate::frame::events::Mode::Text,
+    );
     assert_eq!(printed.exit, 1);
     assert_eq!(doc["verdict"]["state"], "red");
     assert_eq!(doc["diagnostics"][0]["cause"], cause);
@@ -130,9 +154,15 @@ fn cap_failure_document(cause: &str, cap: Option<u64>) -> (Value, Printed) {
 fn a_cap_note_follows_only_the_target_whose_job_hit_the_cap() {
     let packets = [
         cap_failure_packet("assertion", None, "expected one item", None),
-        cap_failure_packet("allocation", None, "allocation failed (ENOMEM)", Some(256 << 20)),
+        cap_failure_packet(
+            "allocation",
+            None,
+            "allocation failed (ENOMEM)",
+            Some(256 << 20),
+        ),
     ];
-    let targets = packets.iter()
+    let targets = packets
+        .iter()
         .map(|packet| packet.worker.document["targets"][0].clone())
         .collect::<Vec<_>>();
     let diagnostics = collect(&packets, "diagnostics").unwrap();
@@ -142,9 +172,20 @@ fn a_cap_note_follows_only_the_target_whose_job_hit_the_cap() {
             "diagnostics": diagnostics,
         });
         let mut printed = Printed {
-            run_document: None, stdout: String::new(), stderr: String::new(), exit: 1,
+            signal: None,
+            run_document: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            exit: 1,
         };
-        crate::runview::verdict::add(&mut printed, &mut doc, 0, None, 0, crate::frame::events::Mode::Text);
+        crate::runview::verdict::add(
+            &mut printed,
+            &mut doc,
+            0,
+            None,
+            0,
+            crate::frame::events::Mode::Text,
+        );
         assert_eq!(printed.exit, 1);
         assert_eq!(doc["verdict"]["state"], "red");
         assert_eq!(doc["next_action"]["location"], expected);
@@ -164,20 +205,35 @@ fn a_cap_note_follows_the_reported_failing_part_in_its_target() {
     let packages = [
         cap_failure_packet("suite", Some("first"), "expected one item", None),
         cap_failure_packet(
-            "suite", Some("second"), "Cannot allocate memory (os error 12)", Some(256 << 20),
+            "suite",
+            Some("second"),
+            "Cannot allocate memory (os error 12)",
+            Some(256 << 20),
         ),
     ];
     let failures = [part_failure("first"), part_failure("second")];
     let diagnostics = collect(&packages, "diagnostics").unwrap();
     let warning = diagnostics[2]["cause"].as_str().unwrap();
-    assert!(warning.contains("target `suite` part `second`"), "{warning}");
+    assert!(
+        warning.contains("target `suite` part `second`"),
+        "{warning}"
+    );
     for (index, failure) in failures.iter().enumerate() {
         let mut doc = json!({"failures": failures, "diagnostics": diagnostics});
         let mut printed = Printed {
-            run_document: None, stdout: String::new(), stderr: String::new(), exit: 1,
+            signal: None,
+            run_document: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            exit: 1,
         };
         crate::runview::verdict::add(
-            &mut printed, &mut doc, 0, Some(failure), 0, crate::frame::events::Mode::Json,
+            &mut printed,
+            &mut doc,
+            0,
+            Some(failure),
+            0,
+            crate::frame::events::Mode::Json,
         );
         assert_eq!(printed.exit, 1);
         assert_eq!(doc["verdict"]["first_failure"]["case"], failure.case);
@@ -216,8 +272,12 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
     let packet = |diags: &[&Diagnostic]| {
         let mut document = passing_document();
         let mut printed = String::new();
-        append_warnings(&mut document, &mut printed, diags.iter().map(|d| (*d).clone()).collect())
-            .unwrap();
+        append_warnings(
+            &mut document,
+            &mut printed,
+            diags.iter().map(|d| (*d).clone()).collect(),
+        )
+        .unwrap();
         Packet {
             worker: JobPacket {
                 evidence: None,
@@ -238,7 +298,10 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
         .map(|d| d["cause"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
     assert_eq!(causes, [swept.cause.clone(), own.cause.clone()]);
-    let printed: String = packets.iter().map(|p| p.worker.diagnostics.as_str()).collect();
+    let printed: String = packets
+        .iter()
+        .map(|p| p.worker.diagnostics.as_str())
+        .collect();
     assert_eq!(printed.matches("kept 17 runs").count(), 1, "{printed}");
     assert_eq!(printed.matches("target two only").count(), 1, "{printed}");
 }

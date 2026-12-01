@@ -30,6 +30,9 @@ impl Store {
     pub fn tree(&self, run: &RunId) -> fast_gate_diag::Result<TreeState> {
         let _admission = self.admission()?;
         self.check_pinned()?;
+        if let Some(state) = self.retained_state(run)? {
+            return Ok(state);
+        }
         let name = format!("{run}.json");
         let lease = self.dir("leases").join(&name);
         let retired = self.dir("retired").join(&name);

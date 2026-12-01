@@ -4,6 +4,7 @@ members = [
   "crates/cli",
   "crates/cache",
   "crates/diag",
+  "crates/db",
   "crates/config",
   "crates/git",
   "crates/select",
@@ -24,7 +25,7 @@ members = [
 # the raise at each landing recompiles one crate and leaves the other programs' builds and their
 # cached results alone. Code that reports the product's version reads it in the binary crate.
 [workspace.package]
-version = "0.1.82"
+version = "0.1.83"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -43,6 +44,7 @@ fuser = { version = "=0.19.0", default-features = false }
 clap = "4.6.10"
 fast-gate-cache = { path = "crates/cache" }
 fast-gate-config = { path = "crates/config" }
+fast-gate-db = { path = "crates/db" }
 fast-gate-diag = { path = "crates/diag" }
 fast-gate-findings = { path = "crates/findings" }
 fast-gate-git = { path = "crates/git" }

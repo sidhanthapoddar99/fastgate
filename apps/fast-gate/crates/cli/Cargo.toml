@@ -19,6 +19,7 @@ path = "src/main.rs"
 clap.workspace = true
 fast-gate-cache.workspace = true
 fast-gate-config.workspace = true
+fast-gate-db.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-git.workspace = true
 fast-gate-home.workspace = true

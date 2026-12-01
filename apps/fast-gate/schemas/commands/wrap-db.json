@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate wrap-db --json",
+  "description": "`wrap-db` is a pass-through wrapper: the program it runs owns stdout, stderr and the exit status, so it writes no document of its own. Under --json it writes only this refusal, with exit 2.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "enum": [
+            "wrap-db"
+          ]
+        },
+        "ok": {
+          "const": false
+        },
+        "exit_code": {
+          "const": 2
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}

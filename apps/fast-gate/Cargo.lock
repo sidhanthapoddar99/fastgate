@@ -676,11 +676,12 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.82"
+version = "0.1.83"
 dependencies = [
  "clap",
  "fast-gate-cache",
  "fast-gate-config",
+ "fast-gate-db",
  "fast-gate-diag",
  "fast-gate-findings",
  "fast-gate-git",
@@ -741,6 +742,23 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "fast-gate-db"
+version = "0.0.0"
+dependencies = [
+ "fast-gate-diag",
+ "fast-gate-home",
+ "fast-gate-queue",
+ "globset",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook 0.4.6",
+ "tempfile",
 ]
 
 [[package]]
@@ -2498,6 +2516,7 @@ version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49f7447afd772ca79ad17ae0a3972a6b0df0cb4b80990fd82707593e9e012a74"
 dependencies = [
+ "cc",
  "libc",
  "signal-hook-registry",
 ]

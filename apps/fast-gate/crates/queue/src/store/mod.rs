@@ -52,6 +52,7 @@ pub(crate) mod reservation;
 
 pub(crate) use open::read_small;
 mod reclaim;
+mod retention;
 mod turns;
 
 pub use activation::JobLedger;
@@ -235,7 +236,12 @@ impl Store {
         })
     }
 
-    fn routed(self) -> fast_gate_diag::Result<Self> {
+    /// Open the verified active format, if the legacy queue has been fenced.
+    pub fn routed(self) -> fast_gate_diag::Result<Self> {
+        if matches!(&self.kind, StoreKind::Jobs(_)) {
+            self.check_pinned()?;
+            return Ok(self);
+        }
         match JobLedger::open_active(&self)? {
             Some(ledger) => ledger.store(),
             None => Ok(self),
