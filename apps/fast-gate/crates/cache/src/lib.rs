@@ -5,6 +5,7 @@ mod engine;
 mod evidence;
 mod inventory;
 mod key;
+pub mod ordinary;
 mod store;
 mod view;
 

@@ -1,0 +1,129 @@
+use super::*;
+use fast_gate_observe::Trace;
+use std::{
+    fs,
+    process::{Command, Stdio},
+};
+
+struct Fixture {
+    root: tempfile::TempDir,
+    _home: tempfile::TempDir,
+    results: Results,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let located = fast_gate_home::Located {
+            path: temp.path().into(),
+            source: fast_gate_home::Source::Default,
+        };
+        let home = Home::open(&located).unwrap();
+        let project = ProjectId::explicit("ordinary-tests").unwrap();
+        let results = Results::open(&home, &project).unwrap();
+        Self {
+            root,
+            _home: temp,
+            results,
+        }
+    }
+
+    fn selector(&self, tool: &str, environment: &str) -> String {
+        self.results.selector(
+            self.root.path(),
+            "t",
+            ["/bin/sh", tool],
+            [("FLAG".into(), environment.into())],
+        )
+    }
+
+    fn run(&self, script: &str) -> Result<Vec<InputStamp>, fast_gate_observe::Unkeyable> {
+        let root = self.root.path().to_owned();
+        let trace = Trace::ordinary(root.clone(), root.clone(), None).unwrap();
+        let argv = trace.prefix();
+        let status = Command::new(&argv[0])
+            .args(&argv[1..])
+            .args(["/bin/sh", "-c", script])
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        trace.finish_ordinary(status.code(), Instant::now() + Duration::from_secs(2))
+    }
+
+    fn save(&self, selector: &str, script: &str) {
+        let trace = self.run(script).unwrap();
+        self.results
+            .remember("t", selector, "first", trace)
+            .unwrap();
+    }
+
+    fn lookup(&self, key: &str, sample: u16) -> Lookup {
+        self.results
+            .lookup(self.root.path(), "t", key, SampleRate(sample))
+    }
+}
+
+#[test]
+fn a_pass_hits_then_misses_for_content_a_missing_name_tool_or_environment() {
+    if !fast_gate_observe::tracer_supported().unwrap_or(false) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let key = fixture.selector("tool 1", "before");
+    let input = fixture.root.path().join("input");
+    fs::write(&input, "first data").unwrap();
+    let script = "/usr/bin/cat input; test ! -e missing";
+    fixture.save(&key, script);
+    assert!(matches!(fixture.lookup(&key, 0), Lookup::Hit(id) if id == "first"));
+    assert!(matches!(
+        fixture.lookup(&fixture.selector("tool 2", "before"), 0),
+        Lookup::Miss(_)
+    ));
+    assert!(matches!(
+        fixture.lookup(&fixture.selector("tool 1", "after"), 0),
+        Lookup::Miss(_)
+    ));
+    fs::write(&input, "later data").unwrap();
+    assert!(matches!(fixture.lookup(&key, 0), Lookup::Miss(_)));
+    fixture.save(&key, script);
+    fs::write(fixture.root.path().join("missing"), "").unwrap();
+    assert!(matches!(fixture.lookup(&key, 0), Lookup::Miss(_)));
+}
+
+#[test]
+fn a_run_that_writes_an_input_cannot_supply_a_pass() {
+    if !fast_gate_observe::tracer_supported().unwrap_or(false) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fs::write(fixture.root.path().join("input"), "before").unwrap();
+    let error = fixture
+        .run("/usr/bin/cat input; printf after > input")
+        .unwrap_err();
+    assert!(
+        matches!(error, fast_gate_observe::Unkeyable::UnsupportedOperation(ref why)
+        if why.contains("changed")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn sampled_disagreement_disables_the_target_across_recipes() {
+    if !fast_gate_observe::tracer_supported().unwrap_or(false) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let key = fixture.selector("tool 1", "before");
+    fixture.save(&key, "true");
+    assert!(matches!(fixture.lookup(&key, 10_000), Lookup::Sample(id) if id == "first"));
+    fixture.results.disable("t").unwrap();
+    assert!(matches!(fixture.lookup(&key, 0), Lookup::Disabled));
+    assert!(matches!(
+        fixture.lookup(&fixture.selector("tool 2", "before"), 0),
+        Lookup::Disabled
+    ));
+}

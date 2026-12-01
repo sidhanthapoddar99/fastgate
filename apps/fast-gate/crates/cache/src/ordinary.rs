@@ -1,0 +1,199 @@
+//! Passes from ordinary guarded execution. A recipe selects one prior observation set.
+
+use crate::{Unkeyable, engine_digest, key::feed};
+use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
+use fast_gate_observe::{
+    ordinary::{InputStamp, inputs_match},
+    probe,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::{OsStr, OsString},
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const MAX_ENTRY: usize = 16 << 20;
+const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+pub struct Results {
+    folder: PathBuf,
+    engine: [u8; 32],
+    keys: fast_gate_home::CaseKeys,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    selector: String,
+    run_id: String,
+    saved: SystemTime,
+    inputs: Vec<InputStamp>,
+}
+
+pub enum Lookup {
+    Miss(&'static str),
+    Hit(String),
+    Sample(String),
+    Disabled,
+}
+
+#[derive(Clone, Copy)]
+pub struct SampleRate(u16);
+
+impl SampleRate {
+    pub const DEFAULT: Self = Self(25);
+
+    pub fn from_basis_points(value: u16) -> Option<Self> {
+        (value <= 10_000).then_some(Self(value))
+    }
+
+    fn choose(self) -> bool {
+        match self.0 {
+            0 => false,
+            10_000 => true,
+            rate => {
+                // u64 avoids meaningful modulo bias at the precision of this setting.
+                let mut seed = [0; 8];
+                File::open("/dev/urandom")
+                    .and_then(|mut file| file.read_exact(&mut seed))
+                    .is_ok_and(|()| u64::from_ne_bytes(seed) % 10_000 < u64::from(rate))
+            }
+        }
+    }
+}
+
+impl Results {
+    pub fn open(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+        let (directory, _) = home
+            .cache_dir(CacheShare::Results, project)
+            .map_err(unavailable)?;
+        let folder = directory.join("ordinary-v1");
+        let _ = entry_dir(&folder).map_err(unavailable)?;
+        Ok(Self {
+            folder,
+            engine: engine_digest(home).map_err(unavailable)?,
+            keys: home.case_keys().map_err(unavailable)?,
+        })
+    }
+
+    /// The recipe and all environment values are private. Only their authenticated digest is stored.
+    pub fn selector(
+        &self,
+        root: &Path,
+        target: &str,
+        recipe: impl IntoIterator<Item = impl AsRef<OsStr>>,
+        environment: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> String {
+        let mut hash = Sha256::new();
+        feed(&mut hash, b"engine", &self.engine);
+        feed(&mut hash, b"root", root.as_os_str().as_encoded_bytes());
+        feed(&mut hash, b"target", target.as_bytes());
+        for value in recipe {
+            feed(&mut hash, b"argument", value.as_ref().as_encoded_bytes());
+        }
+        let mut environment: Vec<_> = environment.into_iter().collect();
+        environment.sort_unstable();
+        for (name, value) in environment {
+            feed(&mut hash, b"env name", name.as_encoded_bytes());
+            feed(&mut hash, b"env value", value.as_encoded_bytes());
+        }
+        hex(&self.keys.for_result(&hash.finalize().into()))
+    }
+
+    pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
+        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
+            return Lookup::Disabled;
+        }
+        let Some(receipt) = self.receipt(selector) else {
+            return Lookup::Miss("no previous pass for this command, tools and environment");
+        };
+        let until = Instant::now() + Duration::from_millis(650);
+        let root = root.to_owned();
+        if !probe::within(until, move || inputs_match(&root, &receipt.inputs, until))
+            .unwrap_or(false)
+        {
+            return Lookup::Miss("a recorded input changed or could not be rechecked");
+        }
+        if sample.choose() {
+            Lookup::Sample(receipt.run_id)
+        } else {
+            Lookup::Hit(receipt.run_id)
+        }
+    }
+
+    fn receipt(&self, selector: &str) -> Option<Receipt> {
+        let receipt: Receipt = read(&self.entry(selector))?;
+        let age = SystemTime::now().duration_since(receipt.saved).ok()?;
+        (age <= MAX_AGE && receipt.selector == selector).then_some(receipt)
+    }
+
+    pub fn remember(
+        &self,
+        target: &str,
+        selector: &str,
+        run_id: &str,
+        inputs: Vec<InputStamp>,
+    ) -> Result<(), Unkeyable> {
+        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
+            return Err(Unkeyable("the target's results cache is disabled".into()));
+        }
+        if inputs.is_empty() {
+            return Err(Unkeyable("the trace contained no inputs".into()));
+        }
+        let data = serde_json::to_vec(&Receipt {
+            selector: selector.into(),
+            run_id: run_id.into(),
+            saved: SystemTime::now().max(UNIX_EPOCH),
+            inputs,
+        })
+        .map_err(unavailable)?;
+        if data.len() > MAX_ENTRY {
+            return Err(Unkeyable(
+                "the observed inputs exceeded the entry limit".into(),
+            ));
+        }
+        let _ = atomic::write(&self.entry(selector), &data).map_err(unavailable)?;
+        Ok(())
+    }
+
+    pub fn disable(&self, target: &str) -> Result<(), Unkeyable> {
+        let written = atomic::write(&self.disabled(target), b"sampled verdict disagreed\n")
+            .map_err(unavailable)?;
+        match written {
+            atomic::Written::Durable => Ok(()),
+            atomic::Written::DurabilityUnknown(why) => Err(unavailable(why)),
+        }
+    }
+
+    fn entry(&self, selector: &str) -> PathBuf {
+        // The selector is always generated by this instance.
+        self.folder.join(format!(
+            "pass-{}.json",
+            hex(&Sha256::digest(selector.as_bytes()))
+        ))
+    }
+
+    fn disabled(&self, target: &str) -> PathBuf {
+        let name = hex(&Sha256::digest(target.as_bytes()));
+        self.folder.join(format!("disabled-{name}"))
+    }
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_slice(&regular::read(path, MAX_ENTRY).ok()??).ok()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unavailable(_: impl std::fmt::Debug) -> Unkeyable {
+    Unkeyable("the results cache is unavailable".into())
+}
+
+#[cfg(test)]
+mod tests;

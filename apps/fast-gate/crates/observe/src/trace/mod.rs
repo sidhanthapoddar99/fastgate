@@ -45,9 +45,11 @@ pub(crate) struct Parsed {
     primary_exit: Option<Option<i32>>,
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
+    generated_descriptors: BTreeSet<String>,
     pipes: BTreeSet<u64>,
     boundary: Option<(PathBuf, PathBuf)>,
     protected: bool,
+    pub(super) ordinary: Option<crate::ordinary::Observing>,
 }
 
 struct Pending {
@@ -85,24 +87,54 @@ impl PeerGroups {
 
 impl Parsed {
     fn create(&mut self, path: &Path) -> bool {
-        if !crate::forbidden(path)
+        let safe = path
+            .components()
+            .all(|part| !matches!(part, std::path::Component::ParentDir));
+        let scratch = self
+            .scratch
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root) && root != path);
+        let temp = self.ordinary.is_some()
             && path
-                .components()
-                .all(|part| !matches!(part, std::path::Component::ParentDir))
-            && self
-                .scratch
-                .as_ref()
-                .is_some_and(|root| path.starts_with(root) && root != path)
-        {
+                .strip_prefix("/tmp")
+                .is_ok_and(|tail| !tail.as_os_str().is_empty());
+        if safe && (scratch || temp) && !crate::forbidden(path) {
             self.generated.insert(path.to_owned());
             return true;
         }
         false
     }
 
+    fn generated_path(&self, path: &Path) -> bool {
+        path.components()
+            .all(|part| !matches!(part, std::path::Component::ParentDir))
+            && path.ancestors().any(|name| self.generated.contains(name))
+    }
+
     fn access(&mut self, access: Access) {
-        if access.kind == InputKind::Executable || !self.generated.contains(&access.path) {
+        if self.ordinary.is_some() {
+            if !self.generated_path(&access.path)
+                && !access
+                    .resolved
+                    .as_ref()
+                    .is_some_and(|path| self.generated_path(path))
+                && let Some(ordinary) = &mut self.ordinary
+            {
+                ordinary.access(&access);
+            }
+        } else if access.kind == InputKind::Executable || !self.generated.contains(&access.path) {
             self.accesses.insert(access);
+        }
+    }
+
+    fn mutation(&mut self, path: &Path) -> bool {
+        if self.ordinary.is_some() {
+            let generated = self.generated_path(path);
+            self.generated.remove(path);
+            generated
+        } else {
+            self.generated.clear();
+            false
         }
     }
 
@@ -125,7 +157,10 @@ impl Parsed {
         let (pid, text) = line.split_once(' ')?;
         let pid: u32 = pid.parse().ok()?;
         let text = text.trim_start();
-        if self.writes.is_some() && self.primary.is_some() && !self.known_pid(pid) {
+        if (self.writes.is_some() || self.ordinary.is_some())
+            && self.primary.is_some()
+            && !self.known_pid(pid)
+        {
             self.early.hold(pid, position, text);
             return Some(());
         }
@@ -324,7 +359,7 @@ impl Parsed {
 
 #[cfg(test)]
 pub(crate) fn read(source: impl BufRead, root: &Path, scratch: Option<PathBuf>) -> Parsed {
-    decode(source, root, scratch, None, false)
+    decode(source, root, scratch, None, false, None)
 }
 
 pub(crate) fn decode(
@@ -333,9 +368,11 @@ pub(crate) fn decode(
     scratch: Option<PathBuf>,
     boundary: Option<(PathBuf, PathBuf)>,
     record_writes: bool,
+    ordinary: Option<crate::ordinary::Observing>,
 ) -> Parsed {
     let mut parsed = Parsed {
         scratch,
+        ordinary,
         protected: boundary.is_some(),
         boundary,
         writes: record_writes.then(WriteEvidence::default),
@@ -348,7 +385,8 @@ pub(crate) fn decode(
         || !parsed.pending.is_empty()
         || !parsed.early.is_empty()
         || !parsed.spawned.is_subset(&parsed.exited)
-        || (record_writes && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
+        || ((record_writes || parsed.ordinary.is_some())
+            && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
     {
         parsed.incomplete();
     }
