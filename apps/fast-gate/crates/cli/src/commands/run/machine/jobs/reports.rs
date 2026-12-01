@@ -625,7 +625,9 @@ fn with_targets(mut command: String, targets: &[String]) -> String {
 
 /// Drops each diagnostic a worker repeats word for word from an earlier one, from its list and from
 /// its printed text, so the run tells it once. Every worker sweeps the same scratch and reads the
-/// same home, so a warning about either would otherwise print once for each target.
+/// same home, so a warning about either would otherwise print once for each target. The printed
+/// text is rebuilt from the kept entries, and only when it is exactly the entries' text joined;
+/// otherwise that worker's diagnostics stay whole, because cutting text could split another one.
 pub(super) fn drop_repeated(packets: &mut [Packet]) -> Result<(), Failure> {
     let mut seen = std::collections::HashSet::new();
     for packet in packets {
@@ -637,16 +639,25 @@ pub(super) fn drop_repeated(packets: &mut [Packet]) -> Result<(), Failure> {
         let list = document["diagnostics"]
             .as_array_mut()
             .ok_or_else(|| fault("a leaf report has no diagnostics list"))?;
-        list.retain(|entry| {
-            let Some(rendered) = entry["rendered"].as_str() else {
-                return true;
-            };
-            if seen.insert(rendered.to_owned()) {
-                return true;
-            }
-            *printed = printed.replacen(rendered, "", 1);
-            false
-        });
+        let rendered: Option<Vec<String>> = list
+            .iter()
+            .map(|entry| entry["rendered"].as_str().map(str::to_owned))
+            .collect();
+        let Some(rendered) = rendered.filter(|all| all.concat() == *printed) else {
+            seen.extend(list.iter().filter_map(|e| e["rendered"].as_str().map(str::to_owned)));
+            continue;
+        };
+        let keep: Vec<bool> = rendered.iter().map(|r| seen.insert(r.clone())).collect();
+        if keep.iter().all(|kept| *kept) {
+            continue;
+        }
+        *printed = rendered
+            .iter()
+            .zip(&keep)
+            .filter_map(|(text, kept)| kept.then_some(text.as_str()))
+            .collect();
+        let mut kept = keep.into_iter();
+        list.retain(|_| kept.next().unwrap_or(true));
     }
     Ok(())
 }

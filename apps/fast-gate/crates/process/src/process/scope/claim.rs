@@ -1,5 +1,6 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
+use super::fault::{Fault, Kind};
 use super::{CGROUP_ROOT, manager_command, missing, retire_unit, wait_until};
 use crate::cgroup;
 use crate::client::{properties, property, valid_invocation};
@@ -87,16 +88,25 @@ impl SliceClaim {
     }
 
     pub(super) fn observe(&self, dir: &Path, deadline: Instant) -> Result<Observed, String> {
-        self.check()?;
-        if missing_until(dir, deadline)? {
+        self.observe_kept(dir, deadline).map_err(|fault| fault.why)
+    }
+
+    /// `observe`, with each failure's kind, as a sweep tells a kept record.
+    fn observe_kept(&self, dir: &Path, deadline: Instant) -> Result<Observed, Fault> {
+        let unchecked = |why| Fault::new(Kind::Unchecked, why);
+        self.check().map_err(unchecked)?;
+        if missing_until(dir, deadline).map_err(unchecked)? {
             return Ok(Observed::Absent);
         }
-        let fields = self.manager_fields(deadline)?;
-        if property(&fields, "LoadState") == Some("not-found") && missing_until(dir, deadline)? {
+        let fields = self.manager_fields(deadline).map_err(unchecked)?;
+        if property(&fields, "LoadState") == Some("not-found")
+            && missing_until(dir, deadline).map_err(unchecked)?
+        {
             return Ok(Observed::Absent);
         }
         if property(&fields, "Description") != Some(self.description().as_str()) {
-            return Err(format!("systemd reports another owner for {}", self.name));
+            let why = format!("systemd reports another owner for {}", self.name);
+            return Err(Fault::new(Kind::OtherOwner, why));
         }
         self.pin(dir, &fields, deadline)
     }
@@ -121,26 +131,26 @@ impl SliceClaim {
         dir: &Path,
         fields: &str,
         deadline: Instant,
-    ) -> Result<Observed, String> {
+    ) -> Result<Observed, Fault> {
         let group = property(fields, "ControlGroup").unwrap_or_default();
         let same = Path::new(group)
             .strip_prefix("/")
             .is_ok_and(|relative| Path::new(CGROUP_ROOT).join(relative) == dir);
         let invocation = property(fields, "InvocationID").filter(|id| valid_invocation(id));
         let Some(invocation) = invocation.filter(|_| same) else {
-            return Err(format!(
-                "systemd did not verify the cgroup for {}",
-                self.name
-            ));
+            let why = format!("systemd did not verify the cgroup for {}", self.name);
+            return Err(Fault::new(Kind::Unchecked, why));
         };
-        let (pinned, stat) = pin_until(dir, property(fields, "ControlGroupId"), deadline)?;
+        let (pinned, stat) = pin_until(dir, property(fields, "ControlGroupId"), deadline)
+            .map_err(|why| Fault::new(Kind::Unchecked, why))?;
         let identity = Identity {
             device: stat.st_dev,
             inode: stat.st_ino,
             invocation: invocation.to_owned(),
         };
         if matches!(&self.phase, Phase::Bound(known) if *known != identity) {
-            return Err(format!("the runner slice {} changed identity", self.name));
+            let why = format!("the runner slice {} changed identity", self.name);
+            return Err(Fault::new(Kind::OtherOwner, why));
         }
         Ok(Observed::Bound(pinned, identity))
     }
@@ -162,13 +172,16 @@ impl SliceClaim {
         dir: &Path,
         deadline: Instant,
         stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
-    ) -> Result<(), String> {
-        match self.observe(dir, deadline)? {
+    ) -> Result<(), Fault> {
+        match self.observe_kept(dir, deadline)? {
             Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
-            Observed::Absent => Err(format!(
-                "runner slice {} is absent but its creation was unconfirmed",
-                self.name
-            )),
+            Observed::Absent => {
+                let why = format!(
+                    "runner slice {} is absent but its creation was unconfirmed",
+                    self.name
+                );
+                Err(Fault::new(Kind::Unconfirmed, why))
+            }
             Observed::Bound(pin, identity) => {
                 let pin = Arc::new(pin);
                 let removed = || {
@@ -180,11 +193,13 @@ impl SliceClaim {
                     return Ok(());
                 }
                 retire_unit::object(&identity.invocation, deadline)
-                    .and_then(|object| stop(&object, &pin))?;
+                    .and_then(|object| stop(&object, &pin))
+                    .map_err(|why| Fault::new(Kind::Running, why))?;
                 if wait_until(deadline, Duration::from_millis(20), removed) {
                     Ok(())
                 } else {
-                    Err(format!("runner slice {} has not retired", self.name))
+                    let why = format!("runner slice {} has not retired", self.name);
+                    Err(Fault::new(Kind::Running, why))
                 }
             }
         }

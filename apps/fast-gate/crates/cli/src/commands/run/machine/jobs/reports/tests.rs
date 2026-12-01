@@ -84,3 +84,34 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
     assert_eq!(printed.matches("kept 17 runs").count(), 1, "{printed}");
     assert_eq!(printed.matches("target two only").count(), 1, "{printed}");
 }
+
+#[test]
+fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
+    let code = &fast_gate_diag::codes::run::CANNOT_START;
+    let short = Diagnostic::warning(code, "scratch kept 1 run");
+    let long = Diagnostic::warning(code, "scratch kept 1 run").note("with a note");
+    let packet = |diags: Vec<Diagnostic>| {
+        let mut document = passing_document();
+        let mut printed = String::new();
+        append_warnings(&mut document, &mut printed, diags).unwrap();
+        Packet {
+            worker: JobPacket {
+                evidence: None,
+                document,
+                text: String::new(),
+                diagnostics: printed,
+            },
+            exit: 0,
+            bytes: 0,
+            temp: None,
+        }
+    };
+    let mut packets = [
+        packet(vec![short.clone()]),
+        packet(vec![long.clone(), short.clone()]),
+    ];
+    drop_repeated(&mut packets).unwrap();
+    let second = &packets[1].worker.diagnostics;
+    assert_eq!(*second, fast_gate_diag::render::text(&long), "{second}");
+    assert_eq!(collect(&packets, "diagnostics").unwrap().len(), 2);
+}
