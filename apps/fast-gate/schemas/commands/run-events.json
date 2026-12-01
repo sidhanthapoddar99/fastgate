@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One record of fast-gate run --events",
+  "description": "A stream starts with start and ends with one summary. Every preceding record is provisional.",
+  "type": "object",
+  "required": ["schema_version", "command", "event", "seq", "elapsed_ms", "run_id"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "command": { "const": "run" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "elapsed_ms": { "type": "integer", "minimum": 0 },
+    "run_id": { "type": ["string", "null"] }
+  },
+  "oneOf": [
+    {
+      "properties": { "event": { "const": "start" }, "seq": { "const": 1 } }
+    },
+    {
+      "required": ["ticket", "target", "place", "next_action"],
+      "properties": {
+        "event": { "const": "wait" },
+        "ticket": { "type": "string" },
+        "target": { "type": "string" },
+        "place": { "type": "integer", "minimum": 0 },
+        "next_action": {
+          "allOf": [
+            { "$ref": "run.json#/$defs/next_action" },
+            { "properties": { "kind": { "const": "wait" } } }
+          ]
+        }
+      }
+    },
+    {
+      "required": ["observed", "failure", "next_action"],
+      "properties": {
+        "event": { "const": "first_failure" },
+        "observed": { "const": true },
+        "part": { "type": "string" },
+        "failure": {
+          "allOf": [
+            { "$ref": "run.json#/$defs/failure" },
+            { "properties": { "status": { "const": "failed" } } }
+          ]
+        },
+        "next_action": {
+          "allOf": [
+            { "$ref": "run.json#/$defs/next_action" },
+            { "properties": { "kind": { "enum": ["fix", "rerun"] } } }
+          ]
+        }
+      }
+    },
+    {
+      "required": ["report"],
+      "properties": {
+        "event": { "const": "summary" },
+        "report": {
+          "allOf": [
+            { "$ref": "run.json" },
+            { "required": ["verdict"] }
+          ]
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}

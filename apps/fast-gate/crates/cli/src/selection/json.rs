@@ -51,7 +51,7 @@ pub fn rule(r: &RuleRef) -> Value {
     json!({ "index": r.index, "glob": r.pattern.glob, "file": r.pattern.source.file, "line": r.pattern.source.line })
 }
 
-fn reason(r: &Reason) -> Value {
+pub(crate) fn reason(r: &Reason) -> Value {
     let (kind, rule_ref, owner, via, read): (_, Option<&RuleRef>, Option<&str>, &[String], _) =
         match &r.why {
             Why::Reads { pattern: p } => ("reads", None, None, &[], Some(pattern(p))),

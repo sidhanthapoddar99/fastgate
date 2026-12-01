@@ -125,14 +125,38 @@ impl Queue {
         let Some(parent) = &self.parent else {
             return Ok(preferred);
         };
-        let room = self.store.child_request_limit(&parent.registration)?;
+        let room = self.child_memory_room(parent)?;
+        Ok(preferred.min((parent.grant.memory / 4).max(1)).min(room))
+    }
+
+    /// Raise a cold request from history within the capacity the child can actually borrow.
+    pub fn raise_memory_from_history(&self, request: &mut Request, estimate: u64) -> Result<()> {
+        if estimate <= request.ask.memory {
+            return Ok(());
+        }
+        request.ask.memory = match &self.parent {
+            Some(parent) => {
+                let (_, ceiling) = self.stable_capacity(request)?;
+                let room = self.child_memory_room(parent)?.min(ceiling);
+                request.ask.memory.max(estimate.min(room))
+            }
+            None => estimate,
+        };
+        Ok(())
+    }
+
+    fn child_memory_room(&self, parent: &Parent) -> Result<u64> {
+        let room = self
+            .store
+            .child_request_limit(&parent.registration)?
+            .min(parent.grant.memory);
         if room == 0 {
             return Err(refused(
                 &parent.registration,
                 "its own memory use leaves no room for a child allocation",
             ));
         }
-        Ok(preferred.min((parent.grant.memory / 4).max(1)).min(room))
+        Ok(room)
     }
 
     pub(super) fn check_child_request(&self, request: &Request) -> Result<()> {

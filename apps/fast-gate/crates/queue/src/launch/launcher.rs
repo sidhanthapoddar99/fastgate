@@ -23,6 +23,7 @@ use crate::scope::{HeldUnit, Slice};
 use crate::store::{Admission, LaunchRecord, Stage, Store, reservation::Move};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_process::deadline::MonotonicDeadline;
+use fast_gate_process::process::reaper::Reaper;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -285,6 +286,19 @@ pub fn launcher(args: &[OsString]) -> i32 {
                 let _ = ack.line(&format!(
                     "failed private RAM temporary space is unavailable: {e}"
                 ));
+                return 3;
+            }
+        }
+    };
+    // The handoff registers its direct child with the process reaper. Only adopted
+    // descendants are reaped here while the supervisor waits for the payload.
+    let _reaper = if call.tree == Tree::Child {
+        None
+    } else {
+        match Reaper::start() {
+            Ok(reaper) => Some(reaper),
+            Err(why) => {
+                let _ = ack.line(&format!("failed {why}"));
                 return 3;
             }
         }
@@ -817,11 +831,6 @@ impl Call {
         if self.tree == Tree::Group {
             let path = crate::machine::group::witness_dir(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
-        }
-        if self.tree != Tree::Child {
-            let pid = rustix::process::getpid();
-            rustix::process::set_child_subreaper(Some(pid))
-                .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;
         }
         let child = super::handoff::spawn(cmd, deadline).map_err(|e| timed_why(deadline, e))?;
         match handoff.peer(child.id(), deadline) {

@@ -279,7 +279,7 @@ impl Store {
         let Some(stamp) = self.cleaner() else {
             return;
         };
-        let Some(mut state) = CleanState::read(&stamp) else {
+        let Some(mut state) = CleanState::read(stamp.file()) else {
             return;
         };
         let folder = self.dir("cleanup");
@@ -304,7 +304,7 @@ impl Store {
             self.prune();
             state.pruned = now_ms();
         }
-        state.write(&stamp);
+        state.write(stamp.file());
         if let Some(ledger) = self.jobs() {
             self.recover_uncommitted_grants();
             ledger.recover_closed();
@@ -469,7 +469,7 @@ impl Store {
 
     /// The `pruned` stamp, locked by this process, or `None` when another process cleans now or
     /// the stamp cannot be opened.
-    fn cleaner(&self) -> Option<std::fs::File> {
+    fn cleaner(&self) -> Option<fast_gate_home::flock::FileLock> {
         use std::os::unix::fs::OpenOptionsExt;
         let file = std::fs::File::options()
             .read(true)
@@ -479,8 +479,10 @@ impl Store {
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
             .open(self.root.join("pruned"))
             .ok()?;
-        let regular = file.metadata().is_ok_and(|m| m.is_file());
-        (regular && file.try_lock().is_ok()).then_some(file)
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        fast_gate_home::flock::FileLock::try_exclusive(file).ok()
     }
 
     /// Removes retired leases older than a week, the acknowledgements and logs of runs whose lease
@@ -835,7 +837,12 @@ mod tests {
         let store = Store::at(&dir.path().join("queue")).expect("store");
         let held = store.cleaner().expect("the stamp");
         assert!(store.cleaner().is_none(), "another process cleans now");
-        held.unlock().expect("release the cleaner lock");
+        let _inherited = held.file().try_clone().expect("duplicate the cleaner lock");
+        drop(held);
+        assert!(
+            store.cleaner().is_some(),
+            "the inherited descriptor holds no lock"
+        );
         let record = store.dir("cleanup").join("app-fastgate_x.slice.json");
         std::fs::write(&record, b"{\"slice\":").expect("half a record");
         store.cleanup();

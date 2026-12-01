@@ -201,12 +201,30 @@ pub(super) struct ExecProof(UnixStream);
 
 impl ExecProof {
     pub(super) fn confirm(mut self) -> io::Result<bool> {
-        let mut state = [0];
-        match self.0.read(&mut state) {
-            Ok(0) => Ok(true),
-            Ok(_) if state == *b"f" => Ok(false),
-            Ok(_) => Err(io::Error::other("invalid exec receipt")),
-            Err(e) => Err(e),
+        let limit = self.0.read_timeout()?.unwrap_or(SPAWN_TIMEOUT);
+        confirm_exec(Instant::now() + limit, |left, state| {
+            self.0.set_read_timeout(Some(left))?;
+            self.0.read(state)
+        })
+    }
+}
+
+fn confirm_exec(
+    deadline: Instant,
+    mut read: impl FnMut(Duration, &mut [u8; 1]) -> io::Result<usize>,
+) -> io::Result<bool> {
+    let mut state = [0];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(timeout());
+        }
+        match read(left, &mut state) {
+            Ok(0) => return Ok(true),
+            Ok(_) if state == *b"f" => return Ok(false),
+            Ok(_) => return Err(io::Error::other("invalid exec receipt")),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
         }
     }
 }
@@ -281,6 +299,25 @@ mod tests {
 #[cfg(test)]
 mod proof_tests {
     use super::*;
+
+    #[test]
+    fn an_interrupted_read_retries_with_the_original_exec_deadline() {
+        let (mut reader, writer) = UnixStream::pair().expect("pair");
+        drop(writer);
+        let deadline = Instant::now() + SPAWN_TIMEOUT;
+        let mut first_timeout = None;
+        let confirmed = confirm_exec(deadline, |left, state| {
+            if let Some(first) = first_timeout {
+                assert!(left <= first);
+                reader.set_read_timeout(Some(left))?;
+                reader.read(state)
+            } else {
+                first_timeout = Some(left);
+                Err(io::ErrorKind::Interrupted.into())
+            }
+        });
+        assert!(confirmed.expect("EOF after an interrupted read"));
+    }
 
     #[test]
     fn placement_alone_does_not_confirm_exec() {

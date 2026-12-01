@@ -3,11 +3,13 @@
 //! records, and the run's output.
 
 pub mod cache;
+pub mod explain;
 pub mod failures;
 pub mod output;
 pub mod progress;
 pub mod record;
 mod stopped;
+pub mod verdict;
 
 use crate::frame::spec::Failure;
 use crate::selection::Times;
@@ -31,6 +33,7 @@ pub struct Picked {
     pub left_out: Vec<(String, String)>,
     pub selection: Option<fast_gate_select::Outcome>,
     pub base: Option<String>,
+    pub reasons: BTreeMap<String, Vec<fast_gate_select::Reason>>,
 }
 
 /// The targets named on the command line, each checked against the config.
@@ -62,6 +65,7 @@ pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
         left_out,
         selection: None,
         base: None,
+        reasons: BTreeMap::new(),
     })
 }
 
@@ -92,6 +96,17 @@ pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<Stri
         left_out,
         selection: Some(plan.outcome),
         base,
+        reasons: plan
+            .run
+            .iter()
+            .chain(plan.covered.iter().map(|covered| &covered.target))
+            .map(|target| {
+                (
+                    target.name.clone(),
+                    target.reasons.iter().take(8).cloned().collect(),
+                )
+            })
+            .collect(),
     }
 }
 
@@ -204,8 +219,12 @@ pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     if !names.is_empty() {
         return named(loaded, &names);
     }
+    choose(loaded, m.get_one::<String>("changed").map(String::as_str))
+}
+
+pub fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, Failure> {
     let compiled = &loaded.compiled;
-    if let Some(reference) = m.get_one::<String>("changed") {
+    if let Some(reference) = changed {
         let made = crate::commands::plan::changed(
             loaded,
             compiled,
@@ -289,6 +308,7 @@ mod tests {
             left_out: Vec::new(),
             selection,
             base: None,
+            reasons: BTreeMap::new(),
         };
         assert_eq!(
             nothing_to_run(&picked(Vec::new(), Some(Outcome::AllIgnored))),

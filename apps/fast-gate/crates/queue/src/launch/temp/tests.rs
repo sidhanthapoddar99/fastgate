@@ -36,7 +36,6 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
     .expect("live claim");
     let live_path = live.path.clone();
     // Lose the launcher lock while a descendant still holds the cgroup.
-    live._lock.unlock().expect("release the live claim lock");
     drop(live);
 
     let dead = TempRun::start(
@@ -61,7 +60,6 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root.join(claim::sidecar(unclaimed_name)),
     )
     .expect("copied sidecar");
-    dead._lock.unlock().expect("release the dead claim lock");
     drop(dead);
     sweep(root).expect("sweep");
     assert!(!dead_path.exists());
@@ -125,9 +123,9 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     private_dir(&path).expect("mkdir before binding");
     // A fork in another test may still hold this open file description until exec.
     let _inherited_lock = lock
+        .file()
         .try_clone()
         .expect("duplicate the reservation descriptor");
-    lock.unlock().expect("release the reservation lock");
     drop(lock);
     sweep(root).expect("finish an interrupted reservation");
     assert!(!path.exists() && !marker.exists());
@@ -136,7 +134,6 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     let marker = root.join(claim::sidecar(temp.claim.name()));
     std::fs::remove_dir_all(&temp.path).expect("folder removed before sidecar");
     assert!(marker.exists());
-    temp._lock.unlock().expect("release the bound claim lock");
     drop(temp);
     sweep(root).expect("remove leftover sidecar");
     assert!(!marker.exists());
@@ -171,7 +168,6 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
     private_dir(&claimed).expect("replace it under the same valid name");
     let keep = claimed.join("unowned");
     std::fs::write(&keep, "keep").expect("replacement data");
-    temp._lock.unlock().expect("release the bound claim lock");
     drop(temp);
     let refused = sweep_claim().expect_err("the replacement inode must be refused");
     assert_eq!(

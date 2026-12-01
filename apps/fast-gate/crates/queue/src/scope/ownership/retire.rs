@@ -1,6 +1,7 @@
 //! Dispatch and verify retirement through the verified cgroup and its invocation.
 
 use crate::bounded_io;
+use fast_gate_process::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
 use fast_gate_process::process::scope::{
     RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
 };
@@ -9,7 +10,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
-const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
 /// How long a refused or unsent Stop may still race with collection that systemd had already
 /// begun. A refusal starts no collection, so waiting out the whole cutoff would only delay the
 /// caller.
@@ -75,7 +75,13 @@ fn pinned_with(
                 manager_error,
                 first.err(),
                 || probe(&group),
-                || wait && !(failed && stopped()) && retry_before(wait_until),
+                || {
+                    wait && !(failed && stopped())
+                        && retry_before(
+                            || wait_until.saturating_duration_since(Instant::now()),
+                            POLL,
+                        )
+                },
             )
         })
     })
@@ -97,20 +103,15 @@ fn follow_until(
 
 fn verify_unlink(
     manager_error: Option<RetirementError>,
-    mut read_error: Option<RetirementError>,
-    mut probe: impl FnMut() -> Result<bool, RetirementError>,
-    mut retry: impl FnMut() -> bool,
+    read_error: Option<RetirementError>,
+    probe: impl FnMut() -> Result<bool, RetirementError>,
+    retry: impl FnMut() -> bool,
 ) -> Result<(), RetirementError> {
-    loop {
-        match probe() {
-            Ok(true) => return Ok(()),
-            Ok(false) => {}
-            Err(error) => read_error = Some(error),
-        }
-        if !retry() {
-            break;
-        }
-    }
+    let read_error = match await_unlinked(probe, retry) {
+        Ok(true) => return Ok(()),
+        Ok(false) => read_error,
+        Err(error) => Some(error),
+    };
     Err(match manager_error {
         Some(mut error) => {
             if let Some(read) = read_error {
@@ -122,23 +123,9 @@ fn verify_unlink(
     })
 }
 
-fn retry_before(deadline: Instant) -> bool {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    let Some(delay) = retry_delay(remaining) else {
-        return false;
-    };
-    std::thread::sleep(delay);
-    Instant::now() < deadline
-}
-
-fn retry_delay(remaining: Duration) -> Option<Duration> {
-    // In the last partial interval leave time on both sides of the next probe.
-    (remaining > MIN_PROBE_WINDOW).then(|| POLL.min(remaining / 2))
-}
-
 fn unlinked(group: &Arc<OwnedFd>) -> Result<bool, RetirementError> {
     let group = Arc::clone(group);
-    bounded_io::with_deadline(move || Ok(rustix::fs::fstat(group.as_ref())?.st_nlink == 0))
+    bounded_io::with_deadline(move || read_unlinked(&group))
         .map_err(|error| RetirementError::new(RetirementStage::UnlinkRead, error.to_string()))
 }
 
@@ -152,6 +139,7 @@ mod wiring_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fast_gate_process::cgroup::unlink::retry_delay;
     use std::fs::{self, File};
     use std::path::PathBuf;
 
@@ -502,7 +490,7 @@ mod tests {
                 unlinked(&group)
             },
             || {
-                let Some(delay) = retry_delay(remaining) else {
+                let Some(delay) = retry_delay(remaining, POLL) else {
                     return false;
                 };
                 assert!(

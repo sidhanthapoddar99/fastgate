@@ -60,7 +60,8 @@ fn promised(does: &str, failing: bool) -> i32 {
 /// and names `path`, and every next step in it runs.
 fn run_json(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str, exit: i32) {
     let (env, mut args) = split(run);
-    if !args.contains(&"--json") {
+    let streaming = args.contains(&"--events");
+    if !streaming && !args.contains(&"--json") {
         // Before a `--`, after which every word belongs to the command being run.
         let at = args.iter().position(|a| *a == "--").unwrap_or(args.len());
         args.insert(at, "--json");
@@ -68,8 +69,34 @@ fn run_json(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str, e
     let out = sample.run_env(&args, &env);
     assert_eq!(code(&out), exit, "`{run} --json` exits {exit}");
     assert!(out.stderr.is_empty(), "`{run} --json` wrote to stderr");
-    let doc: Value = serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|e| panic!("`{run}` printed no JSON document: {e}"));
+    let doc: Value = if streaming {
+        let (schema, shown) = sample.json(&["schema", "run-events"]);
+        assert_eq!(code(&shown), 0, "the event schema is discoverable");
+        let events = validator(&schema["schema"]);
+        let text = std::str::from_utf8(&out.stdout).expect("UTF-8 JSON Lines");
+        let records: Vec<Value> = text
+            .lines()
+            .map(|line| {
+                let record = serde_json::from_str(line).expect("each line is an event");
+                check(&events, &record, run);
+                record
+            })
+            .collect();
+        assert_eq!(records.first().expect("start")["event"], "start");
+        assert_eq!(
+            records
+                .iter()
+                .filter(|value| value["event"] == "summary")
+                .count(),
+            1
+        );
+        let summary = records.last().expect("summary");
+        assert_eq!(summary["event"], "summary");
+        summary["report"].clone()
+    } else {
+        serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("`{run}` printed no JSON document: {e}"))
+    };
     check(v, &doc, run);
     if !args.contains(&"--help") {
         assert_eq!(doc["command"], path, "{run}");
@@ -287,7 +314,10 @@ fn every_schema_file_belongs_to_a_command_or_the_frame() {
 fn every_command_schema_refers_to_the_envelope() {
     for entry in std::fs::read_dir(schemas_dir()).expect("schemas/commands") {
         let path = entry.expect("entry").path();
-        if path.file_name().is_some_and(|n| n == "envelope.json") {
+        if path
+            .file_name()
+            .is_some_and(|n| n == "envelope.json" || n == "run-events.json")
+        {
             continue;
         }
         let schema: Value =

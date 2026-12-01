@@ -27,7 +27,7 @@ fn either_cargo_lock_alone_keeps_an_idle_bucket() {
     fs::create_dir(&next).unwrap();
     for name in [".cargo-build-lock", ".cargo-artifact-lock"] {
         let lock = fs::File::create(profile.join(name)).unwrap();
-        rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive).unwrap();
+        let _lock = fast_gate_home::flock::FileLock::try_exclusive(lock).unwrap();
         assert!(claim(&store, 8192, 8192, &next, None).is_err(), "{name}");
         assert!(artifact.is_file());
     }

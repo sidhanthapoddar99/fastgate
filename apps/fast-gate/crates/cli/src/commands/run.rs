@@ -31,8 +31,8 @@ pub const SPEC: Spec = Spec {
         path: "run",
         examples: &[
             Example {
-                run: "fast-gate run",
-                does: "The full run: every default target, each case judged against its budget",
+                run: "fast-gate run --events",
+                does: "Stream JSON Lines with the first reported failure and a final run document",
             },
             Example {
                 run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t",
@@ -57,7 +57,7 @@ pub const SPEC: Spec = Spec {
                 does: "Exit 2: no case name holds that text; the closest names are listed",
             },
         ],
-        related: &["plan", "times"],
+        related: &["plan", "times", "why --help"],
         exit_codes: &[
             (
                 0,
@@ -121,6 +121,13 @@ fn command() -> Command {
                 .visible_alias("delta")
                 .value_name("REF")
                 .help("Run the targets the changes since the merge base of REF and HEAD reach [default: none]"),
+        )
+        .arg(
+            Arg::new("events")
+                .long("events")
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all(["json", "quiet"])
+                .help("Stream JSON Lines with the first reported failure and one final summary"),
         )
         .args(case_args())
         .args(cache_args())
@@ -248,6 +255,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
     let mut run_id = new_run_id();
+    prepare_stream(ctx, &loaded, &project, &run_id, &picked, filter.as_ref());
     let mut entered_staging = None;
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(&home)?;
@@ -310,7 +318,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         matches: (!audit).then_some(m),
                         fail_fast,
                         quiet,
-                        max_output,
                         prepare_audit,
                         cache_notes: &cache_notes,
                         explain_cache: !audit && m.get_flag("why"),
@@ -359,7 +366,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
-            let mut progress = Progress::new(ctx.json, quiet);
+            let mut progress = Progress::new(ctx, quiet, &run_id, &rerun);
             targets(
                 &run,
                 &picked,
@@ -383,7 +390,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
     if audit && !prepare_audit {
-        let exit = worst(&report);
         return Ok(super::audit::finish(
             &loaded,
             &home,
@@ -391,7 +397,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             commit,
             clean_at_start,
             report,
-            exit,
+            &rerun,
         )?
         .diagnostics(diags));
     }
@@ -422,6 +428,25 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         &report,
         producer_started,
     ))
+}
+
+fn prepare_stream(
+    ctx: &Ctx<'_>,
+    loaded: &Loaded,
+    project: &ProjectId,
+    run_id: &str,
+    picked: &Picked,
+    filter: Option<&Filter>,
+) {
+    if let Some(live) = ctx.live {
+        live.run_id(run_id);
+        live.remember(runview::explain::Retention::new(
+            &loaded.root,
+            project.clone(),
+            picked,
+            session::run_redactor(&loaded.config, filter),
+        ));
+    }
 }
 
 fn worker_evidence(
@@ -469,7 +494,7 @@ fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Opti
 }
 
 /// The run's exit from its targets alone, the worst of them, which the diagnostics can only raise.
-fn worst(report: &Report) -> Exit {
+pub(super) fn worst(report: &Report) -> Exit {
     match report.exit() {
         0 => Exit::Passed,
         1 => Exit::Failed,

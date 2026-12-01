@@ -75,6 +75,16 @@ pub struct WorkloadHistory {
 }
 
 impl WorkloadHistory {
+    pub fn estimate(&self) -> Option<Estimate> {
+        let samples: Vec<_> = self
+            .peaks
+            .runs
+            .iter()
+            .map(|sample| sample.measured)
+            .collect();
+        estimate(&samples)
+    }
+
     pub fn record_pass(
         &self,
         measured: MeasuredRun,
@@ -232,11 +242,7 @@ impl Store {
         target: &str,
         class: Class,
     ) -> fast_gate_diag::Result<Option<Estimate>> {
-        let peaks = read(&self.peaks_file(project, target, class))?;
-        Ok(peaks.and_then(|p| {
-            let samples: Vec<_> = p.runs.into_iter().map(|s| s.measured).collect();
-            estimate(&samples)
-        }))
+        Ok(self.workload_history(project, target, class)?.estimate())
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
@@ -292,7 +298,7 @@ fn encode(path: &Path, peaks: &mut Peaks) -> fast_gate_diag::Result<Vec<u8>> {
 }
 
 /// Takes the lock at `path`, made if missing, waiting for it. Never through a link.
-fn lock(path: &Path) -> fast_gate_diag::Result<std::fs::File> {
+fn lock(path: &Path) -> fast_gate_diag::Result<fast_gate_home::flock::FileLock> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::File::options()
         .read(true)
@@ -302,8 +308,7 @@ fn lock(path: &Path) -> fast_gate_diag::Result<std::fs::File> {
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(path)
         .map_err(|e| io(path, "opened", &e))?;
-    file.lock().map_err(|e| io(path, "locked", &e))?;
-    Ok(file)
+    fast_gate_home::flock::FileLock::exclusive(file).map_err(|e| io(path, "locked", &e))
 }
 
 /// A temporary file beside `path` that no other write uses: this process's ID and a count of its

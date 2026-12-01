@@ -76,7 +76,7 @@ pub(super) struct TempRun {
     path: PathBuf,
     root: OwnedFd,
     directory: OwnedFd,
-    _lock: File,
+    _lock: fast_gate_home::flock::FileLock,
     claim: Claim,
     usage: TempUsage,
     budget: TempBudget,

@@ -8,6 +8,8 @@
     {
       "type": "object",
       "properties": {
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "next_action": { "$ref": "#/$defs/next_action" },
         "root": {
           "type": "string",
           "description": "The project root."
@@ -401,6 +403,66 @@
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "wall_ms": { "type": "number", "minimum": 0 }
       }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["state", "reason", "targets", "elapsed_ms", "first_failure"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["green", "red", "could_not_run", "no_work"] },
+        "reason": { "type": "string" },
+        "targets": {
+          "type": "object",
+          "required": ["selected", "passed", "failed", "cached", "not_run", "no_tests"],
+          "additionalProperties": false,
+          "properties": {
+            "selected": { "type": "integer", "minimum": 0 },
+            "passed": { "type": "integer", "minimum": 0 },
+            "failed": { "type": "integer", "minimum": 0 },
+            "cached": { "type": "integer", "minimum": 0 },
+            "not_run": { "type": "integer", "minimum": 0 },
+            "no_tests": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "first_failure": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/failure" }] }
+      }
+    },
+    "next_action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "location"],
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "fix" }, "location": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "command"],
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "rerun" }, "command": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "wait" },
+            "reason": { "type": "string" },
+            "estimate_ms": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "reason", "command"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "setup" },
+            "reason": { "type": "string" },
+            "command": { "type": "string" }
+          }
+        }
+      ]
     },
     "failure": {
       "type": "object",

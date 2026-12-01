@@ -130,11 +130,13 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
             Ok(None) => return Err(fault::io(&path, "raised", &ErrorKind::NotFound.into())),
             Err(refused) => return Err(refusal(&path, refused)),
         };
-        file.lock().map_err(|e| fault::io(&path, "locked", &e))?;
-        if !still_at(&file, &path).map_err(|e| fault::io(&path, "read", &e))? {
+        let lock =
+            crate::flock::FileLock::exclusive(file).map_err(|e| fault::io(&path, "locked", &e))?;
+        let file = lock.file();
+        if !still_at(file, &path).map_err(|e| fault::io(&path, "read", &e))? {
             continue;
         }
-        let bytes = regular::read_from(&file, MAX_BYTES).map_err(|r| refusal(&path, r))?;
+        let bytes = regular::read_from(file, MAX_BYTES).map_err(|r| refusal(&path, r))?;
         let found = parse(&bytes).ok_or_else(|| malformed(&path))?;
         if found.written >= ours.written {
             return Ok((found, None));

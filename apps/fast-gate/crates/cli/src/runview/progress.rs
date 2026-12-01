@@ -1,39 +1,50 @@
-//! Live progress of a run, on stderr, only for a person at a terminal: never under `--json`, and
-//! never when stderr is a pipe or a file, so an agent's output does not change shape with where it
-//! is read. No colour: the same text reads the same in a log.
+//! Terminal progress and the runner's first masked failure.
 
+use crate::frame::{
+    events::{Live, worker::Client},
+    spec::Ctx,
+};
 use fast_gate_run::Reported;
 use fast_gate_run::driver::Event;
 use std::io::{IsTerminal, Write};
 
-/// A progress printer, or one that prints nothing.
-pub struct Progress {
-    live: bool,
+pub struct Progress<'a> {
+    terminal: bool,
     done: usize,
     failed: usize,
+    first: bool,
+    live: Option<&'a Live>,
+    client: Option<Client>,
+    run_id: &'a str,
+    rerun: &'a str,
 }
 
-impl Progress {
-    pub fn new(json: bool, quiet: bool) -> Self {
+impl<'a> Progress<'a> {
+    pub fn new(ctx: &'a Ctx<'_>, quiet: bool, run_id: &'a str, rerun: &'a str) -> Self {
         Self {
-            live: !json && !quiet && std::io::stderr().is_terminal(),
+            terminal: !ctx.json && !quiet && std::io::stderr().is_terminal(),
             done: 0,
             failed: 0,
+            first: false,
+            live: ctx.live.filter(|live| live.accepts_failures()),
+            client: ctx.event_address.and_then(Client::open),
+            run_id,
+            rerun,
         }
     }
 
     pub fn event(&mut self, e: Event<'_>) {
-        let (target, r) = match e {
+        let case = match e {
             Event::Start(name) => return self.line(&format!("run  {name}")),
             Event::Around(name) => {
                 return self.line(&format!("around the first failure in {name}"));
             }
-            Event::Case(target, r) => (target, r),
+            Event::Case(case) => case,
         };
         self.done += 1;
-        if matches!(r.reported, Reported::Failed | Reported::TimedOut) {
+        if matches!(case.result.reported, Reported::Failed | Reported::TimedOut) {
             self.failed += 1;
-            self.line(&format!("FAIL {target} {}", r.id));
+            self.report(&case);
         } else if self.done.is_multiple_of(200) {
             self.line(&format!(
                 "     {} cases ended, {} failed",
@@ -42,8 +53,22 @@ impl Progress {
         }
     }
 
+    fn report(&mut self, case: &fast_gate_run::driver::CaseEvent<'_>) {
+        if self.first || (self.live.is_none() && self.client.is_none()) {
+            return;
+        }
+        if let Some(failure) = super::failures::observed(case, self.rerun) {
+            self.first = true;
+            if let Some(client) = self.client.take() {
+                client.failure(self.run_id, case.part, failure);
+            } else if let Some(live) = self.live {
+                live.failure(Some(self.run_id), case.part, failure);
+            }
+        }
+    }
+
     fn line(&self, text: &str) {
-        if self.live {
+        if self.terminal {
             let _ = writeln!(std::io::stderr().lock(), "{text}");
         }
     }

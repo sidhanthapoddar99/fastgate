@@ -15,6 +15,7 @@ const SAMPLE_LIMIT: usize = 64;
 #[derive(Debug)]
 pub struct Waits {
     started: Instant,
+    live: Option<super::events::Live>,
     tickets: Mutex<BTreeMap<String, TicketWait>>,
 }
 
@@ -34,18 +35,18 @@ struct Sample {
     elapsed_ms: u64,
     place: usize,
     reason: Reason,
-}
-
-impl Default for Waits {
-    fn default() -> Self {
-        Self {
-            started: Instant::now(),
-            tickets: Mutex::new(BTreeMap::new()),
-        }
-    }
+    detail: String,
 }
 
 impl Waits {
+    pub fn new(live: Option<super::events::Live>) -> Self {
+        Self {
+            started: Instant::now(),
+            live,
+            tickets: Mutex::new(BTreeMap::new()),
+        }
+    }
+
     pub fn observe(&self, run: &RunId, target: &str, verdict: &Verdict) {
         if let Verdict::Waits { reason, place } = verdict {
             self.record(run.as_str(), target, reason, *place, Instant::now());
@@ -53,12 +54,15 @@ impl Waits {
     }
 
     fn record(&self, run: &str, target: &str, reason: &Reason, place: usize, now: Instant) {
+        let detail = fast_gate_queue::view::reason_text(reason);
         let sample = Sample {
             elapsed_ms: now.saturating_duration_since(self.started).as_millis() as u64,
             place,
             reason: reason.clone(),
+            detail: detail.clone(),
         };
-        let print = {
+        let stream = self.live.as_ref().filter(|live| live.event_waits());
+        let (print, changed) = {
             let mut tickets = self
                 .tickets
                 .lock()
@@ -73,8 +77,11 @@ impl Waits {
             });
             entry.record(sample, now)
         };
-        if print {
-            let detail = fast_gate_queue::view::reason_text(reason);
+        if let Some(stream) = stream {
+            if changed {
+                stream.wait(run, target, place, &detail);
+            }
+        } else if print {
             let detail = detail.replace(['\n', '\r'], " ");
             let _ = writeln!(
                 std::io::stderr().lock(),
@@ -88,23 +95,30 @@ impl Waits {
             .tickets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !json || tickets.is_empty() {
+        if tickets.is_empty() {
             return;
         }
-        let mut document: serde_json::Value =
-            serde_json::from_str(&printed.stdout).expect("a JSON command receipt");
-        document["admission_waits"] =
-            serde_json::to_value(&*tickets).expect("admission evidence serializes");
-        printed.stdout =
-            serde_json::to_string_pretty(&document).expect("a JSON value serializes") + "\n";
+        let evidence = serde_json::to_value(&*tickets).expect("admission evidence serializes");
+        if json {
+            let mut document: serde_json::Value =
+                serde_json::from_str(&printed.stdout).expect("a JSON command receipt");
+            document["admission_waits"] = evidence;
+            printed.stdout =
+                serde_json::to_string_pretty(&document).expect("a JSON value serializes") + "\n";
+        } else if let Some(document) = &mut printed.run_document {
+            document["admission_waits"] = evidence;
+        }
     }
 }
 
 impl TicketWait {
-    fn record(&mut self, sample: Sample, now: Instant) -> bool {
+    fn record(&mut self, sample: Sample, now: Instant) -> (bool, bool) {
+        let changed = self.checks == 0
+            || self.last.place != sample.place
+            || !same_check(&self.last.reason, &sample.reason);
         self.checks += 1;
         let progress = now >= self.next_progress;
-        if progress || !same_check(&self.last.reason, &sample.reason) {
+        if progress || changed {
             if self.samples.len() < SAMPLE_LIMIT {
                 self.samples.push(sample.clone());
             } else {
@@ -115,7 +129,7 @@ impl TicketWait {
         if progress {
             self.next_progress = now + PROGRESS_INTERVAL;
         }
-        progress
+        (progress, changed)
     }
 }
 

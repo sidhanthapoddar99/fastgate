@@ -69,39 +69,103 @@ pub fn collect(targets: &[TargetReport], run: &str) -> Vec<Failure> {
 }
 
 fn failure(t: &TargetReport, c: &Judged, run: &str) -> Failure {
-    let text = format!(
-        "{}\n{}",
-        c.result.message.as_deref().unwrap_or_default(),
-        c.result.output
-    );
-    let (location, cause, cause_cut) = cause(&text, c.why);
-    // A runner that can run one case reruns exactly this one; a command reruns whole, and so
-    // does a case whose shown ID is masked, because the mask selects nothing.
-    let masked = c.result.id.0.contains(fast_gate_config::secret::MASK);
     let (filterable, log) = case_location(t, &c.result.id.0);
-    let rerun = if filterable && !masked {
-        format!(
-            "{run} --no-fail-fast {} --case {}",
-            t.name,
-            quote(&c.result.id.0)
-        )
-    } else {
-        format!("{run} {}", t.name)
+    let display = CaseDisplay {
+        target: &t.name,
+        filterable,
+        log,
+        run,
+        part: None,
     };
-    Failure {
-        target: t.name.clone(),
-        case: c.result.id.0.clone(),
-        status: c.status,
-        why: c.why,
-        duration_ms: c.result.duration.map(|d| d.as_secs_f64() * 1000.0),
-        location,
-        cause,
-        cause_cut,
-        same_cause: Vec::new(),
-        same_cause_count: 0,
-        rerun,
-        log: log.display().to_string(),
+    display.failure(&c.result, c.status, c.why)
+}
+
+struct CaseDisplay<'a> {
+    target: &'a str,
+    part: Option<&'a str>,
+    filterable: bool,
+    log: &'a std::path::Path,
+    run: &'a str,
+}
+
+impl CaseDisplay<'_> {
+    fn failure(
+        &self,
+        result: &fast_gate_run::CaseResult,
+        status: CaseStatus,
+        why: Option<Why>,
+    ) -> Failure {
+        let text = format!(
+            "{}\n{}",
+            result.message.as_deref().unwrap_or_default(),
+            result.output
+        );
+        let (location, cause, cause_cut) = cause(&text, why);
+        let id = &result.id.0;
+        let case = self
+            .part
+            .map_or_else(|| id.clone(), |part| format!("{part}::{id}"));
+        Failure {
+            target: self.target.to_owned(),
+            rerun: self.rerun(&case),
+            case,
+            status,
+            why,
+            duration_ms: result.duration.map(|d| d.as_secs_f64() * 1000.0),
+            location,
+            cause,
+            cause_cut,
+            same_cause: Vec::new(),
+            same_cause_count: 0,
+            log: self.log.display().to_string(),
+        }
     }
+
+    fn rerun(&self, case: &str) -> String {
+        let target = quote(self.target);
+        if self.filterable && !case.contains(fast_gate_config::secret::MASK) {
+            format!(
+                "{} --no-fail-fast {target} --case {}",
+                self.run,
+                quote(case)
+            )
+        } else {
+            format!("{} {target}", self.run)
+        }
+    }
+}
+
+pub fn observed(event: &fast_gate_run::driver::CaseEvent<'_>, run: &str) -> Option<Failure> {
+    let why = match event.result.reported {
+        fast_gate_run::Reported::Failed => Why::Failed,
+        fast_gate_run::Reported::TimedOut => Why::TimedOut,
+        _ => return None,
+    };
+    let display = CaseDisplay {
+        target: event.target,
+        part: event.part,
+        filterable: event.filterable,
+        log: event.log,
+        run,
+    };
+    Some(display.failure(event.result, CaseStatus::Failed, Some(why)))
+}
+
+pub fn from_document(doc: &serde_json::Value) -> Vec<Failure> {
+    doc["failures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| serde_json::from_value(row.clone()).ok())
+        .collect()
+}
+
+pub fn first_reported(doc: &serde_json::Value) -> Option<Failure> {
+    doc["failures"]
+        .as_array()?
+        .iter()
+        .filter(|row| row["status"] == "failed")
+        .find_map(|row| serde_json::from_value(row.clone()).ok())
 }
 
 fn case_location<'a>(t: &'a TargetReport, id: &str) -> (bool, &'a std::path::Path) {
