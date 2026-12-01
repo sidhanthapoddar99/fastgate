@@ -10,7 +10,9 @@ use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_git::Repo;
-use fast_gate_lint::{Control, Mode, ReportBudget, Tool, run_jobs};
+use fast_gate_lint::{
+    Control, Mode, ReportBudget, Tool, Unit, inputs::typescript_source, run_jobs,
+};
 use fast_gate_process::process::capture::Session;
 use fast_gate_process::process::owned::WorkPhase;
 use fast_gate_queue::launch::{Interrupt, StartWait};
@@ -21,6 +23,8 @@ pub(super) use report::publish;
 
 const NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const NATIVE_FINDINGS: usize = 20_000;
+const TSC_WIDE_FROM_FILES: usize = 64;
+const TSC_WIDE_CHECKERS: u32 = 4;
 
 pub(super) fn run(
     ctx: &Ctx<'_>,
@@ -56,8 +60,8 @@ pub(super) fn run(
                 .min(limit.memory.unwrap_or(u64::MAX));
             let memory = queue.cold_memory_for_run(cold)?;
             let jobs = pick.jobs(loaded);
-            let threads_max = if queue.child_memory_budget().is_some() {
-                nested_threads_max(jobs.iter().map(|job| job.unit.tool))
+            let threads_max = if queue.is_nested_child() {
+                nested_threads_max(jobs.iter().map(|job| job.unit), &pick.files)
             } else {
                 u32::MAX
             };
@@ -95,17 +99,30 @@ pub(super) fn run(
     }
 }
 
-fn nested_threads_max(tools: impl IntoIterator<Item = Tool>) -> u32 {
+fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, files: &[String]) -> u32 {
     let mut lanes = 0_u32;
-    for tool in tools {
-        match tool {
-            // Independent units can overlap. A single nested typecheck gets one lane.
-            Tool::Tsc | Tool::Mypy => lanes = lanes.saturating_add(1),
+    for unit in units {
+        let width = match unit.tool {
+            Tool::Mypy => 1,
+            Tool::Tsc => tsc_width(unit, files),
             // These tools can use additional threads for file work.
             Tool::Oxlint | Tool::Oxfmt | Tool::Ruff => return u32::MAX,
-        }
+        };
+        lanes = lanes.saturating_add(width);
     }
     lanes.max(1)
+}
+
+fn tsc_width(unit: &Unit, files: &[String]) -> u32 {
+    // The already collected inventory is a sizing hint. The native check still
+    // verifies the actual tsconfig and dependencies inside the funded worker.
+    let wide = files
+        .iter()
+        .filter_map(|path| unit.from_root(path))
+        .filter(|path| typescript_source(std::path::Path::new(path)))
+        .nth(TSC_WIDE_FROM_FILES - 1)
+        .is_some();
+    if wide { TSC_WIDE_CHECKERS } else { 1 }
 }
 
 fn check(
@@ -148,6 +165,7 @@ fn check(
             session: Some(&session),
             before_child: Some(&work_check),
             report_budget: Some(&report_budget),
+            inherit_affinity: lease.is_child_allocation(),
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
         },
@@ -352,16 +370,45 @@ fn fault(why: impl Into<String>) -> Failure {
 mod width_tests {
     use super::*;
 
+    fn unit(tool: Tool, root: &str) -> Unit {
+        Unit {
+            name: tool.name().into(),
+            tool,
+            root: root.into(),
+            paths: Vec::new(),
+            launcher: Vec::new(),
+            executable: None,
+            version: String::new(),
+            project_file: None,
+            args: Vec::new(),
+        }
+    }
+
     #[test]
-    fn nested_typechecks_request_one_lane_per_unit() {
-        assert_eq!(nested_threads_max([Tool::Tsc]), 1);
-        assert_eq!(nested_threads_max([Tool::Tsc, Tool::Mypy, Tool::Tsc]), 3);
+    fn nested_typechecks_request_one_lane_per_small_unit() {
+        let typescript = unit(Tool::Tsc, "web");
+        let python = unit(Tool::Mypy, "python");
+        let files = ["web/index.ts".into(), "python/main.py".into()];
+        assert_eq!(nested_threads_max([&typescript], &files), 1);
+        assert_eq!(nested_threads_max([&typescript, &python], &files), 2);
+    }
+
+    #[test]
+    fn a_larger_selected_typescript_unit_can_ask_for_four_checkers() {
+        let unit = unit(Tool::Tsc, "web");
+        let mut files: Vec<_> = (0..TSC_WIDE_FROM_FILES - 1)
+            .map(|index| format!("web/file-{index}.ts"))
+            .collect();
+        files.extend(["web-not-this-unit/extra.ts".into(), "web/README.md".into()]);
+        assert_eq!(nested_threads_max([&unit], &files), 1);
+        files.push("web/one-more.tsx".into());
+        assert_eq!(nested_threads_max([&unit], &files), 4);
     }
 
     #[test]
     fn parallel_native_tools_can_use_the_available_parent_share() {
         for tool in [Tool::Oxlint, Tool::Oxfmt, Tool::Ruff] {
-            assert_eq!(nested_threads_max([tool]), u32::MAX);
+            assert_eq!(nested_threads_max([&unit(tool, "")], &[]), u32::MAX);
         }
     }
 }

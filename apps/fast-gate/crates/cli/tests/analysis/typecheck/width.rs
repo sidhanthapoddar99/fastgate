@@ -5,14 +5,21 @@ use std::collections::BTreeSet;
 const CHILD_WITNESS: &str = r#"
 case " $* " in
   *" --version "*|*" --showConfig "*|*" --listFilesOnly "*) ;;
-  *) python3 - "$FASTGATE_LEASE" <<'PY'
+  *) python3 - "$FASTGATE_LEASE" "$@" <<'PY'
+import json
 import os
 import sys
 import time
 from pathlib import Path
 
 witness = Path(os.environ["NATIVE_CHECK_OVERLAP"])
-(witness / (sys.argv[1] + ".started")).touch()
+record = witness / (sys.argv[1] + ".new")
+record.write_text(json.dumps({
+    "cpus": sorted(os.sched_getaffinity(0)),
+    "checkers": int(sys.argv[sys.argv.index("--checkers") + 1]),
+    "go_width": os.environ.get("GOMAXPROCS"),
+}))
+record.rename(record.with_suffix(".started"))
 deadline = time.monotonic() + 50
 while not (witness / "release").is_file():
     if time.monotonic() >= deadline:
@@ -37,6 +44,12 @@ for offset in range(0, len(held), 4096):
 
 binary, receipts, *projects = sys.argv[1:]
 receipts = Path(receipts)
+allowed = sorted(os.sched_getaffinity(0))
+if len(allowed) < 4:
+    raise SystemExit("the fixture needs four CPUs in its inherited mask")
+cpus = allowed[::2][:4] if len(allowed) >= 8 else allowed[:4]
+os.sched_setaffinity(0, cpus)
+(receipts / "parent-mask.json").write_text(json.dumps(cpus))
 witness = receipts / "witness"
 witness.mkdir()
 env = dict(os.environ, NATIVE_CHECK_OVERLAP=str(witness))
@@ -91,6 +104,9 @@ fn four_nested_small_typechecks_start_together_and_retire_cleanly() {
         4,
         "overlapping live starts {overlap:?}\n{children:?}"
     );
+    let mask: Value =
+        serde_json::from_slice(&fs::read(parent.home.path().join("parent-mask.json")).unwrap())
+            .unwrap();
     let store = crate::common::interrupt::active_store(&parent.runtime().join("fastgate/queue"));
     for child in children {
         assert_eq!(child["exit_code"], 0, "{child}");
@@ -100,6 +116,7 @@ fn four_nested_small_typechecks_start_together_and_retire_cleanly() {
         assert_eq!(child["memory_bytes"], 768 << 20, "{child}");
         let lease = child["lease"].as_str().unwrap();
         assert!(overlap.contains(lease), "{child}");
+        assert_tool_cpu_policy(&parent, lease, &mask);
         let run = fast_gate_queue::RunId::new(lease).unwrap();
         assert_eq!(
             store.tree(&run).expect("verifiable retirement"),
@@ -109,6 +126,17 @@ fn four_nested_small_typechecks_start_together_and_retire_cleanly() {
     }
 }
 
+fn assert_tool_cpu_policy(parent: &Sample, lease: &str, mask: &Value) {
+    let path = parent
+        .home
+        .path()
+        .join("witness")
+        .join(format!("{lease}.started"));
+    let tool: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(tool["cpus"], *mask, "tool {lease}: {tool}");
+    assert_eq!(tool["checkers"], 1, "{tool}");
+    assert_eq!(tool["go_width"], "1", "{tool}");
+}
 fn configure_child(child: &Sample) {
     let root = child.dir.path();
     let config = root.join("fast-gate.toml");

@@ -56,6 +56,9 @@ pub fn call(
     if unit.tool == crate::Tool::Mypy {
         environment.push(("PYTHONDONTWRITEBYTECODE".into(), "1".into()));
     }
+    if unit.tool == crate::Tool::Tsc && ctx.control.inherit_affinity {
+        environment.push(("GOMAXPROCS".into(), ctx.threads.max(1).to_string()));
+    }
     process::run(
         &argv,
         &environment,

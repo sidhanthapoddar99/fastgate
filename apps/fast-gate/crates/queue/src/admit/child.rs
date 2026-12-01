@@ -131,6 +131,11 @@ impl Queue {
         self.parent.as_ref().map(|parent| parent.grant.memory)
     }
 
+    /// New requests from this coordinator are independently charged to an enclosing grant.
+    pub fn is_nested_child(&self) -> bool {
+        self.parent.is_some()
+    }
+
     /// Size an unmeasured workload inside its enclosing grant while leaving room for peers.
     pub fn cold_memory_for_run(&self, preferred: u64) -> Result<u64> {
         let Some(parent) = &self.parent else {
