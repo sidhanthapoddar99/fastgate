@@ -290,6 +290,17 @@ cap, rerun with a larger grant using `fast-gate queue exec --memory`.",
     next: Some("fast-gate queue exec --help"),
 };
 
+pub const COMPILER_LOAN_BOOKKEEPING: Code = Code {
+    id: "FG8028",
+    exit: ExitClass::CouldNotRun,
+    title: "a compiler CPU loan could not be confirmed",
+    explain: "A nested TypeScript check can borrow spare CPU through the queue. When the optional \
+loan cannot be authorized, the check uses its base grant. When a return cannot be confirmed, the \
+queue can keep the extra lanes charged until the owning lease ends. This warning preserves the \
+check's own result.",
+    next: None,
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -318,4 +329,5 @@ pub const ALL: &[&Code] = &[
     &WEIGHT_REFUSED,
     &SHARE_CLAMPED,
     &CAP_HIT_WITH_FAILURE,
+    &COMPILER_LOAN_BOOKKEEPING,
 ];

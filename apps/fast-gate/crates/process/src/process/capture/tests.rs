@@ -187,58 +187,99 @@ fn wait_for_pid(path: &Path) -> i32 {
 
 #[test]
 fn a_compiler_is_retired_before_its_report_is_decoded() {
-    struct Proof(std::sync::atomic::AtomicBool);
-    impl CompilerCpu for Proof {
-        fn reserve(&self, _: Producer, _: Instant) -> fast_gate_diag::Result<()> {
-            Ok(())
-        }
+    let proof = CompilerProof::new(Return::Confirmed);
+    let result = capture_compiler(&proof, r#"printf '\377'"#);
+    assert!(matches!(result, Err(Failed::Incomplete(_))), "{result:?}");
+    assert!(proof.retired.load(Ordering::Relaxed));
+}
 
-        fn handoff(
-            &self,
-            _: Producer,
-            deadline: Instant,
-            check: WorkCheck<'_>,
-            open: &mut dyn FnMut(u32) -> fast_gate_diag::Result<()>,
-        ) -> fast_gate_diag::Result<()> {
-            check(owned::WorkPhase::Handoff, Some(deadline), &mut || open(4))
-        }
+#[test]
+fn a_finished_compiler_keeps_its_report_if_returning_the_loan_fails() {
+    let proof = CompilerProof::new(Return::Refused);
+    let result = capture_compiler(&proof, "printf evidence").expect("complete report");
+    assert_eq!(result.code, Some(0));
+    assert_eq!(result.stdout, "evidence");
+    let warnings = lock(&proof.warnings);
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains("may stay charged until the lease ends"),
+        "{warnings:?}"
+    );
+}
 
-        fn retired(&self, proof: RetiredProducer, _: Instant) -> fast_gate_diag::Result<()> {
-            let (pid, start) = proof.producer().identity();
-            assert_ne!(
-                tree::group_start(pid as i32).unwrap(),
-                Some((pid as i32, start))
-            );
-            self.0.store(true, Ordering::Relaxed);
-            Ok(())
+enum Return {
+    Confirmed,
+    Refused,
+}
+
+struct CompilerProof {
+    return_result: Return,
+    retired: std::sync::atomic::AtomicBool,
+    warnings: Mutex<Vec<String>>,
+}
+
+impl CompilerProof {
+    fn new(return_result: Return) -> Self {
+        Self {
+            return_result,
+            retired: std::sync::atomic::AtomicBool::new(false),
+            warnings: Mutex::default(),
+        }
+    }
+}
+
+impl CompilerCpu for CompilerProof {
+    fn reserve(&self, _: Producer, _: Instant) -> fast_gate_diag::Result<Reservation> {
+        Ok(Reservation::Funded)
+    }
+
+    fn handoff(
+        &self,
+        _: Producer,
+        _: Reservation,
+        deadline: Instant,
+        check: WorkCheck<'_>,
+        open: &mut dyn FnMut(u32) -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()> {
+        check(owned::WorkPhase::Handoff, Some(deadline), &mut || open(4))
+    }
+
+    fn retired(&self, proof: RetiredProducer, _: Instant) -> fast_gate_diag::Result<()> {
+        let (pid, start) = proof.producer().identity();
+        assert_ne!(
+            tree::group_start(pid as i32).unwrap(),
+            Some((pid as i32, start))
+        );
+        self.retired.store(true, Ordering::Relaxed);
+        match self.return_result {
+            Return::Confirmed => Ok(()),
+            Return::Refused => {
+                Err(Diagnostic::error(&codes::queue::COMMAND_NOT_RUN, "admission is busy").into())
+            }
         }
     }
 
+    fn warn(&self, cause: String) {
+        lock(&self.warnings).push(cause);
+    }
+}
+
+fn capture_compiler(proof: &CompilerProof, script: &str) -> Result<Output, Failed> {
     let session = Session::new().unwrap();
-    let proof = Proof(std::sync::atomic::AtomicBool::new(false));
+    let script = format!(
+        "test \"$1\" = --checkers && test \"$2\" = 4 && test \"$GOMAXPROCS\" = 4 || exit 9\n{script}"
+    );
     let mut command = Command::new("sh");
     command
-        .args([
-            "-c",
-            r#"test "$1" = --checkers && test "$2" = 4 && test "$GOMAXPROCS" = 4 || exit 9
-printf '\377'"#,
-            "compiler-fixture",
-            "--checkers",
-            "1",
-        ])
+        .args(["-c", &script, "compiler-fixture", "--checkers", "1"])
         .env("GOMAXPROCS", "1");
     let check = |_, _, open: &mut dyn FnMut() -> fast_gate_diag::Result<()>| open();
-    let result = session.run_compiler(
+    session.run_compiler(
         &command,
         Duration::from_secs(15),
         4096.into(),
         &check,
-        &proof,
+        proof,
         5,
-    );
-    assert!(matches!(result, Err(Failed::Incomplete(_))), "{result:?}");
-    assert!(
-        proof.0.load(Ordering::Relaxed),
-        "the exact tree retired before output decoding"
-    );
+    )
 }

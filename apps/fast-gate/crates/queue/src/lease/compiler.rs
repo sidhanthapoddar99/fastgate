@@ -4,13 +4,19 @@ use super::Lease;
 use crate::model::{COMPILER_CPU, Registration};
 use crate::store::compiler::{Loan, Move};
 use crate::store::{LaunchRecord, Scan, Stage};
-use fast_gate_diag::{Diagnostic, Result, codes::queue::COMMAND_NOT_RUN};
-use fast_gate_process::process::capture::{CompilerCpu, Producer, RetiredProducer, WorkCheck};
+use fast_gate_diag::{
+    Diagnostic, Result,
+    codes::queue::{COMMAND_NOT_RUN, COMPILER_LOAN_BOOKKEEPING},
+};
+use fast_gate_process::process::capture::{
+    CompilerCpu, Producer, Reservation, RetiredProducer, WorkCheck,
+};
 use fast_gate_process::process::owned::WorkPhase;
+use std::sync::Mutex;
 use std::time::Instant;
 
 impl Lease {
-    pub fn compiler_cpu(&self) -> Option<impl CompilerCpu + '_> {
+    pub fn compiler_cpu(&self) -> Option<CompilerLoan<'_>> {
         (self
             .record
             .ticket
@@ -19,31 +25,44 @@ impl Lease {
             .any(|need| need == COMPILER_CPU)
             && self.is_child_allocation()
             && (1..4).contains(&self.threads()))
-        .then_some(Compiler(self))
+        .then(|| CompilerLoan {
+            lease: self,
+            warnings: Mutex::default(),
+        })
     }
 }
 
-struct Compiler<'a>(&'a Lease);
+pub struct CompilerLoan<'a> {
+    lease: &'a Lease,
+    warnings: Mutex<Vec<Diagnostic>>,
+}
 
-impl Compiler<'_> {
-    fn inspect(&self, registration: &Registration) -> Result<(Scan, LaunchRecord)> {
-        let store = &self.0.store;
+impl CompilerLoan<'_> {
+    pub fn take_warnings(&self) -> Vec<Diagnostic> {
+        std::mem::take(
+            &mut *self
+                .warnings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    fn exact(&self, registration: &Registration) -> Result<LaunchRecord> {
+        let store = &self.lease.store;
         let record = store.registered_launch(registration)?;
-        if record.stage != Stage::Running || record.slice_dir.is_none() {
+        let Some(child) = record
+            .slice_dir
+            .as_ref()
+            .filter(|_| record.stage == Stage::Running)
+        else {
             return Err(refused("the native worker no longer has its running slice"));
-        }
-        let scan = store.scan()?;
-        scan.require_complete()?;
-        store.verify_inherited(&scan, registration)?;
-        let Some(parent) = self.0.record.ticket.allocation_parent() else {
+        };
+        let Some(parent) = self.lease.record.ticket.allocation_parent() else {
             return Err(refused("the compiler has no enclosing grant"));
         };
         let enclosing = store.registered_launch(parent)?;
         let Some(dir) = enclosing.slice_dir else {
             return Err(refused("the enclosing grant no longer has its slice"));
-        };
-        let Some(child) = record.slice_dir.as_ref() else {
-            return Err(refused("the compiler grant no longer has its slice"));
         };
         if enclosing.stage != Stage::Running || dir == *child || !child.starts_with(&dir) {
             return Err(refused(
@@ -54,11 +73,20 @@ impl Compiler<'_> {
             .slice_ownership
             .pin(&dir)
             .map_err(|why| refused(&why))?;
-        Ok((scan, record))
+        super::verify_capture_scope(record.clone(), self.lease.memory())?;
+        Ok(record)
+    }
+
+    fn scan(&self, registration: &Registration) -> Result<Scan> {
+        let store = &self.lease.store;
+        let scan = store.scan()?;
+        scan.require_complete()?;
+        store.verify_inherited(&scan, registration)?;
+        Ok(scan)
     }
 
     fn peer_waits(&self, scan: &Scan) -> bool {
-        let ticket = &self.0.record.ticket;
+        let ticket = &self.lease.record.ticket;
         let is_peer = |other: &crate::model::Ticket| {
             other.run != ticket.run && other.allocation_parent() == ticket.allocation_parent()
         };
@@ -70,11 +98,11 @@ impl Compiler<'_> {
         if self.peer_waits(scan) {
             return Ok(0);
         }
-        let ticket = &self.0.record.ticket;
+        let ticket = &self.lease.record.ticket;
         let policy = ticket
             .policy
             .ok_or_else(|| refused("the compiler has no admission policy"))?;
-        let machine = crate::admit::Probe::configured().read()?;
+        let machine = loan_machine()?;
         let budget = policy.budget(&machine).strictest(
             scan.leases
                 .iter()
@@ -88,14 +116,14 @@ impl Compiler<'_> {
             &live,
             &scan.output_debits,
             ticket,
-            width.saturating_sub(self.0.threads()),
+            width.saturating_sub(self.lease.threads()),
         ))
     }
 
     fn return_charge(&self, producer: Producer, deadline: Instant) -> Result<()> {
         crate::bounded_io::within(Some(deadline), || {
-            let store = &self.0.store;
-            let registration = self.0.registration();
+            let store = &self.lease.store;
+            let registration = self.lease.registration();
             let before = store.registered_launch(&registration)?;
             if before.compiler_cpu.is_base() {
                 return Ok(());
@@ -106,7 +134,7 @@ impl Compiler<'_> {
                 .compiler_cpu
                 .advance(Move::Retire { pid, start })
                 .ok_or_else(|| refused("retirement did not identify the charged compiler"))?;
-            let prepared = store.stage_launch(self.0.run(), &after, deadline)?;
+            let prepared = store.stage_launch(self.lease.run(), &after, deadline)?;
             let admission = store.admission_for_start(Some(deadline))?;
             let installed = store.commit_launch(&admission, &registration, &before, prepared)?;
             admission
@@ -117,79 +145,186 @@ impl Compiler<'_> {
     }
 }
 
-impl CompilerCpu for Compiler<'_> {
-    fn reserve(&self, producer: Producer, deadline: Instant) -> Result<()> {
-        crate::bounded_io::within(Some(deadline), || {
-            let store = &self.0.store;
-            let registration = self.0.registration();
-            // The final observation is under admission. Prepare the durable file separately.
-            let admission = store.admission_for_start(Some(deadline))?;
-            let (scan, before) = self.inspect(&registration)?;
-            let extra = self.extra(&scan)?;
-            admission
-                .release()
-                .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
-            if extra == 0 {
-                return Ok(());
+impl CompilerLoan<'_> {
+    fn offer(
+        &self,
+        registration: &Registration,
+        before: &LaunchRecord,
+        producer: Producer,
+        deadline: Instant,
+    ) -> Result<Reservation> {
+        let store = &self.lease.store;
+        let admission = store.admission_for_start(Some(deadline))?;
+        let extra = self.extra(&self.scan(registration)?)?;
+        admission
+            .release()
+            .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
+        if extra == 0 {
+            return Ok(Reservation::Base);
+        }
+        let mut after = before.clone();
+        let (pid, start) = producer.identity();
+        after.compiler_cpu = before
+            .compiler_cpu
+            .advance(Move::Reserve(Loan { pid, start, extra }))
+            .ok_or_else(|| refused("another compiler still holds the loan"))?;
+        let prepared = store.stage_launch(self.lease.run(), &after, deadline)?;
+        let admission = store.admission_for_start(Some(deadline))?;
+        let current = store.registered_launch(registration)?;
+        if &current != before || self.extra(&self.scan(registration)?)? < extra {
+            return Ok(Reservation::Base);
+        }
+        let published = store
+            .commit_launch(&admission, registration, before, prepared)
+            .and_then(|installed| {
+                admission
+                    .release()
+                    .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
+                installed.sync()
+            });
+        Ok(match published {
+            Ok(()) => Reservation::Funded,
+            Err(error) => {
+                self.warn(format!(
+                    "using the base width; funding was not confirmed. {}",
+                    error.cause
+                ));
+                Reservation::Uncertain
             }
-            let mut after = before.clone();
-            let (pid, start) = producer.identity();
-            after.compiler_cpu = before
-                .compiler_cpu
-                .advance(Move::Reserve(Loan { pid, start, extra }))
-                .ok_or_else(|| refused("another compiler still holds this grant's loan"))?;
-            let prepared = store.stage_launch(self.0.run(), &after, deadline)?;
-            let admission = store.admission_for_start(Some(deadline))?;
-            let (scan, current) = self.inspect(&registration)?;
-            if current != before || self.extra(&scan)? < extra {
-                return Ok(());
-            }
-            let installed = store.commit_launch(&admission, &registration, &before, prepared)?;
-            admission
-                .release()
-                .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
-            installed.sync()
         })
+    }
+
+    fn handoff_width(
+        &self,
+        producer: Producer,
+        reservation: Reservation,
+        deadline: Instant,
+    ) -> Result<Option<u32>> {
+        let registration = self.lease.registration();
+        let record = crate::bounded_io::within(Some(deadline), || self.exact(&registration))?;
+        if !matches!(reservation, Reservation::Funded) {
+            return Ok(Some(self.lease.threads()));
+        }
+        let Some(cutoff) = loan_cutoff(deadline) else {
+            return Ok(None);
+        };
+        match crate::bounded_io::within(Some(cutoff), || {
+            self.wide(&registration, &record, producer)
+        }) {
+            Ok(width) => Ok(width),
+            Err(error) => {
+                self.warn(format!(
+                    "using the base width; the loan could not be rechecked. {}",
+                    error.cause
+                ));
+                Ok(None)
+            }
+        }
+    }
+
+    fn wide(
+        &self,
+        registration: &Registration,
+        record: &LaunchRecord,
+        producer: Producer,
+    ) -> Result<Option<u32>> {
+        let loan = record
+            .compiler_cpu
+            .loan()
+            .filter(|loan| (loan.pid, loan.start) == producer.identity())
+            .ok_or_else(|| refused("the staged compiler has no matching charge"))?;
+        let width = self.lease.threads() + loan.extra;
+        let blocked =
+            self.peer_waits(&self.scan(registration)?) || crate::machine::own_threads()? < width;
+        Ok((!blocked).then_some(width))
+    }
+}
+
+impl CompilerCpu for CompilerLoan<'_> {
+    fn reserve(&self, producer: Producer, deadline: Instant) -> Result<Reservation> {
+        let registration = self.lease.registration();
+        let before = crate::bounded_io::within(Some(deadline), || self.exact(&registration))?;
+        let Some(cutoff) = loan_cutoff(deadline) else {
+            return Ok(Reservation::Base);
+        };
+        match crate::bounded_io::within(Some(cutoff), || {
+            self.offer(&registration, &before, producer, cutoff)
+        }) {
+            Ok(reservation) => Ok(reservation),
+            Err(error) => {
+                self.warn(format!(
+                    "using the base width; no loan could be planned. {}",
+                    error.cause
+                ));
+                Ok(Reservation::Base)
+            }
+        }
     }
 
     fn handoff(
         &self,
         producer: Producer,
+        reservation: Reservation,
         deadline: Instant,
         check: WorkCheck<'_>,
         open: &mut dyn FnMut(u32) -> Result<()>,
     ) -> Result<()> {
-        crate::bounded_io::within(Some(deadline), || {
-            let registration = self.0.registration();
-            let base = self.0.threads();
-            let mut yield_charge = false;
-            check(WorkPhase::Handoff, Some(deadline), &mut || {
-                let (scan, record) = self.inspect(&registration)?;
-                let Some(loan) = record.compiler_cpu.loan() else {
-                    return open(base);
-                };
-                if (loan.pid, loan.start) != producer.identity() {
-                    return Err(refused("the staged compiler does not own the loan"));
-                }
-                let width = base + loan.extra;
-                if self.peer_waits(&scan) || crate::machine::own_threads()? < width {
-                    yield_charge = true;
-                    return Ok(());
-                }
-                open(width)
-            })?;
-            if yield_charge {
-                // The pipe is still closed. Return the debit before an ordinary-width handoff.
-                self.return_charge(producer, deadline)?;
-                check(WorkPhase::Handoff, Some(deadline), &mut || open(base))?;
+        let mut yielded = false;
+        check(WorkPhase::Handoff, Some(deadline), &mut || {
+            if let Some(width) = self.handoff_width(producer, reservation, deadline)? {
+                return open(width);
             }
+            yielded = true;
             Ok(())
-        })
+        })?;
+        if yielded {
+            // The unopened gate cannot have used the extra lanes. An unconfirmed return
+            // keeps the debit charged, but the base allocation remains safe.
+            if let Some(cutoff) = loan_cutoff(deadline)
+                && let Err(error) = self.return_charge(producer, cutoff)
+            {
+                self.warn(format!("using the base width; the extra lanes may stay charged until the lease ends. {}", error.cause));
+            }
+            check(WorkPhase::Handoff, Some(deadline), &mut || {
+                open(self.lease.threads())
+            })?;
+        }
+        Ok(())
     }
 
     fn retired(&self, producer: RetiredProducer, deadline: Instant) -> Result<()> {
-        self.return_charge(producer.producer(), deadline)
+        self.return_charge(
+            producer.producer(),
+            deadline.min(Instant::now() + crate::Wait::POLL),
+        )
     }
+
+    fn warn(&self, cause: String) {
+        self.warnings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Diagnostic::warning(
+                &COMPILER_LOAN_BOOKKEEPING,
+                format!("compiler CPU loan: {cause}"),
+            ));
+    }
+}
+
+fn loan_machine() -> Result<crate::machine::Machine> {
+    #[cfg(all(feature = "test-machine", feature = "test-queue"))]
+    if std::env::var_os("FG_TEST_CPU_LOAN_PROBE_FAILED").is_some_and(|value| value == "1") {
+        return Err(refused("the loan's CPU probe is unreadable"));
+    }
+    crate::admit::Probe::configured().read()
+}
+
+/// Optional bookkeeping gets one polling interval and leaves one for the ordinary gate.
+fn loan_cutoff(deadline: Instant) -> Option<Instant> {
+    let now = Instant::now();
+    let cutoff = deadline
+        .checked_sub(crate::Wait::POLL)?
+        .min(now + crate::Wait::POLL);
+    (cutoff > now).then_some(cutoff)
 }
 
 fn refused(why: &str) -> Box<Diagnostic> {

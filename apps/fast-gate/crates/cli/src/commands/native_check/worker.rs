@@ -175,8 +175,9 @@ fn check(
             None => skipped.push(picked.name.clone()),
         }
     }
-    let mut report = super::outcome(json, reference, loaded, pick, &results, &skipped);
-    report = report
+    let report = super::outcome(json, reference, loaded, pick, &results, &skipped)
+        .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
+    let report = report
         .field("lease", lease.run().to_string())
         .field("threads", lease.threads())
         .field("memory_bytes", lease.memory());

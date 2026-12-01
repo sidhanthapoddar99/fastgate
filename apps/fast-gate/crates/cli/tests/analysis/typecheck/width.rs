@@ -63,6 +63,8 @@ os.sched_setaffinity(0, cpus)
 witness = receipts / "witness"
 witness.mkdir()
 env = dict(os.environ, NATIVE_CHECK_OVERLAP=str(witness))
+if mode == "loan-refused":
+    env["FG_TEST_CPU_LOAN_PROBE_FAILED"] = "1"
 queue = Path(os.environ["FASTGATE_PRIVATE_QUEUE"]) / "fastgate/queue"
 
 def start(index):
@@ -170,6 +172,43 @@ fn a_lone_compiler_borrows_spare_lanes_and_returns_them_to_a_waiting_peer() {
         children[0]["lease"].as_str().unwrap(),
         "compile",
         4,
+        &mask,
+    );
+}
+
+#[test]
+fn an_unreadable_loan_probe_preserves_the_base_width_and_verdict() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let parent = crate::queue::sample();
+    let child = fixture();
+    configure_child(&child, 256);
+    configure_parent(&parent, std::slice::from_ref(&child), "loan-refused");
+    let (doc, out) = parent.json(&["run", "outer"]);
+    let mut children = child_reports(&parent, 1);
+    let child = children.pop().unwrap();
+    assert_eq!(code(&out), 0, "{doc}\n{child}");
+    assert_eq!(child["exit_code"], 0, "{child}");
+    assert_eq!(child["units"][0]["checked"], 256, "{child}");
+    let warnings = child["diagnostics"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|d| d["code"] == "FG8028"
+            && d["severity"] == "warning"
+            && d["cause"]
+                .as_str()
+                .unwrap_or("")
+                .contains("no loan could be planned")),
+        "{child}"
+    );
+    let mask: Value =
+        serde_json::from_slice(&fs::read(parent.home.path().join("parent-mask.json")).unwrap())
+            .unwrap();
+    assert_tool_cpu_policy(
+        &parent,
+        child["lease"].as_str().unwrap(),
+        "compile",
+        1,
         &mask,
     );
 }
