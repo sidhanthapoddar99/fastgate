@@ -56,7 +56,7 @@ fg_queue_never_launched() {
     fg_queue_file "$receipt" || fg_queue_unavailable "run $id has an untrusted queue receipt"
   fi
   fg_queue_diagnostics "$receipt"
-  if (( rc != 3 && rc != 130 )) ||
+  if (( rc == 0 )) ||
      jq -e 'has("exec") and .exec != null' "$receipt" >/dev/null 2>&1 ||
      ! fg_queue_no_launch "$session"; then
     printf '✗ gate queue: could not prove run %s never launched. Keep its registration until retirement is proved\n' "$id" >&2
@@ -66,7 +66,8 @@ fg_queue_never_launched() {
   printf '%s\n' "$rc" > "$session/never-launched"
   fg_queue_archive "$session"
   say "· gate queue: run $id never launched its payload" >&2
-  exit "$rc"
+  (( rc == 130 )) && exit 130
+  exit 3
 }
 
 fg_queue_started_exit() {
@@ -136,7 +137,8 @@ fg_queue_settle() {
     rc=3
     if fg_queue_file "$session/pin-exit"; then
       IFS= read -r rc < "$session/pin-exit" || fg_queue_unavailable "run $1 has an incomplete pin exit record"
-      [[ $rc == 3 || $rc == 130 ]] || fg_queue_unavailable "run $1 has a contradictory pin exit record"
+      [[ $rc =~ ^[1-9][0-9]{0,2}$ ]] && (( rc <= 255 )) ||
+        fg_queue_unavailable "run $1 has a contradictory pin exit record"
     fi
     fg_queue_never_launched "$session" "$rc"
   fi

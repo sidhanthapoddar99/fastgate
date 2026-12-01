@@ -56,8 +56,9 @@ async function createFixture() {
     [[ $2 == exec && $4 == --run ]]
     case "$FG_PIN_SCENARIO" in
       refuse)
-        echo '{"exit_code":3,"diagnostics":[{"rendered":"the ask cannot fit"}]}'
-        exit 3 ;;
+        echo '{"exit_code":2,"diagnostics":[{"rendered":"the ask cannot fit"}]}'
+        exit 2 ;;
+      crash) exit 70 ;;
       not-run)
         printf '{"exit_code":130,"exec":{"run":"%s","ended":"not-run","exit_code":null}}\\n' "$5"
         exit 130 ;;
@@ -182,11 +183,17 @@ async function checkNeverLaunched(fixture: Fixture, code: number) {
   expect(await readFile(join(fixture.state, "receipts", id, "never-launched"), "utf8")).toBe(`${code}\n`);
 }
 
-test("a pre-launch refusal archives its diagnostic and clears pending", () => withFixture(async (fixture) => {
+test("an exit 2 before launch archives the pin's diagnostic and clears pending", () => withFixture(async (fixture) => {
   const result = await outcome(tryTrial(fixture, "refuse"));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("the ask cannot fit");
-  await checkNeverLaunched(fixture, 3);
+  await checkNeverLaunched(fixture, 2);
+}));
+
+test("a pin crash before launch is archived when the queue and manager prove it is clear", () => withFixture(async (fixture) => {
+  const result = await outcome(tryTrial(fixture, "crash"));
+  expect(result.code, result.err).toBe(3);
+  await checkNeverLaunched(fixture, 70);
 }));
 
 test("an interrupted not-run report settles with exit 130", () => withFixture(async (fixture) => {
@@ -227,6 +234,7 @@ test("settle rejects live, started or unreadable evidence before archiving a mis
   await mkdir(session, { mode: 0o700 });
   await writeFile(join(session, "request"), `${root}\n${fixture.binary}\n`, { mode: 0o600 });
   await writeFile(join(session, "exec.json"), "", { mode: 0o600 });
+  await writeFile(join(session, "pin-exit"), "2\n", { mode: 0o600 });
   const settle = () => outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--not-launched", id]));
 
   for (const snapshot of [
@@ -245,7 +253,7 @@ test("settle rejects live, started or unreadable evidence before archiving a mis
   expect((await settle()).err).toContain("could not prove");
   await rm(started);
   expect((await settle()).err).toContain("never launched its payload");
-  await checkNeverLaunched(fixture, 3);
+  await checkNeverLaunched(fixture, 2);
 }));
 
 test("the launcher records refusals before a payload reaches the scope check", () => withFixture(async (fixture) => {
