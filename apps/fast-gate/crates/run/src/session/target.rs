@@ -10,6 +10,7 @@ use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
+use crate::go_test::{GoRunner, cache::Source};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::mask;
 use crate::machine::LoadWatch;
@@ -397,6 +398,9 @@ fn launcher(
         .or_else(|| watched.as_ref().and_then(|w| w.environment.clone()))
         .unwrap_or_else(|| t.ordinary_environment(req));
     env.extend(route.environment());
+    if matches!(t.run.kind, fast_gate_config::RunKind::Go(_)) {
+        Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
+    }
     if req.queue_job
         && matches!(
             t.run.kind,
@@ -439,6 +443,8 @@ fn drive(
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
         driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
     } else if let Some(r) = CargoTestRunner::of(&ctx.run.kind) {
+        driver::drive(&r, ctx, filter, phase, progress)
+    } else if let Some(r) = GoRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)

@@ -415,6 +415,7 @@ fn request(
         match work.loaded.config.runs[name].kind {
             fast_gate_config::RunKind::Nextest(_) => target.push_str(":nextest"),
             fast_gate_config::RunKind::CargoTest(_) => target.push_str(":cargo-test"),
+            fast_gate_config::RunKind::Go(_) => target.push_str(":go"),
             _ => {}
         }
     }

@@ -498,7 +498,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For a Rust runner: the packages to test, as `cargo -p` takes them. Empty means what\nCargo tests by default for the manifest.",
+          "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
           "default": []
         },
         "features": {
@@ -704,6 +704,11 @@
           "type": "string",
           "const": "rust",
           "description": "Runs Rust tests with the project's `defaults.rust-runner`."
+        },
+        {
+          "type": "string",
+          "const": "go",
+          "description": "Runs Go tests in the selected packages."
         },
         {
           "type": "string",

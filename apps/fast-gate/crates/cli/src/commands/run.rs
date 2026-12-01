@@ -202,7 +202,7 @@ fn cache_args() -> [Arg; 3] {
         Arg::new("why")
             .long("why")
             .action(ArgAction::SetTrue)
-            .help("Show why each selected target could or could not reuse a result"),
+            .help("Show results-cache decisions and the Go build-cache source"),
     ]
 }
 
@@ -528,7 +528,14 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
             s.picked,
             session::run_redactor(&s.loaded.config, s.filter),
         ));
-        let log = runview::log_place(s.loaded, s.home, s.project, s.run_id, s.log, live.headless());
+        let log = runview::log_place(
+            s.loaded,
+            s.home,
+            s.project,
+            s.run_id,
+            s.log,
+            live.headless(),
+        );
         // The live view draws in the theme `fast-gate tui` saved; one it cannot read draws violet,
         // because a run's look never stops a run.
         let theme = live.draws().then(|| {
@@ -667,11 +674,12 @@ fn targets(
         ..*d
     };
     let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
-    let priorities = runview::order::priorities(run.home, run.project, &picked.targets, keys.as_ref())
-        .unwrap_or_else(|d| {
-            diags.push(warn(d));
-            Default::default()
-        });
+    let priorities =
+        runview::order::priorities(run.home, run.project, &picked.targets, keys.as_ref())
+            .unwrap_or_else(|d| {
+                diags.push(warn(d));
+                Default::default()
+            });
     let observations = if run.job.is_some_and(|job| job.record_result) {
         Some(session::Observations {
             policy: fast_gate_observe::Policy::project(run.loaded.root.clone()),
@@ -725,6 +733,11 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        go_cache: &|| {
+            run.home
+                .cache_dir(fast_gate_home::CacheShare::Go, run.project)
+                .map(|(path, _)| path)
+        },
         prepare_cache: &prepare_cache,
         prepare_cache_leased: run.machine.prepare_cache_leased(&run.loaded.root),
         build_cache: cache

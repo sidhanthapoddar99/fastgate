@@ -89,8 +89,8 @@ pub struct TargetDef {
     /// the project root. Defaults to `Cargo.toml`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest: Option<Sourced<String>>,
-    /// For a Rust runner: the packages to test, as `cargo -p` takes them. Empty means what
-    /// Cargo tests by default for the manifest.
+    /// For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package
+    /// patterns as `go test` takes them, or `./...` when empty.
     #[serde(default)]
     pub packages: Vec<Sourced<String>>,
     /// For a Rust runner: Cargo features to turn on.
@@ -245,6 +245,8 @@ pub enum Runner {
     Command,
     /// Runs Rust tests with the project's `defaults.rust-runner`.
     Rust,
+    /// Runs Go tests in the selected packages.
+    Go,
     /// Runs named leaf targets in a fixed order as one target.
     Parts,
     Ruff,
@@ -263,7 +265,7 @@ impl Runner {
             Self::Oxfmt => Some(Tool::Oxfmt),
             Self::Mypy => Some(Tool::Mypy),
             Self::Tsc => Some(Tool::Tsc),
-            Self::Rust | Self::Command | Self::Parts => None,
+            Self::Rust | Self::Go | Self::Command | Self::Parts => None,
         }
     }
 }
@@ -271,7 +273,7 @@ impl Runner {
 impl<'de> Deserialize<'de> for Runner {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         const NAMES: &[&str] = &[
-            "command", "rust", "parts", "ruff", "oxlint", "oxfmt", "mypy", "tsc",
+            "command", "rust", "go", "parts", "ruff", "oxlint", "oxfmt", "mypy", "tsc",
         ];
         struct Choice;
         impl<'de> Visitor<'de> for Choice {
@@ -287,6 +289,7 @@ impl<'de> Deserialize<'de> for Runner {
                 match value.as_str() {
                     "command" => Ok(Runner::Command),
                     "rust" => Ok(Runner::Rust),
+                    "go" => Ok(Runner::Go),
                     "parts" => Ok(Runner::Parts),
                     "ruff" => Ok(Runner::Ruff),
                     "oxlint" => Ok(Runner::Oxlint),

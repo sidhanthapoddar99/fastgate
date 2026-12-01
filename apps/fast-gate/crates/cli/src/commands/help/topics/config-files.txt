@@ -31,3 +31,12 @@ never wins and a file no rule matches are warnings.
 Related:
   fast-gate help selection      how the rules pick targets for a change
   fast-gate help home-folder    where the global config lives
+
+For Go, declare runner = "go". Set cwd to a module or workspace subfolder when needed.
+The packages array accepts Go package patterns and defaults to ["./..."].
+fast-gate inventories Go's top-level tests, examples and fuzz targets. Use --filter
+for a substring or --case with the import path, a space and the test name.
+Subtests count towards their parent's result. A selected case needs a passing result.
+The runner keeps Go's vet settings, disables Go's test-result reuse and shares trimmed
+build artifacts across worktrees. Set GOCACHE in the target or process environment to
+choose another build cache. Run with --why to see the selected source.

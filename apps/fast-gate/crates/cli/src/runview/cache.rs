@@ -7,7 +7,7 @@ use super::Picked;
 use clap::ArgMatches;
 use fast_gate_config::{Run, RunKind};
 use fast_gate_diag::{Diagnostic, codes::home};
-use fast_gate_run::folder::Folder;
+use fast_gate_run::{folder::Folder, go_test::cache::Source};
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -56,13 +56,37 @@ pub fn notes<'a>(
             let (decision, why) = bypass.map_or((Decision::Unkeyable, reason), |why| {
                 (Decision::Bypassed, why)
             });
+            let why = if m.get_flag("why") {
+                let sources = go_sources(target, runs);
+                if sources.is_empty() {
+                    Cow::Borrowed(why)
+                } else {
+                    Cow::Owned(format!("{why}. {}", sources.join(". ")))
+                }
+            } else {
+                Cow::Borrowed(why)
+            };
             Note {
                 target,
                 decision,
-                why: Cow::Borrowed(why),
+                why,
             }
         })
         .collect()
+}
+
+fn go_sources(target: &str, runs: &BTreeMap<String, Run>) -> Vec<String> {
+    let Some(run) = runs.get(target) else {
+        return Vec::new();
+    };
+    match &run.kind {
+        RunKind::Go(_) => vec![format!("{target}: {}", Source::of(&run.env).reason())],
+        RunKind::Parts(parts) => parts
+            .iter()
+            .flat_map(|part| go_sources(part, runs))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 pub fn retain(folder: &Folder, notes: &[Note<'_>]) -> Option<Diagnostic> {

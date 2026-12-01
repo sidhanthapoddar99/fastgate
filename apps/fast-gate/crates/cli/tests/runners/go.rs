@@ -1,0 +1,133 @@
+//! Real Go test inventory and results through the guarded CLI.
+
+use crate::common::{Sample, code, fixture, git, stdout};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+const CONFIG: &str = "
+[target.go]
+runner = 'go'
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+";
+
+fn project(test: &str) -> Sample {
+    let home = tempfile::tempdir().expect("Go cache home on disk");
+    let sample = Sample::with_home(home);
+    let dir = sample.dir.path();
+    fs::write(dir.join("fast-gate.toml"), CONFIG).expect("config");
+    fs::write(
+        dir.join("go.mod"),
+        "module example.test/fixture\n\ngo 1.24\n",
+    )
+    .expect("module");
+    fs::write(dir.join("fixture_test.go"), test).expect("test");
+    git(dir, &["add", "fast-gate.toml", "go.mod", "fixture_test.go"]);
+    git(dir, &["commit", "-qm", "Go fixture"]);
+    sample
+}
+
+fn run(sample: &Sample, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
+    let command = ["run", "go", "--json", "--why"]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>();
+    let (mut fast_gate, _runtime) = fixture::command(dir, &sample.home.path().join("fastgate"));
+    let out = fast_gate
+        .args(&command)
+        .env_remove("GOCACHE")
+        .envs(env.iter().copied())
+        .output()
+        .expect("run fast-gate");
+    let doc = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", stdout(&out)));
+    (doc, code(&out))
+}
+
+#[test]
+fn discovers_go_and_selects_an_exact_case_in_one_package() {
+    let sample = project(
+        "package fixture\nimport \"testing\"\nfunc TestSame(t *testing.T) { t.Run(\"subtest\", func(t *testing.T) {}) }\n",
+    );
+    let dir = sample.dir.path();
+    let other = dir.join("other");
+    fs::create_dir(&other).expect("second package");
+    fs::write(
+        other.join("other_test.go"),
+        "package other\nimport \"testing\"\nfunc TestSame(t *testing.T) { t.Fatal(\"wrong package\") }\n",
+    )
+    .expect("test in other package");
+    git(dir, &["add", "other/other_test.go"]);
+    git(dir, &["commit", "-qm", "Second Go package"]);
+    let checked = sample.run(&["check", "--json"]);
+    assert_eq!(code(&checked), 0, "{}", stdout(&checked));
+    let name = "example.test/fixture TestSame";
+    let (doc, exit) = run(&sample, dir, &["--case", name], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1);
+    assert!(cache_reason(&doc).contains("shared fast-gate home cache"));
+    let cache = project_cache(&sample);
+    assert!(cache.join("README").is_file());
+    let (times, out) = sample.json(&["times", "go"]);
+    assert_eq!(code(&out), 0, "{times}");
+    assert_eq!(times["cases"][0]["case_id"], name);
+}
+
+fn cache_reason(doc: &Value) -> &str {
+    doc["cache"][0]["why"].as_str().expect("cache explanation")
+}
+
+fn project_cache(sample: &Sample) -> std::path::PathBuf {
+    let cache_root = sample.home.path().join("fastgate/cache");
+    fs::read_dir(cache_root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("go")
+}
+
+#[test]
+fn go_respects_the_inherited_cache_and_filters_by_substring() {
+    let sample = project(
+        "package fixture\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestDrop(t *testing.T) { t.Fatal(\"excluded test ran\") }\n",
+    );
+    let cache = sample.home.path().join("custom-go-cache");
+    let (doc, exit) = run(
+        &sample,
+        sample.dir.path(),
+        &["--filter", "Keep"],
+        &[("GOCACHE", cache.to_str().expect("cache path"))],
+    );
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1);
+    assert!(cache_reason(&doc).contains("inherited GOCACHE"));
+    assert!(cache.join("README").is_file());
+}
+
+#[test]
+fn inventory_cannot_pass_when_go_suppresses_a_listed_case() {
+    let sample =
+        project("package fixture\nimport \"testing\"\nfunc TestMissing(t *testing.T) {}\n");
+    let config = CONFIG.replace("GOFLAGS = ''", "GOFLAGS = '-skip=^TestMissing$'");
+    fs::write(sample.dir.path().join("fast-gate.toml"), config).expect("test selection");
+    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
+}
+
+#[test]
+fn a_go_build_failure_fails_the_target() {
+    let sample = project(
+        "package fixture\nimport \"testing\"\nfunc TestBroken(t *testing.T) { missing() }\n",
+    );
+    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
+    assert_eq!(doc["cases"]["selected"], 0, "{doc}");
+}
