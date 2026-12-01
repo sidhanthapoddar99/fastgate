@@ -58,11 +58,15 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn collect(&self) -> Vec<InputStamp> {
+        self.collect_at(&self.project.root)
+    }
+
+    fn collect_at(&self, root: &Path) -> Vec<InputStamp> {
         let project = &self.project;
         collect(
             &Request {
-                root: &project.root,
-                cwd: &project.root,
+                root,
+                cwd: root,
                 compiled: &project.compiled,
                 targets: BTreeSet::from(["t"]),
                 tools: &["/bin/sh".into()],
@@ -127,4 +131,28 @@ fn review_regression_a_declared_opt_in_target_rechecks_an_unowned_script() {
 #[test]
 fn review_regression_a_declared_affected_target_rechecks_an_unowned_script() {
     Fixture::new("", "affected", Some("owned-by-t.txt")).edited_input_misses("test.sh", "exit 1\n");
+}
+
+#[test]
+fn symlinked_project_roots_still_hash_working_file_bytes() {
+    use std::{
+        fs::{File, FileTimes},
+        os::unix::fs::symlink,
+    };
+
+    let fixture = Fixture::new("", "default", Some("test.sh"));
+    let aliases = tempfile::tempdir().unwrap();
+    let alias = aliases.path().join("checkout");
+    symlink(&fixture.project.root, &alias).unwrap();
+
+    let before = fixture.collect_at(&alias);
+    let script = alias.join("test.sh");
+    let modified = fs::metadata(&script).unwrap().modified().unwrap();
+    fs::write(&script, "exit 1\n").unwrap();
+    File::open(&script)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(modified))
+        .unwrap();
+
+    assert_ne!(fixture.collect_at(&alias), before);
 }
