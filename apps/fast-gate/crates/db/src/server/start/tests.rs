@@ -1,24 +1,24 @@
 use super::*;
+use crate::test_fixture::Fixture as Owner;
 use std::path::PathBuf;
 use std::process::Command;
 
 const IMAGE: &str = "postgres:19.0-alpine";
 
 struct Fixture {
-    _temp: tempfile::TempDir,
+    owner: Owner,
     db_dir: PathBuf,
     dir: PathBuf,
     tag: String,
     identity: Identity,
     image: String,
     spec: Spec,
-    collision: Option<String>,
 }
 
 impl Fixture {
     fn new(shards: u16) -> Self {
-        let temp = tempfile::tempdir().expect("private broker fixture");
-        let db_dir = temp.path().join("db");
+        let owner = Owner::new().expect("private broker fixture");
+        let db_dir = owner.path().join("db");
         let tag = home_tag(&db_dir);
         let image = docker::image_id(IMAGE).expect("the test PostgreSQL image");
         let spec = Spec {
@@ -39,18 +39,17 @@ impl Fixture {
         let dir = db_dir.join(identity.as_str());
         std::fs::create_dir_all(&dir).expect("server folder");
         Self {
-            _temp: temp,
+            owner,
             db_dir,
             dir,
             tag,
             identity,
             image,
             spec,
-            collision: None,
         }
     }
 
-    fn occupy_second_name(&mut self) {
+    fn occupy_second_name(&self) -> String {
         let name = format!(
             "{}{tag}-{identity}-1",
             ident::CONTAINER_PREFIX,
@@ -70,6 +69,8 @@ impl Fixture {
             .arg(format!("{}={}-collision", docker::HOME_LABEL, self.tag))
             .arg("--label")
             .arg(format!("{}={}", docker::IDENTITY_LABEL, self.identity))
+            .arg("--label")
+            .arg(self.owner.label())
             .arg(&self.image)
             .output()
             .expect("docker create");
@@ -78,12 +79,10 @@ impl Fixture {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        self.collision = Some(
-            String::from_utf8(out.stdout)
-                .expect("container ID")
-                .trim()
-                .to_owned(),
-        );
+        String::from_utf8(out.stdout)
+            .expect("container ID")
+            .trim()
+            .to_owned()
     }
 
     fn assert_unpublished(&self) {
@@ -98,28 +97,10 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        // Clean up even when a regression leaves a shard behind. The tag belongs to this tempdir.
-        if let Ok(shards) = docker::list(&self.tag) {
-            for shard in shards {
-                let _ = docker::remove(&shard.id, &self.tag, self.identity.as_str());
-            }
-        }
-        if let Some(id) = self.collision.as_deref() {
-            let _ = docker::remove(
-                id,
-                &format!("{}-collision", self.tag),
-                self.identity.as_str(),
-            );
-        }
-    }
-}
-
 #[test]
 fn a_second_shard_name_collision_retires_only_the_started_shard() {
-    let mut fixture = Fixture::new(2);
-    fixture.occupy_second_name();
+    let fixture = Fixture::new(2);
+    let collision = fixture.occupy_second_name();
     let error = start(
         &fixture.db_dir,
         &fixture.dir,
@@ -130,11 +111,7 @@ fn a_second_shard_name_collision_retires_only_the_started_shard() {
     .expect_err("the second name belongs to a different container");
     assert_eq!(error.code.id, code::NAME_TAKEN.id, "{error}");
     fixture.assert_unpublished();
-    assert!(
-        docker::inspect(fixture.collision.as_deref().unwrap())
-            .unwrap()
-            .is_some()
-    );
+    assert!(docker::inspect(&collision).unwrap().is_some());
 }
 
 #[test]

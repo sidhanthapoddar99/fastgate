@@ -53,7 +53,11 @@ fn docker(args: &[&str]) -> (bool, String) {
 
 #[test]
 fn the_server_is_found_only_as_recorded_and_only_its_own_containers_go() {
-    let _end = home().end();
+    if !common::in_fixture_queue(
+        "live_server::the_server_is_found_only_as_recorded_and_only_its_own_containers_go",
+    ) {
+        return;
+    }
     let dir = db_dir();
     std::fs::create_dir_all(&dir).expect("home");
 
@@ -137,14 +141,19 @@ fn a_port_docker_does_not_map_to_the_record_is_never_reached(
 fn a_stray_goes_and_a_held_server_stays(dir: &std::path::Path) {
     let held = server::ensure(dir, &spec()).expect("the server");
     let tag = server::home_tag(dir);
+    let name = format!("fastgate-pg-{tag}-live-stray");
     let (ok, stray) = docker(&[
         "create",
         "--name",
-        "fastgate-pg-live-stray",
+        &name,
         "--label",
         &format!("fastgate.db.home={tag}"),
         "--label",
         "fastgate.db.identity=aaaaaaaaaaaa",
+        "--label",
+        &common::fixture_label(),
+        "--memory",
+        "256m",
         IMAGE,
     ]);
     assert!(ok, "a stray");
@@ -154,11 +163,7 @@ fn a_stray_goes_and_a_held_server_stays(dir: &std::path::Path) {
         "{:?}",
         report.not_collected
     );
-    assert!(
-        report
-            .removed_containers
-            .contains(&"fastgate-pg-live-stray".to_owned())
-    );
+    assert!(report.removed_containers.contains(&name));
     assert!(!docker(&["inspect", &stray]).0, "the stray is gone");
     let (ok, running) = docker(&[
         "inspect",
@@ -202,11 +207,17 @@ fn a_container_holding_our_name_is_left_alone(dir: &std::path::Path, identity: &
         ident::CONTAINER_PREFIX,
         server::home_tag(dir)
     );
-    let (ok, foreign) = docker(&["create", "--name", &name, IMAGE]);
+    let (ok, foreign) = docker(&[
+        "create",
+        "--name",
+        &name,
+        "--label",
+        &common::fixture_label(),
+        IMAGE,
+    ]);
     assert!(ok, "a foreign container");
     let refused = server::ensure(dir, &spec()).expect_err("the name is taken");
     let kept = docker(&["inspect", &foreign]).0;
-    let _ = docker(&["rm", "-f", &foreign]);
     assert_eq!(refused.code.id, "FG7018", "{}", refused.cause);
     assert!(kept, "the foreign container was left alone");
 }

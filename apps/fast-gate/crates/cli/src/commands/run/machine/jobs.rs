@@ -66,7 +66,7 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
             return digest(work, &("command-width-v1", name, width, junit, overrides));
         }
         RunKind::Command { junit: false, .. } => name,
-        RunKind::Nextest(_) | RunKind::CargoTest(_) => match work.filter {
+        RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) => match work.filter {
             Some(fast_gate_run::contract::Filter::Case(case)) => &case.0,
             _ => return None,
         },
@@ -706,6 +706,7 @@ fn leaf_width(run: &fast_gate_config::Run) -> u32 {
         RunKind::Command { .. } => return 1,
         RunKind::CargoTest(test) => test.threads,
         RunKind::Nextest(test) => test.threads,
+        RunKind::Go(test) => test.threads,
         RunKind::Parts(_) => unreachable!("a part is a leaf"),
     };
     max.map_or(u32::MAX, std::num::NonZeroU32::get)

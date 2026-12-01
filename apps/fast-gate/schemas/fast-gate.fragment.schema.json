@@ -498,8 +498,12 @@
           "items": {
             "type": "string"
           },
-          "description": "For a Rust runner: the packages to test, as `cargo -p` takes them. Empty means what\nCargo tests by default for the manifest.",
+          "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
           "default": []
+        },
+        "trimpath": {
+          "type": "boolean",
+          "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
         },
         "features": {
           "type": "array",
@@ -555,7 +559,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads."
+          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor a Go target: the ceiling for package and test parallelism."
         },
         "wrap": {
           "type": "array",
@@ -704,6 +708,11 @@
           "type": "string",
           "const": "rust",
           "description": "Runs Rust tests with the project's `defaults.rust-runner`."
+        },
+        {
+          "type": "string",
+          "const": "go",
+          "description": "Runs Go tests in the selected packages."
         },
         {
           "type": "string",

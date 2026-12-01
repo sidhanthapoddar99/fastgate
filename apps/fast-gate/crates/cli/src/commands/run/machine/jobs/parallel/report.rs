@@ -239,6 +239,16 @@ fn render(
             json!({"target": target, "why": why})).collect::<Vec<_>>(),
         "next": [],
     });
+    let seeds = merged
+        .packets
+        .iter()
+        .filter_map(|packet| packet.worker.document["targets"][0]["build_seed"].as_array())
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>();
+    if !seeds.is_empty() {
+        document["targets"][0]["build_seed"] = json!(seeds);
+    }
     if merged.packets.iter().all(|packet| !packet.has_target()) && !filter_missed {
         document["targets"][0]["cases"] = Value::Null;
         let mut absent = merged.rows.iter().filter(|row| row["state"].is_string());
@@ -544,6 +554,13 @@ impl Merge {
         if !driver.work.quiet {
             let _ = writeln!(text, "  {status:<8} {target}");
             text.push_str(&self.lines);
+        }
+        if driver.work.explain_cache
+            && let Some(seeds) = doc["targets"][0]["build_seed"].as_array()
+        {
+            for seed in seeds.iter().filter_map(Value::as_str) {
+                let _ = writeln!(text, "  build seed {target} — {seed}");
+            }
         }
         if !self.untouched.is_empty() {
             let _ = writeln!(text, "untouched parts: {}", self.untouched.join(", "));

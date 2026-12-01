@@ -45,6 +45,7 @@ use quick_junit::ReportUuid;
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::{Borrow, Cow},
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fmt,
@@ -52,6 +53,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{Arc, OnceLock},
+    time::Duration,
 };
 use swrite::{SWrite, swrite};
 use tokio::runtime::Builder;
@@ -719,8 +721,9 @@ impl<'g> TestList<'g> {
     pub fn to_priority_queue(
         &'g self,
         profile: &'g EvaluatableProfile<'g>,
+        history: &HistoryOrder,
     ) -> TestPriorityQueue<'g> {
-        TestPriorityQueue::new(self, profile)
+        TestPriorityQueue::new(self, profile, history)
     }
 
     /// Outputs this list as a string with the given format.
@@ -1252,13 +1255,20 @@ impl<'g> ListProfile for EvaluatableProfile<'g> {
     }
 }
 
+/// Case ID to latest failure flag and p95 passing duration, supplied by fast-gate.
+pub type HistoryOrder = BTreeMap<String, (bool, Option<Duration>)>;
+
 /// A test list that has been sorted and has had priorities applied to it.
 pub struct TestPriorityQueue<'a> {
     tests: Vec<TestInstanceWithSettings<'a>>,
 }
 
 impl<'a> TestPriorityQueue<'a> {
-    fn new(test_list: &'a TestList<'a>, profile: &'a EvaluatableProfile<'a>) -> Self {
+    fn new(
+        test_list: &'a TestList<'a>,
+        profile: &'a EvaluatableProfile<'a>,
+        history: &HistoryOrder,
+    ) -> Self {
         let mode = test_list.mode();
         let mut tests = test_list
             .iter_tests()
@@ -1267,9 +1277,19 @@ impl<'a> TestPriorityQueue<'a> {
                 TestInstanceWithSettings { instance, settings }
             })
             .collect::<Vec<_>>();
-        // Note: this is a stable sort so that tests with the same priority are
-        // sorted by what `iter_tests` produced.
-        tests.sort_by_key(|test| test.settings.priority());
+        if history.is_empty() {
+            tests.sort_by_key(|test| test.settings.priority());
+        } else {
+            // The stable sort keeps inventory order for equal keys. Project priority
+            // stays primary, then known failures and the longest passing times.
+            tests.sort_by_cached_key(|test| {
+                let rank = history
+                    .get(&test.instance.id().to_string())
+                    .copied()
+                    .unwrap_or_default();
+                (test.settings.priority(), Reverse(rank))
+            });
+        }
 
         Self { tests }
     }

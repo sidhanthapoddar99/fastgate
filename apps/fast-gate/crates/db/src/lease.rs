@@ -29,6 +29,14 @@ pub(crate) enum Transition {
     Resuming,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PoolState {
+    Filling,
+    Ready,
+    Retiring,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lease {
@@ -54,6 +62,8 @@ pub struct Lease {
     pub(crate) before_drop_done: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) hook_in_flight: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pool: Option<PoolState>,
 }
 
 impl Lease {
@@ -71,16 +81,18 @@ impl Lease {
             transition: None,
             before_drop_done: false,
             hook_in_flight: false,
+            pool: None,
         }
     }
 
     /// Both sides of a transition stay charged until the new server state is recorded.
     pub(crate) fn charges(&self, parked: bool) -> bool {
-        self.transition.is_some() || self.parked == parked
+        self.transition.is_some()
+            || (self.parked == parked && !(self.parked && self.pool.is_some()))
     }
 
     pub(crate) fn online(&self) -> bool {
-        !self.charges(true)
+        !self.parked && self.transition.is_none()
     }
 
     pub fn copy(&self, run: &RunFile) -> Copy {

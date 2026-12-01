@@ -22,7 +22,7 @@ pub(crate) fn reserve_memory(per_shard: &str, shards: u16) -> fast_gate_diag::Re
     Ok(held)
 }
 
-fn engine_memory() -> fast_gate_diag::Result<(String, u64)> {
+pub(crate) fn engine_memory() -> fast_gate_diag::Result<(String, u64)> {
     let out = docker(&["info", "--format", "{{.ID}} {{.MemTotal}}"])?;
     if !out.status.success() {
         return Err(failed("read the Docker engine's memory capacity", &out));
@@ -110,11 +110,12 @@ fn size(value: &str) -> Option<u64> {
 }
 
 fn check(total: u64, reserved: u64, requested: u64) -> fast_gate_diag::Result<()> {
-    if requested > total.saturating_sub(reserved) {
+    let free = total.saturating_sub(reserved);
+    if requested > free {
         return Err(Box::new(Diagnostic::error(
-            &code::SERVER_FULL,
+            &code::DOCKER_MEMORY,
             format!(
-                "the Docker engine has {total} bytes of memory, {reserved} bytes already reserved by the broker, and this server needs {requested} bytes"
+                "Docker memory in bytes: {reserved} reserved, {free} free, {requested} requested, {total} total"
             ),
         )));
     }
@@ -134,13 +135,13 @@ mod tests {
         let total = 8 << 30;
         let three_shards = size("2g").unwrap() * 3;
         check(total, 0, three_shards).unwrap();
+        let refused = check(total, three_shards, size("3g").unwrap()).unwrap_err();
+        assert_eq!(refused.code.id, "FG7020");
         assert_eq!(
-            check(total, three_shards, size("3g").unwrap())
-                .unwrap_err()
-                .code
-                .id,
-            code::SERVER_FULL.id
+            refused.cause,
+            "Docker memory in bytes: 6442450944 reserved, 2147483648 free, 3221225472 requested, 8589934592 total"
         );
+        assert!(!refused.code.explain.contains("53300"));
         check(total, three_shards, size("2gb").unwrap()).unwrap();
         check(total, 0, size("3g").unwrap()).unwrap();
     }

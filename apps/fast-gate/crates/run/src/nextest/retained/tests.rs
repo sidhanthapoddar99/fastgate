@@ -60,6 +60,7 @@ fn nextest_builds_once_lists_once_and_runs_the_keyed_artifact() {
         scratch: &scratch,
         width: 1,
         priorities: &[],
+        case_order: &[],
         launcher: &launcher,
         cargo_placement: None,
     };

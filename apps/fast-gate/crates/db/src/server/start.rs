@@ -50,7 +50,7 @@ fn start_with_setup(
         shards: Vec::new(),
     };
     let outcome = (|| {
-        start_shards(&tag, spec, &password, &mut record)?;
+        start_shards(db_dir, &tag, spec, &password, &mut record)?;
         let deadline = Instant::now() + READY_WAIT;
         for shard in &record.shards {
             wait_ready(shard, &password, deadline)?;
@@ -78,6 +78,7 @@ fn roll_back(record: &Record, tag: &str, error: &mut Diagnostic) {
 }
 
 fn start_shards(
+    db_dir: &Path,
     tag: &str,
     spec: &Spec,
     password: &str,
@@ -90,7 +91,7 @@ fn start_shards(
             ident::CONTAINER_PREFIX,
             record.identity
         );
-        record.shards.push(start_shard(
+        let launch = launch(
             &name,
             tag,
             &record.identity,
@@ -98,7 +99,8 @@ fn start_shards(
             spec,
             &record.settings,
             password,
-        )?);
+        );
+        record.shards.push(start_shard(db_dir, launch)?);
     }
     Ok(())
 }
@@ -161,29 +163,20 @@ fn set_up(shard: &Shard, password: &str) -> fast_gate_diag::Result<()> {
         })
 }
 
-fn start_shard(
-    name: &str,
-    tag: &str,
-    identity: &str,
-    image_id: &str,
-    spec: &Spec,
-    settings: &[String],
-    password: &str,
-) -> fast_gate_diag::Result<Shard> {
-    let mut launch = launch(name, tag, identity, image_id, spec, settings, password);
+fn start_shard(db_dir: &Path, mut launch: docker::Launch<'_>) -> fast_gate_diag::Result<Shard> {
     for _ in 0..8 {
         let port = random_port()?;
         launch.port = port;
-        match docker::start(&launch)? {
+        match docker::start(&launch, db_dir)? {
             Ok(id) => {
                 return Ok(Shard {
-                    container: name.to_owned(),
+                    container: launch.name.to_owned(),
                     container_id: id,
                     port,
                 });
             }
             Err(docker::NotStarted::PortTaken) => {}
-            Err(docker::NotStarted::NameTaken) => return Err(name_taken(name)),
+            Err(docker::NotStarted::NameTaken) => return Err(name_taken(launch.name)),
         }
     }
     Err(Box::new(Diagnostic::error(

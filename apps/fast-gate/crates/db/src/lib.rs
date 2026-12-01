@@ -31,6 +31,9 @@ mod session;
 pub mod spec;
 pub mod status;
 pub mod template;
+#[cfg(feature = "test-fixtures")]
+#[doc(hidden)]
+pub mod test_fixture;
 pub mod timing;
 mod unused;
 pub mod wire;

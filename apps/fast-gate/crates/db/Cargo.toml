@@ -12,6 +12,9 @@ autotests = false
 name = "integration"
 path = "tests/main.rs"
 
+[features]
+test-fixtures = []
+
 [dependencies]
 fast-gate-diag.workspace = true
 fast-gate-home.workspace = true
@@ -25,6 +28,7 @@ sha2.workspace = true
 signal-hook = { workspace = true, features = ["extended-siginfo"] }
 
 [dev-dependencies]
+fast-gate-db = { workspace = true, features = ["test-fixtures"] }
 fast-gate-queue = { workspace = true, features = ["test-queue"] }
 tempfile.workspace = true
 

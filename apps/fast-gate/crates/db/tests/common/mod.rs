@@ -1,9 +1,7 @@
 //! A home of its own for each run of a live test, so two runs at once, in one checkout or by two
 //! people, share nothing they write: not the servers, the run IDs, the marks nor the records.
 //!
-//! A home holds a lock on its `lock` file for its run's life. A home whose lock is free belongs to a
-//! run that ended, perhaps killed before it could stop its servers; the next run of the same test
-//! stops them and removes the home.
+//! The parent owns the fixture's Docker containers until the child exits, including on failure.
 
 #![allow(dead_code)]
 
@@ -15,7 +13,6 @@ use fast_gate_queue::model::Amount;
 use fast_gate_queue::{
     Ask, Cap, Class, Lease, Limits, Priority, Queue, Request, RunId, Store, Wait,
 };
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -26,38 +23,39 @@ pub fn in_fixture_queue(case: &str) -> bool {
     if std::env::var(CHILD).as_deref() == Ok(case) {
         return true;
     }
-    let runtime = tempfile::tempdir().expect("fixture runtime");
+    let fixture = fast_gate_db::test_fixture::Fixture::new().expect("own the Docker fixture");
+    let runtime = fixture.path().join("runtime");
+    std::fs::create_dir(&runtime).expect("fixture runtime");
     let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([case, "--exact", "--nocapture"])
         .env(CHILD, case)
-        .env(fast_gate_queue::store::PRIVATE_QUEUE_ENV, runtime.path())
+        .env(TEST_HOME, fixture.path())
+        .env(TEST_LABEL, fixture.label())
+        .env(fast_gate_queue::store::PRIVATE_QUEUE_ENV, runtime)
         .status()
         .expect("private fixture process");
+    drop(fixture);
     assert!(status.success(), "{case} exited {status}");
     false
 }
 
 pub struct Home {
     dir: PathBuf,
-    _lock: File,
+}
+
+const TEST_HOME: &str = "FG_DB_INTEGRATION_HOME";
+const TEST_LABEL: &str = "FG_DB_INTEGRATION_FIXTURE_LABEL";
+
+pub fn fixture_label() -> String {
+    std::env::var(TEST_LABEL).expect("the parent owns the Docker fixture")
 }
 
 impl Home {
-    /// A fresh home for `test`, after cleaning up the homes its ended runs left.
     pub fn new(test: &str) -> Home {
-        let parent = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("db-live")
+        let dir = PathBuf::from(std::env::var_os(TEST_HOME).expect("the parent owns the home"))
             .join(test);
-        std::fs::create_dir_all(&parent).expect("the homes' folder");
-        sweep(&parent);
-        let dir = tempfile::Builder::new()
-            .prefix("run-")
-            .tempdir_in(&parent)
-            .expect("a home")
-            .keep();
-        let lock = File::create(dir.join("lock")).expect("the home's lock");
-        lock.lock().expect("locked");
-        Home { dir, _lock: lock }
+        std::fs::create_dir(&dir).expect("the fixture home");
+        Home { dir }
     }
 
     pub fn db_dir(&self) -> PathBuf {
@@ -71,29 +69,6 @@ impl Home {
             .tempdir_in(&self.dir)
             .expect("marks")
             .keep()
-    }
-
-    /// A guard that stops this home's servers and removes it when dropped, even after a panic.
-    pub fn end(&self) -> End<'_> {
-        End(self)
-    }
-}
-
-pub struct End<'a>(&'a Home);
-
-impl Drop for End<'_> {
-    fn drop(&mut self) {
-        retire(&self.0.dir);
-    }
-}
-
-/// Stop the servers of `home` and remove it. A home whose servers could not be stopped stays, for a
-/// later run to try again.
-fn retire(home: &Path) {
-    if collect(&home.join("db"), Stop::Unheld)
-        .is_ok_and(|report| report.errors.is_empty() && report.kept.is_empty())
-    {
-        let _ = std::fs::remove_dir_all(home);
     }
 }
 
@@ -165,21 +140,6 @@ pub fn open_with(
         &queue(db_dir),
         request(&db.project_root),
     )
-}
-
-/// Retire every home under `parent` whose run ended. A home with no lock file yet is being made.
-fn sweep(parent: &Path) {
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
-    };
-    for home in entries.flatten().map(|e| e.path()) {
-        let Ok(lock) = File::open(home.join("lock")) else {
-            continue;
-        };
-        if lock.try_lock().is_ok() {
-            retire(&home);
-        }
-    }
 }
 
 /// A connection from a `postgresql://user:password@host:port/database` URL, as the broker writes

@@ -21,6 +21,8 @@ pub struct Inspected {
     pub never_started: bool,
     pub home: Option<String>,
     pub identity: Option<String>,
+    #[cfg(feature = "test-fixtures")]
+    pub(crate) fixture: Option<String>,
     /// The loopback port mapped to the server's 5432, when one is.
     pub port: Option<u16>,
 }
@@ -59,13 +61,19 @@ fn inspected(c: &serde_json::Value) -> Inspected {
             && c["State"]["StartedAt"].as_str() == Some("0001-01-01T00:00:00Z"),
         home: label(HOME_LABEL),
         identity: label(IDENTITY_LABEL),
+        #[cfg(feature = "test-fixtures")]
+        fixture: label(crate::test_fixture::LABEL),
         port,
     }
 }
 
 /// Every container this home's broker made, running or not.
 pub fn list(home_label: &str) -> fast_gate_diag::Result<Vec<Found>> {
-    let filter = format!("label={HOME_LABEL}={home_label}");
+    list_with_label(HOME_LABEL, home_label)
+}
+
+pub(crate) fn list_with_label(label: &str, value: &str) -> fast_gate_diag::Result<Vec<Found>> {
+    let filter = format!("label={label}={value}");
     let format =
         format!("{{{{.Names}}}}\t{{{{.ID}}}}\t{{{{.Label \"{IDENTITY_LABEL}\"}}}}\t{{{{.State}}}}");
     let out = docker(&[

@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.87"
+version = "0.1.92"
 dependencies = [
  "clap",
  "fast-gate-cache",
@@ -748,6 +748,7 @@ dependencies = [
 name = "fast-gate-db"
 version = "0.0.0"
 dependencies = [
+ "fast-gate-db",
  "fast-gate-diag",
  "fast-gate-home",
  "fast-gate-queue",
@@ -877,6 +878,7 @@ dependencies = [
  "fast-gate-cache",
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-git",
  "fast-gate-home",
  "fast-gate-observe",
  "fast-gate-process",

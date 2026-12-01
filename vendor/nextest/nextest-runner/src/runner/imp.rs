@@ -13,7 +13,7 @@ use crate::{
         TestRunnerBuildError, TestRunnerExecuteErrors, TracerCommandParseError,
     },
     input::{InputHandler, InputHandlerKind, InputHandlerStatus},
-    list::{OwnedTestInstanceId, TestInstanceWithSettings, TestList},
+    list::{HistoryOrder, OwnedTestInstanceId, TestInstanceWithSettings, TestList},
     managed::Managed,
     reporter::events::{ReporterEvent, RunOutcome, StressIndex},
     runner::ExecutorEvent,
@@ -238,6 +238,7 @@ pub struct TestRunnerBuilder {
     stress_condition: Option<StressCondition>,
     interceptor: Interceptor,
     expected_outstanding: Option<BTreeSet<OwnedTestInstanceId>>,
+    history_order: HistoryOrder,
 }
 
 impl TestRunnerBuilder {
@@ -277,6 +278,12 @@ impl TestRunnerBuilder {
     /// Sets the number of tests to run simultaneously.
     pub fn set_test_threads(&mut self, test_threads: TestThreads) -> &mut Self {
         self.test_threads = Some(test_threads);
+        self
+    }
+
+    /// Breaks ties in configured priority using fast-gate's judged case history.
+    pub fn set_history_order(&mut self, history: HistoryOrder) -> &mut Self {
+        self.history_order = history;
         self
     }
 
@@ -364,6 +371,7 @@ impl TestRunnerBuilder {
                 stress_condition: self.stress_condition,
                 interceptor: self.interceptor,
                 expected_outstanding: self.expected_outstanding,
+                history_order: self.history_order,
                 managed,
                 version_env_vars,
                 runtime,
@@ -538,6 +546,7 @@ struct TestRunnerInner<'a> {
     stress_condition: Option<StressCondition>,
     interceptor: Interceptor,
     expected_outstanding: Option<BTreeSet<OwnedTestInstanceId>>,
+    history_order: HistoryOrder,
     version_env_vars: VersionEnvVars,
     runtime: Runtime,
     managed: Managed,
@@ -665,7 +674,8 @@ impl<'a> TestRunnerInner<'a> {
                     .iter()
                     .map(|(name, config)| (name, config.max_threads.compute()));
                 let filtered = resp_tx.clone();
-                futures::stream::iter(self.test_list.to_priority_queue(self.profile))
+                let tests = self.test_list.to_priority_queue(self.profile, &self.history_order);
+                futures::stream::iter(tests)
                     .filter_map(move |test| {
                         let filtered = filtered.clone();
                         async move {
