@@ -7,8 +7,25 @@
 //! changed are written, so its build stays warm from one test run to the next. It is a git
 //! repository of its own, so fast-gate takes it as its own checkout.
 
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+pub const DISK_RESERVE: &str = "[reserve]\ndisk-floor = '0KiB'\n";
+
+/// Fixtures that exercise disk policy supply their own config before this runs.
+pub fn configure_home(home: &Path) {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)
+        .expect("fixture home");
+    let config = home.join("config.toml");
+    if !config.exists() {
+        let _ = fast_gate_home::atomic::create_new(&config, DISK_RESERVE.as_bytes())
+            .expect("fixture disk reserve");
+    }
+}
 
 /// Every case the fixture holds, as nextest names it: the binary ID, a space, the test.
 pub const CASES: &[&str] = &[
@@ -180,6 +197,7 @@ pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Outp
 }
 
 pub fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
+    configure_home(home);
     let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
     cmd.current_dir(dir).env_remove("CTL_MERGE");

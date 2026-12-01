@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub(super) const PERIOD_MS: u64 = 250;
+const MIN_SPAN_MS: u64 = PERIOD_MS / 2;
 const MAX_GAP_MS: u64 = 2 * PERIOD_MS;
 const MAX_AGE_MS: u64 = 3 * PERIOD_MS;
 const DROP_BYTES: u64 = 16 << 20;
@@ -80,6 +81,14 @@ impl Trend {
     }
 
     pub(super) fn sample(&mut self, next: Reading) -> (Option<Stall>, Phase) {
+        if self
+            .prior
+            .and_then(|prior| next.tick_ms.checked_sub(prior.tick_ms))
+            .is_some_and(|span| span < MIN_SPAN_MS)
+        {
+            // A successor can wake early. Keep the old baseline for the next full interval.
+            return (None, self.phase());
+        }
         let prior = self.prior.replace(next);
         let stall = prior.and_then(|p| delta(p, next));
         self.state = match (stall, prior.and_then(|p| p.available), next.available) {
@@ -104,7 +113,7 @@ impl Trend {
 
 fn delta(prior: Reading, next: Reading) -> Option<Stall> {
     let span_ms = next.tick_ms.checked_sub(prior.tick_ms)?;
-    if !(PERIOD_MS / 2..=MAX_GAP_MS).contains(&span_ms) {
+    if !(MIN_SPAN_MS..=MAX_GAP_MS).contains(&span_ms) {
         return None;
     }
     let (before_some, before_full) = prior.totals?;

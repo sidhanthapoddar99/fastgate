@@ -98,7 +98,7 @@ fn a_run_id_already_in_the_queue_is_refused() {
 
 #[test]
 fn listing_the_queue_creates_nothing() {
-    let s = Sample::new();
+    let s = Sample::without_home();
     let home = s.home.path().join("fastgate");
     let queue = s.runtime().join("fastgate/queue");
     for args in [&["queue", "--json"][..], &["queue", "why", "--json"]] {

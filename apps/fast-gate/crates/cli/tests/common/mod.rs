@@ -28,11 +28,19 @@ pub struct Sample {
 
 impl Sample {
     pub fn new() -> Self {
+        let sample = Self::without_home();
+        fixture::configure_home(&sample.home.path().join("fastgate"));
+        sample
+    }
+
+    pub fn without_home() -> Self {
         Self::at(tempfile::tempdir().expect("temp"))
     }
 
     pub fn on_disk() -> Self {
-        Self::at(tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap())
+        let sample = Self::at(tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap());
+        fixture::configure_home(&sample.home.path().join("fastgate"));
+        sample
     }
 
     fn at(dir: tempfile::TempDir) -> Self {
