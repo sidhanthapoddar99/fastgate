@@ -254,6 +254,11 @@ fn render(
             }
         }
     }
+    crate::runview::output::busy_fields(
+        &mut document["targets"][0],
+        merged.busy(),
+        wall.as_secs_f64() * 1000.0,
+    );
     reports::merge_measurements(&mut document, &merged.packets)?;
     reports::bound_failures(&mut document, &merged.packets)?;
     let target_row = TargetRow {
@@ -445,6 +450,15 @@ impl Merge {
         self.cases.extend(evidence.cases);
         self.packets.push(packet);
         Ok(row)
+    }
+
+    /// The parts' CPU and waiting times summed; `None` when a part that ran was not measured.
+    fn busy(&self) -> Option<(u64, u64)> {
+        self.packets.first()?;
+        self.packets.iter().try_fold((0, 0), |(cpu, waiting), p| {
+            let t = &p.worker.document["targets"][0];
+            Some((cpu + t["cpu_ms"].as_u64()?, waiting + t["waiting_ms"].as_u64()?))
+        })
     }
 
     fn placement(&self) -> (Value, Value) {

@@ -21,6 +21,8 @@ pub struct Plan {
     pub header: String,
     /// `None` when the log is off.
     pub log: Option<Result<log::Place, String>>,
+    /// The colour theme the live view draws in.
+    pub theme: Option<fast_gate_tui::Scheme>,
 }
 
 /// The progress part of the frame's state.
@@ -37,6 +39,11 @@ pub(super) struct Progress {
     pub(super) printed: Option<Instant>,
     cases: usize,
     terminal_lines: bool,
+    /// The live view's finished phases, in order: what was selected, and how long the run waited.
+    pub(super) phases: Vec<fast_gate_tui::run::Said>,
+    theme: Option<fast_gate_tui::Scheme>,
+    /// When the run was first seen waiting for the queue.
+    queued_at: Option<Instant>,
 }
 
 impl Progress {
@@ -49,22 +56,65 @@ impl Progress {
         self.log_fault.as_deref()
     }
 
-    /// The run document's progress numbers: the estimate it started with and its effective
-    /// width, the summed case time over the run's wall time, against its width.
+    /// The model now, once the run has planned.
+    pub(super) fn snapshot(&self, now: Instant) -> Option<Snapshot> {
+        self.model.as_ref().map(|m| m.snapshot(now))
+    }
+
+    /// The live view's theme: the saved one, or violet.
+    pub(super) fn scheme(&self) -> fast_gate_tui::Scheme {
+        self.theme.unwrap_or(fast_gate_tui::Scheme::Violet)
+    }
+
+    /// The run document's progress numbers: the estimate it started with, and from its targets'
+    /// cgroups its effective width, the CPU time over the run's wall time, and its waiting share.
     pub(super) fn describe(&self, doc: &mut Value, elapsed_ms: u64) {
         if let Some(start) = &self.start {
             doc["estimate"] = estimate(start);
         }
-        let case_ms: f64 = doc["targets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|t| t["case_ms"].as_f64())
-            .fold(0.0, |sum, ms| sum + ms);
-        if doc["targets"].as_array().is_some_and(|t| !t.is_empty()) && elapsed_ms > 0 {
-            doc["effective_width"] = json!(round(case_ms / elapsed_ms as f64));
+        if doc["targets"].is_array() {
+            let (width, waiting) = run_busy(doc, elapsed_ms).unzip();
+            doc["effective_width"] = json!(width);
+            doc["waiting_share"] = json!(waiting);
         }
     }
+}
+
+/// The run's effective width, its targets' CPU time over its wall time, and its waiting share,
+/// the time none of a target's processes ran over the targets' summed wall time. Unknown when a
+/// target that ran has no measurement, because a sum without it would understate both.
+fn run_busy(doc: &Value, elapsed_ms: u64) -> Option<(f64, f64)> {
+    let (mut cpu, mut waiting, mut wall) = (0.0, 0.0, 0.0);
+    let mut measured = false;
+    for t in doc["targets"].as_array()? {
+        match (t["cpu_ms"].as_f64(), t["waiting_ms"].as_f64()) {
+            (Some(c), Some(w)) => {
+                cpu += c;
+                waiting += w;
+                wall += t["wall_ms"].as_f64()?;
+                measured = true;
+            }
+            _ if matches!(t["status"].as_str(), Some("passed" | "failed")) && !reused(doc, t) => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    (measured && elapsed_ms > 0 && wall > 0.0).then(|| {
+        (
+            round(cpu / elapsed_ms as f64),
+            ((waiting / wall).min(1.0) * 100.0).round() / 100.0,
+        )
+    })
+}
+
+/// A target whose result came from the cache ran nothing to measure.
+pub(super) fn reused(doc: &Value, target: &Value) -> bool {
+    doc["cache"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|note| note["target"] == target["name"] && note["decision"] == "hit")
 }
 
 fn round(x: f64) -> f64 {
@@ -90,6 +140,15 @@ impl Live {
         let mut state = self.lock();
         let run_id = state.run_id.clone().unwrap_or_default();
         let p = &mut state.progress;
+        if self.mode == Mode::Live {
+            let took = now.saturating_duration_since(self.started);
+            p.phases.push(super::live::selected(
+                plan.targets.len(),
+                took,
+                &plan.header,
+            ));
+            p.theme = plan.theme;
+        }
         p.model = Some(Model::new(self.started, plan.targets));
         p.terminal_lines = self.mode == Mode::Text && std::io::stderr().is_terminal();
         match plan.log {
@@ -119,7 +178,7 @@ impl Live {
     pub fn reads_queue(&self) -> bool {
         let state = self.lock();
         state.progress.model.is_some()
-            && (matches!(self.mode, Mode::Agent) || state.progress.log_open)
+            && (matches!(self.mode, Mode::Agent | Mode::Live) || state.progress.log_open)
     }
 
     /// Where the run waits now.
@@ -134,6 +193,12 @@ impl Live {
         }
         let changed = model.wait() != Some(&wait);
         model.waiting(Some(wait), now);
+        if self.mode == Mode::Live {
+            state.progress.queued_at.get_or_insert(now);
+        }
+        let Some(model) = state.progress.model.as_ref() else {
+            return;
+        };
         if changed {
             let text = agent::queue_text(model, now);
             self.log(now, text);
@@ -149,6 +214,9 @@ impl Live {
             return;
         }
         state.progress.news = Some(now);
+        if matches!(seen, Seen::Start { .. } | Seen::Case(_)) {
+            admitted(&mut state.progress, now);
+        }
         match seen {
             Seen::Start { target, part } => {
                 self.update(&mut state, |m| m.start(&target, now));
@@ -254,6 +322,17 @@ impl Live {
         if state.progress.terminal_lines {
             self.enqueue(Line::Text(format!("{text}\n")));
         }
+    }
+}
+
+/// The run's first target started: a run that waited for the queue shows how long it waited.
+fn admitted(p: &mut Progress, now: Instant) {
+    if p.model.as_ref().is_some_and(Model::started) {
+        return;
+    }
+    if let Some(at) = p.queued_at.take() {
+        p.phases
+            .push(super::live::waited(now.saturating_duration_since(at)));
     }
 }
 

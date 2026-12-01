@@ -170,7 +170,7 @@ fn mode_args() -> [Arg; 5] {
         ),
         printed_mode(
             "verbose",
-            "Print every line for a person, as on a terminal [default: on a terminal]",
+            "Print every line as plain text: each target's line, the summary and every failure. With no mode flag a terminal gets the live view: lines that redraw in place, then a coloured line per target and the verdict",
         ),
         Arg::new("log")
             .long("log")
@@ -509,10 +509,19 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
             session::run_redactor(&s.loaded.config, s.filter),
         ));
         let log = runview::log_place(s.loaded, s.home, s.project, s.run_id, s.log, live.headless());
+        // The live view draws in the theme `fast-gate tui` saved; one it cannot read draws violet,
+        // because a run's look never stops a run.
+        let theme = live.draws().then(|| {
+            fast_gate_home::tui_file::saved_theme(s.home.root())
+                .ok()
+                .flatten()
+                .and_then(|name| fast_gate_tui::Scheme::named(&name))
+        });
         live.plan(crate::frame::events::Plan {
             targets: runview::expected(s.home, s.project, &s.picked.targets),
             header: s.picked.header.clone(),
             log,
+            theme: theme.flatten(),
         });
     }
 }

@@ -157,8 +157,8 @@ fn invoke(
 }
 
 /// The run's output mode. A flag is the only switch, never a variable, so an agent can always
-/// see why a run looks as it does; with none, a terminal gets every line and a pipe, where agents
-/// read, gets the agent's compact lines.
+/// see why a run looks as it does; with none, a terminal gets the live view and a pipe, where
+/// agents read, gets the agent's compact lines.
 fn run_mode(run: &ArgMatches, json: bool) -> Mode {
     use std::io::IsTerminal;
     if run.get_flag("events") {
@@ -171,8 +171,10 @@ fn run_mode(run: &ArgMatches, json: bool) -> Mode {
         Mode::Agent
     } else if run.get_flag("headless") {
         Mode::Headless
-    } else if run.get_flag("verbose") || std::io::stdout().is_terminal() {
+    } else if run.get_flag("verbose") {
         Mode::Text
+    } else if std::io::stdout().is_terminal() {
+        Mode::Live
     } else {
         Mode::Agent
     }
