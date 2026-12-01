@@ -568,6 +568,7 @@ mod tests {
             registrations: Default::default(),
             waiting: Default::default(),
             results: Default::default(),
+            cache: Default::default(),
             report_bytes: 0,
             publication: Publication::Complete,
         };
