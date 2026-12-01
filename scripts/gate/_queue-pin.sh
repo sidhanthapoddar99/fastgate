@@ -44,6 +44,13 @@ fg_queue_pin() {
   [[ ${observed%% *} == "$digest" ]] || return 1
   [[ $(timeout 5s "$directory/binary" --version) == "fast-gate $version" ]] || return 1
   FG_QUEUE_BINARY="$directory/binary"
+  FG_QUEUE_PIN_COMMIT="$commit"
+}
+
+fg_queue_pin_has_test_cache() {
+  # Tracing the observe test binary interferes with its own tracer. Require
+  # the landed adapter that knows to run this binary natively.
+  git -C "$1" merge-base --is-ancestor bf0ec96dc34e7ea2d48653e011fddbcbcbc0b8b4 "$FG_QUEUE_PIN_COMMIT" 2>/dev/null
 }
 
 fg_queue_profile() {

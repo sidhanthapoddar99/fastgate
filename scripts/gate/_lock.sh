@@ -51,14 +51,13 @@ gate_lock_open() {
 }
 
 # Keep a waiting or running gate visible to the worktree commands.
+# The queue requests an exclusive lock for a verified results-cache route.
 gate_checkout_busy_take() {
-  local own
+  local own mode=${2:--s}
   # The checkout's own lock, held from before the wait to the end of the run. It lives in the git
   # folder, where git status never sees it. Outside a git checkout no worktree needs it.
   if own=$(git -C "${1:-$CTL_ROOT}" rev-parse --absolute-git-dir 2>/dev/null); then
     exec {GATE_CHECKOUT_FD}>>"$own/ctl-gate.lock" || die "cannot open the checkout's gate lock $own/ctl-gate.lock"
-    local mode=-s
-    if [[ -n ${FG_CTL_CACHE_BIN:-} && ${CTL_MERGE:-} != 1 ]]; then mode=-x; fi
     flock "$mode" "$GATE_CHECKOUT_FD" || die "could not take the checkout's gate lock $own/ctl-gate.lock"
   fi
 }

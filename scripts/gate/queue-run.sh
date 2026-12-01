@@ -37,20 +37,26 @@ fg_queue_run() {
   [[ $build =~ ^[1-9][0-9]{0,3}$ ]] || fg_queue_unavailable "the compiler job limit must be positive"
   [[ -n $tests ]] || tests=$width
   [[ $tests =~ ^[1-9][0-9]{0,4}$ ]] || fg_queue_unavailable "RUST_TEST_THREADS must be positive"
-  gate_checkout_busy_take "$worktree"
+  local test_cache=0 checkout_lock=-s
+  if fg_gate_cache_requested && fg_queue_pin_has_test_cache "$worktree"; then
+    test_cache=1
+    checkout_lock=-x
+  fi
+  gate_checkout_busy_take "$worktree" "$checkout_lock"
   fg_queue_legacy_fence -s
-  fg_queue_execute "$label" "$worktree" "$memory" "$width" "$build" "$tests" "$@"
+  fg_queue_execute "$label" "$worktree" "$memory" "$width" "$build" "$tests" "$test_cache" "$@"
 }
 
 fg_queue_execute() {
-  local label=$1 worktree=$2 memory=$3 width=$4 build=$5 tests=$6
-  shift 6
+  local label=$1 worktree=$2 memory=$3 width=$4 build=$5 tests=$6 test_cache=$7
+  shift 7
   local staged session id rc=0 interrupted=0 parent=$BASHPID reader=""
   staged=$(mktemp -d "$FG_QUEUE_STATE/ctl-XXXXXXXX") ||
     fg_queue_unavailable "cannot register the queue invocation"
   id=${staged##*/}
   session="$FG_QUEUE_STATE/pending/$id"
-  printf '%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" > "$staged/request"
+  # Bind cache eligibility to the same pin and checkout lock as this launch.
+  printf '%s\n%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" "$test_cache" > "$staged/request"
   local -a priority=()
   [[ ${CTL_MERGE:-} != 1 ]] || priority=(--landing)
   # Keep the wrapper alive when the foreground process group is interrupted.
