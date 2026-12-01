@@ -2,6 +2,8 @@
 //! is one case, named after the target. With a report, each test in it is a case, and the exit
 //! status is judged beside them, never as a case of its own.
 
+pub mod gradle;
+
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::contract::{
     Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
@@ -104,10 +106,11 @@ impl Runner for CommandRunner<'_> {
 impl CommandRunner<'_> {
     /// Runs the command; an error only when it could not be started.
     fn run(&self, ctx: &RunCtx<'_>, sink: &mut dyn ResultSink) -> fast_gate_diag::Result<RunEnd> {
+        let argv = gradle::cold(self.argv);
         if !self.junit {
             let ended = ctx
                 .launcher
-                .run(self.argv, &[], ctx.case_cap(), &mut |_| true)?;
+                .run(&argv, &[], ctx.case_cap(), &mut |_| true)?;
             let end = whole_end(ctx.target, &ended);
             for r in end.report.rows().unwrap_or_default() {
                 sink.case(r.clone());
@@ -119,8 +122,7 @@ impl CommandRunner<'_> {
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
         let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy().into_owned();
-        let argv: Vec<String> = self
-            .argv
+        let argv: Vec<String> = argv
             .iter()
             .map(|a| a.replace(JUNIT_PLACEHOLDER, &shown))
             .collect();

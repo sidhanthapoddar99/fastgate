@@ -187,12 +187,14 @@ fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn lock_profile(dir: &OwnedFd) -> io::Result<CargoLocks> {
-    let mut locks = CargoLocks(Vec::new());
-    for name in CARGO_LOCKS {
-        lock_cargo_file(dir, name, &mut locks, false)?;
+impl CargoLocks {
+    pub(super) fn profile(dir: &OwnedFd, create: bool) -> io::Result<Self> {
+        let mut locks = Self(Vec::new());
+        for name in CARGO_LOCKS {
+            lock_cargo_file(dir, name, &mut locks, create)?;
+        }
+        Ok(locks)
     }
-    Ok(locks)
 }
 
 fn lock_cargo_file(
@@ -202,13 +204,12 @@ fn lock_cargo_file(
     create: bool,
 ) -> io::Result<()> {
     super::check_deadline()?;
-    let mut flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
-    let mode = if create {
-        flags |= OFlags::CREATE;
-        Mode::RUSR | Mode::WUSR
+    let (access, mode) = if create {
+        (OFlags::RDWR | OFlags::CREATE, Mode::RUSR | Mode::WUSR)
     } else {
-        Mode::empty()
+        (OFlags::RDONLY, Mode::empty())
     };
+    let flags = access | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
     let file = fs::openat2(dir, name, flags, mode, WITHIN)?;
     let stat = fs::fstat(&file)?;
     if kind(&stat) != FileType::RegularFile {

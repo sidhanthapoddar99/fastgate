@@ -238,7 +238,7 @@ fn open_small(directory: &OwnedFd, name: &OsStr) -> io::Result<Option<File>> {
 }
 
 /// The runner registers the actual scratch directory, which may differ across logins and fixtures.
-pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
+fn verified_temp(registration: &Registration) -> io::Result<(PathBuf, OwnedFd)> {
     let control = std::env::var_os(CONTROL_ENV)
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("the enclosing run has no RAM temporary claim"))?;
@@ -261,6 +261,18 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
             "the temporary directory belongs to a different lease",
         ));
     }
+    Ok((control, directory))
+}
+
+pub(crate) fn tool_scratch(registration: &Registration) -> io::Result<PathBuf> {
+    let (control, directory) = verified_temp(registration)?;
+    let data = tree::subdir(&directory, OsStr::new(DATA))?;
+    fs::mkdirat(&data, "warm-tool", Mode::RWXU)?;
+    Ok(control.join(DATA).join("warm-tool"))
+}
+
+pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
+    let (_, directory) = verified_temp(registration)?;
     let anchor = tree::open_dir(path)?;
     if !is_tmpfs(&anchor)? {
         return Err(io::Error::other("runner scratch is not RAM-backed tmpfs"));

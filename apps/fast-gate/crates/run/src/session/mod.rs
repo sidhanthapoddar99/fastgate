@@ -91,6 +91,7 @@ pub struct TargetReport {
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::builds::Placement,
+    pub build_seed: Vec<String>,
     pub writes: Result<fast_gate_process::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
@@ -588,6 +589,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::builds::Placement::Disk("no workload started".into()),
+        build_seed: Vec::new(),
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,

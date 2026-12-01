@@ -11,7 +11,7 @@ mod sessions;
 #[cfg(test)]
 mod tests;
 
-use super::tree::{CARGO_LOCKS, lock_profile};
+use super::tree::{CARGO_LOCKS, CargoLocks};
 use rustix::fd::OwnedFd;
 use rustix::fs;
 use serde::{Deserialize, Serialize};
@@ -178,7 +178,7 @@ struct Incremental {
 const INCREMENTAL: &str = "incremental";
 
 fn incremental(profile: &OwnedFd) -> io::Result<Option<Incremental>> {
-    let locks = lock_profile(profile)?;
+    let locks = CargoLocks::profile(profile, false)?;
     if files::open_dir(profile, OsStr::new(".fingerprint")).is_err()
         && files::open_dir(profile, OsStr::new("build")).is_err()
     {

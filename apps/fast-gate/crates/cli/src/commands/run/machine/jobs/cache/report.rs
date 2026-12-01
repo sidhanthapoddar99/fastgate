@@ -103,6 +103,7 @@ fn target_report(name: &str, log: std::path::PathBuf) -> TargetReport {
         peak_scope: "none",
         busy: None,
         build_placement: Placement::Disk("a command has no build placement".into()),
+        build_seed: Vec::new(),
         writes: Err("not sampled"),
         log,
         parts: Vec::new(),

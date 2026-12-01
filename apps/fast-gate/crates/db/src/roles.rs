@@ -66,7 +66,7 @@ pub(crate) fn grant_copy(
         ("NOCREATEDB", format!("GRANT {} TO {n};", q(OWNER)))
     };
     mgmt.execute(&format!(
-        "ALTER ROLE {n} LOGIN NOSUPERUSER {createdb} NOCREATEROLE PASSWORD {pw}{limit};
+        "ALTER ROLE {n} {login} NOSUPERUSER {createdb} NOCREATEROLE PASSWORD {pw}{limit};
          {grants}
          ALTER DATABASE {n} OWNER TO CURRENT_USER;
          COMMENT ON DATABASE {n} IS {mark};
@@ -74,6 +74,7 @@ pub(crate) fn grant_copy(
          GRANT ALL ON DATABASE {n} TO {n};
          ALTER DATABASE {n} ALLOW_CONNECTIONS true;",
         pw = literal(&copy.password),
+        login = if options.standby { "NOLOGIN" } else { "LOGIN" },
         mark = literal(marker),
         limit = connection_limit(options.limit),
     ))
