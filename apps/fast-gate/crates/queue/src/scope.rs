@@ -343,12 +343,16 @@ pub fn state() -> Result<bool, String> {
     Ok(present && on_path("systemd-run"))
 }
 
+#[cfg(test)]
 fn quiet(cmd: &mut Command) -> bool {
     quiet_until(cmd, client::deadline())
 }
 
+#[cfg(test)]
 fn quiet_until(cmd: &mut Command, deadline: Instant) -> bool {
-    client::run(cmd, deadline).is_ok_and(|(status, _)| status.success())
+    use fast_gate_process::client::{Capture, run_until};
+
+    run_until(cmd, Capture::None, deadline).is_ok_and(|(status, _)| status.success())
 }
 
 /// `program`, able to reach the user manager. systemd's tools find the manager only through

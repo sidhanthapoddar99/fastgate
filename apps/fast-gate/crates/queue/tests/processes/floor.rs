@@ -193,9 +193,11 @@ fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
     cleanup.remember();
 
-    quiet_kernel_oom(&dir, 384 << 20);
+    // Lose the launcher before applying pressure so it cannot write an end receipt.
     proof.kill_launcher();
-    proof.kill_payload();
+    quiet_kernel_oom(&dir, 384 << 20);
+    // The kernel can kill the held payload too. Release it if it is still alive.
+    run.gate.release();
     assert_eq!(
         exited_within(&proof.payload, Duration::from_secs(4)),
         Ok(true)

@@ -1,6 +1,6 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
-use super::{Slice, SliceOwnership, client, quiet, user_command};
+use super::{Slice, SliceOwnership, client, user_command};
 use crate::machine;
 use fast_gate_process::cgroup;
 use fast_gate_process::client::{property, valid_invocation};
@@ -129,10 +129,6 @@ fn launcher_oom_cause(
 
 /// After the launcher died, an unreadable, absent or unidentified scope proves nothing. Another
 /// activation under this run's unit name contradicts the identity the launcher recorded.
-///
-/// This path only reads. A reset addressed by unit name could reach a successor that took the
-/// name after the read and erase that successor's own OOM result. A failed scope left here keeps
-/// a name no later launch reuses, because each launch's unit name is unique.
 fn scope_oom_evidence(unit: &str, expected: &str) -> Result<bool, String> {
     match scope_record(unit, expected) {
         Ok(record) => recorded_oom(unit, record),
@@ -146,7 +142,7 @@ fn recorded_oom(unit: &str, record: ScopeRecord) -> Result<bool, String> {
     match record {
         ScopeRecord::Gone | ScopeRecord::Unidentified => Ok(false),
         ScopeRecord::Other => Err(not_this_scope(unit)),
-        ScopeRecord::Ours { result, .. } => Ok(result.as_deref() == Some("oom-kill")),
+        ScopeRecord::Ours(result) => Ok(result.as_deref() == Some("oom-kill")),
     }
 }
 
@@ -475,14 +471,13 @@ enum ScopeRecord {
     Gone,
     Unidentified,
     Other,
-    Ours {
-        result: Option<String>,
-        failed: bool,
-    },
+    Ours(Option<String>),
 }
 
+/// Only read the result. A later reset by name could erase a successor's result, and retaining
+/// this failed scope leaves other runs free to use their own unit names.
 fn scope_record(unit: &str, expected: &str) -> Result<ScopeRecord, String> {
-    let names = ["LoadState", "ActiveState", "Result", "InvocationID"];
+    let names = ["LoadState", "Result", "InvocationID"];
     let shown = properties(unit, &names)?;
     if property(&shown, "LoadState") == Some("not-found") {
         return Ok(ScopeRecord::Gone);
@@ -490,12 +485,11 @@ fn scope_record(unit: &str, expected: &str) -> Result<ScopeRecord, String> {
     let record = match property(&shown, "InvocationID").filter(|id| valid_invocation(id)) {
         None => ScopeRecord::Unidentified,
         Some(id) if id != expected => ScopeRecord::Other,
-        Some(_) => ScopeRecord::Ours {
-            result: property(&shown, "Result")
+        Some(_) => ScopeRecord::Ours(
+            property(&shown, "Result")
                 .filter(|result| !result.is_empty())
                 .map(str::to_owned),
-            failed: property(&shown, "ActiveState") == Some("failed"),
-        },
+        ),
     };
     Ok(record)
 }
@@ -505,23 +499,9 @@ fn scope_killed(unit: &str, expected: &str) -> Result<bool, String> {
         // Default CollectMode keeps failed units. The held inode still supplies the oomd marks.
         ScopeRecord::Gone => Ok(false),
         ScopeRecord::Unidentified | ScopeRecord::Other => Err(not_this_scope(unit)),
-        ScopeRecord::Ours { result, failed } => {
-            let result = result.ok_or_else(|| format!("{unit} has no readable systemd result"))?;
-            if failed {
-                // The name belongs to this run. Retire only our own failed unit after reading its
-                // result.
-                reset_failed(unit)?;
-            }
-            Ok(result == "oom-kill")
-        }
-    }
-}
-
-fn reset_failed(unit: &str) -> Result<(), String> {
-    if quiet(user_command("systemctl").args(["--user", "reset-failed", "--", unit])) {
-        Ok(())
-    } else {
-        Err(format!("systemd did not reset the failed unit {unit}"))
+        ScopeRecord::Ours(result) => result
+            .map(|result| result == "oom-kill")
+            .ok_or_else(|| format!("{unit} has no readable systemd result")),
     }
 }
 
@@ -532,6 +512,9 @@ fn not_this_scope(unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
 
     #[test]
     fn a_memory_sample_reads_only_local_events() {
@@ -623,18 +606,69 @@ mod tests {
     #[test]
     fn a_dead_launchers_scope_record_is_judged_without_touching_the_unit() {
         let unit = "fixture.scope";
-        let ours = |result: Option<&str>, failed| ScopeRecord::Ours {
-            result: result.map(str::to_owned),
-            failed,
-        };
-        assert_eq!(recorded_oom(unit, ours(Some("oom-kill"), true)), Ok(true));
-        assert_eq!(recorded_oom(unit, ours(Some("oom-kill"), false)), Ok(true));
-        assert_eq!(recorded_oom(unit, ours(Some("exit-code"), true)), Ok(false));
-        assert_eq!(recorded_oom(unit, ours(None, true)), Ok(false));
+        let ours = |result: Option<&str>| ScopeRecord::Ours(result.map(str::to_owned));
+        assert_eq!(recorded_oom(unit, ours(Some("oom-kill"))), Ok(true));
+        assert_eq!(recorded_oom(unit, ours(Some("exit-code"))), Ok(false));
+        assert_eq!(recorded_oom(unit, ours(None)), Ok(false));
         assert_eq!(recorded_oom(unit, ScopeRecord::Gone), Ok(false));
         assert_eq!(recorded_oom(unit, ScopeRecord::Unidentified), Ok(false));
         assert!(recorded_oom(unit, ScopeRecord::Other).is_err());
     }
+
+    #[test]
+    fn reading_a_failed_scope_preserves_its_replacements_failure() {
+        const MODE: &str = "FGQ_TEST_SCOPE_REPLACEMENT";
+        const ORIGINAL: &str = "0123456789abcdef0123456789abcdef";
+        const TEST: &str =
+            "scope::oom::tests::reading_a_failed_scope_preserves_its_replacements_failure";
+        if std::env::var_os(MODE).is_some() {
+            assert_eq!(scope_killed("fixture.scope", ORIGINAL), Ok(true));
+            return;
+        }
+        let fixture = tempfile::tempdir().expect("fixture");
+        let dir = fixture.path();
+        let shim = dir.join("systemctl");
+        fs::write(
+            dir.join("scope"),
+            format!(
+                "LoadState=loaded\nActiveState=failed\nResult=oom-kill\nInvocationID={ORIGINAL}\n"
+            ),
+        )
+        .expect("original scope");
+        fs::write(&shim, REPLACE_FAILED_SCOPE).expect("scripted manager");
+        fs::set_permissions(shim, Permissions::from_mode(0o700)).expect("executable manager");
+        let output = Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", TEST])
+            .current_dir(dir)
+            .env("PATH", dir)
+            .env(MODE, "1")
+            .output()
+            .expect("read the scope through the scripted manager");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("scope")).expect("scope state"),
+            SUCCESSOR
+        );
+    }
+
+    const SUCCESSOR: &str = "LoadState=loaded\nActiveState=failed\nResult=exit-code\nInvocationID=11111111111111111111111111111111\n";
+    const REPLACE_FAILED_SCOPE: &str = r#"#!/bin/sh
+set -eu
+case "$2" in
+    show)
+        /bin/cat scope
+        printf '%s\n' LoadState=loaded ActiveState=failed Result=exit-code InvocationID=11111111111111111111111111111111 > scope
+        ;;
+    reset-failed)
+        printf '%s\n' LoadState=loaded ActiveState=inactive Result=success InvocationID=11111111111111111111111111111111 > scope
+        ;;
+    *) exit 2 ;;
+esac
+"#;
 
     #[test]
     fn a_verified_slice_cap_explains_an_oom_also_recorded_for_its_launcher_scope() {
