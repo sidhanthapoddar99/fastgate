@@ -256,7 +256,7 @@ fn retry_stop(
 
 fn request_kill(object: &str, deadline: Instant) -> KillAttempt {
     let mut command = command(object, UNIT, "Kill", &["si", "all", "9"], deadline);
-    command.env("LC_ALL", "C");
+    client::plain_busctl_stderr(&mut command);
     match client::run_until(&mut command, Capture::Stderr, deadline) {
         Ok((status, stderr)) if !status.success() && unknown_kill_method(&stderr) => {
             KillAttempt::Unavailable

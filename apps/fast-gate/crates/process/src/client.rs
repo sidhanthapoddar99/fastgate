@@ -83,7 +83,7 @@ impl RunError {
 
 /// Keep the diagnostics of a busctl child on its default stderr format for reply matching.
 pub fn plain_busctl_stderr(cmd: &mut Command) {
-    cmd.env("LC_ALL", "C");
+    cmd.env("LC_ALL", "C").env("SYSTEMD_COLORS", "0");
     for name in [
         "SYSTEMD_LOG_LEVEL",
         "SYSTEMD_LOG_TARGET",
@@ -92,6 +92,7 @@ pub fn plain_busctl_stderr(cmd: &mut Command) {
         "SYSTEMD_LOG_TID",
         "SYSTEMD_LOG_COLOR",
         "SYSTEMD_LOG_RATELIMIT_KMSG",
+        "SYSTEMD_EXEC_PID",
         "DEBUG_INVOCATION",
     ] {
         cmd.env_remove(name);
@@ -354,12 +355,14 @@ mod tests {
             "SYSTEMD_LOG_TID",
             "SYSTEMD_LOG_COLOR",
             "SYSTEMD_LOG_RATELIMIT_KMSG",
+            "SYSTEMD_EXEC_PID",
             "DEBUG_INVOCATION",
         ];
         let mut command = Command::new("busctl");
         command
             .envs(dirty.map(|name| (name, "inherited")))
             .env("LC_ALL", "C.UTF-8")
+            .env("SYSTEMD_COLORS", "1")
             .env("XDG_RUNTIME_DIR", "/manager-runtime");
 
         plain_busctl_stderr(&mut command);
@@ -375,6 +378,7 @@ mod tests {
             assert_eq!(value(name), None, "{name}");
         }
         assert_eq!(value("LC_ALL"), Some(std::ffi::OsStr::new("C")));
+        assert_eq!(value("SYSTEMD_COLORS"), Some(std::ffi::OsStr::new("0")));
         assert_eq!(
             value("XDG_RUNTIME_DIR"),
             Some(std::ffi::OsStr::new("/manager-runtime"))
