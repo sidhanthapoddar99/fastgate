@@ -298,7 +298,7 @@ pub const COMPILER_LOAN_BOOKKEEPING: Code = Code {
 loan cannot be authorized, the check uses its base grant. When a return cannot be confirmed, the \
 queue can keep the extra lanes charged until the owning lease ends. This warning preserves the \
 check's own result.",
-    next: None,
+    next: Some("fast-gate queue"),
 };
 
 pub const ALL: &[&Code] = &[

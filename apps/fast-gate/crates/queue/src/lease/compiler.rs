@@ -182,7 +182,11 @@ impl CompilerLoan<'_> {
                     .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
                 installed.sync()
             });
-        Ok(match published {
+        Ok(self.confirm_offer(published))
+    }
+
+    fn confirm_offer(&self, published: Result<()>) -> Reservation {
+        match published {
             Ok(()) => Reservation::Funded,
             Err(error) => {
                 self.warn(format!(
@@ -191,7 +195,7 @@ impl CompilerLoan<'_> {
                 ));
                 Reservation::Uncertain
             }
-        })
+        }
     }
 
     fn handoff_width(
