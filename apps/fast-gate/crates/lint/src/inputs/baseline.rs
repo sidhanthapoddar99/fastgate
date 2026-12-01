@@ -132,9 +132,9 @@ fn directory_operands(unit: &Unit, root: &Path, paths: &Paths) -> Result<Vec<Pat
     Ok(dirs)
 }
 
-// TypeScript inventories JavaScript, TypeScript, and JSON source. Any other project file
-// the compiler reports still needs a pre-launch record from Git or the config watch.
-fn typescript_source(path: &Path) -> bool {
+/// Whether a path is a candidate for TypeScript's JavaScript, TypeScript or JSON inventory.
+/// The compiler's report still determines which candidates it actually reads.
+pub fn typescript_source(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|suffix| suffix.to_str()),
         Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json")

@@ -551,17 +551,26 @@ pub fn command_identity(started: &fast_gate_queue::Started) -> (u32, u64) {
 fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
     let mut req = req;
     req.ask = req.ask.connections("pg", 2, 4).expect("a pool");
+    let result = root.join(format!("claim-{run}"));
+    // The reader treats the first readable file as the complete result.
+    let publish = |code: i32| {
+        let _written = fast_gate_home::atomic::write(&result, code.to_string().as_bytes())
+            .expect("publish claim result");
+    };
     let code = match q.admit(req, Wait::No, &mut |_| {}) {
         Ok(_lease) => {
-            std::fs::write(root.join(format!("claim-{run}")), "11").expect("signal");
+            publish(11);
             if std::env::var_os("FGQ_STAY").is_some() {
                 std::thread::sleep(Duration::from_secs(600));
             }
             11
         }
-        Err(d) => i32::from(d.exit_code()),
+        Err(d) => {
+            let code = i32::from(d.exit_code());
+            publish(code);
+            code
+        }
     };
-    std::fs::write(root.join(format!("claim-{run}")), code.to_string()).expect("signal");
     std::process::exit(code);
 }
 

@@ -34,8 +34,8 @@ signal-hook.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-# The process fixtures use the same private probe when this crate is tested on its own.
-fast-gate-queue = { workspace = true, features = ["test-machine"] }
+# Keep the private probe and ledger guard when this crate is tested on its own.
+fast-gate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 
 [lints]
 workspace = true

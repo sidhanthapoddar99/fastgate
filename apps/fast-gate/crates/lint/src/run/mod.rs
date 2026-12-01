@@ -45,6 +45,8 @@ pub struct Control<'a> {
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
     pub report_budget: Option<&'a ReportBudget>,
+    /// Keep the inherited mask when siblings have no coordinated CPU placement.
+    pub inherit_affinity: bool,
     /// The invoking command's pre-launch evidence, held through publication.
     pub publication_baseline: Option<&'a CommandBaseline>,
     /// Native-only files discovered after the command baseline, held through publication.

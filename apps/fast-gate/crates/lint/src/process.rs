@@ -49,7 +49,7 @@ fn capture(
         || ByteBudget::new(MAX_OUTPUT),
         |budget| budget.capture_budget(),
     );
-    affinity::within(cores.max(1), || {
+    let run = || {
         session.run_checked(
             &command,
             false,
@@ -58,7 +58,12 @@ fn capture(
             bytes,
             control.before_child,
         )
-    })
+    };
+    if control.inherit_affinity {
+        run()
+    } else {
+        affinity::within(cores.max(1), run)
+    }
 }
 
 #[cfg(test)]

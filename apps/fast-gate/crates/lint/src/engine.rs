@@ -68,7 +68,11 @@ enum Publication {
 
 impl Work<'_> {
     fn lane(&self, ctx: Ctx<'_>, offset: usize, share: usize) {
-        let affinity = crate::process::set_lane(offset, share);
+        let affinity = if ctx.control.inherit_affinity {
+            Ok(())
+        } else {
+            crate::process::set_lane(offset, share)
+        };
         while let Some(index) = self.take() {
             let job = &self.jobs[index];
             let unit = job.unit;
