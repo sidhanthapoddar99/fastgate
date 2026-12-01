@@ -24,8 +24,9 @@ impl Packet {
         run: &RunId,
         target: &str,
         exit: u8,
-        warnings: Vec<Diagnostic>,
+        mut warnings: Vec<Diagnostic>,
         temp: Option<TempUsage>,
+        cap_at_peak: Option<u64>,
     ) -> Result<Self, Failure> {
         report.rewind().map_err(output_fault)?;
         let mut bytes = Vec::new();
@@ -64,6 +65,7 @@ impl Packet {
                 "the leaf cannot certify a pass for {target}"
             )));
         }
+        warnings.extend(crate::runview::cap::note(doc, exit, cap_at_peak));
         append_warnings(doc, &mut worker.diagnostics, warnings)?;
         if let Some(temp) = &temp {
             let usage = json!(temp);

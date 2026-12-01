@@ -271,7 +271,7 @@ impl Supervisor<'_> {
         {
             self.note(&format!("retired {why}"));
         }
-        let memory = self.final_memory();
+        let memory = self.final_memory(status);
         let _admission = match self.store.admission() {
             Ok(a) => a,
             Err(d) => {
@@ -299,7 +299,7 @@ impl Supervisor<'_> {
         exit_code(status)
     }
 
-    fn final_memory(&mut self) -> Option<SliceMemory> {
+    fn final_memory(&mut self, status: ExitStatus) -> Option<SliceMemory> {
         let [held, scope] = self.resources.units.take()?;
         let Tree::Slice(dir) = &self.call.tree else {
             self.trouble("memory evidence has no launcher slice");
@@ -309,7 +309,12 @@ impl Supervisor<'_> {
             self.trouble("memory evidence has an invalid launcher slice");
             return None;
         };
-        let memory = held.final_memory(&slice, &self.resources.scope_owner, &scope);
+        let baseline = if status.code() == Some(1) {
+            self.resources.cap_baseline
+        } else {
+            [None; 2]
+        };
+        let memory = held.final_memory(&slice, &self.resources.scope_owner, &scope, baseline);
         for unit in [&held, &scope] {
             match unit.killed() {
                 Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),

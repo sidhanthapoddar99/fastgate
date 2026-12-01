@@ -24,6 +24,8 @@ pub(crate) struct SliceMemory {
     pub(crate) local_max: u64,
     pub(crate) max: u64,
     pub(crate) cpu_usec: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cap_at_peak: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -37,9 +39,15 @@ impl Slice {
         &self,
         owner: &SliceOwnership,
         pin: &OwnedFd,
+        baseline: Option<CapBaseline>,
     ) -> Result<SliceMemory, String> {
         let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
-        let CapEvents { max, oom, kills } = local_cap_events(pin, &self.dir)?;
+        let CapEvents {
+            max,
+            oom,
+            kills,
+            cap_at_peak,
+        } = local_cap_events(pin, &self.dir, baseline)?;
         // The pin was bound to this activation before sampling. Seeing the same invocation
         // and inode after the read rules out a restart that retained the inode.
         let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
@@ -53,6 +61,7 @@ impl Slice {
             local_max: max,
             max,
             cpu_usec,
+            cap_at_peak,
         })
     }
 
@@ -62,7 +71,7 @@ impl Slice {
         pin: &OwnedFd,
         scope_invocation: Option<&str>,
     ) -> Result<Option<LauncherOom>, String> {
-        let oom = local_cap_events(pin, &self.dir)
+        let oom = local_cap_events(pin, &self.dir, None)
             .ok()
             .map(|events| events.oom)
             .filter(|oom| *oom > 0);
@@ -146,13 +155,51 @@ struct CapEvents {
     max: u64,
     oom: u64,
     kills: u64,
+    cap_at_peak: Option<u64>,
 }
 
-fn local_cap_events(pin: &OwnedFd, dir: &Path) -> Result<CapEvents, String> {
+#[derive(Clone, Copy)]
+pub(crate) struct CapBaseline {
+    max: u64,
+    limit: u64,
+}
+
+fn cap_and_peak(pin: &OwnedFd) -> Option<(u64, u64)> {
+    let count = |file| {
+        let text = crate::bounded_io::text_at(pin, Path::new(file)).ok()?;
+        machine::parse::count(&text)
+    };
+    Some((
+        count("memory.max").filter(|n| *n > 0)?,
+        count("memory.peak")?,
+    ))
+}
+
+fn read_cap_advice<T: Send + 'static>(
+    pin: &OwnedFd,
+    read: impl FnOnce(&OwnedFd) -> Option<T> + Send + 'static,
+) -> Option<T> {
+    // Advisory sampling must leave the existing launch or settlement checks their budget.
+    const WINDOW: Duration = Duration::from_millis(50);
+    use crate::bounded_io::{MonotonicDeadline, call_cutoff, read_before};
+    if call_cutoff().is_some_and(|cutoff| cutoff.remaining() <= 2 * WINDOW) {
+        return None;
+    }
+    let pin = pin.try_clone().ok()?;
+    read_before(MonotonicDeadline::after(WINDOW)?, move || Ok(read(&pin)))
+        .ok()
+        .flatten()
+}
+
+fn local_cap_events(
+    pin: &OwnedFd,
+    dir: &Path,
+    baseline: Option<CapBaseline>,
+) -> Result<CapEvents, String> {
     const FILE: &str = "memory.events.local";
-    let pin = pin.try_clone().map_err(|e| e.to_string())?;
+    let read_pin = pin.try_clone().map_err(|e| e.to_string())?;
     let events = crate::bounded_io::with_deadline(move || {
-        crate::bounded_io::retirement_file(&pin, FILE)?
+        crate::bounded_io::retirement_file(&read_pin, FILE)?
             .ok_or_else(|| io::Error::other("the original cgroup was removed"))
     })
     .map_err(|e| {
@@ -165,10 +212,20 @@ fn local_cap_events(pin: &OwnedFd, dir: &Path) -> Result<CapEvents, String> {
         machine::parse::keyed(&events, key)
             .ok_or_else(|| format!("{} has no readable {key} counter", dir.join(FILE).display()))
     };
+    let (max, oom, kills) = (count("max")?, count("oom")?, count("oom_kill")?);
+    let cap_at_peak = baseline
+        .filter(|before| max > before.max && oom == 0 && kills == 0)
+        .and_then(|before| {
+            read_cap_advice(pin, move |pin| {
+                let (limit, peak) = cap_and_peak(pin)?;
+                (limit == before.limit && peak >= limit).then_some(limit)
+            })
+        });
     Ok(CapEvents {
-        max: count("max")?,
-        oom: count("oom")?,
-        kills: count("oom_kill")?,
+        max,
+        oom,
+        kills,
+        cap_at_peak,
     })
 }
 
@@ -199,18 +256,36 @@ impl HeldUnit {
         slice: &Slice,
         owner: &SliceOwnership,
         scope: &Self,
+        [slice_before, scope_before]: [Option<CapBaseline>; 2],
     ) -> Result<SliceMemory, String> {
-        let mut memory = slice.final_memory(owner, &self.fd)?;
-        let CapEvents { max, oom, kills } = scope.scope_cap_events()?;
+        let mut memory = slice.final_memory(owner, &self.fd, slice_before)?;
+        let CapEvents {
+            max,
+            oom,
+            kills,
+            cap_at_peak,
+        } = scope.scope_cap_events(scope_before)?;
+        memory.cap_at_peak = memory.cap_at_peak.or(cap_at_peak);
         memory.kills = memory.kills.saturating_add(kills);
         memory.max = memory.max.saturating_add(max);
         memory.local_oom = memory.local_oom.saturating_add(oom);
         Ok(memory)
     }
 
-    fn scope_cap_events(&self) -> Result<CapEvents, String> {
+    /// Take the baseline before spawning the gated worker. A peak that already reached the cap
+    /// cannot tell whether this attempt reached it as well.
+    pub(crate) fn cap_baseline(&self) -> Option<CapBaseline> {
+        read_cap_advice(&self.fd, |pin| {
+            let (limit, _) = cap_and_peak(pin).filter(|(limit, peak)| peak < limit)?;
+            let events = crate::bounded_io::text_at(pin, Path::new("memory.events.local")).ok()?;
+            let max = machine::parse::keyed(&events, "max")?;
+            Some(CapBaseline { max, limit })
+        })
+    }
+
+    fn scope_cap_events(&self, baseline: Option<CapBaseline>) -> Result<CapEvents, String> {
         let (unit, invocation) = self.scope.as_ref().ok_or("no pinned launcher scope")?;
-        let events = local_cap_events(&self.fd, &self.dir)?;
+        let events = local_cap_events(&self.fd, &self.dir, baseline)?;
         let shown = properties(unit, &["ControlGroup", "ControlGroupId", "InvocationID"])?;
         let current = scope_identity(unit, &self.dir, &self.fd, &shown)?;
         if current.as_ref() != Some(invocation) {
@@ -466,24 +541,58 @@ mod tests {
             |file, counters| std::fs::write(dir.path().join(file), counters).expect("write");
         write("memory.events", "max 5\noom 3\noom_kill 9\n");
         assert!(
-            local_cap_events(&pin, dir.path()).is_err(),
+            local_cap_events(&pin, dir.path(), None).is_err(),
             "the local file is required"
         );
         write("memory.events.local", "oom 0\noom_kill 9\n");
         assert!(
-            local_cap_events(&pin, dir.path())
+            local_cap_events(&pin, dir.path(), None)
                 .unwrap_err()
                 .contains("max")
         );
         write("memory.events.local", "max 7\noom 2\noom_kill 9\n");
         assert_eq!(
-            local_cap_events(&pin, dir.path()),
+            local_cap_events(&pin, dir.path(), None),
             Ok(CapEvents {
                 max: 7,
                 oom: 2,
-                kills: 9
+                kills: 9,
+                cap_at_peak: None,
             })
         );
+    }
+
+    #[test]
+    fn a_cap_warning_needs_a_new_local_max_and_peak_at_the_same_limit() {
+        let dir = tempfile::tempdir().expect("fixture cgroup");
+        let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin"));
+        let write = |file, value| std::fs::write(dir.path().join(file), value).expect("write");
+        write("memory.max", "4096");
+        write("memory.peak", "2048");
+        write("memory.events.local", "max 2\noom 0\noom_kill 0\n");
+        let unit = HeldUnit::from_slice(dir.path(), pin);
+        let before = unit.cap_baseline();
+        let sampled = || {
+            local_cap_events(&unit.fd, dir.path(), before)
+                .unwrap()
+                .cap_at_peak
+        };
+        write("memory.events", "max 99\noom 0\noom_kill 0\n");
+
+        write("memory.peak", "4096");
+        assert_eq!(
+            sampled(),
+            None,
+            "an old or descendant event is insufficient"
+        );
+        write("memory.events.local", "max 3\noom 0\noom_kill 0\n");
+        write("memory.peak", "4095");
+        assert_eq!(sampled(), None, "the peak was below the cap");
+
+        write("memory.peak", "4096");
+        assert_eq!(sampled(), Some(4096));
+        write("memory.max", "2048");
+        assert_eq!(sampled(), None, "the limit changed during the attempt");
     }
 
     #[test]
@@ -500,11 +609,12 @@ mod tests {
             std::fs::write(&local, format!("max 0\noom 0\noom_kill {kills}\n"))
                 .expect("local counters");
             assert_eq!(
-                local_cap_events(&pin, dir.path()),
+                local_cap_events(&pin, dir.path(), None),
                 Ok(CapEvents {
                     max: 0,
                     oom: 0,
-                    kills
+                    kills,
+                    cap_at_peak: None,
                 })
             );
         }

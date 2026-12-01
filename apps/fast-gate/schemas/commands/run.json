@@ -434,13 +434,21 @@
           "type": "object",
           "required": ["kind", "location"],
           "additionalProperties": false,
-          "properties": { "kind": { "const": "fix" }, "location": { "type": "string" } }
+          "properties": {
+            "kind": { "const": "fix" },
+            "location": { "type": "string" },
+            "note": { "type": "string" }
+          }
         },
         {
           "type": "object",
           "required": ["kind", "command"],
           "additionalProperties": false,
-          "properties": { "kind": { "const": "rerun" }, "command": { "type": "string" } }
+          "properties": {
+            "kind": { "const": "rerun" },
+            "command": { "type": "string" },
+            "note": { "type": "string" }
+          }
         },
         {
           "type": "object",
@@ -459,7 +467,8 @@
           "properties": {
             "kind": { "const": "setup" },
             "reason": { "type": "string" },
-            "command": { "type": "string" }
+            "command": { "type": "string" },
+            "note": { "type": "string" }
           }
         }
       ]

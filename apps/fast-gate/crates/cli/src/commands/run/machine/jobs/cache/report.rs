@@ -161,7 +161,7 @@ pub(super) fn deliver(
         .write_all(printed.stdout.as_bytes())
         .map_err(output_fault)?;
     let run_id = fast_gate_queue::RunId::new(work.run_id)?;
-    reports::Packet::read(packet, &run_id, name, result.exit, Vec::new(), None)
+    reports::Packet::read(packet, &run_id, name, result.exit, Vec::new(), None, None)
         .map(LeafOutcome::Report)
 }
 

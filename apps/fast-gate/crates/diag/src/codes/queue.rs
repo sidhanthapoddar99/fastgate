@@ -280,6 +280,16 @@ pub const SHARE_CLAMPED: Code = Code {
     next: Some("fast-gate help config-files"),
 };
 
+pub const CAP_HIT_WITH_FAILURE: Code = Code {
+    id: "FG8027",
+    exit: ExitClass::Failed,
+    title: "a failed job hit its own memory cap",
+    explain: "The job recorded a cap hit, reached the limit, and reported ENOMEM. These \
+observations cannot tell whether the cap caused the failure. The failure stands. To check the \
+cap, rerun with a larger grant using `fast-gate queue exec --memory`.",
+    next: Some("fast-gate queue exec --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -307,4 +317,5 @@ pub const ALL: &[&Code] = &[
     &FLOOR_BROKEN,
     &WEIGHT_REFUSED,
     &SHARE_CLAMPED,
+    &CAP_HIT_WITH_FAILURE,
 ];

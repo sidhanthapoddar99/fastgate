@@ -412,6 +412,7 @@ mod tests {
             measured: Some(m(64 << 20, 2)),
             left: 0,
             warnings: Vec::new(),
+            cap_at_peak: None,
             handoff_wait: None,
             temp: TempUsage::from_line(concat!(
                 "0 1024 8192 1073741824 268435456 ",

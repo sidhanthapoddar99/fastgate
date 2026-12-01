@@ -76,11 +76,12 @@ pub fn add(
     let first_failure = first_failure(doc, observed);
     let diagnostic = diagnostic(doc);
     let reason = reason(&state, doc, first_failure.as_ref(), diagnostic);
-    let action = action(&state, first_failure.as_ref(), doc, diagnostic, &reason);
-    let next_action = action.as_ref().map(|action| json!(action));
-    let next_line = (!mode.json())
-        .then(|| action.map(|action| action.text()))
-        .flatten();
+    let (action, cap_note) = action(&state, first_failure.as_ref(), doc, diagnostic, &reason);
+    let next_line = action
+        .as_ref()
+        .filter(|_| !mode.json())
+        .map(|action| next_line(action, cap_note));
+    let next_action = action.as_ref().map(|action| action_doc(action, cap_note));
     doc["verdict"] = json!({
         "state": state,
         "reason": reason,
@@ -103,6 +104,22 @@ pub fn add(
                 .stdout
                 .push_str(&super::failures::text(&failures, max_output).0);
         }
+    }
+}
+
+fn action_doc(action: &Action<'_>, note: Option<&str>) -> Value {
+    let mut doc = json!(action);
+    if let Some(note) = note {
+        doc["note"] = json!(note);
+    }
+    doc
+}
+
+fn next_line(action: &Action<'_>, note: Option<&str>) -> String {
+    let text = action.text();
+    match note {
+        Some(note) => format!("{note}. Then {text}"),
+        None => text,
     }
 }
 
@@ -195,15 +212,23 @@ fn action<'a>(
     doc: &'a Value,
     diagnostic: &Value,
     reason: &'a str,
-) -> Option<Action<'a>> {
-    match state {
-        State::Green | State::NoWork => None,
-        State::Red if failure.is_some() => failure.map(Action::failure),
-        State::Red if diagnostic["code"] != fast_gate_diag::codes::run::NO_TESTS.id => {
-            failed_build_action(doc).or_else(|| diagnostic_action(diagnostic, reason))
-        }
-        _ => diagnostic_action(diagnostic, reason),
+) -> (Option<Action<'a>>, Option<&'a str>) {
+    if matches!(state, State::Green | State::NoWork) {
+        return (None, None);
     }
+    if matches!(state, State::Red) {
+        if let Some(failure) = failure {
+            let note = super::cap::action_note(doc, &failure.target, &failure.log);
+            return (Some(Action::failure(failure)), note);
+        }
+        if diagnostic["code"] != fast_gate_diag::codes::run::NO_TESTS.id
+            && let Some((target, log)) = first_failed_build(doc)
+        {
+            let note = target.and_then(|target| super::cap::action_note(doc, target, log));
+            return (Some(Action::Fix { location: log }), note);
+        }
+    }
+    (diagnostic_action(diagnostic, reason), None)
 }
 
 fn diagnostic_action<'a>(diagnostic: &Value, reason: &'a str) -> Option<Action<'a>> {
@@ -218,13 +243,12 @@ fn diagnostic_action<'a>(diagnostic: &Value, reason: &'a str) -> Option<Action<'
         .map(|command| Action::Setup { reason, command })
 }
 
-fn failed_build_action(doc: &Value) -> Option<Action<'_>> {
-    let location = doc["targets"]
+fn first_failed_build(doc: &Value) -> Option<(Option<&str>, &str)> {
+    doc["targets"]
         .as_array()?
         .iter()
         .filter(|target| target["status"] == "failed")
-        .find_map(failed_build_log)?;
-    Some(Action::Fix { location })
+        .find_map(|target| Some((target["name"].as_str(), failed_build_log(target)?)))
 }
 
 fn failed_build_log(target: &Value) -> Option<&str> {

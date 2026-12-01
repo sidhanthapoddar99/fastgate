@@ -590,7 +590,7 @@ fn finish<'a>(
         )));
     }
     if ctx.path.as_slice() == ["run"] {
-        return settled_run(ctx, file, exit, warnings, finished.temp.as_ref());
+        return settled_run(ctx, file, exit, warnings, finished);
     }
     let mut stdout = String::new();
     file.rewind()
@@ -619,8 +619,8 @@ fn settled_run(
     ctx: &Ctx<'_>,
     mut file: File,
     exit: u8,
-    warnings: Vec<Diagnostic>,
-    temp: Option<&fast_gate_queue::launch::TempUsage>,
+    mut warnings: Vec<Diagnostic>,
+    finished: &fast_gate_queue::Finished,
 ) -> Result<Outcome, Failure> {
     file.rewind().map_err(output_fault)?;
     let mut bytes = Vec::new();
@@ -637,6 +637,9 @@ fn settled_run(
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
+    warnings.extend(crate::runview::cap::note(
+        &packet.document, exit, finished.cap_at_peak,
+    ));
     for warning in &warnings {
         let diagnostics = packet.document["diagnostics"]
             .as_array_mut()
@@ -648,7 +651,7 @@ fn settled_run(
             .diagnostics
             .push_str(&fast_gate_diag::render::text(warning));
     }
-    if let Some(usage) = temp {
+    if let Some(usage) = &finished.temp {
         packet.document["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
         packet.text.push_str(&usage.summary());
         packet.text.push('\n');

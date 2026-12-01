@@ -371,6 +371,7 @@ struct Attached {
 pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
     pub(super) units: Option<[HeldUnit; 2]>,
+    pub(super) cap_baseline: [Option<crate::scope::CapBaseline>; 2],
     pub(super) output: Option<crate::store::OutputWatch>,
     pub(super) scope_owner: crate::scope::SliceOwnership,
 }
@@ -493,9 +494,13 @@ impl Call {
             }
             _ => (None, crate::scope::SliceOwnership::Unverified),
         };
+        let cap_baseline = units.as_ref().map_or([None; 2], |units| {
+            std::array::from_fn(|i| units[i].cap_baseline())
+        });
         Ok(Some(Resources {
             temp,
             units,
+            cap_baseline,
             output,
             scope_owner,
         }))

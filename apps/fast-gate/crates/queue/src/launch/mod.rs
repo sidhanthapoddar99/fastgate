@@ -151,6 +151,8 @@ pub struct Finished {
     pub left: usize,
     /// What the starter could not do and the run went on without.
     pub warnings: Vec<String>,
+    /// A verified owned cap that recorded a new max event and reached its limit on a failed run.
+    pub cap_at_peak: Option<u64>,
     /// Sampled tmpfs use of the owned lease, when there was one.
     pub temp: Option<TempUsage>,
     /// The time and last reason for retries before confirmed exec.

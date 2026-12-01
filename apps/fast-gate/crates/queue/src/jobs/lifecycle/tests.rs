@@ -37,6 +37,7 @@ fn finished(ended: Ended, left: usize) -> Finished {
         measured: None,
         left,
         warnings: Vec::new(),
+        cap_at_peak: None,
         handoff_wait: None,
         temp: None,
         unmeasured: None,
