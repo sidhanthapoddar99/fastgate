@@ -7,7 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 const CONFIG: &str = "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'rust'\n";
-const NEXTEST: &str = "[target.rust]\nrunner = 'rust'\n";
+const NEXTEST: &str = "[defaults]\nrust-runner = 'nextest'\n[target.rust]\nrunner = 'rust'\n";
 
 fn project() -> Sample {
     let sample = Sample::new();

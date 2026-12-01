@@ -8,5 +8,6 @@ mod selection;
 fn main() -> std::process::ExitCode {
     fast_gate_process::sandbox::launch::dispatch()
         .or_else(fast_gate_run::cargo_test::dispatch)
+        .or_else(fast_gate_run::nextest::dispatch)
         .unwrap_or_else(frame::main)
 }

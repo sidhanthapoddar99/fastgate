@@ -58,6 +58,8 @@ Use `fast-gate plan` to see which targets would run.
 
 See the [program README](apps/fast-gate/README.md) for the Cargo build and test commands.
 
+Rust targets use bundled nextest by default on native Linux. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. The bundled runner falls back to external nextest when it can confirm a startup refusal before any case executes.
+
 ## CTL requirements
 
 Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`setsid`, `flock`, `taskset`) and GNU coreutils, and `jq`. `ctl gate` caps its memory with `systemd-run --user` when it is available, and `ctl worktree` needs git 2.38 or later. `ctl setup` activates declared mise tools before dependency commands.
@@ -70,7 +72,7 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 |---|---|
 | Language | Rust 1.100.1 (clippy, rustfmt) |
 | Argument parser | clap 4.6.10 |
-| Test runner | cargo-nextest 0.9.152 |
+| Test runner | bundled nextest 0.9.152, with cargo-nextest 0.9.152 for the external route |
 | Dev | mise · jq 1.8.2 |
 
 ## Documentation

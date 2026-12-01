@@ -370,6 +370,11 @@ fn an_unrunnable_neighbour_stays_unrun_and_keeps_the_first_failure() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     write_fixture(dir, 1);
+    fs::write(
+        dir.join("fast-gate.toml"),
+        format!("[defaults]\nrust-runner = 'nextest'\n{NEXT}"),
+    )
+    .expect("external nextest configuration");
     let tools = tempfile::tempdir().expect("tool fixture");
     let path = fixture::cargo_shim(
         tools.path(),

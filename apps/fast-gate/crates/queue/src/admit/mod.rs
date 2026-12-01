@@ -230,11 +230,17 @@ impl Queue {
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
         {
-            if !outer.record().ticket.explicit_share() {
+            if !outer.record().ticket.explicit_share() && !outer.case_shares_grant() {
                 return Err(child::refused(
                     &outer.record().ticket.registration(),
                     "the enclosing grant needs an independently debited child allocation",
                 ));
+            }
+            if outer.case_shares_grant() {
+                let registration = outer.record().ticket.registration();
+                let _admission = self.store.admission()?;
+                let scan = self.store.scan()?;
+                self.store.verify_inherited(&scan, &registration)?;
             }
             return self.within(outer, req, wait, waiting);
         }

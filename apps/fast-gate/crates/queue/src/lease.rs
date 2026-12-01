@@ -121,6 +121,13 @@ impl Lease {
         self.file.is_none()
     }
 
+    /// A native case can request the lease it already holds. The caller still has to
+    /// verify the nearest scoped grant and check the nested request's limits.
+    pub(crate) fn case_shares_grant(&self) -> bool {
+        use fast_gate_process::process::capture::CASE_LEASE_ENV;
+        std::env::var(CASE_LEASE_ENV).is_ok_and(|run| run == self.run().as_str())
+    }
+
     /// This grant is independently charged to a verified enclosing application grant.
     pub fn is_child_allocation(&self) -> bool {
         self.record.ticket.allocation_parent().is_some()

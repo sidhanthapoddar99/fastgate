@@ -24,6 +24,7 @@ mod docs;
 pub(crate) use docs::is_doc;
 mod events;
 mod fault;
+mod fork;
 mod list;
 mod period;
 #[cfg(test)]
@@ -45,6 +46,7 @@ use fast_gate_config::{Nextest, RunKind, project::RunIgnored};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use script::Files;
 
+pub use fork::native::dispatch;
 pub use list::Listed as NextestList;
 
 /// The nextest runner for one target.
@@ -111,7 +113,25 @@ impl Runner for NextestRunner<'_> {
             #[cfg(test)]
             retained: None,
         };
-        let mut native = self.judged(&pass, filter, phase, sink);
+        let mut native = if self.settings.embedded {
+            match fork::execute(self, &pass, filter, phase, sink) {
+                fork::Attempt::Executed(result) => *result,
+                fork::Attempt::Unavailable(why) => {
+                    let mut external = self.judged(&pass, filter, phase, sink);
+                    external.warnings.push(Diagnostic::warning(
+                        &code::CANNOT_START,
+                        format!(
+                            "target `{}`: using external nextest because {}",
+                            ctx.target,
+                            ctx.launcher.redact(&why)
+                        ),
+                    ));
+                    external
+                }
+            }
+        } else {
+            self.judged(&pass, filter, phase, sink)
+        };
         if automatic && matches!(phase, Phase::Running) && docs::can_append(&native) {
             let docs = docs::run(self.settings, ctx, filter, phase, sink);
             docs::append(ctx, &mut native, docs);

@@ -107,6 +107,7 @@ impl RustTargets {
 /// A nextest target's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nextest {
+    pub embedded: bool,
     pub build: RustBuild,
     pub filter: Option<String>,
     pub run_ignored: target::RunIgnored,
@@ -480,12 +481,15 @@ fn rust_kind(
             "`filter` is a nextest filterset for native tests; remove it or use `defaults.rust-runner = \"nextest\"` with a native selection"));
     }
     Some(match (runner, scope) {
-        (RustRunner::Nextest, CargoTestScope::Default) => RunKind::Nextest(Nextest {
-            build,
-            filter: def.filter.as_ref().map(|f| f.value.clone()),
-            run_ignored,
-            threads,
-        }),
+        (RustRunner::Nextest | RustRunner::FastGate, CargoTestScope::Default) => {
+            RunKind::Nextest(Nextest {
+                embedded: runner == RustRunner::FastGate,
+                build,
+                filter: def.filter.as_ref().map(|f| f.value.clone()),
+                run_ignored,
+                threads,
+            })
+        }
         _ => RunKind::CargoTest(CargoTest {
             build,
             run_ignored,
