@@ -30,6 +30,24 @@ fn a_fresh_handoff_continues_the_live_hold_from_a_measured_delta() {
 }
 
 #[test]
+fn an_early_handoff_keeps_the_signal_until_a_full_delta_is_available() {
+    let mut next = Sampler::from_checkpoint("boot", 550, holding());
+    assert_eq!(
+        next.observe("boot", reading(550, 32, 10_000)),
+        (None, Phase::Holding)
+    );
+    assert_eq!(
+        next.checkpoint.signal.as_ref().unwrap().reading.tick_ms,
+        500
+    );
+
+    let (stall, phase) = next.observe("boot", reading(800, 48, 16_000));
+    assert_eq!(stall.unwrap().span_ms, 300);
+    assert_eq!(phase, Phase::Holding);
+    assert_eq!(next.checkpoint.signal.unwrap().reading.tick_ms, 800);
+}
+
+#[test]
 fn an_unseeded_handoff_leaves_the_old_stamp_until_its_first_delta() {
     let mut next = Sampler::from_checkpoint("boot", 1_000, holding());
     assert_eq!(
@@ -44,6 +62,51 @@ fn an_unseeded_handoff_leaves_the_old_stamp_until_its_first_delta() {
     assert!(delta.is_some());
     assert_eq!(phase, Phase::Warning);
     assert_eq!(next.checkpoint.signal.unwrap().reading.tick_ms, 1_250);
+}
+
+#[test]
+fn a_nested_grant_uses_its_exact_ancestors_slice_for_the_outside_census() {
+    use crate::{RunId, model::Registration, pressure::GrantProbe};
+
+    let group = tempfile::tempdir().unwrap();
+    std::fs::write(group.path().join("memory.current"), "123\n").unwrap();
+    let registration = |run, seq| Registration {
+        run: RunId::new(run).unwrap(),
+        seq,
+        ledger_root: None,
+    };
+    let parent = registration("parent", 1);
+    let child = registration("child", 2);
+    let probe = |registration, parent, pin| GrantProbe {
+        registration,
+        parent,
+        pin,
+    };
+    let slice = std::fs::File::open(group.path()).unwrap().into();
+    let mut grants = GrantCache {
+        complete: true,
+        pins: vec![
+            probe(parent.clone(), None, Some(slice)),
+            probe(child.clone(), Some(parent), None),
+            probe(registration("grandchild", 3), Some(child), None),
+        ],
+        ..GrantCache::default()
+    };
+    let (rows, covered) = grants.sample();
+    assert!(covered);
+    assert_eq!(rows[0].memory_current, Some(123));
+    assert_eq!(rows[1].memory_current, None);
+    assert_eq!(rows[2].memory_current, None);
+    grants.pins[1].parent = Some(registration("parent", 0));
+    assert!(
+        !grants.sample().1,
+        "a different registration proves nothing"
+    );
+    grants.pins[1].parent = None;
+    assert!(
+        !grants.sample().1,
+        "a sliceless top-level grant stays unknown"
+    );
 }
 
 #[test]

@@ -1,10 +1,18 @@
 //! Only the outer frame writes public events. Wait and case callbacks enqueue bounded evidence
-//! without waiting for stdout or holding the machine's admission lock.
+//! without waiting for stdout or holding the machine's admission lock. One progress model of the
+//! run takes every observation, so the log, the agent's lines and every other view draw the same
+//! numbers.
 
+mod agent;
 mod foreground;
+mod log;
+mod observe;
+pub(crate) mod seen;
 mod wire;
 pub(crate) mod worker;
 pub(super) use foreground::Foreground;
+pub use log::Place as LogPlace;
+pub use observe::Plan;
 
 use super::emit::{self, Printed};
 use crate::runview::{
@@ -20,13 +28,21 @@ use std::{
 use wire::{base, json_document, print_summary, write_live};
 
 const MAX_WAITS: usize = 64;
+/// The lines waiting for the writer: every case of a busy run goes to the log, and a line that
+/// does not fit is dropped rather than holding the run.
+const QUEUED_LINES: usize = 1 << 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// Every line, for a person who reads text: `--verbose`, and the default on a terminal.
     Text,
     Quiet,
     Json,
     Events,
+    /// A compact summary for an agent: the default through a pipe.
+    Agent,
+    /// Nothing printed: the log holds everything and the exit code carries the verdict.
+    Headless,
 }
 
 impl Mode {
@@ -42,7 +58,7 @@ impl Mode {
 #[derive(Debug)]
 pub struct Stream {
     pub live: Live,
-    writer: Option<JoinHandle<u64>>,
+    writer: Option<JoinHandle<wire::Written>>,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +68,8 @@ pub struct Live {
     max_output: usize,
     state: Arc<Mutex<State>>,
     output: Option<mpsc::SyncSender<Line>>,
+    /// The log is open, so log lines are worth queueing.
+    logging: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Debug, Default)]
@@ -61,32 +79,43 @@ struct State {
     early_lines: usize,
     waits: usize,
     retention: Option<crate::runview::explain::Retention>,
+    progress: observe::Progress,
 }
 
 #[derive(Debug)]
 enum Line {
     Event(Value),
+    /// A line on stderr.
     Text(String),
+    /// A line on stdout, in the agent mode.
+    Out(String),
+    /// A line in the run's log.
+    Log(String),
+    OpenLog(Box<log::LogFile>),
     End,
 }
 
 impl Stream {
     pub fn start(mode: Mode, max_output: usize) -> Self {
-        let (send, receive) = mpsc::sync_channel(MAX_WAITS + 3);
-        let writer = mode
-            .streams()
-            .then(|| std::thread::spawn(move || write_live(&receive)));
+        let (send, receive) = mpsc::sync_channel(QUEUED_LINES);
+        let state: Arc<Mutex<State>> = Arc::default();
+        let ticker = wire::Ticker::new(state.clone(), mode);
+        let writer = std::thread::spawn(move || write_live(&receive, &ticker));
         let live = Live {
             mode,
             started: Instant::now(),
             max_output,
-            state: Arc::default(),
-            output: writer.as_ref().map(|_| send),
+            state,
+            output: Some(send),
+            logging: Arc::default(),
         };
         if mode == Mode::Events {
             live.enqueue(Line::Event(base("start", 0, None)));
         }
-        Self { live, writer }
+        Self {
+            live,
+            writer: Some(writer),
+        }
     }
 
     pub fn finish(self, mut printed: Printed) -> Printed {
@@ -105,11 +134,16 @@ impl Stream {
             self.live.failure(doc["run_id"].as_str(), None, failure);
         }
         let elapsed_ms = self.live.elapsed_ms();
-        self.live.enqueue(Line::End);
-        let seq = self
+        self.live.announce_late();
+        // The end waits for room, because a dropped end would leave the writer waiting forever;
+        // the writer drains the queue even when its outputs stopped taking lines.
+        if let Some(output) = &self.live.output {
+            let _ = output.send(Line::End);
+        }
+        let written = self
             .writer
             .and_then(|writer| writer.join().ok())
-            .unwrap_or(1);
+            .unwrap_or_default();
         let mut state = self
             .live
             .state
@@ -126,10 +160,23 @@ impl Stream {
         if let Some(retention) = state.retention.take() {
             retain(retention, &mut doc, &mut printed, self.live.mode);
         }
+        state.progress.describe(&mut doc, elapsed_ms);
+        agree_with_exit(&mut doc, printed.exit);
+        let fault = written.log_fault.as_deref().or(state.progress.log_fault());
+        let kept = log::keep(
+            written.log,
+            fault.map(str::to_owned).as_deref(),
+            &mut doc,
+            &mut printed,
+            self.live.mode.json(),
+        );
         match self.live.mode {
-            Mode::Events => print_summary(&mut printed, seq, elapsed_ms, doc),
+            Mode::Events => print_summary(&mut printed, written.seq, elapsed_ms, doc),
             Mode::Json => printed.stdout = json_document(&doc),
-            Mode::Quiet | Mode::Text => {}
+            Mode::Quiet => {}
+            Mode::Text => log::name_in_text(&mut printed, &doc),
+            Mode::Agent => agent::end(&mut printed, &doc, self.live.max_output, kept.as_deref()),
+            Mode::Headless => agent::silent(&mut printed, kept.as_deref()),
         }
         printed
     }
@@ -144,30 +191,42 @@ impl Live {
         self.mode == Mode::Events
     }
 
+    /// Whether this mode prints the queue's waits as lines of its own: not the agent's compact
+    /// lines, and nothing at all when headless.
+    pub fn prints_waits(&self) -> bool {
+        !matches!(self.mode, Mode::Agent | Mode::Headless)
+    }
+
+    pub fn headless(&self) -> bool {
+        self.mode == Mode::Headless
+    }
+
     pub fn remember(&self, retention: crate::runview::explain::Retention) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.retention = Some(retention);
+        self.lock().retention = Some(retention);
     }
 
     pub fn run_id(&self, run_id: &str) {
-        let mut state = self
-            .state
+        self.lock().run_id = Some(run_id.into());
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.run_id = Some(run_id.into());
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn failure(&self, run_id: Option<&str>, part: Option<&str>, failure: Failure) {
-        if !self.accepts_failures() {
-            return;
-        }
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.lock();
+        self.first_failure(&mut state, run_id, part, failure);
+    }
+
+    fn first_failure(
+        &self,
+        state: &mut State,
+        run_id: Option<&str>,
+        part: Option<&str>,
+        failure: Failure,
+    ) {
         if state.first.is_some() {
             return;
         }
@@ -190,8 +249,8 @@ impl Live {
                 state.early_lines = 1;
                 self.enqueue(Line::Text(verdict::reported_line(&failure)));
             }
-            Mode::Text => {}
-            Mode::Quiet | Mode::Json => unreachable!(),
+            Mode::Quiet | Mode::Json => return,
+            Mode::Text | Mode::Agent | Mode::Headless => {}
         }
         state.first = Some(failure);
     }
@@ -221,6 +280,15 @@ impl Live {
 
     fn elapsed_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+}
+
+/// The document says what the process returns, whatever path built it, because it becomes the
+/// printed report, `report.json` and the log, and none may say green for a run that was not.
+fn agree_with_exit(doc: &mut Value, exit: u8) {
+    if doc.is_object() {
+        doc["ok"] = json!(exit == 0);
+        doc["exit_code"] = json!(exit);
     }
 }
 
@@ -259,3 +327,6 @@ fn retain(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

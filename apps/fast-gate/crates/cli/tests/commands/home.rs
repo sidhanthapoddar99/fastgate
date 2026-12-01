@@ -4,7 +4,7 @@ use crate::common::{Sample, code, stderr};
 
 #[test]
 fn a_missing_home_is_reported_and_not_created() {
-    let s = Sample::new();
+    let s = Sample::without_home();
     let (doc, out) = s.json(&["home", "status"]);
     assert_eq!(code(&out), 0);
     assert_eq!(doc["home"]["exists"], false);
@@ -126,7 +126,7 @@ fn a_home_path_json_cannot_hold_is_fg1012_and_errors_render_lossily() {
 
 #[test]
 fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
-    let s = Sample::new();
+    let s = Sample::without_home();
     let root = s.home.path().join("fastgate");
     assert_eq!(code(&s.run(&["home", "status"])), 0);
     std::fs::create_dir_all(&root).expect("mkdir");

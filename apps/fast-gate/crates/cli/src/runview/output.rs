@@ -288,6 +288,17 @@ fn omitted<'a>(
 }
 
 fn target_json(report: &Report, t: &TargetReport) -> Value {
+    // The cases' own times summed, over the target's wall time: how many cases ran at once on
+    // average, its effective width.
+    let case_ms: f64 = t
+        .cases
+        .iter()
+        .filter_map(|row| row.result.duration)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        // From +0, because a float sum of nothing is -0, which would print as `-0.0`.
+        .fold(0.0, |sum, ms| sum + ms);
+    let wall_ms = ms(t.wall);
+    let effective_width = (wall_ms > 0.0).then(|| (case_ms / wall_ms * 10.0).round() / 10.0);
     let mut doc = json!({
         "name": t.name,
         "status": t.status.name(),
@@ -302,6 +313,8 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "build_placement_reason": t.build_placement.reason(),
         "log": t.log,
         "cases": counts(report, t),
+        "case_ms": case_ms,
+        "effective_width": effective_width,
     });
     if !t.parts.is_empty() {
         doc["parts"] = json!(

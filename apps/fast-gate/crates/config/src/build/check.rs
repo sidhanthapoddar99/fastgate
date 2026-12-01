@@ -34,6 +34,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),
+            "log" => check_fields::<crate::keys::project::LogSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
             "share" => {
                 check_fields::<ShareSection>(node, name, &sink);
@@ -45,6 +46,10 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "target" => {
                 each_entry::<TargetDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
+            }
+            "database" => {
+                each_entry::<crate::keys::database::DatabaseDef>(node, name, &sink);
+                faults.extend(super::database::layer_faults(node, name));
             }
             "step" => each_entry::<StepDef>(node, name, &sink),
             _ => {}
@@ -64,8 +69,15 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["defaults"]) {
         defaults(node, &sink, &mut faults);
     }
+    if let Some(node) = tree.at(&["db"]) {
+        check_fields::<crate::keys::database::DbSection>(node, "db", &sink);
+        faults.extend(super::database::db_section_faults(node));
+    }
     if let Some(node) = tree.at(&["reserve"]) {
         reserve(node, &sink, &mut faults);
+    }
+    if let Some(node) = tree.at(&["log"]) {
+        check_fields::<crate::keys::project::LogSection>(node, "log", &sink);
     }
     if let Some(node) = tree.at(&["builds"]) {
         check_fields::<Builds>(node, "builds", &sink);

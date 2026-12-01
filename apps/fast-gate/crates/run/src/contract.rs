@@ -99,7 +99,7 @@ pub enum Listing {
 }
 
 /// Which cases of a target a run keeps.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Filter {
     /// The cases whose own name, without its group such as a test program, holds this text.
     Holds(String),

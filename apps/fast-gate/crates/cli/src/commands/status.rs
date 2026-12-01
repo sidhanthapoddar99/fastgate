@@ -43,6 +43,7 @@ pub const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../schemas/commands/status.json")),
         env: None,
+        wrapper: false,
     }],
     env: CONFIG_VARS,
 };

@@ -7,7 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 const CONFIG: &str = "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'rust'\n";
-const NEXTEST: &str = "[target.rust]\nrunner = 'rust'\n";
+const NEXTEST: &str = "[defaults]\nrust-runner = 'nextest'\n[target.rust]\nrunner = 'rust'\n";
 
 fn project() -> Sample {
     let sample = Sample::new();
@@ -97,9 +97,11 @@ fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
 fn native_cargo_uses_disk_when_the_configured_ram_budget_is_zero() {
     let sample = project();
     let home = sample.home.path().join("fastgate");
-    fs::create_dir_all(&home).expect("fixture home");
-    fs::write(home.join("config.toml"), "[builds]\nram-budget = '0GiB'\n")
-        .expect("disable RAM placement");
+    fs::write(
+        home.join("config.toml"),
+        format!("{}[builds]\nram-budget = '0GiB'\n", fixture::DISK_RESERVE),
+    )
+    .expect("disable RAM placement");
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 0, "{doc}");
     let target = &doc["targets"][0];

@@ -169,6 +169,7 @@ impl Packet {
     pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
         if json {
             return Ok(Outcome::supervised(Printed {
+                signal: None,
                 run_document: None,
                 stdout: emit::bounded_json(&self.worker.document, JOB_REPORT_LIMIT)
                     .map_err(output_fault)?,
@@ -181,6 +182,7 @@ impl Packet {
             self.worker.text.push('\n');
         }
         Ok(Outcome::supervised(Printed {
+            signal: None,
             run_document: Some(self.worker.document),
             stdout: self.worker.text,
             stderr: self.worker.diagnostics,
@@ -356,6 +358,7 @@ impl<'a> Reports<'a> {
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
         let printed = if ctx.json {
             Printed {
+                signal: None,
                 run_document: None,
                 exit,
                 stderr: String::new(),
@@ -369,6 +372,7 @@ impl<'a> Reports<'a> {
                 exit,
                 stderr: diagnostics,
                 stdout: self.text(&doc, dir),
+                signal: None,
                 run_document: Some(doc),
             }
         };
@@ -646,7 +650,10 @@ pub(super) fn drop_repeated(packets: &mut [Packet]) -> Result<(), Failure> {
             .map(|entry| entry["rendered"].as_str().map(str::to_owned))
             .collect();
         let Some(rendered) = rendered.filter(|all| all.concat() == *printed) else {
-            seen.extend(list.iter().filter_map(|e| e["rendered"].as_str().map(str::to_owned)));
+            seen.extend(
+                list.iter()
+                    .filter_map(|e| e["rendered"].as_str().map(str::to_owned)),
+            );
             continue;
         };
         let keep: Vec<bool> = rendered.iter().map(|r| seen.insert(r.clone())).collect();
@@ -673,6 +680,41 @@ pub(super) fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failu
         result.extend(array.iter().cloned());
     }
     Ok(result)
+}
+
+/// A run whose targets passed but that ended with `exit`, after an interrupt or a retirement the
+/// queue could not verify: its document says it failed, with the exit code the process returns,
+/// and keeps `diag` in every mode, because the document becomes the run's report and log, and a
+/// report must never say green when the run was not.
+pub(super) fn not_green(
+    printed: &mut Printed,
+    json: bool,
+    exit: u8,
+    diag: Option<Diagnostic>,
+) -> Result<(), Failure> {
+    printed.exit = exit;
+    let diags: Vec<Diagnostic> = diag.into_iter().collect();
+    if json {
+        let mut doc: Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+        doc["ok"] = false.into();
+        doc["exit_code"] = exit.into();
+        append_warnings(&mut doc, &mut printed.stderr, diags)?;
+        printed.stdout = emit::bounded_json(&doc, JOB_REPORT_LIMIT).map_err(output_fault)?;
+        printed.stderr.clear();
+        return Ok(());
+    }
+    match &mut printed.run_document {
+        Some(doc) => {
+            doc["ok"] = false.into();
+            doc["exit_code"] = exit.into();
+            append_warnings(doc, &mut printed.stderr, diags)?;
+        }
+        None => {
+            let text: String = diags.iter().map(fast_gate_diag::render::text).collect();
+            printed.stderr.push_str(&text);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn append_warnings(

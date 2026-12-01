@@ -25,11 +25,13 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         defaults: section(top, "defaults", sink),
         selection: section(top, "selection", sink),
         audit: section(top, "audit", sink),
+        log: section(top, "log", sink),
         external: each_in_table(top, "external", sink),
         share: section(top, "share", sink),
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),
         target: each_in_table(top, "target", sink),
+        database: each_in_table(top, "database", sink),
         step: each_in_table(top, "step", sink),
     }
 }

@@ -278,7 +278,7 @@ fn a_project_nextest_config_that_lifts_the_cap_stops_the_run_before_it_starts() 
     let config = root.join("cap.toml");
     std::fs::write(
         &config,
-        "[target.m]\nrunner = \"rust\"\nmanifest = \"m/Cargo.toml\"\nbudget = \"10s\"\n",
+        "[defaults]\nrust-runner = 'nextest'\n[target.m]\nrunner = \"rust\"\nmanifest = \"m/Cargo.toml\"\nbudget = \"10s\"\n",
     )
     .expect("write");
     let (doc, out) = s.json(&["run", "--config", config.to_str().expect("UTF-8")]);
@@ -306,7 +306,7 @@ fn a_filtered_failure_whose_ids_are_masked_is_never_taken_for_a_miss() {
     let config = dir.join("target/masked-filter.toml");
     std::fs::write(
         &config,
-        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\
+        "[defaults]\nrust-runner = 'nextest'\n[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\
          env = { FIXTURE_TOKEN = \"foo tests::works\" }\n\n\
          [target.peer]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\nfilter = \"binary_id(foo)\"\n",
     )
@@ -390,7 +390,7 @@ fn the_copy_of_a_project_nextest_config_is_kept_masked() {
     let config = root.join("masked.toml");
     std::fs::write(
         &config,
-        "[target.m]\nrunner = \"rust\"\nmanifest = \"m/Cargo.toml\"\n",
+        "[defaults]\nrust-runner = 'nextest'\n[target.m]\nrunner = \"rust\"\nmanifest = \"m/Cargo.toml\"\n",
     )
     .expect("write");
     let home = tempfile::tempdir().expect("temp");
@@ -433,7 +433,7 @@ fn a_binarys_cases_keep_running_once_their_times_set_the_order() {
     .expect("write");
     std::fs::write(
         root.join("fast-gate.toml"),
-        "[target.p]\nrunner = \"rust\"\nmanifest = \"Cargo.toml\"\n",
+        "[defaults]\nrust-runner = 'nextest'\n[target.p]\nrunner = \"rust\"\nmanifest = \"Cargo.toml\"\n",
     )
     .expect("write");
     std::fs::write(root.join(".gitignore"), "/target\n/.git-fixture-home\n").expect("write");

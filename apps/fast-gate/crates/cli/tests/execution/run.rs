@@ -2,6 +2,7 @@
 //! home of their own.
 
 mod manager_deadline;
+mod modes;
 
 use crate::common;
 use crate::common::{Sample, code, stdout};
@@ -382,8 +383,11 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $NEXTEST_
 fn a_refused_runner_has_no_build_or_test_and_exits_3() {
     let s = Sample::new();
     let home = s.home.path().join("fastgate");
-    std::fs::create_dir(&home).expect("home");
-    std::fs::write(home.join("config.toml"), "[reserve]\ncpu = \"999999\"\n").expect("reserve");
+    std::fs::write(
+        home.join("config.toml"),
+        format!("{}cpu = '999999'\n", common::fixture::DISK_RESERVE),
+    )
+    .expect("reserve");
     std::fs::write(
         s.dir.path().join("fast-gate.toml"),
         r#"
@@ -461,7 +465,7 @@ fn a_filter_must_match_a_command_targets_name() {
 
 #[test]
 fn plan_and_times_create_no_home() {
-    let s = Sample::new();
+    let s = Sample::without_home();
     for args in [&["plan"][..], &["times"]] {
         let out = s.run(args);
         assert_eq!(code(&out), 0, "{args:?}");

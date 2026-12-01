@@ -58,6 +58,18 @@ fn sample() -> fast_gate_config::Config {
 }
 
 #[test]
+fn a_relative_log_folder_is_the_project_roots() {
+    let c = sample();
+    assert!(c.log.enabled);
+    let dir = c.log.dir.as_deref().expect("a log folder");
+    assert!(
+        dir.is_absolute() && dir.ends_with("every-key/logs/fast-gate"),
+        "{}",
+        dir.display()
+    );
+}
+
+#[test]
 fn the_sample_with_every_key_loads_its_options() {
     let c = sample();
     assert_eq!(c.project_id.as_deref(), Some("sample"));
@@ -236,7 +248,7 @@ fn rust_runner_precedence_is_shared_with_config_show() {
     };
     let (kind, row) = read();
     assert!(matches!(kind, RunKind::Nextest(_)));
-    assert_eq!(row.value, "nextest");
+    assert_eq!(row.value, "fast-gate");
     assert_eq!(row.source, Source::Default);
 
     let global = home.path().join("config.toml");

@@ -12,12 +12,31 @@ use std::time::{Duration, Instant};
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(3);
 const SAMPLE_LIMIT: usize = 64;
 
-#[derive(Debug)]
 pub struct Waits {
     started: Instant,
     live: Option<super::events::Live>,
     tickets: Mutex<BTreeMap<String, TicketWait>>,
+    /// Reads the queue for the run's own view while it waits, at most once a second.
+    place: Mutex<Place>,
 }
+
+impl std::fmt::Debug for Waits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Waits")
+            .field("started", &self.started)
+            .finish()
+    }
+}
+
+#[derive(Default)]
+struct Place {
+    reader: fast_gate_status::wait::WaitReader,
+    last: Option<Instant>,
+    /// The store, opened at the first read, for the usual times of what holds the machine.
+    timings: Option<Option<fast_gate_home::Reader>>,
+}
+
+const PLACE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Serialize)]
 struct TicketWait {
@@ -44,6 +63,48 @@ impl Waits {
             started: Instant::now(),
             live,
             tickets: Mutex::new(BTreeMap::new()),
+            place: Mutex::default(),
+        }
+    }
+
+    /// As [`Waits::observe`], and a run's own view also learns its place in `queue`.
+    pub fn observe_in(
+        &self,
+        queue: &fast_gate_queue::Queue,
+        run: &RunId,
+        target: &str,
+        verdict: &Verdict,
+    ) {
+        self.observe(run, target, verdict);
+        let Some(live) = self.live.as_ref().filter(|live| live.reads_queue()) else {
+            return;
+        };
+        if !matches!(verdict, Verdict::Waits { .. }) {
+            return;
+        }
+        let mut place = self
+            .place
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if place.last.is_some_and(|at| at.elapsed() < PLACE_INTERVAL) {
+            return;
+        }
+        place.last = Some(Instant::now());
+        let Place {
+            reader, timings, ..
+        } = &mut *place;
+        let timings = timings.get_or_insert_with(|| {
+            fast_gate_home::locate()
+                .ok()
+                .and_then(|home| fast_gate_timings::open_reader_at(&home.path).ok().flatten())
+        });
+        let usual = |project: &str, target: &str| {
+            let stats = fast_gate_timings::target_stats(timings.as_ref()?, project, target);
+            stats.ok().flatten().map(|s| s.p50_ms as u64)
+        };
+        if let Ok(Some(wait)) = reader.read(queue, run.as_str(), &usual, fast_gate_status::now_ms())
+        {
+            live.queue(wait);
         }
     }
 
@@ -62,6 +123,10 @@ impl Waits {
             detail: detail.clone(),
         };
         let stream = self.live.as_ref().filter(|live| live.event_waits());
+        let printed = self
+            .live
+            .as_ref()
+            .is_none_or(super::events::Live::prints_waits);
         let (print, changed) = {
             let mut tickets = self
                 .tickets
@@ -81,7 +146,7 @@ impl Waits {
             if changed {
                 stream.wait(run, target, place, &detail);
             }
-        } else if print {
+        } else if print && printed {
             let detail = detail.replace(['\n', '\r'], " ");
             let _ = writeln!(
                 std::io::stderr().lock(),

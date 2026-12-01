@@ -17,7 +17,7 @@
       "$ref": "#/$defs/Defaults",
       "description": "Settings every target takes unless it sets its own.",
       "default": {
-        "rust-runner": "nextest",
+        "rust-runner": "fast-gate",
         "tier": "fast",
         "budget": "30s",
         "fail_fast": true
@@ -37,6 +37,13 @@
         "max-age-seconds": 604800,
         "external": {},
         "derived": {}
+      }
+    },
+    "log": {
+      "$ref": "#/$defs/LogSection",
+      "description": "Where each run writes its log, `run.log`, and its report, `report.json`.",
+      "default": {
+        "enabled": true
       }
     },
     "external": {
@@ -80,6 +87,17 @@
         "$ref": "#/$defs/TargetDef"
       },
       "description": "The checks fast-gate can run, by name.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/DatabaseDef"
+      },
+      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -135,8 +153,8 @@
       "properties": {
         "rust-runner": {
           "$ref": "#/$defs/RustRunner",
-          "description": "Which runner every Rust target uses. Set `cargo-test` to use Cargo’s test harness.",
-          "default": "nextest"
+          "description": "Rust test engine. Defaults to bundled nextest (`fast-gate`). Set `nextest` for\nexternal cargo-nextest or `cargo-test` for Cargo’s test harness.",
+          "default": "fast-gate"
         },
         "tier": {
           "$ref": "#/$defs/Tier",
@@ -161,6 +179,7 @@
       "type": "string",
       "enum": [
         "nextest",
+        "fast-gate",
         "cargo-test"
       ],
       "description": "The engine for all Rust targets in a project."
@@ -241,6 +260,23 @@
         "root",
         "identity-file"
       ]
+    },
+    "LogSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Write `run.log` and `report.json` for every run, in every output mode.",
+          "default": true
+        },
+        "dir": {
+          "type": "string",
+          "description": "The folder that keeps one folder per run, named by the run's ID: relative to the project,\nabsolute, such as `/tmp/fast-gate`, or under the user's home with `~/`. Without it, the\nproject's runs folder in fast-gate's home keeps them, in `logs/`.",
+          "minLength": 1
+        }
+      },
+      "description": "`[log]`: each run's log, the readable progress and results, and its report, the document\n`--json` prints. `--log` names the file for one run, and `--headless` always writes one."
     },
     "ExternalDef": {
       "type": "object",
@@ -501,7 +537,7 @@
         },
         "filter": {
           "type": "string",
-          "description": "With `defaults.rust-runner = \"nextest\"`: a filterset that picks native cases, such as\n`not test(/slow/)`.",
+          "description": "With the external or built-in nextest runner: a filterset that picks native cases, such as\n`not test(/slow/)`.",
           "minLength": 1
         },
         "run-ignored": {
@@ -833,6 +869,124 @@
         }
       ],
       "description": "Which runs include a target."
+    },
+    "DatabaseDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "The PostgreSQL image the server runs, such as `postgres:19.0-alpine`. Pin the one\nproduction runs. The server is keyed by the image's content ID, so a moved tag starts a new\nserver."
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Server settings, `name=value`, each passed as `-c name=value`, such as\n`default_toast_compression=pglz`. The broker adds `fsync=off`, `synchronous_commit=off`,\n`full_page_writes=off` and the connection limit after these.",
+          "default": []
+        },
+        "initdb-args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments for `initdb`, such as `--no-data-checksums`.",
+          "default": []
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The schema names the template holds, such as `test_template`. In each copy every one is\nrenamed to a fresh `test_<32 hex>`. At least one.",
+          "minItems": 1
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too.",
+          "default": []
+        },
+        "build-template": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The program and its arguments that migrate one schema of the template, run from the project\nroot once per schema, with `FASTGATE_DB_URL` naming that schema.",
+          "minItems": 1
+        },
+        "build-env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}` and\n`{database}`.",
+          "default": {}
+        },
+        "shards": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 16,
+          "description": "Servers to spread copies over. More than one only where one published port runs out of\nsource ports, as Docker Desktop's forwarder does under a connection per query.",
+          "default": 1
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}` and `{database}`.",
+          "default": {}
+        },
+        "after-copy": {
+          "description": "A command run after a copy is made, before the test starts.",
+          "$ref": "#/$defs/HookDef"
+        },
+        "before-drop": {
+          "description": "A command run after the test ends, before the copy is dropped: it removes what `after-copy`\nmade outside the database.",
+          "$ref": "#/$defs/HookDef"
+        },
+        "description": {
+          "type": "string",
+          "description": "What the database is for."
+        }
+      },
+      "required": [
+        "image",
+        "schemas",
+        "build-template"
+      ],
+      "description": "One test database: the server image, the template's recipe, and what each test case gets."
+    },
+    "HookDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The program and its arguments, run from the project root with the test's variables,\n`FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by\nspaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,\n`FASTGATE_DB_CASE` (the case's name) and `FASTGATE_DB_WRAPPER_PID`.",
+          "minItems": 1
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs over case names, such as `canvas_http_ws::*`. Empty or absent: every case.",
+          "default": []
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "description": "A command run around a copy."
     },
     "StepDef": {
       "type": "object",

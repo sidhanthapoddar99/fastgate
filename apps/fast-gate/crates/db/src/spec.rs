@@ -1,0 +1,180 @@
+//! One database as a run uses it: the server, the template's recipe, and what each copy hands a test.
+//! The config crate resolves a `[database.<name>]` table into this, so the broker never reads TOML.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// A resolved `[database.<name>]`.
+#[derive(Debug, Clone)]
+pub struct Database {
+    /// The queue's project identity, shared by its worktrees.
+    pub project_id: String,
+    pub name: String,
+    pub project_root: PathBuf,
+    pub server: crate::server::Spec,
+    /// The schema names the template holds. Each copy renames each to a fresh `test_<32 hex>`.
+    pub schemas: Vec<String>,
+    /// Globs of files, relative to the project root, hashed into the template's name.
+    pub inputs: Vec<String>,
+    /// The command that builds the template, run once per schema from the project root.
+    pub build: Vec<String>,
+    /// Variables for `build`, with placeholders.
+    pub build_env: BTreeMap<String, String>,
+    /// Variables for each test, with placeholders.
+    pub env: BTreeMap<String, String>,
+    pub after_copy: Option<Hook>,
+    pub before_drop: Option<Hook>,
+    /// How long another server of this home may sit unused before this run's start stops it: the
+    /// global `[db] idle-stop-minutes`.
+    pub idle_stop: std::time::Duration,
+}
+
+/// A command run around a copy, for the cases its filter matches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hook {
+    pub command: Vec<String>,
+    /// Globs over the case name, such as `canvas_http_ws::*`. Empty means every case.
+    pub cases: Vec<String>,
+}
+
+impl Hook {
+    /// Whether the hook runs for `case`. A case with no known name matches only an unfiltered hook.
+    pub fn matches(&self, case: Option<&str>) -> bool {
+        if self.cases.is_empty() {
+            return true;
+        }
+        let Some(case) = case else { return false };
+        self.cases.iter().any(|g| {
+            globset::Glob::new(g)
+                .map(|g| g.compile_matcher().is_match(case))
+                .unwrap_or(false)
+        })
+    }
+}
+
+/// What the placeholders of one database (a copy, or a template build) expand to.
+#[derive(Debug, Clone)]
+pub struct Urls {
+    /// `postgresql://user:password@host:port`, with no database.
+    pub server: String,
+    pub database: String,
+    pub schemas: Vec<String>,
+}
+
+impl Urls {
+    pub fn base(&self) -> String {
+        format!("{}/{}", self.server, self.database)
+    }
+
+    /// The URL whose connections use schema `i`: one simple `search_path` in `options`. The space
+    /// is `%20`, because libpq decodes percent escapes only, and reads a `+` as itself.
+    pub fn schema_url(&self, i: usize) -> Option<String> {
+        self.schemas
+            .get(i)
+            .map(|s| format!("{}?options=-c%20search_path%3D{s}", self.base()))
+    }
+
+    /// `text` with each placeholder replaced: `{url}`, `{url:N}`, `{urls}`, `{schema}`, `{schema:N}`,
+    /// `{base-url}`, `{database}`; `{{` is a literal brace. An unknown placeholder is an error.
+    pub fn expand(&self, text: &str) -> Result<String, String> {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            if rest[open..].starts_with("{{") {
+                out.push('{');
+                rest = &rest[open + 2..];
+                continue;
+            }
+            let close = rest[open..]
+                .find('}')
+                .ok_or_else(|| format!("`{text}` has a `{{` with no `}}`"))?;
+            out.push_str(&self.placeholder(&rest[open + 1..open + close])?);
+            rest = &rest[open + close + 1..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
+    fn placeholder(&self, name: &str) -> Result<String, String> {
+        let (kind, index) = match name.split_once(':') {
+            Some((k, i)) => (
+                k,
+                i.parse::<usize>()
+                    .map_err(|_| format!("`{{{name}}}` needs a number after `:`"))?,
+            ),
+            None => (name, 0),
+        };
+        let missing = || {
+            format!(
+                "`{{{name}}}` names schema {index}, and the template holds {}",
+                self.schemas.len()
+            )
+        };
+        match kind {
+            "url" => self.schema_url(index).ok_or_else(missing),
+            "schema" => self.schemas.get(index).cloned().ok_or_else(missing),
+            "urls" if !name.contains(':') => Ok((0..self.schemas.len())
+                .filter_map(|i| self.schema_url(i))
+                .collect::<Vec<_>>()
+                .join(" ")),
+            "base-url" if !name.contains(':') => Ok(self.base()),
+            "database" if !name.contains(':') => Ok(self.database.clone()),
+            _ => Err(format!(
+                "`{{{name}}}` is not a placeholder; use url, url:N, urls, schema, schema:N, base-url or database"
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn urls() -> Urls {
+        Urls {
+            server: "postgresql://u:p@127.0.0.1:5".into(),
+            database: "d".into(),
+            schemas: vec!["test_a".into(), "test_b".into()],
+        }
+    }
+
+    #[test]
+    fn placeholders_expand() {
+        let u = urls();
+        assert_eq!(
+            u.expand("{url}").unwrap(),
+            "postgresql://u:p@127.0.0.1:5/d?options=-c%20search_path%3Dtest_a"
+        );
+        assert_eq!(
+            u.expand("{url:1}").unwrap(),
+            "postgresql://u:p@127.0.0.1:5/d?options=-c%20search_path%3Dtest_b"
+        );
+        assert_eq!(u.expand("{urls}").unwrap().split(' ').count(), 2);
+        assert_eq!(u.expand("x{schema:1}y{{z").unwrap(), "xtest_by{z");
+        assert_eq!(
+            u.expand("{base-url} {database}").unwrap(),
+            "postgresql://u:p@127.0.0.1:5/d d"
+        );
+        for bad in ["{url:2}", "{nope}", "{url", "{url:x}", "{urls:1}"] {
+            assert!(u.expand(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_hook_filter_matches_case_names() {
+        let h = Hook {
+            command: vec!["x".into()],
+            cases: vec!["canvas_http_ws::*".into()],
+        };
+        assert!(h.matches(Some("canvas_http_ws::presence::a")));
+        assert!(!h.matches(Some("canvas_runtime::a")));
+        assert!(!h.matches(None));
+        let all = Hook {
+            command: vec!["x".into()],
+            cases: vec![],
+        };
+        assert!(all.matches(None));
+    }
+}

@@ -96,7 +96,7 @@ pub struct TargetDef {
     /// For a Rust runner: Cargo features to turn on.
     #[serde(default)]
     pub features: Vec<Sourced<String>>,
-    /// With `defaults.rust-runner = "nextest"`: a filterset that picks native cases, such as
+    /// With the external or built-in nextest runner: a filterset that picks native cases, such as
     /// `not test(/slow/)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]

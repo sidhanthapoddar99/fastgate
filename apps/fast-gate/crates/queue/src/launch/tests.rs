@@ -51,6 +51,7 @@ fn fixture_queue(store: &Store) -> Queue {
 
     let mut limits = Limits::from_config(&Default::default()).expect("limits");
     limits.reserve_cpu = Amount::Count(0);
+    limits.disk_floor = Amount::Count(0);
     limits.edit_lane = 0;
     let mut queue = Queue::new(store.clone(), limits);
     queue.scopes = false;
@@ -764,9 +765,13 @@ fn the_old_planner_admits_across_an_uncertain_monitor_creation() {
 }
 
 fn assert_old_admits(old: &std::ffi::OsStr, root: &Path, run: &str) {
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    std::fs::write(home.join("config.toml"), "[reserve]\ndisk-floor = '0KiB'\n")
+        .expect("fixture disk reserve");
     let output = Command::new(old)
         .env("FASTGATE_PRIVATE_QUEUE", root)
-        .env("FASTGATE_HOME", root.join("home"))
+        .env("FASTGATE_HOME", home)
         .env_remove(crate::LEASE_ENV)
         .current_dir(root)
         .args([

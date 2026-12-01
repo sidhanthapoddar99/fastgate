@@ -184,6 +184,9 @@ impl JobLedger {
         if !scan.retiring.is_empty() || scan.damaged.iter().any(|entry| entry.lease) {
             return Ok(Some("format 2 has a retiring or ambiguous lease".into()));
         }
+        if !current.retention_ready_for_cutover()? {
+            return Ok(Some("format 2 still has an unproved retained tree".into()));
+        }
         // Dead entries stay in the old fenced layout.
         Ok(None)
     }
@@ -431,7 +434,11 @@ impl Store {
                 "format 1 already has a waiter at the activation name",
             ));
         }
-        self.reclaim(a, &scan.dead)
+        self.reclaim(a, &scan.dead)?;
+        if !self.retention_ready_for_cutover()? {
+            return Err(uncertain("format 1 still has an unproved retained tree"));
+        }
+        Ok(())
     }
 }
 

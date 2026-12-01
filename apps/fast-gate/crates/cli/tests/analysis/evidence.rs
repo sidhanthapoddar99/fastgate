@@ -16,7 +16,11 @@ fn json(out: &std::process::Output) -> Value {
 fn config(dir: &Path, name: &str, text: &str) -> String {
     std::fs::create_dir_all(dir.join("target")).expect("mkdir");
     let path = dir.join("target").join(name);
-    std::fs::write(&path, text).expect("write");
+    std::fs::write(
+        &path,
+        format!("[defaults]\nrust-runner = 'nextest'\n{text}"),
+    )
+    .expect("write");
     path.to_str().expect("UTF-8").to_owned()
 }
 

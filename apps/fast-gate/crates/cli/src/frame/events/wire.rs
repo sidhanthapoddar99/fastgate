@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{
     io::{self, Write},
     sync::mpsc,
+    time::{Duration, Instant},
 };
 
 pub(super) fn base(event: &str, elapsed_ms: u64, run_id: Option<&str>) -> Value {
@@ -44,24 +45,101 @@ fn bounded_line(doc: &Value) -> io::Result<String> {
     out.finish()
 }
 
-pub(super) fn write_live(receive: &mpsc::Receiver<Line>) -> u64 {
-    let mut seq = 1;
-    let mut writable = true;
-    for line in receive {
-        let result = match line {
-            Line::End => break,
-            Line::Event(mut event) => {
-                event["seq"] = json!(seq);
-                seq += 1;
-                writable.then(|| write_line(io::stdout().lock(), &json_line(&event)))
-            }
-            Line::Text(text) => writable.then(|| write_line(io::stderr().lock(), &text)),
-        };
-        if result.is_some_and(|result| result.is_err()) {
-            writable = false;
+/// What the writer leaves when the run ends: the next event's number and the open log.
+#[derive(Default)]
+pub(super) struct Written {
+    pub seq: u64,
+    pub log: Option<super::log::LogFile>,
+    /// Why the log stopped taking lines.
+    pub log_fault: Option<String>,
+}
+
+/// The writer's own clock, for the lines no observation brings: the log's progress and the
+/// agent's heartbeat.
+pub(super) struct Ticker {
+    state: std::sync::Arc<std::sync::Mutex<super::State>>,
+    mode: super::Mode,
+    started: Instant,
+}
+
+impl Ticker {
+    pub(super) fn new(
+        state: std::sync::Arc<std::sync::Mutex<super::State>>,
+        mode: super::Mode,
+    ) -> Self {
+        Self {
+            state,
+            mode,
+            started: Instant::now(),
         }
     }
-    seq
+
+    fn tick(&self, now: Instant) -> Vec<Line> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        super::observe::tick(&mut state, self.mode, self.started, now)
+    }
+}
+
+const TICK: Duration = Duration::from_secs(1);
+
+pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Written {
+    let mut written = Written {
+        seq: 1,
+        log: None,
+        log_fault: None,
+    };
+    let mut writable = true;
+    let mut next_tick = Instant::now() + TICK;
+    loop {
+        let line = match receive.recv_timeout(next_tick.saturating_duration_since(Instant::now())) {
+            Ok(Line::End) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(line) => Some(line),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+        };
+        let mut lines: Vec<Line> = line.into_iter().collect();
+        let now = Instant::now();
+        if now >= next_tick {
+            lines.extend(ticker.tick(now));
+            next_tick = now + TICK;
+        }
+        for line in lines {
+            write_one(line, &mut written, &mut writable);
+        }
+    }
+    written
+}
+
+fn write_one(line: Line, written: &mut Written, writable: &mut bool) {
+    let result = match line {
+        Line::End => return,
+        Line::Event(mut event) => {
+            event["seq"] = json!(written.seq);
+            written.seq += 1;
+            writable.then(|| write_line(io::stdout().lock(), &json_line(&event)))
+        }
+        Line::Text(text) => writable.then(|| write_line(io::stderr().lock(), &text)),
+        Line::Out(text) => writable.then(|| write_line(io::stdout().lock(), &format!("{text}\n"))),
+        Line::OpenLog(log) => {
+            written.log = Some(*log);
+            return;
+        }
+        Line::Log(text) => {
+            // A log that stops taking lines is dropped; the end names why.
+            if let Some(log) = written.log.as_mut()
+                && let Err(e) = log.line(&text)
+            {
+                written.log = None;
+                written.log_fault = Some(format!("writing the log failed: {e}"));
+            }
+            return;
+        }
+    };
+    if result.is_some_and(|result| result.is_err()) {
+        *writable = false;
+    }
 }
 
 fn write_line(mut out: impl Write, text: &str) -> io::Result<()> {

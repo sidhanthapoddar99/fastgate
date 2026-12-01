@@ -1,10 +1,11 @@
 //! The code registry. Each area owns one file and one range of four-digit codes, so two areas never
 //! edit the same file: cli `FG1xxx`, config `FG2xxx`, git `FG3xxx`, select `FG4xxx`, home `FG5xxx`,
-//! run `FG6xxx`, queue `FG8xxx`, lint `FG9xxx`.
+//! run `FG6xxx`, db `FG7xxx`, queue `FG8xxx`, lint `FG9xxx`.
 //! A code is never reused or renumbered once it ships, because agents and scripts match on it.
 
 pub mod cli;
 pub mod config;
+pub mod db;
 pub mod git;
 pub mod home;
 pub mod lint;
@@ -23,6 +24,7 @@ pub fn all() -> Vec<&'static Code> {
         select::ALL,
         home::ALL,
         run::ALL,
+        db::ALL,
         queue::ALL,
         lint::ALL,
     ]
@@ -53,6 +55,7 @@ mod tests {
             (select::ALL, '4'),
             (home::ALL, '5'),
             (run::ALL, '6'),
+            (db::ALL, '7'),
             (queue::ALL, '8'),
             (lint::ALL, '9'),
         ];

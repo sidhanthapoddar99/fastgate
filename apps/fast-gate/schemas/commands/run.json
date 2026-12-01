@@ -167,6 +167,59 @@
         "truncated": {
           "type": "boolean",
           "description": "The text output cut failures at --max-output lines; the logs hold the rest."
+        },
+        "effective_width": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How many cases ran at once on average over the whole run: every target's case_ms over the run's elapsed time, to one decimal. Compare it with width."
+        },
+        "log": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["path", "report"],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "run.log: the readable progress and results, written as they happened."
+                },
+                "report": {
+                  "type": "string",
+                  "description": "report.json: this document."
+                }
+              }
+            }
+          ],
+          "description": "The run's log and report, or null when the log is off or could not be kept."
+        },
+        "estimate": {
+          "type": "object",
+          "required": ["targets", "cases", "time_ms", "finish_ms", "queue"],
+          "additionalProperties": false,
+          "properties": {
+            "targets": { "type": "integer", "minimum": 0 },
+            "cases": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "The cases the targets' newest full runs judged."
+            },
+            "time_ms": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "The work's time: the slowest lane of the targets' medians."
+            },
+            "finish_ms": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "Any queue wait, then the work."
+            },
+            "queue": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/queue_wait" }]
+            }
+          },
+          "description": "What the run expected when it started, from the store and the queue. A null number was unknown, never 0."
         }
       },
       "if": {
@@ -195,6 +248,49 @@
     }
   ],
   "$defs": {
+    "queue_wait": {
+      "type": "object",
+      "description": "Where the run waited in the machine queue.",
+      "required": ["place", "waiting", "threads", "memory", "why", "start_ms", "starts_in_ms", "holders"],
+      "additionalProperties": false,
+      "properties": {
+        "place": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From 1 among the runs not held; 0 for a held run or one that starts at its next check."
+        },
+        "waiting": { "type": "integer", "minimum": 0 },
+        "threads": { "type": "integer", "minimum": 0 },
+        "memory": { "type": "integer", "minimum": 0 },
+        "why": { "type": "string" },
+        "start_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The queue's estimate when it was read, from the running leases' typical times."
+        },
+        "starts_in_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The estimate less the time since it was read."
+        },
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["project", "target", "threads", "memory", "running_ms", "usual_ms"],
+            "additionalProperties": false,
+            "properties": {
+              "project": { "type": "string" },
+              "target": { "type": "string" },
+              "threads": { "type": "integer", "minimum": 0 },
+              "memory": { "type": "integer", "minimum": 0 },
+              "running_ms": { "type": "integer", "minimum": 0 },
+              "usual_ms": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
     "stopped": {
       "type": "object",
       "additionalProperties": false,
@@ -374,6 +470,16 @@
         },
         "cases": {
           "oneOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }]
+        },
+        "case_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The cases' own times summed, in milliseconds."
+        },
+        "effective_width": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "How many cases ran at once on average: case_ms over wall_ms, to one decimal; null with no wall time."
         },
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "parts": {

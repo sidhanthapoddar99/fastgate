@@ -93,7 +93,7 @@ fn clock(at_ms: u64, entries: usize) -> Clock {
 }
 
 /// What one glimpse of the queue shows, each run with its target's name and usual time.
-fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, at_ms: u64) -> Look {
+pub(crate) fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, at_ms: u64) -> Look {
     let rows: Vec<Running> = snap
         .running
         .iter()

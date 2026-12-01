@@ -271,6 +271,7 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
             path.to_str().expect("UTF-8"),
             "--max-output",
             "4",
+            "--verbose",
         ],
         &[],
     );

@@ -18,7 +18,7 @@ pub(crate) fn rust_binary_id(krate: &str, name: &str, kind: &str) -> String {
 
 /// A case's stable ID within its target, such as `agent-gateway::manager tests::lease_expires`
 /// for nextest: the test program, a space, and the test's name.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct CaseId(pub String);
 
@@ -44,7 +44,7 @@ impl fmt::Display for CaseId {
 }
 
 /// What a runner says happened to a case. Budgets are judged later, from the case's own time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reported {
     Passed,
