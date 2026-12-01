@@ -588,10 +588,6 @@ fn createdb_is_exact_and_unmarked_extra_databases_are_kept(root: &Path) {
         .expect("clean up the fixture database");
     handout::drop(run_file, &privileged.name).expect("retire the case after its own cleanup");
     handout_phases(&session.file.cases_dir, &privileged.name);
-    let mut mgmt = session
-        .file
-        .management(privileged.shard)
-        .expect("management connection");
     let rows = mgmt
         .query("SELECT datname FROM pg_database WHERE datname = 'owned_extra'")
         .expect("database list");
@@ -600,8 +596,10 @@ fn createdb_is_exact_and_unmarked_extra_databases_are_kept(root: &Path) {
         ordinary.query("SELECT 1").is_ok(),
         "the other case remains usable"
     );
+    drop(mgmt);
     drop(ordinary);
-    assert!(session.close().failures.is_empty());
+    let closed = session.close();
+    assert!(closed.failures.is_empty(), "{:?}", closed.failures);
 }
 
 fn assert_isolated(
