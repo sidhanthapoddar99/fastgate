@@ -71,7 +71,10 @@ impl<'a> NextestRunner<'a> {
                 settings,
                 schedule: Schedule::Full,
             }),
-            RunKind::Command { .. } | RunKind::CargoTest(_) | RunKind::Parts(_) => None,
+            RunKind::Command { .. }
+            | RunKind::CargoTest(_)
+            | RunKind::Go(_)
+            | RunKind::Parts(_) => None,
         }
     }
 
