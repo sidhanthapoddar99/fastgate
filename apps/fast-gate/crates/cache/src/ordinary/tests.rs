@@ -162,6 +162,12 @@ fn a_traced_pass_checks_the_consuming_checkout() {
             .lookup(other.path(), "t", &selector(other.path()), SampleRate(0))
     };
     assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
+    assert!(
+        fixture
+            .results
+            .memo_path(other.path(), &selector(other.path()))
+            .is_file()
+    );
     fs::write(other.path().join("input"), "later data").unwrap();
     assert!(matches!(lookup(), Lookup::Miss(_)));
     fs::write(other.path().join("input"), "first data").unwrap();

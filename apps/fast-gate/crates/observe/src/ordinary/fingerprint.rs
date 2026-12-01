@@ -6,9 +6,17 @@ pub(super) struct Snapshot {
     pub(super) presence: Presence,
     pub(super) digest: [u8; 32],
     revision: Option<Revision>,
+    memo: Option<Memo>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct Memo {
+    revision: Revision,
+    owner: (u32, u32),
+    alias: Option<[u8; 32]>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Revision {
     dev: u64,
     ino: u64,
@@ -44,6 +52,19 @@ impl Revision {
 }
 
 impl Snapshot {
+    pub(super) fn hint(&self) -> Option<(&Memo, [u8; 32])> {
+        self.memo.as_ref().map(|memo| (memo, self.digest))
+    }
+
+    pub(super) fn stamp(self, path: PathBuf, kind: InputKind) -> InputStamp {
+        InputStamp {
+            path,
+            kind,
+            digest: self.digest,
+            memo: self.memo,
+        }
+    }
+
     pub(super) fn changed_since(&self, start: SystemTime) -> bool {
         let Ok(time) = start.duration_since(UNIX_EPOCH) else {
             return true;
@@ -58,6 +79,15 @@ impl Snapshot {
 }
 
 pub(super) fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<Snapshot> {
+    capture_with_memo(root, path, kind, None)
+}
+
+pub(super) fn capture_with_memo(
+    root: &Path,
+    path: &Path,
+    kind: InputKind,
+    hint: Option<(&Memo, [u8; 32])>,
+) -> io::Result<Snapshot> {
     if !path.is_absolute() || forbidden(path) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -69,21 +99,54 @@ pub(super) fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<S
                 presence: Presence::Missing,
                 digest: Sha256::digest(b"missing").into(),
                 revision: None,
+                memo: None,
             });
         }
         Err(why) => return Err(why),
     };
     let meta = fs::metadata(&real)?;
     let revision = Revision::from(&meta);
+    let relative = real.strip_prefix(root).ok();
+    let memo = if meta.is_file() && matches!(kind, InputKind::Content | InputKind::Executable) {
+        relative.map(|relative| Memo {
+            revision: revision.clone(),
+            owner: (meta.uid(), meta.gid()),
+            alias: (real != path)
+                .then(|| Sha256::digest(relative.as_os_str().as_encoded_bytes()).into()),
+        })
+    } else {
+        None
+    };
+    let digest = match hint {
+        Some((hint, digest)) if memo.as_ref() == Some(hint) => digest,
+        _ => hash_present(path, &real, relative, &meta, &revision, kind)?,
+    };
+    let tracks_directory = kind == InputKind::DirectoryListing;
+    Ok(Snapshot {
+        presence: Presence::Present,
+        digest,
+        revision: (!meta.is_dir() || tracks_directory).then_some(revision),
+        memo,
+    })
+}
+
+fn hash_present(
+    path: &Path,
+    real: &Path,
+    relative: Option<&Path>,
+    meta: &Metadata,
+    revision: &Revision,
+    kind: InputKind,
+) -> io::Result<[u8; 32]> {
     let mut hash = Sha256::new();
     hash.update(meta.mode().to_le_bytes());
     if real != path {
-        match real.strip_prefix(root) {
-            Ok(relative) => {
+        match relative {
+            Some(relative) => {
                 hash.update(b"relative\0");
                 hash.update(relative.as_os_str().as_encoded_bytes());
             }
-            Err(_) => {
+            None => {
                 hash.update(b"absolute\0");
                 hash.update(real.as_os_str().as_encoded_bytes());
             }
@@ -91,11 +154,11 @@ pub(super) fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<S
     }
     hash.update(meta.uid().to_le_bytes());
     hash.update(meta.gid().to_le_bytes());
-    let project = real.starts_with(root);
+    let project = relative.is_some();
     match (kind, meta.is_file(), meta.is_dir()) {
-        (InputKind::DirectoryListing, _, true) => listing(&mut hash, &real)?,
+        (InputKind::DirectoryListing, _, true) => listing(&mut hash, real)?,
         (InputKind::Executable | InputKind::Content, true, _) if project => {
-            content(&mut hash, &real, &revision)?;
+            content(&mut hash, real, revision)?;
         }
         (InputKind::Metadata, true, _) if project => hash.update(revision.size.to_le_bytes()),
         (InputKind::WorkingDirectory, _, true) | (InputKind::Content, _, true) => {}
@@ -103,15 +166,10 @@ pub(super) fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<S
         (_, true, _) => revision.add_identity(&mut hash),
         _ => return Err(io::ErrorKind::Unsupported.into()),
     }
-    if fs::canonicalize(path)? != real || Revision::from(&fs::metadata(&real)?) != revision {
+    if fs::canonicalize(path)? != real || Revision::from(&fs::metadata(real)?) != *revision {
         return Err(io::Error::other("input changed"));
     }
-    let tracks_directory = kind == InputKind::DirectoryListing;
-    Ok(Snapshot {
-        presence: Presence::Present,
-        digest: hash.finalize().into(),
-        revision: (!meta.is_dir() || tracks_directory).then_some(revision),
-    })
+    Ok(hash.finalize().into())
 }
 
 fn content(hash: &mut Sha256, path: &Path, before: &Revision) -> io::Result<()> {
@@ -183,6 +241,48 @@ fn listing(hash: &mut Sha256, path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unchanged_stat_uses_the_memo_but_same_size_replacements_are_rehashed() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let path = root.join("input");
+        fs::write(&path, "before").unwrap();
+        let stamp = capture(&root, &path, InputKind::Content).unwrap();
+        let memo = stamp.memo.as_ref().unwrap();
+        let hint = Some((memo, [42; 32]));
+        let check = || capture_with_memo(&root, &path, InputKind::Content, hint).unwrap();
+        assert_eq!(check().digest, [42; 32]);
+
+        let substitute = root.join("substitute");
+        fs::write(&substitute, "change").unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        File::open(&substitute)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        fs::rename(substitute, &path).unwrap();
+        let changed = check().digest;
+        assert_ne!(changed, [42; 32]);
+        assert_ne!(changed, stamp.digest);
+    }
+
+    #[test]
+    fn redirecting_an_alias_to_a_new_name_for_the_same_inode_rechecks_the_digest() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let link = root.join("link");
+        fs::write(root.join("first"), "same bytes").unwrap();
+        fs::hard_link(root.join("first"), root.join("second")).unwrap();
+        symlink("first", &link).unwrap();
+        let stamp = capture(&root, &link, InputKind::Content).unwrap();
+        fs::remove_file(&link).unwrap();
+        symlink("second", &link).unwrap();
+        let current = capture_with_memo(&root, &link, InputKind::Content, stamp.hint()).unwrap();
+        assert_ne!(current.digest, stamp.digest);
+    }
 
     #[test]
     fn the_working_bytes_use_gits_blob_framing() {

@@ -5,6 +5,7 @@ use rustix::fs::{CWD, Mode, OFlags, openat};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    cmp::Ordering,
     collections::BTreeMap,
     fs::{self, File, Metadata},
     io::{self, Read},
@@ -14,16 +15,26 @@ use std::{
 };
 
 mod fingerprint;
-use fingerprint::{Snapshot, capture};
+use fingerprint::{Memo, Snapshot, capture, capture_with_memo};
 
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct InputStamp {
     path: PathBuf,
     kind: InputKind,
     digest: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memo: Option<Memo>,
 }
 
 impl InputStamp {
+    pub fn key(&self) -> (&Path, InputKind) {
+        (&self.path, self.kind)
+    }
+
+    pub fn same_revision(&self, other: &Self) -> bool {
+        self.memo == other.memo
+    }
+
     /// Keep checkout paths relative so a pass can be checked in the consuming worktree.
     pub fn relative_to(mut self, root: &Path) -> Self {
         if let Ok(relative) = self.path.strip_prefix(root) {
@@ -38,6 +49,26 @@ impl InputStamp {
 
     pub(crate) fn identity(&self) -> (PathBuf, InputKind) {
         (self.path.clone(), self.kind)
+    }
+}
+
+impl PartialEq for InputStamp {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for InputStamp {}
+
+impl PartialOrd for InputStamp {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for InputStamp {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.key(), self.digest).cmp(&(other.key(), other.digest))
     }
 }
 
@@ -122,16 +153,12 @@ impl Observing {
             .into_iter()
             .map(|((path, kind), before)| {
                 crate::probe::remaining(until).map_err(|_| Unkeyable::FinalizationTimedOut)?;
-                let after = capture(&self.root, &path, kind)
+                let after = capture_with_memo(&self.root, &path, kind, before.hint())
                     .map_err(|_| refusal("a traced input could not be rechecked"))?;
                 if before != after {
                     return Err(refusal("a traced input changed while the command ran"));
                 }
-                Ok(InputStamp {
-                    path,
-                    kind,
-                    digest: after.digest,
-                })
+                Ok(after.stamp(path, kind))
             })
             .collect()
     }
@@ -140,20 +167,43 @@ impl Observing {
 /// Sample one input from a declared set using the same fingerprint as the ordinary recorder.
 /// The inventory resolves the project root once before it samples its paths.
 pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result<InputStamp> {
-    let digest = capture(root, &path, kind)?.digest;
-    Ok(InputStamp { path, kind, digest })
+    recheck_input(root, path, kind, None)
+}
+
+/// Reuse a prior content digest only for the same input and matching kernel revision.
+pub fn recheck_input(
+    root: &Path,
+    path: PathBuf,
+    kind: InputKind,
+    prior: Option<&InputStamp>,
+) -> io::Result<InputStamp> {
+    let expected = path.strip_prefix(root).unwrap_or(&path);
+    let hint = prior
+        .filter(|input| input.kind == kind && (input.path == expected || input.path == path))
+        .and_then(|input| input.memo.as_ref().map(|memo| (memo, input.digest)));
+    capture_with_memo(root, &path, kind, hint).map(|checked| checked.stamp(path, kind))
+}
+
+pub fn refresh_inputs(root: &Path, inputs: &mut [InputStamp], until: Instant) -> Option<bool> {
+    let root = root.canonicalize().ok()?;
+    if inputs.is_empty() {
+        return None;
+    }
+    let mut updated = false;
+    for input in inputs {
+        crate::probe::remaining(until).ok()?;
+        let current = recheck_input(&root, root.join(&input.path), input.kind, Some(input)).ok()?;
+        if current.digest != input.digest {
+            return None;
+        }
+        updated |= !input.same_revision(&current);
+        input.memo = current.memo;
+    }
+    Some(updated)
 }
 
 pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool {
-    let Ok(root) = root.canonicalize() else {
-        return false;
-    };
-    !inputs.is_empty()
-        && inputs.iter().all(|input| {
-            Instant::now() < until
-                && capture(&root, &root.join(&input.path), input.kind)
-                    .is_ok_and(|current| current.digest == input.digest)
-        })
+    refresh_inputs(root, &mut inputs.to_vec(), until).is_some()
 }
 
 pub(crate) fn ignored(path: &Path) -> bool {

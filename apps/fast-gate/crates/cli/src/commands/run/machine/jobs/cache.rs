@@ -18,6 +18,7 @@ struct Recording {
     results: Results,
     selector: String,
     sampled: Option<String>,
+    miss: Option<&'static str>,
     declared: Option<Declared>,
 }
 
@@ -72,10 +73,13 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
                     record: Some(record),
                 })
             }
-            Lookup::Miss(_) => Plan::Run(Pending {
-                note: None,
-                record: Some(record),
-            }),
+            Lookup::Miss(why) => {
+                record.miss = Some(why);
+                Plan::Run(Pending {
+                    note: None,
+                    record: Some(record),
+                })
+            }
             Lookup::Disabled => {
                 unkeyable("a sampled verdict disagreed, so the target's cache is disabled".into())
             }
@@ -108,15 +112,18 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
         if crate::commands::run::ordinary_cache::declared(loaded, target)
             || results.trace_incomplete(&traced)
         {
-            let declared = Declared::start(loaded, target, &environment).map_err(|why| why.0)?;
             let selector = results.selector(
                 &loaded.root,
                 &repo.prefix,
                 target,
                 ["declared", &settings],
-                environment,
+                environment.clone(),
             );
-            let lookup = results.lookup_declared(target, &selector, rate, declared.inputs());
+            let prior = results.prior_inputs(&loaded.root, &selector);
+            let declared =
+                Declared::start(loaded, target, &environment, prior).map_err(|why| why.0)?;
+            let lookup =
+                results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
             (selector, Some(declared), lookup)
         } else {
             let lookup = results.lookup(&loaded.root, target, &traced, rate);
@@ -127,6 +134,7 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             results,
             selector,
             sampled: None,
+            miss: None,
             declared,
         },
         lookup,
@@ -217,7 +225,11 @@ impl Recording {
         match saved {
             Ok(()) => (
                 Decision::Miss,
-                format!("ran and saved a {} passing result", self.label()),
+                format!(
+                    "{}. Ran and saved a {} passing result",
+                    self.miss.unwrap_or("cache miss"),
+                    self.label()
+                ),
             ),
             Err(why) => (Decision::Unkeyable, why),
         }

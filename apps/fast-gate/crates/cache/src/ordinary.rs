@@ -3,7 +3,7 @@
 use crate::{Unkeyable, engine_digest, key::feed};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 use fast_gate_observe::{
-    ordinary::{InputStamp, inputs_match},
+    ordinary::{InputStamp, refresh_inputs},
     probe,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -17,6 +17,7 @@ use std::{
 };
 
 mod recipe;
+mod stat_memo;
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -113,21 +114,44 @@ impl Results {
 
     pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
         let until = Instant::now() + Duration::from_millis(650);
-        let root = root.to_owned();
-        self.lookup_verified(target, selector, sample, move |inputs| {
-            probe::within(until, move || inputs_match(&root, &inputs, until)).unwrap_or(false)
+        self.lookup_verified(target, selector, sample, |saved| {
+            let mut inputs = self.with_memo(root, selector, saved);
+            let checkout = root.to_owned();
+            let check = probe::within(until, move || {
+                refresh_inputs(&checkout, &mut inputs, until).map(|changed| (changed, inputs))
+            });
+            if let Ok(Some((changed, inputs))) = check {
+                if changed {
+                    self.keep_memo(root, selector, &inputs);
+                }
+                true
+            } else {
+                false
+            }
         })
     }
 
     pub fn lookup_declared(
         &self,
+        root: &Path,
         target: &str,
         selector: &str,
         sample: SampleRate,
         current: &[InputStamp],
     ) -> Lookup {
-        self.lookup_verified(target, selector, sample.for_declared(), |inputs| {
-            inputs == current
+        self.lookup_verified(target, selector, sample.for_declared(), |saved| {
+            if saved != current {
+                return false;
+            }
+            let prior = self.with_memo(root, selector, saved);
+            if prior
+                .iter()
+                .zip(current)
+                .any(|(left, right)| !left.same_revision(right))
+            {
+                self.keep_memo(root, selector, current);
+            }
+            true
         })
     }
 
