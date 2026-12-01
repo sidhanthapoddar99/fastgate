@@ -128,7 +128,9 @@ for (const [name, setting, merge, route, record, jqWorks, code, cached] of [
       );
       expect(result.code, result.stderr).toBe(code);
       if (cached) {
-        const [flag, config, verb] = result.stdout.trimEnd().split("\n");
+        const args = result.stdout.trimEnd().split("\n");
+        expect(args).toHaveLength(3);
+        const [flag, config, verb] = args;
         expect([flag, verb]).toEqual(["--config", "test"]);
         expect(JSON.parse(config.split(".runner=")[1])).toEqual([
           join(checkout, "cargo"), "__ctl-test-cache", "fast-gate", "--",
