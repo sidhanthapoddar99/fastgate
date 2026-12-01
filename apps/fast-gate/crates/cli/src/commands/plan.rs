@@ -70,8 +70,8 @@ pub const SPEC: Spec = Spec {
 /// The command's long help.
 const ABOUT: &str = "Show the targets a run would check, each with the reasons that chose it (the changed \
     path, the rule with its place in the file, the owner and each `reaches` step), its \
-    tier and its last time. Without --changed, the full run: every default target. Reads \
-    only: nothing runs and nothing is written.";
+    tier and its last time. Cargo metadata can add Rust targets the rules miss. Without --changed, \
+    the full run: every default target. No test or check target runs.";
 
 fn command() -> Command {
     Command::new("plan")
@@ -197,12 +197,13 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
     let (plan, header) = if let Some(file) = m.get_one::<PathBuf>("paths-from") {
         let changes = paths_from(&loaded.root, file)?;
         let header = format!("for the paths in {}", file.display());
-        (select(compiled, &changes)?, header)
+        let plan = for_rung(compiled, select(compiled, &changes)?, rung(m))?;
+        (selection::cargo::widen(loaded, &changes, None, plan, rung(m)), header)
     } else {
-        (full(compiled)?, "with no change set".to_owned())
+        (for_rung(compiled, full(compiled)?, rung(m))?, "with no change set".to_owned())
     };
     Ok(Made {
-        plan: for_rung(compiled, plan, rung(m))?,
+        plan,
         header,
         base: None,
         skipped_untracked: None,
@@ -270,12 +271,13 @@ pub(crate) fn changed(
         fast_gate_select::for_changed_link(compiled, &changes, rung, link)?
     } else {
         let inputs = selection::inputs::unverified(loaded, &repo, &changes);
-        fast_gate_select::for_rung_with_inputs(
+        let plan = fast_gate_select::for_rung_with_inputs(
             compiled,
             select(compiled, &changes)?,
             rung,
             &inputs,
-        )?
+        )?;
+        selection::cargo::widen(loaded, &changes, Some(&repo.top), plan, rung)
     };
     Ok(Made {
         plan,
@@ -311,6 +313,11 @@ fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
 fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
     let plan = for_rung(compiled, explain(compiled, place)?, rung)?;
+    let changes = match place {
+        Place::Inside(path) => Changes { paths: vec![path.clone()], outside: Vec::new() },
+        Place::Outside(path) => Changes { paths: Vec::new(), outside: vec![path.clone()] },
+    };
+    let plan = selection::cargo::widen(loaded, &changes, None, plan, rung);
     let (times, warnings) = times_of(loaded, &plan);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
