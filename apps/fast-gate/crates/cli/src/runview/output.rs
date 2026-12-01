@@ -95,6 +95,11 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
     for t in &s.report.targets {
         let c = counts(s.report, t);
         total.add(c);
+        if s.explain_cache {
+            for seed in &t.build_seed {
+                let _ = writeln!(body, "  build seed {} — {seed}", t.name);
+            }
+        }
         if !s.quiet {
             body.push_str(&target_line(t, c));
             for part in &t.parts {
@@ -303,6 +308,9 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
+    if !t.build_seed.is_empty() {
+        doc["build_seed"] = json!(t.build_seed);
+    }
     let cpu = t.busy.map(|b| whole_ms(b.cpu));
     busy_fields(
         &mut doc,

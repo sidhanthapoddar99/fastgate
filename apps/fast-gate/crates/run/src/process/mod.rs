@@ -180,6 +180,10 @@ impl Launcher {
         self
     }
 
+    pub(crate) fn seed_environment(&self) -> Option<&BTreeMap<String, String>> {
+        (!self.isolated && !self.explicit && self.writes.is_none()).then_some(&self.env)
+    }
+
     pub fn log_path(&self) -> &Path {
         &self.log_path
     }
