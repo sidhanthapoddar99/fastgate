@@ -161,6 +161,7 @@ impl Stream {
             retain(retention, &mut doc, &mut printed, self.live.mode);
         }
         state.progress.describe(&mut doc, elapsed_ms);
+        agree_with_exit(&mut doc, printed.exit);
         let fault = written.log_fault.as_deref().or(state.progress.log_fault());
         let kept = log::keep(
             written.log,
@@ -282,6 +283,15 @@ impl Live {
     }
 }
 
+/// The document says what the process returns, whatever path built it, because it becomes the
+/// printed report, `report.json` and the log, and none may say green for a run that was not.
+fn agree_with_exit(doc: &mut Value, exit: u8) {
+    if doc.is_object() {
+        doc["ok"] = json!(exit == 0);
+        doc["exit_code"] = json!(exit);
+    }
+}
+
 fn unreadable(printed: &mut Printed) -> Value {
     use fast_gate_diag::{Diagnostic, codes::cli as code};
     let failed = emit::failed(
@@ -317,3 +327,6 @@ fn retain(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

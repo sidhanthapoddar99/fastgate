@@ -11,10 +11,21 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Seen {
-    Start { target: String },
-    Around { target: String },
+    /// A target, or one part of it, started.
+    Start {
+        target: String,
+        part: Option<String>,
+    },
+    /// The first failure's neighbourhood started, in a target or one part of it.
+    Around {
+        target: String,
+        part: Option<String>,
+    },
     Case(Box<CaseSeen>),
-    End { target: String, status: Ended },
+    End {
+        target: String,
+        status: Ended,
+    },
 }
 
 /// One case that ended, as shown: its ID is masked as in the logs.
@@ -79,11 +90,13 @@ impl Seen {
     /// allows. `rerun` is how the run was started, for the failure's rerun command.
     pub fn of(event: Event<'_>, rerun: &str, failures: bool) -> Self {
         match event {
-            Event::Start(name) => Self::Start {
-                target: name.into(),
+            Event::Start { target, part } => Self::Start {
+                target: target.into(),
+                part: part.map(str::to_owned),
             },
-            Event::Around(name) => Self::Around {
-                target: name.into(),
+            Event::Around { target, part } => Self::Around {
+                target: target.into(),
+                part: part.map(str::to_owned),
             },
             Event::End(name, status) => Self::End {
                 target: name.into(),

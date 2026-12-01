@@ -342,20 +342,7 @@ fn record_status(
     diag: Option<Diagnostic>,
 ) -> Result<Outcome, Failure> {
     let mut printed = emit::result(ctx.json, "run", Ok(outcome));
-    printed.exit = exit;
-    if ctx.json {
-        let mut doc: serde_json::Value =
-            serde_json::from_str(&printed.stdout).map_err(output_fault)?;
-        doc["ok"] = false.into();
-        doc["exit_code"] = exit.into();
-        reports::append_warnings(&mut doc, &mut printed.stderr, diag.into_iter().collect())?;
-        printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
-        printed.stderr.clear();
-    } else if let Some(diag) = diag {
-        printed
-            .stderr
-            .push_str(&fast_gate_diag::render::text(&diag));
-    }
+    reports::not_green(&mut printed, ctx.json, exit, diag)?;
     Ok(Outcome::supervised(printed))
 }
 

@@ -137,27 +137,35 @@ impl Channel {
         self.bytes.len() <= FRAME_LIMIT
     }
 
+    /// Whether this channel's job may report `seen`: every observation names one of its targets,
+    /// and a job for one part reports only that part, because a worker that names another target
+    /// or part would move the foreground's view of work it does not run.
+    fn owns(&self, seen: &Seen) -> bool {
+        let owned = |target: &str| self.targets.iter().any(|t| t == target);
+        let in_part = |part: Option<&String>| self.part.is_none() || part == self.part.as_ref();
+        match seen {
+            Seen::Case(case) => {
+                owned(&case.target)
+                    && in_part(case.part.as_ref())
+                    && case.failure.as_ref().is_none_or(|f| {
+                        f.target == case.target && f.status == fast_gate_run::CaseStatus::Failed
+                    })
+            }
+            Seen::Start { target, part } | Seen::Around { target, part } => {
+                owned(target) && in_part(part.as_ref())
+            }
+            Seen::End { target, .. } => owned(target),
+        }
+    }
+
     fn accept_line(&self, line: &[u8]) -> bool {
         let Ok(event) = serde_json::from_slice::<Observation>(line) else {
             return false;
         };
-        let owned = |target: &str| self.targets.iter().any(|t| t == target);
         let fits = event.version == VERSION
             && event.run == self.run
-            && self
-                .part
-                .as_ref()
-                .is_none_or(|part| event.part.as_ref() == Some(part))
-            && match &event.seen {
-                Seen::Case(case) => {
-                    owned(&case.target)
-                        && case.failure.as_ref().is_none_or(|f| {
-                            f.target == case.target && f.status == fast_gate_run::CaseStatus::Failed
-                        })
-                }
-                Seen::End { target, .. } => owned(target),
-                Seen::Start { .. } | Seen::Around { .. } => true,
-            };
+            && event.part == self.part
+            && self.owns(&event.seen);
         if fits {
             self.live.observe(Some(&event.run), event.seen);
         }

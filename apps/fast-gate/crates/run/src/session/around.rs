@@ -69,7 +69,10 @@ pub(super) fn after(
     };
     phase.advance(Move::Investigate(stop));
     if !cases.is_empty() {
-        progress(Event::Around(ctx.target));
+        progress(Event::Around {
+            target: ctx.target,
+            part: None,
+        });
         let around = judged(ctx, watch, None, Schedule::Around(&cases), phase, progress);
         let Phase::Around(stop) = phase else {
             unreachable!("the neighbourhood runs without stopping");

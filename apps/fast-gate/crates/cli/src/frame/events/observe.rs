@@ -150,14 +150,20 @@ impl Live {
         }
         state.progress.news = Some(now);
         match seen {
-            Seen::Start { target } => {
+            Seen::Start { target, part } => {
                 self.update(&mut state, |m| m.start(&target, now));
                 self.announce(&mut state, now);
-                self.log(now, format!("start {target}"));
-                self.terminal(&state, format!("run  {target}"));
+                self.log(now, format!("start {}", named(&target, part.as_deref())));
+                self.terminal(
+                    &state,
+                    format!("run  {}", part.as_deref().unwrap_or(&target)),
+                );
             }
-            Seen::Around { target } => {
-                let text = format!("around the first failure in {target}");
+            Seen::Around { target, part } => {
+                let text = format!(
+                    "around the first failure in {}",
+                    named(&target, part.as_deref())
+                );
                 self.log(now, text.clone());
                 self.terminal(&state, text);
             }
@@ -249,6 +255,11 @@ impl Live {
             self.enqueue(Line::Text(format!("{text}\n")));
         }
     }
+}
+
+/// `target`, or `target part` for one part of it.
+fn named(target: &str, part: Option<&str>) -> String {
+    part.map_or_else(|| target.to_owned(), |part| format!("{target} {part}"))
 }
 
 /// A line the writer adds on its own clock: the log's progress at most once a second while news
