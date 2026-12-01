@@ -150,16 +150,29 @@ fn a_target_cannot_override_its_lease_width() {
 }
 
 #[test]
-fn a_prepare_step_cannot_override_its_lease_width() {
-    let config = format!(
-        "{TARGET_ONLY}needs = ['prepare']\n[step.prepare]\ncommand = ['true']\nenv.FASTGATE_LEASE_THREADS = '9'\n"
-    );
-    let diagnostics = errors(&[("fast-gate.toml", &config)]);
-    assert!(
-        places(&diagnostics)
-            .iter()
-            .any(|(_, _, _, key)| key == "step.prepare.env.FASTGATE_LEASE_THREADS")
-    );
+fn neither_a_target_nor_prepare_can_override_lease_bindings() {
+    let bindings = [
+        "FASTGATE_LEASE",
+        "FASTGATE_LEASE_THREADS",
+        "FASTGATE_LEASE_MEMORY",
+        "FASTGATE_LEASE_SLOTS",
+        "FASTGATE_LEASE_FUTURE",
+    ];
+    let env = bindings
+        .map(|key| format!("env.{key} = 'forged'\n"))
+        .concat();
+    let config =
+        format!("{TARGET_ONLY}needs = ['prepare']\n{env}[step.prepare]\ncommand = ['true']\n{env}");
+    let invalid = places(&errors(&[("fast-gate.toml", &config)]));
+    for location in ["target.t.env", "step.prepare.env"] {
+        for key in bindings {
+            let path = format!("{location}.{key}");
+            assert!(
+                invalid.iter().any(|(_, _, _, key)| *key == path),
+                "{invalid:?}"
+            );
+        }
+    }
 }
 
 #[test]

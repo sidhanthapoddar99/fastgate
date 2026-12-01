@@ -56,6 +56,7 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
     }
     let run = &work.loaded.config.runs[name];
     let case = match &run.kind {
+        RunKind::Command { .. } if work.filter.is_some() => return None,
         RunKind::Command {
             threads: Some(width),
             junit,
@@ -593,7 +594,9 @@ impl Driver<'_, '_> {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
             if let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate) {
-                request.ask.memory = request.ask.memory.max(estimate.memory);
+                self.queue
+                    .raise_memory_from_history(&mut request, estimate.memory)
+                    .map_err(queue_fault)?;
             }
         }
         if let Some(warning) = self
@@ -739,12 +742,16 @@ impl Driver<'_, '_> {
             }
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
+        let name = prepared.plan.part.as_ref().unwrap_or(&prepared.plan.target);
+        let whole_command = work.filter.is_none()
+            && matches!(work.loaded.config.runs[name].kind, RunKind::Command { .. });
         Ok(Leaf {
             run: prepared.run,
             target: prepared.plan.target,
             part: prepared.plan.part,
             report: prepared.report,
             history: prepared.history,
+            whole_command,
             retired,
             interrupted: self.interrupt.requested(),
             warnings: prepared.warnings,
@@ -803,6 +810,7 @@ struct Leaf {
     part: Option<String>,
     report: File,
     history: Option<WorkloadHistory>,
+    whole_command: bool,
     retired: RetiredJob,
     interrupted: bool,
     warnings: Vec<Diagnostic>,
@@ -851,7 +859,7 @@ impl Leaf {
         let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;
         packet.observe(ctx);
-        record_verified(self.history, measured, &job, &packet);
+        record_verified(self.history, self.whole_command, measured, &job, &packet);
         if packet.has_target() {
             Ok(LeafOutcome::Report(packet))
         } else {
@@ -862,13 +870,14 @@ impl Leaf {
 
 fn record_verified(
     history: Option<WorkloadHistory>,
+    whole_command: bool,
     measured: Option<MeasuredRun>,
     job: &fast_gate_queue::jobs::lifecycle::Job,
     packet: &reports::Packet,
 ) {
     if let (Some(history), Some(measured), Some(Verdict::Pass)) = (history, measured, job.result())
         && packet.exit == 0
-        && packet.worker.document["cases"]["selected"] == 1
+        && (whole_command || packet.worker.document["cases"]["selected"] == 1)
     {
         let _ = history.record_pass(measured, None);
     }

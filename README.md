@@ -67,8 +67,8 @@ The queue supplies `FASTGATE_LEASE_THREADS` from the verified lease. Set
 run shares a wider lease. The queue supplies the same width to
 `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `RUST_TEST_THREADS`,
 `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL` unless the target
-sets a value explicitly. Targets and prepare steps cannot set
-`FASTGATE_LEASE_THREADS` in their configuration. A nested run refuses a command
+sets a value explicitly. Targets and prepare steps reserve environment names
+beginning with `FASTGATE_LEASE` for the queue. A nested run refuses a command
 that needs more CPUs than its enclosing lease holds. The command can size its own workers
 with `bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`. With a
 strict target environment, list the variable in `audit.environment`.

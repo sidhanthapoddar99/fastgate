@@ -100,7 +100,11 @@ fn measured_work_peaks(sample: &Sample) -> Vec<u64> {
 
 fn work_history(sample: &Sample) -> PathBuf {
     let peaks = sample.home.path().join("fastgate/queue/v1/peaks");
-    let project = fs::read_dir(peaks).unwrap().next().unwrap().unwrap();
+    let project = fs::read_dir(peaks)
+        .unwrap()
+        .next()
+        .expect("a verified command saved its project workload history")
+        .unwrap();
     let history = fs::read_dir(project.path())
         .unwrap()
         .map(|entry| entry.unwrap())
@@ -118,17 +122,9 @@ fn command_memory_follows_only_matching_width_history_and_still_fits_the_cap() {
     if crate::common::guard_off() {
         return;
     }
-    let sample = crate::queue::sample();
-    let reserve = crate::queue::GLOBAL.replace("99%", "0%");
-    fs::write(sample.home.path().join("fastgate/config.toml"), reserve).unwrap();
+    let sample = width_sample();
     assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
-    let path = work_history(&sample);
-    let mut history: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(history["runs"].as_array().unwrap().len(), 1);
-    // Seed a deterministic peak above the fixture's cold ask. The test need not allocate RAM.
-    history["runs"][0]["peak"] = json!(600 * MIB);
-    fs::write(path, serde_json::to_vec(&history).unwrap()).unwrap();
-
+    seed_peak(&sample);
     assert_eq!(command_grant(&sample, 1, "", 1024), 750 * MIB);
     assert_eq!(command_grant(&sample, 3, "", 1024), 512 * MIB);
     assert_eq!(
@@ -136,6 +132,92 @@ fn command_memory_follows_only_matching_width_history_and_still_fits_the_cap() {
         512 * MIB
     );
     assert_eq!(command_grant(&sample, 1, "", 640), 640 * MIB);
+}
+
+#[test]
+fn a_whole_junit_command_learns_from_a_pass_with_multiple_report_rows() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = width_sample();
+    let script = r#"
+echo "$FASTGATE_LEASE_MEMORY" > granted-memory
+printf '%s\n' '<testsuite name="bun"><testcase name="first" time="0.001"/><testcase name="second" time="0.001"/></testsuite>' > "$FASTGATE_JUNIT"
+"#;
+    fs::write(sample.dir.path().join("junit-fixture"), script).unwrap();
+    let config = r#"
+[share]
+memory = "1024MiB"
+[target.work]
+runner = "command"
+threads = 3
+junit = true
+command = ["sh", "-ec", "exec sh junit-fixture"]
+"#;
+    fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
+    let (cold, code) = run_command(&sample, "work");
+    assert_eq!(code, 0, "{cold}");
+    assert_eq!(cold["cases"]["passed"], 2, "{cold}");
+    assert_eq!(granted_memory(&sample), 512 * MIB);
+    seed_peak(&sample);
+    let (warm, code) = run_command(&sample, "work");
+    assert_eq!(code, 0, "{warm}");
+    assert_eq!(warm["cases"]["passed"], 2, "{warm}");
+    assert_eq!(granted_memory(&sample), 750 * MIB);
+}
+
+#[test]
+fn learned_memory_fits_an_independently_charged_child_to_its_parent() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = width_sample();
+    assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
+    seed_peak(&sample);
+    let path = sample.dir.path().join("fast-gate.toml");
+    let config = fs::read_to_string(&path)
+        .unwrap()
+        .replace("1024MiB", "640MiB");
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    fs::write(
+        path,
+        format!(
+            r#"{config}
+[target.outer]
+runner = "command"
+threads = 2
+command = ["sh", "-ec", 'exec "$1" run work --json > nested.json', "fixture", {bin:?}]
+"#
+        ),
+    )
+    .unwrap();
+    fs::remove_file(sample.dir.path().join("granted-memory")).unwrap();
+    let (outer, code) = run_command(&sample, "outer");
+    let nested: Value =
+        serde_json::from_slice(&fs::read(sample.dir.path().join("nested.json")).unwrap()).unwrap();
+    assert_eq!(code, 0, "outer {outer}\nnested {nested}");
+    assert_eq!(nested["verdict"]["state"], "green", "{nested}");
+    let grant = granted_memory(&sample);
+    assert!(
+        grant > 128 * MIB && grant < 512 * MIB,
+        "child grant {grant}"
+    );
+}
+
+fn width_sample() -> Sample {
+    let sample = crate::queue::sample();
+    let reserve = crate::queue::GLOBAL.replace("99%", "0%");
+    fs::write(sample.home.path().join("fastgate/config.toml"), reserve).unwrap();
+    sample
+}
+
+fn seed_peak(sample: &Sample) {
+    let path = work_history(sample);
+    let mut history: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(history["runs"].as_array().unwrap().len(), 1);
+    // Seed a deterministic peak the second ask must exceed without allocating fixture RAM.
+    history["runs"][0]["peak"] = json!(600 * MIB);
+    fs::write(path, serde_json::to_vec(&history).unwrap()).unwrap();
 }
 
 fn command_grant(sample: &Sample, width: u32, tool_override: &str, cap_mib: u64) -> u64 {
@@ -153,14 +235,25 @@ command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_MEMORY" > granted-memory']
 "#
     );
     fs::write(root.join("fast-gate.toml"), config).unwrap();
+    let (doc, code) = run_command(sample, "work");
+    assert_eq!(code, 0, "{doc}");
+    granted_memory(sample)
+}
+
+fn run_command(sample: &Sample, target: &str) -> (Value, i32) {
     let out = sample
         .command()
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-        .args(["run", "work", "--json"])
+        .args(["run", target, "--json"])
         .output()
         .unwrap();
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    fs::read_to_string(root.join("granted-memory"))
+    let doc = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", stdout(&out)));
+    (doc, code(&out))
+}
+
+fn granted_memory(sample: &Sample) -> u64 {
+    fs::read_to_string(sample.dir.path().join("granted-memory"))
         .unwrap()
         .trim()
         .parse()

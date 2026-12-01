@@ -935,7 +935,7 @@ impl Leaf {
                 let job = self.retired.finish(reports::verdict(&packet))?;
                 let packet = packet?;
                 packet.observe(ctx);
-                super::record_verified(self.history, measured, &job, &packet);
+                super::record_verified(self.history, self.whole_command, measured, &job, &packet);
                 return Ok(Settled::Judged(Box::new(packet)));
             }
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),
