@@ -1,7 +1,7 @@
 //! Read-only process membership of a cgroup tree.
 
-use super::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
-use crate::bounded_io::{self, MonotonicDeadline};
+use crate::bounded_io;
+use fast_gate_process::cgroup::unlink::{self, read_unlinked};
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -10,10 +10,6 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::time::Duration;
-
-const UNLINK_GRACE: Duration = Duration::from_millis(200);
-const UNLINK_POLL: Duration = Duration::from_millis(1);
 
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -89,25 +85,17 @@ fn collected(
     name: &Path,
     probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> bool {
-    if !matches!(error, Some(Errno::NODEV | Errno::NOENT)) {
-        return false;
-    }
-    // The kernel removes cgroup.procs before it unlinks the directory.
-    let end = bounded_io::effective_cutoff(
-        MonotonicDeadline::after(UNLINK_GRACE).expect("cgroup unlink grace"),
-    );
-    !end.expired()
-        && await_unlinked(
-            || probe(group),
-            || retry_before(|| end.remaining(), UNLINK_POLL),
-        )
-        .unwrap_or(false)
-        && !end.expired()
-        && matches!(
-            fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW),
-            Err(Errno::NOENT)
-        )
-        && !end.expired()
+    unlink::collected(
+        error,
+        bounded_io::call_cutoff(),
+        || probe(group),
+        || {
+            matches!(
+                fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW),
+                Err(Errno::NOENT)
+            )
+        },
+    )
 }
 
 fn walk_children(
@@ -144,6 +132,8 @@ fn walk_children(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bounded_io::MonotonicDeadline;
+    use std::time::Duration;
 
     #[test]
     fn a_tree_that_is_gone_holds_nothing_and_one_that_cannot_be_read_is_an_error() {

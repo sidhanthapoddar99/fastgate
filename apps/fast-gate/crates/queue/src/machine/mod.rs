@@ -144,7 +144,7 @@ pub(crate) fn usage_from_pin(group: &rustix::fd::OwnedFd) -> Option<Usage> {
     let group = group.try_clone().ok()?;
     crate::bounded_io::with_deadline(move || {
         Ok(usage_with(|name| {
-            fast_gate_process::cgroup::retirement_file(&group, name)
+            crate::bounded_io::retirement_file(&group, name)
                 .ok()
                 .flatten()
         }))

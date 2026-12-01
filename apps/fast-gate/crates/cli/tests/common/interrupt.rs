@@ -140,7 +140,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
 }
 
 fn await_empty_linked_slice(dir: &Path) {
-    use fast_gate_process::cgroup::retirement_file;
+    use fast_gate_process::{cgroup::retirement_file, deadline::MonotonicDeadline};
     use rustix::fs::{Mode, OFlags};
 
     let pin = rustix::fs::open(
@@ -151,8 +151,9 @@ fn await_empty_linked_slice(dir: &Path) {
     .expect("refused slice remains linked");
     // The startup acknowledgement can arrive while the supervisor is still exiting.
     let deadline = Instant::now() + Duration::from_secs(60);
+    let cutoff = MonotonicDeadline::from_instant(deadline).expect("counter cutoff");
     loop {
-        let events = retirement_file(&pin, "cgroup.events")
+        let events = retirement_file(&pin, "cgroup.events", cutoff)
             .expect("read refused slice population")
             .expect("refused slice remains linked");
         if events.lines().any(|line| line == "populated 0") {

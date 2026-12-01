@@ -304,6 +304,10 @@ fn fixture_name(root: &Path) -> String {
     )
 }
 
+fn counter_cutoff() -> crate::deadline::MonotonicDeadline {
+    crate::deadline::MonotonicDeadline::after(Duration::from_secs(2)).expect("counter cutoff")
+}
+
 #[test]
 fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
     use std::io::Read;
@@ -312,7 +316,8 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
     let owned = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
     let pin = owned.0.pin.as_ref().expect("verified group");
     let unavailable = || Err::<String, io::Error>(rustix::io::Errno::NODEV.into());
-    let error = cgroup::retirement_read(pin, unavailable).expect_err("linked group is unknown");
+    let error = cgroup::retirement_read(pin, counter_cutoff(), unavailable)
+        .expect_err("linked group is unknown");
     assert_eq!(
         error.raw_os_error(),
         Some(rustix::io::Errno::NODEV.raw_os_error())
@@ -322,7 +327,7 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
     assert!(cgroup::unlinked(pin));
     let mut number = String::new();
     {
-        let result = cgroup::retirement_read(pin, || {
+        let result = cgroup::retirement_read(pin, counter_cutoff(), || {
             let error = count
                 .read_to_string(&mut number)
                 .expect_err("retired counter");
@@ -351,7 +356,8 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
         .manager_fields(deadline)
         .expect("manager fields");
     let id = client::property(&fields, "InvocationID").expect("bound invocation");
-    let events = cgroup::retirement_file(pin, "cgroup.events").expect("live cgroup");
+    let events =
+        cgroup::retirement_file(pin, "cgroup.events", counter_cutoff()).expect("live cgroup");
     assert!(events.is_some_and(|events| events.lines().any(|line| line == "populated 0")));
     let object = retire_unit::object(id, deadline).expect("invocation-addressed unit");
     let submitted = retire_unit::retire_object_with(
