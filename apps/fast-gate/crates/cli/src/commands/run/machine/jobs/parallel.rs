@@ -1,5 +1,6 @@
 //! Drive the selected graph's exact ready tickets through verified retirement.
 
+mod ordinary;
 mod report;
 
 use super::{
@@ -94,6 +95,7 @@ struct Batch {
     registrations: BTreeMap<JobId, Registration>,
     waiting: BTreeMap<JobId, Pending>,
     results: BTreeMap<JobId, Settled>,
+    cache: BTreeMap<JobId, super::cache::Pending>,
     report_bytes: usize,
     publication: Publication,
 }
@@ -303,7 +305,7 @@ impl Driver<'_, '_> {
                 ((id, stage), proof)
             })
             .unzip();
-        let drafts = self.draft_graph(&ids, stages.values())?;
+        let mut drafts = self.draft_graph(&ids, stages.values())?;
         let mut manifests = BTreeMap::new();
         for (id, stage) in &stages {
             match stage.funding(self, &drafts)? {
@@ -326,11 +328,9 @@ impl Driver<'_, '_> {
             return self.retry_unstarted(warnings);
         }
         let dir = self.report_directory()?;
-        let frozen = self.freeze(
-            drafts,
-            LogDirectory::Invocation(dir.identity()),
-            stages.len() > 1,
-        )?;
+        let logs = LogDirectory::Invocation(dir.identity());
+        let cached = ordinary::plan(self, &mut graph, &mut drafts, logs)?;
+        let frozen = self.freeze(drafts, logs, stages.len() > 1)?;
         for (id, manifest) in manifests {
             stages[&id].declare(self, manifest)?;
         }
@@ -342,9 +342,11 @@ impl Driver<'_, '_> {
             registrations: BTreeMap::new(),
             waiting: BTreeMap::new(),
             results: BTreeMap::new(),
+            cache: cached.pending,
             report_bytes: 0,
             publication: Publication::Complete,
         };
+        batch.retain_hits(cached.hits)?;
         let retry = self.drive(&mut batch)?;
         let mut warnings = warnings;
         if let Some(retry) = retry {
@@ -590,7 +592,7 @@ impl Driver<'_, '_> {
                     .close_invocation(self.invocation, Close::Stop(retry.cause.clone()))?;
                 return Ok(Some(retry));
             }
-            if batch.results.len() == batch.registrations.len() {
+            if batch.active_jobs() == 0 {
                 return Ok(None);
             }
             if let Ok((id, result)) = receive.recv_timeout(batch.next_poll()) {
@@ -773,8 +775,14 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    fn settle(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
+    fn settle(&self, batch: &mut Batch, id: JobId, mut result: Settled) -> Result<(), Failure> {
         self.observe_trigger(batch)?;
+        if let Some(pending) = batch.cache.remove(&id)
+            && let JobId::Target(name) = &id
+            && let Settled::Judged(packet) = &mut result
+        {
+            pending.settle(self, name, packet)?;
+        }
         let result = batch.retain_report(result);
         let completed = Observation::Finished(result.completion());
         let close = batch
@@ -829,7 +837,7 @@ impl Batch {
     fn room_retry(&self) -> Option<Diagnostic> {
         if self.graph.stopped().is_some()
             || self.stages.len() < 2
-            || self.waiting.len() + self.results.len() != self.registrations.len()
+            || self.waiting.len() != self.active_jobs()
             || !self
                 .results
                 .values()
@@ -870,6 +878,24 @@ impl Batch {
             }
         }
         result
+    }
+
+    fn retain_hits(&mut self, hits: BTreeMap<JobId, reports::Packet>) -> Result<(), Failure> {
+        for (id, packet) in hits {
+            let result = self.retain_report(Settled::Judged(Box::new(packet)));
+            if let Settled::Unjudged(failure) = result {
+                return Err(failure);
+            }
+            self.results.insert(id, result);
+        }
+        Ok(())
+    }
+
+    fn active_jobs(&self) -> usize {
+        self.registrations
+            .keys()
+            .filter(|id| !self.results.contains_key(*id))
+            .count()
     }
 
     fn take(&mut self, id: &JobId) -> Result<Option<Settled>, Failure> {

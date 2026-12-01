@@ -14,7 +14,7 @@ use fast_gate_config::RunKind;
 use fast_gate_run::session::CommandEnvironment;
 use std::{borrow::Cow, ffi::OsString, time::Duration};
 
-pub(super) struct Recording {
+struct Recording {
     results: Results,
     selector: String,
     sampled: Option<String>,
@@ -22,22 +22,42 @@ pub(super) struct Recording {
 }
 
 pub(super) enum Plan {
-    Run {
-        note: Option<String>,
-        record: Option<Recording>,
-    },
-    Hit {
-        origin: String,
-        declared: bool,
-    },
+    Run(Pending),
+    Hit { origin: String, declared: bool },
+}
+
+#[derive(Default)]
+pub(super) struct Pending {
+    note: Option<String>,
+    record: Option<Recording>,
+}
+
+impl Pending {
+    pub(super) fn traces(&self) -> bool {
+        self.record
+            .as_ref()
+            .is_some_and(|record| record.declared.is_none() && record.sampled.is_none())
+    }
+
+    pub(super) fn settle(
+        self,
+        driver: &Driver<'_, '_>,
+        target: &str,
+        packet: &mut reports::Packet,
+    ) -> Result<(), Failure> {
+        if let Some(record) = self.record {
+            let (decision, why) = record.finish(driver, target, packet);
+            apply(driver, target, packet, decision, why)?;
+        } else if let Some(why) = self.note {
+            apply(driver, target, packet, Decision::Unkeyable, why)?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
     if !driver.work.result_reuse || !driver.queue.scopes {
-        return Plan::Run {
-            note: None,
-            record: None,
-        };
+        return Plan::Run(Pending::default());
     }
     match prepare(driver, target) {
         Ok((mut record, lookup)) => match lookup {
@@ -47,15 +67,15 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
             },
             Lookup::Sample(origin) => {
                 record.sampled = Some(origin);
-                Plan::Run {
+                Plan::Run(Pending {
                     note: None,
                     record: Some(record),
-                }
+                })
             }
-            Lookup::Miss(_) => Plan::Run {
+            Lookup::Miss(_) => Plan::Run(Pending {
                 note: None,
                 record: Some(record),
-            },
+            }),
             Lookup::Disabled => {
                 unkeyable("a sampled verdict disagreed, so the target's cache is disabled".into())
             }
@@ -139,10 +159,10 @@ fn environment(
 }
 
 fn unkeyable(why: String) -> Plan {
-    Plan::Run {
+    Plan::Run(Pending {
         note: Some(why),
         record: None,
-    }
+    })
 }
 
 pub(super) fn hit(
@@ -156,26 +176,12 @@ pub(super) fn hit(
 }
 
 impl Recording {
-    pub(super) fn traces(&self) -> bool {
-        self.declared.is_none() && self.sampled.is_none()
-    }
-
     fn label(&self) -> &'static str {
         if self.declared.is_some() {
             "declared"
         } else {
             "ordinary"
         }
-    }
-
-    pub(super) fn settle(
-        self,
-        driver: &Driver<'_, '_>,
-        target: &str,
-        packet: &mut reports::Packet,
-    ) -> Result<(), Failure> {
-        let (decision, why) = self.finish(driver, target, packet);
-        apply(driver, target, packet, decision, why)
     }
 
     fn finish(
