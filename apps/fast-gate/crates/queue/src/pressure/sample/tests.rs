@@ -65,6 +65,42 @@ fn an_unseeded_handoff_leaves_the_old_stamp_until_its_first_delta() {
 }
 
 #[test]
+fn a_refused_history_write_is_reported_with_the_recorder_age() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(&dir.path().join("queue")).unwrap();
+    let archive = dir.path().join("archive.jsonl");
+    std::fs::write(&archive, "").unwrap();
+    std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let limits = Limits::from_config(&Default::default()).unwrap();
+    Sampler::resume(dir.path(), "boot", boot_ms())
+        .sample(&store, limits, "boot", dir.path(), &archive);
+
+    let trace = files::history(&dir.path().join(OVERVIEW), files::OVERVIEW_BYTES)
+        .unwrap()
+        .unwrap();
+    let now = trace.samples[0].tick_ms;
+    let checkpoint = Checkpoint::read(dir.path()).unwrap();
+    let fresh = crate::pressure::freshness::measure(
+        &trace.samples, Some(checkpoint), "boot", now + 500,
+    );
+    assert!(!fresh.stale);
+    assert_eq!(fresh.newest_sample_age_ms, Some(500));
+    assert_eq!(fresh.recorder_age_ms, Some(500));
+    let failure = fresh.last_write_error.unwrap();
+    assert_eq!(failure.file, "pressure-v1.jsonl");
+    assert_eq!(failure.tick_ms, now);
+    assert!(failure.cause.contains("private regular file"));
+
+    let stale = crate::pressure::freshness::measure(
+        &trace.samples, Checkpoint::read(dir.path()), "boot", now + 1_000,
+    );
+    assert!(stale.stale);
+    assert_eq!(stale.newest_sample_age_ms, Some(1_000));
+}
+
+#[test]
 fn a_nested_grant_uses_its_exact_ancestors_slice_for_the_outside_census() {
     use crate::{RunId, model::Registration, pressure::GrantProbe};
 

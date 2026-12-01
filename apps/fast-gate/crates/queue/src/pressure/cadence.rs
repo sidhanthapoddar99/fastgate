@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-const OVERVIEW_MS: u64 = 10_000;
+pub(super) const OVERVIEW_MS: u64 = 10_000;
 const CENSUS_MS: u64 = 30_000;
 const ARCHIVE_MS: u64 = 600_000;
 const GRANTS_MS: u64 = 1_000;

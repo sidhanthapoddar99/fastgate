@@ -3,6 +3,7 @@
 mod cadence;
 mod census;
 mod files;
+mod freshness;
 mod runtime;
 mod sample;
 #[cfg(test)]
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use trend::PERIOD_MS;
+pub use freshness::{Freshness, WriteFailure};
 pub use trend::{Phase, Stall};
 
 const FILE: &str = "pressure-v1.jsonl";
@@ -101,25 +103,43 @@ impl Sample {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trace {
     pub samples: Vec<Sample>,
     pub incomplete_tail: bool,
     /// Malformed complete rows skipped across the recorder's files.
     #[serde(default)]
     pub skipped_rows: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freshness: Option<Freshness>,
 }
 
 /// A bounded history. Reading never opens the queue, takes a lock or creates a file.
 pub fn read(home: &Path) -> io::Result<Option<Trace>> {
     let mut trace = files::history(&history_path(home), files::ARCHIVE_BYTES)?;
-    if !cfg!(test)
-        && !Store::uses_private_fixture()
-        && let Some(dir) = runtime::directory(false).ok().flatten()
-    {
+    let runtime = (!cfg!(test) && !Store::uses_private_fixture())
+        .then(|| runtime::directory(false).ok().flatten())
+        .flatten();
+    let checkpoint = if let Some(dir) = runtime {
         let overview = files::history(&dir.join(OVERVIEW), files::OVERVIEW_BYTES)?;
         let episode = files::history(&dir.join(EPISODE), files::EPISODE_BYTES)?;
         trace = merge([episode, overview, trace]);
+        sample::Checkpoint::read(&dir)
+    } else {
+        None
+    };
+    if checkpoint.is_some() {
+        trace.get_or_insert_with(Trace::default);
+    }
+    if let Some(trace) = &mut trace
+        && let Ok(boot) = boot_id()
+    {
+        trace.freshness = Some(freshness::measure(
+            &trace.samples,
+            checkpoint,
+            boot,
+            boot_ms(),
+        ));
     }
     Ok(trace)
 }
