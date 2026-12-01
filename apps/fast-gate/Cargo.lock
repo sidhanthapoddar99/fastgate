@@ -829,6 +829,7 @@ dependencies = [
  "serde",
  "sha1",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
