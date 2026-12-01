@@ -95,21 +95,7 @@ impl Sampler {
         archive: &Path,
     ) {
         let at_ms = now_ms();
-        let (reading, total) = read_host(boot_ms());
-        let (stall, phase) = self.observe(boot, reading);
-        let nearby = reading
-            .available
-            .zip(total)
-            .is_some_and(|(available, total)| {
-                let reserve = limits
-                    .reserve_bytes(total)
-                    .max(limits.memory_floor.of(total));
-                near_recording_band(available, reserve)
-            });
-        let due = self
-            .checkpoint
-            .cadence
-            .tick(reading.tick_ms, nearby, phase != Phase::Clear);
+        let (reading, stall, phase, due) = self.tick(limits, boot);
         // Stamp the cadence before optional work. A successor cannot duplicate the walk
         // or the archive write if this leader exits during either operation.
         if let Err(error) = self.checkpoint.publish(dir) {
@@ -138,6 +124,25 @@ impl Sampler {
             self.checkpoint.last_write_error = Some(failure);
             let _ = self.checkpoint.publish(dir);
         }
+    }
+
+    fn tick(&mut self, limits: Limits, boot: &str) -> (Reading, Option<Stall>, Phase, Due) {
+        let (reading, total) = read_host(boot_ms());
+        let (stall, phase) = self.observe(boot, reading);
+        let nearby = reading
+            .available
+            .zip(total)
+            .is_some_and(|(available, total)| {
+                let reserve = limits
+                    .reserve_bytes(total)
+                    .max(limits.memory_floor.of(total));
+                near_recording_band(available, reserve)
+            });
+        let due = self
+            .checkpoint
+            .cadence
+            .tick(reading.tick_ms, nearby, phase != Phase::Clear);
+        (reading, stall, phase, due)
     }
 
     fn observe(&mut self, boot: &str, reading: Reading) -> (Option<Stall>, Phase) {
