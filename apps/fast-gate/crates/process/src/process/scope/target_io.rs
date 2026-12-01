@@ -2,6 +2,7 @@
 
 use super::{RunSlice, Slice, SliceClaim, StartFailure};
 use crate::cgroup;
+use crate::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use std::io;
@@ -109,12 +110,14 @@ impl Slice {
     }
 
     fn counter(&self, key: &'static str, deadline: Instant) -> io::Result<Option<u64>> {
+        let cutoff = MonotonicDeadline::from_instant(deadline)
+            .ok_or_else(|| io::Error::other("the counter deadline is too large"))?;
         self.with_group(deadline, move |group| {
             let Some(group) = group else { return Ok(None) };
             if cgroup::unlinked(&group) {
                 return Ok(None);
             }
-            cgroup::retirement_file(&group, key)?
+            cgroup::retirement_file(&group, key, cutoff)?
                 .map(|text| {
                     text.trim()
                         .parse()

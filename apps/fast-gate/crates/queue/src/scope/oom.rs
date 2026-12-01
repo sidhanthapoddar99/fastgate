@@ -144,7 +144,7 @@ fn local_cap_events(pin: &OwnedFd, dir: &Path) -> Result<CapEvents, String> {
     const FILE: &str = "memory.events.local";
     let pin = pin.try_clone().map_err(|e| e.to_string())?;
     let events = crate::bounded_io::with_deadline(move || {
-        cgroup::retirement_file(&pin, FILE)?
+        crate::bounded_io::retirement_file(&pin, FILE)?
             .ok_or_else(|| io::Error::other("the original cgroup was removed"))
     })
     .map_err(|e| {
@@ -304,9 +304,10 @@ fn await_scope_invocation(
     cancelled: impl Fn() -> Result<bool, String>,
 ) -> Result<Option<String>, String> {
     let pin = Arc::clone(fd);
-    let policy =
-        crate::bounded_io::with_deadline(move || cgroup::retirement_file(&pin, "memory.oom.group"))
-            .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
+    let policy = crate::bounded_io::with_deadline(move || {
+        crate::bounded_io::retirement_file(&pin, "memory.oom.group")
+    })
+    .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
     if !policy.is_some_and(|policy| policy.trim() == "1") {
         return Err(format!("{unit} did not apply OOMPolicy=kill"));
     }

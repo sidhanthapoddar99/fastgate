@@ -5,9 +5,10 @@
 //! fails stays in `cleanup/` and is tried again.
 
 use super::entries::{is_json, remove};
-use super::{Admission, Store, io};
+use super::{Admission, LaunchRecord, Store, io};
 use crate::model::{Registration, RunId, now_ms};
 use crate::scope::{Slice, SliceOwnership};
+use fast_gate_process::process::scope::name::MAX_UNIT_BYTES;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
@@ -36,6 +37,28 @@ struct Pending {
 struct MonitorClaim {
     registration: Registration,
     pending: Pending,
+}
+
+impl MonitorClaim {
+    fn impossible_submission(&self, record: &LaunchRecord, ack: &str) -> bool {
+        let pending = &self.pending;
+        // StartTransientUnit receives this exact name. An overlong unit cannot be queued,
+        // even if the client lost the reply. Any evidence of attachment overrides this proof.
+        pending.slice.len() > MAX_UNIT_BYTES
+            && pending.ownership == SliceOwnership::submitting(ack)
+            && pending.dir.starts_with(crate::machine::CGROUP_ROOT)
+            && Slice::from_dir(&pending.dir).is_some_and(|slice| slice.name == pending.slice)
+            && record.awaiting_attachment()
+            && record.boot_id.as_deref() == Some(pending.boot_id.as_str())
+            && record.registered == Some(self.registration.seq)
+            && record.slice.is_none()
+            && record.slice_dir.is_none()
+            && record.scope.is_none()
+            && record.slice_ownership.unverified()
+            && record.supervisor.is_none()
+            && record.group.is_none()
+            && record.output_reads.is_empty()
+    }
 }
 
 impl Store {
@@ -343,6 +366,9 @@ impl Store {
         if claim.registration != *registration {
             return;
         }
+        let impossible = record
+            .as_ref()
+            .is_some_and(|record| claim.impossible_submission(record, ack));
         let mut pending = &claim.pending;
         let confirmed;
         if let Some(record) = record {
@@ -369,7 +395,7 @@ impl Store {
                 pending = &confirmed;
             }
         }
-        if self.monitor_retired(path, registration, pending) {
+        if impossible || self.monitor_retired(path, registration, pending) {
             self.finish_monitor_cleanup(path, registration, ack);
         }
     }

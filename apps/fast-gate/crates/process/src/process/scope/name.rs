@@ -2,7 +2,8 @@
 
 use sha2::{Digest, Sha256};
 
-const MAX_UNIT: usize = 255;
+/// Maximum systemd unit name length in bytes, excluding the terminating NUL.
+pub const MAX_UNIT_BYTES: usize = 255;
 const WIDTH: usize = 12;
 const ALPHABET: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
 
@@ -34,11 +35,11 @@ pub fn slice_unit(parent: Option<&str>, component: &str) -> String {
 }
 
 pub fn check(unit: &str, logical: &str) -> Result<(), String> {
-    if unit.len() <= MAX_UNIT {
+    if unit.len() <= MAX_UNIT_BYTES {
         return Ok(());
     }
     Err(format!(
-        "cannot start {logical}: slice nesting requires a {}-byte unit name (systemd allows {MAX_UNIT})",
+        "cannot start {logical}: slice nesting requires a {}-byte unit name (systemd allows {MAX_UNIT_BYTES})",
         unit.len()
     ))
 }
@@ -46,7 +47,7 @@ pub fn check(unit: &str, logical: &str) -> Result<(), String> {
 #[cfg(test)]
 #[test]
 fn fixed_width_slice_names_fit_to_the_computed_depth() {
-    let maximum_depth = (MAX_UNIT + 1 - ".slice".len()) / (WIDTH + 1);
+    let maximum_depth = (MAX_UNIT_BYTES + 1 - ".slice".len()) / (WIDTH + 1);
     assert_eq!(maximum_depth, 19);
     let mut parent = None;
     for index in 0..maximum_depth {
