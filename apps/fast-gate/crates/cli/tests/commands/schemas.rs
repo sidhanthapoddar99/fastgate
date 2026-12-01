@@ -170,17 +170,32 @@ fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
         let all = examples(c, "examples").into_iter().map(|e| (e, false));
         for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
             let exit = promised(&does, fails);
-            assert_eq!(code(&sample.run_line(&run)), exit, "`{run}` exits {exit}");
+            let write_sample = (path == "init" && !fails).then(init_sample);
+            let text_sample = write_sample.as_ref().unwrap_or(sample);
+            assert_eq!(
+                code(&text_sample.run_line(&run)),
+                exit,
+                "`{run}` exits {exit}"
+            );
             let v = if run.contains(" --help") {
                 Some(&help)
             } else {
                 schema.as_ref()
             };
             if let Some(v) = v {
-                run_json(sample, v, path, &run, exit);
+                let json_sample = (path == "init" && !fails).then(init_sample);
+                run_json(json_sample.as_ref().unwrap_or(sample), v, path, &run, exit);
             }
         }
     }
+}
+
+fn init_sample() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::remove_file(root.join("fast-gate.toml")).expect("fixture has no gate config yet");
+    std::fs::write(root.join("pyproject.toml"), "[project]\nname = 'example'\n").expect("manifest");
+    sample
 }
 
 fn native_check_sample() -> Sample {
@@ -264,6 +279,62 @@ fn the_frames_own_documents_pass_the_envelope() {
         let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
         check(&envelope, &doc, &format!("{all:?}"));
     }
+}
+
+#[test]
+fn agent_guide_matches_the_installed_catalog_and_schema() {
+    let sample = Sample::new();
+    let output = sample.run(&["--skill"]);
+    assert_eq!(code(&output), 0);
+    assert!(common::stdout(&output).contains("fast-gate last --failed"));
+    let (doc, out) = sample.json(&["--skill"]);
+    assert_eq!(code(&out), 0);
+    let (schema, out) = sample.json(&["schema", "skill"]);
+    assert_eq!(code(&out), 0);
+    let validator = validator(&schema["schema"]);
+    check(&validator, &doc, "--skill");
+    assert_eq!(doc["command"], "skill");
+
+    let catalog = common::catalog();
+    let guide = &doc["guide"];
+    assert_eq!(guide["version"], catalog["version"]);
+    assert_eq!(guide["exit_codes"], catalog["exit_codes"]);
+    let paths = |commands: &Value| {
+        commands
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["path"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&guide["commands"]), paths(&catalog["commands"]));
+    let (refusal, out) = sample.json(&["--skill", "status"]);
+    assert_eq!(code(&out), 2);
+    check(&validator, &refusal, "--skill with a subcommand");
+}
+
+#[test]
+fn skill_run_conflicts_are_usage_errors_without_run_output() {
+    let sample = Sample::new();
+    for args in [
+        ["--skill", "run"].as_slice(),
+        &["--skill", "run", "--events"],
+    ] {
+        let out = sample.run(args);
+        assert_eq!(code(&out), 2, "{args:?}");
+        assert!(out.stdout.is_empty(), "{}", common::stdout(&out));
+        assert!(common::stderr(&out).contains("error[FG1001]: --skill takes no subcommand"));
+    }
+    let (doc, out) = sample.json(&["--skill", "run"]);
+    assert_eq!(code(&out), 2);
+    assert_eq!(doc["command"], "skill");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG1001");
+    for field in ["event", "verdict", "next_action", "log"] {
+        assert!(doc.get(field).is_none(), "{doc:#}");
+    }
+    let out = sample.run(&["--skill", "run", "--events", "--not-a-flag"]);
+    assert_eq!(code(&out), 2);
+    assert!(out.stdout.is_empty(), "{}", common::stdout(&out));
 }
 
 #[test]

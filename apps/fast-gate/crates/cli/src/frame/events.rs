@@ -12,7 +12,7 @@ pub(crate) mod seen;
 mod wire;
 pub(crate) mod worker;
 pub(super) use foreground::Foreground;
-pub use log::Place as LogPlace;
+pub use log::{Place as LogPlace, report_text};
 pub use observe::Plan;
 
 use super::emit::{self, Printed};
