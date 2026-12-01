@@ -12,6 +12,60 @@ function exclusive(fixture: Fixture, lock: string, ...args: string[]) {
   return outcome(spawn(fixture, ["timeout", "10s", "flock", "-x", ...args, lock, "true"]));
 }
 
+function hold(fixture: Fixture, lock: string, mode: "-s" | "-x", label: string) {
+  return outcome(spawn(fixture, ["timeout", "10s", "flock", mode, lock, "bash", "-ec",
+    'touch "$FG_FIXTURE/$1-ready"; until [[ -e $FG_FIXTURE/$1-release ]]; do sleep .05; done',
+    "fixture", label,
+  ]));
+}
+
+async function waitForWriter(fixture: Fixture, lock: string) {
+  const info = await outcome(spawn(fixture, ["stat", "-Lc", "%Hd %Ld %i", "--", lock]));
+  expect(info.code).toBe(0);
+  const [major, minor, inode] = info.out.trim().split(" ");
+  const key = [major!, minor!].map(part => Number(part).toString(16).padStart(2, "0")).join(":") + ":" + inode;
+  await waitFor(async () => (await readFile("/proc/locks", "utf8")).split("\n").some(line => {
+    const [, arrow, kind, , mode, , identity] = line.trim().split(/\s+/);
+    return arrow === "->" && kind === "FLOCK" && mode === "WRITE" && identity === key;
+  }), "the exclusive kernel waiter");
+}
+
+for (const label of ["full-suite", "mode"] as const) {
+  test(`new queued work waits behind a pending exclusive ${label} taker`, () => withFixture(async (fixture) => {
+    const lock = label === "full-suite" ? fixture.fullLock : join(fixture.state, "mode.lock");
+    const ready = (name: string) => waitForMarker(join(fixture.home, name + "-ready"));
+    const release = (name: string) => writeFile(join(fixture.home, name + "-release"), "");
+    const holder = hold(fixture, lock, "-s", "reader");
+    let writer: ReturnType<typeof hold> | undefined;
+    let queued: ReturnType<typeof outcome> | undefined;
+    try {
+      await ready("reader");
+      writer = hold(fixture, lock, "-x", "writer");
+      await waitForWriter(fixture, lock);
+      queued = outcome(tryTrial(fixture, "live-output", [
+        "timeout", "10s", "bash", "-c", 'exec "$@" 2>"$FG_FIXTURE/late-stderr"', "fixture",
+      ]));
+      const waiting = () => readFile(join(fixture.home, "late-stderr"), "utf8")
+        .then(text => text.includes(lock), () => false);
+      const started = () => access(join(fixture.home, "pin-args")).then(() => true, () => false);
+      await waitFor(async () => await waiting() || await started(), "the later queued admission");
+      expect(await waiting()).toBe(true);
+      expect(await started()).toBe(false);
+      await release("reader");
+      await ready("writer");
+      expect(await started()).toBe(false);
+    } finally {
+      await release("reader");
+      await release("writer");
+      await writeFile(join(fixture.home, "release"), "");
+      await Promise.all([holder, writer, queued]);
+    }
+    expect((await holder).code).toBe(0);
+    expect((await writer)?.code).toBe(0);
+    expect((await queued)?.code).toBe(0);
+  }), 15_000);
+}
+
 for (const [name, label] of [["fullLock", "full-suite lock"], ["gateLock", "CTL gate lock"]] as const) {
   test(`an older exclusive ${label} taker waits for queued work`, () => withFixture(async (fixture) => {
     const job = outcome(tryTrial(fixture, "live-output", ["timeout", "10s"]));

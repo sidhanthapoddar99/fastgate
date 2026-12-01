@@ -22,10 +22,11 @@ fg_queue_legacy_lock() {
 
 fg_queue_fence_take() {
   local mode=$1 fd=$2 name=$3 path=$4
-  if flock -n "$mode" "$fd"; then return; fi
-  [[ $mode == -s ]] || fg_queue_unavailable "$name is busy"
-  say "· gate queue: waiting for $name ($path)" >&2
-  flock -s "$fd" || fg_queue_unavailable "cannot take $name ($path)"
+  if [[ $mode == -s ]]; then
+    fg_queue_shared_lock "$fd" "$name" "$path"
+  else
+    flock -n -x "$fd" || fg_queue_unavailable "$name is busy"
+  fi
 }
 
 # Match legacy's lock order. The wrapper and its pin share both descriptors,
@@ -43,12 +44,10 @@ fg_queue_legacy_fence() {
 # CTL. Match the held inode in the caller's process tree before joining the lock
 # order. Wait normally for locks held by unrelated processes.
 fg_queue_refuse_outer_lock() {
-  local lock identity major minor inode key pid=$BASHPID
+  local lock key pid=$BASHPID
   lock=$(fg_queue_legacy_lock) || exit 3
   [[ -f $lock ]] || return 0
-  identity=$(stat -c '%Hd %Ld %i' -- "$lock") || fg_queue_unavailable "cannot identify the legacy heavy lock"
-  read -r major minor inode <<< "$identity"
-  printf -v key '%02x:%02x:%s' "$major" "$minor" "$inode"
+  key=$(fg_queue_lock_key "$lock") || fg_queue_unavailable "cannot identify the legacy heavy lock"
   if ! awk -v key="$key" '$2 == "FLOCK" && $6 == key { seen=1 } END { exit !seen }' /proc/locks; then
     return 0
   fi
