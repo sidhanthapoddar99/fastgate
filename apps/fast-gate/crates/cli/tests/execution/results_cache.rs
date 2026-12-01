@@ -107,13 +107,6 @@ fn an_ordinary_hit_reports_its_origin_and_a_sampled_verdict_can_disable_reuse() 
 }
 
 fn configure_ordinary_fixture(fixture: &Sample) {
-    let settings = fixture.home.path().join("fastgate");
-    std::fs::create_dir(&settings).unwrap();
-    std::fs::write(
-        settings.join("config.toml"),
-        "[reserve]\ndisk-floor = \"1GiB\"\n",
-    )
-    .unwrap();
     std::fs::write(
         fixture.dir.path().join("fast-gate.toml"),
         r#"[target.t]
