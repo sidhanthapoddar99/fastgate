@@ -58,7 +58,15 @@ impl Fixture {
             identity = self.identity
         );
         let out = Command::new("docker")
-            .args(["create", "--rm", "--name", &name, "--label"])
+            .args([
+                "create",
+                "--rm",
+                "--name",
+                &name,
+                "--memory",
+                &self.spec.memory,
+                "--label",
+            ])
             .arg(format!("{}={}-collision", docker::HOME_LABEL, self.tag))
             .arg("--label")
             .arg(format!("{}={}", docker::IDENTITY_LABEL, self.identity))
