@@ -297,10 +297,8 @@ impl CompilerCpu for CompilerLoan<'_> {
     }
 
     fn retired(&self, producer: RetiredProducer, deadline: Instant) -> Result<()> {
-        self.return_charge(
-            producer.producer(),
-            deadline.min(Instant::now() + crate::Wait::POLL),
-        )
+        let producer = producer.producer();
+        retry_return(deadline, |limit| self.return_charge(producer, limit))
     }
 
     fn warn(&self, cause: String) {
@@ -311,6 +309,20 @@ impl CompilerCpu for CompilerLoan<'_> {
                 &COMPILER_LOAN_BOOKKEEPING,
                 format!("compiler CPU loan: {cause}"),
             ));
+    }
+}
+
+/// Retry the same retired producer once within the capture's cleanup budget.
+fn retry_return(
+    deadline: Instant,
+    mut return_charge: impl FnMut(Instant) -> Result<()>,
+) -> Result<()> {
+    let first = deadline.min(Instant::now() + crate::Wait::POLL);
+    let result = return_charge(first);
+    if result.is_err() && first < deadline && Instant::now() < deadline {
+        return_charge(deadline)
+    } else {
+        result
     }
 }
 
@@ -336,4 +348,53 @@ fn refused(why: &str) -> Box<Diagnostic> {
         &COMMAND_NOT_RUN,
         format!("compiler CPU loan: {why}"),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_failed_return_rechecks_the_same_charge_with_the_remaining_budget() {
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut cutoffs = Vec::new();
+        retry_return(end, |cutoff| {
+            cutoffs.push(cutoff);
+            if cutoffs.len() == 1 {
+                return Err(refused("the first admission window expired"));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(cutoffs.len(), 2);
+        assert!(cutoffs[0] < end);
+        assert_eq!(cutoffs[1], end);
+    }
+
+    #[test]
+    fn an_unconfirmed_retry_stays_an_error_and_cannot_keep_retrying() {
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut cutoffs = Vec::new();
+        let error = retry_return(end, |cutoff| {
+            cutoffs.push(cutoff);
+            Err(refused("the charge could not be returned"))
+        })
+        .unwrap_err();
+        assert_eq!(cutoffs.len(), 2);
+        assert_eq!(cutoffs[1], end);
+        assert!(error.cause.contains("the charge could not be returned"));
+    }
+
+    #[test]
+    fn a_return_that_already_has_the_final_cutoff_is_not_retried() {
+        let end = Instant::now();
+        let mut cutoffs = Vec::new();
+        let result = retry_return(end, |cutoff| {
+            cutoffs.push(cutoff);
+            Err(refused("the return expired"))
+        });
+        assert!(result.is_err());
+        assert_eq!(cutoffs, [end]);
+    }
 }
