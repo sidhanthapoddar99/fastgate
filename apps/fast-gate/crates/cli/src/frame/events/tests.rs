@@ -23,6 +23,7 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
         });
         let json = mode.json();
         let printed = stream.finish(Printed {
+            signal: None,
             run_document: (!json).then(says_green),
             stdout: if json {
                 says_green().to_string()

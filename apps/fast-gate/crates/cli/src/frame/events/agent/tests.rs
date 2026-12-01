@@ -5,6 +5,7 @@ use std::time::Duration;
 
 fn printed() -> Printed {
     Printed {
+        signal: None,
         run_document: None,
         stdout: "the verbose text".into(),
         stderr: "warning: a note the log keeps\n".into(),
