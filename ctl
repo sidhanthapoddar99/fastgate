@@ -55,6 +55,7 @@ ctl_help() {
   row "gate check"                      "the repo contract  (= ctl check)"
   row "gate build"                      "every image and bundle  (= ctl build)"
   row "gate e2e"                        "the browser suite on a throwaway stack  (= ctl test e2e)"
+  row "gate-queue <verb>"                 "run a heavy command with the local fast-gate pin or the legacy lid"
   row "gate clones [--all] [--max N]"   "by name · copy-pasted code (jscpd) — never in the ladder"
   row "gate fuzz [--time S]"            "by name · hypothesis · fast-check · cargo fuzz"
   row "gate perf"                       "by name · pytest-benchmark · k6 · cargo bench → logs/perf/"
@@ -104,6 +105,7 @@ case "$cmd" in
               lint|typecheck|dead|audit|test|check|build|e2e|clones|fuzz|perf) shift; run "gate/$sub" "$@" ;;
               *) err "unknown gate: $sub"; say "run ${C_B}ctl gate --help${C_RESET} for the rung list"; exit 1 ;;
             esac ;;
+  gate-queue) run gate/gate-queue "$@" ;;
   # ── configuration ────────────────────────────────────────
   setup)    run config/setup  "$@" ;;   # `setup env` too: one worker, one env step
   check)    run config/check  "$@" ;;

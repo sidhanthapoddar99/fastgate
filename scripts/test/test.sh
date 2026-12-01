@@ -5,6 +5,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
+source "$CTL_ROOT/scripts/gate/_queue.sh"
 
 usage() { print_help "test" "Run test suites across the apps." \
   "test [$(gate_target_names test)]… [-h]" \
@@ -31,6 +32,7 @@ Options
 The TESTING section of .env sets the cores, the compiler jobs, the memory budget and the db test
 workers; a value in the shell wins over .env. ctl gate --help lists the first three."; }
 
+FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
 names=()
 while (( $# )); do case "$1" in
@@ -47,7 +49,7 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   gate_target_needs_db "$name" || die "scripts/gate/_targets.sh marks $name with workers but not db; workers are database test workers, so mark it db too"
   worker_rows=$(( worker_rows + 1 ))
 done
-test_settings_init
+fg_gate_worker test "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
 has_postgres() { [[ " ${DATA_SVCS[*]} " == *" postgres "* ]]; }
 # One worker prints nothing, so a serial run reads as it always did.
 (( worker_rows == 0 || TEST_DB_WORKERS == 1 )) || ! has_postgres || say "· $TEST_DB_WORKERS db test workers ($TEST_DB_WORKERS_WORDS)"
@@ -112,7 +114,7 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
     python) step "$dir (pytest)";      has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
             set_pytest_args "$name"
             ( require_tools uv && cd "$dir" && with_suite_env uv run pytest ${pytest_args[@]+"${pytest_args[@]}"} ) || rc=1 ;;
-    rust)   step "$dir (cargo test)";  need_database "$name"; ( require_tools cargo && cd "$dir" && with_suite_env cargo test ) || rc=1 ;;
+    rust)   step "$dir (cargo test)";  need_database "$name"; ( require_tools cargo && cd "$dir" && with_suite_env fg_gate_rust_test "$name" ) || rc=1 ;;
     bun)    step "$dir (bun run test)"; has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
             ( require_tools bun && cd "$dir" && with_suite_env bun run test ) || rc=1 ;;
     # -race always: a data race is cheapest to find here. It needs cgo, so a machine without a

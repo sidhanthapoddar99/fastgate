@@ -37,6 +37,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/gate/_gate.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
+source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/gate/_changed.sh"
@@ -228,7 +229,6 @@ test_db_workers_apply
 # The plan comes before the lock too, so a bad --delta base fails at once. The half inside the lid
 # works it out again, quietly, because it is a new process.
 if (( INNER )); then plan_rungs quiet; else plan_rungs; fi
-test_settings_line
 
 # A tree that already passed with the same base needs no second run. The key is taken now, so files
 # edited during the run cannot be recorded as checked.
@@ -241,8 +241,12 @@ if gate_receipt_key "$FULL" "${CHANGED_BASE:-}"; then
   fi
 fi
 
-gate_lock_take "gate $GROUP" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
-gate_lid_reexec "${BASH_SOURCE[0]}" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+fg_gate_admit "gate-$GROUP" "${BASH_SOURCE[0]}" "${ORIG_ARGS[@]}"
+test_settings_line
+if [[ $FG_GATE_ROUTE == legacy ]]; then
+  gate_lock_take "gate $GROUP" "${ORIG_ARGS[@]}"
+  gate_lid_reexec "${BASH_SOURCE[0]}" "${ORIG_ARGS[@]}"
+fi
 
 # run_rung <rung> — the rung's worker in full, or on its targets. The test rung's targets go to
 # scripts/test/test.sh, the worker the rung itself runs, because the rung takes no target.
@@ -271,7 +275,7 @@ for i in "${!RUNGS[@]}"; do
     ran+=("$rung (already green)"); continue
   fi
   gate_require_file "$worker" "the gate worker for '$rung'"
-  gate_lock_step "$rung"
+  if [[ $FG_GATE_ROUTE == legacy ]]; then gate_lock_step "$rung"; fi
   label=""; [[ ${RUNG_PLAN[$rung]} == full ]] || label=" — ${RUNG_PLAN[$rung]}"
   section "gate $rung  (rung $(( i + 1 )) of ${#RUNGS[@]})$label"
   rc=0; started=$SECONDS

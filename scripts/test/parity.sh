@@ -7,6 +7,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
+source "$CTL_ROOT/scripts/gate/_queue.sh"
 
 usage() { print_help "parity" "Compare fast-gate's selection and lint findings with Studio's own." \
   "parity [filter] [-h]" \
@@ -63,13 +64,14 @@ Exit codes
   1   a check failed, or the harness did not build
   3   no Studio checkout or incomplete selection receipt"; }
 
+FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
 filter=()
 while (( $# )); do case "$1" in
   -*) die "unknown flag $1 (see ctl parity -h)" ;;
   *)  (( ${#filter[@]} == 0 )) || die "give one filter at most"; filter=("$1") ;;
 esac; shift; done
-test_settings_init
+fg_gate_worker parity "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
 if [[ -z ${FASTGATE_PARITY_STUDIO:-} ]]; then
   warn "skipped: no Studio checkout — set FASTGATE_PARITY_STUDIO in .env (see .env.template); nothing was compared"
   exit 3
