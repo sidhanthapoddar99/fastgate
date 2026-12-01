@@ -37,6 +37,10 @@ pub const SPEC: Spec = Spec {
                 does: "Stream JSON Lines with ordinary results caching enabled",
             },
             Example {
+                run: "fast-gate run --verify-warm-tools --json gradle-tests",
+                does: "Compare a Gradle target with a scoped warm daemon",
+            },
+            Example {
                 run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t --verbose --headless --log logs/run.log",
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
             },
