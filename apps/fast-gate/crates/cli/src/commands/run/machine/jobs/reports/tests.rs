@@ -58,6 +58,13 @@ fn a_failed_worker_at_its_cap_and_reporting_enomem_adds_a_rerun_note() {
     assert_eq!(doc["next_action"]["note"], note);
     assert!(printed.stdout.contains(&format!("next: {note}")));
     assert!(printed.stderr.contains(note));
+    let schema: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schemas/commands/run.json"
+    )))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema["$defs"]["next_action"]).unwrap();
+    assert!(validator.is_valid(&doc["next_action"]), "{doc}");
 }
 
 #[test]
@@ -65,6 +72,7 @@ fn a_failure_without_both_cap_and_enomem_evidence_gets_no_note() {
     for (cause, cap) in [
         ("expected one item", Some(256 << 20)),
         ("unexpected MY_ENOMEM", Some(256 << 20)),
+        ("unexpected (os error 120)", Some(256 << 20)),
         ("allocation failed (ENOMEM)", None),
     ] {
         let (doc, printed) = cap_failure_document(cause, cap);
@@ -75,13 +83,19 @@ fn a_failure_without_both_cap_and_enomem_evidence_gets_no_note() {
     }
 }
 
-fn cap_failure_document(cause: &str, cap: Option<u64>) -> (Value, Printed) {
+fn cap_failure_packet(target: &str, part: Option<&str>, cause: &str, cap: Option<u64>) -> Packet {
     let mut file = tempfile::tempfile().unwrap();
     let mut document = passing_document();
     document["ok"] = json!(false);
     document["exit_code"] = json!(1);
+    document["targets"][0]["name"] = json!(target);
     document["targets"][0]["status"] = json!("failed");
-    document["targets"][0]["log"] = json!("job.log");
+    document["targets"][0]["log"] = json!(format!("{target}.log"));
+    if let Some(part) = part {
+        document["targets"][0]["parts"] = json!([
+            {"name": part, "status": "failed", "log": format!("{part}.log")}
+        ]);
+    }
     document["diagnostics"] = json!([{"severity": "error", "cause": cause}]);
     let worker = JobPacket {
         evidence: None,
@@ -90,9 +104,13 @@ fn cap_failure_document(cause: &str, cap: Option<u64>) -> (Value, Printed) {
         diagnostics: String::new(),
     };
     serde_json::to_writer(&mut file, &worker).unwrap();
-    let result = Packet::read(file, &RunId::new("job").unwrap(), "target", 1, vec![], None, cap);
+    let result = Packet::read(file, &RunId::new("job").unwrap(), target, 1, vec![], None, cap);
     assert!(matches!(verdict(&result), Verdict::Fail));
-    let mut packet = result.unwrap();
+    result.unwrap()
+}
+
+fn cap_failure_document(cause: &str, cap: Option<u64>) -> (Value, Printed) {
+    let mut packet = cap_failure_packet("target", None, cause, cap);
     let mut printed = Printed {
         run_document: None,
         stdout: packet.worker.text,
@@ -104,6 +122,86 @@ fn cap_failure_document(cause: &str, cap: Option<u64>) -> (Value, Printed) {
     assert_eq!(printed.exit, 1);
     assert_eq!(doc["verdict"]["state"], "red");
     assert_eq!(doc["diagnostics"][0]["cause"], cause);
-    assert_eq!(doc["next_action"]["location"], "job.log");
+    assert_eq!(doc["next_action"]["location"], "target.log");
     (packet.worker.document, printed)
+}
+
+#[test]
+fn a_cap_note_follows_only_the_target_whose_job_hit_the_cap() {
+    let packets = [
+        cap_failure_packet("assertion", None, "expected one item", None),
+        cap_failure_packet("allocation", None, "allocation failed (ENOMEM)", Some(256 << 20)),
+    ];
+    let targets = packets.iter()
+        .map(|packet| packet.worker.document["targets"][0].clone())
+        .collect::<Vec<_>>();
+    let diagnostics = collect(&packets, "diagnostics").unwrap();
+    for (index, expected) in ["assertion.log", "allocation.log"].into_iter().enumerate() {
+        let mut doc = json!({
+            "targets": [targets[index], targets[1 - index]],
+            "diagnostics": diagnostics,
+        });
+        let mut printed = Printed {
+            run_document: None, stdout: String::new(), stderr: String::new(), exit: 1,
+        };
+        crate::runview::verdict::add(&mut printed, &mut doc, 0, None, 0, crate::frame::events::Mode::Text);
+        assert_eq!(printed.exit, 1);
+        assert_eq!(doc["verdict"]["state"], "red");
+        assert_eq!(doc["next_action"]["location"], expected);
+        let warning = doc["diagnostics"][2]["cause"].as_str().unwrap();
+        if index == 0 {
+            assert!(doc["next_action"]["note"].is_null(), "{doc}");
+            assert!(printed.stdout.contains("next: fix assertion.log"));
+        } else {
+            assert!(warning.contains("target `allocation`"), "{doc}");
+            assert_eq!(doc["next_action"]["note"], warning);
+        }
+    }
+}
+
+#[test]
+fn a_cap_note_follows_the_reported_failing_part_in_its_target() {
+    let packages = [
+        cap_failure_packet("suite", Some("first"), "expected one item", None),
+        cap_failure_packet(
+            "suite", Some("second"), "Cannot allocate memory (os error 12)", Some(256 << 20),
+        ),
+    ];
+    let failures = [part_failure("first"), part_failure("second")];
+    let diagnostics = collect(&packages, "diagnostics").unwrap();
+    let warning = diagnostics[2]["cause"].as_str().unwrap();
+    assert!(warning.contains("target `suite` part `second`"), "{warning}");
+    for (index, failure) in failures.iter().enumerate() {
+        let mut doc = json!({"failures": failures, "diagnostics": diagnostics});
+        let mut printed = Printed {
+            run_document: None, stdout: String::new(), stderr: String::new(), exit: 1,
+        };
+        crate::runview::verdict::add(
+            &mut printed, &mut doc, 0, Some(failure), 0, crate::frame::events::Mode::Json,
+        );
+        assert_eq!(printed.exit, 1);
+        assert_eq!(doc["verdict"]["first_failure"]["case"], failure.case);
+        assert_eq!(doc["next_action"]["command"], failure.rerun);
+        assert_eq!(
+            doc["next_action"]["note"].as_str(),
+            (index == 1).then_some(warning),
+        );
+    }
+}
+
+fn part_failure(part: &str) -> crate::runview::failures::Failure {
+    crate::runview::failures::Failure {
+        target: "suite".into(),
+        case: format!("{part}::smoke"),
+        status: fast_gate_run::verdict::CaseStatus::Failed,
+        why: None,
+        duration_ms: None,
+        location: None,
+        cause: vec!["fixture failure".into()],
+        cause_cut: false,
+        same_cause: Vec::new(),
+        same_cause_count: 0,
+        rerun: format!("fast-gate run suite --case {part}::smoke"),
+        log: format!("{part}.log"),
+    }
 }
