@@ -40,6 +40,7 @@ fn run(sample: &Sample, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (Val
     let out = fast_gate
         .args(&command)
         .env_remove("GOCACHE")
+        .env_remove("GOFLAGS")
         .envs(env.iter().copied())
         .output()
         .expect("run fast-gate");
@@ -130,4 +131,114 @@ fn a_go_build_failure_fails_the_target() {
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
     assert_eq!(doc["cases"]["selected"], 0, "{doc}");
+}
+
+const SOURCE_PATH_TEST: &str = r#"
+package fixture
+
+import (
+    "os"
+    "path/filepath"
+    "runtime"
+    "testing"
+)
+
+func TestSourcePath(t *testing.T) {
+    _, file, _, ok := runtime.Caller(0)
+    if !ok {
+        t.Fatal("no caller")
+    }
+    if _, err := os.ReadFile(filepath.Join(filepath.Dir(file), "testdata", "input.txt")); err != nil {
+        t.Fatal(err)
+    }
+}
+"#;
+
+fn source_path_project() -> Sample {
+    let sample = project(SOURCE_PATH_TEST);
+    let data = sample.dir.path().join("testdata");
+    fs::create_dir(&data).expect("testdata folder");
+    fs::write(data.join("input.txt"), "fixture").expect("fixture file");
+    sample
+}
+
+#[test]
+fn go_trimpath_setting_preserves_runtime_caller_paths() {
+    let sample = source_path_project();
+    let dir = sample.dir.path();
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert!(cache_reason(&doc).contains("Go trimpath is enabled by the fast-gate default"));
+
+    let off = CONFIG.replace("[target.go.env]", "trimpath = false\n[target.go.env]");
+    fs::write(dir.join("fast-gate.toml"), off).expect("opt out of trimming");
+    let checked = sample.run(&["check", "--json"]);
+    assert_eq!(code(&checked), 0, "{}", stdout(&checked));
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(
+        cache_reason(&doc).contains("Go trimpath is disabled by the target's trimpath setting")
+    );
+}
+
+#[test]
+fn go_honours_trimpath_from_target_and_inherited_goflags() {
+    let sample = source_path_project();
+    let dir = sample.dir.path();
+    let config = dir.join("fast-gate.toml");
+    let inherit = CONFIG.replace("GOFLAGS = ''", "");
+    fs::write(&config, inherit).expect("inherit GOFLAGS");
+    let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath=false")]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(cache_reason(&doc).contains("Go trimpath is disabled by inherited GOFLAGS"));
+
+    let target = CONFIG.replace("GOFLAGS = ''", "GOFLAGS = '-trimpath=false'");
+    fs::write(config, target).expect("set target GOFLAGS");
+    let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath")]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(cache_reason(&doc).contains("Go trimpath is disabled by target GOFLAGS"));
+}
+
+#[test]
+fn a_go_case_that_skips_cannot_pass() {
+    let sample = project(
+        "package fixture\nimport \"testing\"\nfunc TestSkipped(t *testing.T) { t.Skip(\"fixture\") }\n",
+    );
+    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
+}
+
+#[test]
+fn a_go_testmain_exit_without_a_failed_case_cannot_pass() {
+    let sample = project(
+        r#"
+package fixture
+
+import (
+    "flag"
+    "os"
+    "testing"
+)
+
+func TestMain(m *testing.M) {
+    flag.Parse()
+    if flag.Lookup("test.list").Value.String() != "" {
+        os.Exit(m.Run())
+    }
+    os.Exit(1)
+}
+
+func TestNever(t *testing.T) {}
+"#,
+    );
+    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
+    assert!(
+        doc["diagnostics"]
+            .to_string()
+            .contains("failed without a failed case"),
+        "{doc}"
+    );
 }

@@ -99,6 +99,7 @@ fn refuse_unread_settings(at: &Sourced<TargetDef>, tool: Tool, faults: &mut Vec<
         ("junit", def.junit.is_some()),
         ("manifest", def.manifest.is_some()),
         ("packages", !def.packages.is_empty()),
+        ("trimpath", def.trimpath.is_some()),
         ("features", !def.features.is_empty()),
         ("filter", def.filter.is_some()),
         ("run-ignored", def.run_ignored.is_some()),

@@ -80,3 +80,35 @@ fn append(before: &mut String, new: &str) {
     let take = new.floor_char_boundary((OUTPUT_LIMIT - before.len()).min(new.len()));
     before.push_str(&new[..take]);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_packages_keep_cases_and_subtest_output_with_their_own_package() {
+        let mut results = Results::default();
+        let rows = [
+            r#"{"Action":"start","Package":"example.test/a"}"#,
+            r#"{"Action":"start","Package":"example.test/b"}"#,
+            r#"{"Action":"output","Package":"example.test/a","Test":"TestSame/sub","Output":"a subtest"}"#,
+            r#"{"Action":"output","Package":"example.test/b","Test":"TestSame","Output":"b test"}"#,
+            r#"{"Action":"fail","Package":"example.test/b","Test":"TestSame","Elapsed":0.02}"#,
+            r#"{"Action":"fail","Package":"example.test/b"}"#,
+            r#"{"Action":"fail","Package":"example.test/a","Test":"TestSame/sub","Elapsed":0.01}"#,
+            r#"{"Action":"fail","Package":"example.test/a","Test":"TestSame","Elapsed":0.03}"#,
+            r#"{"Action":"fail","Package":"example.test/a"}"#,
+        ]
+        .into_iter()
+        .filter_map(|line| results.read(line).expect("Go JSON event"))
+        .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id.0, "example.test/b TestSame");
+        assert_eq!(rows[0].output, "b test");
+        assert_eq!(rows[1].id.0, "example.test/a TestSame");
+        assert_eq!(rows[1].output, "a subtest");
+        assert_eq!(rows[1].duration, Some(Duration::from_millis(30)));
+        assert!(results.unexplained_failure().is_none());
+        assert!(results.packages.complete(results.packages.names()).is_ok());
+    }
+}

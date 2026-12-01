@@ -93,6 +93,10 @@ pub struct TargetDef {
     /// patterns as `go test` takes them, or `./...` when empty.
     #[serde(default)]
     pub packages: Vec<Sourced<String>>,
+    /// For Go: trim source paths to share builds across worktrees. Defaults to true.
+    /// A trimpath flag in GOFLAGS takes precedence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trimpath: Option<Sourced<bool>>,
     /// For a Rust runner: Cargo features to turn on.
     #[serde(default)]
     pub features: Vec<Sourced<String>>,
@@ -129,6 +133,7 @@ pub struct TargetDef {
     pub profile: Option<Sourced<String>>,
     /// For a command target: the exact CPU width to reserve when set.
     /// For a Rust target: the maximum number of test threads.
+    /// For a Go target: the ceiling for package and test parallelism.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<Sourced<NonZeroU32>>,
     /// A command prefix every child of this target runs under, such as a memory guard:

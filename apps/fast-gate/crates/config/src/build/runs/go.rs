@@ -24,6 +24,7 @@ pub(super) fn kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) ->
     }
     RunKind::Go(GoTest {
         packages,
+        trimpath: target.value.trimpath.as_ref().map(|value| value.value),
         threads: target.value.threads.as_ref().map(|threads| threads.value),
     })
 }

@@ -527,6 +527,10 @@
           "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
           "default": []
         },
+        "trimpath": {
+          "type": "boolean",
+          "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
+        },
         "features": {
           "type": "array",
           "items": {
@@ -581,7 +585,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads."
+          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor a Go target: the ceiling for package and test parallelism."
         },
         "wrap": {
           "type": "array",

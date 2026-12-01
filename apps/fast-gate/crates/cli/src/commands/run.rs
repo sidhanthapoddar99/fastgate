@@ -202,7 +202,7 @@ fn cache_args() -> [Arg; 3] {
         Arg::new("why")
             .long("why")
             .action(ArgAction::SetTrue)
-            .help("Show results-cache decisions and the Go build-cache source"),
+            .help("Show results-cache decisions, the Go build-cache source and path trimming"),
     ]
 }
 

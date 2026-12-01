@@ -137,6 +137,7 @@ pub enum CargoTestScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoTest {
     pub packages: Vec<String>,
+    pub trimpath: Option<bool>,
     pub threads: Option<NonZeroU32>,
 }
 
@@ -665,6 +666,10 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
         .into_iter()
         .chain(super::checks::keys(def))
         .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
+        .chain([(
+            "trimpath",
+            def.runner != Runner::Go && def.trimpath.is_some(),
+        )])
         .chain(rust_only.into_iter().filter(|_| def.runner != Runner::Rust));
     for (key, _) in foreign.filter(|(_, is_set)| *is_set) {
         let mut d = target.diagnostic(

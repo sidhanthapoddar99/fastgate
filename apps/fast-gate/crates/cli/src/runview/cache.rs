@@ -7,7 +7,10 @@ use super::Picked;
 use clap::ArgMatches;
 use fast_gate_config::{Run, RunKind};
 use fast_gate_diag::{Diagnostic, codes::home};
-use fast_gate_run::{folder::Folder, go_test::cache::Source};
+use fast_gate_run::{
+    folder::Folder,
+    go_test::{cache::Source, trimpath::Trimpath},
+};
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -80,7 +83,11 @@ fn go_sources(target: &str, runs: &BTreeMap<String, Run>) -> Vec<String> {
         return Vec::new();
     };
     match &run.kind {
-        RunKind::Go(_) => vec![format!("{target}: {}", Source::of(&run.env).reason())],
+        RunKind::Go(go) => vec![format!(
+            "{target}: {}. {}",
+            Source::of(&run.env).reason(),
+            Trimpath::of(go.trimpath, &run.env).reason()
+        )],
         RunKind::Parts(parts) => parts
             .iter()
             .flat_map(|part| go_sources(part, runs))

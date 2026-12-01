@@ -4,6 +4,7 @@ pub mod cache;
 mod inventory;
 mod protocol;
 mod results;
+pub mod trimpath;
 
 use crate::contract::{
     Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
@@ -16,8 +17,20 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 
 use inventory::Inventory;
 use results::Results;
+use trimpath::Trimpath;
 
 pub(crate) struct GoRunner<'a>(&'a GoTest);
+
+struct Options {
+    width: String,
+    trimpath: Trimpath,
+}
+
+impl Options {
+    fn environment(&self) -> [(String, String); 1] {
+        [("GOMAXPROCS".into(), self.width.clone())]
+    }
+}
 
 impl<'a> GoRunner<'a> {
     pub(crate) fn of(kind: &'a RunKind) -> Option<Self> {
@@ -45,9 +58,11 @@ impl Runner for GoRunner<'_> {
         _phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let width = crate::test_width(self.0.threads, ctx.width).to_string();
-        let env = [("GOMAXPROCS".to_owned(), width.clone())];
-        let inventory = match self.list(ctx, &width, &env) {
+        let options = Options {
+            width: crate::test_width(self.0.threads, ctx.width).to_string(),
+            trimpath: Trimpath::of(self.0.trimpath, &ctx.run.env),
+        };
+        let inventory = match self.list(ctx, &options) {
             Ok(listed) => listed,
             Err(listing) => return execution(*listing, None, Vec::new()),
         };
@@ -59,7 +74,7 @@ impl Runner for GoRunner<'_> {
         } else {
             inventory.packages.names().collect()
         };
-        let attempt = self.run(ctx, &width, &env, (&packages, &pattern), &expected, sink);
+        let attempt = self.run(ctx, &options, (&packages, &pattern), &expected, sink);
         let (end, faults) = match attempt {
             Ok((end, faults)) => (Some(end), faults),
             Err(fault) => (None, vec![*fault]),
@@ -69,16 +84,16 @@ impl Runner for GoRunner<'_> {
 }
 
 impl GoRunner<'_> {
-    fn argv(&self, width: &str, flags: &[String], packages: &[String]) -> Vec<String> {
+    fn argv(&self, options: &Options, flags: &[String], packages: &[String]) -> Vec<String> {
         let mut argv = vec![
             "go".into(),
             "test".into(),
             "-json".into(),
-            "-trimpath".into(),
             "-count=1".into(),
-            format!("-p={width}"),
-            format!("-parallel={width}"),
+            format!("-p={}", options.width),
+            format!("-parallel={}", options.width),
         ];
+        argv.extend(options.trimpath.argument().map(str::to_owned));
         argv.extend_from_slice(flags);
         argv.extend_from_slice(if packages.is_empty() {
             &self.0.packages
@@ -88,17 +103,17 @@ impl GoRunner<'_> {
         argv
     }
 
-    fn list(
-        &self,
-        ctx: &RunCtx<'_>,
-        width: &str,
-        env: &[(String, String)],
-    ) -> Result<Inventory, Box<Listing>> {
-        let argv = self.argv(width, &[format!("-list={}", inventory::PATTERN)], &[]);
+    fn list(&self, ctx: &RunCtx<'_>, options: &Options) -> Result<Inventory, Box<Listing>> {
+        let argv = self.argv(options, &[format!("-list={}", inventory::PATTERN)], &[]);
         let mut listed = Inventory::default();
         let ended = ctx
             .launcher
-            .run(&argv, env, ctx.target_cap(), &mut |line| listed.line(line))
+            .run(
+                &argv,
+                &options.environment(),
+                ctx.target_cap(),
+                &mut |line| listed.line(line),
+            )
             .map_err(|d| Box::new(Listing::Unknown(*d)))?;
         ctx.launcher
             .freeze()
@@ -137,20 +152,20 @@ impl GoRunner<'_> {
     fn run(
         &self,
         ctx: &RunCtx<'_>,
-        width: &str,
-        env: &[(String, String)],
+        options: &Options,
         selection: (&[String], &str),
         expected: &[&str],
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<(RunEnd, Vec<Diagnostic>)> {
         let (packages, pattern) = selection;
-        let argv = self.argv(width, &[format!("-run={pattern}")], packages);
+        let argv = self.argv(options, &[format!("-run={pattern}")], packages);
         let mut results = Results::default();
-        let ended = ctx
-            .launcher
-            .run(&argv, env, ctx.target_cap(), &mut |line| {
-                results.line(line, sink)
-            })?;
+        let ended = ctx.launcher.run(
+            &argv,
+            &options.environment(),
+            ctx.target_cap(),
+            &mut |line| results.line(line, sink),
+        )?;
         Ok(report(ctx.target, ended, results, expected))
     }
 }
