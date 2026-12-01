@@ -30,12 +30,12 @@ impl Queue {
     /// coordinates child allocations. Explicit queue-exec inheritance keeps its old rules.
     pub fn enclosing_for_run(&mut self, worker: bool) -> Result<Option<crate::Lease>> {
         self.application = true;
-        self.route_nested(worker, true)
+        self.route_nested(worker)
     }
 
     /// Resolve the enclosing grant and share one cutoff between admission and startup.
     pub fn prepare_exec(&mut self, no_wait: bool, budget: Duration) -> Result<(Wait, StartWait)> {
-        let inherited = self.route_nested(false, false)?.is_some();
+        let inherited = self.route_nested(false)?.is_some();
         if no_wait {
             return Ok((Wait::No, StartWait::No));
         }
@@ -54,17 +54,13 @@ impl Queue {
         Ok((Wait::Until(deadline), StartWait::Until(cutoff)))
     }
 
-    fn route_nested(
-        &mut self,
-        worker: bool,
-        account_for_fixture: bool,
-    ) -> Result<Option<crate::Lease>> {
+    fn route_nested(&mut self, worker: bool) -> Result<Option<crate::Lease>> {
         let enclosing = self.enclosing()?;
         if worker && let Some(lease) = &enclosing {
             lease.verify_worker()?;
             return Ok(enclosing);
         }
-        self.attach_child_budget_at(&crate::machine::cgroup::own()?, account_for_fixture)?;
+        self.attach_child_budget_at(&crate::machine::cgroup::own()?)?;
         if worker {
             let lease = self.enclosing()?;
             if let Some(lease) = &lease {
@@ -94,25 +90,18 @@ impl Queue {
         Ok(None)
     }
 
-    fn attach_child_budget_at(&mut self, own: &Path, account_for_fixture: bool) -> Result<()> {
+    fn attach_child_budget_at(&mut self, own: &Path) -> Result<()> {
         let Some(candidate) = own
             .ancestors()
             .find(|dir| crate::scope::Slice::from_dir(dir).is_some())
         else {
             return Ok(());
         };
-        let mut parent = discover(&self.store, own)?;
-        if parent.is_none()
-            && let Some(account) = self.store.account_for_child()?
-        {
-            if !account_for_fixture {
-                // Test-only queue commands operate inside their fixture's isolated ledger.
-                return Ok(());
-            }
-            if let Some(found) = discover(&account, own)? {
-                self.store = account;
-                parent = Some(found);
-            }
+        let parent = discover(&self.store, own)?;
+        if parent.is_none() && Store::uses_private_fixture() {
+            // Fixture queues account only for jobs in their own ledger. Scope placement still
+            // nests their launchers under the caller's slice, which keeps the outer cap in force.
+            return Ok(());
         }
         self.parent = Some(parent.ok_or_else(|| {
             Diagnostic::error(
@@ -404,6 +393,43 @@ pub(super) fn refused(registration: &Registration, why: &str) -> Box<Diagnostic>
 mod tests {
     use super::*;
 
+    #[cfg(feature = "test-queue")]
+    #[test]
+    fn a_private_fixture_keeps_its_queue_under_a_foreign_scope() {
+        const FIXTURE: &str = "FG_TEST_FOREIGN_QUEUE_ROOT";
+        if let Some(path) = std::env::var_os(FIXTURE) {
+            let store = Store::at(Path::new(&path)).expect("fixture ledger");
+            let limits = crate::Limits::from_config(&Default::default()).expect("limits");
+            let mut queue = Queue::new(store, limits);
+            let root = queue.store.root().to_path_buf();
+            let own = Path::new(
+                "/sys/fs/cgroup/app-fastgate_foreign_300_123456789abcd_0.slice/producer.scope",
+            );
+            queue
+                .attach_child_budget_at(own)
+                .expect("an isolated fixture must not look for a grant outside its ledger");
+            assert!(queue.parent.is_none());
+            assert_eq!(queue.store.root(), root);
+            return;
+        }
+        let fixture = tempfile::tempdir().expect("fixture runtime");
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "admit::child::tests::a_private_fixture_keeps_its_queue_under_a_foreign_scope",
+            ])
+            .env(FIXTURE, fixture.path())
+            .env(crate::store::PRIVATE_QUEUE_ENV, fixture.path())
+            .output()
+            .expect("run under an isolated test environment");
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     #[test]
     fn a_named_fast_gate_ancestor_without_a_verified_grant_is_an_error() {
         let path = tempfile::tempdir().unwrap();
@@ -413,7 +439,7 @@ mod tests {
         let own = Path::new(
             "/sys/fs/cgroup/app-fastgate_missing_300_123456789abcd_0.slice/producer.scope",
         );
-        let why = queue.attach_child_budget_at(own, true).unwrap_err();
+        let why = queue.attach_child_budget_at(own).unwrap_err();
         assert_eq!(why.code.id, code::COMMAND_NOT_RUN.id);
         assert!(why.cause.contains("fastgate_missing") && why.cause.contains("no verified grant"));
     }

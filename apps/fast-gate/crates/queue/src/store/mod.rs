@@ -122,21 +122,9 @@ impl Store {
         Self::split(&live, &home.path(Area::Queue))?.routed()
     }
 
-    // The private fixture store may be different from the real enclosing run's ledger.
-    pub(crate) fn account_for_child(&self) -> fast_gate_diag::Result<Option<Self>> {
-        if private_runtime().is_none() {
-            return Ok(None);
-        }
-        let root = identity::account_queue()?.join(GENERATION);
-        match root.symlink_metadata() {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io(&root, "read", &error)),
-        }
-        let mut account = Self::for_launcher(&root)?;
-        account.kept.clone_from(&self.kept);
-        account.kept_pin = self.kept_pin;
-        account.routed().map(Some)
+    /// A test build selected an isolated queue explicitly.
+    pub(crate) fn uses_private_fixture() -> bool {
+        private_runtime().is_some()
     }
 
     /// The user's queue for a command that only reads, or `None` when it has none yet; `kept` is
