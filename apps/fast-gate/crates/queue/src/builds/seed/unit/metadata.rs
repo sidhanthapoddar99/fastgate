@@ -28,7 +28,7 @@ impl Unit<'_> {
         name: &str,
     ) -> io::Result<Option<Vec<u8>>> {
         let paths = self.package.paths;
-        let script = self.script_dependency().is_some();
+        let script = self.script_dependencies().is_some();
         if script && section == "out" {
             let bytes = files::read(src, name, GENERATED)?;
             paths.check(&bytes)?;

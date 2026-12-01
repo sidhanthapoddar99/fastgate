@@ -55,7 +55,7 @@ pub(super) struct Unit<'a> {
 enum Kind {
     Library(String),
     BuildScript(u64),
-    RunScript(u64),
+    RunScript(Vec<u64>),
 }
 
 impl<'a> Package<'a> {
@@ -93,19 +93,21 @@ impl<'a> Package<'a> {
         }
         if name == RUN_SCRIPT {
             let deps = json["deps"].as_array().ok_or(Errno::INVAL)?;
-            let [build] = deps.as_slice() else {
+            let scripts = deps
+                .iter()
+                .filter(|dep| dep[1].as_str() == Some("build_script_build"))
+                .filter_map(|dep| dep[3].as_u64())
+                .collect::<Vec<_>>();
+            if scripts.is_empty() {
                 return Err(Errno::INVAL.into());
-            };
-            return match (build[1].as_str(), build[3].as_u64()) {
-                (Some("build_script_build"), Some(id)) => Ok(Kind::RunScript(id)),
-                _ => Err(Errno::INVAL.into()),
-            };
+            }
+            return Ok(Kind::RunScript(scripts));
         }
         let (dep_info, kind) = if name == BUILD_SCRIPT {
             let hash = u64::from_str_radix(short, 16).map_err(io::Error::other)?;
             (
                 "build_script_build.d".into(),
-                Kind::BuildScript(u64::from_be(hash)),
+                Kind::BuildScript(hash.swap_bytes()),
             )
         } else {
             let name = name.strip_prefix("lib-").ok_or(Errno::INVAL)?;
@@ -174,9 +176,9 @@ pub(super) fn short_hash(s: &str) -> bool {
 }
 
 impl Unit<'_> {
-    pub fn script_dependency(&self) -> Option<u64> {
-        match self.kind {
-            Kind::RunScript(id) => Some(id),
+    pub fn script_dependencies(&self) -> Option<&[u64]> {
+        match &self.kind {
+            Kind::RunScript(ids) => Some(ids),
             _ => None,
         }
     }
@@ -213,7 +215,7 @@ impl Unit<'_> {
             }
         }
         self.copy_dir(dest, "out", budget, placed)?;
-        if self.script_dependency().is_some() {
+        if self.script_dependencies().is_some() {
             self.copy_dir(dest, "run", budget, placed)?;
         }
         self.copy_dir(dest, "fingerprint", budget, placed)
@@ -245,7 +247,7 @@ impl Unit<'_> {
             let stat = fs::statat(src, &name, AtFlags::SYMLINK_NOFOLLOW)?;
             match FileType::from_raw_mode(stat.st_mode) {
                 FileType::Directory
-                    if section == "out" && self.script_dependency().is_some() && depth < 8 =>
+                    if section == "out" && self.script_dependencies().is_some() && depth < 8 =>
                 {
                     let old = open_at(src, Path::new(&name), DIRECTORY)?;
                     let new = files::child_dir(dst, &name)?;

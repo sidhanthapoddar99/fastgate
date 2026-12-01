@@ -117,7 +117,7 @@ fn package_units(
         let Ok(unit) = package.unit(donor, &hash) else {
             continue;
         };
-        if unit.script_dependency().is_some() {
+        if unit.script_dependencies().is_some() {
             scripts.push((hash, unit));
         } else {
             if let Some(fingerprint) = unit.build_script() {
@@ -127,9 +127,10 @@ fn package_units(
         }
     }
     for (hash, script) in scripts {
+        // Cargo can also list other packages' run scripts. Prove this package's own compiler unit.
         if script
-            .script_dependency()
-            .is_some_and(|value| builds.contains(&value))
+            .script_dependencies()
+            .is_some_and(|ids| ids.iter().filter(|id| builds.contains(*id)).take(2).count() == 1)
         {
             publish(&script, receiver, &hash, budget, placed);
         }
