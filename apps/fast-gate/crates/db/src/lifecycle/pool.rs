@@ -228,13 +228,18 @@ fn reserve_retirement(run: &RunFile, lease: &mut Lease) -> fast_gate_diag::Resul
 }
 
 fn finish_hook(run: &RunFile, opened: &Opened, lease: &mut Lease) -> fast_gate_diag::Result<()> {
-    if let Some(hook) = run
+    let Some(hook) = run
         .before_drop
         .as_ref()
-        .filter(|hook| hook.matches(lease.case.as_deref()))
-        && !lease.before_drop_done
-        && copy::published(&mut management(run, lease.shard)?, &lease.copy(run))?
-    {
+        .filter(|hook| !lease.before_drop_done && hook.matches(lease.case.as_deref()))
+    else {
+        return Ok(());
+    };
+    let published = {
+        let mut conn = management(run, lease.shard)?;
+        copy::published(&mut conn, &lease.copy(run))?
+    };
+    if published {
         before_drop(run, &opened.urls, &opened.bound, lease, hook, None)?;
     }
     Ok(())
