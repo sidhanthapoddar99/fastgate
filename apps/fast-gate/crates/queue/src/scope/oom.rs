@@ -71,14 +71,10 @@ impl Slice {
             Ok(shown) => self.sample_owner_matches(owner, &shown)?,
             Err(_) => false,
         };
-        let scope = match scope_invocation {
-            Some(invocation) => scope_oom_evidence(&self.scope, invocation)?,
-            None => false,
-        };
-        if scope {
-            return Ok(Some(LauncherOom::Scope));
-        }
-        Ok(oom.filter(|_| owned).map(LauncherOom::SliceCap))
+        let scope = scope_invocation.map_or(Ok(false), |invocation| {
+            scope_oom_evidence(&self.scope, invocation)
+        });
+        launcher_oom_cause(oom.filter(|_| owned), scope)
     }
 
     // An unavailable source supplies no proof. An affirmative identity conflict invalidates
@@ -108,6 +104,18 @@ impl Slice {
             self.name
         )
     }
+}
+
+fn launcher_oom_cause(
+    verified_slice_oom: Option<u64>,
+    scope_oom: Result<bool, String>,
+) -> Result<Option<LauncherOom>, String> {
+    // An identity conflict still invalidates recovery. When both observations are valid,
+    // the slice counter identifies the limit the user can adjust.
+    let scope_kill = scope_oom?;
+    Ok(verified_slice_oom
+        .map(LauncherOom::SliceCap)
+        .or(scope_kill.then_some(LauncherOom::Scope)))
 }
 
 /// After the launcher died, an unreadable, absent or unidentified scope proves nothing. Another
@@ -516,6 +524,27 @@ mod tests {
         assert_eq!(recorded_oom(unit, ScopeRecord::Gone), Ok(false));
         assert_eq!(recorded_oom(unit, ScopeRecord::Unidentified), Ok(false));
         assert!(recorded_oom(unit, ScopeRecord::Other).is_err());
+    }
+
+    #[test]
+    fn a_verified_slice_cap_explains_an_oom_also_recorded_for_its_launcher_scope() {
+        let result = launcher_oom_cause(Some(2), Ok(true));
+        assert!(
+            matches!(result, Ok(Some(LauncherOom::SliceCap(2)))),
+            "{result:?}"
+        );
+
+        let scope = recorded_oom("fixture.scope", ScopeRecord::Other);
+        assert_eq!(
+            launcher_oom_cause(Some(2), scope).unwrap_err(),
+            not_this_scope("fixture.scope")
+        );
+    }
+
+    #[test]
+    fn a_launcher_scope_oom_explains_the_kill_when_the_slice_cap_is_unproved() {
+        let result = launcher_oom_cause(None, Ok(true));
+        assert!(matches!(result, Ok(Some(LauncherOom::Scope))), "{result:?}");
     }
 
     #[test]
