@@ -11,6 +11,7 @@ use crate::wire::{Conn, Target, ident as q, literal};
 use fast_gate_diag::{Diagnostic, codes::db as code};
 
 mod ownership;
+pub(crate) use ownership::activate;
 
 /// A copy a case can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +112,7 @@ pub fn create(
 pub(crate) struct Options {
     pub limit: Option<u32>,
     pub createdb: bool,
+    pub standby: bool,
 }
 
 pub(crate) fn create_with_options(
@@ -167,6 +169,13 @@ pub(crate) fn create_with_options(
         .map_err(|e| failed(name, "rename its schemas", &e))
     });
     made?;
+    if options.standby {
+        mgmt.execute(&format!(
+            "ALTER DATABASE {} ALLOW_CONNECTIONS false",
+            q(name)
+        ))
+        .map_err(|e| failed(name, "seal it for the pool", &e))?;
+    }
     Ok(Created::Made)
 }
 

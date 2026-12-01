@@ -158,11 +158,7 @@ fn finish_copy(
             "the case still has descendants, so the session will retire its copy",
         )))
     } else {
-        let cleaned = lifecycle::cleanup(rf, &opened.lease);
-        rec.before_drop_ms = cleaned.before_drop_ms;
-        rec.drop_ms = cleaned.drop_ms;
-        rec.drop_timings = cleaned.drop_timings;
-        cleaned.result
+        cleanup_copy(rf, opened, rec, tracks_descendants)
     };
     result
         .err()
@@ -175,6 +171,24 @@ fn finish_copy(
         })
         .into_iter()
         .collect()
+}
+
+fn cleanup_copy(
+    rf: &RunFile,
+    opened: &Opened,
+    rec: &mut CaseRecord,
+    tracks_descendants: bool,
+) -> fast_gate_diag::Result<()> {
+    if tracks_descendants && let Some(hook_ms) = lifecycle::pool::defer(rf, opened)? {
+        rec.before_drop_ms = hook_ms;
+        rec.drop_deferred = true;
+        return Ok(());
+    }
+    let cleaned = lifecycle::cleanup(rf, &opened.lease);
+    rec.before_drop_ms = cleaned.before_drop_ms;
+    rec.drop_ms = cleaned.drop_ms;
+    rec.drop_timings = cleaned.drop_timings;
+    cleaned.result
 }
 
 fn descendants_retired() -> bool {

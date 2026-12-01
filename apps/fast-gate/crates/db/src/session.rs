@@ -15,6 +15,9 @@ use crate::wire::literal;
 use fast_gate_queue::{Lease, Queue, Request, Store, TreeState, Wait};
 use std::path::{Path, PathBuf};
 
+mod registration;
+use registration::write_run_file;
+
 /// Optional resource limits for a database run.
 #[derive(Debug, Default)]
 pub struct SessionOptions {
@@ -23,6 +26,7 @@ pub struct SessionOptions {
     pub createdb_cases: Vec<String>,
     /// Write separate copy and drop timings for callers that manage their own test results.
     pub handout_timings: bool,
+    pub pool_copies: u32,
     /// The socket path and the expected PID of the session-local fixture worker.
     pub hook_socket: Option<(PathBuf, u32)>,
 }
@@ -51,8 +55,16 @@ pub struct Session {
 /// Build results and the shared server lock for the managed command's lifetime.
 #[derive(Debug)]
 pub struct Prepared {
+    pool: Option<crate::lifecycle::pool::Worker>,
     _server: Server,
     pub built_ms: Vec<Option<u64>>,
+}
+
+impl Prepared {
+    /// Stop background copy work before the admitted command returns and releases its server pin.
+    pub fn close_pool(mut self) -> fast_gate_diag::Result<()> {
+        self.pool.as_mut().map_or(Ok(()), |pool| pool.close())
+    }
 }
 
 impl Session {
@@ -84,6 +96,16 @@ impl Session {
         queue: &Queue,
         mut request: Request,
     ) -> fast_gate_diag::Result<Session> {
+        if options.pool_copies > 0
+            && (options.pool_copies > crate::lifecycle::pool::MAX_DEPTH
+                || options
+                    .capacity
+                    .is_none_or(|c| options.pool_copies > c.test_threads))
+        {
+            return Err(bad_worker_slots(
+                "pool copies require a sized run and fit within its width (at most four)",
+            ));
+        }
         let worker = options
             .hook_socket
             .as_ref()
@@ -185,7 +207,9 @@ impl Session {
         }
         let server = server::join(file)?;
         let built_ms = prepare_templates(&server, db, &file.template)?;
+        let pool = crate::lifecycle::pool::Worker::start(file)?;
         Ok(Prepared {
+            pool,
             _server: server,
             built_ms,
         })
@@ -305,54 +329,6 @@ pub struct Closed {
     pub cleaned: Vec<String>,
     /// What is not done. The run's record and file stay, so `db gc` tries again.
     pub failures: Vec<fast_gate_diag::Diagnostic>,
-}
-
-/// The run's file, beside its cases folder, which it makes. Returns the file and its path.
-fn write_run_file(
-    server: &server::Server,
-    db: &Database,
-    template: &str,
-    row: &RunRow,
-    options: &SessionOptions,
-    grant: crate::capacity::Grant,
-    (worker, worker_scope): (Option<Worker>, Option<fast_gate_queue::RunId>),
-) -> fast_gate_diag::Result<(RunFile, std::path::PathBuf)> {
-    let runs = server.dir.join("runs");
-    let cases_dir = runs.join(&row.run);
-    std::fs::create_dir_all(&cases_dir)
-        .map_err(|e| server::state_error(&cases_dir, "created", &e))?;
-    if options.handout_timings {
-        let timings = cases_dir.join(crate::timing::HANDOUT_DIR);
-        let _ = fast_gate_home::atomic::create_dir(&timings)?;
-    }
-    let file = RunFile {
-        format: FORMAT,
-        run: row.run.clone(),
-        queue_run: row.queue_run.clone(),
-        database: db.name.clone(),
-        project_root: db.project_root.clone(),
-        identity: server.identity.to_string(),
-        user: server::USER.into(),
-        password: server.password.clone(),
-        ports: server.record.shards.iter().map(|s| s.port).collect(),
-        template: template.to_owned(),
-        schemas: db.schemas.clone(),
-        env: db.env.clone(),
-        after_copy: db.after_copy.clone(),
-        before_drop: db.before_drop.clone(),
-        capacity: options.capacity,
-        connection_limit: grant.limit,
-        active_width: Some(grant.width),
-        shared_shards: Some(usize::from(db.server.shards)),
-        createdb_cases: options.createdb_cases.clone(),
-        handout_timings: options.handout_timings,
-        hook_socket: worker,
-        worker_scope,
-        cases_dir,
-    };
-    let path = runs.join(format!("{}.json", row.run));
-    file.write(&path)?;
-    Ok((file, path))
 }
 
 /// End the run of `rf`: clean up every copy it still leases, then end its record on every shard

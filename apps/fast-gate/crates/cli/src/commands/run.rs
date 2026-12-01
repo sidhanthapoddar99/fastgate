@@ -20,6 +20,7 @@ use fast_gate_run::folder::Folder;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
 mod machine;
 pub(crate) mod ordinary_cache;
+pub(crate) mod warm;
 use fast_gate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,8 +41,8 @@ pub const SPEC: Spec = Spec {
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
             },
             Example {
-                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why",
-                does: "One case by its whole ID, bypassing reuse and showing the reason; `--agent`, the last mode given, prints the compact lines an agent reads, with at most 20 lines in all",
+                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why --verify-warm-tools",
+                does: "Run one case by its whole ID, bypass reuse and enable comparison for an eligible tool. `--agent` prints at most 20 lines",
             },
         ],
         failing: &[
@@ -97,9 +98,19 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         default: Some("required"),
     },
     EnvVar {
+        name: fast_gate_run::builds::SEED_ENV,
+        meaning: "set to 0 to disable seeding missing Cargo dependency units from siblings",
+        default: Some("1"),
+    },
+    EnvVar {
         name: ordinary_cache::RATE,
         meaning: "fraction of valid cache hits rerun for verification, in basis points",
         default: Some("25"),
+    },
+    EnvVar {
+        name: "FASTGATE_PYTEST_PRELOAD",
+        meaning: "space-separated installed modules to import in the pytest parent",
+        default: None,
     },
 ];
 
@@ -113,7 +124,7 @@ fn command() -> Command {
              with no result is never a pass. Each case's time goes into the home's store for \
              `plan`, `times` and slowest-first order. By default a failure stops new work and \
              fast-gate runs the unrun cases in its module. The full output of each target is in its log. \
-             --delta selects from the supplied base, like --changed. Use --why to see each cache decision.",
+             --delta selects from the supplied base, like --changed. Use --why to see cache decisions and Cargo build seeds.",
         )
         .arg(
             Arg::new("targets")
@@ -145,6 +156,13 @@ fn command() -> Command {
                 .long("no-fail-fast")
                 .action(ArgAction::SetTrue)
                 .help("Run the whole selection even when a case fails"),
+        )
+        .arg(
+            Arg::new("verify-warm-tools")
+                .long("verify-warm-tools")
+                .action(ArgAction::SetTrue)
+                .conflicts_with("cache")
+                .help("Compare an eligible command with its warm tool in a separate queue scope"),
         )
         .args(load_args())
 }
@@ -202,7 +220,7 @@ fn cache_args() -> [Arg; 3] {
         Arg::new("why")
             .long("why")
             .action(ArgAction::SetTrue)
-            .help("Show why each selected target could or could not reuse a result"),
+            .help("Show result-cache decisions, Cargo build seeds, and Go build-cache details"),
     ]
 }
 
@@ -367,33 +385,30 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                             .targets
                             .iter()
                             .any(|target| ordinary_cache::declared(&loaded, target)));
-                let (_checkout, result_reuse) = ordinary_cache::checkout(&loaded.root, reuse)?;
+                let verify_warm = warm::requested(m, guard, audit);
+                let (_checkout, exclusive) =
+                    ordinary_cache::checkout(&loaded.root, reuse || verify_warm)?;
                 let _pressure = fast_gate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| cache::notes(args, &picked, &loaded.config.runs))
                     .unwrap_or_default();
-                return machine::launch(
-                    ctx,
-                    &home,
-                    &queue,
-                    warnings,
-                    machine::Work {
-                        loaded: &loaded,
-                        project: &project,
-                        picked: &picked,
-                        filter: filter.as_ref(),
-                        run_id: &run_id,
-                        started,
-                        rerun: &rerun,
-                        result_reuse,
-                        matches: (!audit).then_some(m),
-                        fail_fast,
-                        quiet,
-                        prepare_audit,
-                        cache_notes: &cache_notes,
-                        explain_cache: !audit && m.get_flag("why"),
-                    },
-                );
+                let work = machine::Work {
+                    loaded: &loaded,
+                    project: &project,
+                    picked: &picked,
+                    filter: filter.as_ref(),
+                    run_id: &run_id,
+                    started,
+                    rerun: &rerun,
+                    result_reuse: reuse && exclusive && !verify_warm,
+                    matches: (!audit).then_some(m),
+                    fail_fast,
+                    quiet,
+                    prepare_audit,
+                    cache_notes: &cache_notes,
+                    explain_cache: !audit && m.get_flag("why"),
+                };
+                return warm::launch(ctx, &home, &queue, warnings, work, verify_warm && exclusive);
             }
         }
     } else {
@@ -528,7 +543,14 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
             s.picked,
             session::run_redactor(&s.loaded.config, s.filter),
         ));
-        let log = runview::log_place(s.loaded, s.home, s.project, s.run_id, s.log, live.headless());
+        let log = runview::log_place(
+            s.loaded,
+            s.home,
+            s.project,
+            s.run_id,
+            s.log,
+            live.headless(),
+        );
         // The live view draws in the theme `fast-gate tui` saved; one it cannot read draws violet,
         // because a run's look never stops a run.
         let theme = live.draws().then(|| {
@@ -667,11 +689,12 @@ fn targets(
         ..*d
     };
     let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
-    let priorities = runview::order::priorities(run.home, run.project, &picked.targets, keys.as_ref())
-        .unwrap_or_else(|d| {
-            diags.push(warn(d));
-            Default::default()
-        });
+    let priorities =
+        runview::order::priorities(run.home, run.project, &picked.targets, keys.as_ref())
+            .unwrap_or_else(|d| {
+                diags.push(warn(d));
+                Default::default()
+            });
     let observations = if run.job.is_some_and(|job| job.record_result) {
         Some(session::Observations {
             policy: fast_gate_observe::Policy::project(run.loaded.root.clone()),
@@ -725,6 +748,11 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        go_cache: &|| {
+            run.home
+                .cache_dir(fast_gate_home::CacheShare::Go, run.project)
+                .map(|(path, _)| path)
+        },
         prepare_cache: &prepare_cache,
         prepare_cache_leased: run.machine.prepare_cache_leased(&run.loaded.root),
         build_cache: cache

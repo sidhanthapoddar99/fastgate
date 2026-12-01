@@ -105,6 +105,11 @@ reader-build-cache = ["target"]
 threads = 4
 selection = "opt-in"
 
+[target.go-tests]
+runner = "go"
+trimpath = false
+selection = "opt-in"
+
 [target.mixed]
 runner = "parts"
 parts = ["cargo", "gateway-crates"]

@@ -143,6 +143,7 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
         wall: std::time::Duration::ZERO,
         peak_bytes: None,
         build_placement: fast_gate_run::builds::Placement::Disk("test fixture".into()),
+        build_seed: Vec::new(),
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,

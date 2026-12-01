@@ -11,6 +11,7 @@ pub mod case;
 pub mod command;
 pub mod contract;
 pub mod folder;
+pub mod go_test;
 pub mod judge;
 pub mod machine;
 pub mod nextest;
