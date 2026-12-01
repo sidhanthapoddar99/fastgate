@@ -90,19 +90,9 @@ impl Drop for Parent {
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
-    use std::os::unix::process::ExitStatusExt;
     use std::process::{Command, Stdio};
 
-    #[test]
-    fn editing_a_loaded_module_retires_the_parent_before_a_second_fork() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("editable.py");
-        std::fs::write(&source, "RESULT = 0\n").unwrap();
-        assert_eq!(commands_after_edit(&source), (0, Vec::new()));
-    }
-
-    fn commands_after_edit(source: &std::path::Path) -> (i32, Vec<u8>) {
-        let bootstrap = r#"
+    const BOOTSTRAP: &str = r#"
 import sys
 import types
 import importlib.util
@@ -115,26 +105,52 @@ pytest = types.ModuleType("pytest")
 pytest.main = lambda args: module.RESULT
 sys.modules["pytest"] = pytest
 "#;
+
+    #[test]
+    fn editing_a_loaded_module_retires_the_parent_before_a_second_fork() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("editable.py");
+        std::fs::write(&source, "RESULT = 0\n").unwrap();
+        assert_eq!(commands_after_edit(&source), (0, Vec::new()));
+    }
+
+    fn commands_after_edit(source: &std::path::Path) -> (i32, Vec<u8>) {
         let mut parent = Command::new("/usr/bin/python3")
-            .args(["-I", "-B", "-u", "-c"])
-            .arg(format!("{bootstrap}\n{}", include_str!("pytest.py")))
+            .args(["-I", "-S", "-B", "-u", "-c"])
+            .arg(format!("{BOOTSTRAP}\n{}", include_str!("pytest.py")))
             .arg(source)
             .env_remove("FASTGATE_PYTEST_PRELOAD")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            // The enclosing gate can send its output over a socket, which the parent refuses.
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         let mut commands = parent.stdin.take().unwrap();
         let mut replies = parent.stdout.take().unwrap();
         commands.write_all(&[1]).unwrap();
         let mut status = [0; 4];
-        replies.read_exact(&mut status).unwrap();
+        if let Err(error) = replies.read_exact(&mut status) {
+            drop(commands);
+            let output = parent.wait_with_output().unwrap();
+            panic!(
+                "no initial pytest status: {error}; parent {}; stderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
         std::fs::write(source, "RESULT = 1 # updated\n").unwrap();
         commands.write_all(&[1]).unwrap();
         drop(commands);
         let mut after_edit = Vec::new();
         replies.read_to_end(&mut after_edit).unwrap();
-        assert_eq!(parent.wait().unwrap().into_raw(), 0);
+        let output = parent.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "parent {}; stderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
         (i32::from_le_bytes(status), after_edit)
     }
 }
