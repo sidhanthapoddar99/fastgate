@@ -1,14 +1,13 @@
 //! Look up an ordinary pass before admission and publish only after the exact job retires.
 
-mod declared;
 mod report;
 
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
+use crate::commands::run::ordinary_cache::declared::Declared;
 use crate::{
     commands::run::ordinary_cache::{ambient_environment, sample_rate},
     runview::cache::{self, Decision, Note},
 };
-use declared::Declared;
 use fast_gate_cache::ordinary::{Lookup, Results};
 use fast_gate_config::RunKind;
 use fast_gate_run::session::CommandEnvironment;
@@ -86,7 +85,18 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
         if crate::commands::run::ordinary_cache::declared(loaded, target)
             || results.trace_incomplete(&traced)
         {
-            let declared = Declared::start(loaded, target, &environment).map_err(|why| why.0)?;
+            let tools = match &run.kind {
+                RunKind::Command { argv, .. } => argv
+                    .first()
+                    .into_iter()
+                    .chain(run.wrap.first())
+                    .cloned()
+                    .collect(),
+                _ => unreachable!("only commands use this cache"),
+            };
+            let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+            let declared =
+                Declared::start(loaded, target, cwd, tools, &environment).map_err(|why| why.0)?;
             let selector =
                 results.selector(&loaded.root, target, ["declared", &settings], environment);
             let lookup = results.lookup_declared(target, &selector, rate, declared.inputs());

@@ -5,6 +5,7 @@ mod probe;
 mod worker;
 
 use super::load_args::load_args;
+use super::run::warm::{self, mypy};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use crate::selection;
 use clap::{Arg, ArgMatches, Command};
@@ -84,13 +85,22 @@ pub(super) fn command(kind: Kind) -> Command {
         )))
         .args(load_args());
     if kind == Kind::Typecheck {
-        command.arg(
-            Arg::new("verify-warm-tools")
-                .long("verify-warm-tools")
-                .action(clap::ArgAction::SetTrue)
-                .requires("json")
-                .help("Compare one eligible mypy unit with dmypy in a separate queue scope"),
-        )
+        command
+            .arg(
+                Arg::new("verify-warm-tools")
+                    .long("verify-warm-tools")
+                    .action(clap::ArgAction::SetTrue)
+                    .requires("json")
+                    .help("Compare one eligible mypy unit with dmypy in a separate queue scope"),
+            )
+            .arg(
+                Arg::new("use-warm-tools")
+                    .long("use-warm-tools")
+                    .action(clap::ArgAction::SetTrue)
+                    .requires("json")
+                    .conflicts_with("verify-warm-tools")
+                    .help("Use a passing dmypy verdict after three agreements on the same inputs"),
+            )
     } else {
         command
     }
@@ -145,6 +155,34 @@ fn execute(
             kind.name()
         )));
     }
+    let job = if kind == Kind::Typecheck && ctx.run_worker.is_none() && !no_work {
+        let jobs = pick.jobs(&loaded);
+        if jobs.len() == 1 {
+            jobs.into_iter().next()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let prepared = job
+        .as_ref()
+        .filter(|_| warm::mode(m) == Some(warm::Mode::Credit))
+        .map(|job| mypy::Qualified::prepare(&loaded, &repo, job, &pick.files, &seal));
+    let (qualified, unavailable) = match prepared {
+        Some(Ok(qualified)) => (qualified, None),
+        Some(Err(reason)) => (None, Some(reason)),
+        None => (None, None),
+    };
+    if let Some(qualified) = &qualified
+        && let Some(pass) = qualified.try_pass()
+        && observed.confirm(m, reference, &loaded, &pick, true).is_ok()
+    {
+        return Ok((
+            warm_outcome(reference, &loaded, &pick, pass),
+            Default::default(),
+        ));
+    }
     let mut report = if no_work {
         outcome(ctx.json, reference, &loaded, &pick, &[], &[])
             .diagnostics(loaded.warnings.iter().cloned())
@@ -164,15 +202,33 @@ fn execute(
                 "the native inputs could not be verified at publication. {why}"
             ))
         })?;
-        if !no_work
-            && kind == Kind::Typecheck
-            && m.get_flag("verify-warm-tools")
-            && let [job] = pick.jobs(&loaded).as_slice()
+        if let Some(qualified) = qualified {
+            qualified.compare(&receipt, &mut report);
+        } else if let Some((why, job)) = unavailable.zip(job.as_ref()) {
+            mypy::unavailable(&mut report, &job.unit.name, why);
+        } else if let Some(job) = job.as_ref()
+            && warm::mode(m) == Some(warm::Mode::Verify)
         {
-            super::run::warm::mypy::report(&loaded, &repo, job, &pick.files, &mut report);
+            mypy::report(&loaded, &repo, job, &pick.files, &mut report);
         }
     }
     Ok((report, receipt))
+}
+
+fn warm_outcome(
+    reference: &str,
+    loaded: &Loaded,
+    pick: &pick::Pick,
+    pass: mypy::WarmPass,
+) -> Outcome {
+    comparison(pick.kind, reference, Some(&pick.base), "")
+        .field("root", &loaded.root)
+        .field("outcome", "checked")
+        .field("summary", pass.summary)
+        .field("units", [pass.unit])
+        .field("skipped_units", Vec::<String>::new())
+        .field("warm_tool", pass.warm_tool)
+        .diagnostics(loaded.warnings.iter().cloned())
 }
 
 fn load_pick(

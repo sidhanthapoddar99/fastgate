@@ -36,6 +36,67 @@ pub(super) fn track(
     Ok(())
 }
 
+pub(super) fn init_inputs(
+    cwd: &Path,
+    executable: &Path,
+    user: Option<&Path>,
+    argv: &[String],
+    inputs: &mut Inputs,
+) -> io::Result<()> {
+    if let Some(user) = user {
+        for name in ["init.gradle", "init.gradle.kts"] {
+            inputs.file(&user.join(name))?;
+        }
+        init_folder(&user.join("init.d"), inputs)?;
+    }
+    if executable.file_name().is_some_and(|name| name == "gradle")
+        && let Some(install) = executable.parent().and_then(Path::parent)
+    {
+        init_folder(&install.join("init.d"), inputs)?;
+    }
+    let mut args = argv.iter().skip(1);
+    while let Some(arg) = args.next() {
+        let path = match arg.as_str() {
+            "-I" | "--init-script" => Some(
+                args.next()
+                    .ok_or_else(|| io::Error::other("Gradle init script is missing"))?
+                    .as_str(),
+            ),
+            arg => arg
+                .strip_prefix("--init-script=")
+                .or_else(|| arg.strip_prefix("-I")),
+        };
+        if let Some(path) = path {
+            inputs.file(&cwd.join(path))?;
+        }
+    }
+    Ok(())
+}
+
+fn init_folder(dir: &Path, inputs: &mut Inputs) -> io::Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut scripts = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".gradle") || name.ends_with(".gradle.kts"))
+        {
+            scripts.push(path);
+        }
+    }
+    scripts.sort_unstable();
+    for path in &scripts {
+        inputs.file(path)?;
+    }
+    Ok(())
+}
+
 fn wrapper(folder: &Path, inputs: &mut Inputs) -> io::Result<()> {
     let folder = folder.join("gradle/wrapper");
     let properties = folder.join("gradle-wrapper.properties");

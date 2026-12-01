@@ -1,11 +1,14 @@
 //! One fixed command runs on demand in an independently charged queue scope.
 
 mod engine;
+mod protocol;
 
-use super::Tool;
+use super::{Tool, credit::Credit};
 use fast_gate_queue::{Lease, Queue};
+pub(super) use protocol::Client;
+use protocol::Request;
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::time::{Duration, Instant};
@@ -55,8 +58,22 @@ fn serve(args: &[OsString]) -> io::Result<()> {
     let scratch = lease.tool_scratch()?;
     let mut engine = engine::Engine::new(tool, argv, &scratch, lease.threads())?;
     let listener = UnixListener::bind_addr(&SocketAddr::from_abstract_name(key)?)?;
-    listen(&listener, identity, IDLE, |stream| {
-        check(&lease, &mut engine, stream, timeout)
+    let mut credit = Credit::default();
+    listen(&listener, identity, IDLE, |stream, request| {
+        if !protocol::offer(&stream, lease.run().as_str(), &mut credit, &request)? {
+            return Ok(Interaction::Skipped);
+        }
+        let mut stream = stream;
+        let Some(checked) = check(&lease, &mut engine, &mut stream, timeout)? else {
+            return Ok(Interaction::Retire);
+        };
+        Ok(
+            if protocol::settle(stream, &mut credit, request, checked)? {
+                Interaction::Ran
+            } else {
+                Interaction::Retire
+            },
+        )
     })
 }
 
@@ -103,25 +120,33 @@ fn limit_cpus(width: u32) -> io::Result<()> {
     Ok(sched_setaffinity(None, &limited)?)
 }
 
+enum Interaction {
+    Skipped,
+    Ran,
+    Retire,
+}
+
 fn listen(
     listener: &UnixListener,
     identity: &[u8],
     idle: Duration,
-    mut check: impl FnMut(UnixStream) -> io::Result<bool>,
+    mut check: impl FnMut(UnixStream, Request) -> io::Result<Interaction>,
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
+    let mut cutoff = Instant::now() + idle;
     loop {
-        let cutoff = Instant::now() + idle;
-        let stream = loop {
+        let (stream, request) = loop {
             let Some(stream) = accept_before(listener, cutoff)? else {
                 return Ok(());
             };
-            if matches_client(&stream, identity, cutoff) {
-                break stream;
+            if let Some(request) = request(&stream, identity, cutoff) {
+                break (stream, request);
             }
         };
-        if !check(stream)? {
-            return Ok(());
+        match check(stream, request)? {
+            Interaction::Skipped => {}
+            Interaction::Ran => cutoff = Instant::now() + idle,
+            Interaction::Retire => return Ok(()),
         }
     }
 }
@@ -139,29 +164,35 @@ fn accept_before(listener: &UnixListener, cutoff: Instant) -> io::Result<Option<
     Ok(None)
 }
 
-fn matches_client(mut stream: &UnixStream, identity: &[u8], cutoff: Instant) -> bool {
-    let Ok(peer) = rustix::net::sockopt::socket_peercred(stream) else {
-        return false;
-    };
+fn request(mut stream: &UnixStream, identity: &[u8], cutoff: Instant) -> Option<Request> {
+    let peer = rustix::net::sockopt::socket_peercred(stream).ok()?;
     if peer.uid != rustix::process::geteuid() {
-        return false;
+        return None;
     }
-    let mut request = [0; IDENTITY_BYTES];
+    let mut presented = [0; IDENTITY_BYTES];
     let remaining = cutoff
         .saturating_duration_since(Instant::now())
         .min(HANDSHAKE);
-    !remaining.is_zero()
-        && stream.set_read_timeout(Some(remaining)).is_ok()
-        && stream.read_exact(&mut request).is_ok()
-        && request == identity
+    if remaining.is_zero() {
+        return None;
+    }
+    stream.set_read_timeout(Some(remaining)).ok()?;
+    stream.read_exact(&mut presented).ok()?;
+    if presented != identity {
+        return None;
+    }
+    let request = Request::read(&mut stream).ok()?;
+    (matches!(request, Request::Shadow)
+        || protocol::same_binary(peer.pid.as_raw_nonzero().get() as u32))
+    .then_some(request)
 }
 
 fn check(
     lease: &Lease,
     engine: &mut engine::Engine,
-    mut stream: UnixStream,
+    stream: &mut UnixStream,
     timeout: Duration,
-) -> io::Result<bool> {
+) -> io::Result<Option<Checked>> {
     let arrived = Instant::now();
     engine.verify_inputs()?;
     let cap = arrived
@@ -177,20 +208,16 @@ fn check(
         })
     })
     .map_err(io::Error::other)?;
-    let Some((exit, output)) = engine.end(&mut stream, cap)? else {
-        return Ok(false);
+    let Some((exit, output)) = engine.end(stream, cap)? else {
+        return Ok(None);
     };
     engine.verify_inputs()?;
-    let wall = u64::try_from(arrived.elapsed().as_millis()).unwrap_or(u64::MAX);
-    stream.set_write_timeout(Some(HANDSHAKE))?;
-    stream.write_all(&exit.to_le_bytes())?;
-    stream.write_all(&wall.to_le_bytes())?;
-    stream.write_all(&(output.len() as u32).to_le_bytes())?;
-    stream.write_all(&output)?;
-    stream.set_read_timeout(Some(HANDSHAKE))?;
-    let mut retain = [0];
-    stream.read_exact(&mut retain)?;
-    Ok(retain == [1])
+    let wall_ms = u64::try_from(arrived.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(Some(Checked {
+        exit,
+        wall_ms,
+        output,
+    }))
 }
 
 fn wait<T>(
@@ -216,68 +243,10 @@ fn wait<T>(
     ))
 }
 
-pub(super) struct Client(UnixStream);
-
 pub(super) struct Checked {
     pub exit: i32,
     pub wall_ms: u64,
     pub output: Vec<u8>,
-}
-
-impl Client {
-    pub fn connect(key: &str, identity: &str, timeout: Duration) -> io::Result<Self> {
-        let mut stream = UnixStream::connect_addr(&SocketAddr::from_abstract_name(key)?)?;
-        let peer = rustix::net::sockopt::socket_peercred(&stream)?;
-        if peer.uid != rustix::process::geteuid() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the warm scope belongs to another user",
-            ));
-        }
-        stream.set_write_timeout(Some(HANDSHAKE))?;
-        stream.write_all(identity.as_bytes())?;
-        stream.set_read_timeout(Some(timeout.saturating_add(HANDSHAKE)))?;
-        Ok(Self(stream))
-    }
-
-    pub fn await_ready(key: &str, identity: &str, timeout: Duration) -> io::Result<Self> {
-        let cutoff = Instant::now() + HANDSHAKE;
-        loop {
-            match Self::connect(key, identity, timeout) {
-                Err(error)
-                    if error.kind() == io::ErrorKind::ConnectionRefused
-                        && Instant::now() < cutoff =>
-                {
-                    std::thread::sleep(POLL);
-                }
-                result => return result,
-            }
-        }
-    }
-
-    pub fn result(&mut self) -> io::Result<Checked> {
-        let mut exit = [0; 4];
-        let mut wall = [0; 8];
-        let mut length = [0; 4];
-        self.0.read_exact(&mut exit)?;
-        self.0.read_exact(&mut wall)?;
-        self.0.read_exact(&mut length)?;
-        let length = u32::from_le_bytes(length);
-        if length >= (1 << 20) {
-            return Err(io::Error::other("the warm output exceeded its size limit"));
-        }
-        let mut output = vec![0; length as usize];
-        self.0.read_exact(&mut output)?;
-        Ok(Checked {
-            exit: i32::from_le_bytes(exit),
-            wall_ms: u64::from_le_bytes(wall),
-            output,
-        })
-    }
-
-    pub fn finish(mut self, retain: bool) -> io::Result<()> {
-        self.0.write_all(&[u8::from(retain)])
-    }
 }
 
 #[cfg(test)]
@@ -290,7 +259,7 @@ mod tests {
         let listener = UnixListener::bind(folder.path().join("tool.sock")).unwrap();
         let idle = Duration::from_millis(25);
         let began = Instant::now();
-        listen(&listener, &[0; IDENTITY_BYTES], idle, |_| {
+        listen(&listener, &[0; IDENTITY_BYTES], idle, |_, _| {
             panic!("no work was requested")
         })
         .unwrap();

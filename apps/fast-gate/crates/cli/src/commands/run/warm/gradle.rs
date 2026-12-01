@@ -32,6 +32,8 @@ pub(super) fn evidence(
     }
     let (_, gradle) = inputs.program(cwd, &argv[0], env("PATH").as_deref())?;
     installation::track(cwd, &gradle, &argv[0], &env, inputs)?;
+    let user = configuration::user_home(cwd, &env);
+    installation::init_inputs(cwd, &gradle, user.as_deref(), options(argv), inputs)?;
     let properties = configuration::paths(cwd, &gradle, &env);
     for path in &properties {
         inputs.file(path)?;

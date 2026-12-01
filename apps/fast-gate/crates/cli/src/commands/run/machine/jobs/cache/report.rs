@@ -7,12 +7,7 @@ use crate::{
         output::{self, Shown},
     },
 };
-use fast_gate_run::{
-    CaseId, CaseResult, CaseStatus, Reported, TargetStatus,
-    builds::Placement,
-    session::{Report, TargetReport},
-    verdict::Judged,
-};
+use fast_gate_run::session::Report;
 use std::{borrow::Cow, io::Write, time::Duration};
 
 pub(super) fn deliver(
@@ -34,7 +29,7 @@ pub(super) fn deliver(
     let log = format!("{name}.log");
     dir.replace(&log, format!("{message}\n").as_bytes())
         .map_err(|why| output_fault(std::io::Error::other(why)))?;
-    let target = target_report(name, dir.path().join(log));
+    let target = output::whole_pass(name, dir.path().join(log), Duration::ZERO);
     let report = Report {
         no_work: None,
         targets: vec![target],
@@ -73,40 +68,4 @@ pub(super) fn deliver(
         .map_err(output_fault)?;
     let run_id = fast_gate_queue::RunId::new(work.run_id)?;
     reports::Packet::read(packet, &run_id, name, 0, Vec::new(), None, None).map(LeafOutcome::Report)
-}
-
-fn target_report(name: &str, log: std::path::PathBuf) -> TargetReport {
-    TargetReport {
-        name: name.to_owned(),
-        status: TargetStatus::Passed,
-        cases: vec![Judged {
-            case_key: None,
-            status: CaseStatus::Passed,
-            why: None,
-            result: CaseResult {
-                id: CaseId(name.into()),
-                reported: Reported::Passed,
-                duration: None,
-                output: String::new(),
-                message: None,
-                earlier: Vec::new(),
-                whole: true,
-            },
-        }],
-        skipped: 0,
-        diagnostics: Vec::new(),
-        filter_missed: false,
-        tool: None,
-        filterable: false,
-        wall: Duration::ZERO,
-        peak_bytes: None,
-        peak_scope: "none",
-        busy: None,
-        build_placement: Placement::Disk("a command has no build placement".into()),
-        build_seed: Vec::new(),
-        writes: Err("not sampled"),
-        log,
-        parts: Vec::new(),
-        observations: Vec::new(),
-    }
 }

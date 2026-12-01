@@ -11,6 +11,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 mod configuration;
+mod qualified;
+pub(crate) use qualified::{Qualified, WarmPass};
 
 pub(super) struct Native<'a> {
     unit: &'a Unit,
@@ -18,6 +20,10 @@ pub(super) struct Native<'a> {
 }
 
 impl Native<'_> {
+    pub(super) fn executable(&self) -> &str {
+        program(self.unit)
+    }
+
     pub(super) fn evidence(
         &self,
         inputs: &mut identity::Inputs,
@@ -52,6 +58,24 @@ pub(crate) fn report(
         return;
     };
     document["warm_tool"] = compare;
+    printed.stdout = format!("{document:#}\n");
+}
+
+pub(crate) fn unavailable(report: &mut Outcome, target: &str, why: io::Error) {
+    let Some(printed) = report.supervised_output() else {
+        return;
+    };
+    let Ok(mut document) = serde_json::from_str::<Value>(&printed.stdout) else {
+        return;
+    };
+    let row = &document["units"][0];
+    if row["name"] != target {
+        return;
+    }
+    document["warm_tool"] = serde_json::json!({
+        "tool": "dmypy", "target": target, "cold_ms": row["millis"],
+        "comparison": super::scope::ComparisonResult::Unavailable { why: why.to_string() },
+    });
     printed.stdout = format!("{document:#}\n");
 }
 

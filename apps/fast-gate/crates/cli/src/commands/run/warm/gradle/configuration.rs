@@ -51,9 +51,7 @@ pub(super) fn paths(
             path.join("settings.gradle").exists() || path.join("settings.gradle.kts").exists()
         })
         .unwrap_or(cwd);
-    let user = env("GRADLE_USER_HOME")
-        .map(|home| cwd.join(home))
-        .or_else(|| env("HOME").map(|home| cwd.join(home).join(".gradle")));
+    let user = user_home(cwd, env);
     let install = (gradle.file_name().is_some_and(|name| name == "gradle"))
         .then(|| gradle.parent()?.parent().map(Path::to_owned))
         .flatten();
@@ -68,6 +66,12 @@ pub(super) fn paths(
     .flatten()
     .map(|path| path.join("gradle.properties"))
     .collect()
+}
+
+pub(super) fn user_home(cwd: &Path, env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    env("GRADLE_USER_HOME")
+        .map(|home| cwd.join(home))
+        .or_else(|| env("HOME").map(|home| cwd.join(home).join(".gradle")))
 }
 
 fn property(line: &str) -> bool {

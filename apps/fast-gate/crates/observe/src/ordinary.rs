@@ -24,7 +24,8 @@ pub struct InputStamp {
 }
 
 impl InputStamp {
-    pub(crate) fn path(&self) -> &Path {
+    /// The logical path whose input evidence is bound by this stamp.
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
