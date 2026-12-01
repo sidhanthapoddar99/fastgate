@@ -87,6 +87,9 @@ fn concurrent_live() {
         return;
     }
     let _end = home().end();
+    common::queue_store(&home().db_dir())
+        .activate_jobs()
+        .expect("activate the private ledger before starting its concurrent clients");
     let root = tempfile::tempdir().expect("root");
     std::fs::create_dir(root.path().join("migrations")).expect("mkdir");
     std::fs::write(root.path().join("migrations/1.sql"), "one").expect("write");
@@ -814,7 +817,8 @@ fn two_runs_at_once_build_the_template_once(root: &Path) {
         })
     };
     let (a, b) = (open(), open());
-    let (a, b) = (a.join().expect("joined"), b.join().expect("joined"));
+    let (a, b) = (a.join(), b.join());
+    let (a, b) = (a.expect("first borrower"), b.expect("second borrower"));
     assert_eq!(a.opened.template, b.opened.template);
     let built = [&a, &b]
         .iter()
