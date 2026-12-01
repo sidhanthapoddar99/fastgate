@@ -182,7 +182,9 @@ mod tests {
     #[test]
     fn a_failed_stop_keeps_the_error_when_the_original_pin_remains_linked() {
         let (_root, path, pin) = fixture();
-        let deadline = Instant::now() + Duration::from_millis(80);
+        // This fixture checks the refusal after dispatch. A busy bounded reader can
+        // otherwise spend the entire budget before the mock manager is called.
+        let deadline = Instant::now() + Duration::from_secs(5);
         let error = pinned_with(
             pin,
             INVOCATION,
