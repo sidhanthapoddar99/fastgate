@@ -6,6 +6,7 @@ pub mod cache;
 pub mod cap;
 pub mod explain;
 pub mod failures;
+pub mod model;
 pub mod output;
 pub mod progress;
 pub mod record;
@@ -175,6 +176,56 @@ pub fn last_times<'a>(
             (Times::new(), warnings)
         }
     }
+}
+
+/// What the store expects of each target: its median time and its newest full run's case count.
+/// History is a help, never a need: what cannot be read is unknown.
+pub fn expected(home: &Home, project: &ProjectId, targets: &[String]) -> Vec<model::Planned> {
+    let reader = fast_gate_timings::open_reader(home).ok().flatten();
+    targets
+        .iter()
+        .map(|name| {
+            let read = |reader: &Reader| {
+                let stats = fast_gate_timings::target_stats(reader, project.as_str(), name);
+                let cases = fast_gate_timings::last_case_count(reader, project.as_str(), name);
+                (stats.ok().flatten(), cases.ok().flatten())
+            };
+            let (stats, cases) = reader.as_ref().map(read).unwrap_or_default();
+            model::Planned {
+                name: name.clone(),
+                median: stats.map(|s| std::time::Duration::from_secs_f64(s.p50_ms / 1000.0)),
+                cases,
+            }
+        })
+        .collect()
+}
+
+/// Where this run's log goes: `--log`'s file, or a new folder named by the run's ID in `[log]
+/// dir`, or else in `logs/` of the project's runs folder in the home. `None` when the log is off
+/// and the run is not headless, because a headless run's log is its only output.
+pub fn log_place(
+    loaded: &Loaded,
+    home: &Home,
+    project: &ProjectId,
+    run_id: &str,
+    named: Option<&std::path::Path>,
+    headless: bool,
+) -> Option<Result<crate::frame::events::LogPlace, String>> {
+    use crate::frame::events::LogPlace;
+    if let Some(path) = named {
+        return Some(Ok(LogPlace::named(path)));
+    }
+    let log = &loaded.config.log;
+    if !log.enabled && !headless {
+        return None;
+    }
+    Some(match &log.dir {
+        Some(dir) => Ok(LogPlace::in_folder(dir, run_id)),
+        None => home
+            .project_dir(fast_gate_home::Area::Runs, project)
+            .map(|(runs, _)| LogPlace::in_folder(&runs.join("logs"), run_id))
+            .map_err(|d| d.cause),
+    })
 }
 
 /// Each target's slowest known cases, slowest first, with nextest priorities from 100 down.

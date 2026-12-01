@@ -480,7 +480,9 @@ impl Driver<'_, '_> {
         let job = self
             .queue
             .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
-                self.ctx.admission.observe(&prepared.run, target, verdict);
+                self.ctx
+                    .admission
+                    .observe_in(self.queue, &prepared.run, target, verdict);
             })
             .map_err(queue_fault)?;
         let picked = Picked {

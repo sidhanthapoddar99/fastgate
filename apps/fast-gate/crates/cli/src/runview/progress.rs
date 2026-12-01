@@ -1,75 +1,75 @@
-//! Terminal progress and the runner's first masked failure.
+//! The runner's events as the run's observations: given to the run's own frame when the targets
+//! run in this process, or sent to the foreground that draws the run when they run in a queue
+//! worker. This process prints nothing of its own while the targets run.
 
-use crate::frame::{
-    events::{Live, worker::Client},
-    spec::Ctx,
+use crate::frame::events::{
+    Live,
+    seen::Seen,
+    worker::{Address, Client},
 };
-use fast_gate_run::Reported;
+use crate::frame::spec::Ctx;
 use fast_gate_run::driver::Event;
-use std::io::{IsTerminal, Write};
+
+/// The most failures one runner process describes in full; every case still counts.
+const FAILURES: usize = crate::runview::failures::MAX_FAILURES;
+
+enum To<'a> {
+    Live(&'a Live),
+    Worker(Client),
+    Nobody,
+}
 
 pub struct Progress<'a> {
-    terminal: bool,
-    done: usize,
-    failed: usize,
-    first: bool,
-    live: Option<&'a Live>,
-    client: Option<Client>,
+    to: To<'a>,
+    failures: usize,
     run_id: &'a str,
     rerun: &'a str,
 }
 
 impl<'a> Progress<'a> {
-    pub fn new(ctx: &'a Ctx<'_>, quiet: bool, run_id: &'a str, rerun: &'a str) -> Self {
+    pub fn new(ctx: &'a Ctx<'_>, run_id: &'a str, rerun: &'a str) -> Self {
+        let part = ctx
+            .run_worker
+            .as_ref()
+            .and_then(crate::frame::WorkerPlan::target)
+            .and_then(|job| job.part.as_deref());
+        let to = match (ctx.live, ctx.event_address) {
+            // The runner reports straight to this process's frame, so its targets run here, one
+            // after another.
+            (Some(live), _) if live.observes() => {
+                live.serial();
+                To::Live(live)
+            }
+            (None, Some(address)) => open(address, run_id, part),
+            _ => To::Nobody,
+        };
         Self {
-            terminal: !ctx.json && !quiet && std::io::stderr().is_terminal(),
-            done: 0,
-            failed: 0,
-            first: false,
-            live: ctx.live.filter(|live| live.accepts_failures()),
-            client: ctx.event_address.and_then(Client::open),
+            to,
+            failures: 0,
             run_id,
             rerun,
         }
     }
 
     pub fn event(&mut self, e: Event<'_>) {
-        let case = match e {
-            Event::Start(name) => return self.line(&format!("run  {name}")),
-            Event::Around(name) => {
-                return self.line(&format!("around the first failure in {name}"));
-            }
-            Event::Case(case) => case,
-        };
-        self.done += 1;
-        if matches!(case.result.reported, Reported::Failed | Reported::TimedOut) {
-            self.failed += 1;
-            self.report(&case);
-        } else if self.done.is_multiple_of(200) {
-            self.line(&format!(
-                "     {} cases ended, {} failed",
-                self.done, self.failed
-            ));
-        }
-    }
-
-    fn report(&mut self, case: &fast_gate_run::driver::CaseEvent<'_>) {
-        if self.first || (self.live.is_none() && self.client.is_none()) {
+        if matches!(self.to, To::Nobody) {
             return;
         }
-        if let Some(failure) = super::failures::observed(case, self.rerun) {
-            self.first = true;
-            if let Some(client) = self.client.take() {
-                client.failure(self.run_id, case.part, failure);
-            } else if let Some(live) = self.live {
-                live.failure(Some(self.run_id), case.part, failure);
-            }
+        let describe = self.failures < FAILURES;
+        let seen = Seen::of(e, self.rerun, describe);
+        if let Seen::Case(case) = &seen
+            && case.failure.is_some()
+        {
+            self.failures += 1;
+        }
+        match &mut self.to {
+            To::Live(live) => live.observe(Some(self.run_id), seen),
+            To::Worker(client) => client.send(seen),
+            To::Nobody => {}
         }
     }
+}
 
-    fn line(&self, text: &str) {
-        if self.terminal {
-            let _ = writeln!(std::io::stderr().lock(), "{text}");
-        }
-    }
+fn open<'a>(address: &Address, run_id: &str, part: Option<&str>) -> To<'a> {
+    Client::open(address, run_id, part).map_or(To::Nobody, To::Worker)
 }

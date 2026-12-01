@@ -35,12 +35,12 @@ pub const SPEC: Spec = Spec {
                 does: "Stream JSON Lines with the first reported failure and a final run document",
             },
             Example {
-                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t",
-                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it",
+                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t --verbose --headless --log logs/run.log",
+                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
             },
             Example {
-                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --no-cache --why",
-                does: "One case by its whole ID, bypassing reuse and showing the reason, with at most 20 lines of failures and only the summary",
+                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why",
+                does: "One case by its whole ID, bypassing reuse and showing the reason; `--agent`, the last mode given, prints the compact lines an agent reads, with at most 20 lines in all",
             },
         ],
         failing: &[
@@ -126,9 +126,11 @@ fn command() -> Command {
             Arg::new("events")
                 .long("events")
                 .action(ArgAction::SetTrue)
-                .conflicts_with_all(["json", "quiet"])
+                .conflicts_with("json")
+                .conflicts_with_all(PRINTED_MODES)
                 .help("Stream JSON Lines with the first reported failure and one final summary"),
         )
+        .args(mode_args())
         .args(case_args())
         .args(cache_args())
         .arg(
@@ -138,6 +140,44 @@ fn command() -> Command {
                 .help("Run the whole selection even when a case fails"),
         )
         .args(load_args())
+}
+
+/// The printed modes a person or an agent picks between. They override each other, the last one
+/// given winning, as `-q` and `-v` do in POSIX tools, so a mode added to the end of a command line
+/// always takes effect. `--json` wins over every one of them, because it is the one document every
+/// command prints, and `--events` refuses them. A flag is the only switch: with none, a terminal
+/// gets every line and a pipe, where agents read, gets the agent's compact lines.
+const PRINTED_MODES: [&str; 4] = ["quiet", "agent", "headless", "verbose"];
+
+fn printed_mode(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .action(ArgAction::SetTrue)
+        .overrides_with_all(PRINTED_MODES.iter().filter(|m| **m != name))
+        .help(help)
+}
+
+fn mode_args() -> [Arg; 5] {
+    [
+        printed_mode("quiet", "Print only the summary"),
+        printed_mode(
+            "agent",
+            "Print a compact summary for an agent: a start line, the verdict, each failure in a few lines, next and the log [default: through a pipe]",
+        ),
+        printed_mode(
+            "headless",
+            "Print nothing; the exit code carries the verdict, and the log, always written, holds everything as it happens",
+        ),
+        printed_mode(
+            "verbose",
+            "Print every line for a person, as on a terminal [default: on a terminal]",
+        ),
+        Arg::new("log")
+            .long("log")
+            .value_name("PATH")
+            .value_parser(clap::value_parser!(std::path::PathBuf))
+            .help("Write the run's log to PATH, and its report beside it, whatever `[log]` says [default: `[log]`]"),
+    ]
 }
 
 fn cache_args() -> [Arg; 2] {
@@ -172,10 +212,6 @@ fn case_args() -> Vec<Arg> {
             .value_parser(clap::value_parser!(usize))
             .default_value("30")
             .help("The most lines of failures shown; the logs hold the rest"),
-        Arg::new("quiet")
-            .long("quiet")
-            .action(ArgAction::SetTrue)
-            .help("Print only the summary"),
     ]
 }
 
@@ -257,7 +293,18 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     // The run's start, kept from here to its history row, because a queue run's ID does not say it.
     let started = SystemTime::now();
     let mut run_id = new_run_id(started);
-    prepare_stream(ctx, &loaded, &project, &run_id, &picked, filter.as_ref());
+    prepare_stream(
+        ctx,
+        Stream {
+            loaded: &loaded,
+            home: &home,
+            project: &project,
+            run_id: &run_id,
+            picked: &picked,
+            filter: filter.as_ref(),
+            log: log_flag(m),
+        },
+    );
     let mut entered_staging = None;
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(&home)?;
@@ -371,7 +418,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
-            let mut progress = Progress::new(ctx, quiet, &run_id, &rerun);
+            let mut progress = Progress::new(ctx, &run_id, &rerun);
             targets(
                 &run,
                 &picked,
@@ -435,22 +482,38 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     ))
 }
 
-fn prepare_stream(
-    ctx: &Ctx<'_>,
-    loaded: &Loaded,
-    project: &ProjectId,
-    run_id: &str,
-    picked: &Picked,
-    filter: Option<&Filter>,
-) {
+/// `--log`, which `audit` does not take.
+fn log_flag(m: &ArgMatches) -> Option<&std::path::Path> {
+    let named = m.try_get_one::<std::path::PathBuf>("log").ok().flatten();
+    named.map(std::path::PathBuf::as_path)
+}
+
+/// What the run's own frame needs before the run starts.
+struct Stream<'a> {
+    loaded: &'a Loaded,
+    home: &'a Home,
+    project: &'a ProjectId,
+    run_id: &'a str,
+    picked: &'a Picked,
+    filter: Option<&'a Filter>,
+    log: Option<&'a std::path::Path>,
+}
+
+fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
-        live.run_id(run_id);
+        live.run_id(s.run_id);
         live.remember(runview::explain::Retention::new(
-            &loaded.root,
-            project.clone(),
-            picked,
-            session::run_redactor(&loaded.config, filter),
+            &s.loaded.root,
+            s.project.clone(),
+            s.picked,
+            session::run_redactor(&s.loaded.config, s.filter),
         ));
+        let log = runview::log_place(s.loaded, s.home, s.project, s.run_id, s.log, live.headless());
+        live.plan(crate::frame::events::Plan {
+            targets: runview::expected(s.home, s.project, &s.picked.targets),
+            header: s.picked.header.clone(),
+            log,
+        });
     }
 }
 

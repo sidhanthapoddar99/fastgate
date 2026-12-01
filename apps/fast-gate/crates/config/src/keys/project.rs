@@ -29,6 +29,9 @@ pub struct ProjectFile {
     /// Settings for auditing a target's observed inputs.
     #[serde(default)]
     pub audit: Audit,
+    /// Where each run writes its log, `run.log`, and its report, `report.json`.
+    #[serde(default)]
+    pub log: LogSection,
     /// Named filesystem trees that can be read by targets outside Git's change list.
     #[serde(default)]
     #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
@@ -68,6 +71,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "defaults",
     "selection",
     "audit",
+    "log",
     "external",
     "share",
     "rule",
@@ -126,6 +130,35 @@ impl Default for Defaults {
             fail_fast: default_fail_fast(),
         }
     }
+}
+
+/// `[log]`: each run's log, the readable progress and results, and its report, the document
+/// `--json` prints. `--log` names the file for one run, and `--headless` always writes one.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LogSection {
+    /// Write `run.log` and `report.json` for every run, in every output mode.
+    #[serde(default = "default_log_enabled")]
+    pub enabled: Sourced<bool>,
+    /// The folder that keeps one folder per run, named by the run's ID: relative to the project,
+    /// absolute, such as `/tmp/fast-gate`, or under the user's home with `~/`. Without it, the
+    /// project's runs folder in fast-gate's home keeps them, in `logs/`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub dir: Option<Sourced<String>>,
+}
+
+impl Default for LogSection {
+    fn default() -> Self {
+        Self {
+            enabled: default_log_enabled(),
+            dir: None,
+        }
+    }
+}
+
+fn default_log_enabled() -> Sourced<bool> {
+    Sourced::default_value(true)
 }
 
 /// The engine for all Rust targets in a project.

@@ -5,11 +5,13 @@
 //! [`KEEP_RUNS`] runs. Readers ask for one target's history with [`target_stats`] and for its cases
 //! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
 
+mod count;
 mod read;
 mod recent;
 mod stats;
 mod write;
 
+pub use count::last_case_count;
 pub use read::{all_case_stats, case_stats, open_reader, open_reader_at, target_stats};
 pub use recent::{
     Failure, KnownFailures, RecentRun, RecentTarget, all_target_stats, recent_runs,

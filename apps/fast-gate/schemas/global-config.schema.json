@@ -27,6 +27,13 @@
       "$ref": "#/$defs/Builds",
       "description": "Retained native build output on tmpfs, across all checkouts on this machine.",
       "default": {}
+    },
+    "log": {
+      "$ref": "#/$defs/LogSection",
+      "description": "This machine's log setting for every project. A project's own `[log]` wins over it.",
+      "default": {
+        "enabled": true
+      }
     }
   },
   "title": "fast-gate global config",
@@ -131,6 +138,23 @@
         }
       },
       "description": "`[builds]`: capacity for verified RAM-backed native build targets."
+    },
+    "LogSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Write `run.log` and `report.json` for every run, in every output mode.",
+          "default": true
+        },
+        "dir": {
+          "type": "string",
+          "description": "The folder that keeps one folder per run, named by the run's ID: relative to the project,\nabsolute, such as `/tmp/fast-gate`, or under the user's home with `~/`. Without it, the\nproject's runs folder in fast-gate's home keeps them, in `logs/`.",
+          "minLength": 1
+        }
+      },
+      "description": "`[log]`: each run's log, the readable progress and results, and its report, the document\n`--json` prints. `--log` names the file for one run, and `--headless` always writes one."
     }
   }
 }

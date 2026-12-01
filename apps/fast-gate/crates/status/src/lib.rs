@@ -11,6 +11,7 @@ pub mod doc;
 mod gather;
 mod read;
 mod stored;
+pub mod wait;
 
 pub use doc::*;
 pub use fast_gate_queue::bytes;

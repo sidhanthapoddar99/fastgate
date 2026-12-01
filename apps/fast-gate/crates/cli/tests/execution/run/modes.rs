@@ -1,0 +1,212 @@
+//! The printed modes and the run's log: an agent through a pipe gets a few dense lines that end
+//! with the log's path, a headless run prints nothing and its log takes every line, and `[log]`
+//! sets where the log goes or turns it off.
+
+use crate::common::{Sample, code, stderr, stdout};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// The path the last line names, `log: <path>`.
+fn named_log(out: &std::process::Output) -> PathBuf {
+    let text = stdout(out);
+    let last = text.lines().last().unwrap_or_default();
+    PathBuf::from(
+        last.strip_prefix("log: ")
+            .unwrap_or_else(|| panic!("the last line names no log:\n{text}")),
+    )
+}
+
+fn report_beside(log: &Path) -> Value {
+    let report = std::fs::read(log.with_file_name("report.json")).expect("report.json");
+    serde_json::from_slice(&report).expect("the report is JSON")
+}
+
+#[test]
+fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
+    let s = Sample::new();
+    let out = s.run(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines.len() <= 3,
+        "a green run prints at most 3 lines:\n{text}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("fast-gate run: green · 1 target · 1 cases")),
+        "{text}"
+    );
+    let log = named_log(&out);
+    let written = std::fs::read_to_string(&log).expect("run.log");
+    for want in [
+        "start t",
+        "pass t t",
+        "end t: passed",
+        "--- report ---",
+        "report: ",
+    ] {
+        assert!(
+            written.contains(want),
+            "the log has no `{want}`:\n{written}"
+        );
+    }
+    assert_eq!(report_beside(&log)["verdict"]["state"], "green");
+    assert!(
+        stderr(&out).is_empty(),
+        "the log keeps the notes:\n{}",
+        stderr(&out)
+    );
+
+    let out = s.run(&["run", "t", "--agent", "--verbose"]);
+    assert_eq!(code(&out), 0);
+    assert!(
+        !stdout(&out).starts_with("fast-gate run: "),
+        "the last mode given wins:\n{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
+    let s = Sample::new();
+    let config = s.dir.path().join("two.toml");
+    std::fs::write(
+        &config,
+        "[target.ok]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
+         [target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n",
+    )
+    .expect("write");
+    let out = s.run(&[
+        "run",
+        "--agent",
+        "--config",
+        config.to_str().expect("UTF-8"),
+    ]);
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.len() < 30, "a red run prints under 30 lines:\n{text}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("fast-gate run: red · 1 of 2 targets failed")),
+        "{text}"
+    );
+    assert!(lines.iter().any(|l| l.starts_with("✗ bad bad")), "{text}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("  rerun: fast-gate run")),
+        "{text}"
+    );
+    assert!(lines.iter().any(|l| l.starts_with("next: ")), "{text}");
+    let written = std::fs::read_to_string(named_log(&out)).expect("run.log");
+    assert!(written.contains("FAIL bad bad"), "{written}");
+}
+
+#[test]
+fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\n[log]\nenabled = false\n",
+    )
+    .expect("write");
+    let log = s.dir.path().join("logs/now/run.log");
+    let out = s.run(&[
+        "run",
+        "t",
+        "--headless",
+        "--log",
+        log.to_str().expect("UTF-8"),
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert!(
+        out.stdout.is_empty() && out.stderr.is_empty(),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let written = std::fs::read_to_string(&log).expect("headless writes its log with [log] off");
+    let first = written.lines().next().unwrap_or_default();
+    assert!(
+        first.starts_with("+0.") && first.contains("fast-gate run "),
+        "{written}"
+    );
+    assert!(written.contains("pass t t"), "{written}");
+    let report = std::fs::read(log.with_file_name("run.report.json")).expect("the report");
+    let report: Value = serde_json::from_slice(&report).expect("JSON");
+    assert_eq!(report["log"]["path"], log.to_str().expect("UTF-8"));
+
+    let (doc, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["log"], Value::Null, "[log] off writes no log: {doc}");
+    let out = s.run(&["run", "t", "--headless"]);
+    assert_eq!(code(&out), 0);
+    assert!(out.stdout.is_empty(), "{}", stdout(&out));
+    assert_eq!(
+        logs_in(&s.home.path().join("fastgate/runs")),
+        1,
+        "a headless run logs to the home's runs folder with [log] off"
+    );
+}
+
+/// The `run.log` files under `dir`.
+fn logs_in(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .map(|p| {
+            if p.is_dir() {
+                logs_in(&p)
+            } else {
+                usize::from(p.file_name().is_some_and(|n| n == "run.log"))
+            }
+        })
+        .sum()
+}
+
+#[test]
+fn the_log_folder_comes_from_config_and_config_show_says_where() {
+    let s = Sample::new();
+    let folder = tempfile::tempdir().expect("a log folder");
+    // The first run makes the home; the global config sits in it.
+    assert_eq!(code(&s.run(&["run", "t"])), 0);
+    std::fs::write(
+        s.home.path().join("fastgate/config.toml"),
+        format!("[log]\ndir = \"{}\"\n", folder.path().display()),
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let run_id = doc["run_id"].as_str().expect("run ID");
+    let log = folder.path().join(run_id).join("run.log");
+    assert_eq!(doc["log"]["path"], log.to_str().expect("UTF-8"), "{doc}");
+    assert!(log.is_file());
+    assert!(doc["effective_width"].as_f64().is_some(), "{doc}");
+    assert!(doc["targets"][0]["case_ms"].as_f64().is_some(), "{doc}");
+    assert_eq!(doc["estimate"]["targets"], 1, "{doc}");
+
+    let (shown, out) = s.json(&["config", "show", "--effective"]);
+    assert_eq!(code(&out), 0, "{shown}");
+    let row = |key: &str| {
+        shown["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["key"] == key)
+            .cloned()
+            .unwrap_or_else(|| panic!("no `{key}` in {shown}"))
+    };
+    assert_eq!(row("log.enabled")["value"], true);
+    assert_eq!(
+        row("log.dir")["value"],
+        folder.path().to_str().expect("UTF-8")
+    );
+    assert_ne!(row("log.dir")["source"], row("log.enabled")["source"]);
+}

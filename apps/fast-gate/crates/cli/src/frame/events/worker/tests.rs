@@ -1,13 +1,18 @@
 use super::*;
-use crate::frame::events::{Mode, Stream};
+use crate::frame::events::seen::{CaseSeen, Outcome};
+use crate::frame::events::{Mode, Plan, Stream};
+use crate::runview::failures::Failure;
+use crate::runview::model::Planned;
 
-fn notice(run: &str) -> Observation {
-    Observation {
-        version: 1,
-        run: run.into(),
+fn failed_case(target: &str) -> Seen {
+    Seen::Case(Box::new(CaseSeen {
+        target: target.into(),
         part: None,
-        failure: Failure {
-            target: "target".into(),
+        case: "case".into(),
+        outcome: Outcome::Failed,
+        ms: Some(3),
+        failure: Some(Failure {
+            target: target.into(),
             case: "case".into(),
             status: fast_gate_run::CaseStatus::Failed,
             why: None,
@@ -19,55 +24,107 @@ fn notice(run: &str) -> Observation {
             same_cause_count: 0,
             rerun: "fast-gate run target".into(),
             log: "target.log".into(),
-        },
+        }),
+    }))
+}
+
+fn notice(run: &str, seen: Seen) -> Observation {
+    Observation {
+        version: VERSION,
+        run: run.into(),
+        part: None,
+        seen,
     }
+}
+
+fn planned() -> Stream {
+    let stream = Stream::start(Mode::Text, 0);
+    stream.live.plan(Plan {
+        targets: vec![Planned {
+            name: "target".into(),
+            median: None,
+            cases: None,
+        }],
+        header: "one named target".into(),
+        log: None,
+    });
+    stream
+}
+
+fn first(stream: &Stream) -> Option<String> {
+    let state = stream.live.state.lock().unwrap();
+    state.first.as_ref().map(|f| f.case.clone())
+}
+
+fn done(stream: &Stream) -> usize {
+    let state = stream.live.state.lock().unwrap();
+    let model = state.progress.model().expect("a planned run");
+    model.snapshot(std::time::Instant::now()).cases.done
 }
 
 #[test]
 fn foreign_peers_and_unowned_frames_never_reach_the_presentation() {
-    let stream = Stream::start(Mode::Text, 0);
+    let stream = planned();
     let (pid, birth) = fast_gate_queue::machine::procs::this_process().unwrap();
     let channel =
         || Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
+    let line = |run: &str, seen| serde_json::to_vec(&notice(run, seen)).unwrap();
+
     let mut foreign = channel();
-    send(&foreign, &serde_json::to_vec(&notice("run-1")).unwrap());
+    send(&foreign, &line("run-1", failed_case("target")));
     assert!(!foreign.read(pid.wrapping_add(1), birth));
-    assert!(stream.live.state.lock().unwrap().first.is_none());
+    assert!(first(&stream).is_none());
 
     let mut wrong_run = channel();
-    send(&wrong_run, &serde_json::to_vec(&notice("run-2")).unwrap());
+    send(&wrong_run, &line("run-2", failed_case("target")));
     assert!(wrong_run.read(pid, birth));
-    assert!(stream.live.state.lock().unwrap().first.is_none());
-
+    let mut wrong_target = channel();
+    send(&wrong_target, &line("run-1", failed_case("other")));
+    assert!(wrong_target.read(pid, birth));
     let mut malformed = channel();
     send(&malformed, b"{bad json");
     assert!(malformed.read(pid, birth));
-    assert!(stream.live.state.lock().unwrap().first.is_none());
-
     let mut too_big = channel();
     send(&too_big, &vec![b'a'; FRAME_LIMIT + 1]);
     assert!(too_big.read(pid, birth));
-    assert!(stream.live.state.lock().unwrap().first.is_none());
+    assert!(first(&stream).is_none());
+    assert_eq!(done(&stream), 0);
 
     let mut valid = channel();
-    send(&valid, &serde_json::to_vec(&notice("run-1")).unwrap());
+    send(&valid, &line("run-1", failed_case("target")));
     assert!(valid.read(pid, birth));
-    assert_eq!(
-        stream
-            .live
-            .state
-            .lock()
-            .unwrap()
-            .first
-            .as_ref()
-            .unwrap()
-            .case,
-        "case"
-    );
+    assert_eq!(first(&stream).as_deref(), Some("case"));
+    assert_eq!(done(&stream), 1);
+}
+
+#[test]
+fn a_worker_streams_many_lines_and_the_foreground_takes_each_whole() {
+    let stream = planned();
+    let (pid, birth) = fast_gate_queue::machine::procs::this_process().unwrap();
+    let mut channel =
+        Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
+    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
+    // More than a socket holds, so the worker keeps the rest until the foreground reads.
+    let worker = std::thread::spawn(move || {
+        client.send(Seen::Start {
+            target: "target".into(),
+        });
+        for _ in 0..500 {
+            client.send(failed_case("target"));
+        }
+        client.send(Seen::End {
+            target: "target".into(),
+            status: super::super::seen::Ended::Failed,
+        });
+    });
+    while !channel.read(pid, birth) {}
+    worker.join().unwrap();
+    assert_eq!(done(&stream), 500, "every case arrived, none twice");
+    assert_eq!(first(&stream).as_deref(), Some("case"));
 }
 
 fn send(channel: &Channel, bytes: &[u8]) {
-    let mut client = Client::open(channel.address()).unwrap();
-    client.0.write_all(bytes).unwrap();
-    client.0.write_all(b"\n").unwrap();
+    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
+    client.stream.write_all(bytes).unwrap();
+    client.stream.write_all(b"\n").unwrap();
 }

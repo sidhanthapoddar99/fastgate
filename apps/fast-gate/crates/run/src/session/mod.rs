@@ -527,6 +527,9 @@ fn each_target(
                 _ => target::run(req, &t, watch, progress, &mut phase).report,
             },
         });
+        if let Some(ended) = targets.last() {
+            progress(Event::End(name, ended.status));
+        }
         if !matches!(phase, Phase::Running) {
             phase.advance(Move::Finished(req.targets[index + 1..].to_vec()));
             break;

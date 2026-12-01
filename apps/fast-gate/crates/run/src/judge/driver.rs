@@ -15,6 +15,9 @@ pub enum Event<'a> {
     Start(&'a str),
     /// The first failure's neighbourhood is about to run.
     Around(&'a str),
+    /// A selected target ended, with the status its judged report gives. It is an observation
+    /// for progress views; the run's report stays the record that is judged.
+    End(&'a str, crate::TargetStatus),
     /// A case ended, as shown: with secrets masked.
     Case(CaseEvent<'a>),
 }

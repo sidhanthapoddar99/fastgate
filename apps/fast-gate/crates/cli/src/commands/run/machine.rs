@@ -245,6 +245,9 @@ fn serial(
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
     jobs::verify_serial_recipe(work)?;
+    if let Some(live) = ctx.live {
+        live.serial();
+    }
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
     reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
     serial_width(work, &mut request.ask);
@@ -266,7 +269,7 @@ fn serial(
             request,
             Wait::Until(StartWait::deadline_after(timeout)?),
             &mut |verdict| {
-                ctx.admission.observe(&run, &target, verdict);
+                ctx.admission.observe_in(queue, &run, &target, verdict);
             },
         )
         .map_err(queue_fault)?;
