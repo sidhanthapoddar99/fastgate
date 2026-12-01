@@ -25,6 +25,11 @@ impl Parent {
     }
 }
 
+// Cold requests leave room for four independently scheduled children of the same grant.
+fn child_peer_share(total: u64) -> u64 {
+    (total / 4).max(1)
+}
+
 impl Queue {
     /// A worker consumes its authenticated lease. A new invocation inside a scoped job
     /// coordinates child allocations. Explicit queue-exec inheritance keeps its old rules.
@@ -120,9 +125,11 @@ impl Queue {
         self.parent.as_ref().map(|parent| parent.grant.memory)
     }
 
-    /// New requests from this coordinator are independently charged to an enclosing grant.
-    pub fn is_nested_child(&self) -> bool {
-        self.parent.is_some()
+    /// The thread share for one child of a verified enclosing grant under the cold peer policy.
+    pub fn child_thread_share(&self) -> Option<u32> {
+        self.parent
+            .as_ref()
+            .map(|parent| child_peer_share(u64::from(parent.grant.threads)) as u32)
     }
 
     /// Size an unmeasured workload inside its enclosing grant while leaving room for peers.
@@ -131,7 +138,9 @@ impl Queue {
             return Ok(preferred);
         };
         let room = self.child_memory_room(parent)?;
-        Ok(preferred.min((parent.grant.memory / 4).max(1)).min(room))
+        Ok(preferred
+            .min(child_peer_share(parent.grant.memory))
+            .min(room))
     }
 
     /// Raise a cold request from history within the capacity the child can actually borrow.
@@ -392,6 +401,32 @@ pub(super) fn refused(registration: &Registration, why: &str) -> Box<Diagnostic>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_child_thread_share_tracks_the_verified_parent_width() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let limits = crate::Limits::from_config(&Default::default()).unwrap();
+        let mut queue = Queue::new(store, limits);
+        assert_eq!(queue.child_thread_share(), None);
+        for (threads, share) in [(1, 1), (4, 1), (7, 1), (8, 2), (12, 3), (16, 4), (32, 8)] {
+            queue.parent = Some(Parent {
+                registration: Registration {
+                    run: crate::RunId::new("parent").unwrap(),
+                    seq: 1,
+                    ledger_root: None,
+                },
+                grant: Grant {
+                    threads,
+                    memory: 4 << 30,
+                    at_ms: 0,
+                    order: None,
+                },
+                dir: dir.path().to_owned(),
+            });
+            assert_eq!(queue.child_thread_share(), Some(share), "{threads} threads");
+        }
+    }
 
     #[test]
     fn a_private_fixture_keeps_its_queue_under_a_foreign_scope() {

@@ -1,4 +1,4 @@
-use super::{Sample, TSC, code, fixture, fs, units};
+use super::{Sample, TSC, code, fixture, fs, git, units};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -85,13 +85,22 @@ raise SystemExit(0 if not any(exits) and held[0] else 1)
 
 #[test]
 fn four_nested_small_typechecks_start_together_and_retire_cleanly() {
+    assert_four_nested_typechecks_overlap(2);
+}
+
+#[test]
+fn four_nested_medium_typechecks_start_together_and_retire_cleanly() {
+    assert_four_nested_typechecks_overlap(256);
+}
+
+fn assert_four_nested_typechecks_overlap(source_files: usize) {
     if crate::common::guard_off() {
         return;
     }
     let parent = crate::queue::sample();
     let children: Vec<_> = (0..4).map(|_| fixture()).collect();
     for child in &children {
-        configure_child(child);
+        configure_child(child, source_files);
     }
     configure_parent(&parent, &children);
     let (doc, out) = parent.json(&["run", "outer"]);
@@ -112,6 +121,7 @@ fn four_nested_small_typechecks_start_together_and_retire_cleanly() {
         assert_eq!(child["exit_code"], 0, "{child}");
         assert_eq!(units(&child), ["web-types"], "{child}");
         assert_eq!(child["units"][0]["status"], "passed", "{child}");
+        assert_eq!(child["units"][0]["checked"], source_files, "{child}");
         assert_eq!(child["threads"], 1, "{child}");
         assert_eq!(child["memory_bytes"], 768 << 20, "{child}");
         let lease = child["lease"].as_str().unwrap();
@@ -137,7 +147,7 @@ fn assert_tool_cpu_policy(parent: &Sample, lease: &str, mask: &Value) {
     assert_eq!(tool["checkers"], 1, "{tool}");
     assert_eq!(tool["go_width"], "1", "{tool}");
 }
-fn configure_child(child: &Sample) {
+fn configure_child(child: &Sample, source_files: usize) {
     let root = child.dir.path();
     let config = root.join("fast-gate.toml");
     let text = fs::read_to_string(&config).unwrap();
@@ -146,8 +156,17 @@ fn configure_child(child: &Sample) {
         format!("{text}\n[share]\nmemory = '768MiB'\ncpu = '4'\n"),
     )
     .unwrap();
-    fs::write(root.join("web/tsc"), format!("{CHILD_WITNESS}\n{TSC}")).unwrap();
+    let tsc = TSC.replace(r#""$PWD/a.ts" "$PWD/b.ts""#, r#""$PWD"/*.ts"#);
+    fs::write(root.join("web/tsc"), format!("{CHILD_WITNESS}\n{tsc}")).unwrap();
     fs::write(root.join("web/a.ts"), "export const value = 2;\n").unwrap();
+    for index in 2..source_files {
+        fs::write(
+            root.join(format!("web/source-{index}.ts")),
+            "export const value = 3;\n",
+        )
+        .unwrap();
+    }
+    git(root, &["add", "--", "web"]);
 }
 
 fn configure_parent(parent: &Sample, children: &[Sample]) {

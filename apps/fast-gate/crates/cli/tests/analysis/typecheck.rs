@@ -152,8 +152,8 @@ if any(statuses) or not held[0]:
     let mut text = fs::read_to_string(&config).unwrap();
     let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fast-gate")).unwrap();
     let receipts = serde_json::to_string(sample.home.path()).unwrap();
-    // Each nested check can take the four-thread grant. The outer cap must cover
-    // four full launch and retirement cycles under suite load.
+    // The resident allocation can make a child wait for memory. Leave room in
+    // the deadline for all four verified completions under suite load.
     text.push_str(&format!(
         r#"
 [share]
