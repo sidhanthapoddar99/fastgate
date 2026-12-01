@@ -3,6 +3,7 @@
 //! is an error, because a key that is read by nothing is a setting that silently does nothing.
 
 use super::duration;
+mod go;
 use super::paths::Paths;
 use super::resolve::location;
 use super::values::command_fault;
@@ -63,6 +64,8 @@ pub enum RunKind {
     Nextest(Nextest),
     /// `cargo test` over one Cargo manifest.
     CargoTest(CargoTest),
+    /// `go test` over one or more package patterns.
+    Go(GoTest),
     /// An ordered selection of other targets, prepared and run one at a time.
     Parts(Vec<String>),
 }
@@ -130,6 +133,14 @@ pub enum CargoTestScope {
     Doc,
 }
 
+/// A Go target's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoTest {
+    pub packages: Vec<String>,
+    pub trimpath: Option<bool>,
+    pub threads: Option<NonZeroU32>,
+}
+
 /// A step several targets share.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -171,6 +182,7 @@ pub(super) fn run_of(
     let kind = match def.runner {
         Runner::Command => command_kind(target, faults),
         Runner::Rust => rust_kind(target, rust_runner, cwd.is_some(), paths, faults),
+        Runner::Go => Some(go::kind(target, faults)),
         Runner::Parts => parts_kind(target, faults),
         _ => unreachable!("tool runners resolve as checks"),
     };
@@ -213,8 +225,10 @@ fn prepare_output_of(
 
 fn reader_caches(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Vec<PathBuf> {
     let cache = &target.value.reader_build_cache;
-    if !matches!(target.value.runner, Runner::Command | Runner::Rust)
-        && let Some(first) = cache.first()
+    if !matches!(
+        target.value.runner,
+        Runner::Command | Runner::Rust | Runner::Go
+    ) && let Some(first) = cache.first()
     {
         faults.push(first.diagnostic(
             &codes::config::BAD_VALUE,
@@ -607,6 +621,18 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
                 ("junit", def.junit.is_some()),
             ],
         ),
+        Runner::Go => (
+            "go",
+            vec![
+                ("command", def.command.is_some()),
+                ("junit", def.junit.is_some()),
+                ("manifest", def.manifest.is_some()),
+                ("features", !def.features.is_empty()),
+                ("filter", def.filter.is_some()),
+                ("run-ignored", def.run_ignored.is_some()),
+                ("target-dir", def.target_dir.is_some()),
+            ],
+        ),
         Runner::Parts => (
             "parts",
             vec![
@@ -640,6 +666,10 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
         .into_iter()
         .chain(super::checks::keys(def))
         .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
+        .chain([(
+            "trimpath",
+            def.runner != Runner::Go && def.trimpath.is_some(),
+        )])
         .chain(rust_only.into_iter().filter(|_| def.runner != Runner::Rust));
     for (key, _) in foreign.filter(|(_, is_set)| *is_set) {
         let mut d = target.diagnostic(

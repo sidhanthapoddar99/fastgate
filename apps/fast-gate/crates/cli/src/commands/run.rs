@@ -207,7 +207,7 @@ fn cache_args() -> [Arg; 3] {
         Arg::new("why")
             .long("why")
             .action(ArgAction::SetTrue)
-            .help("Show result-cache decisions and Cargo build seeds"),
+            .help("Show result-cache decisions, Cargo build seeds, and Go build-cache details"),
     ]
 }
 
@@ -738,6 +738,11 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        go_cache: &|| {
+            run.home
+                .cache_dir(fast_gate_home::CacheShare::Go, run.project)
+                .map(|(path, _)| path)
+        },
         prepare_cache: &prepare_cache,
         prepare_cache_leased: run.machine.prepare_cache_leased(&run.loaded.root),
         build_cache: cache

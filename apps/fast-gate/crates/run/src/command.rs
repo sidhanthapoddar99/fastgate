@@ -34,7 +34,9 @@ impl<'a> CommandRunner<'a> {
                 argv,
                 junit: *junit,
             }),
-            RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Parts(_) => None,
+            RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) | RunKind::Parts(_) => {
+                None
+            }
         }
     }
 

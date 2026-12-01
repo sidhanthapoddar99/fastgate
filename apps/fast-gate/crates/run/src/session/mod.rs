@@ -59,6 +59,7 @@ pub struct Request<'a> {
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
     pub build_cache: Result<&'a Path, &'a str>,
+    pub go_cache: &'a dyn Fn() -> fast_gate_diag::Result<PathBuf>,
     pub prepare_cache: &'a Path,
     pub prepare_cache_leased: bool,
     /// Whether each target's children must run in a guarded slice.
@@ -336,7 +337,9 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         let argv = match &run.kind {
             fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
             fast_gate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
-            fast_gate_config::RunKind::CargoTest(_) | fast_gate_config::RunKind::Parts(_) => &[],
+            fast_gate_config::RunKind::CargoTest(_)
+            | fast_gate_config::RunKind::Go(_)
+            | fast_gate_config::RunKind::Parts(_) => &[],
         };
         run.wrap.iter().chain(argv)
     });

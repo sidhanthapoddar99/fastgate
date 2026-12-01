@@ -141,7 +141,7 @@ fn runner(
             &settings.build.manifest_declared,
             &settings.build.target_dir,
         )),
-        RunKind::Command { .. } | RunKind::Parts(_) => None,
+        RunKind::Command { .. } | RunKind::Go(_) | RunKind::Parts(_) => None,
     };
     if let Some((manifest, declared, target_dir)) = rust {
         let path = Path::new(manifest);

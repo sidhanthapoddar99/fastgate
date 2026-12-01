@@ -85,6 +85,9 @@ pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
     }
     let mut paths = output_env(cwd, |key| run.env.get(key).map(std::ffi::OsString::from));
     paths.extend(run.cwd.iter().cloned());
+    if matches!(run.kind, RunKind::Go(_)) {
+        paths.extend(crate::go_test::cache::Source::disk_path(cwd, &run.env));
+    }
     if let Some((workspace, expected)) = studio::disk_path(root, run) {
         let mut config = Config::read(cwd, &run.env)?;
         // The Studio shell can replace its environment before it reaches Cargo.

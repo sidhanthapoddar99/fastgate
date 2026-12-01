@@ -14,7 +14,8 @@ a home whose second number is newer than it.
 Each entry has one owner crate, named in parentheses, and only it writes there. Files are written to a
 temporary name, flushed, then renamed, so a reader never sees half a file. A project's ID is
 `project.id`, else one derived from the repository's git common folder, so every worktree of a repo
-shares it. Build folders stay beside each project, because the build tools expect them there.
+shares it. Cargo build folders stay beside each checkout. The Go runner shares its trimmed build
+cache at cache/<project>/go in this home.
 
 Repairs. fast-gate never deletes state and never advises it. `fast-gate home status` lists what is
 wrong as warnings and still describes the rest. To keep working while you look into a problem, point

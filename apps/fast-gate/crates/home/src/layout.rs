@@ -1,8 +1,8 @@
 //! The home's layout: each entry, what it holds and the one crate that writes it. A crate writes
 //! only inside the entries it owns, and asks [`Area::path`] for their paths, so a path is spelt once.
 //!
-//! Large build caches stay beside each project, never here, because Cargo and the other build tools
-//! expect them there and a slot's warm build is only valid at its own path.
+//! Checkout-bound build caches stay beside each project. Go's trimmed build cache is shared
+//! across worktrees, so it has its own share here.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -128,10 +128,12 @@ pub enum CacheShare {
     TestCode,
     /// Passed full test units, keyed by the inputs the recorded run proved.
     Results,
+    /// Path-trimmed Go build artifacts owned and keyed by Go.
+    Go,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 3] = [Self::Lint, Self::TestCode, Self::Results];
+    pub const ALL: [CacheShare; 4] = [Self::Lint, Self::TestCode, Self::Results, Self::Go];
 
     /// The subfolder's name inside the project's cache folder.
     pub const fn name(self) -> &'static str {
@@ -139,6 +141,7 @@ impl CacheShare {
             Self::Lint => "lint",
             Self::TestCode => "testcode",
             Self::Results => "results",
+            Self::Go => "go",
         }
     }
 
@@ -148,6 +151,7 @@ impl CacheShare {
             Self::Lint => "fast-gate-lint",
             Self::TestCode => "fast-gate-testcode",
             Self::Results => "fast-gate-cache",
+            Self::Go => "fast-gate-run",
         }
     }
 }
