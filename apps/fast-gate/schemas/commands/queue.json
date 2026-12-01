@@ -183,6 +183,7 @@
           "enum": [
             "held",
             "pressure",
+            "memory-trend",
             "threads",
             "memory",
             "floor",

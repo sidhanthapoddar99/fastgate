@@ -21,6 +21,10 @@ pub const SPEC: Spec = Spec {
                 does: "What runs, what waits, the machine and fast-gate's share, read once",
             },
             Example {
+                run: "fast-gate status --machine --pressure --json",
+                does: "Read the rolling memory-pressure samples",
+            },
+            Example {
                 run: "fast-gate status --machine --disk --config fast-gate.toml --tier fast --budget 1m",
                 does: "The same with the build folders measured and the config read from a named file",
             },
@@ -31,7 +35,10 @@ pub const SPEC: Spec = Spec {
         }],
         related: &["tui", "queue", "times"],
         exit_codes: &[
-            (0, "the document was gathered; a part that could not be read says so inside it"),
+            (
+                0,
+                "the document was gathered; a part that could not be read says so inside it",
+            ),
             (2, "a usage or config error"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/status.json")),
@@ -64,15 +71,23 @@ fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Also measure each worktree's build folders, which can take seconds [default: not measured]"),
         )
+        .arg(
+            Arg::new("pressure")
+                .long("pressure")
+                .action(ArgAction::SetTrue)
+                .help("Read the recent memory-pressure samples kept by the queue"),
+        )
         .args(load_args())
 }
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (options, warnings) = load_options(m)?;
+    let home = fast_gate_home::locate()
+        .map(|located| located.path)
+        .map_err(|d| d.cause);
+    let pressure = m.get_flag("pressure").then(|| pressure(&home));
     let setup = Setup {
-        home: fast_gate_home::locate()
-            .map(|l| l.path)
-            .map_err(|d| d.cause),
+        home,
         folder: folder(&options.find),
         config: Some(options),
         version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -84,18 +99,35 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         // One document, read once: the case lists' cost is paid once.
         cases: true,
     };
-    let status = Gatherer::new(setup).gather();
+    let mut status = Gatherer::new(setup).gather();
+    status.pressure = pressure;
     Ok(Outcome::new()
         .text(text(&status))
         .diagnostics(warnings)
         .field("status", &status))
 }
 
+fn pressure(home: &Result<PathBuf, String>) -> Part<fast_gate_queue::pressure::Trace> {
+    match home
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|home| fast_gate_queue::pressure::read(home).map_err(|error| error.to_string()))
+    {
+        Ok(Some(trace)) => Part::Read(trace),
+        Ok(None) => Part::None {
+            why: "no recorded pressure samples".into(),
+        },
+        Err(why) => Part::Unknown { why },
+    }
+}
+
 /// The folder the config is found from.
 fn folder(find: &Find) -> PathBuf {
     match find {
         Find::Upward(dir) => dir.clone(),
-        Find::File(file) => file.parent().map_or_else(|| file.clone(), Path::to_path_buf),
+        Find::File(file) => file
+            .parent()
+            .map_or_else(|| file.clone(), Path::to_path_buf),
     }
 }
 
@@ -116,18 +148,32 @@ fn text(s: &Status) -> String {
             }),
         ),
         ("fast-gate", part(&s.share, share)),
-        ("history", part(&s.history, |h| format!("{} recent runs", h.runs.len()))),
-        ("timings", part(&s.timings, |t| format!("{} targets timed", t.targets.len()))),
+        (
+            "history",
+            part(&s.history, |h| format!("{} recent runs", h.runs.len())),
+        ),
+        (
+            "timings",
+            part(&s.timings, |t| format!("{} targets timed", t.targets.len())),
+        ),
         ("builds", builds),
         (
             "config",
-            part(&s.config, |c| format!("{} keys from {}", c.rows.len(), c.file.display())),
+            part(&s.config, |c| {
+                format!("{} keys from {}", c.rows.len(), c.file.display())
+            }),
         ),
         ("remote", s.remote.state.clone()),
     ];
     let mut out = String::new();
     for (label, body) in rows {
         let _ = writeln!(out, "{label:<10}{body}");
+    }
+    if let Some(trace) = &s.pressure {
+        let summary = part(trace, |trace| {
+            format!("{} recent samples", trace.samples.len())
+        });
+        let _ = writeln!(out, "pressure  {summary}");
     }
     for c in &s.capabilities {
         let _ = writeln!(out, "{:<10}{}", "can use", capability(c));

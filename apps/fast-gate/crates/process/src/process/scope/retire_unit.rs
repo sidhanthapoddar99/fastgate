@@ -103,7 +103,7 @@ pub fn inactive_without_job(fields: &str) -> bool {
 /// GetUnitByInvocationID returns an object that stops resolving when the activation changes.
 pub(super) fn object(invocation: &str, deadline: Instant) -> Result<String, String> {
     if !valid_invocation(invocation) {
-        return Err("invalid runner slice invocation ID".into());
+        return Err("invalid systemd invocation ID".into());
     }
     let mut args = vec!["ay".to_owned(), "16".to_owned()];
     for index in (0..invocation.len()).step_by(2) {
@@ -118,6 +118,22 @@ pub(super) fn object(invocation: &str, deadline: Instant) -> Result<String, Stri
     }
     let [path] = reply.data;
     Ok(path)
+}
+
+/// Clear a failed activation without addressing any later activation of the same unit name.
+pub fn reset_failed_invocation(invocation: &str, deadline: Instant) -> Result<(), String> {
+    let path = object(invocation, deadline)?;
+    let id = invocation.to_ascii_lowercase();
+    // systemd's bus label encoding escapes an initial digit as _3 followed by that digit.
+    let label = if id.as_bytes()[0].is_ascii_digit() {
+        format!("_3{id}")
+    } else {
+        id
+    };
+    if path != format!("{ROOT}/unit/{label}") {
+        return Err("systemd did not return the requested invocation object".into());
+    }
+    call(&path, UNIT, "ResetFailed", &[] as &[&str], deadline).map(drop)
 }
 
 #[derive(Deserialize)]

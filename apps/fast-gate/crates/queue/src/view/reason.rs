@@ -70,6 +70,11 @@ pub fn reason_text(r: &Reason) -> String {
             "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
             crate::schedule::PRESSURE_STOP
         ),
+        Reason::MemoryTrend { available, reserve } => format!(
+            "new starts held after falling memory and stall pressure near the reserve ({} available, {} reserve)",
+            crate::bytes(*available),
+            crate::bytes(*reserve)
+        ),
         Reason::Threads { need, free } => format!("it needs {need} threads and {free} are free"),
         Reason::Slot { name, need, free } => {
             format!("it needs {need} of `{name}` and {free} are free")

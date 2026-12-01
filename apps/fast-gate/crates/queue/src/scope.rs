@@ -36,7 +36,7 @@ mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::{CapBaseline, LauncherOom, SliceMemory};
+pub(crate) use oom::{CapBaseline, FailedScope, LauncherOom, SliceMemory};
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{
@@ -385,7 +385,7 @@ fn manager_dir() -> PathBuf {
 }
 
 /// Where systemd keeps this user's runtime files when `XDG_RUNTIME_DIR` is unset.
-fn runtime_dir() -> PathBuf {
+pub(crate) fn runtime_dir() -> PathBuf {
     PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
 }
 

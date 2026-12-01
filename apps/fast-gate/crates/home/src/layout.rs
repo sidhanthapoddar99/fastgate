@@ -93,7 +93,7 @@ impl Area {
             Self::Cache => {
                 "cached result records and logs, one folder per project, one subfolder per owner"
             }
-            Self::Queue => "measured peaks and run output of the machine queue",
+            Self::Queue => "measured peaks, run output and rolling memory-pressure samples",
             Self::Runs => "run records and logs, one folder per project",
             Self::Tools => "the runners and linters fast-gate installs",
             Self::Db => "each test database server's state, one folder per server",

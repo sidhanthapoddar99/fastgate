@@ -22,6 +22,8 @@ pub struct Snapshot {
     pub holds: Holds,
     /// Live entries that cannot be read. A damaged lease holds every waiting run.
     pub damaged: Vec<Damaged>,
+    #[serde(skip)]
+    pressure_start_block: Option<Reason>,
 }
 
 /// The mode a new run would use on this host.
@@ -110,6 +112,7 @@ impl Snapshot {
             self.budget.floor.max(self.budget.reserve_memory),
             self.machine.memory_full10,
         )
+        .or_else(|| self.pressure_start_block.as_ref().map(reason_text))
     }
 
     /// The machine with no queue in it yet, for a reader that creates nothing.
@@ -128,6 +131,7 @@ impl Snapshot {
             waiting: Vec::new(),
             holds: Holds::default(),
             damaged: Vec::new(),
+            pressure_start_block: None,
         })
     }
 }
@@ -199,6 +203,7 @@ impl Queue {
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
+        let pressure_start_block = self.hold_pressure_starts(&mut plan, &machine, &scan, None);
         let now = now_ms();
         let running: Vec<Running> = scan
             .charged_leases()
@@ -225,6 +230,7 @@ impl Queue {
             waiting,
             holds: scan.holds,
             damaged: scan.damaged,
+            pressure_start_block,
         })
     }
 

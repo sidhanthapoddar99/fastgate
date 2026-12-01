@@ -393,7 +393,7 @@ impl Queue {
         }
         let served = self.store.served(a)?;
         scan.require_complete()?;
-        let plan = plan::plan_for(
+        let mut plan = plan::plan_for(
             &self.limits,
             &machine,
             &scan,
@@ -402,7 +402,33 @@ impl Queue {
             Some(&own.run),
             disk,
         )?;
+        self.hold_pressure_starts(&mut plan, &machine, &scan, Some(own));
         Ok((scan, plan))
+    }
+
+    pub(crate) fn hold_pressure_starts(
+        &self,
+        plan: &mut Plan,
+        machine: &Machine,
+        scan: &Scan,
+        own: Option<&Ticket>,
+    ) -> Option<crate::schedule::Reason> {
+        let budget = self
+            .limits
+            .budget(machine)
+            .ok()?
+            .strictest(scan.leases.iter().filter_map(|l| l.lease.kept.as_ref()));
+        let reason = self.store.pressure_hold(
+            machine.memory_available,
+            budget.floor.max(budget.reserve_memory),
+        )?;
+        plan.wait_for(&reason, |run| {
+            !own.into_iter()
+                .chain(&scan.tickets)
+                .find(|ticket| &ticket.run == run)
+                .is_some_and(|t| t.ask.claims_only())
+        });
+        Some(reason)
     }
 
     /// Grant the ordinary queue entry. Ready jobs use the staged transaction in pending.rs.
