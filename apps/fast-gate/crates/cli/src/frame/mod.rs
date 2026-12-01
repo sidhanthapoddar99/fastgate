@@ -60,6 +60,10 @@ pub fn main() -> std::process::ExitCode {
         let code = fast_gate_queue::launch::launcher(&args[2..]);
         return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    use crate::commands::run::ordinary_cache::ctl;
+    if args.get(1).is_some_and(|arg| arg == ctl::NAME) {
+        return std::process::ExitCode::from(ctl::run(&args[2..]));
+    }
     let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
         let Some(targets) = args
             .get(2)

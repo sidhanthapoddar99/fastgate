@@ -19,6 +19,7 @@ use fast_gate_run::contract::Filter;
 use fast_gate_run::folder::Folder;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
 mod machine;
+pub(crate) mod ordinary_cache;
 use fast_gate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -94,6 +95,11 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",
         default: Some("required"),
     },
+    EnvVar {
+        name: ordinary_cache::RATE,
+        meaning: "fraction of valid cache hits rerun for verification, in basis points",
+        default: Some("25"),
+    },
 ];
 
 fn command() -> Command {
@@ -140,8 +146,13 @@ fn command() -> Command {
         .args(load_args())
 }
 
-fn cache_args() -> [Arg; 2] {
+fn cache_args() -> [Arg; 3] {
     [
+        Arg::new("cache")
+            .long("cache")
+            .conflicts_with("no-cache")
+            .action(ArgAction::SetTrue)
+            .help("Enable ordinary results caching for this invocation"),
         Arg::new("no-cache")
             .long("no-cache")
             .visible_alias("rerun")
@@ -301,6 +312,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 )?)
             }
             None => {
+                let reuse = result_reuse(m, audit, &guard)
+                    && (m.get_flag("cache")
+                        || loaded.config.deterministic_apart_from_traced_inputs
+                        || picked
+                            .targets
+                            .iter()
+                            .any(|target| ordinary_cache::declared(&loaded, target)));
+                let (_checkout, result_reuse) = ordinary_cache::checkout(&loaded.root, reuse)?;
                 let _pressure = fast_gate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| cache::notes(args, &picked, &loaded.config.runs))
@@ -318,7 +337,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         run_id: &run_id,
                         started,
                         rerun: &rerun,
-                        result_reuse: result_reuse(m, audit, &guard),
+                        result_reuse,
                         matches: (!audit).then_some(m),
                         fail_fast,
                         quiet,
@@ -476,6 +495,9 @@ fn worker_evidence(
         outcome = outcome.job_evidence(crate::frame::worker::JobEvidence {
             reason,
             filter_missed: target.filter_missed,
+            cache: job
+                .record_result
+                .then(|| ordinary_evidence(target, report.exit())),
             cases: match job.part {
                 Some(_) => record::case_rows(report),
                 None => Vec::new(),
@@ -483,6 +505,37 @@ fn worker_evidence(
         });
     }
     outcome
+}
+
+fn ordinary_evidence(
+    target: &session::TargetReport,
+    exit: u8,
+) -> Result<Vec<fast_gate_observe::ordinary::InputStamp>, crate::frame::worker::CacheRefusal> {
+    use crate::frame::worker::CacheRefusal;
+    if exit != 0 {
+        return Err(CacheRefusal {
+            why: "the run did not pass".into(),
+            incomplete: false,
+        });
+    }
+    let [recorded] = target.observations.as_slice() else {
+        return Err(CacheRefusal {
+            why: "the target produced no trace".into(),
+            incomplete: true,
+        });
+    };
+    let inputs = recorded.ordinary_pass().map_err(|why| CacheRefusal {
+        why: ordinary_cache::observation_fault(why),
+        incomplete: recorded.ordinary_trace_incomplete(),
+    })?;
+    if serde_json::to_vec(inputs).is_ok_and(|bytes| bytes.len() <= 512 * 1024) {
+        Ok(inputs.to_vec())
+    } else {
+        Err(CacheRefusal {
+            why: "the observed inputs exceeded the report limit".into(),
+            incomplete: true,
+        })
+    }
 }
 
 fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
@@ -546,12 +599,25 @@ fn targets(
             diags.push(warn(d));
             Default::default()
         });
-    let observations = match super::audit::observations(run.loaded, &picked.targets, run.audit) {
-        Ok(observations) => observations,
-        Err(d) if run.audit => return Err(d.into()),
-        Err(d) => {
-            diags.push(warn(d));
-            None
+    let observations = if run.job.is_some_and(|job| job.record_result) {
+        Some(session::Observations {
+            policy: fast_gate_observe::Policy::project(run.loaded.root.clone()),
+            targets: picked
+                .targets
+                .iter()
+                .map(|target| (target.clone(), None))
+                .collect(),
+            audit: false,
+            result_cache: true,
+        })
+    } else {
+        match super::audit::observations(run.loaded, &picked.targets, run.audit) {
+            Ok(observations) => observations,
+            Err(d) if run.audit => return Err(d.into()),
+            Err(d) => {
+                diags.push(warn(d));
+                None
+            }
         }
     };
     let cache = if run.audit || run.staging.is_some() {

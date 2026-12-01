@@ -103,10 +103,16 @@ fg_gate_worker() {
 # The product's test binaries create private ledgers. They inherit the kernel envelope and worker
 # caps, while CTL siblings keep the explicit borrowed context for the rest of the ladder.
 fg_gate_rust_test() {
+  local -a child=()
   if [[ $1 == fast-gate && $FG_GATE_ROUTE == queued ]]; then
-    env -u FASTGATE_LEASE -u FASTGATE_LEASE_THREADS -u FASTGATE_LEASE_MEMORY -u FASTGATE_LEASE_SLOTS \
-      -u FG_CTL_QUEUE_SESSION cargo test
-  else
-    cargo test
+    child=(env -u FASTGATE_LEASE -u FASTGATE_LEASE_THREADS -u FASTGATE_LEASE_MEMORY
+      -u FASTGATE_LEASE_SLOTS -u FG_CTL_QUEUE_SESSION)
   fi
+  local -a runner=()
+  if [[ $1 == fast-gate && -n ${FG_CTL_CACHE_BIN:-} && ${CTL_MERGE:-} != 1 ]]; then
+    local prefix
+    prefix=$(jq -cn --arg binary "$FG_CTL_CACHE_BIN" --arg name "$1" '[$binary, "__ctl-test-cache", $name, "--"]') || return 3
+    runner=(--config "target.\"cfg(all())\".runner=$prefix")
+  fi
+  "${child[@]}" cargo "${runner[@]}" test
 }
