@@ -32,6 +32,7 @@ commands! {
     lint,
     typecheck,
     lint_tests,
+    init,
     config,
     doctor,
     builds,

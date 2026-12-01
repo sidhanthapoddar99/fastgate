@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod doctor;
 mod home;
+mod init;
 mod schemas;
 mod scratch;
 mod worktree_history;

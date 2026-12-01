@@ -170,17 +170,32 @@ fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
         let all = examples(c, "examples").into_iter().map(|e| (e, false));
         for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
             let exit = promised(&does, fails);
-            assert_eq!(code(&sample.run_line(&run)), exit, "`{run}` exits {exit}");
+            let write_sample = (path == "init" && !fails).then(init_sample);
+            let text_sample = write_sample.as_ref().unwrap_or(sample);
+            assert_eq!(
+                code(&text_sample.run_line(&run)),
+                exit,
+                "`{run}` exits {exit}"
+            );
             let v = if run.contains(" --help") {
                 Some(&help)
             } else {
                 schema.as_ref()
             };
             if let Some(v) = v {
-                run_json(sample, v, path, &run, exit);
+                let json_sample = (path == "init" && !fails).then(init_sample);
+                run_json(json_sample.as_ref().unwrap_or(sample), v, path, &run, exit);
             }
         }
     }
+}
+
+fn init_sample() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::remove_file(root.join("fast-gate.toml")).expect("fixture has no gate config yet");
+    std::fs::write(root.join("pyproject.toml"), "[project]\nname = 'example'\n").expect("manifest");
+    sample
 }
 
 fn native_check_sample() -> Sample {
