@@ -11,6 +11,7 @@ use crate::wire::{Conn, Target, ident as q, literal};
 use fast_gate_diag::{Diagnostic, codes::db as code};
 
 mod ownership;
+pub(crate) use ownership::activate;
 
 /// A copy a case can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,23 +177,6 @@ pub(crate) fn create_with_options(
         .map_err(|e| failed(name, "seal it for the pool", &e))?;
     }
     Ok(Created::Made)
-}
-
-/// A ready copy must prove both its role and its offline database before leaving standby.
-pub(crate) fn activate(mgmt: &mut Conn, copy: &Copy) -> fast_gate_diag::Result<()> {
-    let proof = ownership::inspect(mgmt, copy)
-        .map_err(|e| failed(&copy.name, "verify the pool copy", &e))?;
-    if !proof.role || !proof.published || !proof.standby || proof.role_owns_other_databases {
-        return Err(Box::new(Diagnostic::error(
-            &code::COPY_FAILED,
-            format!("{} is not an owned, offline pool copy", copy.name),
-        )));
-    }
-    mgmt.execute(&format!(
-        "ALTER ROLE {name} LOGIN; ALTER DATABASE {name} ALLOW_CONNECTIONS true",
-        name = q(&copy.name),
-    ))
-    .map_err(|e| failed(&copy.name, "enable its borrower", &e))
 }
 
 /// Plan and create a copy for `run`, drawing a new plan when a name is taken. Nothing records it:

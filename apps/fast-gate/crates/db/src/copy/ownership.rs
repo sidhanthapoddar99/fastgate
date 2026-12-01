@@ -1,7 +1,8 @@
 //! A durable witness for the role and database. The local lease records only intent.
 
-use super::Copy;
+use super::{Copy, failed};
 use crate::wire::{Conn, PgError, ident as q, literal};
+use fast_gate_diag::{Diagnostic, codes::db as code};
 
 /// A role is marked in the transaction that creates it. A database starts owned by that role
 /// until the broker takes ownership and marks it in a second transaction.
@@ -60,4 +61,20 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
         role_owns_other_databases: flag(3),
         standby: flag(4),
     })
+}
+
+/// A ready copy must prove both its role and its offline database before leaving standby.
+pub(crate) fn activate(mgmt: &mut Conn, copy: &Copy) -> fast_gate_diag::Result<()> {
+    let proof = inspect(mgmt, copy).map_err(|e| failed(&copy.name, "verify the pool copy", &e))?;
+    if !proof.role || !proof.published || !proof.standby || proof.role_owns_other_databases {
+        return Err(Box::new(Diagnostic::error(
+            &code::COPY_FAILED,
+            format!("{} is not an owned, offline pool copy", copy.name),
+        )));
+    }
+    mgmt.execute(&format!(
+        "ALTER ROLE {name} LOGIN; ALTER DATABASE {name} ALLOW_CONNECTIONS true",
+        name = q(&copy.name),
+    ))
+    .map_err(|e| failed(&copy.name, "enable its borrower", &e))
 }

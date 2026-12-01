@@ -31,6 +31,10 @@ pub const DOC: Doc = Doc {
             run: "fast-gate db session --test-threads 4 --connections-per-case 32 --prepare-worker-slots --help",
             does: "Show how a session prepares one template copy per worker slot",
         },
+        Example {
+            run: "fast-gate db session --test-threads 4 --connections-per-case 32 --pool-copies 4 --help",
+            does: "Show how a session keeps four offline copies ready for separate cases",
+        },
     ],
     failing: &[Example {
         run: "fast-gate db session --json nope -- true",

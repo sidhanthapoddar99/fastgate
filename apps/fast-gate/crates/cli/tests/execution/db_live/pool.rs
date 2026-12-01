@@ -28,7 +28,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
     let mut session = Pooled::start(&sample);
     let run = session.run();
     let name = ready(&run);
-    assert_eq!(ready_copies(&run), [name.clone()]);
+    assert_eq!(ready_copies(&run), std::slice::from_ref(&name));
     assert_eq!(
         run.management(0)
             .unwrap()

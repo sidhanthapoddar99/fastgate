@@ -15,6 +15,9 @@ use crate::wire::literal;
 use fast_gate_queue::{Lease, Queue, Request, Store, TreeState, Wait};
 use std::path::{Path, PathBuf};
 
+mod registration;
+use registration::write_run_file;
+
 /// Optional resource limits for a database run.
 #[derive(Debug, Default)]
 pub struct SessionOptions {
@@ -326,55 +329,6 @@ pub struct Closed {
     pub cleaned: Vec<String>,
     /// What is not done. The run's record and file stay, so `db gc` tries again.
     pub failures: Vec<fast_gate_diag::Diagnostic>,
-}
-
-/// The run's file, beside its cases folder, which it makes. Returns the file and its path.
-fn write_run_file(
-    server: &server::Server,
-    db: &Database,
-    template: &str,
-    row: &RunRow,
-    options: &SessionOptions,
-    grant: crate::capacity::Grant,
-    (worker, worker_scope): (Option<Worker>, Option<fast_gate_queue::RunId>),
-) -> fast_gate_diag::Result<(RunFile, std::path::PathBuf)> {
-    let runs = server.dir.join("runs");
-    let cases_dir = runs.join(&row.run);
-    std::fs::create_dir_all(&cases_dir)
-        .map_err(|e| server::state_error(&cases_dir, "created", &e))?;
-    if options.handout_timings {
-        let timings = cases_dir.join(crate::timing::HANDOUT_DIR);
-        let _ = fast_gate_home::atomic::create_dir(&timings)?;
-    }
-    let file = RunFile {
-        format: FORMAT,
-        run: row.run.clone(),
-        queue_run: row.queue_run.clone(),
-        database: db.name.clone(),
-        project_root: db.project_root.clone(),
-        identity: server.identity.to_string(),
-        user: server::USER.into(),
-        password: server.password.clone(),
-        ports: server.record.shards.iter().map(|s| s.port).collect(),
-        template: template.to_owned(),
-        schemas: db.schemas.clone(),
-        env: db.env.clone(),
-        after_copy: db.after_copy.clone(),
-        before_drop: db.before_drop.clone(),
-        capacity: options.capacity,
-        connection_limit: grant.limit,
-        active_width: Some(grant.width),
-        shared_shards: Some(usize::from(db.server.shards)),
-        createdb_cases: options.createdb_cases.clone(),
-        handout_timings: options.handout_timings,
-        pool_copies: (options.pool_copies != 0).then_some(options.pool_copies),
-        hook_socket: worker,
-        worker_scope,
-        cases_dir,
-    };
-    let path = runs.join(format!("{}.json", row.run));
-    file.write(&path)?;
-    Ok((file, path))
 }
 
 /// End the run of `rf`: clean up every copy it still leases, then end its record on every shard
