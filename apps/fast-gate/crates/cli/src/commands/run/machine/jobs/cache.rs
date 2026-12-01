@@ -17,7 +17,7 @@ pub(super) struct Recording {
     results: Results,
     selector: String,
     sampled: Option<String>,
-    declared: Option<Declared>,
+    declared: Option<Box<Declared>>,
 }
 
 pub(super) enum Plan {
@@ -100,7 +100,7 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             let selector =
                 results.selector(&loaded.root, target, ["declared", &settings], environment);
             let lookup = results.lookup_declared(target, &selector, rate, declared.inputs());
-            (selector, Some(declared), lookup)
+            (selector, Some(Box::new(declared)), lookup)
         } else {
             let lookup = results.lookup(&loaded.root, target, &traced, rate);
             (traced, None, lookup)
