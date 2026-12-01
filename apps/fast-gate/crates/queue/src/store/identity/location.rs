@@ -126,7 +126,10 @@ mod tests {
             cached_boot_id(&cache, timeout).unwrap_err().kind(),
             std::io::ErrorKind::TimedOut
         );
-        assert_eq!(cached_boot_id(&cache, || Ok("boot".into())).unwrap(), "boot");
+        assert_eq!(
+            cached_boot_id(&cache, || Ok("boot".into())).unwrap(),
+            "boot"
+        );
         assert_eq!(cached_boot_id(&cache, timeout).unwrap(), "boot");
     }
 
