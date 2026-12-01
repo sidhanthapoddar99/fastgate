@@ -336,3 +336,23 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
     assert_eq!(*second, fast_gate_diag::render::text(&long), "{second}");
     assert_eq!(collect(&packets, "diagnostics").unwrap().len(), 2);
 }
+
+#[test]
+fn a_passed_run_that_ends_unsettled_says_so_in_its_document_in_every_mode() {
+    use fast_gate_diag::codes::cli as code;
+    let why = || Diagnostic::error(&code::INTERNAL, "the queue could not verify retirement");
+    for json in [false, true] {
+        let mut printed = emit::result(json, "run", Ok(Outcome::new()));
+        not_green(&mut printed, json, 3, Some(why())).unwrap();
+        let doc = if json {
+            serde_json::from_str(&printed.stdout).unwrap()
+        } else {
+            printed.run_document.clone().expect("a text run keeps its document")
+        };
+        assert_eq!(printed.exit, 3);
+        assert_eq!(doc["ok"], false, "json {json}: {doc}");
+        assert_eq!(doc["exit_code"], 3, "json {json}: {doc}");
+        let kept = doc["diagnostics"].to_string();
+        assert!(kept.contains("could not verify retirement"), "json {json}: {doc}");
+    }
+}

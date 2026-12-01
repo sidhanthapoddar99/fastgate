@@ -33,6 +33,8 @@ pub struct Config {
     pub budget: Duration,
     /// `defaults.fail_fast`.
     pub fail_fast: bool,
+    /// `[log]`: whether every run writes its log, and the folder that keeps it.
+    pub log: Log,
     /// Everything selection needs.
     pub model: Model,
     /// What each target runs, by target name.
@@ -44,6 +46,14 @@ pub struct Config {
     /// The steps targets share, by name.
     pub steps: BTreeMap<String, Step>,
     pub external: Vec<ExternalInput>,
+}
+
+/// `[log]` resolved: `dir` is the expanded folder, or `None` for the project's runs folder in
+/// fast-gate's home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Log {
+    pub enabled: bool,
+    pub dir: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -80,6 +90,7 @@ pub fn resolve(
         .as_ref()
         .map(|ttl| budget_of(ttl, &mut faults));
     let tier = tier(file.defaults.tier.value);
+    let log = log_of(&file.log, root, home, &mut faults);
     let mut model = Model {
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
         rules: file
@@ -153,6 +164,7 @@ pub fn resolve(
         tier,
         budget,
         fail_fast: file.defaults.fail_fast.value,
+        log,
         model,
         graph: RunGraph::compile(&runs),
         runs,
@@ -176,6 +188,24 @@ fn steps_of(
     }
     check_needs(&file.target, &file.step, faults);
     steps
+}
+
+/// `[log]` with its folder expanded the way every path in the file is.
+fn log_of(
+    section: &project::LogSection,
+    root: &Path,
+    home: Option<&Path>,
+    faults: &mut Vec<Diagnostic>,
+) -> Log {
+    let dir = section.dir.as_ref().and_then(|dir| {
+        crate::load::path::expand(root, home, &dir.value)
+            .map_err(|why| faults.push(dir.diagnostic(&codes::config::BAD_VALUE, why)))
+            .ok()
+    });
+    Log {
+        enabled: section.enabled.value,
+        dir,
+    }
 }
 
 fn check_lease_env(env: &BTreeMap<String, Sourced<String>>, faults: &mut Vec<Diagnostic>) {

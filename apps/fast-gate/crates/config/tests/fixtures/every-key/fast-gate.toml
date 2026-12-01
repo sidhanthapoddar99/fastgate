@@ -131,6 +131,10 @@ follows = ["web-frontend"]
 max-age-seconds = 604800
 derived = { "logs/dev/test-build" = "stage-registry" }
 
+[log]
+enabled = true
+dir = "logs/fast-gate"
+
 [audit.external.tools]
 root = "/usr"
 identity-file = "bin/sh"

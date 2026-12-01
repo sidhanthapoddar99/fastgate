@@ -11,10 +11,20 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 
 /// Something the run reports as it happens.
 pub enum Event<'a> {
-    /// A target is about to prepare.
-    Start(&'a str),
-    /// The first failure's neighbourhood is about to run.
-    Around(&'a str),
+    /// A target is about to prepare. A part of a target names its parent target and itself, as
+    /// its cases do.
+    Start {
+        target: &'a str,
+        part: Option<&'a str>,
+    },
+    /// The first failure's neighbourhood is about to run, in a target or one of its parts.
+    Around {
+        target: &'a str,
+        part: Option<&'a str>,
+    },
+    /// A selected target ended, with the status its judged report gives. It is an observation
+    /// for progress views; the run's report stays the record that is judged.
+    End(&'a str, crate::TargetStatus),
     /// A case ended, as shown: with secrets masked.
     Case(CaseEvent<'a>),
 }

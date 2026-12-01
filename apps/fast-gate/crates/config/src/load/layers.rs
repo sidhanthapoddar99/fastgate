@@ -59,7 +59,8 @@ pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) ->
         return None;
     }
     let mut tree = read_toml(Path::new(""), file, found)?;
-    for key in PROJECT_KEYS.iter().filter(|key| **key != "defaults") {
+    let shared = crate::keys::global::SHARED_SECTIONS;
+    for key in PROJECT_KEYS.iter().filter(|key| !shared.contains(key)) {
         refuse(&mut tree, key, "the machine settings", found);
     }
     if matches!(role, MachineRole::Settings)

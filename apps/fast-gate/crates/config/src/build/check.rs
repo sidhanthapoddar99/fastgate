@@ -34,6 +34,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),
+            "log" => check_fields::<crate::keys::project::LogSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
             "share" => {
                 check_fields::<ShareSection>(node, name, &sink);
@@ -74,6 +75,9 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     }
     if let Some(node) = tree.at(&["reserve"]) {
         reserve(node, &sink, &mut faults);
+    }
+    if let Some(node) = tree.at(&["log"]) {
+        check_fields::<crate::keys::project::LogSection>(node, "log", &sink);
     }
     if let Some(node) = tree.at(&["builds"]) {
         check_fields::<Builds>(node, "builds", &sink);

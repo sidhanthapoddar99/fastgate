@@ -2,6 +2,7 @@
 //! home of their own.
 
 mod manager_deadline;
+mod modes;
 
 use crate::common;
 use crate::common::{Sample, code, stdout};

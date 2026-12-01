@@ -51,7 +51,11 @@ impl Sample {
         };
         std::fs::create_dir(s.runtime()).expect("a runtime folder");
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
-        std::fs::write(s.dir.path().join(".gitignore"), ".git-fixture-home/\n").expect("write");
+        std::fs::write(
+            s.dir.path().join(".gitignore"),
+            ".git-fixture-home/\n/logs/\n",
+        )
+        .expect("write");
         git(s.dir.path(), &["init", "-q", "-b", "main"]);
         let settings = s.dir.path().join(".fastgate-settings");
         std::fs::create_dir(&settings).expect("machine settings directory");
@@ -72,7 +76,7 @@ impl Sample {
         // first commit tracks, so `check` sees the same files.
         std::fs::write(
             s.dir.path().join(".gitignore"),
-            ".git-fixture-home/\n# kept\n",
+            ".git-fixture-home/\n/logs/\n# kept\n",
         )
         .expect("write");
         git(

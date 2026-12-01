@@ -94,14 +94,27 @@ impl Leaf {
     }
 }
 
+/// A part's observations name its parent target and the part, so whoever reads them by target,
+/// such as the foreground that owns the parent, sees every one of them.
 fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a> {
-    match (event, part) {
-        (Event::Case(mut case), Some(part)) => {
+    let Some(part) = part else {
+        return event;
+    };
+    match event {
+        Event::Case(mut case) => {
             case.part = Some(case.target);
             case.target = part.parent;
             Event::Case(case)
         }
-        (event, _) => event,
+        Event::Start { target, .. } => Event::Start {
+            target: part.parent,
+            part: Some(target),
+        },
+        Event::Around { target, .. } => Event::Around {
+            target: part.parent,
+            part: Some(target),
+        },
+        event @ Event::End(..) => event,
     }
 }
 
@@ -145,7 +158,13 @@ pub(super) fn run(
         launcher: &launcher,
         cargo_placement: route.cargo_placement(),
     };
-    progress(Event::Start(t.name));
+    progress(in_part(
+        Event::Start {
+            target: t.name,
+            part: None,
+        },
+        t.part,
+    ));
     let started = Instant::now();
     let schedule = if req.fail_fast {
         Schedule::FailFast

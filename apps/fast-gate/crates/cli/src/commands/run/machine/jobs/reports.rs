@@ -682,6 +682,41 @@ pub(super) fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failu
     Ok(result)
 }
 
+/// A run whose targets passed but that ended with `exit`, after an interrupt or a retirement the
+/// queue could not verify: its document says it failed, with the exit code the process returns,
+/// and keeps `diag` in every mode, because the document becomes the run's report and log, and a
+/// report must never say green when the run was not.
+pub(super) fn not_green(
+    printed: &mut Printed,
+    json: bool,
+    exit: u8,
+    diag: Option<Diagnostic>,
+) -> Result<(), Failure> {
+    printed.exit = exit;
+    let diags: Vec<Diagnostic> = diag.into_iter().collect();
+    if json {
+        let mut doc: Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+        doc["ok"] = false.into();
+        doc["exit_code"] = exit.into();
+        append_warnings(&mut doc, &mut printed.stderr, diags)?;
+        printed.stdout = emit::bounded_json(&doc, JOB_REPORT_LIMIT).map_err(output_fault)?;
+        printed.stderr.clear();
+        return Ok(());
+    }
+    match &mut printed.run_document {
+        Some(doc) => {
+            doc["ok"] = false.into();
+            doc["exit_code"] = exit.into();
+            append_warnings(doc, &mut printed.stderr, diags)?;
+        }
+        None => {
+            let text: String = diags.iter().map(fast_gate_diag::render::text).collect();
+            printed.stderr.push_str(&text);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn append_warnings(
     doc: &mut Value,
     text: &mut String,
