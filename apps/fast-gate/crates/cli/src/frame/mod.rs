@@ -12,6 +12,7 @@ mod flood;
 mod outcome;
 mod panic;
 mod path;
+pub(crate) mod skill;
 pub mod spec;
 pub mod suggest;
 pub mod tree;
@@ -217,6 +218,13 @@ fn dispatch(
     address: Option<&events::worker::Address>,
     stream: Option<&Foreground>,
 ) -> Printed {
+    if m.get_flag(skill::NAME) {
+        return emit::result(
+            json,
+            skill::NAME,
+            skill::run(root, m.subcommand().is_some()),
+        );
+    }
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
     };

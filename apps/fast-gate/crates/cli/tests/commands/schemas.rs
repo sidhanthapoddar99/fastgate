@@ -267,6 +267,38 @@ fn the_frames_own_documents_pass_the_envelope() {
 }
 
 #[test]
+fn agent_guide_matches_the_installed_catalog_and_schema() {
+    let sample = Sample::new();
+    let output = sample.run(&["--skill"]);
+    assert_eq!(code(&output), 0);
+    assert!(common::stdout(&output).contains("fast-gate last --failed"));
+    let (doc, out) = sample.json(&["--skill"]);
+    assert_eq!(code(&out), 0);
+    let (schema, out) = sample.json(&["schema", "skill"]);
+    assert_eq!(code(&out), 0);
+    let validator = validator(&schema["schema"]);
+    check(&validator, &doc, "--skill");
+    assert_eq!(doc["command"], "skill");
+
+    let catalog = common::catalog();
+    let guide = &doc["guide"];
+    assert_eq!(guide["version"], catalog["version"]);
+    assert_eq!(guide["exit_codes"], catalog["exit_codes"]);
+    let paths = |commands: &Value| {
+        commands
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["path"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&guide["commands"]), paths(&catalog["commands"]));
+    let (refusal, out) = sample.json(&["--skill", "status"]);
+    assert_eq!(code(&out), 2);
+    check(&validator, &refusal, "--skill with a subcommand");
+}
+
+#[test]
 fn version_is_a_document_in_every_spelling() {
     let s = Sample::new();
     let (printed, out) = s.json(&["schema", "version"]);

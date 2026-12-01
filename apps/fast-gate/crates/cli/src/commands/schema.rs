@@ -16,6 +16,10 @@ use serde_json::Value;
 const RUN_EVENTS: &str = "run-events";
 pub const FRAME_DOCUMENTS: &[(&str, &str)] = &[
     (
+        crate::frame::skill::NAME,
+        include_str!("../../../../schemas/commands/skill.json"),
+    ),
+    (
         "version",
         include_str!("../../../../schemas/commands/version.json"),
     ),
@@ -64,7 +68,7 @@ fn command() -> Command {
                 .value_name("COMMAND")
                 .action(ArgAction::Append)
                 .help(
-                    "A command path, version for --version, or run-events for the event stream; none lists them",
+                    "A command path, skill for --skill, version for --version, or run-events for the event stream; none lists them",
                 ),
         )
 }
