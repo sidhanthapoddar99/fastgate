@@ -167,6 +167,17 @@ pub fn report_text(doc: &Value) -> String {
     for t in doc["targets"].as_array().into_iter().flatten() {
         out.push_str(&target_text(t));
     }
+    let warm = &doc["warm_tool"];
+    if warm["comparison"]["state"] == "used"
+        && let (Some(tool), Some(warm_ms)) = (
+            warm["tool"].as_str(),
+            warm["comparison"]["warm_ms"].as_u64(),
+        )
+    {
+        use std::fmt::Write as _;
+        let tool = crate::runview::verdict::single_line(tool);
+        let _ = writeln!(out, "warm {tool}: verdict in {warm_ms} ms");
+    }
     let failures = crate::runview::failures::from_document(doc);
     out.push_str(&crate::runview::failures::text(&failures, usize::MAX).0);
     for d in doc["diagnostics"].as_array().into_iter().flatten() {

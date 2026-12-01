@@ -103,7 +103,9 @@ fn prepare(
     )?;
     let home = fast_gate_home::Home::open(&fast_gate_home::locate().ok()?).ok()?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?)).ok()?;
-    let (queue, _) = crate::commands::queue::open_for(&home).ok()?;
+    if !independent_queue(&home).ok()? {
+        return None;
+    }
     let execution = Execution {
         loaded,
         cwd: &cwd,
@@ -121,7 +123,7 @@ fn prepare(
         root: &loaded.root,
         cwd: &cwd,
     };
-    let result = execution.compare(&home, &queue, &project, execution.identity(), |checked| {
+    let result = execution.compare(&home, &project, execution.identity(), |checked| {
         Ok(expected == observed(checked, place)?)
     });
     Some(serde_json::json!({
@@ -130,6 +132,18 @@ fn prepare(
         "cold_ms": row["millis"],
         "comparison": result,
     }))
+}
+
+fn independent_queue(home: &fast_gate_home::Home) -> io::Result<bool> {
+    let (queue, _) = crate::commands::queue::open_for(home)
+        .map_err(|_| io::Error::other("the mypy scope could not verify its queue"))?;
+    if queue.enclosing().map_err(io::Error::other)?.is_some() {
+        return Ok(false);
+    }
+    // The cgroup can be owned by a parent grant even when no lease variable reached this process.
+    let mut route = queue.clone();
+    let inherited = route.enclosing_for_run(false).map_err(io::Error::other)?;
+    Ok(inherited.is_none() && route.child_thread_share().is_none())
 }
 
 fn expected(row: &Value) -> Option<(bool, Vec<String>)> {

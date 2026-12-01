@@ -59,14 +59,12 @@ pub(super) fn record_agreement(marker: &Path, agreed: bool) -> io::Result<()> {
             .write(true)
             .open(marker);
         match result {
-            Ok(file) => {
-                file.sync_all()?;
-                if let Some(folder) = marker.parent() {
-                    std::fs::File::open(folder)?.sync_all()?;
-                }
-            }
+            Ok(file) => file.sync_all()?,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
+        }
+        if let Some(folder) = marker.parent() {
+            std::fs::File::open(folder)?.sync_all()?;
         }
     }
     Ok(())
@@ -121,5 +119,6 @@ mod tests {
         assert!(!super::disabled(&marker).unwrap());
         super::record_agreement(&marker, false).unwrap();
         assert!(super::disabled(&marker).unwrap());
+        super::record_agreement(&marker, false).unwrap();
     }
 }

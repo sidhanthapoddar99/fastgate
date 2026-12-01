@@ -1,6 +1,6 @@
 //! Recheck a cold native receipt before a daemon can supply a passing result.
 
-use super::{Native, argv, expected, observed};
+use super::{Native, argv, expected, independent_queue, observed};
 use crate::commands::run::{
     ordinary_cache,
     warm::{
@@ -20,7 +20,6 @@ use fast_gate_lint::{
     finding::Place,
     inputs::{self, receipt::FileReceipt},
 };
-use fast_gate_queue::Queue;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{cell::RefCell, io, path::PathBuf, time::Duration};
@@ -33,7 +32,6 @@ pub(crate) struct Qualified<'a> {
     args: Vec<String>,
     timeout: Duration,
     home: Home,
-    queue: Queue,
     project: ProjectId,
     inputs: Evidence,
     sample: bool,
@@ -70,6 +68,13 @@ impl<'a> Qualified<'a> {
         {
             return Ok(None);
         }
+        let home = Home::open(&fast_gate_home::locate().map_err(io::Error::other)?)
+            .map_err(io::Error::other)?;
+        let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))
+            .map_err(|_| io::Error::other("the mypy project could not be identified"))?;
+        if !independent_queue(&home)? {
+            return Ok(None);
+        }
         let lock = ordinary_cache::checkout_lock(&repo.git_dir, true)?;
         let cwd = unit.cwd(&loaded.root);
         let args = argv(
@@ -80,12 +85,6 @@ impl<'a> Qualified<'a> {
                 .given,
         )
         .ok_or_else(|| io::Error::other("the installed mypy invocation cannot be reused"))?;
-        let home = Home::open(&fast_gate_home::locate().map_err(io::Error::other)?)
-            .map_err(io::Error::other)?;
-        let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))
-            .map_err(|_| io::Error::other("the mypy project could not be identified"))?;
-        let (queue, _) = crate::commands::queue::open_for(&home)
-            .map_err(|_| io::Error::other("the mypy scope could not verify its queue"))?;
         let scope = Execution {
             loaded,
             cwd: &cwd,
@@ -108,7 +107,6 @@ impl<'a> Qualified<'a> {
             args,
             timeout: job.limit,
             home,
-            queue,
             project,
             inputs,
             sample: credit::sample(),
@@ -146,23 +144,17 @@ impl<'a> Qualified<'a> {
         let mut saved = None;
         let attempt = self
             .scope()
-            .try_credited(
-                &self.home,
-                &self.queue,
-                &self.project,
-                &self.inputs,
-                |checked, proof| {
-                    let proof: NativeProof<FileReceipt, Value> =
-                        serde_json::from_slice(proof).map_err(io::Error::other)?;
-                    proof.receipt.verify_publication()?;
-                    let found = observed(checked, self.place())?;
-                    if found != (true, Vec::new()) || expected(&proof.unit) != Some(found) {
-                        return Ok(false);
-                    }
-                    saved = Some(proof);
-                    Ok(true)
-                },
-            )
+            .try_credited(&self.home, &self.project, &self.inputs, |checked, proof| {
+                let proof: NativeProof<FileReceipt, Value> =
+                    serde_json::from_slice(proof).map_err(io::Error::other)?;
+                proof.receipt.verify_publication()?;
+                let found = observed(checked, self.place())?;
+                if found != (true, Vec::new()) || expected(&proof.unit) != Some(found) {
+                    return Ok(false);
+                }
+                saved = Some(proof);
+                Ok(true)
+            })
             .ok()?;
         let result = match attempt {
             Attempt::Cold(checked) => {
@@ -205,7 +197,6 @@ impl<'a> Qualified<'a> {
             let proof = make_proof(receipt, row, &document["summary"]).ok();
             scope.compare_with(
                 &self.home,
-                &self.queue,
                 &self.project,
                 Ok(self.inputs.identity.clone()),
                 proof.as_ref().map(|proof| Earn {

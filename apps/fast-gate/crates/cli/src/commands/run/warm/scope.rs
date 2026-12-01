@@ -35,18 +35,16 @@ impl Execution<'_> {
     pub(super) fn compare(
         &self,
         home: &Home,
-        queue: &Queue,
         project: &ProjectId,
         started: io::Result<String>,
         verify: impl FnOnce(&server::Checked) -> io::Result<bool>,
     ) -> ComparisonResult {
-        self.compare_with(home, queue, project, started, None, verify)
+        self.compare_with(home, project, started, None, verify)
     }
 
     pub(super) fn compare_with(
         &self,
         home: &Home,
-        queue: &Queue,
         project: &ProjectId,
         started: io::Result<String>,
         credit: Option<Earn<'_>>,
@@ -65,7 +63,7 @@ impl Execution<'_> {
                 self.verify_identity(&identity)?;
                 Action::Shadow
             };
-            let mut client = self.connect(queue, project, &identity, action)?;
+            let mut client = self.connect(home, project, &identity, action)?;
             let checked = client.result()?;
             if let Some(Earn { evidence, .. }) = credit {
                 evidence.verify(self)?;
@@ -79,7 +77,6 @@ impl Execution<'_> {
     pub(super) fn try_credited(
         &self,
         home: &Home,
-        queue: &Queue,
         project: &ProjectId,
         evidence: &Evidence,
         verify_pass: impl FnOnce(&server::Checked, &[u8]) -> io::Result<bool>,
@@ -89,7 +86,7 @@ impl Execution<'_> {
             return Ok(Attempt::Cold(None));
         }
         let mut client = match self.connect(
-            queue,
+            home,
             project,
             &evidence.identity,
             Action::Use(&evidence.key),
@@ -152,11 +149,14 @@ impl Execution<'_> {
 
     fn connect(
         &self,
-        queue: &Queue,
+        home: &Home,
         project: &ProjectId,
         identity: &str,
         action: Action<'_>,
     ) -> io::Result<server::Client> {
+        // The first cold application can upgrade the ledger between preparing and comparing.
+        let (queue, _) = crate::commands::queue::open_for(home)
+            .map_err(|_| io::Error::other("the warm scope could not verify its queue"))?;
         let key = format!(
             "fast-gate-{}-{}",
             self.tool.label(),
@@ -167,7 +167,7 @@ impl Execution<'_> {
                 if error.kind() == io::ErrorKind::ConnectionRefused
                     && !matches!(action, Action::Use(_)) =>
             {
-                self.start(queue, project, &key, identity)?;
+                self.start(&queue, project, &key, identity)?;
                 server::Client::await_ready(&key, identity, self.timeout, action)?
             }
             result => result?,

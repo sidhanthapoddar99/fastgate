@@ -142,8 +142,10 @@ Use `--use-warm-tools` in place of `--verify-warm-tools` to let a passing
 warm check supply the verdict. The target needs `cache-inputs = "declared"`
 with complete input selection rules. After three cold and warm passes on the
 same input evidence in one live scope, later runs can take the warm pass.
-For mypy, fast-gate also verifies the native input receipt from the cold check
-and declines units with plugins it cannot track.
+Warm passes apply to whole commands without a case budget and to eligible
+mypy units outside an enclosing queue lease. For mypy, fast-gate also verifies
+the native input receipt from the cold check and declines units with plugins
+it cannot track.
 
 One percent of qualified runs repeat the cold check and use its verdict.
 `FASTGATE_CACHE_SAMPLE_BPS` can raise that rate, including to `10000` to

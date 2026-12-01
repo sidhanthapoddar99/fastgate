@@ -37,13 +37,12 @@ pub(in crate::commands::run) fn launch(
     let context = Context {
         ctx,
         home,
-        queue,
         project: work.project,
     };
     let evidence = (mode == Mode::Credit).then(|| Evidence::take(&scoped, comparison.target, None));
     let sample = evidence.is_some() && credit::sample();
     let attempt = if !sample && let Some(Ok(evidence)) = &evidence {
-        scoped.try_credited(home, queue, work.project, evidence, |result, proof| {
+        scoped.try_credited(home, work.project, evidence, |result, proof| {
             Ok(result.exit == 0 && proof.is_empty())
         })
     } else {
@@ -63,7 +62,6 @@ pub(in crate::commands::run) fn launch(
 struct Context<'a, 'b> {
     ctx: &'a Ctx<'b>,
     home: &'a Home,
-    queue: &'a Queue,
     project: &'a ProjectId,
 }
 
@@ -80,28 +78,36 @@ impl<'a> Comparison<'a> {
         let [target] = work.picked.targets.as_slice() else {
             return None;
         };
-        let run = work.loaded.config.runs.get(target)?;
+        Self::for_target(work.loaded, target, work.filter)
+    }
+
+    fn for_target(
+        loaded: &'a Loaded,
+        target: &'a str,
+        filter: Option<&fast_gate_run::contract::Filter>,
+    ) -> Option<Self> {
+        let run = loaded.config.runs.get(target)?;
         let RunKind::Command {
             argv, junit: false, ..
         } = &run.kind
         else {
             return None;
         };
-        if !run.needs.is_empty()
+        if run.budget.is_some()
+            || !run.needs.is_empty()
             || !run.wrap.is_empty()
-            || work
-                .loaded
+            || loaded
                 .config
                 .strict_target_environments
                 .contains_key(target)
-            || work.filter.is_some_and(|filter| {
+            || filter.is_some_and(|filter| {
                 !filter.matches(&fast_gate_run::command::CommandRunner::whole(target))
             })
         {
             return None;
         }
         Some(Self {
-            loaded: work.loaded,
+            loaded,
             target,
             run,
             argv,
@@ -187,7 +193,7 @@ impl Cold {
         attempt: io::Result<Attempt>,
         sample: bool,
     ) -> ComparisonResult {
-        let (home, queue, project) = (context.home, context.queue, context.project);
+        let (home, project) = (context.home, context.project);
         let verify = |checked: &super::server::Checked| Ok(self.passed == (checked.exit == 0));
         let evidence = match evidence {
             Some(Ok(evidence)) => evidence,
@@ -196,7 +202,7 @@ impl Cold {
                     why: error.to_string(),
                 };
             }
-            None => return scope.compare(home, queue, project, started, verify),
+            None => return scope.compare(home, project, started, verify),
         };
         if let Ok(Attempt::Cold(Some(checked))) = attempt {
             return scope.after_fallback(home, project, &evidence, &checked, verify);
@@ -207,7 +213,6 @@ impl Cold {
         };
         scope.compare_with(
             home,
-            queue,
             project,
             started,
             Some(Earn {
@@ -262,7 +267,7 @@ fn publish(
         &report,
     );
     let mut outcome = output::outcome(&shown);
-    if !ctx.json {
+    if !ctx.json && !ctx.live.is_some_and(|live| live.headless()) {
         let text = format!(
             "{}  warm {}: {}\n",
             outcome.parts().0,
@@ -298,5 +303,35 @@ fn passing_report(
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Comparison;
+    use fast_gate_config::{Find, LoadOptions, load};
+
+    #[test]
+    fn a_budgeted_command_cannot_supply_a_warm_verdict() {
+        assert!(eligible(""));
+        assert!(!eligible("budget = \"300ms\"\n"));
+    }
+
+    fn eligible(budget: &str) -> bool {
+        let folder = tempfile::tempdir().unwrap();
+        let config = r#"
+[target.views]
+runner = "command"
+command = ["python", "-I", "-m", "pytest", "test_views.py"]
+cache-inputs = "declared"
+timeout = "30s"
+"#;
+        std::fs::write(
+            folder.path().join("fast-gate.toml"),
+            format!("{config}{budget}"),
+        )
+        .unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::Upward(folder.path().into()))).unwrap();
+        Comparison::for_target(&loaded, "views", None).is_some()
     }
 }
