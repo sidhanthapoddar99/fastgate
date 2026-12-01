@@ -248,7 +248,7 @@ fn rust_runner_precedence_is_shared_with_config_show() {
     };
     let (kind, row) = read();
     assert!(matches!(kind, RunKind::Nextest(_)));
-    assert_eq!(row.value, "nextest");
+    assert_eq!(row.value, "fast-gate");
     assert_eq!(row.source, Source::Default);
 
     let global = home.path().join("config.toml");

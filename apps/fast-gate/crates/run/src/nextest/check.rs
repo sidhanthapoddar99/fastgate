@@ -277,6 +277,7 @@ slow-timeout = "10m"
             reader_build_cache: Vec::new(),
             cwd: None,
             kind: RunKind::Nextest(fast_gate_config::Nextest {
+                embedded: false,
                 build: fast_gate_config::RustBuild {
                     manifest: manifest.into(),
                     manifest_declared: manifest.into(),

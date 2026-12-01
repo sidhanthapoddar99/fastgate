@@ -120,7 +120,9 @@ fn main() {
     ),
     (
         "fast-gate.toml",
-        r#"[target.all]
+        r#"[defaults]
+rust-runner = "nextest"
+[target.all]
 runner = "rust"
 manifest = "Cargo.toml"
 "#,
