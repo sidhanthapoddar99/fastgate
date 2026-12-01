@@ -149,7 +149,7 @@ Green means a `ctl gate` run passed that covered the whole change: a plain `ctl 
 
 `ctl gate`, `ctl test` and `ctl merge` take their own heavy-run lock in legacy mode. Run them directly, with no outer `flock -o`. Run raw Cargo and other heavy commands through `ctl gate-queue run -- <command>` or `ctl gate-queue legacy -- <command>`.
 
-`ctl gate-queue trial` uses an explicit staged pin. `ctl gate-queue pin` stages a build from a landed main commit outside the repo. The lead runs `activate` and `deactivate` after the machine has drained. Before activating, bring every occupied slot onto the CTL interlock in `3d134f90` so parked branches cannot run outside it. If the pin cannot launch, use `ctl gate-queue legacy` after the queue's old scopes and other heavy work have retired.
+`ctl gate-queue trial` uses an explicit staged pin. `ctl gate-queue pin` stages a build from a landed main commit outside the repo. The lead runs `activate` and `deactivate` after the machine has drained. Before activating, bring every occupied slot onto `54a6486a` so a queue refusal cannot leave a green gate receipt. If the pin cannot launch, use `ctl gate-queue legacy` after the queue's old scopes and other heavy work have retired.
 
 An unresolved run keeps legacy closed. Use `ctl gate-queue settle RUN` to check and archive an exact terminal receipt. For an incomplete receipt, use `ctl gate-queue settle --not-launched RUN` to check that the payload never started and the exact queue entry and systemd units are gone.
 

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { access, appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fixtureCheckout, fixtureEnv, fixtureGit, interlock } from "./fixture-env";
+import { activationFloor, fixtureCheckout, fixtureEnv, fixtureGit } from "./fixture-env";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
@@ -206,24 +206,25 @@ test("plain ctl keeps its exclusive mode lock until its legacy worker exits", ()
   expect(await access(join(fixture.state, "active")).then(() => true, () => false)).toBe(false);
 }), 20_000);
 
-test("activation names every occupied slot without the interlock, even when it is idle", () => withFixture(async (fixture) => {
+test("activation names every occupied slot below the receipt floor, even when it is idle", () => withFixture(async (fixture) => {
   const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
   const pool = join(repo, ".worktrees");
   await mkdir(pool);
-  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "parked", join(pool, "slot-2"), interlock + "^");
-  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "older", join(pool, "slot-11"), interlock + "^");
-  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "updated", join(pool, "slot-3"), interlock);
-  fixtureGit(repo, "worktree", "add", "--quiet", "--detach", join(pool, "slot-4"), interlock + "^");
+  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "parked", join(pool, "slot-2"), activationFloor + "^");
+  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "older", join(pool, "slot-11"), activationFloor + "^");
+  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "updated", join(pool, "slot-3"), activationFloor);
+  fixtureGit(repo, "worktree", "add", "--quiet", "--detach", join(pool, "slot-4"), activationFloor + "^");
   const activate = () => outcome(spawn(fixture, [join(repo, "ctl"), "gate-queue", "activate", key, "1", "256"], "", repo));
   const blocked = await activate();
   expect(blocked.code, blocked.err).toBe(3);
+  expect(blocked.err).toContain(activationFloor.slice(0, 8));
   expect(blocked.err).toContain("slot-2 (parked)");
   expect(blocked.err).toContain("slot-11 (older)");
   expect(blocked.err).not.toContain("slot-3");
   expect(blocked.err).not.toContain("slot-4");
   expect(await access(join(fixture.state, "active")).then(() => true, () => false)).toBe(false);
-  fixtureGit(join(pool, "slot-2"), "merge", "--ff-only", interlock);
-  fixtureGit(join(pool, "slot-11"), "merge", "--ff-only", interlock);
+  fixtureGit(join(pool, "slot-2"), "merge", "--ff-only", activationFloor);
+  fixtureGit(join(pool, "slot-11"), "merge", "--ff-only", activationFloor);
   const enabled = await activate();
   expect(enabled.code, enabled.err).toBe(0);
 }), 20_000);
