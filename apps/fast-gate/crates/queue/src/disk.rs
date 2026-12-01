@@ -450,16 +450,23 @@ pub(crate) mod test_probe {
 
     type Hook = Arc<dyn Fn(&Path) + Send + Sync>;
     static HOOK: Mutex<Option<(Vec<PathBuf>, Hook)>> = Mutex::new(None);
+    /// Held while a hook is installed, so tests that install one take turns.
+    static FIXTURE: Mutex<()> = Mutex::new(());
 
-    pub(crate) struct Installed;
+    pub(crate) struct Installed {
+        _turn: std::sync::MutexGuard<'static, ()>,
+    }
 
     pub(crate) fn install(
         paths: Vec<PathBuf>,
         hook: impl Fn(&Path) + Send + Sync + 'static,
     ) -> Installed {
+        let turn = FIXTURE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let old = HOOK.lock().expect("hook").replace((paths, Arc::new(hook)));
         assert!(old.is_none(), "one disk probe fixture");
-        Installed
+        Installed { _turn: turn }
     }
 
     impl Drop for Installed {
@@ -484,6 +491,42 @@ pub(crate) mod test_probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_reader_reuses_a_stalled_probe_instead_of_starting_another() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().to_path_buf();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let (seen, gate) = (Arc::clone(&reads), Arc::clone(&release));
+        let _hook = test_probe::install(vec![path.clone()], move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            let _ = gate
+                .1
+                .wait_timeout_while(
+                    gate.0.lock().expect("gate"),
+                    Duration::from_secs(4),
+                    |released| !*released,
+                )
+                .expect("released");
+        });
+        let policy = Policy::new(Amount::Count(1), [path])
+            .expect("policy")
+            .expect("a floor");
+        let probes = DiskProbes::default();
+        let soon = || Some(Instant::now() + Duration::from_millis(200));
+        for _ in 0..2 {
+            crate::bounded_io::within(soon(), || probes.reader().observe([&policy]));
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "the stalled probe is reused"
+        );
+        *release.0.lock().expect("gate") = true;
+        release.1.notify_all();
+    }
 
     #[test]
     fn the_threshold_is_inclusive() {

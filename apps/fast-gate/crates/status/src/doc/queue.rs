@@ -68,6 +68,9 @@ pub struct Running {
     /// Whether its grant counts against fast-gate's budget, as admission counts it: false for a
     /// run inside a live parent's grant, which the held totals leave out.
     pub charged: bool,
+    /// A claim, such as on a run's outputs: no threads, memory or slice of its own, because the
+    /// run it is part of counts its use. It is listed, but it is not a run.
+    pub claim: bool,
     /// Anything that stops it starting new work or that cannot be verified.
     pub note: Option<String>,
 }

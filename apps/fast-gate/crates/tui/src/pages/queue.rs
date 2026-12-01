@@ -40,6 +40,9 @@ pub fn detail(app: &App) -> Vec<Line<'static>> {
         if !r.holder_alive {
             first.push_str(" · the process that asked for it has ended");
         }
+        if r.claim {
+            first.push_str(" · a claim: the run it is part of counts its use");
+        }
         let second = match &r.note {
             Some(note) => format!("{} · {note}", r.worktree.display()),
             None => r.worktree.display().to_string(),
@@ -147,13 +150,16 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
     ])
 }
 
-/// A running run's mark: green while the process that holds its lease lives. Once that process
-/// has ended the lease is stale but still holds its grant, so it is marked as a warning.
+/// A running row's mark: green while the process that holds its lease lives. Once that process
+/// has ended the lease is stale but still holds its grant, so it is marked as a warning. A claim,
+/// such as on a run's outputs, is part of a run and holds nothing of its own, so it is dim.
 pub fn run_mark(r: &Running, t: &Theme) -> Cell<'static> {
-    if r.holder_alive {
-        Cell::from(Span::styled("● run", t.s(t.ok())))
-    } else {
+    if !r.holder_alive {
         Cell::from(Span::styled("◌ stale", t.s(t.warn())))
+    } else if r.claim {
+        Cell::from(Span::styled("◇ claim", t.s_dim()))
+    } else {
+        Cell::from(Span::styled("● run", t.s(t.ok())))
     }
 }
 
@@ -191,16 +197,24 @@ fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
     let charged = || q.running.iter().filter(|r| r.charged);
     let granted: u32 = charged().map(|r| r.threads).sum();
     let memory: u64 = charged().map(|r| r.memory).sum();
+    let claims = q.running.iter().filter(|r| r.claim).count();
+    let claimed = match claims {
+        0 => String::new(),
+        n => format!(
+            " and {}",
+            fmt::count(u32::try_from(n).unwrap_or(u32::MAX), "claim")
+        ),
+    };
     let mut lines = vec![
         Line::from(vec![
             Span::styled("budget  ", t.s_dim()),
             Span::styled(
                 format!(
-                    "{granted} of {} threads and {} of {} granted · {} running · {} waiting",
+                    "{granted} of {} threads and {} of {} granted · {} running{claimed} · {} waiting",
                     b.threads,
                     fmt::bytes(memory),
                     fmt::bytes(b.memory),
-                    q.running.len(),
+                    q.running.len() - claims,
                     q.waiting.len()
                 ),
                 t.s_text(),

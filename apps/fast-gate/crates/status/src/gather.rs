@@ -1,6 +1,6 @@
 //! The gatherer: reads every part on its own clock and assembles the document. The machine is read
-//! at every tick; the queue and fast-gate's share too, or every other tick while the queue holds
-//! many entries, with the time they were read. The store's runs and target times are
+//! at every tick; the queue and fast-gate's share too, or a second less often for every few entries
+//! the queue holds, with the time they were read. The store's runs and target times are
 //! read again only when its files changed, and at most every few seconds; its case lists, which
 //! walk every case row, only while someone wants them and at most every few minutes; the config
 //! and the global limits every few seconds; the capabilities once, because one check starts a
@@ -29,7 +29,7 @@ const CONFIG_EVERY: Duration = Duration::from_secs(10);
 /// The build folders are walked this often, because one can hold a million files.
 const BUILDS_EVERY: Duration = Duration::from_secs(30 * 60);
 /// A view asks about once a second, a little early or late; with half a tick of slack, a queue
-/// on a 2 s clock is read at every second tick.
+/// on an n-second clock is read at every n-th tick.
 const TICK_SLACK: Duration = Duration::from_millis(500);
 /// How long the charts look back.
 const RECENT: Duration = Duration::from_secs(300);

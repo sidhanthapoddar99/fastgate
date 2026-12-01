@@ -366,3 +366,24 @@ fn refresh_is_asked_of_the_reader_not_done_on_the_screen() {
     press(&mut a, &fake, KeyCode::Char('r'));
     assert!(a.refresh_asked);
 }
+
+#[test]
+fn a_claim_is_drawn_as_a_claim_and_not_counted_as_running() {
+    let mut status = fixture();
+    let fast_gate_status::Part::Read(q) = &mut status.queue else {
+        panic!("the fixture's queue is read");
+    };
+    let mut claim = q.running[0].clone();
+    (claim.claim, claim.threads, claim.memory) = (true, 0, 0);
+    claim.target = "outputs of a run".into();
+    let runs = q.running.len();
+    q.running.push(claim);
+    let mut a = app(status);
+    a.page = Page::Queue;
+    let text = screen(&a, W, H);
+    assert!(text.contains("◇ claim"), "{text}");
+    assert!(
+        text.contains(&format!("· {runs} running and 1 claim ·")),
+        "{text}"
+    );
+}

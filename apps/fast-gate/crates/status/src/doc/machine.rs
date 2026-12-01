@@ -38,10 +38,11 @@ pub struct Share {
     /// Read with the queue, on its clock.
     #[serde(flatten)]
     pub clock: crate::doc::Clock,
-    /// Runs that hold a lease.
+    /// Runs that hold a lease. A claim, such as on a run's outputs, is part of its run, not a run.
     pub runs: u32,
-    /// Runs whose slice could not be measured, the unreadable leases included. While any is, the
-    /// totals are unknown and the measured sums are a floor.
+    /// Runs whose slice could not be measured, the unreadable leases included. A run inside a live
+    /// parent's grant is measured within its parent's slice, so it is never counted here. While
+    /// any is, the totals are unknown and the measured sums are a floor.
     pub unmeasured: u32,
     /// Leases the queue holds but could not read. Their project and use are unknown, so while
     /// any is, every project's use is unknown too.
@@ -50,7 +51,8 @@ pub struct Share {
     /// grant is left out, because the parent's grant already holds it.
     pub threads_granted: u32,
     pub memory_granted: u64,
-    /// The CPU every run kept busy, in threads; `None` while a run is unmeasured.
+    /// The CPU every run kept busy, in threads; `None` while a run is unmeasured. A nested run's
+    /// use is inside its parent's, so it is counted once.
     pub cpu_threads: Option<f64>,
     /// The memory every run uses now; `None` while a run is unmeasured.
     pub memory: Option<u64>,

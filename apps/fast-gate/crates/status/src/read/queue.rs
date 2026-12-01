@@ -7,15 +7,15 @@ use fast_gate_queue::{Class, CpuWindow, DiskProbes, Limits, Priority, Queue, Sto
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// A live view reads the queue at every tick, about once a second, while it holds at most this
-/// many entries, running, waiting and damaged together, and every [`BUSY_EVERY_MS`] above that.
+/// A live view reads the queue once a second for each this many entries, running, waiting and
+/// damaged together, so a read costs about the same each second whatever the queue holds.
 /// Measured on an optimised build: with 9 entries the whole view cost 1.09 % of a core at one
 /// read a second and 0.67 % at one every 2 s; with 6 entries at one a second, 0.5 to 0.6 %.
-pub const BUSY_ABOVE: usize = 6;
+pub const ENTRIES_PER_SECOND: usize = 6;
 /// The clock of a queue with few entries: every tick.
 pub const EVERY_MS: u64 = 1_000;
-/// The clock of a queue with more than [`BUSY_ABOVE`] entries.
-pub const BUSY_EVERY_MS: u64 = 2_000;
+/// The slowest clock, so a queue of any size is read again within a few seconds.
+pub const SLOWEST_MS: u64 = 5_000;
 
 /// The queue in the home at `home`, kept open between ticks. It is opened again when the folder
 /// it pinned was replaced, because a stale handle would read a queue nobody uses.
@@ -82,15 +82,13 @@ impl QueueReader {
     }
 }
 
-/// The clock of a queue read at `at_ms` that holds `entries`.
+/// The clock of a queue read at `at_ms` that holds `entries`: a second for each
+/// [`ENTRIES_PER_SECOND`] of them, at least one and at most [`SLOWEST_MS`].
 fn clock(at_ms: u64, entries: usize) -> Clock {
+    let seconds = u64::try_from(entries.div_ceil(ENTRIES_PER_SECOND)).unwrap_or(u64::MAX);
     Clock {
         read_at_ms: at_ms,
-        every_ms: if entries > BUSY_ABOVE {
-            BUSY_EVERY_MS
-        } else {
-            EVERY_MS
-        },
+        every_ms: seconds.max(1).saturating_mul(EVERY_MS).min(SLOWEST_MS),
     }
 }
 
@@ -105,11 +103,15 @@ fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, at_ms: u64) 
             running(r, named.shown, usual_ms)
         })
         .collect();
-    let unreadable = snap.damaged.iter().filter(|d| d.lease).count();
-    let clock = clock(
-        at_ms,
-        snap.running.len() + snap.waiting.len() + snap.damaged.len(),
-    );
+    // A lease the scan both lists and could not read is counted once, as a running row.
+    let listed: Vec<String> = snap.running.iter().map(|r| r.run.to_string()).collect();
+    let apart: Vec<_> = snap
+        .damaged
+        .iter()
+        .filter(|d| !listed.contains(&d.run))
+        .collect();
+    let unreadable = apart.iter().filter(|d| d.lease).count();
+    let clock = clock(at_ms, snap.running.len() + snap.waiting.len() + apart.len());
     Look {
         share: Part::Read(share(&rows, count(unreadable), clock)),
         busy_threads: Ok(snap.machine.busy_threads),
@@ -187,6 +189,7 @@ fn running(r: &fast_gate_queue::view::Running, target: String, usual_ms: Option<
         pid: r.pid,
         holder_alive: r.holder_alive,
         charged: r.machine_charge,
+        claim: r.claim,
         note: (!note.is_empty()).then(|| note.join("; ")),
     }
 }
@@ -232,13 +235,14 @@ fn priority(p: Priority) -> &'static str {
 
 /// fast-gate's share: the sums over the runs, whole and per project. A sum over a run whose slice
 /// could not be measured is unknown, so only the measured part is given as a floor. An unreadable
-/// lease belongs to no known project, so while one exists every project's use is unknown.
+/// lease belongs to no known project, so while one exists every project's use is unknown. A claim,
+/// such as on a run's outputs, is part of its run, which counts its use, so it is not a run.
 pub fn share(rows: &[Running], unreadable_leases: u32, clock: Clock) -> Share {
+    let all: Vec<&Running> = rows.iter().filter(|r| !r.claim).collect();
     let mut projects: BTreeMap<&str, Vec<&Running>> = BTreeMap::new();
-    for r in rows {
+    for r in &all {
         projects.entry(&r.project).or_default().push(r);
     }
-    let all: Vec<&Running> = rows.iter().collect();
     let (cpu, memory, unmeasured, cpu_measured, memory_measured) = sums(&all);
     let whole = unreadable_leases == 0;
     Share {
@@ -284,7 +288,10 @@ fn granted(runs: &[&Running]) -> (u32, u64) {
 
 type Sums = (Option<f64>, Option<u64>, u32, f64, u64);
 
+/// The measured use of `runs`. Only runs admission charges to the machine count: a run inside a
+/// live parent's grant runs in a slice inside its parent's, whose counters already include it.
 fn sums(runs: &[&Running]) -> Sums {
+    let runs: Vec<&Running> = runs.iter().copied().filter(|r| r.charged).collect();
     // An empty float sum is -0.0; adding 0.0 makes it the 0 a reader expects.
     let cpu_measured: f64 = runs.iter().filter_map(|r| r.cpu_threads).sum::<f64>() + 0.0;
     let memory_measured: u64 = runs.iter().filter_map(|r| r.memory_now).sum();
@@ -327,6 +334,7 @@ mod tests {
             pid: 1,
             holder_alive: true,
             charged: true,
+            claim: false,
             note: None,
         }
     }
@@ -379,11 +387,47 @@ mod tests {
     }
 
     #[test]
-    fn a_queue_with_more_than_a_few_entries_is_read_every_two_seconds() {
-        assert_eq!(clock(5, 0).every_ms, EVERY_MS);
-        assert_eq!(clock(5, BUSY_ABOVE).every_ms, EVERY_MS);
-        let busy = clock(5, BUSY_ABOVE + 1);
-        assert_eq!((busy.read_at_ms, busy.every_ms), (5, BUSY_EVERY_MS));
+    fn the_queue_is_read_a_second_less_often_for_each_six_entries_up_to_five() {
+        let every = |entries| clock(5, entries).every_ms;
+        assert_eq!(
+            [every(0), every(6), every(7), every(12)],
+            [1_000, 1_000, 2_000, 2_000]
+        );
+        assert_eq!(
+            [every(13), every(30), every(31), every(1_000)],
+            [3_000, 5_000, 5_000, 5_000]
+        );
+        assert_eq!(clock(5, 0).read_at_ms, 5);
+    }
+
+    #[test]
+    fn a_nested_runs_use_is_counted_once_inside_its_parents() {
+        let mut child = running("a", Some(4.0), Some(150));
+        child.charged = false;
+        let rows = [running("a", Some(4.5), Some(200)), child.clone()];
+        let s = share(&rows, 0, clock(0, 2));
+        assert_eq!((s.runs, s.cpu_threads, s.memory), (2, Some(4.5), Some(200)));
+        assert_eq!(s.projects[0].cpu_threads, Some(4.5));
+        child.cpu_threads = None;
+        let s = share(&[running("a", Some(4.5), Some(200)), child], 0, clock(0, 2));
+        assert_eq!(
+            (s.unmeasured, s.cpu_threads),
+            (0, Some(4.5)),
+            "the parent measures it"
+        );
+    }
+
+    #[test]
+    fn a_runs_outputs_claim_is_not_a_run_and_leaves_the_share_known() {
+        let mut claim = running("a", None, None);
+        (claim.claim, claim.threads, claim.memory) = (true, 0, 0);
+        let s = share(&[running("a", Some(2.0), Some(100)), claim], 0, clock(0, 2));
+        assert_eq!((s.runs, s.unmeasured), (1, 0));
+        assert_eq!((s.cpu_threads, s.memory), (Some(2.0), Some(100)));
+        assert_eq!(
+            (s.projects[0].runs, s.projects[0].cpu_threads),
+            (1, Some(2.0))
+        );
     }
 
     #[test]

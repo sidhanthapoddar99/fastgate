@@ -65,6 +65,10 @@ pub struct Running {
     /// not charged again, so a total of held threads leaves it out. It is not in the queue's JSON.
     #[serde(skip)]
     pub machine_charge: bool,
+    /// A claim, such as on a run's outputs: no threads, memory or slice of its own, because the
+    /// run it is part of counts its use. It is not in the queue's JSON.
+    #[serde(skip)]
+    pub claim: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_uncertainty: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -263,6 +267,7 @@ fn running(
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
         machine_charge: crate::schedule::machine_charge(t, leases),
+        claim: t.ask.claims_only(),
         disk_start_block: disk
             .blockages(crate::disk::registered_policies(leases, &t.registration()))
             .as_ref()

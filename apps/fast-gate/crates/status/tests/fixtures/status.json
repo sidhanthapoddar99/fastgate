@@ -53,6 +53,7 @@
     "pid": 41230,
     "holder_alive": true,
     "charged": true,
+    "claim": false,
     "note": null
    },
    {
@@ -71,6 +72,7 @@
     "pid": 41980,
     "holder_alive": true,
     "charged": true,
+    "claim": false,
     "note": null
    }
   ],

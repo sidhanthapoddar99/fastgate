@@ -292,6 +292,7 @@
         "pid",
         "holder_alive",
         "charged",
+        "claim",
         "note"
       ],
       "properties": {
@@ -365,6 +366,9 @@
           "type": "boolean"
         },
         "charged": {
+          "type": "boolean"
+        },
+        "claim": {
           "type": "boolean"
         },
         "note": {
@@ -551,7 +555,7 @@
           ]
         }
       },
-      "description": "The queue as a view shows it. read_at_ms is when it was read, and every_ms how often a live view reads it now: every second, or every 2 s while it holds more than 6 entries running, waiting and damaged, because each entry costs a little at every read."
+      "description": "The queue as a view shows it. read_at_ms is when it was read, and every_ms how often a live view reads it now: a second for each 6 entries running, waiting and damaged, at least 1 s and at most 5 s, because each entry costs a little at every read."
     },
     "share_row": {
       "type": "object",
