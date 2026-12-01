@@ -120,6 +120,11 @@ impl Queue {
         self.parent.as_ref().map(|parent| parent.grant.memory)
     }
 
+    /// New requests from this coordinator are independently charged to an enclosing grant.
+    pub fn is_nested_child(&self) -> bool {
+        self.parent.is_some()
+    }
+
     /// Size an unmeasured workload inside its enclosing grant while leaving room for peers.
     pub fn cold_memory_for_run(&self, preferred: u64) -> Result<u64> {
         let Some(parent) = &self.parent else {
@@ -387,6 +392,42 @@ pub(super) fn refused(registration: &Registration, why: &str) -> Box<Diagnostic>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_fixture_keeps_its_queue_under_a_foreign_scope() {
+        const FIXTURE: &str = "FG_TEST_FOREIGN_QUEUE_ROOT";
+        if let Some(path) = std::env::var_os(FIXTURE) {
+            let store = Store::at(Path::new(&path)).expect("fixture ledger");
+            let limits = crate::Limits::from_config(&Default::default()).expect("limits");
+            let mut queue = Queue::new(store, limits);
+            let root = queue.store.root().to_path_buf();
+            let own = Path::new(
+                "/sys/fs/cgroup/app-fastgate_foreign_300_123456789abcd_0.slice/producer.scope",
+            );
+            queue
+                .attach_child_budget_at(own)
+                .expect("an isolated fixture must not look for a grant outside its ledger");
+            assert!(queue.parent.is_none());
+            assert_eq!(queue.store.root(), root);
+            return;
+        }
+        let fixture = tempfile::tempdir().expect("fixture runtime");
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "admit::child::tests::a_private_fixture_keeps_its_queue_under_a_foreign_scope",
+            ])
+            .env(FIXTURE, fixture.path())
+            .env(crate::store::PRIVATE_QUEUE_ENV, fixture.path())
+            .output()
+            .expect("run under an isolated test environment");
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     #[test]
     fn a_named_fast_gate_ancestor_without_a_verified_grant_is_an_error() {

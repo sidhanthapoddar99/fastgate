@@ -119,6 +119,11 @@ impl Lease {
         self.file.is_none()
     }
 
+    /// This grant is independently charged to a verified enclosing application grant.
+    pub fn is_child_allocation(&self) -> bool {
+        self.record.ticket.allocation_parent().is_some()
+    }
+
     /// The slice of the verified enclosing registration, when it has one.
     pub fn enclosing_slice(&self) -> fast_gate_diag::Result<Option<std::path::PathBuf>> {
         if !self.is_inherited() {

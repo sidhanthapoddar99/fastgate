@@ -1,16 +1,42 @@
 # fast-gate
 
-Fast tests and builds for every project. One Rust tool that selects, builds, tests and caches for Rust, TypeScript, Python, Go, and C and C++, with test databases. A project's `ctl gate` calls it.
+fast-gate selects checks from Git changes and runs them under a shared machine
+queue on Linux. Projects configure their targets in `fast-gate.toml`.
 
-Status: design done; the repo skeleton is in place and the commands come in later stages. The plan, the design and its reviews are in the tracker under [`docs/data/issues/`](docs/data/issues/), which lives in the maintainer's checkout and is not committed yet.
+The CLI is in active development. Use `fast-gate --help` to list commands.
+Use `fast-gate plan` to see which targets would run.
+
+## Languages and tools
+
+- Rust targets use nextest by default and can also use `cargo test`.
+- A command target runs the project's test command and checks its exit code or JUnit report. Go and C/C++ use this route.
+- `fast-gate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fast-gate typecheck` runs tsc and mypy.
+- This repository's `ctl gate lint` runs rustfmt and Clippy. Its typecheck rung runs `cargo check`.
+- `fast-gate lint-tests` checks test code in Rust, Python, TypeScript and JavaScript.
+
+## Features
+
+- Several targets can share a preparation step. Parallel jobs can share
+  declared prepare outputs after `fast-gate audit --prepare` verifies the producer.
+- Command targets can request a CPU width with `threads`. The grant sets
+  the tool defaults.
+- Runs report a verdict and the next action when available.
+  `fast-gate run --events` streams JSON Lines with the first reported failure
+  and final summary when available. `fast-gate why TARGET` explains selection.
+  Add `--run ID` to read the evidence retained for a run.
+- Fast-gate names a job's own hard memory cap when it verifies a cap hit.
+  This includes kills that also take down the launcher.
+- Queue recovery releases abandoned charges when it can prove the work retired or the launch could never start.
 
 ## Prerequisites
+
 - `mise trust` — once per clone: mise reads no `.mise.toml` with an `[env]` block until it is trusted, and the trust covers the worktree slots
 - `mise install` — installs every toolchain pinned in `.mise.toml`
 - `ctl setup` — creates `.env` from `.env.template`, creates the configured data/log/backup directories, installs and activates tools, fetches the Cargo dependencies
 - `ctl setup env` — only `.env` and the storage directories under `BASE_DIR`; installs nothing
 
 ## Quick start with ctl
+
 - `ctl worktree create <name>` — puts branch `<name>` in a warm slot, `.worktrees/slot-<n>`, and prints that path; work there
 - `ctl test fast-gate` — the program's test suite
 - `ctl gate` — the ladder over what the uncommitted changes reach (`--delta <base>` once work is committed); green here is the only definition of green
@@ -18,6 +44,7 @@ Status: design done; the repo skeleton is in place and the commands come in late
 - `ctl worktree remove <name>` — frees the slot once the branch is merged
 
 ## Commands
+
 | Verb | Does |
 |---|---|
 | `ctl test [app…]` · `ctl gate [static\|dynamic] [--changed\|--delta <base>\|--all] [--dry-run] [-q]` | suites, or the ladder over what changed, or half of it |
@@ -28,7 +55,8 @@ Status: design done; the repo skeleton is in place and the commands come in late
 `ctl --help` is the full list and is always current; this table is a summary.
 
 ## Manual, without ctl
-`apps/fast-gate/README.md` shows how to build, run and test the program from its own folder with plain `cargo`.
+
+See the [program README](apps/fast-gate/README.md) for the Cargo build and test commands.
 
 ## CTL requirements
 
@@ -37,6 +65,7 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 `DATA_DIR`, `LOGS_DIR` and `BACKUP_DIR` derive from `BASE_DIR` in `.env`: `.` keeps them in the repo, and an absolute path moves all three.
 
 ## Stack
+
 | Area | Pick |
 |---|---|
 | Language | Rust 1.100.1 (clippy, rustfmt) |
@@ -45,7 +74,8 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 | Dev | mise · jq 1.8.2 |
 
 ## Documentation
-`docs/` is the agent-ks tracker: the plan, the design and its reviews. It is not committed to this repo yet.
+
+`fast-gate help` describes the commands. `fast-gate schema` lists the available JSON schemas. The maintainer's local `docs/` tracker holds the plans and reviews.
 
 ### Command CPU width
 
@@ -79,7 +109,8 @@ their own memory budgets.
 
 ### Command result cache configuration
 
-For a whole command target with a checkout-relative executable, opt in with
+Result reuse is opt-in for eligible runs of a single command target with a
+statically linked x86-64 Linux executable in the checkout. Enable it with
 `project.deterministic-apart-from-traced-inputs = true` and a positive
 `project.result-cache-clock-ttl`. Set `strict = true` and an explicit
 `environment` list under `[target.<name>.audit]`. The command then receives
@@ -90,11 +121,13 @@ as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
 a per-run value cannot reuse a saved pass.
 
 ## Lock files
+
 `apps/fast-gate/Cargo.lock` is committed, because the program is a binary and its builds must be repeatable.
 
 ## Layout
+
 ```
-apps/      fast-gate/  the program: a Cargo workspace, crates/{cli,diag,config,git,select,home}
+apps/      fast-gate/  the program and its Cargo workspace
 scripts/   ctl workers
 data/      DATA_DIR: runtime data. gitignored
 logs/      LOGS_DIR: logs, process records, backups. gitignored
@@ -102,7 +135,9 @@ logs/      LOGS_DIR: logs, process records, backups. gitignored
 ```
 
 ## Architecture
-One program, `fast-gate`, built from one Cargo workspace with one crate per job: `cli` is the binary, `diag` the error type, `config` the typed config, `git` the git reads, `select` the pure selection, and `home` the `~/.fastgate` state folder. It runs no server and needs no database.
+
+The Rust workspace builds one command-line program. It keeps its state locally in `~/.fastgate` by default, using an embedded SQLite database.
 
 ## License
+
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

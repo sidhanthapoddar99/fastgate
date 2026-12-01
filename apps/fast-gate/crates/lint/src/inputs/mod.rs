@@ -18,6 +18,7 @@ pub mod writes;
 
 use crate::tool::Discovery;
 use crate::unit::Unit;
+pub use baseline::typescript_source;
 use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub use listed::listed;

@@ -1,5 +1,7 @@
 //! Whole-unit typechecks through Git selection, the queue worker and native evidence.
 
+mod width;
+
 use crate::common::{Sample, code, git, stdout};
 use serde_json::Value;
 use std::{fs, path::Path};
