@@ -176,7 +176,64 @@ impl Reader {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+
+    /// Runs `read` in one read transaction. Every query in it sees the store as it stood at the
+    /// first one, so a run written meanwhile, with the prune that follows it, is wholly in or
+    /// wholly out, and readings taken together cannot disagree.
+    pub fn in_one_snapshot<T>(
+        &self,
+        read: impl FnOnce(&Self) -> fast_gate_diag::Result<T>,
+    ) -> fast_gate_diag::Result<T> {
+        let snapshot = self.conn.unchecked_transaction().map_err(|e| {
+            Box::new(
+                Diagnostic::error(
+                    &code::STORE_OPEN,
+                    format!("a read of the store could not begin: {e}"),
+                )
+                .at(Location::file(&self.path)),
+            )
+        })?;
+        let out = read(self);
+        // Ending it rolls back, which for a read changes nothing.
+        drop(snapshot);
+        out
+    }
+
+    /// Each project's credited cache hits and the wall time they stand for, in milliseconds.
+    /// `None` for a store set up before hits were kept, so no hits is never read as zero.
+    pub fn cache_hits(
+        &self,
+    ) -> fast_gate_diag::Result<Option<std::collections::BTreeMap<String, (u64, u64)>>> {
+        if self.schema()?.written < CACHE_HITS_SCHEMA {
+            return Ok(None);
+        }
+        let read = || -> rusqlite::Result<Vec<(String, i64, i64)>> {
+            let mut stmt = self.conn.prepare(
+                "SELECT project, count(*), sum(wall_ms) FROM cache_hit GROUP BY project",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect()
+        };
+        let rows = read().map_err(|e| {
+            Box::new(
+                Diagnostic::error(
+                    &code::STORE_OPEN,
+                    format!("reading cache hits from the store failed: {e}"),
+                )
+                .at(Location::file(&self.path)),
+            )
+        })?;
+        let count = |n: i64| u64::try_from(n).unwrap_or(0);
+        Ok(Some(
+            rows.into_iter()
+                .map(|(project, hits, ms)| (project, (count(hits), count(ms))))
+                .collect(),
+        ))
+    }
 }
+
+/// The schema step that created the `cache_hit` table.
+const CACHE_HITS_SCHEMA: u32 = 5;
 
 /// Whether the store file exists, refusing anything but a regular file, so a link put in its place
 /// cannot send writes out of the home.

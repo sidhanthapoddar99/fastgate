@@ -64,19 +64,40 @@ pub fn run_until(
     run_tracked_until(cmd, capture, end).map_err(RunError::into_io)
 }
 
-/// Whether a failed client could have reached the manager.
+/// What a failed manager call proved about submission.
 #[derive(Debug)]
 pub enum RunError {
     NotSpawned(io::Error),
+    /// The manager's reply proves that it refused the request before queuing a job.
+    Refused(io::Error),
     Unconfirmed(io::Error),
 }
 
 impl RunError {
     pub fn into_io(self) -> io::Error {
         match self {
-            Self::NotSpawned(error) | Self::Unconfirmed(error) => error,
+            Self::NotSpawned(error) | Self::Refused(error) | Self::Unconfirmed(error) => error,
         }
     }
+}
+
+/// busctl exits 1 after a single `Call failed: <message>` line when the manager answers with an
+/// error. Callers must still recognize a specific pre-job message.
+pub fn manager_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
+    let mut lines = std::str::from_utf8(stderr).ok()?.trim().lines();
+    match (lines.next(), lines.next()) {
+        (Some(line), None) if status.code() == Some(1) => line.strip_prefix("Call failed: "),
+        _ => None,
+    }
+}
+
+/// The unit named by systemd's refusal of a manual start or stop.
+pub fn manual_job_refusal(message: &str) -> Option<&str> {
+    message
+        .strip_prefix("Operation refused, unit ")?
+        .strip_suffix(
+            " may be requested by dependency only (it is configured to refuse manual start/stop).",
+        )
 }
 
 pub fn run_tracked_until(

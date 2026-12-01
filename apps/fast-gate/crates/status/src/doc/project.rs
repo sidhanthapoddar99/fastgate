@@ -1,0 +1,76 @@
+//! Per project: analytics from the store, build disk, and the config for the folder in view.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Each project the store or the queue knows, with what it ran and what it holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Analytics {
+    pub projects: Vec<ProjectStats>,
+    /// The build folders of every worktree the views know. It is walked rarely, because a build
+    /// folder can hold a million files.
+    pub builds: super::Part<Builds>,
+    pub read_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectStats {
+    pub project: String,
+    /// Finished runs the store keeps.
+    pub runs: u32,
+    /// Runs whose every target passed.
+    pub passed: u32,
+    /// Runs with a failed target.
+    pub failed: u32,
+    /// The sum of each run's target times, oldest run first, for a trend line.
+    pub run_ms: Vec<u64>,
+    /// The median of `run_ms`.
+    pub median_run_ms: Option<u64>,
+    /// Results the cache reused. Misses are not stored, so there is no hit rate.
+    pub cache_hits: Option<u64>,
+    /// The time those hits saved: each reused target's recorded wall time.
+    pub saved_ms: Option<u64>,
+    /// Its runs' CPU and memory now, from the share.
+    pub cpu_threads: Option<f64>,
+    pub memory: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Builds {
+    pub worktrees: Vec<WorktreeBuild>,
+    /// The sum over the worktrees that were measured: the whole only while `unknown` is empty.
+    pub bytes: u64,
+    /// Folders that could not be measured, one line each.
+    pub unknown: Vec<String>,
+    pub measured_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorktreeBuild {
+    /// The project whose run named this worktree, when one did.
+    pub project: Option<String>,
+    pub worktree: PathBuf,
+    /// `None` when one of its build folders could not be measured.
+    pub bytes: Option<u64>,
+}
+
+/// The config in force for the folder in view, masked as `config show` masks it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigView {
+    pub root: PathBuf,
+    pub file: PathBuf,
+    pub rows: Vec<ConfigRow>,
+    pub warnings: Vec<String>,
+    pub read_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigRow {
+    pub key: String,
+    /// The value as JSON text, with secrets masked.
+    pub value: String,
+    /// Where it came from, such as `fast-gate.toml:4:1` or `built-in default`.
+    pub source: String,
+    /// How many lower layers it overrides.
+    pub overrides: u32,
+}

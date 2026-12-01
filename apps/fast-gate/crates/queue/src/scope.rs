@@ -333,6 +333,16 @@ pub fn available() -> bool {
     manager_dir().join("systemd/private").exists() && on_path("systemd-run")
 }
 
+/// As [`available`], or why the manager's socket could not be checked, for a reader that must
+/// not take an unread answer for "no".
+pub fn state() -> Result<bool, String> {
+    let socket = manager_dir().join("systemd/private");
+    let present = socket
+        .try_exists()
+        .map_err(|e| format!("{} could not be checked: {e}", socket.display()))?;
+    Ok(present && on_path("systemd-run"))
+}
+
 fn quiet(cmd: &mut Command) -> bool {
     quiet_until(cmd, client::deadline())
 }

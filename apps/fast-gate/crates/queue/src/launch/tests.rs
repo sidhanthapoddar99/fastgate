@@ -260,6 +260,107 @@ fn a_manager_client_spawn_failure_frees_the_grant() {
     assert!(!slice.dir().exists());
 }
 
+fn busctl_reply(reply: &str) -> Command {
+    let mut busctl = Command::new("/bin/sh");
+    busctl.args(["-c", r#"printf '%s\n' "$1" >&2; exit 1"#, "busctl", reply]);
+    busctl
+}
+
+fn fake_create_reply(
+    store: &Store,
+    lease: &mut Lease,
+    reply: impl FnOnce(&Slice) -> String,
+) -> String {
+    let run = lease.run().clone();
+    let mut submitted = None;
+    let fault = lease
+        .launch_with_creator(
+            &["true".into()],
+            StartWait::No,
+            None,
+            |_| panic!("a refused create cannot spawn its launcher"),
+            |slice, ack, cap, weight| {
+                check_submission(store, &run, slice, ack);
+                submitted = Some(ack.to_owned());
+                slice.create_with_client(busctl_reply(&reply(slice)), ack, cap, weight)
+            },
+        )
+        .expect_err("the manager rejected the call");
+    assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+    submitted.expect("the submission was recorded")
+}
+
+#[test]
+fn a_definite_create_refusal_releases_the_grant_without_a_slice() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, mut lease, slice) = planned_in_layout(root.path(), true);
+    let ack = fake_create_reply(&store, &mut lease, |slice| {
+        format!("Call failed: Invalid unit name or type: {}", slice.name)
+    });
+    let pending = check_monitor(
+        &store,
+        lease.run(),
+        &slice,
+        &ack,
+        SliceOwnership::claim(&ack),
+    );
+    assert_released_without_create(&store, lease, &pending, root.path());
+    assert!(!slice.dir().exists());
+}
+
+#[test]
+fn a_cancelled_lane_records_its_definite_create_refusal() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, lease, slice) = planned_in_layout(root.path(), true);
+    let id = lease.record().ticket.registration();
+    let ack_path = reserve_ack(&store, &id).expect("reserve the receipt");
+    let ack = ack_name(&ack_path);
+    assert!(
+        lease
+            .mark_launching(Some(&slice), &id, ack, None, None)
+            .expect("claim before submit")
+    );
+    let cutoff = MonotonicDeadline::after(Duration::from_secs(10)).expect("lane cutoff");
+    let update = lane_start::Update {
+        store: &store,
+        registration: &id,
+        ack,
+        slice: &slice,
+        cutoff,
+        job_input: None,
+    };
+
+    let fault = lease
+        .submit_slice(&slice, &id, ack, cutoff.instant(), Some(update), || {
+            check_submission(&store, &id.run, &slice, ack);
+            let admission = store.admission().expect("cancel while submitting");
+            store.mark_cancel(&id.run, Some(id.seq)).expect("cancel");
+            admission.release().expect("release admission");
+            let reply = format!("Call failed: Unit {} is masked.", slice.name);
+            slice.create_with_client(busctl_reply(&reply), ack, 256 << 20, scope::EDIT_WEIGHT)
+        })
+        .expect_err("the manager rejected the call");
+    assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+    let pending = check_monitor(&store, &id.run, &slice, ack, SliceOwnership::claim(ack));
+    assert_released_without_create(&store, lease, &pending, root.path());
+}
+
+#[test]
+fn an_unknown_create_reply_keeps_the_grant_charged() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, mut lease, slice) = planned_in_layout(root.path(), true);
+    let ack = fake_create_reply(&store, &mut lease, |slice| {
+        format!(
+            "Call failed: Unit {} was already loaded or has a fragment file.",
+            slice.name
+        )
+    });
+    let pending = check_submission(&store, lease.run(), &slice, &ack);
+    assert_pending_charge(&store, lease, &pending);
+    store.cleanup();
+    assert!(pending.is_file());
+}
+
 #[test]
 fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
     let root = tempfile::tempdir().expect("private store");

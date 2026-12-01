@@ -73,6 +73,34 @@ fn a_reader_cannot_write() {
     );
 }
 
+#[test]
+fn a_snapshot_read_does_not_see_a_write_made_during_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    let rows = |r: &Reader| -> u32 {
+        r.connection()
+            .query_row("SELECT count(*) FROM meta", [], |row| row.get(0))
+            .expect("count")
+    };
+    let before = rows(&reader);
+    let (first, second) = reader
+        .in_one_snapshot(|r| {
+            let first = rows(r);
+            store
+                .batch(|tx| {
+                    tx.execute("INSERT INTO meta VALUES ('between', 'v')", [])
+                        .map(drop)
+                })
+                .expect("write between two reads");
+            Ok((first, rows(r)))
+        })
+        .expect("snapshot");
+    assert_eq!((first, second), (before, before));
+    assert_eq!(rows(&reader), before + 1, "a later read sees the write");
+}
+
 /// Marks the store as needing schema `oldest`, as a breaking build would.
 /// The last schema this build knows, and one a newer build would write.
 const LAST: u32 = MIGRATIONS.len() as u32;

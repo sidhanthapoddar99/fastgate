@@ -293,7 +293,7 @@ pub fn stop_outcome(
     let (stage, why) = match result {
         Ok((status, _)) if status.success() => return Ok(()),
         Ok((status, stderr)) => {
-            let stage = match manager_refusal(status, &stderr) {
+            let stage = match client::manager_refusal(status, &stderr) {
                 Some(message) if child_start_conflict(message) => {
                     RetirementStage::StopChildStarting
                 }
@@ -302,7 +302,7 @@ pub fn stop_outcome(
             };
             (stage, method_failure("Stop", status, &stderr))
         }
-        Err(RunError::NotSpawned(error)) => {
+        Err(RunError::NotSpawned(error) | RunError::Refused(error)) => {
             (RetirementStage::Stop, format!("busctl Stop: {error}"))
         }
         Err(RunError::Unconfirmed(error)) => (
@@ -311,16 +311,6 @@ pub fn stop_outcome(
         ),
     };
     Err(RetirementError::new(stage, why))
-}
-
-/// busctl exits 1 after a single `Call failed: <message>` line when the manager answers with an
-/// error. Each message accepted here comes from a check that systemd makes before it adds a job.
-fn manager_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
-    let mut lines = std::str::from_utf8(stderr).ok()?.trim().lines();
-    match (lines.next(), lines.next()) {
-        (Some(line), None) if status.code() == Some(1) => line.strip_prefix("Call failed: "),
-        _ => None,
-    }
 }
 
 fn child_start_conflict(message: &str) -> bool {
@@ -354,11 +344,7 @@ fn refusal_before_job(message: &str) -> bool {
     };
     between("No unit with the specified invocation ID ", " known.").is_some_and(valid_invocation)
         || between("Unit ", " not loaded.").is_some_and(unit_name)
-        || between(
-            "Operation refused, unit ",
-            " may be requested by dependency only (it is configured to refuse manual start/stop).",
-        )
-        .is_some_and(unit_name)
+        || client::manual_job_refusal(message).is_some_and(unit_name)
 }
 
 /// A systemd unit name uses only these characters, so any other word in its place is not one of

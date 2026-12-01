@@ -11,7 +11,7 @@ mod trace;
 
 pub use classify::{External, Policy, forbidden};
 pub use readonly::{ReadOnlyRoot, RootIdentity};
-pub use record::{Recorder, Trace};
+pub use record::{Recorder, TRACER, Trace, tracer_supported};
 pub use trace::WriteEvidence;
 
 use serde::{Deserialize, Serialize};

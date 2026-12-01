@@ -118,7 +118,10 @@ fn build_updates(
     phase: Phase,
 ) -> Result<Option<Updates>> {
     let mut record = store.registered_launch(registration)?;
-    if store.cancelled(registration)? {
+    // A proved unsubmitted create only closes the earlier submission claim.
+    if !matches!(&phase, Phase::Monitor(SliceOwnership::Claimed { .. }))
+        && store.cancelled(registration)?
+    {
         return Ok(None);
     }
     let registered = record.awaiting_attachment() && record.ack.as_deref() == Some(ack);

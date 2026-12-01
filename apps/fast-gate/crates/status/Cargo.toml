@@ -1,0 +1,25 @@
+[package]
+name = "fast-gate-status"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fast-gate-config.workspace = true
+fast-gate-diag.workspace = true
+fast-gate-git.workspace = true
+fast-gate-home.workspace = true
+fast-gate-observe.workspace = true
+fast-gate-process.workspace = true
+fast-gate-queue.workspace = true
+fast-gate-timings.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

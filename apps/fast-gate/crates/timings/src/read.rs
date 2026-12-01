@@ -9,7 +9,7 @@ use std::time::Duration;
 
 /// The schema step that created the timing tables.
 const TIMINGS_SCHEMA: u32 = 2;
-const COMPLETION_SCHEMA: u32 = 4;
+pub(crate) const COMPLETION_SCHEMA: u32 = 4;
 
 /// The home's store open for reading, or `None` when it holds no timings yet: no store file, a
 /// store whose first setup never finished, or a store an older build set up before the timing
@@ -66,6 +66,35 @@ pub fn case_stats(
     project: &str,
     target: Option<&str>,
 ) -> fast_gate_diag::Result<Vec<CaseStats>> {
+    Ok(cases(reader, Some(project), target)?
+        .into_iter()
+        .map(|(_, case)| case)
+        .collect())
+}
+
+/// Every project's cases, each with its project, slowest newest time first: what
+/// [`case_stats`] gives for one project, read in one pass over the store, so the cost does not
+/// grow with the number of projects.
+pub fn all_case_stats(reader: &Reader) -> fast_gate_diag::Result<Vec<(String, CaseStats)>> {
+    cases(reader, None, None)
+}
+
+fn cases(
+    reader: &Reader,
+    project: Option<&str>,
+    target: Option<&str>,
+) -> fast_gate_diag::Result<Vec<(String, CaseStats)>> {
+    let mut all = by_case(case_rows(reader, project, target)?);
+    all.sort_by(|a, b| b.1.stats.last_ms.total_cmp(&a.1.stats.last_ms));
+    Ok(all)
+}
+
+/// Every attempt of the project's cases, or every project's, newest run first.
+fn case_rows(
+    reader: &Reader,
+    project: Option<&str>,
+    target: Option<&str>,
+) -> fast_gate_diag::Result<Vec<Row>> {
     let source = if reader.schema()?.written >= 3 {
         "SELECT run_id, target, whole, case_key, case_id, attempt, status, duration_ns, NULL AS legacy_id FROM keyed_case_run
          UNION ALL
@@ -73,56 +102,62 @@ pub fn case_stats(
     } else {
         "SELECT c.*, NULL AS case_key, c.case_id AS legacy_id FROM case_run c"
     };
-    let rows = query(
+    // One project uses the project index; every project reads the case rows once.
+    let projects = if project.is_some() {
+        "r.project = ?1"
+    } else {
+        "?1 = ''"
+    };
+    query(
         reader,
         &format!(
-            "SELECT c.target, c.whole, c.case_key, c.case_id, c.status, c.duration_ns, c.legacy_id
+            "SELECT r.project, c.target, c.whole, c.case_key, c.case_id, c.status, c.duration_ns,
+         c.legacy_id
          FROM ({source}) c JOIN run r ON r.id = c.run_id
-         WHERE r.project = ?1 AND (?2 = '' OR c.target = ?2)
+         WHERE {projects} AND (?2 = '' OR c.target = ?2)
          ORDER BY r.started_ms DESC, r.id DESC, c.attempt DESC"
         ),
-        &[project, target.unwrap_or("")],
+        &[project.unwrap_or(""), target.unwrap_or("")],
         |row| {
             Ok(Row {
-                target: row.get(0)?,
-                whole: row.get(1)?,
-                case_key: row.get(2)?,
-                case_id: row.get(3)?,
-                status: row.get(4)?,
-                ns: row.get(5)?,
-                legacy_id: row.get(6)?,
+                project: row.get(0)?,
+                target: row.get(1)?,
+                whole: row.get(2)?,
+                case_key: row.get(3)?,
+                case_id: row.get(4)?,
+                status: row.get(5)?,
+                ns: row.get(6)?,
+                legacy_id: row.get(7)?,
             })
         },
-    )?;
-    let mut all = by_case(rows);
-    all.sort_by(|a, b| b.stats.last_ms.total_cmp(&a.stats.last_ms));
-    Ok(all)
+    )
 }
 
 /// Each case's stats from its rows, newest first. The newest row gives the last status; only a
 /// passed case's time says how long the case takes, because a failed one may stop early and a
 /// timed-out one stops at its cap. A case that never passed has no stats and is left out.
-fn by_case(rows: Vec<Row>) -> Vec<CaseStats> {
+fn by_case(rows: Vec<Row>) -> Vec<(String, CaseStats)> {
     let mut cases = BTreeMap::new();
     for r in rows {
         let passed = r.status == "passed";
         let entry = cases
-            .entry((r.target, r.whole, r.case_key, r.legacy_id))
+            .entry((r.project, r.target, r.whole, r.case_key, r.legacy_id))
             .or_insert_with(|| (r.case_id, r.status, Vec::new()));
         entry.2.extend(r.ns.filter(|_| passed).map(nanos));
     }
     cases
         .into_iter()
         .filter_map(
-            |((target, whole, case_key, _), (case_id, last_status, times))| {
-                Some(CaseStats {
+            |((project, target, whole, case_key, _), (case_id, last_status, times))| {
+                let case = CaseStats {
                     target,
                     case_key,
                     case_id,
                     whole,
                     stats: Stats::of(&times)?,
                     last_status,
-                })
+                };
+                Some((project, case))
             },
         )
         .collect()
@@ -130,6 +165,7 @@ fn by_case(rows: Vec<Row>) -> Vec<CaseStats> {
 
 /// One attempt of a case as the store holds it.
 struct Row {
+    project: String,
     target: String,
     whole: bool,
     case_key: Option<String>,
@@ -139,7 +175,7 @@ struct Row {
     ns: Option<i64>,
 }
 
-fn query<T>(
+pub(crate) fn query<T>(
     reader: &Reader,
     sql: &str,
     args: &[&str],
@@ -159,17 +195,17 @@ fn query<T>(
     })
 }
 
-fn nanos(ns: i64) -> Duration {
+pub(crate) fn nanos(ns: i64) -> Duration {
     Duration::from_nanos(u64::try_from(ns).unwrap_or(0))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{CaseRow, Completion, RunRow, TargetRow, record};
     use fast_gate_home::Store;
 
-    pub(super) fn run(id: &str, at: i64) -> RunRow {
+    pub(crate) fn run(id: &str, at: i64) -> RunRow {
         RunRow {
             id: id.into(),
             project: "p".into(),
@@ -184,7 +220,7 @@ mod tests {
         }
     }
 
-    pub(super) fn target(secs: u64) -> TargetRow {
+    pub(crate) fn target(secs: u64) -> TargetRow {
         TargetRow {
             target: "t".into(),
             status: "passed".into(),
@@ -197,7 +233,7 @@ mod tests {
         }
     }
 
-    pub(super) fn case(id: &str, ms: u64) -> CaseRow {
+    pub(crate) fn case(id: &str, ms: u64) -> CaseRow {
         CaseRow {
             target: "t".into(),
             case_key: id.into(),
@@ -244,6 +280,43 @@ mod tests {
             .expect("count");
         assert_eq!(runs, 2, "a run with no target left is dropped");
         assert!(target_stats(&reader, "other", "t").expect("ok").is_none());
+    }
+
+    #[test]
+    fn one_read_of_every_project_gives_each_projects_cases_as_its_own_read_does() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+        for (i, project) in ["p", "q", "p"].into_iter().enumerate() {
+            let at = i64::try_from(i).expect("small");
+            let mut r = run(&format!("r{i}"), at);
+            r.project = project.into();
+            let ms = 10 * (u64::try_from(i).expect("small") + 1);
+            let cases = [case("same", ms), case(project, 5)];
+            record(&mut store, &r, &[target(1)], &cases, 5).expect("record");
+        }
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let all = all_case_stats(&reader).expect("every project");
+        for project in ["p", "q"] {
+            let mut mine: Vec<CaseStats> = all
+                .iter()
+                .filter(|(p, _)| p == project)
+                .map(|(_, c)| c.clone())
+                .collect();
+            mine.sort_by(|a, b| a.case_id.cmp(&b.case_id));
+            let mut own = case_stats(&reader, project, None).expect("one project");
+            own.sort_by(|a, b| a.case_id.cmp(&b.case_id));
+            assert_eq!(mine, own, "{project}");
+        }
+        let same_in_p = all
+            .iter()
+            .find(|(p, c)| p == "p" && c.case_id == "same")
+            .expect("p's case");
+        assert_eq!(
+            (same_in_p.1.stats.runs, same_in_p.1.stats.last_ms),
+            (2, 30.0),
+            "a case of the same name in another project stays apart"
+        );
     }
 
     #[test]
