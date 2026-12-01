@@ -199,6 +199,17 @@ nothing. Use the placeholders `{url}`, `{urls}` or `{base-url}` instead of a wri
     next: Some("fast-gate explain FG7019"),
 };
 
+pub const DOCKER_MEMORY: Code = Code {
+    id: "FG7020",
+    exit: ExitClass::CouldNotRun,
+    title: "the test server does not fit in Docker's memory budget",
+    explain: "The broker reserves the combined memory limits of its shards before creating any \
+container. Existing broker containers on this Docker engine already reserve too much of the \
+engine's capacity for the requested server. Wait for a server to retire or adjust the engine's \
+memory or the broker's server budget.",
+    next: Some("fast-gate db status"),
+};
+
 pub const ALL: &[&Code] = &[
     &NO_DOCKER,
     &DOCKER_FAILED,
@@ -218,4 +229,5 @@ pub const ALL: &[&Code] = &[
     &SERVER_FULL,
     &NAME_TAKEN,
     &NOT_THE_COPY,
+    &DOCKER_MEMORY,
 ];

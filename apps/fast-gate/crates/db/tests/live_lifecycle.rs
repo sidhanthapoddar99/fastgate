@@ -99,7 +99,6 @@ fn lifecycle_live() {
     if !common::in_fixture_queue("live_lifecycle::lifecycle_live") {
         return;
     }
-    let _end = home().end();
     let root = tempfile::tempdir().expect("root");
     std::fs::create_dir(root.path().join("migrations")).expect("mkdir");
     std::fs::write(root.path().join("migrations/1.sql"), "one").expect("write");

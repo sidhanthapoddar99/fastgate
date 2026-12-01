@@ -95,7 +95,6 @@ fn live_broker() {
     if !common::in_fixture_queue("live::live_broker") {
         return;
     }
-    let _end = home().end();
     let root = tempfile::tempdir().expect("project root");
     std::fs::create_dir(root.path().join("migrations")).expect("mkdir");
     std::fs::write(root.path().join("migrations/1_a.sql"), "one").expect("write");

@@ -4,6 +4,7 @@
 //! own and stops its server at the end.
 
 use crate::common::Sample;
+use fast_gate_db::test_fixture::Fixture;
 use fast_gate_queue::{RunId, Store, TreeState};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -20,17 +21,6 @@ schemas = ["test_d"]
 inputs = ["m.sql"]
 build-template = ["sh", "-c", "true"]
 "#;
-
-struct StopAtEnd<'a>(&'a Sample);
-
-impl Drop for StopAtEnd<'_> {
-    fn drop(&mut self) {
-        let host = docker_host();
-        let _ = self
-            .0
-            .run_env(&["db", "gc", "--stop"], &[("DOCKER_HOST", host.as_str())]);
-    }
-}
 
 /// The Docker endpoint of this user's context. The sample runs with a cleared environment and a
 /// home of its own, where the docker CLI would find no context.
@@ -52,8 +42,7 @@ fn docker_host() -> String {
 
 #[test]
 fn a_wrapper_passes_its_tests_end_on_as_it_came() {
-    let s = database_sample();
-    let _stop = StopAtEnd(&s);
+    let (s, _fixture) = database_sample();
     let me = env!("CARGO_BIN_EXE_fast-gate");
     let host = docker_host();
     let env = [("DOCKER_HOST", host.as_str())];
@@ -77,8 +66,7 @@ fn a_wrapper_passes_its_tests_end_on_as_it_came() {
 
 #[test]
 fn a_database_session_clears_ambient_connections_before_each_launch_mode() {
-    let sample = database_sample();
-    let _stop = StopAtEnd(&sample);
+    let (sample, _fixture) = database_sample();
     let host = docker_host();
     let env = [
         ("DOCKER_HOST", host.as_str()),
@@ -116,8 +104,9 @@ fn a_database_session_clears_ambient_connections_before_each_launch_mode() {
     }
 }
 
-fn database_sample() -> Sample {
-    let s = Sample::new();
+fn database_sample() -> (Sample, Fixture) {
+    let fixture = Fixture::new().expect("own the Docker fixture");
+    let s = Sample::with_home(tempfile::tempdir_in(fixture.path()).expect("fixture home"));
     let home = s.home.path().join("fastgate");
     let _ = fast_gate_home::atomic::create_dir(&home).unwrap();
     std::fs::write(
@@ -128,7 +117,7 @@ fn database_sample() -> Sample {
     let config = std::fs::read_to_string(s.dir.path().join("fast-gate.toml")).expect("read");
     std::fs::write(s.dir.path().join("fast-gate.toml"), config + DATABASE).expect("write");
     std::fs::write(s.dir.path().join("m.sql"), "-- the template's input").expect("write");
-    s
+    (s, fixture)
 }
 
 fn store(s: &Sample) -> Store {
@@ -157,8 +146,7 @@ fn collect(s: &Sample, host: &str) -> serde_json::Value {
 
 #[test]
 fn a_killed_starter_leaves_template_setup_in_the_admitted_tree() {
-    let sample = database_sample();
-    let _stop = StopAtEnd(&sample);
+    let (sample, _fixture) = database_sample();
     let host = docker_host();
     let dir = sample.dir.path();
     let config = dir.join("fast-gate.toml");
@@ -207,8 +195,7 @@ fn a_killed_starter_leaves_template_setup_in_the_admitted_tree() {
 
 #[test]
 fn a_wrappers_live_descendant_keeps_its_copy_until_the_run_retires() {
-    let sample = database_sample();
-    let _stop = StopAtEnd(&sample);
+    let (sample, _fixture) = database_sample();
     let host = docker_host();
     let dir = sample.dir.path();
     std::fs::write(dir.join("case.sh"), r#"
@@ -257,8 +244,7 @@ fn a_wrappers_live_descendant_keeps_its_copy_until_the_run_retires() {
 
 #[test]
 fn gc_keeps_a_copy_used_by_a_tree_that_cleared_its_environment() {
-    let s = database_sample();
-    let _stop = StopAtEnd(&s);
+    let (s, _fixture) = database_sample();
     let host = docker_host();
     let me = env!("CARGO_BIN_EXE_fast-gate");
     let script = r#"set -eu
@@ -350,8 +336,7 @@ fn tracked_run(path: &Path, child: &mut std::process::Child) -> RunId {
 
 #[test]
 fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one() {
-    let s = database_sample();
-    let _stop = StopAtEnd(&s);
+    let (s, _fixture) = database_sample();
     let host = docker_host();
     let me = env!("CARGO_BIN_EXE_fast-gate");
     let script = r#"set -eu

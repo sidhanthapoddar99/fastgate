@@ -86,7 +86,6 @@ fn concurrent_live() {
     if !common::in_fixture_queue("live_concurrent::concurrent_live") {
         return;
     }
-    let _end = home().end();
     common::queue_store(&home().db_dir())
         .activate_jobs()
         .expect("activate the private ledger before starting its concurrent clients");

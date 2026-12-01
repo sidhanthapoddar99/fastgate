@@ -87,7 +87,9 @@ fn build(
 
 #[test]
 fn templates_live() {
-    let _end = home().end();
+    if !crate::common::in_fixture_queue("live_template::templates_live") {
+        return;
+    }
     every_kind_of_stored_text_is_found();
     references_across_schemas_pass_and_a_pinned_procedure_is_repinned();
     an_input_edited_during_the_build_drops_it();
@@ -102,8 +104,12 @@ fn templates_live() {
 
 #[test]
 fn gc_keeps_an_unmarked_build_and_the_shard_that_holds_it() {
+    if !crate::common::in_fixture_queue(
+        "live_template::gc_keeps_an_unmarked_build_and_the_shard_that_holds_it",
+    ) {
+        return;
+    }
     let home = Home::new("marked-gc");
-    let _end = home.end();
     let root = project();
     let db = database(root.path(), "clean", &["test_one", "test_two"]);
     let dir = home.db_dir();

@@ -10,8 +10,11 @@ mod memory;
 
 pub use find::{Found, inspect, list};
 pub(crate) use memory::reserve_memory;
+#[cfg(feature = "test-fixtures")]
+pub(crate) use {find::list_with_label, memory::engine_memory};
 
 use fast_gate_diag::{Diagnostic, codes::db as code};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// The label that names the home a container belongs to.
@@ -105,8 +108,17 @@ pub enum NotStarted {
 /// Create one shard's container and start it. Returns its ID. The password reaches Docker through
 /// the environment of the `docker` command, never through its arguments, which every user of the
 /// machine can read. A container this call did not create is never removed.
-pub fn start(l: &Launch<'_>) -> fast_gate_diag::Result<Result<String, NotStarted>> {
-    let out = docker_with_password(&create_args(l), l.password)?;
+pub fn start(l: &Launch<'_>, db_dir: &Path) -> fast_gate_diag::Result<Result<String, NotStarted>> {
+    #[cfg(feature = "test-fixtures")]
+    let fixture = crate::test_fixture::launch(db_dir)?;
+    #[cfg(feature = "test-fixtures")]
+    let label = fixture.as_ref().map(|permit| permit.label());
+    #[cfg(not(feature = "test-fixtures"))]
+    let label: Option<String> = {
+        let _ = db_dir;
+        None
+    };
+    let out = docker_with_password(&create_args(l, label.as_deref()), l.password)?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         if stderr.contains("is already in use") {
@@ -141,7 +153,7 @@ pub fn start(l: &Launch<'_>) -> fast_gate_diag::Result<Result<String, NotStarted
     ))
 }
 
-fn create_args(l: &Launch<'_>) -> Vec<String> {
+fn create_args(l: &Launch<'_>, fixture_label: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = [
         "create",
         "--rm",
@@ -165,6 +177,9 @@ fn create_args(l: &Launch<'_>) -> Vec<String> {
     .iter()
     .map(|a| a.to_string())
     .collect();
+    if let Some(label) = fixture_label {
+        args.extend(["--label".into(), label.into()]);
+    }
     for e in env_args(l) {
         args.extend(["-e".to_owned(), e]);
     }
@@ -215,6 +230,24 @@ pub fn remove(id: &str, home_label: &str, identity: &str) -> fast_gate_diag::Res
             ),
         )));
     }
+    remove_owned(id)
+}
+
+#[cfg(feature = "test-fixtures")]
+pub(crate) fn remove_fixture(id: &str, token: &str) -> fast_gate_diag::Result<()> {
+    let Some(found) = inspect(id)? else {
+        return Ok(());
+    };
+    if found.fixture.as_deref() != Some(token) {
+        return Err(Box::new(Diagnostic::error(
+            &code::DOCKER_FAILED,
+            format!("refused to remove container {id}: its fixture label does not match"),
+        )));
+    }
+    remove_owned(id)
+}
+
+fn remove_owned(id: &str) -> fast_gate_diag::Result<()> {
     let out = docker(&["rm", "-f", "-v", id])?;
     if inspect(id)?.is_some() {
         return Err(failed(&format!("remove {id}"), &out));
@@ -252,7 +285,7 @@ mod tests {
             memory: "1g",
             tmpfs: "1g",
         };
-        let args = create_args(&l);
+        let args = create_args(&l, None);
         assert!(
             args.iter().all(|a| !a.contains("s3cret-password")),
             "{args:?}"
