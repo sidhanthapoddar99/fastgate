@@ -337,9 +337,14 @@ pub fn run_helper() {
         allocate(Path::new(&args[at + 1]));
         return;
     }
-    if args.iter().any(|a| a == "fgq-oom-scope") {
-        // The fixture verifies a 128 MiB hard cap before asking for this allocation.
-        std::hint::black_box(vec![0x42_u8; 192 << 20]);
+    if let Some(at) = args.iter().position(|a| a == "fgq-oom-scope") {
+        // The external fixture verifies the leaf cap before starting the allocator.
+        let bytes = args[at + 1]
+            .to_str()
+            .expect("allocation")
+            .parse()
+            .expect("bytes");
+        std::hint::black_box(vec![0x42_u8; bytes]);
         return;
     }
     let Ok(mode) = std::env::var("FGQ_MODE") else {

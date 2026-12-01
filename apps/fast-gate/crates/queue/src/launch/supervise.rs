@@ -301,13 +301,6 @@ impl Supervisor<'_> {
 
     fn final_memory(&mut self) -> Option<SliceMemory> {
         let [held, scope] = self.resources.units.take()?;
-        for unit in [&held, &scope] {
-            match unit.killed() {
-                Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
-                Ok(false) => {}
-                Err(why) => self.trouble(&why),
-            }
-        }
         let Tree::Slice(dir) = &self.call.tree else {
             self.trouble("memory evidence has no launcher slice");
             return None;
@@ -316,7 +309,15 @@ impl Supervisor<'_> {
             self.trouble("memory evidence has an invalid launcher slice");
             return None;
         };
-        match held.final_memory(&slice, &self.resources.scope_owner) {
+        let memory = held.final_memory(&slice, &self.resources.scope_owner, &scope);
+        for unit in [&held, &scope] {
+            match unit.killed() {
+                Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
+                Ok(false) => {}
+                Err(why) => self.trouble(&why),
+            }
+        }
+        match memory {
             Ok(memory) => Some(memory),
             Err(why) => {
                 self.trouble(&why);
