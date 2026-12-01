@@ -1,3 +1,4 @@
+mod build_seed;
 mod cargo_test;
 mod fail_fast;
 mod fixtures;

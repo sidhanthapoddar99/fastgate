@@ -467,6 +467,10 @@
           "enum": ["disk", "ram", "ram-build-dir", "mixed", null],
           "description": "Where the target kept its native build outputs."
         },
+        "build_seed": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "build_placement_reason": {
           "type": ["string", "null"],
           "description": "Why the outputs used disk or the split build directory."

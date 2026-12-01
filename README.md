@@ -60,6 +60,8 @@ See the [program README](apps/fast-gate/README.md) for the Cargo build and test 
 
 Rust targets use bundled nextest by default on native Linux. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. The bundled runner falls back to external nextest when it can confirm a startup refusal before any case executes.
 
+Native Rust test runs using Cargo 1.100's host debug layout can seed missing dependency units from an idle Git worktree with the same Cargo lockfile and compiler. Cargo still checks each unit's profile, features and other build inputs. Run with `--why` to see the donor and file counts, or set `FASTGATE_SEED_BUILDS=0` to disable seeding.
+
 ## CTL requirements
 
 Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`setsid`, `flock`, `taskset`) and GNU coreutils, and `jq`. `ctl gate` caps its memory with `systemd-run --user` when it is available, and `ctl worktree` needs git 2.38 or later. `ctl setup` activates declared mise tools before dependency commands.

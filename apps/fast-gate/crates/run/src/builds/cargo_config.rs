@@ -19,6 +19,7 @@ pub(super) struct Config {
     target: Option<Setting>,
     build: Option<Setting>,
     platform: bool,
+    seed_override: bool,
     temporary: Option<Temporary>,
     pub(super) home: Option<PathBuf>,
 }
@@ -165,6 +166,10 @@ impl Config {
         self.target.is_some() || self.build.is_some() || self.platform
     }
 
+    pub(super) fn seed_supported(&self) -> bool {
+        self.build.is_none() && !self.platform && !self.seed_override
+    }
+
     pub(super) fn paths(
         self,
         cwd: &Path,
@@ -242,6 +247,12 @@ impl Config {
         if let Some(temp) = doc.get("env").and_then(|env| env.get(TEMP)) {
             Temporary::apply(&mut self.temporary, base, temp).map_err(|e| path_fault(path, e))?;
         }
+        self.seed_override |= doc.get("source").is_some()
+            || doc.get("paths").is_some()
+            || doc
+                .get("env")
+                .and_then(toml::Value::as_table)
+                .is_some_and(|env| env.keys().any(|key| super::seed::compiler_override(key)));
         self.apply_build(path, base, &doc)?;
         stack.remove(&normalized);
         Ok(())
@@ -262,6 +273,9 @@ impl Config {
             );
         }
         self.platform |= build.get("target").is_some();
+        self.seed_override |= ["rustc", "rustc-wrapper", "rustc-workspace-wrapper"]
+            .iter()
+            .any(|key| build.get(key).is_some());
         Ok(())
     }
 }

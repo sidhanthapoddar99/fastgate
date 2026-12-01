@@ -98,6 +98,11 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         default: Some("required"),
     },
     EnvVar {
+        name: fast_gate_run::builds::SEED_ENV,
+        meaning: "set to 0 to disable seeding missing Cargo dependency units from siblings",
+        default: Some("1"),
+    },
+    EnvVar {
         name: ordinary_cache::RATE,
         meaning: "fraction of valid cache hits rerun for verification, in basis points",
         default: Some("25"),
@@ -119,7 +124,7 @@ fn command() -> Command {
              with no result is never a pass. Each case's time goes into the home's store for \
              `plan`, `times` and slowest-first order. By default a failure stops new work and \
              fast-gate runs the unrun cases in its module. The full output of each target is in its log. \
-             --delta selects from the supplied base, like --changed. Use --why to see each cache decision.",
+             --delta selects from the supplied base, like --changed. Use --why to see cache decisions and Cargo build seeds.",
         )
         .arg(
             Arg::new("targets")
@@ -215,7 +220,7 @@ fn cache_args() -> [Arg; 3] {
         Arg::new("why")
             .long("why")
             .action(ArgAction::SetTrue)
-            .help("Show results-cache decisions, the Go build-cache source and path trimming"),
+            .help("Show result-cache decisions, Cargo build seeds, and Go build-cache details"),
     ]
 }
 

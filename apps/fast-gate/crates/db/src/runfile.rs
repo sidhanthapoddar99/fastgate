@@ -51,6 +51,8 @@ pub struct RunFile {
     pub createdb_cases: Vec<String>,
     #[serde(default)]
     pub handout_timings: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pool_copies: Option<u32>,
     #[serde(default)]
     pub(crate) hook_socket: Option<crate::hook_worker::Worker>,
     #[serde(default)]
@@ -149,6 +151,16 @@ impl RunFile {
         {
             return Err(bad(
                 "the shared and isolated shards do not match the run's cases".into(),
+            ));
+        }
+        if file.pool_copies.is_some_and(|depth| {
+            file.capacity.is_none()
+                || depth == 0
+                || depth > crate::lifecycle::pool::MAX_DEPTH
+                || depth > file.active_width()
+        }) {
+            return Err(bad(
+                "the database pool exceeds its run's width or limit".into()
             ));
         }
         // A run record can be copied for inspection. Its absolute cases directory still points
