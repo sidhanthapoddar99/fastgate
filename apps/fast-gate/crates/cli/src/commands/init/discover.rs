@@ -7,7 +7,7 @@ use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const CARGO: &str = "Cargo.toml";
 const NODE: &str = "package.json";
