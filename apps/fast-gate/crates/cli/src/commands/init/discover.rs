@@ -195,15 +195,21 @@ struct Python {
 
 #[derive(Deserialize)]
 struct PythonTool {
-    poetry: Option<Package>,
+    poetry: Option<Poetry>,
+}
+
+#[derive(Deserialize)]
+struct Poetry {
+    name: Option<String>,
 }
 
 fn python(root: &Path, targets: &mut Vec<Target>) -> Result<(), Failure> {
     if let Some(manifest) = toml::<Python>(&root.join(PYTHON))? {
         let name = manifest
             .project
-            .or_else(|| manifest.tool.and_then(|tool| tool.poetry))
-            .map_or_else(|| folder_name(root), |package| package.name);
+            .map(|package| package.name)
+            .or_else(|| manifest.tool?.poetry?.name)
+            .unwrap_or_else(|| folder_name(root));
         targets.push(Target::command(
             "py",
             name,

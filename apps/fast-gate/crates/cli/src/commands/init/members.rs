@@ -121,7 +121,9 @@ impl Search<'_> {
         for entry in std::fs::read_dir(&full).map_err(fault)? {
             let entry = entry.map_err(fault)?;
             let kind = entry.file_type().map_err(fault)?;
-            if !(kind.is_dir() || kind.is_symlink()) {
+            if self.skip_recursive_folder(&entry.file_name())
+                || !(kind.is_dir() || kind.is_symlink())
+            {
                 continue;
             }
             let relative = dir.join(entry.file_name());
@@ -153,11 +155,16 @@ impl Search<'_> {
     fn descend(&self, path: &str, depth: usize) -> bool {
         match &self.prefixes {
             Prefixes::Fixed(sets) => sets.get(depth).is_some_and(|set| set.is_match(path)),
-            Prefixes::Recursive => {
-                let name = path.rsplit('/').next().unwrap_or_default();
-                !matches!(name, ".git" | "node_modules" | "target" | ".venv")
-            }
+            Prefixes::Recursive => true,
         }
+    }
+
+    fn skip_recursive_folder(&self, name: &std::ffi::OsStr) -> bool {
+        matches!(self.prefixes, Prefixes::Recursive)
+            && matches!(
+                name.to_str(),
+                Some(".git" | ".worktrees" | "node_modules" | "target" | ".venv")
+            )
     }
 }
 

@@ -137,7 +137,11 @@ fn write_manifests(root: &Path) {
         r#"{"name":"no-tests"}"#,
     );
     write(root, "packages/hidden/package.json", "not json");
-    write(root, "pyproject.toml", "[project]\nname='tools'\n");
+    write(
+        root,
+        "pyproject.toml",
+        "[project]\nname='tools'\n[tool.poetry]\npackage-mode=false\n",
+    );
 }
 
 fn write(root: &Path, relative: &str, text: &str) {
