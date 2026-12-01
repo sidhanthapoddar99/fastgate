@@ -15,6 +15,9 @@ pub struct GlobalFile {
     /// This machine's defaults for every project. A project's own `[defaults]` win over them.
     #[serde(default)]
     pub defaults: Defaults,
+    /// Resource budgets for the broker’s test PostgreSQL servers.
+    #[serde(default)]
+    pub db: super::database::DbSection,
     /// How much of the machine fast-gate leaves free for everything else, and how its runs share
     /// the rest. Every fast-gate run on the machine, from every project and worktree, waits in one
     /// queue until its share fits.
@@ -124,7 +127,7 @@ fn default_starve_after() -> Sourced<String> {
 }
 
 /// The top-level keys of [`GlobalFile`].
-pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds"];
+pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds", "db"];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.

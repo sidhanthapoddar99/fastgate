@@ -103,6 +103,15 @@ impl Lease {
         self.record.run()
     }
 
+    pub fn store(&self) -> &crate::Store {
+        &self.store
+    }
+
+    /// Keep this lease's exact retirement proof for a dependent resource owner.
+    pub fn retain_tree(&self) -> fast_gate_diag::Result<()> {
+        self.store.retain_tree(&self.registration())
+    }
+
     pub fn threads(&self) -> u32 {
         self.record.grant.threads
     }
@@ -358,4 +367,31 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         waited: Duration::ZERO,
         watch: None,
     }))
+}
+
+impl crate::Queue {
+    /// Verify a broker setup process belongs to this registration's owned tree.
+    pub fn owns_current_process(&self, run: &crate::RunId) -> fast_gate_diag::Result<bool> {
+        let Some(lease) = self.enclosing()? else {
+            return Ok(false);
+        };
+        Ok(lease.run() == run)
+    }
+
+    /// Identify a peer inside the caller's verified enclosing scope.
+    pub fn inherited_peer(&self, pid: u32) -> fast_gate_diag::Result<Option<crate::RunId>> {
+        let Some(parent) = self.enclosing()? else {
+            return Ok(None);
+        };
+        let Some(slice) = parent.enclosing_slice()? else {
+            return Ok(None);
+        };
+        let _admission = self.store.admission()?;
+        let launch = self.store.registered_launch(&parent.registration())?;
+        let _pinned = launch.slice_ownership.pin(&slice).map_err(|why| {
+            fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::UNREADABLE_ENTRY, why)
+        })?;
+        let peer = crate::machine::cgroup::process(pid)?;
+        Ok(peer.starts_with(slice).then(|| parent.run().clone()))
+    }
 }

@@ -12,6 +12,16 @@
         "fail_fast": true
       }
     },
+    "db": {
+      "$ref": "#/$defs/DbSection",
+      "description": "Resource budgets for the broker’s test PostgreSQL servers.",
+      "default": {
+        "memory": "3g",
+        "tmpfs": "2g",
+        "max-connections": 400,
+        "idle-stop-minutes": 30
+      }
+    },
     "reserve": {
       "$ref": "#/$defs/Reserve",
       "description": "How much of the machine fast-gate leaves free for everything else, and how its runs share\nthe rest. Every fast-gate run on the machine, from every project and worktree, waits in one\nqueue until its share fits.",
@@ -76,6 +86,38 @@
         "heavy"
       ],
       "description": "The tier a target runs in."
+    },
+    "DbSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "memory": {
+          "type": "string",
+          "description": "The memory cap of each server container, in Docker's form, such as `3g`.",
+          "default": "3g"
+        },
+        "tmpfs": {
+          "type": "string",
+          "description": "The size of each server's in-memory data folder, in Docker's form, such as `2g`.",
+          "default": "2g"
+        },
+        "max-connections": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 10,
+          "description": "The connection limit of each server, from 10 to 10,000.",
+          "maximum": 10000,
+          "default": 400
+        },
+        "idle-stop-minutes": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Minutes a server may sit unused before `fast-gate db gc` stops it. At least 1.",
+          "default": 30
+        }
+      },
+      "description": "`[db]` in the global config: how large each test server may grow on this machine."
     },
     "Reserve": {
       "type": "object",

@@ -31,11 +31,15 @@ pub const SPEC: Spec = Spec {
         }],
         related: &["tui", "queue", "times"],
         exit_codes: &[
-            (0, "the document was gathered; a part that could not be read says so inside it"),
+            (
+                0,
+                "the document was gathered; a part that could not be read says so inside it",
+            ),
             (2, "a usage or config error"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/status.json")),
         env: None,
+        wrapper: false,
     }],
     env: CONFIG_VARS,
 };
@@ -95,7 +99,9 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 fn folder(find: &Find) -> PathBuf {
     match find {
         Find::Upward(dir) => dir.clone(),
-        Find::File(file) => file.parent().map_or_else(|| file.clone(), Path::to_path_buf),
+        Find::File(file) => file
+            .parent()
+            .map_or_else(|| file.clone(), Path::to_path_buf),
     }
 }
 
@@ -116,12 +122,20 @@ fn text(s: &Status) -> String {
             }),
         ),
         ("fast-gate", part(&s.share, share)),
-        ("history", part(&s.history, |h| format!("{} recent runs", h.runs.len()))),
-        ("timings", part(&s.timings, |t| format!("{} targets timed", t.targets.len()))),
+        (
+            "history",
+            part(&s.history, |h| format!("{} recent runs", h.runs.len())),
+        ),
+        (
+            "timings",
+            part(&s.timings, |t| format!("{} targets timed", t.targets.len())),
+        ),
         ("builds", builds),
         (
             "config",
-            part(&s.config, |c| format!("{} keys from {}", c.rows.len(), c.file.display())),
+            part(&s.config, |c| {
+                format!("{} keys from {}", c.rows.len(), c.file.display())
+            }),
         ),
         ("remote", s.remote.state.clone()),
     ];

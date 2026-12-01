@@ -119,7 +119,14 @@ pub fn cpu_quota(dir: &Path) -> fast_gate_diag::Result<Option<u64>> {
 
 /// The cgroup folder this process runs in.
 pub fn own() -> fast_gate_diag::Result<PathBuf> {
-    let file = Path::new("/proc/self/cgroup");
+    process_file(Path::new("/proc/self/cgroup"))
+}
+
+pub(crate) fn process(pid: u32) -> fast_gate_diag::Result<PathBuf> {
+    process_file(&PathBuf::from(format!("/proc/{pid}/cgroup")))
+}
+
+fn process_file(file: &Path) -> fast_gate_diag::Result<PathBuf> {
     let text = crate::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))?;
     let rel = parse::cgroup_path(&text).ok_or_else(|| unreadable(file, "no cgroup v2 line"))?;
     Ok(cgroup_dir(rel))

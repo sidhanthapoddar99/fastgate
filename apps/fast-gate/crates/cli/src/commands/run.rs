@@ -78,6 +78,7 @@ pub const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../schemas/commands/run.json")),
         env: None,
+        wrapper: false,
     }],
     env: RUN_VARS,
 };
@@ -618,7 +619,13 @@ fn targets(
     if part.is_none()
         && !matches!(run.staging, Some(session::Staging::Produce { .. }))
         && keys.is_some()
-        && let Err(d) = record::record(run.home, run.project, at, (run.run_id, run.started), &report)
+        && let Err(d) = record::record(
+            run.home,
+            run.project,
+            at,
+            (run.run_id, run.started),
+            &report,
+        )
     {
         diags.push(warn(d));
     }

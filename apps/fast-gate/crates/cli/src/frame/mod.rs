@@ -17,6 +17,7 @@ pub mod suggest;
 pub mod tree;
 pub mod usage_error;
 pub(crate) mod worker;
+mod wrapper;
 
 use clap::ArgMatches;
 use clap::error::ErrorKind;
@@ -92,7 +93,13 @@ pub fn main() -> std::process::ExitCode {
     crash::late();
     let exit = match stream.into_inner() {
         Some(stream) => stream.finish(printed),
-        None => emit::write(&printed),
+        None => {
+            let code = emit::write(&printed);
+            if let Some(signal) = printed.signal {
+                fast_gate_db::child::die_by(signal);
+            }
+            code
+        }
     };
     std::process::ExitCode::from(exit)
 }
@@ -234,7 +241,15 @@ fn dispatch(
         admission: &admission,
     };
     let command = ctx.path.join(" ");
-    let result = (spec.run)(&ctx, sub);
+    let wrapper = spec
+        .docs
+        .iter()
+        .any(|doc| doc.path == command && doc.wrapper);
+    if wrapper && json {
+        return emit::failed(json, &command, &[wrapper::refuse_json(&command)], 2);
+    }
+    let result =
+        wrapper::only_a_wrapper_passes_a_child_on(wrapper, &command, (spec.run)(&ctx, sub));
     if ctx
         .run_worker
         .as_ref()
@@ -244,7 +259,11 @@ fn dispatch(
     } else {
         let mut printed = emit::result(json, &command, result);
         ctx.admission.attach(json, &mut printed);
-        printed
+        if wrapper {
+            wrapper::to_stderr(printed)
+        } else {
+            printed
+        }
     }
 }
 

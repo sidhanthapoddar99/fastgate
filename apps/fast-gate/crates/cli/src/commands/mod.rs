@@ -35,6 +35,8 @@ commands! {
     doctor,
     builds,
     home,
+    db,
+    wrap_db,
     queue,
 }
 

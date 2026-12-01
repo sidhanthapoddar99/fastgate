@@ -46,6 +46,10 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 each_entry::<TargetDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
             }
+            "database" => {
+                each_entry::<crate::keys::database::DatabaseDef>(node, name, &sink);
+                faults.extend(super::database::layer_faults(node, name));
+            }
             "step" => each_entry::<StepDef>(node, name, &sink),
             _ => {}
         }
@@ -63,6 +67,10 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     known_keys(tree, GLOBAL_KEYS, &sink);
     if let Some(node) = tree.at(&["defaults"]) {
         defaults(node, &sink, &mut faults);
+    }
+    if let Some(node) = tree.at(&["db"]) {
+        check_fields::<crate::keys::database::DbSection>(node, "db", &sink);
+        faults.extend(super::database::db_section_faults(node));
     }
     if let Some(node) = tree.at(&["reserve"]) {
         reserve(node, &sink, &mut faults);

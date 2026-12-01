@@ -2,6 +2,7 @@
 //! Schemas and `config explain` all read.
 
 pub mod audit;
+pub mod database;
 pub mod global;
 pub mod options;
 pub mod project;

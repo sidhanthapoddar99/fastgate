@@ -143,3 +143,17 @@ environment = ["PATH"]
 [external.example]
 root = "."
 targets = ["platform-api"]
+
+[database.document]
+image = "postgres:19.0-alpine"
+settings = ["default_toast_compression=pglz"]
+initdb-args = ["--no-data-checksums"]
+schemas = ["test_template"]
+inputs = ["apps/database/postgres/migrations/*.sql", "scripts/test/migrate.ts"]
+build-template = ["bun", "scripts/test/migrate.ts"]
+build-env = { TEST_DATABASE_URL = "{url}" }
+shards = 1
+env = { DOCUMENT_TEST_DATABASE_URL = "{url}" }
+after-copy = { command = ["scripts/test/db-hook.sh", "after-copy"], cases = ["canvas_http_ws::*"] }
+before-drop = { command = ["scripts/test/db-hook.sh", "before-drop"], cases = ["canvas_http_ws::*"] }
+description = "the document service's database suites"

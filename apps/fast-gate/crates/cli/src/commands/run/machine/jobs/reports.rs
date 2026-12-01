@@ -169,6 +169,7 @@ impl Packet {
     pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
         if json {
             return Ok(Outcome::supervised(Printed {
+                signal: None,
                 run_document: None,
                 stdout: emit::bounded_json(&self.worker.document, JOB_REPORT_LIMIT)
                     .map_err(output_fault)?,
@@ -181,6 +182,7 @@ impl Packet {
             self.worker.text.push('\n');
         }
         Ok(Outcome::supervised(Printed {
+            signal: None,
             run_document: Some(self.worker.document),
             stdout: self.worker.text,
             stderr: self.worker.diagnostics,
@@ -356,6 +358,7 @@ impl<'a> Reports<'a> {
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
         let printed = if ctx.json {
             Printed {
+                signal: None,
                 run_document: None,
                 exit,
                 stderr: String::new(),
@@ -369,6 +372,7 @@ impl<'a> Reports<'a> {
                 exit,
                 stderr: diagnostics,
                 stdout: self.text(&doc, dir),
+                signal: None,
                 run_document: Some(doc),
             }
         };
@@ -646,7 +650,10 @@ pub(super) fn drop_repeated(packets: &mut [Packet]) -> Result<(), Failure> {
             .map(|entry| entry["rendered"].as_str().map(str::to_owned))
             .collect();
         let Some(rendered) = rendered.filter(|all| all.concat() == *printed) else {
-            seen.extend(list.iter().filter_map(|e| e["rendered"].as_str().map(str::to_owned)));
+            seen.extend(
+                list.iter()
+                    .filter_map(|e| e["rendered"].as_str().map(str::to_owned)),
+            );
             continue;
         };
         let keep: Vec<bool> = rendered.iter().map(|r| seen.insert(r.clone())).collect();

@@ -123,6 +123,9 @@ pub fn resolve(
         }
         model.targets.insert(name.clone(), t);
     }
+    for def in file.database.values() {
+        faults.extend(super::database::merged_faults(def));
+    }
     super::runs::check_parts(&file.target, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     if !faults.is_empty() {

@@ -4,6 +4,7 @@ members = [
   "crates/cli",
   "crates/cache",
   "crates/diag",
+  "crates/db",
   "crates/config",
   "crates/git",
   "crates/select",
@@ -43,6 +44,7 @@ fuser = { version = "=0.19.0", default-features = false }
 clap = "4.6.10"
 fast-gate-cache = { path = "crates/cache" }
 fast-gate-config = { path = "crates/config" }
+fast-gate-db = { path = "crates/db" }
 fast-gate-diag = { path = "crates/diag" }
 fast-gate-findings = { path = "crates/findings" }
 fast-gate-git = { path = "crates/git" }

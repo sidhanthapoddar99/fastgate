@@ -1,0 +1,214 @@
+//! Starting a server: its containers, its password, its records and roles, then its record. The
+//! caller holds the exclusive lock.
+
+use super::{
+    RECORD_FORMAT, Record, Shard, Spec, USER, home_tag, management, sql_error, state_error,
+    write_private,
+};
+use crate::ident::{self, Identity};
+use crate::{docker, wire};
+use fast_gate_diag::{Diagnostic, codes::db as code};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How long a new server may take to accept a query.
+const READY_WAIT: Duration = Duration::from_secs(90);
+
+/// The loopback ports the broker picks from at random.
+const PORTS: std::ops::Range<u16> = 41_000..49_000;
+
+/// Start every shard and write the record. The caller holds the exclusive lock.
+pub(super) fn start(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &Identity,
+    image_id: &str,
+    spec: &Spec,
+) -> fast_gate_diag::Result<()> {
+    let tag = home_tag(db_dir);
+    remove_old(db_dir, dir, &tag, identity)?;
+    let _ = std::fs::remove_file(dir.join("server.json"));
+    let password = wire::random_hex(24).map_err(|e| state_error(dir, "given a password", &e))?;
+    write_private(&dir.join("password"), password.as_bytes())?;
+    let settings = spec.all_settings();
+    let admission = docker::reserve_memory(&spec.memory, spec.shards)?;
+    let mut shards = Vec::new();
+    for index in 0..spec.shards {
+        let name = format!("{}{tag}-{identity}-{index}", ident::CONTAINER_PREFIX);
+        shards.push(start_shard(
+            &name, &tag, identity, image_id, spec, &settings, &password,
+        )?);
+    }
+    drop(admission);
+    let deadline = Instant::now() + READY_WAIT;
+    for shard in &shards {
+        wait_ready(shard, &password, deadline)?;
+        set_up(shard, &password)?;
+    }
+    let record = Record {
+        format: RECORD_FORMAT,
+        identity: identity.as_str().to_owned(),
+        image: spec.image.clone(),
+        image_id: image_id.to_owned(),
+        settings,
+        shards,
+    };
+    let json = serde_json::to_vec_pretty(&record).expect("a record serialises");
+    write_private(&dir.join("server.json"), &json)
+}
+
+/// This home's containers of this server that Docker no longer runs as recorded, removed by ID
+/// before new ones take their names.
+fn remove_old(
+    db_dir: &Path,
+    dir: &Path,
+    tag: &str,
+    identity: &Identity,
+) -> fast_gate_diag::Result<()> {
+    let (recorded, verified) = match super::found(db_dir, dir, identity.as_str())? {
+        super::Found::Gone => (None, false),
+        super::Found::Degraded {
+            record,
+            password,
+            available,
+        } => {
+            let verified = crate::gc::shards_empty(&record, &password, &available)?;
+            (Some(record), verified)
+        }
+        super::Found::Ready(..) => return Err(super::held_degraded(identity)),
+    };
+    let old: Vec<_> = docker::list(tag)?
+        .into_iter()
+        .filter(|found| found.identity == identity.as_str())
+        .collect();
+    for found in &old {
+        let safe = verified
+            && recorded.as_ref().is_some_and(|record| {
+                record
+                    .shards
+                    .iter()
+                    .any(|shard| shard.container_id == found.id)
+            });
+        if !safe && docker::inspect(&found.id)?.is_some_and(|state| !state.never_started) {
+            return Err(super::held_degraded(identity));
+        }
+    }
+    for found in old {
+        docker::remove(&found.id, tag, identity.as_str())?;
+    }
+    Ok(())
+}
+
+/// The broker's records and the roles cases sign in as, on a new shard.
+fn set_up(shard: &Shard, password: &str) -> fast_gate_diag::Result<()> {
+    let mut conn = management(shard.port, password)
+        .map_err(|e| sql_error("set up the broker's records", &e))?;
+    crate::template::mark_bootstrap(&mut conn, password)?;
+    conn.execute(crate::records::SCHEMA)
+        .map_err(|e| sql_error("set up the broker's records", &e))?;
+    conn.execute(&crate::roles::server_setup_sql())
+        .map_err(|e| {
+            sql_error(
+                "set up the roles cases sign in as (PostgreSQL 15 or later)",
+                &e,
+            )
+        })
+}
+
+fn start_shard(
+    name: &str,
+    tag: &str,
+    identity: &Identity,
+    image_id: &str,
+    spec: &Spec,
+    settings: &[String],
+    password: &str,
+) -> fast_gate_diag::Result<Shard> {
+    let mut launch = launch(name, tag, identity, image_id, spec, settings, password);
+    for _ in 0..8 {
+        let port = random_port()?;
+        launch.port = port;
+        match docker::start(&launch)? {
+            Ok(id) => {
+                return Ok(Shard {
+                    container: name.to_owned(),
+                    container_id: id,
+                    port,
+                });
+            }
+            Err(docker::NotStarted::PortTaken) => {}
+            Err(docker::NotStarted::NameTaken) => return Err(name_taken(name)),
+        }
+    }
+    Err(Box::new(Diagnostic::error(
+        &code::NO_PORT,
+        format!(
+            "eight loopback ports in {}..{} were taken",
+            PORTS.start, PORTS.end
+        ),
+    )))
+}
+
+/// Wait until the shard answers a query over TCP. The image's first start runs initdb on a socket
+/// only and then restarts on TCP, so a TCP answer comes only from the final server.
+fn wait_ready(shard: &Shard, password: &str, deadline: Instant) -> fast_gate_diag::Result<()> {
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        match management(shard.port, password).and_then(|mut c| c.execute("SELECT 1")) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = e.to_string(),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(Box::new(
+        Diagnostic::error(
+            &code::SERVER_NOT_READY,
+            format!(
+                "{} did not answer on 127.0.0.1:{} within {} s",
+                shard.container,
+                shard.port,
+                READY_WAIT.as_secs()
+            ),
+        )
+        .note(format!("last answer: {last}")),
+    ))
+}
+
+fn random_port() -> fast_gate_diag::Result<u16> {
+    let hex =
+        wire::random_hex(2).map_err(|e| state_error(Path::new("/dev/urandom"), "read", &e))?;
+    let n = u16::from_str_radix(&hex, 16).expect("four hex digits");
+    Ok(PORTS.start + n % (PORTS.end - PORTS.start))
+}
+
+/// The container to start for one shard, on a port still to pick.
+fn launch<'a>(
+    name: &'a str,
+    tag: &'a str,
+    identity: &'a Identity,
+    image_id: &'a str,
+    spec: &'a Spec,
+    settings: &'a [String],
+    password: &'a str,
+) -> docker::Launch<'a> {
+    docker::Launch {
+        name,
+        image_id,
+        home_label: tag,
+        identity: identity.as_str(),
+        port: 0,
+        user: USER,
+        password,
+        initdb_args: &spec.initdb_args,
+        settings,
+        memory: &spec.memory,
+        tmpfs: &spec.tmpfs,
+    }
+}
+
+fn name_taken(name: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::NAME_TAKEN,
+        format!("a container fast-gate did not make holds the name {name}; it was left alone"),
+    ))
+}

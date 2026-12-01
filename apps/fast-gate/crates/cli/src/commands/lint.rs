@@ -30,6 +30,7 @@ pub const SPEC: Spec = Spec {
         exit_codes: native_check::EXITS,
         schema: Some(include_str!("../../../../schemas/commands/lint.json")),
         env: None,
+        wrapper: false,
     }],
     env: CONFIG_VARS,
 };

@@ -1,0 +1,54 @@
+//! A durable witness for the role and database. The local lease records only intent.
+
+use super::Copy;
+use crate::wire::{Conn, PgError, ident as q, literal};
+
+/// A role is marked in the transaction that creates it. A database starts owned by that role
+/// until the broker takes ownership and marks it in a second transaction.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ownership {
+    pub role: bool,
+    pub present: bool,
+    pub published: bool,
+}
+
+pub(crate) fn marker(copy: &Copy) -> String {
+    let digest = crate::wire::scram::hmac(copy.password.as_bytes(), b"fast-gate copy ownership v1");
+    format!("fast-gate copy {}", crate::ident::hex(&digest))
+}
+
+pub(crate) fn create_role(conn: &mut Conn, copy: &Copy) -> Result<(), PgError> {
+    conn.execute(&format!(
+        "CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB;
+         COMMENT ON ROLE {role} IS {mark};",
+        role = q(&copy.name),
+        mark = literal(&marker(copy)),
+    ))
+}
+
+pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError> {
+    let rows = conn.query(&format!(
+        "WITH owned_role AS (
+           SELECT oid FROM pg_roles
+             WHERE rolname = {name} AND shobj_description(oid, 'pg_authid') = {mark}
+         ), selected_database AS (
+           SELECT COALESCE(pg_get_userbyid(datdba) = current_user
+                    AND shobj_description(oid, 'pg_database') = {mark}, false) AS marked
+             FROM pg_database WHERE datname = {name}
+         )
+         SELECT EXISTS(SELECT FROM owned_role),
+                EXISTS(SELECT FROM selected_database),
+                EXISTS(SELECT FROM selected_database WHERE marked)",
+        name = literal(&copy.name),
+        mark = literal(&marker(copy)),
+    ))?;
+    let row = rows
+        .first()
+        .ok_or_else(|| PgError::Protocol("no copy ownership result".into()))?;
+    let flag = |index| row.get(index).and_then(Option::as_deref) == Some("t");
+    Ok(Ownership {
+        role: flag(0),
+        present: flag(1),
+        published: flag(2),
+    })
+}
