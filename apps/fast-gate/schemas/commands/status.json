@@ -15,6 +15,73 @@
     }
   ],
   "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "pressure_trace": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "why"],
+          "properties": {
+            "state": {"enum": ["none", "unknown"]},
+            "why": {"type": "string"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["state", "samples", "incomplete_tail"],
+          "properties": {
+            "state": {"const": "read"},
+            "samples": {"type": "array", "items": {"$ref": "#/$defs/pressure_sample"}},
+            "incomplete_tail": {"type": "boolean"}
+          }
+        }
+      ]
+    },
+    "pressure_sample": {
+      "type": "object",
+      "required": ["boot", "at_ms", "tick_ms", "memory_available", "stall", "trend", "grants", "grants_complete", "outside", "outside_complete"],
+      "properties": {
+        "boot": {"type": "string"},
+        "at_ms": {"$ref": "#/$defs/count"},
+        "tick_ms": {"$ref": "#/$defs/count"},
+        "memory_available": {"type": ["integer", "null"], "minimum": 0},
+        "stall": {
+          "type": ["object", "null"],
+          "required": ["span_ms", "some_usec", "full_usec"],
+          "properties": {
+            "span_ms": {"$ref": "#/$defs/count"},
+            "some_usec": {"$ref": "#/$defs/count"},
+            "full_usec": {"$ref": "#/$defs/count"}
+          }
+        },
+        "trend": {"enum": ["clear", "warning", "holding", "recovering"]},
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["run", "registration", "memory_current"],
+            "properties": {
+              "run": {"type": "string"},
+              "registration": {"$ref": "#/$defs/count"},
+              "memory_current": {"type": ["integer", "null"], "minimum": 0}
+            }
+          }
+        },
+        "grants_complete": {"type": "boolean"},
+        "outside": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["cgroup", "memory_current"],
+            "properties": {
+              "cgroup": {"type": "string"},
+              "memory_current": {"$ref": "#/$defs/count"}
+            }
+          }
+        },
+        "outside_complete": {"type": "boolean"}
+      }
+    },
     "status": {
       "type": "object",
       "required": [
@@ -60,6 +127,9 @@
         },
         "machine": {
           "$ref": "#/$defs/part_machine"
+        },
+        "pressure": {
+          "$ref": "#/$defs/pressure_trace"
         },
         "queue": {
           "$ref": "#/$defs/part_queue"

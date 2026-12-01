@@ -263,6 +263,43 @@ impl Store {
         Ok(scan)
     }
 
+    /// The recorder follows the active ledger and reads raw counters on exact grant slices.
+    pub(crate) fn pressure_grants(
+        &self,
+    ) -> fast_gate_diag::Result<(Vec<crate::pressure::GrantMemory>, bool)> {
+        const MAX_GRANTS: usize = 128;
+        let current = Self::for_launcher(self.shared_root())?.routed()?;
+        let mut scan = Scan::default();
+        let leases = current.entries::<Lease>("leases", &mut scan)?;
+        let complete = scan.damaged.is_empty() && leases.len() <= MAX_GRANTS;
+        let grants = leases
+            .into_iter()
+            .filter(|(_, lease, _)| !lease.ticket.ask.claims_only())
+            .take(MAX_GRANTS)
+            .map(|(_, lease, _)| crate::pressure::GrantMemory {
+                run: lease.run().to_string(),
+                registration: lease.ticket.seq,
+                memory_current: current.pressure_grant_memory(&lease),
+            })
+            .collect();
+        current.check_pinned()?;
+        Ok((grants, complete))
+    }
+
+    fn pressure_grant_memory(&self, lease: &Lease) -> Option<u64> {
+        let launch = self.registered_launch(&lease.ticket.registration()).ok()?;
+        let dir = launch.slice_dir.as_deref()?;
+        let pin = launch.slice_ownership.pin(dir).ok()?;
+        let current = crate::bounded_io::text_at(&pin, Path::new("memory.current")).ok()?;
+        let same = self.registered_launch(&lease.ticket.registration()).ok()? == launch;
+        let linked = !fast_gate_process::cgroup::unlink::read_unlinked(&pin).ok()?;
+        if same && linked {
+            crate::machine::parse::count(&current)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn refresh_output_debits(&self, scan: &mut Scan) -> fast_gate_diag::Result<()> {
         let charged: Vec<_> = scan.charged_leases().cloned().collect();
         (scan.output_debits, scan.output_recovery_due) = self.output_debits(&charged)?;
