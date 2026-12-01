@@ -155,7 +155,7 @@ impl Observing {
                 crate::probe::remaining(until).map_err(|_| Unkeyable::FinalizationTimedOut)?;
                 let after = capture_with_memo(&self.root, &path, kind, before.hint())
                     .map_err(|_| refusal("a traced input could not be rechecked"))?;
-                if before != after {
+                if !before.same_input(&after) {
                     return Err(refusal("a traced input changed while the command ran"));
                 }
                 Ok(after.stamp(path, kind))
