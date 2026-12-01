@@ -13,6 +13,7 @@ use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use fast_gate_config::{JobId, RunKind};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_queue::TOOL_WIDTH_ENV_NAMES;
 use fast_gate_queue::history::{MeasuredRun, WorkloadHistory};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
@@ -53,7 +54,17 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
     if let Some(crate::frame::worker::StagingJob::Produce { steps, .. }) = plan.staging.as_deref() {
         return staging::plan_digest(work, &plan.target, steps);
     }
-    let case = match &work.loaded.config.runs[name].kind {
+    let run = &work.loaded.config.runs[name];
+    let case = match &run.kind {
+        RunKind::Command { .. } if work.filter.is_some() => return None,
+        RunKind::Command {
+            threads: Some(width),
+            junit,
+            ..
+        } => {
+            let overrides = TOOL_WIDTH_ENV_NAMES.map(|key| run.env.get(key));
+            return digest(work, &("command-width-v1", name, width, junit, overrides));
+        }
         RunKind::Command { junit: false, .. } => name,
         RunKind::Nextest(_) | RunKind::CargoTest(_) => match work.filter {
             Some(fast_gate_run::contract::Filter::Case(case)) => &case.0,
@@ -571,19 +582,33 @@ impl Driver<'_, '_> {
             reserve_prepare_cache(&mut request, &work, std::slice::from_ref(&plan.target))?;
         }
         request.ask.threads_max = threads_max;
-        if !matches!(
+        let width = if matches!(
             plan.staging.as_deref(),
             Some(crate::frame::worker::StagingJob::Produce { .. })
-        ) && let Some(width) = work.loaded.config.runs[name].kind.command_width()
-        {
+        ) {
+            None
+        } else {
+            work.loaded.config.runs[name].kind.command_width()
+        };
+        if let Some(width) = width {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
+            if let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate) {
+                self.queue
+                    .raise_memory_from_history(&mut request, estimate.memory)
+                    .map_err(queue_fault)?;
+            }
         }
-        warnings.extend(
-            self.queue
-                .fit_default_memory(&mut request)
-                .map_err(queue_fault)?,
-        );
+        if let Some(warning) = self
+            .queue
+            .fit_default_memory(&mut request)
+            .map_err(queue_fault)?
+        {
+            warnings.push(match width {
+                Some(width) => warning.note(format!("target `{name}` requests {width} threads")),
+                None => warning,
+            });
+        }
         if self
             .queue
             .disk_policy(&request.worktree)?
@@ -717,12 +742,16 @@ impl Driver<'_, '_> {
             }
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
+        let name = prepared.plan.part.as_ref().unwrap_or(&prepared.plan.target);
+        let whole_command = work.filter.is_none()
+            && matches!(work.loaded.config.runs[name].kind, RunKind::Command { .. });
         Ok(Leaf {
             run: prepared.run,
             target: prepared.plan.target,
             part: prepared.plan.part,
             report: prepared.report,
             history: prepared.history,
+            whole_command,
             retired,
             interrupted: self.interrupt.requested(),
             warnings: prepared.warnings,
@@ -781,6 +810,7 @@ struct Leaf {
     part: Option<String>,
     report: File,
     history: Option<WorkloadHistory>,
+    whole_command: bool,
     retired: RetiredJob,
     interrupted: bool,
     warnings: Vec<Diagnostic>,
@@ -829,7 +859,7 @@ impl Leaf {
         let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;
         packet.observe(ctx);
-        record_verified(self.history, measured, &job, &packet);
+        record_verified(self.history, self.whole_command, measured, &job, &packet);
         if packet.has_target() {
             Ok(LeafOutcome::Report(packet))
         } else {
@@ -840,13 +870,14 @@ impl Leaf {
 
 fn record_verified(
     history: Option<WorkloadHistory>,
+    whole_command: bool,
     measured: Option<MeasuredRun>,
     job: &fast_gate_queue::jobs::lifecycle::Job,
     packet: &reports::Packet,
 ) {
     if let (Some(history), Some(measured), Some(Verdict::Pass)) = (history, measured, job.result())
         && packet.exit == 0
-        && packet.worker.document["cases"]["selected"] == 1
+        && (whole_command || packet.worker.document["cases"]["selected"] == 1)
     {
         let _ = history.record_pass(measured, None);
     }

@@ -75,6 +75,16 @@ pub struct WorkloadHistory {
 }
 
 impl WorkloadHistory {
+    pub fn estimate(&self) -> Option<Estimate> {
+        let samples: Vec<_> = self
+            .peaks
+            .runs
+            .iter()
+            .map(|sample| sample.measured)
+            .collect();
+        estimate(&samples)
+    }
+
     pub fn record_pass(
         &self,
         measured: MeasuredRun,
@@ -232,11 +242,7 @@ impl Store {
         target: &str,
         class: Class,
     ) -> fast_gate_diag::Result<Option<Estimate>> {
-        let peaks = read(&self.peaks_file(project, target, class))?;
-        Ok(peaks.and_then(|p| {
-            let samples: Vec<_> = p.runs.into_iter().map(|s| s.measured).collect();
-            estimate(&samples)
-        }))
+        Ok(self.workload_history(project, target, class)?.estimate())
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {

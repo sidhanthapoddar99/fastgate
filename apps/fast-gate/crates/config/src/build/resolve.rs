@@ -99,12 +99,7 @@ pub fn resolve(
     let mut checks = BTreeMap::new();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
-        if let Some(value) = target.value.env.get("FASTGATE_LEASE_THREADS") {
-            faults.push(value.diagnostic(
-                &codes::config::BAD_VALUE,
-                "FASTGATE_LEASE_THREADS comes from the queue grant",
-            ));
-        }
+        check_lease_env(&target.value.env, &mut faults);
         model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
@@ -173,10 +168,23 @@ fn steps_of(
     let mut steps = BTreeMap::new();
     for (name, step) in &file.step {
         check_name(name, step, "step", faults);
+        check_lease_env(&step.value.env, faults);
         steps.extend(step_of(name, step, paths, faults).map(|s| (name.clone(), s)));
     }
     check_needs(&file.target, &file.step, faults);
     steps
+}
+
+fn check_lease_env(env: &BTreeMap<String, Sourced<String>>, faults: &mut Vec<Diagnostic>) {
+    for (name, value) in env
+        .iter()
+        .filter(|(name, _)| name.starts_with("FASTGATE_LEASE"))
+    {
+        faults.push(value.diagnostic(
+            &codes::config::BAD_VALUE,
+            format!("{name} comes from the queue grant"),
+        ));
+    }
 }
 
 fn budget_of(budget: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Duration {

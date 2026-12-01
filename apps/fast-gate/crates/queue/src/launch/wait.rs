@@ -279,7 +279,7 @@ impl Started {
     ) -> fast_gate_diag::Result<(Ended, Option<&'a SliceMemory>)> {
         if let Some(oom) = retired.as_ref().and_then(|retired| retired.oom.as_ref()) {
             let ended = match oom {
-                LauncherOom::Kernel(kills) => memory_outcome(Ended::Exited(status), *kills),
+                LauncherOom::SliceCap(oom) => hard_cap_oom(*oom),
                 LauncherOom::Scope => {
                     Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
                 }
@@ -655,9 +655,7 @@ fn judge_memory(
     max: u64,
 ) -> fast_gate_diag::Result<Ended> {
     if local_oom > 0 {
-        return Ok(Ended::Retired(format!(
-            "an allocation hit the run's hard memory cap ({local_oom} OOM events, {kills} OOM kills). Check the configured memory share or `fast-gate queue exec --memory`"
-        )));
+        return Ok(hard_cap_oom(local_oom));
     }
     match result {
         Err(_) if kills > 0 => Ok(Ended::Retired(kernel_oom(kills))),
@@ -670,6 +668,12 @@ fn judge_memory(
         }
         result => result.map(|ended| memory_outcome(ended, kills)),
     }
+}
+
+fn hard_cap_oom(oom: u64) -> Ended {
+    Ended::Retired(format!(
+        "an allocation hit the run's hard memory cap (OOM count {oom}). Check the configured memory share or `fast-gate queue exec --memory`"
+    ))
 }
 
 fn memory_outcome(ended: Ended, kills: u64) -> Ended {
@@ -796,7 +800,7 @@ mod tests {
     }
 
     /// A slice whose original cgroup was collected and whose path now holds a live replacement
-    /// that reports seven OOM kills.
+    /// that reports seven local OOM events.
     struct Replaced {
         store: Store,
         registration: Registration,
@@ -842,8 +846,8 @@ mod tests {
 
     fn fixture_group(dir: &Path, kills: u64, invocation: &str) -> (OwnedFd, SliceOwnership) {
         std::fs::create_dir(dir).expect("fixture cgroup");
-        let events = format!("oom_kill {kills}\n");
-        std::fs::write(dir.join("memory.events"), events).expect("fixture OOM count");
+        let events = format!("max {kills}\noom {kills}\noom_kill {kills}\n");
+        std::fs::write(dir.join("memory.events.local"), events).expect("fixture cap events");
         let pin = OwnedFd::from(std::fs::File::open(dir).expect("pin fixture cgroup"));
         let stat = rustix::fs::fstat(&pin).expect("fixture cgroup identity");
         let owner = SliceOwnership::Owned {
@@ -889,8 +893,8 @@ mod tests {
         assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
         assert_eq!(fault.code.exit.code(), 3);
         assert_eq!(
-            std::fs::read_to_string(dir.join("memory.events")).unwrap(),
-            "oom_kill 7\n"
+            std::fs::read_to_string(dir.join("memory.events.local")).unwrap(),
+            "max 7\noom 7\noom_kill 7\n"
         );
     }
 
@@ -995,7 +999,7 @@ mod tests {
             let result = judge_memory(Ok(Ended::Exited(worker)), 0, 1, 0).expect("settled");
             assert!(matches!(
                 result,
-                Ended::Retired(why) if why.contains("--memory") && why.contains("0 OOM kills")
+                Ended::Retired(why) if why.contains("--memory") && why.contains("OOM count 1")
             ));
         }
     }
@@ -1030,12 +1034,14 @@ mod tests {
     }
 
     #[test]
-    fn a_successful_wrapper_does_not_hide_an_oom_kill() {
-        let clean = Ended::Exited(std::os::unix::process::ExitStatusExt::from_raw(0));
-        assert_eq!(memory_outcome(clean.clone(), 0), clean);
-        assert!(
-            matches!(memory_outcome(clean, 1), Ended::Retired(why) if why.contains("OOM kill"))
+    fn a_successful_wrapper_with_a_local_victim_is_unjudged_without_a_cap_hit() {
+        let clean = Ended::Exited(ExitStatus::from_raw(0));
+        assert_eq!(
+            judge_memory(Ok(clean.clone()), 0, 0, 0).expect("settled"),
+            clean
         );
+        let verdict = judge_memory(Ok(clean), 1, 0, 0).expect("settled");
+        assert!(matches!(verdict, Ended::Retired(why) if why.contains("OOM kill")));
     }
 
     #[test]
