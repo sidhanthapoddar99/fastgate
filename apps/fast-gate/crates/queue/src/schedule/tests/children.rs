@@ -180,3 +180,52 @@ fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
         }
     );
 }
+
+#[test]
+fn a_compiler_loan_charges_siblings_without_increasing_the_borrowers_grant() {
+    let outer = parent();
+    let compiler = child(&outer, "compiler", 2, 1, 2);
+    let peer = child(&outer, "peer", 3, 1, 1);
+    let grandchild = child(&compiler, "grandchild", 4, 2, 1);
+    let mut live = vec![live(outer, 4), live(compiler.clone(), 1)];
+    let machine = machine();
+    assert_eq!(
+        compiler_room(&budget(&machine), &machine, &live, &[], &compiler, 3),
+        3
+    );
+    live[1].compiler_threads = 3;
+    let charged = run(&machine, &live, vec![peer.clone(), grandchild]);
+    assert_eq!(
+        reason(&charged, "peer"),
+        Reason::Threads { need: 1, free: 0 }
+    );
+    assert_eq!(
+        reason(&charged, "grandchild"),
+        Reason::Threads { need: 2, free: 1 }
+    );
+
+    live[1].compiler_threads = 0;
+    let returned = run(&machine, &live, vec![peer]);
+    assert_eq!(granted(&returned), vec![("peer".into(), 1)]);
+}
+
+#[test]
+fn a_compiler_loan_fits_only_the_spare_parent_and_checkout_lanes() {
+    let outer = parent();
+    let mut compiler = child(&outer, "compiler", 2, 1, 2);
+    compiler.checkout_cap.threads = Some(2);
+    let mut sibling = child(&outer, "sibling", 3, 1, 1);
+    sibling.who.worktree = "/another-checkout".into();
+    let machine = machine();
+    assert_eq!(
+        compiler_room(
+            &budget(&machine),
+            &machine,
+            &[live(outer, 4), live(compiler.clone(), 1), live(sibling, 1)],
+            &[],
+            &compiler,
+            3,
+        ),
+        1,
+    );
+}

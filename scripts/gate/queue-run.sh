@@ -9,6 +9,9 @@ source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
 source "$CTL_ROOT/scripts/gate/_queue-output.sh"
 source "$CTL_ROOT/scripts/gate/_queue-receipt.sh"
+source "$CTL_ROOT/scripts/gate/_queue-slots.sh"
+source "$CTL_ROOT/scripts/gate/_receipt.sh"
+source "$CTL_ROOT/scripts/worktree/_pool.sh"
 
 run_wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 fg_queue_open_state
@@ -73,6 +76,9 @@ fg_queue_run() {
 fg_queue_activate() {
   [[ $# == 3 ]] || fg_queue_unavailable "activate needs a pin, thread ceiling and memory in MiB"
   fg_queue_profile "$@" || fg_queue_unavailable "the proposed pin and resource profile are invalid"
+  wt_init
+  if [[ -d $WT_DIR ]]; then wt_lock; fi
+  fg_queue_require_slots "$CTL_ROOT"
   local record
   record=$(mktemp "$FG_QUEUE_STATE/.active-XXXXXXXX")
   trap 'rm -f -- "$record"' RETURN

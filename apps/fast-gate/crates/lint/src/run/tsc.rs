@@ -132,7 +132,7 @@ fn checked_program(
             ),
         ));
     }
-    let report = invoke::check(unit, ctx, argv, &[])?;
+    let report = invoke::compiler(unit, ctx, argv)?;
     let after = inputs::tsc_inventory(report.report.sources.iter().map(String::as_str), place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     if before.files != after {

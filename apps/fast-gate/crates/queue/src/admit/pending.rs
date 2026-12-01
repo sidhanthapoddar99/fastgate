@@ -95,7 +95,10 @@ impl Queue {
         own.parent = parent;
         own.output_bindings = outputs;
         if !own.ask.claims_only() {
-            let mode = if self.application || waiting_for.job().is_some() || self.parent.is_some() {
+            let mode = if self.application != super::Application::Explicit
+                || waiting_for.job().is_some()
+                || self.parent.is_some()
+            {
                 model::APPLICATION_GRANT
             } else {
                 model::EXPLICIT_SHARE
@@ -108,6 +111,9 @@ impl Queue {
             parent.place(slice.as_ref())?;
             own.parent = Some(parent.registration.clone());
             own.needs.push(model::CHILD_ALLOCATION.to_owned());
+            if self.application == super::Application::Compiler {
+                own.needs.push(model::COMPILER_CPU.to_owned());
+            }
             if !own.bounds.contains(&parent.dir) {
                 own.bounds.push(parent.dir.clone());
             }

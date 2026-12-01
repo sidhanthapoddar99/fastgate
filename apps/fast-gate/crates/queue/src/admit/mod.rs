@@ -114,7 +114,14 @@ pub struct Queue {
     /// Output locations known to the caller in addition to the queue and the checkout.
     pub disk_paths: Vec<PathBuf>,
     parent: Option<child::Parent>,
-    application: bool,
+    application: Application,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Application {
+    Explicit,
+    Run,
+    Compiler,
 }
 
 impl Queue {
@@ -138,7 +145,7 @@ impl Queue {
             cgroups,
             disk_paths: Vec::new(),
             parent: None,
-            application: false,
+            application: Application::Explicit,
         }
     }
 
@@ -231,7 +238,11 @@ impl Queue {
             }
             return self.within(outer, req, wait, waiting);
         }
-        if self.application && self.parent.is_none() && self.scopes && crate::scope::available() {
+        if self.application != Application::Explicit
+            && self.parent.is_none()
+            && self.scopes
+            && crate::scope::available()
+        {
             // Open the job ledger while idle so applications can admit nested jobs later.
             let mut queue = self.clone();
             queue.store = self

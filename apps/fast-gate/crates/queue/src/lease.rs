@@ -4,6 +4,8 @@ use crate::model::{self, RunId};
 use crate::store::{LeaseFile, Liveness, Store};
 use std::time::Duration;
 
+mod compiler;
+
 /// The variable that names the lease a process runs under, so a fast-gate started inside it
 /// takes no second share of the machine.
 pub const LEASE_ENV: &str = "FASTGATE_LEASE";

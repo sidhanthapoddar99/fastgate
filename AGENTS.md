@@ -109,6 +109,7 @@ No web frontend. The terminal view's palettes live in `apps/fast-gate/crates/tui
 - `template-core scripts/common/_test-settings.sh`: the local queue gate applies compiler and test-worker caps after resolving CTL settings so an inner worker stays within its verified grant.
 - `template-core scripts/gate/_lock.sh`: the queued wait is visible to worktree commands through the shared checkout-lock helper. The legacy lid probe and launch both use `--expand-environment=no` so systemd leaves the payload's arguments intact.
 - `template-core scripts/gate/all.sh`: route the selected ladder after its receipt check, then take the legacy lock and lid or borrow the verified queue grant for the rungs.
+- `template-core scripts/gate/_receipt.sh` and `scripts/gate/all.sh`: stage queued gate receipts until the pin verifies the result so a refused run cannot be reused as green.
 - `template-core scripts/gate/lint.sh`, `template-core scripts/gate/typecheck.sh`, `template-core scripts/gate/dead.sh`, `template-core scripts/gate/fuzz.sh` and `template-core scripts/gate/perf.sh`: a named compiling rung enters the same guard as the ladder.
 - `template-core scripts/test/test.sh`: the test worker uses the same guard. Fast-gate's fixtures keep the kernel scope and lose the outer lease variables so they use private ledgers.
 - `scripts/test/parity.sh` uses the same worker guard so a direct parity command and a ladder rung agree on the resource boundary. The `ctl` dispatch and help changes register the project-owned `gate-queue` verb.
@@ -148,7 +149,7 @@ Green means a `ctl gate` run passed that covered the whole change: a plain `ctl 
 
 `ctl gate`, `ctl test` and `ctl merge` take their own heavy-run lock in legacy mode. Run them directly, with no outer `flock -o`. Run raw Cargo and other heavy commands through `ctl gate-queue run -- <command>` or `ctl gate-queue legacy -- <command>`.
 
-`ctl gate-queue trial` uses an explicit staged pin. `ctl gate-queue pin` stages a build from a landed main commit outside the repo. The lead runs `activate` and `deactivate` after the machine has drained. If the pin cannot launch, use `ctl gate-queue legacy` after the queue's old scopes and other heavy work have retired.
+`ctl gate-queue trial` uses an explicit staged pin. `ctl gate-queue pin` stages a build from a landed main commit outside the repo. The lead runs `activate` and `deactivate` after the machine has drained. Before activating, bring every occupied slot onto `54a6486a` so a queue refusal cannot leave a green gate receipt. If the pin cannot launch, use `ctl gate-queue legacy` after the queue's old scopes and other heavy work have retired.
 
 An unresolved run keeps legacy closed. Use `ctl gate-queue settle RUN` to check and archive an exact terminal receipt. For an incomplete receipt, use `ctl gate-queue settle --not-launched RUN` to check that the payload never started and the exact queue entry and systemd units are gone.
 

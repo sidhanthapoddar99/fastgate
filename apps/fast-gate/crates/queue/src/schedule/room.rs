@@ -86,7 +86,7 @@ impl Room {
         let held_threads: i64 = leases
             .iter()
             .filter(|l| super::machine_charge(&l.lease.ticket, leases))
-            .map(|l| i64::from(l.lease.grant.threads))
+            .map(|l| i64::from(l.charged_threads()))
             .sum();
         let held_memory = leases
             .iter()
@@ -125,7 +125,7 @@ impl Room {
             locks: BTreeMap::new(),
         };
         for l in leases {
-            room.take(&l.lease.ticket, l.lease.grant.threads, l.charged(), false);
+            room.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
         }
         room
     }

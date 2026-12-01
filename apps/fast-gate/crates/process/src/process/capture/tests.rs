@@ -184,3 +184,61 @@ fn wait_for_pid(path: &Path) -> i32 {
     );
     pid.unwrap()
 }
+
+#[test]
+fn a_compiler_is_retired_before_its_report_is_decoded() {
+    struct Proof(std::sync::atomic::AtomicBool);
+    impl CompilerCpu for Proof {
+        fn reserve(&self, _: Producer, _: Instant) -> fast_gate_diag::Result<()> {
+            Ok(())
+        }
+
+        fn handoff(
+            &self,
+            _: Producer,
+            deadline: Instant,
+            check: WorkCheck<'_>,
+            open: &mut dyn FnMut(u32) -> fast_gate_diag::Result<()>,
+        ) -> fast_gate_diag::Result<()> {
+            check(owned::WorkPhase::Handoff, Some(deadline), &mut || open(4))
+        }
+
+        fn retired(&self, proof: RetiredProducer, _: Instant) -> fast_gate_diag::Result<()> {
+            let (pid, start) = proof.producer().identity();
+            assert_ne!(
+                tree::group_start(pid as i32).unwrap(),
+                Some((pid as i32, start))
+            );
+            self.0.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    let session = Session::new().unwrap();
+    let proof = Proof(std::sync::atomic::AtomicBool::new(false));
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            r#"test "$1" = --checkers && test "$2" = 4 && test "$GOMAXPROCS" = 4 || exit 9
+printf '\377'"#,
+            "compiler-fixture",
+            "--checkers",
+            "1",
+        ])
+        .env("GOMAXPROCS", "1");
+    let check = |_, _, open: &mut dyn FnMut() -> fast_gate_diag::Result<()>| open();
+    let result = session.run_compiler(
+        &command,
+        Duration::from_secs(15),
+        4096.into(),
+        &check,
+        &proof,
+        5,
+    );
+    assert!(matches!(result, Err(Failed::Incomplete(_))), "{result:?}");
+    assert!(
+        proof.0.load(Ordering::Relaxed),
+        "the exact tree retired before output decoding"
+    );
+}

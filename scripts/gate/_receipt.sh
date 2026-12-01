@@ -26,7 +26,11 @@ gate_work_tree() {
 }
 
 # gate_receipt_dir — the folder every checkout of this repository shares.
-gate_receipt_dir() { printf '%s/ctl-gate-green\n' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
+gate_receipt_dir() {
+  local common
+  common=$(git rev-parse --path-format=absolute --git-common-dir) && [[ $common == /* ]] || return 1
+  printf '%s/ctl-gate-green\n' "$common"
+}
 
 # gate_receipt_key <full> <base commit> — set GATE_RECEIPT_TREE and GATE_RECEIPT_BASE. Returns 1
 # outside git or when the tree cannot be written; the run then keeps no receipt.
@@ -49,7 +53,7 @@ gate_receipt_kind() { [[ ${CTL_MERGE:-} == 1 ]] && printf 'merge-\n' || printf '
 # whole ladder covers a static or dynamic run with the same base, and an --all run covers every base.
 gate_receipt_find() {
   local dir name kind kinds=(merge-)
-  dir=$(gate_receipt_dir)
+  dir=$(gate_receipt_dir) || return 1
   [[ -n $(gate_receipt_kind) ]] || kinds+=("")
   for kind in "${kinds[@]}"; do
     for name in "$GATE_RECEIPT_TREE.$GATE_RECEIPT_BASE.$kind$1" "$GATE_RECEIPT_TREE.$GATE_RECEIPT_BASE.${kind}all" \
@@ -60,11 +64,31 @@ gate_receipt_find() {
   return 1
 }
 
-# gate_receipt_write <group> <summary> — record this green run, and drop receipts older than 30 days.
+# gate_receipt_write <group> <summary> [staging] — stage under a queue session or record directly.
 gate_receipt_write() {
-  local dir
-  dir=$(gate_receipt_dir)
+  local dir=${3:-}
+  [[ -n $dir ]] || dir=$(gate_receipt_dir) || return 1
   mkdir -p "$dir" || return 1
   printf '%s · gate %s · %s\n' "$(date '+%Y-%m-%d %H:%M')" "$(gate_receipt_kind)$1" "$2" > "$dir/$GATE_RECEIPT_TREE.$GATE_RECEIPT_BASE.$(gate_receipt_kind)$1"
+  find "$dir" -type f -mtime +30 -delete 2>/dev/null || true
+}
+
+gate_receipt_publish() {
+  local staging=$1 scope=$2 dir file name tmp
+  local hash='([a-f0-9]{40}|[a-f0-9]{64})'
+  [[ -d $staging && -O $staging && ! -L $staging ]] || return 1
+  dir=$(gate_receipt_dir) && mkdir -p -- "$dir" || return 1
+  for file in "$staging/"*; do
+    [[ -e $file || -L $file ]] || continue
+    name=${file##*/}
+    [[ $name =~ ^$hash\.($hash|all)\.(merge-)?(all|static|dynamic|rung-[a-z]+-[a-f0-9]{12})$ ]] &&
+      [[ -f $file && -O $file && ! -L $file ]] || return 1
+    if [[ $scope == rungs && ! $name =~ \.(merge-)?rung- ]]; then continue; fi
+    tmp=$(mktemp "$dir/.queued-XXXXXXXX") || return 1
+    if ! cp -- "$file" "$tmp" || ! mv -T -- "$tmp" "$dir/$name"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  done
   find "$dir" -type f -mtime +30 -delete 2>/dev/null || true
 }

@@ -8,3 +8,29 @@ export function fixtureEnv() {
   ]) delete env[key];
   return env;
 }
+import { cp } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const floor = Bun.spawnSync([
+  "bash", "-c", 'source "$1" && fg_queue_activation_floor', "fixture",
+  fileURLToPath(new URL("../_queue-slots.sh", import.meta.url)),
+]);
+export const activationFloor = floor.stdout.toString().trim();
+if (floor.exitCode !== 0 || !/^[a-f0-9]{40}$/.test(activationFloor)) {
+  throw new Error("could not read the CTL activation floor");
+}
+
+export function fixtureGit(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], { cwd });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+}
+
+export async function fixtureCheckout(root: string, dest: string) {
+  fixtureGit(root, "clone", "--quiet", "--shared", "--no-checkout", "--no-tags", root, dest);
+  fixtureGit(dest, "reset", "--quiet", "--hard", activationFloor);
+  for (const name of ["ctl", "scripts", ".mise.toml"]) {
+    await cp(join(root, name), join(dest, name), { recursive: true });
+  }
+  return dest;
+}

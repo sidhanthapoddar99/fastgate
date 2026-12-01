@@ -37,7 +37,7 @@ impl Children {
         }
         for live in leases {
             let lease = &live.lease;
-            children.debit(&lease.ticket, lease.grant.threads, lease.grant.memory);
+            children.debit(&lease.ticket, live.charged_threads(), lease.grant.memory);
         }
         children
     }

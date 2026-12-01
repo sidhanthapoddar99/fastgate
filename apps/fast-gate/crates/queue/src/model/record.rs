@@ -24,8 +24,10 @@ pub const KNOWN_NEEDS: &[&str] = &[
     CHILD_ALLOCATION,
     APPLICATION_GRANT,
     EXPLICIT_SHARE,
+    COMPILER_CPU,
 ];
 
+pub(crate) const COMPILER_CPU: &str = "compiler-cpu-loan";
 pub(crate) const CHILD_ALLOCATION: &str = "child-allocation";
 pub(crate) const APPLICATION_GRANT: &str = "application-grant";
 pub(crate) const EXPLICIT_SHARE: &str = "explicit-lease-share";

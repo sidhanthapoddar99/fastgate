@@ -176,18 +176,38 @@ pub(super) fn launch_in(
     ) -> fast_gate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
 ) -> fast_gate_diag::Result<Child> {
+    launch_gate(
+        start,
+        scratch,
+        deadline,
+        prepare,
+        |open| before_work(&mut || open(b"start\n")),
+        fault,
+    )
+}
+
+pub(super) fn launch_gate(
+    start: impl FnOnce() -> io::Result<Child>,
+    scratch: Option<&std::path::Path>,
+    deadline: Option<std::time::Instant>,
+    prepare: impl FnOnce(u32) -> fast_gate_diag::Result<()>,
+    before_work: impl FnOnce(
+        &mut dyn FnMut(&[u8]) -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>,
+    fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
+) -> fast_gate_diag::Result<Child> {
     let mut child = launching(|| stage(start, scratch, deadline)).map_err(|e| fault(&e))?;
     let pid = child.id();
     let result = prepare(pid).and_then(|()| {
         let _held = super::lock(&LAUNCH);
         can_authorize(deadline).map_err(|e| fault(&e))?;
-        before_work(&mut || {
+        before_work(&mut |message| {
             can_authorize(deadline).map_err(|e| fault(&e))?;
             child
                 .stdin
                 .as_mut()
                 .ok_or_else(|| fault(&io::Error::other("the producer has no gate pipe")))?
-                .write_all(b"start\n")
+                .write_all(message)
                 .map_err(|e| fault(&e))
         })
     });

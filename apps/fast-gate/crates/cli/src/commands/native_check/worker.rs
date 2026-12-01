@@ -11,7 +11,7 @@ use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_git::Repo;
 use fast_gate_lint::{Control, Mode, ReportBudget, Tool, Unit, run_jobs};
-use fast_gate_process::process::capture::Session;
+use fast_gate_process::process::capture::{CompilerCpu, Session};
 use fast_gate_process::process::owned::WorkPhase;
 use fast_gate_queue::launch::{Interrupt, StartWait};
 use fast_gate_queue::{
@@ -59,6 +59,9 @@ pub(super) fn run(
             let threads_max = queue.child_thread_share().map_or(u32::MAX, |share| {
                 nested_threads_max(jobs.iter().map(|job| job.unit), share)
             });
+            if threads_max < 4 && matches!(jobs.as_slice(), [job] if job.unit.tool == Tool::Tsc) {
+                queue.enable_compiler_loan();
+            }
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
@@ -136,6 +139,7 @@ fn check(
     let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
         check(phase == WorkPhase::Preflight, deadline, allow)
     };
+    let compiler = lease.compiler_cpu();
     let report_budget = ReportBudget::new(NATIVE_BYTES, NATIVE_FINDINGS);
     let threads = lease.threads() as usize;
     let ctx = fast_gate_lint::Ctx {
@@ -148,6 +152,7 @@ fn check(
         control: Control {
             session: Some(&session),
             before_child: Some(&work_check),
+            compiler_cpu: compiler.as_ref().map(|cpu| cpu as &dyn CompilerCpu),
             report_budget: Some(&report_budget),
             inherit_affinity: lease.is_child_allocation(),
             publication_baseline: Some(observed.baseline()),

@@ -34,7 +34,7 @@ impl Queue {
     /// A worker consumes its authenticated lease. A new invocation inside a scoped job
     /// coordinates child allocations. Explicit queue-exec inheritance keeps its old rules.
     pub fn enclosing_for_run(&mut self, worker: bool) -> Result<Option<crate::Lease>> {
-        self.application = true;
+        self.application = super::Application::Run;
         self.route_nested(worker)
     }
 
@@ -123,6 +123,13 @@ impl Queue {
     /// The cold-estimate ceiling for independently scheduled child jobs.
     pub fn child_memory_budget(&self) -> Option<u64> {
         self.parent.as_ref().map(|parent| parent.grant.memory)
+    }
+
+    /// Fence the child from planners that cannot account for compiler CPU loans.
+    pub fn enable_compiler_loan(&mut self) {
+        if self.parent.is_some() {
+            self.application = super::Application::Compiler;
+        }
     }
 
     /// The thread share for one child of a verified enclosing grant under the cold peer policy.

@@ -266,6 +266,7 @@ pub fn start_recorded_prefix(
             isolated,
             removed: &[],
             descriptors: Descriptors::NullInput,
+            ..Environment::default()
         },
     )
 }
@@ -284,6 +285,7 @@ pub fn start_explicit_prefix(
             isolated: true,
             removed: &[],
             descriptors: Descriptors::Pipes,
+            ..Environment::default()
         },
     )
 }
@@ -295,6 +297,17 @@ pub(super) fn start_prefix_with(
     isolated: bool,
     removed: &[&str],
 ) -> Result<Vec<String>, String> {
+    capture_prefix(slice, marker, names, isolated, removed, None)
+}
+
+pub(super) fn capture_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+    removed: &[&str],
+    compiler_checker_arg: Option<usize>,
+) -> Result<Vec<String>, String> {
     start_with_environment(
         slice,
         marker,
@@ -302,7 +315,8 @@ pub(super) fn start_prefix_with(
         Environment {
             isolated,
             removed,
-            descriptors: Descriptors::Inherit,
+            compiler_checker_arg,
+            ..Environment::default()
         },
     )
 }

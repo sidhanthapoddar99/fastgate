@@ -12,7 +12,7 @@ pub use record::{
     Priority, Registration, Slot, TempLimits, Ticket, Who, connection_pool,
 };
 pub(crate) use record::{
-    APPLICATION_GRANT, CHECKOUT_CAP, CHILD_ALLOCATION, EXPLICIT_SHARE, SHARE_PERCENT,
+    APPLICATION_GRANT, CHECKOUT_CAP, CHILD_ALLOCATION, COMPILER_CPU, EXPLICIT_SHARE, SHARE_PERCENT,
 };
 
 use std::time::{SystemTime, UNIX_EPOCH};
