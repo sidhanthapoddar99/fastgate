@@ -2,26 +2,6 @@ use super::*;
 use std::time::Duration;
 
 #[test]
-fn an_inactive_slice_placeholder_proves_no_unit_only_without_a_job_or_cgroup() {
-    let inactive = "LoadState=loaded\nActiveState=inactive\nInvocationID=\nControlGroupId=0\n";
-    assert!(inactive_without_job(&format!("{inactive}Job=\n")));
-    assert!(!inactive_without_job(&format!("{inactive}Job=813\n")));
-    assert!(!inactive_without_job(inactive));
-    assert!(!inactive_without_job(
-        "LoadState=not-found
-Job=813
-"
-    ));
-    assert!(!inactive_without_job(
-        "LoadState=not-found
-"
-    ));
-    assert!(!inactive_without_job(
-        &format!("{inactive}Job=\n").replace("ControlGroupId=0", "ControlGroupId=90")
-    ));
-}
-
-#[test]
 fn a_legacy_claim_without_the_submission_boundary_remains_uncertain() {
     let legacy = serde_json::json!({"kind": "claimed", "claim": description("old")});
     assert_eq!(

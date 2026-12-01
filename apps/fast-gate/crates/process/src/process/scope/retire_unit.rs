@@ -87,6 +87,19 @@ pub struct StopSubmitted {
     pub kill_error: Option<RetirementError>,
 }
 
+/// Whether `fields`, from `systemctl show` with `Job`, `LoadState`, `ActiveState`, `InvocationID`
+/// and `ControlGroupId`, prove the unit has no activation, no queued job and no cgroup in systemd's
+/// view: it is not loaded, or it is an inactive placeholder. A slice unit loads without a file,
+/// so an inactive slice that never ran reads `loaded`. Its cgroup folder must still be checked,
+/// because systemd can leave the folder of a slice that went inactive.
+pub fn inactive_without_job(fields: &str) -> bool {
+    client::property(fields, "Job") == Some("")
+        && (client::property(fields, "LoadState") == Some("not-found")
+            || (client::property(fields, "ActiveState") == Some("inactive")
+                && client::property(fields, "InvocationID") == Some("")
+                && client::property(fields, "ControlGroupId") == Some("0")))
+}
+
 /// GetUnitByInvocationID returns an object that stops resolving when the activation changes.
 pub(super) fn object(invocation: &str, deadline: Instant) -> Result<String, String> {
     if !valid_invocation(invocation) {

@@ -15,7 +15,8 @@ pub(crate) enum Kind {
     Unchecked,
     /// The slice was never confirmed and is absent; a lost reply could still create it this boot.
     Unconfirmed,
-    /// The record names a slice in a shape an older fast-gate wrote and this one cannot address.
+    /// An older fast-gate named the slice in a shape this one cannot address and never confirmed
+    /// its creation, so it is never looked up.
     OldShape,
 }
 

@@ -8,7 +8,7 @@ use super::entries::{is_json, remove};
 use super::{Admission, LaunchRecord, Store, io};
 use crate::model::{Registration, RunId, now_ms};
 use crate::scope::{Slice, SliceOwnership};
-use fast_gate_process::process::scope::name::MAX_UNIT_BYTES;
+use fast_gate_process::process::scope::name;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
@@ -44,7 +44,7 @@ impl MonitorClaim {
         let pending = &self.pending;
         // StartTransientUnit receives this exact name. An overlong unit cannot be queued,
         // even if the client lost the reply. Any evidence of attachment overrides this proof.
-        pending.slice.len() > MAX_UNIT_BYTES
+        name::impossible(&pending.slice)
             && pending.ownership == SliceOwnership::submitting(ack)
             && pending.dir.starts_with(crate::machine::CGROUP_ROOT)
             && Slice::from_dir(&pending.dir).is_some_and(|slice| slice.name == pending.slice)
