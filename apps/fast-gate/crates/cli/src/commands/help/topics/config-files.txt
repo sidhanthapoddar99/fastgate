@@ -16,9 +16,9 @@ The machine settings directory comes from --config-dir, FASTGATE_CONFIG_DIR, the
 project file, or the program's home, in that order. A file that sets config-dir gives a warning.
 The machine reserve still comes from the program's home.
 
-A Rust target declares `runner = "rust"`. `[defaults] rust-runner` picks nextest (built in) or
-cargo-test for every Rust target in the project. Set it in the global config to change the default
-across projects. A project can override it. With nextest, Cargo runs the same packages' doctests
+A Rust target declares `runner = "rust"`. `[defaults] rust-runner` picks `nextest` (external),
+`fast-gate` (bundled nextest), or `cargo-test`. Set it in the global config to change the default
+across projects. A project can override it. Both nextest settings also use Cargo for doctests
 when the target takes Cargo's default test selection. `fast-gate config show` gives the setting
 and its source.
 

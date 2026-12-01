@@ -39,7 +39,7 @@
       "properties": {
         "rust-runner": {
           "$ref": "#/$defs/RustRunner",
-          "description": "Which runner every Rust target uses. Set `cargo-test` to use Cargo’s test harness.",
+          "description": "Which runner every Rust target uses. Set `fast-gate` to use the built-in nextest fork or\n`cargo-test` to use Cargo’s test harness.",
           "default": "nextest"
         },
         "tier": {
@@ -65,6 +65,7 @@
       "type": "string",
       "enum": [
         "nextest",
+        "fast-gate",
         "cargo-test"
       ],
       "description": "The engine for all Rust targets in a project."

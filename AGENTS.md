@@ -99,6 +99,7 @@ No web frontend. The terminal view's palettes live in `apps/fast-gate/crates/tui
 
 ## Exceptions to the standard layout
 
+- `vendor/nextest/` preserves upstream paths. It is outside the local lint and size rules so its diffs stay readable. Keep its licence files and `NOTICE` beside the code, and forbid unsafe code in the compiled fork.
 - No `docker/`, `.dockerignore` or data core. The container, database and administration verbs, `ctl build save|start|clean`, `ctl test e2e` and `ctl clean rust` were deleted with the parts they served. `DATA_SVCS`, `SCHEMA_SVCS`, `MIGRATION_PATHS` and `MODIFIER_REQUIRES` in `scripts/common/_lib.sh` are empty.
 - `scripts/config/check.sh` has no `compose config` rule, because that rule fails a repo with no `docker/compose.<name>.yaml`. The other compose rules stay and pass with nothing to read.
 - `scripts/gate/build.sh` and `scripts/gate/e2e.sh` stay, because the ladder's rung names are fixed, but their workers went with the Docker stack, so each stops by name. Adapt one before its rung joins the ladder.
@@ -130,6 +131,7 @@ No web frontend. The terminal view's palettes live in `apps/fast-gate/crates/tui
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
 | Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
 | Test runner | cargo-nextest 0.9.152, from the `github:nextest-rs/nextest` mise backend |
+| Async runtime | Tokio 1.54.1 for the vendored nextest executor, so the fork retains its scheduler and event loop |
 | Config | `.env` from `.env.template` |
 | Observed inputs | host strace 7.0 on Linux, used by `fast-gate audit` and recorded whole-command runs |
 | Protected launch policy | landlock 0.4.8 and seccompiler 0.5.0, for file and socket restrictions and IPC refusal through safe Rust bindings |

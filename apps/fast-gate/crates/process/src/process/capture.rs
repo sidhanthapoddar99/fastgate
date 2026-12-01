@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod case;
 mod pipe;
+pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
 pub use pipe::OutputPipes;
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
