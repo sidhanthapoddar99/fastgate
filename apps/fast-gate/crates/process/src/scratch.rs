@@ -23,6 +23,37 @@ const ROOT_LOCK: &str = ".sweep-lock";
 // The producer prefix puts shared inputs under the same secure cleanup and recovery walk.
 const STAGING: &str = "producer-stage";
 
+/// The scratch root's exclusive lock. A claim marker and its `.placing-` file are written only
+/// while it is held, so a sweep that holds it knows no placement is under way: a `.placing-` file
+/// it finds was left by a writer that is gone.
+pub(super) struct RootLock {
+    root: PathBuf,
+    _lock: Flock<File>,
+}
+
+impl RootLock {
+    fn take(root: &Path) -> io::Result<Self> {
+        Ok(Self {
+            root: root.to_path_buf(),
+            _lock: lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive)?,
+        })
+    }
+
+    /// An error unless this is the lock of `root`, so the proof cannot be borrowed from another
+    /// root.
+    fn covers(&self, root: &Path) -> io::Result<()> {
+        if self.root == root {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "the lock of {} does not cover {}",
+                self.root.display(),
+                root.display()
+            )))
+        }
+    }
+}
+
 pub struct Scratch {
     path: PathBuf,
     _lock: Flock<File>,
@@ -88,8 +119,8 @@ impl Scratch {
         warnings: &mut Vec<Diagnostic>,
         open_run: OpenRun,
     ) -> fast_gate_diag::Result<Self> {
-        let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive).map_err(cannot)?;
-        sweep(&root, warnings, open_run).map_err(cannot)?;
+        let serial = RootLock::take(&root).map_err(cannot)?;
+        sweep(&serial, warnings, open_run).map_err(cannot)?;
         cleanup::probe(&root, open_run).map_err(|why| {
             cannot(io::Error::other(format!(
                 "openat2 cleanup probe failed: {why}"
@@ -99,12 +130,12 @@ impl Scratch {
         if path.parent() != Some(root.as_path()) {
             return Err(cannot(io::Error::other("invalid scratch run ID")));
         }
-        let mut claim = claim::Claim::reserve(&path).map_err(cannot)?;
+        let mut claim = claim::Claim::reserve(&path, &serial).map_err(cannot)?;
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)
             .map_err(cannot)?;
-        claim.bind(&path).map_err(cannot)?;
+        claim.bind(&path, &serial).map_err(cannot)?;
         let lock = lock(&path.join(LOCK), FlockArg::LockExclusive).map_err(cannot)?;
         OpenOptions::new()
             .write(true)
@@ -289,18 +320,20 @@ fn sweep_existing(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     }
-    let _lock = lock(&path.join(ROOT_LOCK), FlockArg::LockExclusive)?;
-    sweep(path, warnings, open_run)
+    sweep(&RootLock::take(path)?, warnings, open_run)
 }
 
-fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::Result<()> {
+/// Sweeps the root `held` locks.
+fn sweep(held: &RootLock, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::Result<()> {
+    let root = held.root.as_path();
     let mut kept = Kept::default();
-    let swept = sweep_into(root, &mut kept, open_run);
+    let swept = sweep_into(root, held, &mut kept, open_run);
     warnings.extend(kept.report(root));
     swept
 }
 
-fn sweep_into(root: &Path, kept: &mut Kept, open_run: OpenRun) -> io::Result<()> {
+fn sweep_into(root: &Path, held: &RootLock, kept: &mut Kept, open_run: OpenRun) -> io::Result<()> {
+    held.covers(root)?;
     let boot = BootId::current();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
@@ -329,6 +362,10 @@ fn sweep_into(root: &Path, kept: &mut Kept, open_run: OpenRun) -> io::Result<()>
     }
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
+        if claim::is_placing(&entry.file_name()) {
+            claim::retire_placing(&entry.path(), held, kept);
+            continue;
+        }
         if let Err(why) = sweep_legacy(&entry, &boot, kept, open_run) {
             kept.not_retired(&entry.path(), &entry.path(), &why);
         }
@@ -548,20 +585,21 @@ mod tests {
     #[test]
     fn the_sweep_finishes_scratch_creation_and_removal_with_an_external_claim() {
         let root = tempfile::tempdir_in("/dev/shm").expect("root");
+        let held = RootLock::take(root.path()).expect("root lock");
         let run = root.path().join("interrupted");
-        claim::Claim::reserve(&run).expect("reserve before mkdir");
+        claim::Claim::reserve(&run, &held).expect("reserve before mkdir");
         let marker = claim::marker(&run).expect("marker");
         assert!(marker.is_file() && !run.exists());
         private(&run).expect("mkdir before binding");
-        sweep(root.path(), &mut Vec::new(), open_run).expect("repair startup");
+        sweep(&held, &mut Vec::new(), open_run).expect("repair startup");
         assert!(!run.exists() && !marker.exists());
 
-        let mut claim = claim::Claim::reserve(&run).expect("reserve again");
+        let mut claim = claim::Claim::reserve(&run, &held).expect("reserve again");
         private(&run).expect("mkdir");
-        claim.bind(&run).expect("bind");
+        claim.bind(&run, &held).expect("bind");
         std::fs::remove_dir(&run).expect("interrupted after rmdir");
         assert!(marker.is_file());
-        sweep(root.path(), &mut Vec::new(), open_run).expect("repair retirement");
+        sweep(&held, &mut Vec::new(), open_run).expect("repair retirement");
         assert!(!marker.exists());
     }
 }

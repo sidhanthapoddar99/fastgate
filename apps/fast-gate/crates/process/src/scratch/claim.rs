@@ -1,14 +1,18 @@
 //! An external claim stays in the root through mkdir, producer use, and directory removal.
 //! The root lock serializes publishing and sweeping the claim.
 
-use super::check_private;
+use super::{Kept, RootLock, check_private};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 pub(super) const PREFIX: &str = ".claim-";
+/// The name a replacement marker has between its link and its rename over the marker.
+const PLACING: &str = ".placing-";
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
@@ -24,7 +28,7 @@ pub(super) struct Claim {
 }
 
 impl Claim {
-    pub(super) fn reserve(path: &Path) -> io::Result<Self> {
+    pub(super) fn reserve(path: &Path, held: &RootLock) -> io::Result<Self> {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -39,32 +43,43 @@ impl Claim {
             name: name.to_owned(),
             phase: Phase::Reserved,
         };
-        claim.publish(path)?;
+        claim.publish(path, held)?;
         Ok(claim)
     }
 
-    pub(super) fn bind(&mut self, path: &Path) -> io::Result<()> {
+    pub(super) fn bind(&mut self, path: &Path, held: &RootLock) -> io::Result<()> {
         let meta = path.symlink_metadata()?;
         check_private(path)?;
         self.phase = Phase::Bound {
             device: meta.dev(),
             inode: meta.ino(),
         };
-        self.publish(path)
+        self.publish(path, held)
     }
 
-    fn publish(&self, path: &Path) -> io::Result<()> {
+    /// Writes the marker while `held` locks the root. The content goes into a file with no name,
+    /// opened only for writing, so a placement the kernel refuses to open, or a writer that dies
+    /// before the link, leaves nothing in the root. A new marker is linked where none may exist;
+    /// a replacement needs a name to be renamed over the marker whole, and has one only after its
+    /// content is complete.
+    fn publish(&self, path: &Path, held: &RootLock) -> io::Result<()> {
+        let root = parent(path)?;
+        held.covers(root)?;
         let marker = marker(path)?;
-        let mut tmp = tempfile::Builder::new()
-            .prefix(".placing-")
-            .tempfile_in(parent(path)?)?;
-        serde_json::to_writer(tmp.as_file_mut(), self)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_TMPFILE | libc::O_NOFOLLOW)
+            .open(root)?;
+        serde_json::to_writer(&mut file, self)?;
         match self.phase {
-            Phase::Reserved => tmp.persist_noclobber(marker),
-            Phase::Bound { .. } => tmp.persist(marker),
+            Phase::Reserved => link(&file, &marker),
+            Phase::Bound { .. } => tempfile::Builder::new()
+                .prefix(PLACING)
+                .make_in(root, |name| link(&file, name))?
+                .persist(&marker)
+                .map_err(|e| e.error),
         }
-        .map_err(|e| e.error)?;
-        Ok(())
     }
 
     pub(super) fn read(path: &Path) -> io::Result<Option<Self>> {
@@ -114,6 +129,46 @@ impl Claim {
     }
 }
 
+/// Gives the unnamed `file` the name `to`, which must not exist yet.
+fn link(file: &File, to: &Path) -> io::Result<()> {
+    let from = format!("/proc/self/fd/{}", file.as_raw_fd());
+    rustix::fs::linkat(
+        rustix::fs::CWD,
+        from.as_str(),
+        rustix::fs::CWD,
+        to,
+        rustix::fs::AtFlags::SYMLINK_FOLLOW,
+    )
+    .map_err(io::Error::from)
+}
+
+pub(super) fn is_placing(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(PLACING.as_bytes())
+}
+
+/// Removes the `.placing-` file at `path`. Every placement holds the root lock while its file has
+/// a name, and the sweep holds that lock now, so the file's writer is gone and nothing reads it.
+/// Only a regular file of this user is removed; anything else is kept and counted, never touched.
+pub(super) fn retire_placing(path: &Path, held: &RootLock, kept: &mut Kept) {
+    let why = match parent(path).and_then(|root| held.covers(root)) {
+        Err(e) => format!("could not be proved left: {e}"),
+        Ok(()) => match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() && meta.uid() == rustix::process::geteuid().as_raw() => {
+                match fs::remove_file(path) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                        format!("could not be removed: {e}")
+                    }
+                    _ => return,
+                }
+            }
+            Ok(_) => "not a file a placement writes".to_owned(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+            Err(e) => format!("could not be read: {e}"),
+        },
+    };
+    kept.placement(path, why);
+}
+
 fn valid(name: &str) -> bool {
     let mut components = Path::new(name).components();
     matches!(components.next(), Some(Component::Normal(part)) if part == name)
@@ -144,3 +199,6 @@ fn remove_empty(path: &Path) -> io::Result<()> {
     fs::remove_dir(path)?;
     release(path)
 }
+
+#[cfg(test)]
+mod tests;

@@ -39,9 +39,13 @@ impl Inert {
     }
 }
 
-/// Every kept run with the order the sweep met it, how it is told and why.
+/// What one sweep kept: every run, with the order the sweep met it, how it is told and why; and
+/// every `.placing-` entry it could not remove, with why, in the order met.
 #[derive(Default)]
-pub(super) struct Kept(BTreeMap<String, (usize, Class, String)>);
+pub(super) struct Kept {
+    runs: BTreeMap<String, (usize, Class, String)>,
+    placements: Vec<(String, String)>,
+}
 
 impl Kept {
     /// `run` stays because `record` in it, or the run folder itself when `record` is `run`, could
@@ -72,10 +76,15 @@ impl Kept {
         self.add(run, Class::Inert(Inert::Unclaimed), reason);
     }
 
+    /// The `.placing-` entry at `path` stays, for `why`.
+    pub(super) fn placement(&mut self, path: &Path, why: String) {
+        self.placements.push((file_name(path), why));
+    }
+
     fn add(&mut self, run: &Path, class: Class, reason: String) {
-        let order = self.0.len();
+        let order = self.runs.len();
         let entry = self
-            .0
+            .runs
             .entry(file_name(run))
             .or_insert((order, class, reason.clone()));
         if class < entry.1 {
@@ -84,12 +93,12 @@ impl Kept {
     }
 
     /// The sweep's warnings: first one naming every run whose processes may still run, then one
-    /// for the rest, which names each run it could not check and counts each harmless kind. None
-    /// when the sweep kept nothing.
+    /// for the rest, which names each run it could not check and counts each harmless kind and
+    /// each reason a `.placing-` entry stayed. None when the sweep kept nothing.
     pub(super) fn report(self, root: &Path) -> Vec<Diagnostic> {
-        let mut runs: Vec<_> = self.0.into_iter().collect();
+        let mut runs: Vec<_> = self.runs.into_iter().collect();
         runs.sort_by_key(|(_, (order, ..))| *order);
-        [live(&runs, root), rest(&runs, root)]
+        [live(&runs, root), rest(&runs, &self.placements, root)]
             .into_iter()
             .flatten()
             .collect()
@@ -121,30 +130,84 @@ fn live(runs: &Runs, root: &Path) -> Option<Diagnostic> {
     Some(told(&cause).note("The next sweep will retry retirement."))
 }
 
-fn rest(runs: &Runs, root: &Path) -> Option<Diagnostic> {
+fn rest(runs: &Runs, placements: &[(String, String)], root: &Path) -> Option<Diagnostic> {
     let unchecked = named(runs, Class::Unchecked);
+    let inert = inert(runs);
+    let total = unchecked.len() + inert.values().map(Vec::len).sum::<usize>();
+    let mut kept = Vec::new();
+    if total > 0 {
+        kept.push(format!("{} it could not retire", count(total)));
+    }
+    if !placements.is_empty() {
+        kept.push(format!("{} it could not remove", entries(placements.len())));
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    let mut parts = unchecked.clone();
+    parts.extend(
+        inert
+            .iter()
+            .map(|(kind, runs)| grouped(&format!("run `{}`", runs[0]), runs.len(), kind.what())),
+    );
+    parts.extend(
+        by_reason(placements)
+            .into_iter()
+            .map(|(why, names)| grouped(&format!("`{}`", names[0]), names.len(), why)),
+    );
+    let cause = format!(
+        "scratch at {} kept {}: {}",
+        root.display(),
+        kept.join(" and "),
+        parts.join("; ")
+    );
+    let warning = notes(told(&cause), !unchecked.is_empty(), &inert);
+    Some(match placements.is_empty() {
+        true => warning,
+        false => warning.note(
+            "A `.placing-` entry holds no claim and no process. The sweep removes only a regular \
+             file of this user, under the lock every placement holds, and touches nothing else.",
+        ),
+    })
+}
+
+/// The runs of each harmless kind, in the order the sweep met them.
+fn inert(runs: &Runs) -> BTreeMap<Inert, Vec<&String>> {
     let mut inert: BTreeMap<Inert, Vec<&String>> = BTreeMap::new();
     for (run, (_, class, _)) in runs {
         if let Class::Inert(kind) = class {
             inert.entry(*kind).or_default().push(run);
         }
     }
-    let total = unchecked.len() + inert.values().map(Vec::len).sum::<usize>();
-    if total == 0 {
-        return None;
+    inert
+}
+
+/// `first`, then how many more share `what`.
+fn grouped(first: &str, all: usize, what: &str) -> String {
+    match all - 1 {
+        0 => format!("{first}: {what}"),
+        more => format!("{first} and {more} more: {what}"),
     }
-    let mut parts = unchecked.clone();
-    parts.extend(inert.iter().map(|(kind, runs)| match runs.len() - 1 {
-        0 => format!("run `{}`: {}", runs[0], kind.what()),
-        more => format!("run `{}` and {more} more: {}", runs[0], kind.what()),
-    }));
-    let cause = format!(
-        "scratch at {} kept {} it could not retire: {}",
-        root.display(),
-        count(total),
-        parts.join("; ")
-    );
-    Some(notes(told(&cause), !unchecked.is_empty(), &inert))
+}
+
+/// The `.placing-` entries by reason, each reason once, in the order first met.
+fn by_reason(placements: &[(String, String)]) -> Vec<(&str, Vec<&str>)> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (name, why) in placements {
+        match groups.iter_mut().find(|(seen, _)| seen == why) {
+            Some((_, names)) => names.push(name),
+            None => groups.push((why, vec![name])),
+        }
+    }
+    groups
+}
+
+fn entries(placements: usize) -> String {
+    if placements == 1 {
+        "1 placement entry".to_owned()
+    } else {
+        format!("{placements} placement entries")
+    }
 }
 
 fn count(runs: usize) -> String {
@@ -322,6 +385,33 @@ mod tests {
             warnings[0]
                 .cause
                 .contains("kept 1 run whose processes may still run: run `one`")
+        );
+    }
+
+    #[test]
+    fn placing_entries_are_counted_by_reason_beside_the_runs() {
+        let root = Path::new("/scratch");
+        let mut kept = Kept::default();
+        keep(&mut kept, root, "old", Kind::OldShape, "invalid");
+        for name in [".placing-a", ".placing-b"] {
+            kept.placement(&root.join(name), "not a file a placement writes".into());
+        }
+        let denied = "could not be removed: Permission denied (os error 13)";
+        kept.placement(&root.join(".placing-c"), denied.into());
+        let warnings = kept.report(root);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].cause,
+            "scratch at /scratch kept 1 run it could not retire and 3 placement entries it could \
+             not remove: run `old`: a slice an older fast-gate named and never confirmed; \
+             `.placing-a` and 1 more: not a file a placement writes; `.placing-c`: could not be \
+             removed: Permission denied (os error 13)"
+        );
+        assert!(
+            warnings[0]
+                .notes
+                .iter()
+                .any(|note| note.contains("`.placing-` entry holds no claim"))
         );
     }
 
