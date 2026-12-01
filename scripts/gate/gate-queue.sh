@@ -5,6 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
+source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
 
 usage() { print_help "gate-queue" "run heavy work under the local pin or the legacy lid" \
   'gate-queue run|legacy [--in CHECKOUT] -- COMMAND [ARG…]
@@ -18,10 +19,11 @@ usage() { print_help "gate-queue" "run heavy work under the local pin or the leg
 legacy  explicitly run once under the old lock and lid after checking other heavy work is retired.
 trial   use an explicit staged pin and resource profile for a proof. Leaves activation unchanged.
 pin     build and stage the tracked tree of an exact landed main commit.
-activate|deactivate  the lead changes the route after the machine drains. Both refuse when a guard is busy.
+activate    the lead enables a staged pin after the guards and pending-run check pass.
+deactivate  pause new queued runs and wait for admitted work to settle before returning to legacy.
 settle  archive the exact run after verifying its terminal receipt. For an incomplete receipt,
         use --not-launched to check the payload marker, queue snapshot and systemd units for that ID.
-status  print the active pin, when set, and any unresolved run IDs." \
+status  print the current route and any unresolved run IDs." \
   "Workers in a verified enclosing scope reuse it. A red run, interrupt, or unresolved launch never replays automatically."; }
 
 command="${1:-help}"
@@ -32,7 +34,9 @@ case "$command" in
   status)
     (( $# == 0 )) || die "gate-queue status takes no arguments"
     fg_queue_open_state
-    if [[ -e $FG_QUEUE_STATE/active || -L $FG_QUEUE_STATE/active ]]; then
+    if fg_queue_is_draining; then
+      say "deactivation is draining. Queued admissions are paused."
+    elif fg_queue_has_active; then
       fg_queue_active_pin || fg_queue_unavailable "the active pin record is invalid"
       say "active pin: $FG_QUEUE_BINARY"
     else

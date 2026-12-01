@@ -1,155 +1,8 @@
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { access, appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { activationFloor, fixtureCheckout, fixtureEnv, fixtureGit } from "./fixture-env";
-
-const root = resolve(import.meta.dir, "../../..");
-const ctl = join(root, "ctl");
-const commit = "a".repeat(40);
-const key = `0.1.63-${commit}`;
-const idle = JSON.stringify({ ok: true, queue: { running: [], waiting: [], damaged: [] } });
-
-type Fixture = Awaited<ReturnType<typeof createFixture>>;
-
-async function createFixture() {
-  const home = await mkdtemp(join(tmpdir(), "fg-gate-rollout-"));
-  const tools = join(home, "bin");
-  const state = join(home, ".local", "state", "fast-gate-dev");
-  const pin = join(state, "pins", key);
-  const fullLock = join(home, ".cache", "fast-gate-agent", "full-suite.lock");
-  const gateLock = join(home, "ctl-gate.lock");
-  await mkdir(tools);
-  await mkdir(pin, { recursive: true, mode: 0o700 });
-  await mkdir(join(state, "pending"), { mode: 0o700 });
-  await mkdir(join(state, "receipts"), { mode: 0o700 });
-  await mkdir(resolve(fullLock, ".."), { recursive: true });
-  await writeFile(join(state, "mode.lock"), "", { mode: 0o600 });
-
-  async function script(tool: string, body: string) {
-    const contents = "#!/bin/bash\nset -eu\n" + body + "\n";
-    await writeFile(tool, contents, { mode: 0o500 });
-    return contents;
-  }
-
-  await script(join(tools, "getent"), `
-    if [[ $1 == passwd && $2 == "$EUID" ]]; then
-      printf 'fixture:x:%s:%s::%s:/bin/bash\\n' "$EUID" "$(id -g)" "$FG_FIXTURE"
-    else
-      exec /usr/bin/getent "$@"
-    fi
-  `);
-  await script(join(tools, "cargo"), `
-    touch "$FG_FIXTURE/cargo-ran"
-    if [[ $FG_PIN_SCENARIO == hold-legacy ]]; then
-      until [[ -e $FG_FIXTURE/release ]]; do sleep .05; done
-    fi
-  `);
-  await script(join(tools, "systemctl"), '[[ $* == "--user list-units "* ]]; cat "$FG_FIXTURE/units"');
-  // Exercise the wrapper and its inherited locks inside the test rung's lid.
-  await script(join(tools, "systemd-run"), 'while [[ $1 != -- ]]; do shift; done; shift; exec "$@"');
-  await writeFile(join(home, "units"), "");
-  await writeFile(join(home, "queue.json"), idle);
-  const binary = join(pin, "binary");
-  const contents = await script(binary, `
-    if [[ $1 == --version ]]; then echo "fast-gate 0.1.63"; exit; fi
-    [[ $1 == queue ]]
-    if [[ $2 == --json ]]; then cat "$FG_FIXTURE/queue.json"; exit; fi
-    [[ $2 == exec && $4 == --run ]]
-    case "$FG_PIN_SCENARIO" in
-      refuse)
-        echo '{"exit_code":2,"diagnostics":[{"rendered":"the ask cannot fit"}]}'
-        exit 2 ;;
-      crash) exit 70 ;;
-      not-run)
-        printf '{"exit_code":130,"exec":{"run":"%s","ended":"not-run","exit_code":null}}\\n' "$5"
-        exit 130 ;;
-      false-pass)
-        printf '{"exit_code":0,"exec":{"run":"%s","ended":"exited","exit_code":0}}\\n' "$5"
-        exit 0 ;;
-      live-output)
-        output_dir="$FASTGATE_HOME/queue/v1/output"
-        output="$output_dir/$5+fixture.log"
-        mkdir -p -- "$output_dir"
-        touch "$FG_FIXTURE/.local/state/fast-gate-dev/pending/$5/payload-start"
-        printf 'first output\\n' > "$output"
-        until [[ -e $FG_FIXTURE/release ]]; do sleep .05; done
-        printf 'last output\\n' >> "$output"
-        jq -n --arg run "$5" --arg output "$output" \
-          '{exit_code:0,exec:{run:$run,ended:"exited",exit_code:0,output:$output}}' ;;
-      gate-retired|gate-green)
-        run=$5
-        output_dir="$FASTGATE_HOME/queue/v1/output"
-        mkdir -p -- "$output_dir"
-        output="$output_dir/$run+fixture.log"
-        while [[ $1 != -- ]]; do shift; done; shift
-        "$@" > "$output" 2>&1
-        if [[ $FG_PIN_SCENARIO == gate-retired ]]; then
-          jq -n --arg run "$run" --arg output "$output" \
-            '{exit_code:3,exec:{run:$run,ended:"retired",exit_code:null,output:$output}}'
-          exit 3
-        fi
-        jq -n --arg run "$run" --arg output "$output" \
-          '{exit_code:0,exec:{run:$run,ended:"exited",exit_code:0,output:$output}}' ;;
-      wait)
-        trap 'exit 130' INT
-        printf '%s\\n' "$5" > "$FG_FIXTURE/waiting"
-        while :; do sleep 1; done ;;
-      *) exit 99 ;;
-    esac
-  `);
-  const digest = createHash("sha256").update(contents).digest("hex");
-  await writeFile(join(pin, "source"), `0.1.63 ${commit} ${digest}\n`, { mode: 0o600 });
-  return { home, tools, state, gateLock, fullLock, binary };
-}
-
-function spawn(fixture: Fixture, args: string[], scenario = "", cwd = root) {
-  return Bun.spawn(args, {
-    cwd,
-    env: {
-      ...fixtureEnv(),
-      PATH: `${fixture.tools}:${process.env.PATH}`,
-      FG_FIXTURE: fixture.home,
-      FG_PIN_SCENARIO: scenario,
-      FASTGATE_HOME: join(fixture.home, "fastgate"),
-      WORKTREE_ONLY: "0",
-      GATE_LOCK_FILE: fixture.gateLock,
-      TEST_MEMORY: "256M",
-      CARGO_BUILD_JOBS: "1",
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-}
-
-async function outcome(child: ReturnType<typeof spawn>) {
-  const [out, err, code] = await Promise.all([
-    new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
-  ]);
-  return { out, err, code };
-}
-
-function tryTrial(fixture: Fixture, scenario: string, command: string[] = []) {
-  return spawn(fixture, [...command, ctl, "gate-queue", "trial", key, "1", "256", "--", "false"], scenario);
-}
-
-async function withFixture(run: (fixture: Fixture) => Promise<void>) {
-  const fixture = await createFixture();
-  try {
-    await run(fixture);
-  } finally {
-    await rm(fixture.home, { recursive: true, force: true });
-  }
-}
-
-async function waitForMarker(path: string) {
-  const deadline = performance.now() + 5_000;
-  while (!await access(path).then(() => true, () => false)) {
-    if (performance.now() >= deadline) throw new Error(`timed out waiting for ${path}`);
-    await Bun.sleep(10);
-  }
-}
+import { access, appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { activationFloor, fixtureCheckout, fixtureGit } from "./fixture-env";
+import { ctl, idle, key, outcome, root, spawn, tryTrial, waitForMarker, withFixture, type Fixture } from "./rollout-fixture";
 
 test("plain ctl test respects the pending-run fence", () => withFixture(async (fixture) => {
   await mkdir(join(fixture.state, "pending", "ctl-Abc01234"));
@@ -249,11 +102,19 @@ test("a refused queued gate cannot cache the green ladder it ran", () => withFix
   const refused = await gate("gate-retired");
   expect(refused.code, refused.err).toBe(3);
   expect(refused.out).toContain("gate --all green");
+  expect(refused.err).toContain("cap: check `ctl gate --memory` or `TEST_MEMORY`");
   const cache = join(repo, ".git", "ctl-gate-green");
   expect(await readdir(cache).catch(() => [])).toEqual([]);
+  await writeFile(join(hooks, "test.sh"), "exit 1\n");
+  const red = await gate("gate-red");
+  expect(red.code, red.err).toBe(1);
+  expect(await readdir(cache).catch(() => [])).toEqual([]);
+  await writeFile(join(hooks, "test.sh"), 'printf "test\\n" >> "$FG_FIXTURE/ran"\n');
   const green = await gate("gate-green");
   expect(green.code, green.out + green.err).toBe(0);
-  expect(await readFile(join(fixture.home, "ran"), "utf8")).toBe("lint\ntypecheck\ntest\ncheck\n".repeat(2));
+  expect(await readFile(join(fixture.home, "ran"), "utf8")).toBe(
+    "lint\ntypecheck\ntest\ncheck\nlint\ntypecheck\nlint\ntypecheck\ntest\ncheck\n",
+  );
   expect(await readdir(cache)).toHaveLength(5);
   const reuse = await outcome(spawn(fixture, [join(repo, "ctl"), "gate", "--all"], "", repo));
   expect(reuse.out).toContain("already green on this tree");

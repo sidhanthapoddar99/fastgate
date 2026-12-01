@@ -74,7 +74,7 @@ gate_receipt_write() {
 }
 
 gate_receipt_publish() {
-  local staging=$1 scope=$2 dir file name tmp
+  local staging=$1 dir file name tmp
   local hash='([a-f0-9]{40}|[a-f0-9]{64})'
   [[ -d $staging && -O $staging && ! -L $staging ]] || return 1
   dir=$(gate_receipt_dir) && mkdir -p -- "$dir" || return 1
@@ -83,7 +83,6 @@ gate_receipt_publish() {
     name=${file##*/}
     [[ $name =~ ^$hash\.($hash|all)\.(merge-)?(all|static|dynamic|rung-[a-z]+-[a-f0-9]{12})$ ]] &&
       [[ -f $file && -O $file && ! -L $file ]] || return 1
-    if [[ $scope == rungs && ! $name =~ \.(merge-)?rung- ]]; then continue; fi
     tmp=$(mktemp "$dir/.queued-XXXXXXXX") || return 1
     if ! cp -- "$file" "$tmp" || ! mv -T -- "$tmp" "$dir/$name"; then
       rm -f -- "$tmp"

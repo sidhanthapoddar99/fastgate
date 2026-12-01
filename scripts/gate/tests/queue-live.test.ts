@@ -54,6 +54,7 @@ function launch(argv: string[], cwd = root) {
       ...fixtureEnv(),
       PATH: `${join(home, "bin")}:${process.env.PATH}`,
       FG_GATE_FIXTURE_HOME: home,
+      MISE_TRUSTED_CONFIG_PATHS: cwd === join(home, "checkout") ? cwd : process.env.MISE_TRUSTED_CONFIG_PATHS,
       GATE_LOCK_FILE: join(home, "ctl-gate.lock"),
       WORKTREE_ONLY: "0",
       TEST_MEMORY: "256M",
@@ -234,8 +235,12 @@ live("the live queue fences legacy and exact cancellation retires the job", asyn
   );
   try {
     const id = (await waitFor(() => marker(ready), "the cancellable payload")).trim();
-    const exclusive = await launch(["flock", "-n", "-x", join(state, "mode.lock"), "true"]);
-    expect(exclusive.code).toBe(1);
+    for (const lock of [
+      join(state, "mode.lock"), join(home, ".cache", "fast-gate-agent", "full-suite.lock"), join(home, "ctl-gate.lock"),
+    ]) {
+      const exclusive = await launch(["flock", "-n", "-x", lock, "true"]);
+      expect(exclusive.code, lock).toBe(1);
+    }
     const cancel = await launch([binary, "queue", "cancel", id, "--json"]);
     expect(cancel.code).toBe(0);
     expect(JSON.parse(cancel.out).cancel[0].run).toBe(id);
@@ -254,11 +259,29 @@ live("the live queue fences legacy and exact cancellation retires the job", asyn
 live("a staged pin serves an ordinary CTL test rung while active, then deactivates", async () => {
   const checkout = await fixtureCheckout(root, join(home, "checkout"));
   const entry = join(checkout, "ctl");
+  const worker = join(checkout, "scripts", "test", "gate-queue.sh");
+  const contents = await readFile(worker, "utf8");
+  if (!contents.includes("\nexec bun ")) throw new Error("could not find the fixture's test entry");
+  await writeFile(worker, contents.replace("\nexec bun ", [
+    "",
+    ': > "$FG_GATE_FIXTURE_HOME/active-ready"',
+    'while [[ ! -e $FG_GATE_FIXTURE_HOME/active-release ]]; do sleep .05; done',
+    "exec bun ",
+  ].join("\n")));
   const active = await launch([entry, "gate-queue", "activate", key!, "1", "256"], checkout);
   expect(active.code, active.err).toBe(0);
+  const job = launch([entry, "test", "gate-queue"], checkout);
+  let drain: ReturnType<typeof launch> | undefined;
   let run = "";
   try {
-    const result = await launch([entry, "test", "gate-queue"], checkout);
+    await waitFor(() => marker(join(home, "active-ready")), "the active CTL test worker");
+    drain = launch([entry, "gate-queue", "deactivate"], checkout);
+    await waitFor(() => marker(join(state, "draining")), "the deactivation record");
+    const refused = await trial(checkout, "false");
+    expect(refused.code, refused.err).toBe(3);
+    expect(refused.err).toContain("deactivation is draining");
+    await writeFile(join(home, "active-release"), "");
+    const result = await job;
     expect(result.code, result.out + result.err).toBe(0);
     expect(result.out).toContain("queued output arrives before exit");
     expect(result.out).toContain("tests passed");
@@ -272,10 +295,12 @@ live("a staged pin serves an ordinary CTL test rung while active, then deactivat
     });
     run = receipt.exec.run;
   } finally {
-    const legacy = await launch([entry, "gate-queue", "deactivate"], checkout);
+    await writeFile(join(home, "active-release"), "");
+    await job;
+    const legacy = await (drain ?? launch([entry, "gate-queue", "deactivate"], checkout));
     expect(legacy.code, legacy.err).toBe(0);
     const status = await launch([entry, "gate-queue", "status"], checkout);
     expect(status.out.trim()).toBe("legacy is the default");
   }
   console.log(`Active test ${run} exited 0 with zero processes left, then the fixture deactivated.`);
-}, 45_000);
+}, 65_000);

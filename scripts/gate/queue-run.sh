@@ -7,6 +7,7 @@ source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
+source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
 source "$CTL_ROOT/scripts/gate/_queue-output.sh"
 source "$CTL_ROOT/scripts/gate/_queue-receipt.sh"
 source "$CTL_ROOT/scripts/gate/_queue-slots.sh"
@@ -17,14 +18,8 @@ run_wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 fg_queue_open_state
 
 fg_queue_run() {
-  local route=$1 label=$2 worktree=$3
-  shift 3
-  if [[ $route == active ]]; then
-    fg_queue_active_pin || fg_queue_unavailable "the active pin is unavailable. After checking retirement, use ctl gate-queue legacy"
-  else
-    fg_queue_profile "$1" "$2" "$3" || fg_queue_unavailable "the trial pin or resource profile is invalid"
-    shift 3
-  fi
+  local label=$1 worktree=$2
+  shift 2
   [[ $1 == -- ]] || fg_queue_unavailable "expected -- followed by a command"
   shift
   (( $# )) || fg_queue_unavailable "the queue job has no command"
@@ -40,10 +35,16 @@ fg_queue_run() {
     (( build >= 1 )) || build=1
   fi
   [[ $build =~ ^[1-9][0-9]{0,3}$ ]] || fg_queue_unavailable "the compiler job limit must be positive"
-  (( width <= build )) || width=$build
   [[ -n $tests ]] || tests=$width
   [[ $tests =~ ^[1-9][0-9]{0,4}$ ]] || fg_queue_unavailable "RUST_TEST_THREADS must be positive"
   gate_checkout_busy_take "$worktree"
+  fg_queue_legacy_fence -s
+  fg_queue_execute "$label" "$worktree" "$memory" "$width" "$build" "$tests" "$@"
+}
+
+fg_queue_execute() {
+  local label=$1 worktree=$2 memory=$3 width=$4 build=$5 tests=$6
+  shift 6
   local staged session id rc=0 interrupted=0 parent=$BASHPID reader=""
   staged=$(mktemp -d "$FG_QUEUE_STATE/ctl-XXXXXXXX") ||
     fg_queue_unavailable "cannot register the queue invocation"
@@ -75,6 +76,11 @@ fg_queue_run() {
 
 fg_queue_activate() {
   [[ $# == 3 ]] || fg_queue_unavailable "activate needs a pin, thread ceiling and memory in MiB"
+  fg_queue_transition_take
+  fg_queue_require_accepting
+  fg_queue_mode_take -n -x
+  fg_queue_require_drained
+  fg_queue_legacy_fence -x
   fg_queue_profile "$@" || fg_queue_unavailable "the proposed pin and resource profile are invalid"
   wt_init
   if [[ -d $WT_DIR ]]; then wt_lock; fi
@@ -88,14 +94,9 @@ fg_queue_activate() {
   say "activated $1 at up to $2 threads and $3 MiB"
 }
 
-fg_queue_mode_take() {
-  # Keep the lock through the pin or legacy scope, even if its outer shell exits.
-  exec {mode_fd}>>"$FG_QUEUE_STATE/mode.lock" || fg_queue_unavailable "cannot open the mode interlock"
-  flock "$@" "$mode_fd" || fg_queue_unavailable "the mode interlock is busy"
-}
-
 fg_queue_start_legacy() {
   local lock
+  fg_queue_require_accepting
   fg_queue_require_drained
   lock=$(fg_queue_legacy_lock) || exit 3
   export FG_CTL_MODE_FD="$mode_fd"
@@ -105,42 +106,33 @@ fg_queue_start_legacy() {
 fg_queue_auto() {
   local label=$1 worktree=$2
   shift 2
-  fg_queue_mode_take -s
-  if [[ -e $FG_QUEUE_STATE/active || -L $FG_QUEUE_STATE/active ]]; then
+  fg_queue_admission_take
+  if fg_queue_has_active; then
     [[ $worktree == "$CTL_ROOT" ]] ||
       fg_queue_unavailable "run queued work from its own CTL checkout. Use an explicit trial to qualify another checkout"
-    fg_queue_run active "$label" "$worktree" "$@"
+    if ! fg_queue_active_pin; then
+      fg_queue_require_accepting
+      fg_queue_unavailable "the active pin is unavailable. After checking retirement, use ctl gate-queue legacy"
+    fi
+    fg_queue_run "$label" "$worktree" "$@"
   fi
+  fg_queue_require_accepting
   exec {mode_fd}>&-
   fg_queue_mode_take -x
   # Activation can win while we switch from a shared lock to an exclusive lock.
-  if [[ -e $FG_QUEUE_STATE/active || -L $FG_QUEUE_STATE/active ]]; then
+  if fg_queue_has_active; then
     exec {mode_fd}>&-
     exec bash "$run_wrapper" auto "$label" "$worktree" "$@"
   fi
   fg_queue_start_legacy "$worktree" "$@"
 }
 
-fg_queue_change_mode() {
-  local action=$1 legacy_lock legacy_fd
-  shift
-  fg_queue_mode_take -n -x
-  fg_queue_require_drained
-  # Check work using the pre-queue guards as well.
-  legacy_lock=$(fg_queue_legacy_lock) || exit 3
-  exec {legacy_fd}>>"$legacy_lock" || fg_queue_unavailable "cannot open the legacy lock"
-  flock -n -x "$legacy_fd" || fg_queue_unavailable "the legacy heavy lock is busy"
-  gate_lock_open
-  flock -n -x "$GATE_LOCK_FD" || fg_queue_unavailable "the legacy gate is busy"
-  if [[ $action == activate ]]; then
-    fg_queue_activate "$@"
-  elif [[ ! -e $FG_QUEUE_STATE/active && ! -L $FG_QUEUE_STATE/active ]]; then
-    say "legacy is the default"
-  else
-    fg_queue_file "$FG_QUEUE_STATE/active" || fg_queue_unavailable "the active pin record is untrusted"
-    rm -- "$FG_QUEUE_STATE/active"
-    say "legacy is the default"
-  fi
+fg_queue_trial() {
+  local label=$1 worktree=$2
+  shift 2
+  fg_queue_admission_take
+  fg_queue_profile "$1" "$2" "$3" || fg_queue_unavailable "the trial pin or resource profile is invalid"
+  fg_queue_run "$label" "$worktree" "${@:4}"
 }
 
 case "${1:-}" in
@@ -151,11 +143,11 @@ case "${1:-}" in
   trial)
     shift
     fg_queue_refuse_outer_lock
-    fg_queue_mode_take -s
-    fg_queue_run trial "$@" ;;
+    fg_queue_trial "$@" ;;
   legacy)
     shift
     fg_queue_refuse_outer_lock
+    fg_queue_require_accepting
     fg_queue_mode_take -x
     fg_queue_start_legacy "$@" ;;
   legacy-body)
@@ -166,7 +158,10 @@ case "${1:-}" in
     fg_queue_refuse_outer_lock
     fg_queue_mode_take -x
     fg_queue_settle "$@" ;;
-  activate|deactivate)
-    fg_queue_change_mode "$@" ;;
+  activate)
+    shift
+    fg_queue_activate "$@" ;;
+  deactivate)
+    fg_queue_deactivate ;;
   *) fg_queue_unavailable "invalid wrapper invocation" ;;
 esac

@@ -7,4 +7,4 @@ source "$CTL_ROOT/scripts/gate/_queue.sh"
 
 fg_gate_worker gate-queue-test "${BASH_SOURCE[0]}"
 require_tools bun
-exec bun --no-env-file test ./scripts/gate/tests/queue.test.ts ./scripts/gate/tests/queue-rollout.test.ts
+exec bun --no-env-file test ./scripts/gate/tests/{queue,queue-rollout,queue-fence}.test.ts

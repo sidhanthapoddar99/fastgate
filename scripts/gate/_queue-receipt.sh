@@ -10,7 +10,8 @@ fg_queue_archive() {
 
 fg_queue_diagnostics() {
   if fg_queue_file "$1"; then
-    jq -r '.diagnostics[]?.rendered // empty' "$1" >&2 2>/dev/null || true
+    jq -r '.diagnostics[]?.rendered // empty |
+      sub("`fast-gate queue exec --memory`"; "`ctl gate --memory` or `TEST_MEMORY`")' "$1" >&2 2>/dev/null || true
   fi
 }
 
@@ -68,22 +69,19 @@ fg_queue_started_exit() {
   if (( exit_code == 0 )); then
     jq -e '.exec.exit_code == 0 and .exec.signal == null' "$receipt" >/dev/null && (( rc == 0 )) ||
       fg_queue_unavailable "run $id supplied no passing payload verdict"
-    fg_queue_publish_gate_receipts "$session" all
-  elif (( exit_code == 1 && rc == 1 )) &&
-       jq -e '.exec.exit_code == 1 and .exec.signal == null' "$receipt" >/dev/null; then
-    fg_queue_publish_gate_receipts "$session" rungs
+    fg_queue_publish_gate_receipts "$session"
   fi
   say "· gate queue: run $id settled, exit $exit_code" >&2 || true
   exit "$exit_code"
 }
 
 fg_queue_publish_gate_receipts() {
-  local session=$1 scope=$2 worktree staging="$1/gate-receipts"
+  local session=$1 worktree staging="$1/gate-receipts"
   [[ -e $staging || -L $staging ]] || return 0
   if ! (fg_queue_file "$session/request" &&
         IFS= read -r worktree < "$session/request" &&
         [[ $worktree == /* ]] && cd -- "$worktree" &&
-        gate_receipt_publish "$staging" "$scope"); then
+        gate_receipt_publish "$staging"); then
     say "· gate queue: could not publish this run's staged gate receipts" >&2 || true
   fi
 }

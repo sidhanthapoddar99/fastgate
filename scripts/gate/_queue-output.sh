@@ -55,8 +55,10 @@ fg_queue_find_output() {
 fg_queue_follow_log() {
   local session=$1 parent=$2 follower=$BASHPID output inode bytes offset=0 log_fd log_source
   # The foreground wrapper, pin and pending record own liveness. A follower
-  # never keeps either of the caller's locks alive after it exits.
+  # never keeps the caller's locks alive after it exits.
   exec {mode_fd}>&-
+  exec {FG_QUEUE_HEAVY_FD}>&-
+  exec {GATE_LOCK_FD}>&-
   if [[ -v GATE_CHECKOUT_FD ]]; then exec {GATE_CHECKOUT_FD}>&-; fi
   output=$(fg_queue_find_output "$session" "$parent" "$follower") || return 0
   fg_queue_open_output "$output" || return 1

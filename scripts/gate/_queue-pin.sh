@@ -23,9 +23,13 @@ fg_queue_open_state() {
     mkdir -p -- "$FG_QUEUE_STATE/$dir"
     fg_queue_private_dir "$FG_QUEUE_STATE/$dir" || fg_queue_unavailable "untrusted directory $dir"
   done
-  local lock="$FG_QUEUE_STATE/mode.lock"
+  fg_queue_open_lock mode
+}
+
+fg_queue_open_lock() {
+  local lock="$FG_QUEUE_STATE/$1.lock"
   if [[ ! -e $lock && ! -L $lock ]]; then (set -o noclobber; : > "$lock") 2>/dev/null || true; fi
-  fg_queue_file "$lock" || fg_queue_unavailable "untrusted mode lock"
+  fg_queue_file "$lock" || fg_queue_unavailable "untrusted $1 lock"
 }
 
 fg_queue_pin() {
@@ -52,8 +56,10 @@ fg_queue_profile() {
 }
 
 fg_queue_active_pin() {
-  local key width memory extra
-  fg_queue_file "$FG_QUEUE_STATE/active" || return 1
-  IFS=' ' read -r key width memory extra < "$FG_QUEUE_STATE/active" || return 1
+  local key width memory extra record="$FG_QUEUE_STATE/active"
+  fg_queue_file "$record" || return 1
+  # Deactivation can move this record even while a reader holds mode.lock.
+  # After a successful open, the snapshot survives that rename.
+  { IFS=' ' read -r key width memory extra < "$record"; } 2>/dev/null || return 1
   [[ -z $extra ]] && fg_queue_profile "$key" "$width" "$memory"
 }

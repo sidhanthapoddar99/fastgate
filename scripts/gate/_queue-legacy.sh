@@ -20,6 +20,25 @@ fg_queue_legacy_lock() {
   printf '%s\n' "$lock"
 }
 
+fg_queue_fence_take() {
+  local mode=$1 fd=$2 name=$3 path=$4
+  if flock -n "$mode" "$fd"; then return; fi
+  [[ $mode == -s ]] || fg_queue_unavailable "$name is busy"
+  say "· gate queue: waiting for $name ($path)" >&2
+  flock -s "$fd" || fg_queue_unavailable "cannot take $name ($path)"
+}
+
+# Match legacy's lock order. The wrapper and its pin share both descriptors,
+# so dropping out of the outer shell alone cannot unfence the pin.
+fg_queue_legacy_fence() {
+  local mode=$1 lock
+  lock=$(fg_queue_legacy_lock) || exit 3
+  exec {FG_QUEUE_HEAVY_FD}>>"$lock" || fg_queue_unavailable "cannot open the legacy lock"
+  fg_queue_fence_take "$mode" "$FG_QUEUE_HEAVY_FD" "the legacy heavy lock" "$lock"
+  gate_lock_open
+  fg_queue_fence_take "$mode" "$GATE_LOCK_FD" "the legacy gate" "$GATE_LOCK_FILE"
+}
+
 # A flock -o parent keeps the lock even though none of its descriptors reaches
 # CTL. Match the held inode in the caller's process tree before joining the lock
 # order. Wait normally for locks held by unrelated processes.
