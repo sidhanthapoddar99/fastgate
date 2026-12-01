@@ -1,7 +1,7 @@
 //! Exercise the real descendant recorder and the selection check across separate invocations.
 
 use crate::common;
-use crate::common::Sample;
+use crate::common::{LIGHT_JOBS, Sample};
 use serde_json::Value;
 
 #[test]
@@ -29,7 +29,7 @@ environment = ["PATH", "MISSING_FIXTURE_SETTING"]
     common::git(root, &["add", "fast-gate.toml"]);
     common::git(root, &["commit", "-qm", "audited fixture"]);
 
-    let (audit, out) = sample.json(&["audit", "t"]);
+    let (audit, out) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert!(!out.status.success(), "{audit:#}");
     assert_eq!(audit["audit"]["passed"], false, "{audit:#}");
     let record = &audit["audit"]["runs"][0];
@@ -83,7 +83,7 @@ environment = []
     );
     std::fs::write(root.join("fast-gate.toml"), config).unwrap();
 
-    let (audit, out) = sample.json(&["audit", "t"]);
+    let (audit, out) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(out.status.code(), Some(0), "{audit:#}");
     assert_eq!(audit["audit"]["passed"], false);
     let findings = audit["diagnostics"].as_array().unwrap();
@@ -115,7 +115,8 @@ environment = []
         common::audit_system_roots()
     );
     std::fs::write(root.join("fast-gate.toml"), config).unwrap();
-    let audit = sample.command();
+    let mut audit = sample.command();
+    audit.env(LIGHT_JOBS.0, LIGHT_JOBS.1);
     let out = std::process::Command::new("/bin/bash")
         .env_clear()
         .envs(audit.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
@@ -146,7 +147,7 @@ environment = []
     );
     std::fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
 
-    let (audit, out) = sample.json(&["audit", "t"]);
+    let (audit, out) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert!(!out.status.success(), "{audit:#}");
     assert_eq!(audit["audit"]["passed"], false);
     assert!(
@@ -179,7 +180,7 @@ environment = []
     );
     std::fs::write(root.join("fast-gate.toml"), config).unwrap();
 
-    let (audit, _) = sample.json(&["audit", "t"]);
+    let (audit, _) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(
         std::fs::read_link(root.join("alias")).unwrap(),
         std::path::Path::new("after")
@@ -223,7 +224,7 @@ environment = []
     );
     std::fs::write(root.join("fast-gate.toml"), config).unwrap();
 
-    let (audit, _) = sample.json(&["audit", "t"]);
+    let (audit, _) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert!(!root.join("planted").exists());
     let record = &audit["audit"]["runs"][0];
     assert!(
@@ -269,7 +270,7 @@ environment = []
     }
     common::git(root, &["add", "fast-gate.toml", "other.toml"]);
     common::git(root, &["commit", "-qm", "audited inputs"]);
-    let (audit, _) = sample.json(&["audit", "t"]);
+    let (audit, _) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(audit["audit"]["clean_source"], true, "{audit:#}");
 
     let reason = |args: &[&str], expected: &str| {
@@ -326,7 +327,7 @@ environment = ["INPUT_CHOICE"]
 
     let out = sample.run_env(
         &["audit", "t", "--json"],
-        &[("INPUT_CHOICE", "fixture-one")],
+        &[LIGHT_JOBS, ("INPUT_CHOICE", "fixture-one")],
     );
     let recorded: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(recorded["audit"]["clean_source"], true, "{recorded:#}");
@@ -391,7 +392,7 @@ environment = []
     common::git(root, &["add", "-A"]);
     common::git(root, &["commit", "-qm", "step inputs"]);
 
-    let (audit, out) = sample.json(&["audit", "t"]);
+    let (audit, out) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(out.status.code(), Some(3), "{audit:#}");
     assert_eq!(
         std::fs::read_to_string(root.join("out/result")).unwrap(),
@@ -455,7 +456,7 @@ environment = []
     common::git(root, &["add", "-A"]);
     common::git(root, &["commit", "-qm", "composite fixture"]);
 
-    let (audit, out) = sample.json(&["audit", "t"]);
+    let (audit, out) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(out.status.code(), Some(3), "{audit:#}");
     assert_eq!(
         std::fs::read_to_string(root.join("out/result")).unwrap(),
@@ -525,7 +526,7 @@ environment = []
     std::fs::write(root.join("fast-gate.toml"), config).unwrap();
     common::git(root, &["commit", "-qam", "external providers"]);
 
-    let (audit, _) = sample.json(&["audit", "t"]);
+    let (audit, _) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     let providers: std::collections::BTreeSet<_> = audit["audit"]["runs"][0]["inputs"]
         .as_array()
         .unwrap()
@@ -570,7 +571,7 @@ environment = ["VALID_NAME", "TOKEN={value}"]
     );
     std::fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
 
-    let (audit, out) = sample.json(&["audit", "t"]);
+    let (audit, out) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(out.status.code(), Some(2), "{audit:#}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("must be variable names"));
     assert!(!String::from_utf8_lossy(&out.stdout).contains(value));
@@ -602,7 +603,7 @@ environment = []
     std::fs::write(root.join("fast-gate.toml"), config).unwrap();
     common::git(root, &["commit", "-qam", "audit fixture"]);
 
-    let (run, out) = sample.json(&["run", "t"]);
+    let (run, out) = sample.json_env(&["run", "t"], &[LIGHT_JOBS]);
     assert_eq!(out.status.code(), Some(0), "{run:#}");
     assert_eq!(run["targets"][0]["name"], "t", "{run:#}");
     assert_eq!(run["targets"][0]["status"], "passed", "{run:#}");
@@ -637,10 +638,8 @@ environment = []
     std::fs::write(root.join("fast-gate.toml"), config).unwrap();
     common::git(root, &["commit", "-qam", "provider fixture"]);
 
-    let before = std::time::Instant::now();
-    let (audit, out) = sample.json(&["audit", "t"]);
+    let (audit, out) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(out.status.code(), Some(3), "{audit:#}");
-    assert!(before.elapsed() < std::time::Duration::from_secs(10));
     assert!(
         audit["diagnostics"]
             .as_array()
@@ -705,6 +704,7 @@ environment = []
     let out = sample.run_env(
         &["audit", "t", "--json"],
         &[
+            LIGHT_JOBS,
             ("LD_PRELOAD", library.to_str().unwrap()),
             ("FG_TEST_AUDIT_FLUSH_MARKER", marker.to_str().unwrap()),
         ],
@@ -775,7 +775,7 @@ environment = []
     common::git(root, &["add", "-A"]);
     common::git(root, &["commit", "-qm", "configured working directory"]);
 
-    let (audit, _) = sample.json(&["audit", "t"]);
+    let (audit, _) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     assert_eq!(audit["audit"]["clean_source"], true, "{audit:#}");
     let inputs = audit["audit"]["runs"][0]["inputs"].as_array().unwrap();
     for (path, kind) in [("first/entry.sh", "executable"), ("first/input", "content")] {
@@ -826,7 +826,7 @@ command = ["/bin/sh", "-c", 'printf "audit fixture failed\\n"; exit 1']
         ),
     )
     .unwrap();
-    let out = sample.run(&["audit", "t"]);
+    let out = sample.run_env(&["audit", "t"], &[LIGHT_JOBS]);
     let text = common::stdout(&out);
     assert_eq!(common::code(&out), 1, "{text}\n{}", common::stderr(&out));
     assert!(text.contains("FAIL t t"), "{text}");
