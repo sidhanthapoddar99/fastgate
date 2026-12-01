@@ -4,22 +4,25 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 const INVOCATION: &str = "a123456789abcdef0123456789abcdef";
+const DIGIT_INVOCATION: &str = "3123456789abcdef0123456789abcdef";
 const MODE: &str = "FGQ_TEST_INVOCATION_RESET";
 const TEST: &str = "scope::oom::reset_tests::an_owned_failed_scope_is_reset_by_its_invocation";
 
 #[test]
 fn an_owned_failed_scope_is_reset_by_its_invocation() {
-    if std::env::var_os(MODE).is_some() {
+    if let Ok(mode) = std::env::var(MODE) {
+        let invocation = if mode == "digit" { DIGIT_INVOCATION } else { INVOCATION };
         let unit = HeldUnit {
             dir: PathBuf::from("."),
             fd: Arc::new(fs::File::open(".").unwrap().into()),
-            scope: Some(("fixture.scope".into(), INVOCATION.into())),
+            scope: Some(("fixture.scope".into(), invocation.into())),
         };
         assert_eq!(unit.killed(), Ok(true));
         return;
     }
     for (mode, expected) in [
         ("same", "reset\n"),
+        ("digit", "reset\n"),
         ("replaced", "successor failed\n"),
         ("named", "original failed\n"),
     ] {
@@ -56,15 +59,25 @@ fn shim(dir: &Path, name: &str, script: &str) {
 const SHOW: &str = r#"#!/bin/sh
 set -eu
 [ "$2" = show ]
-printf '%s\n' LoadState=loaded ActiveState=failed Result=oom-kill InvocationID=a123456789abcdef0123456789abcdef
+invocation=a123456789abcdef0123456789abcdef
+if [ "$FGQ_TEST_INVOCATION_RESET" = digit ]; then
+    invocation=3123456789abcdef0123456789abcdef
+fi
+printf '%s\n' LoadState=loaded ActiveState=failed Result=oom-kill "InvocationID=$invocation"
 "#;
 
 const BUS: &str = r#"#!/bin/sh
 set -eu
+object=/org/freedesktop/systemd1/unit/a123456789abcdef0123456789abcdef
+first=161
+if [ "$FGQ_TEST_INVOCATION_RESET" = digit ]; then
+    object=/org/freedesktop/systemd1/unit/_33123456789abcdef0123456789abcdef
+    first=49
+fi
 case "$8" in
     GetUnitByInvocationID)
-        [ "$9 ${10} ${11}" = "ay 16 161" ]
-        path=/org/freedesktop/systemd1/unit/a123456789abcdef0123456789abcdef
+        [ "$9 ${10} ${11}" = "ay 16 $first" ]
+        path=$object
         case "$FGQ_TEST_INVOCATION_RESET" in
             replaced) printf '%s\n' 'successor failed' > state ;;
             named) path=/org/freedesktop/systemd1/unit/fixture_2escope ;;
@@ -72,7 +85,7 @@ case "$8" in
         printf '{"type":"o","data":["%s"]}\n' "$path"
         ;;
     ResetFailed)
-        [ "$6" = /org/freedesktop/systemd1/unit/a123456789abcdef0123456789abcdef ] || {
+        [ "$6" = "$object" ] || {
             printf '%s\n' 'wrong unit reset' > state
             exit 2
         }
