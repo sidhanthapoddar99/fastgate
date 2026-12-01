@@ -8,7 +8,11 @@ fg_queue_mode_open() {
 
 fg_queue_mode_take() {
   fg_queue_mode_open
-  flock "$@" "$mode_fd" || fg_queue_unavailable "the mode interlock is busy"
+  if [[ $1 == -s ]]; then
+    fg_queue_shared_lock "$mode_fd" "the mode interlock" "$FG_QUEUE_STATE/mode.lock"
+  else
+    flock "$@" "$mode_fd" || fg_queue_unavailable "the mode interlock is busy"
+  fi
 }
 
 fg_queue_transition_take() {

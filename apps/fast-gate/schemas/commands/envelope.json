@@ -155,6 +155,24 @@
     }
   },
   "$defs": {
+    "warm-tool": {
+      "type": "object",
+      "required": ["tool", "target", "cold_ms", "comparison"],
+      "properties": {
+        "tool": { "enum": ["gradle", "dmypy", "pytest"] },
+        "target": { "type": "string" },
+        "cold_ms": { "type": ["number", "null"], "minimum": 0 },
+        "comparison": {
+          "type": "object",
+          "required": ["state"],
+          "properties": {
+            "state": { "enum": ["agreed", "disagreed", "disabled", "unavailable"] },
+            "warm_ms": { "type": "integer", "minimum": 0 },
+            "why": { "type": "string" }
+          }
+        }
+      }
+    },
     "admission_wait_sample": {
       "type": "object",
       "required": ["elapsed_ms", "place", "reason"],

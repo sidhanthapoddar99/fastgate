@@ -18,6 +18,10 @@ pub const SPEC: Spec = Spec {
                 does: "Typecheck the units reached by working tree changes since HEAD",
             },
             Example {
+                run: "fast-gate typecheck --verify-warm-tools --json python-types",
+                does: "Compare one whole mypy unit with its scoped daemon",
+            },
+            Example {
                 run: "fast-gate typecheck --changed main python-types --config fast-gate.toml --tier fast --budget 1m",
                 does: "Check one unit in full when there are changes since the merge base with main",
             },

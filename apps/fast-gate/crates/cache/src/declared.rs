@@ -3,12 +3,12 @@
 use crate::{Unkeyable, inventory};
 use fast_gate_observe::{
     InputKind, forbidden,
-    ordinary::{InputStamp, declared_input},
+    ordinary::{InputStamp, recheck_input},
     probe,
 };
 use fast_gate_select::Compiled;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs,
     os::unix::fs::PermissionsExt,
@@ -26,7 +26,11 @@ pub struct Request<'a> {
     pub search: &'a OsStr,
 }
 
-pub fn collect(request: &Request<'_>, until: Instant) -> Result<Vec<InputStamp>, Unkeyable> {
+pub fn collect(
+    request: &Request<'_>,
+    prior: &[InputStamp],
+    until: Instant,
+) -> Result<Vec<InputStamp>, Unkeyable> {
     let root = request
         .root
         .canonicalize()
@@ -55,15 +59,31 @@ pub fn collect(request: &Request<'_>, until: Instant) -> Result<Vec<InputStamp>,
                 .map(|path| (path, InputKind::Content)),
         )
         .chain(tools(request)?);
-    inputs
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|(path, kind)| {
-            probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
-            declared_input(&root, path, kind)
-                .map_err(|_| refusal("a declared input could not be fingerprinted"))
-        })
-        .collect()
+    snapshot(inputs, request.root, &root, prior, until)
+}
+
+fn snapshot(
+    inputs: impl Iterator<Item = (PathBuf, InputKind)>,
+    requested_root: &Path,
+    root: &Path,
+    prior: &[InputStamp],
+    until: Instant,
+) -> Result<Vec<InputStamp>, Unkeyable> {
+    let mut stamps = BTreeSet::new();
+    let prior: BTreeMap<_, _> = prior.iter().map(|input| (input.key(), input)).collect();
+    for (path, kind) in inputs.collect::<BTreeSet<_>>() {
+        probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
+        let path = match path.strip_prefix(requested_root) {
+            Ok(relative) => root.join(relative),
+            Err(_) => path,
+        };
+        let key = path.strip_prefix(root).unwrap_or(&path);
+        let hint = prior.get(&(key, kind)).copied();
+        let stamp = recheck_input(root, path, kind, hint)
+            .map_err(|_| refusal("a declared input could not be fingerprinted"))?;
+        stamps.insert(stamp.relative_to(root));
+    }
+    Ok(stamps.into_iter().collect())
 }
 
 fn settings(path: &Path) -> bool {

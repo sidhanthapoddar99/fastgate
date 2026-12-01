@@ -8,7 +8,8 @@
     {
       "properties": {
         "command": { "const": "typecheck" },
-        "units": { "items": { "$ref": "#/$defs/unit" } }
+        "units": { "items": { "$ref": "#/$defs/unit" } },
+        "warm_tool": { "$ref": "envelope.json#/$defs/warm-tool" }
       }
     }
   ],

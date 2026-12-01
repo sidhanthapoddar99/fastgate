@@ -162,3 +162,76 @@ owns = ["*.txt"]
     assert_eq!(code(&result), 0, "{added}");
     assert_eq!(added["cache"][0]["decision"], "miss", "{added}");
 }
+
+#[test]
+#[ignore = "requires supported strace and the user systemd manager"]
+fn a_graph_reuses_each_ready_pass_across_worktrees() {
+    let fixture = Sample::new();
+    let root = fixture.dir.path();
+    let slots = tempfile::tempdir().unwrap();
+    let other = slots.path().join("other");
+    prepare_graph(root, &other);
+
+    let (prime, exit) = graph_run(&fixture, root);
+    assert_eq!(exit, 0, "{prime}");
+    assert_eq!(prime["cache"][0]["decision"], "miss", "{prime}");
+    assert_eq!(prime["cache"][1]["decision"], "miss", "{prime}");
+    let (hit, exit) = graph_run(&fixture, &other);
+    assert_eq!(exit, 0, "{hit}");
+    assert_eq!(hit["width"], 0, "{hit}");
+    assert_eq!(hit["cache"][0]["decision"], "hit", "{hit}");
+    assert_eq!(hit["cache"][1]["decision"], "hit", "{hit}");
+
+    std::fs::write(other.join("b.txt"), "red\n").unwrap();
+    let (edited, exit) = graph_run(&fixture, &other);
+    assert_eq!(exit, 1, "{edited}");
+    assert_eq!(edited["cache"][0]["decision"], "hit", "{edited}");
+    assert_eq!(edited["targets"][1]["status"], "failed", "{edited}");
+    let why = fixture.run_in(
+        &other,
+        &["why", "a", "--run", edited["run_id"].as_str().unwrap()],
+        &[],
+    );
+    assert_eq!(code(&why), 0, "{}", stdout(&why));
+    assert!(stdout(&why).contains("reused a declared passing result"));
+}
+
+fn prepare_graph(root: &Path, other: &Path) {
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"[target.a]
+runner = "command"
+cache-inputs = "declared"
+command = ["/bin/sh", "-c", 'test "$(/usr/bin/cat a.txt)" = green']
+owns = ["a.txt"]
+
+[target.b]
+runner = "command"
+command = ["/bin/sh", "-c", 'test "$(/usr/bin/cat b.txt)" = green']
+owns = ["b.txt"]
+"#,
+    )
+    .unwrap();
+    for path in ["a.txt", "b.txt"] {
+        std::fs::write(root.join(path), "green\n").unwrap();
+    }
+    crate::common::git(root, &["add", "fast-gate.toml", "a.txt", "b.txt"]);
+    crate::common::git(root, &["commit", "-qm", "cache graph"]);
+    crate::common::git(
+        root,
+        &["worktree", "add", "--detach", other.to_str().unwrap()],
+    );
+}
+
+fn graph_run(fixture: &Sample, root: &Path) -> (Value, i32) {
+    let out = fixture.run_in(
+        root,
+        &["run", "--cache", "a", "b", "--json"],
+        &[
+            ("FASTGATE_GUARD", "required"),
+            ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+            crate::common::LIGHT_JOBS,
+        ],
+    );
+    (serde_json::from_slice(&out.stdout).unwrap(), code(&out))
+}

@@ -70,7 +70,7 @@ pub(super) const EXITS: &[(u8, &str)] = &[
 ];
 
 pub(super) fn command(kind: Kind) -> Command {
-    Command::new(kind.name())
+    let command = Command::new(kind.name())
         .arg(
             Arg::new("changed")
                 .long("changed")
@@ -82,7 +82,18 @@ pub(super) fn command(kind: Kind) -> Command {
             "Limit the check to this native {} unit",
             kind.label()
         )))
-        .args(load_args())
+        .args(load_args());
+    if kind == Kind::Typecheck {
+        command.arg(
+            Arg::new("verify-warm-tools")
+                .long("verify-warm-tools")
+                .action(clap::ArgAction::SetTrue)
+                .requires("json")
+                .help("Compare one eligible mypy unit with dmypy in a separate queue scope"),
+        )
+    } else {
+        command
+    }
 }
 
 pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -134,7 +145,7 @@ fn execute(
             kind.name()
         )));
     }
-    let report = if no_work {
+    let mut report = if no_work {
         outcome(ctx.json, reference, &loaded, &pick, &[], &[])
             .diagnostics(loaded.warnings.iter().cloned())
     } else {
@@ -153,6 +164,13 @@ fn execute(
                 "the native inputs could not be verified at publication. {why}"
             ))
         })?;
+        if !no_work
+            && kind == Kind::Typecheck
+            && m.get_flag("verify-warm-tools")
+            && let [job] = pick.jobs(&loaded).as_slice()
+        {
+            super::run::warm::mypy::report(&loaded, &repo, job, &pick.files, &mut report);
+        }
     }
     Ok((report, receipt))
 }
