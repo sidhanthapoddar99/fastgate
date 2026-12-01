@@ -15,7 +15,7 @@ use std::{
 };
 
 mod fingerprint;
-use fingerprint::{Memo, Snapshot, capture, capture_with_memo};
+use fingerprint::{Memo, Snapshot, capture, capture_at, capture_with_memo};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct InputStamp {
@@ -177,14 +177,36 @@ pub fn recheck_input(
     kind: InputKind,
     prior: Option<&InputStamp>,
 ) -> io::Result<InputStamp> {
+    recheck_input_at(root, path, kind, prior, SystemTime::now())
+}
+
+fn recheck_input_at(
+    root: &Path,
+    path: PathBuf,
+    kind: InputKind,
+    prior: Option<&InputStamp>,
+    now: SystemTime,
+) -> io::Result<InputStamp> {
     let expected = path.strip_prefix(root).unwrap_or(&path);
     let hint = prior
         .filter(|input| input.kind == kind && (input.path == expected || input.path == path))
         .and_then(|input| input.memo.as_ref().map(|memo| (memo, input.digest)));
-    capture_with_memo(root, &path, kind, hint).map(|checked| checked.stamp(path, kind))
+    capture_at(root, &path, kind, hint, now).map(|checked| checked.stamp(path, kind))
 }
 
 pub fn refresh_inputs(root: &Path, inputs: &mut [InputStamp], until: Instant) -> Option<bool> {
+    refresh_inputs_at(root, inputs, until, SystemTime::now())
+}
+
+/// `refresh_inputs` with the clock that decides which files are old enough to keep a stat memo.
+/// Callers pass the current time; a test passes a later one instead of waiting for its files
+/// to age.
+pub fn refresh_inputs_at(
+    root: &Path,
+    inputs: &mut [InputStamp],
+    until: Instant,
+    now: SystemTime,
+) -> Option<bool> {
     let root = root.canonicalize().ok()?;
     if inputs.is_empty() {
         return None;
@@ -192,7 +214,8 @@ pub fn refresh_inputs(root: &Path, inputs: &mut [InputStamp], until: Instant) ->
     let mut updated = false;
     for input in inputs {
         crate::probe::remaining(until).ok()?;
-        let current = recheck_input(&root, root.join(&input.path), input.kind, Some(input)).ok()?;
+        let path = root.join(&input.path);
+        let current = recheck_input_at(&root, path, input.kind, Some(input), now).ok()?;
         if current.digest != input.digest {
             return None;
         }

@@ -3,7 +3,7 @@
 use crate::{Unkeyable, engine_digest, key::feed};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 use fast_gate_observe::{
-    ordinary::{InputStamp, refresh_inputs},
+    ordinary::{InputStamp, refresh_inputs_at},
     probe,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -26,6 +26,10 @@ pub struct Results {
     folder: PathBuf,
     engine: [u8; 32],
     keys: fast_gate_home::CaseKeys,
+    // Decides which inputs are old enough to keep a stat memo; a test sets a later time
+    // instead of waiting for its files to age.
+    #[cfg(test)]
+    clock: fn() -> SystemTime,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -84,6 +88,8 @@ impl Results {
             folder,
             engine: engine_digest(home).map_err(unavailable)?,
             keys: home.case_keys().map_err(unavailable)?,
+            #[cfg(test)]
+            clock: SystemTime::now,
         })
     }
 
@@ -112,13 +118,25 @@ impl Results {
         hex(&self.keys.for_result(&hash.finalize().into()))
     }
 
+    #[cfg(not(test))]
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    #[cfg(test)]
+    fn now(&self) -> SystemTime {
+        (self.clock)()
+    }
+
     pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
         let until = Instant::now() + Duration::from_millis(650);
         self.lookup_verified(target, selector, sample, |saved| {
             let mut inputs = self.with_memo(root, selector, saved);
             let checkout = root.to_owned();
+            let now = self.now();
             let check = probe::within(until, move || {
-                refresh_inputs(&checkout, &mut inputs, until).map(|changed| (changed, inputs))
+                refresh_inputs_at(&checkout, &mut inputs, until, now)
+                    .map(|changed| (changed, inputs))
             });
             if let Ok(Some((changed, inputs))) = check {
                 if changed {

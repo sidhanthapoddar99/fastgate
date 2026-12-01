@@ -116,7 +116,7 @@ pub(super) fn capture_with_memo(
     capture_at(root, path, kind, hint, SystemTime::now())
 }
 
-fn capture_at(
+pub(super) fn capture_at(
     root: &Path,
     path: &Path,
     kind: InputKind,
