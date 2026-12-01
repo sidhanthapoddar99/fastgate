@@ -2,7 +2,7 @@ use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use fast_gate_diag::{Diagnostic, codes::cli};
 use fast_gate_queue::builds::sweep::{self, Options};
-use std::{collections::BTreeSet, fmt::Write, path::PathBuf};
+use std::{fmt::Write, path::PathBuf};
 
 pub(super) const DOC: Doc = Doc {
     path: "builds sweep",
@@ -69,22 +69,15 @@ pub(super) fn command() -> Command {
         )
 }
 
-fn targets(args: &ArgMatches) -> Result<BTreeSet<PathBuf>, Failure> {
-    if let Some(paths) = args.get_many::<PathBuf>("target") {
-        return Ok(paths.cloned().collect());
-    }
+fn checkouts(args: &ArgMatches) -> Result<Vec<PathBuf>, Failure> {
     let cwd = std::env::current_dir()
         .map_err(|error| Diagnostic::error(&cli::BUILDS_PRUNE, error.to_string()))?;
     let repo = fast_gate_git::Repo::open(&cwd)?;
-    let roots = if args.get_flag("worktrees") {
-        repo.worktrees()?
+    if args.get_flag("worktrees") {
+        Ok(repo.worktrees()?)
     } else {
-        vec![repo.top]
-    };
-    Ok(roots
-        .iter()
-        .flat_map(|path| sweep::checkout_targets(path))
-        .collect())
+        Ok(vec![repo.top])
+    }
 }
 
 pub(super) fn run(args: &ArgMatches) -> Result<Outcome, Failure> {
@@ -98,8 +91,10 @@ pub(super) fn run(args: &ArgMatches) -> Result<Outcome, Failure> {
             fast_gate_queue::Store::existing(&fast_gate_home::Area::Queue.path(&home.path))?;
         sweep::sweep_owned(store.as_ref(), options)
             .map_err(|error| Diagnostic::error(&cli::BUILDS_PRUNE, error.to_string()))?
+    } else if let Some(paths) = args.get_many::<PathBuf>("target") {
+        sweep::run(&paths.cloned().collect(), options)
     } else {
-        sweep::run(&targets(args)?, options)
+        sweep::run_checkouts(&checkouts(args)?, options)
     };
     let mut text = if options.apply {
         format!(

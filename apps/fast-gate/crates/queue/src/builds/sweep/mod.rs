@@ -7,11 +7,13 @@ mod pressure;
 pub(crate) use pressure::Goal;
 pub use pressure::Receipt;
 pub(crate) use pressure::run as pressure;
+mod removal;
 mod sessions;
 #[cfg(test)]
 mod tests;
 
 use super::tree::{CARGO_LOCKS, CargoLocks};
+use removal::Removal;
 use rustix::fd::OwnedFd;
 use rustix::fs;
 use serde::{Deserialize, Serialize};
@@ -43,9 +45,19 @@ pub struct Report {
 pub struct Skipped {
     pub path: PathBuf,
     pub reason: String,
+    #[serde(skip)]
+    access_denied: bool,
 }
 
 impl Report {
+    fn new(options: Options) -> Self {
+        Self {
+            applied: options.apply,
+            all_incremental: options.all_incremental,
+            ..Self::default()
+        }
+    }
+
     fn skip(&mut self, path: &Path, error: io::Error) {
         if self.skipped.len() >= 128 {
             return;
@@ -58,6 +70,7 @@ impl Report {
         self.skipped.push(Skipped {
             path: path.to_owned(),
             reason,
+            access_denied: error.kind() == io::ErrorKind::PermissionDenied,
         });
     }
 
@@ -66,13 +79,21 @@ impl Report {
         parent: &OwnedFd,
         name: &OsStr,
         directory: &OwnedFd,
+        path: &Path,
         options: Options,
     ) -> io::Result<()> {
-        let bytes = files::reclaimable(directory, 64)?;
+        let plan = Removal::plan(directory, path)?;
+        let _locks = if options.all_incremental {
+            sessions::lock_all(directory, path, &plan)?
+        } else {
+            Vec::new()
+        };
+        plan.verify(parent, name, path)?;
+        let bytes = plan.bytes;
         self.candidates += 1;
         self.reclaimable_bytes = self.reclaimable_bytes.saturating_add(bytes);
         if options.apply {
-            files::remove(parent, name, directory)?;
+            plan.remove(parent, name, path)?;
             self.removed += 1;
             self.reclaimed_bytes = self.reclaimed_bytes.saturating_add(bytes);
         }
@@ -81,38 +102,55 @@ impl Report {
 }
 
 /// Conventional output locations inside a checkout. The sweep still requires Cargo layout proof.
-pub fn checkout_targets(root: &Path) -> Vec<PathBuf> {
+fn checkout_targets(root: &Path, report: &mut Report) -> Vec<PathBuf> {
     let mut paths = vec![root.join("target"), root.join("tools/parity/target")];
     let apps = root.join("apps");
-    if apps
-        .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir())
-        && let Ok(apps) = std::fs::read_dir(&apps)
+    if let Err(error) = app_targets(&apps, &mut paths, report)
+        && error.kind() != io::ErrorKind::NotFound
     {
-        paths.extend(
-            apps.flatten()
-                .filter(|app| app.file_type().is_ok_and(|kind| kind.is_dir()))
-                .map(|app| app.path().join("target")),
-        );
+        report.skip(&apps, error);
     }
     paths.retain(|path| path.symlink_metadata().is_ok());
     paths
 }
 
+fn app_targets(apps: &Path, paths: &mut Vec<PathBuf>, report: &mut Report) -> io::Result<()> {
+    let dir = files::root(apps)?;
+    for name in files::directories(&dir)? {
+        let app = apps.join(&name);
+        let target = app.join("target");
+        if target.symlink_metadata().is_ok() {
+            match files::open_dir(&dir, &name) {
+                Ok(_) => paths.push(target),
+                Err(error) => report.skip(&app, error),
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn run(targets: &BTreeSet<PathBuf>, options: Options) -> Report {
-    run_on(targets, options, None)
+    let mut report = Report::new(options);
+    run_on(targets, options, None, &mut report);
+    report
+}
+
+pub fn run_checkouts(roots: &[PathBuf], options: Options) -> Report {
+    let mut report = Report::new(options);
+    let targets = roots
+        .iter()
+        .flat_map(|root| checkout_targets(root, &mut report))
+        .collect();
+    run_on(&targets, options, None, &mut report);
+    report
 }
 
 pub(crate) fn run_on(
     targets: &BTreeSet<PathBuf>,
     options: Options,
     devices: Option<&BTreeSet<u64>>,
-) -> Report {
-    let mut report = Report {
-        applied: options.apply,
-        all_incremental: options.all_incremental,
-        ..Report::default()
-    };
+    report: &mut Report,
+) {
     let mut seen = BTreeSet::new();
     for path in targets {
         let mut scan = || -> io::Result<()> {
@@ -124,7 +162,7 @@ pub(crate) fn run_on(
                 profiles(
                     &dir,
                     path,
-                    &mut report,
+                    report,
                     true,
                     &mut |profile, location, report| {
                         sweep_profile(profile, location, options, report)
@@ -137,7 +175,6 @@ pub(crate) fn run_on(
             report.skip(path, error);
         }
     }
-    report
 }
 
 fn profiles(
@@ -171,18 +208,26 @@ fn profiles(
 }
 
 struct Incremental {
-    _locks: super::tree::CargoLocks,
+    _locks: CargoLocks,
     dir: OwnedFd,
 }
 
 const INCREMENTAL: &str = "incremental";
 
 fn incremental(profile: &OwnedFd) -> io::Result<Option<Incremental>> {
-    let locks = CargoLocks::profile(profile, false)?;
-    if files::open_dir(profile, OsStr::new(".fingerprint")).is_err()
-        && files::open_dir(profile, OsStr::new("build")).is_err()
-    {
-        return Err(io::Error::other("unproved Cargo profile layout"));
+    let locks = CargoLocks::owned_profile(profile)?;
+    match files::open_dir(profile, OsStr::new(".fingerprint")) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            files::open_dir(profile, OsStr::new("build")).map_err(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    io::Error::other("unproved Cargo profile layout")
+                } else {
+                    error
+                }
+            })?;
+        }
+        Err(error) => return Err(error),
     }
     match files::open_dir(profile, OsStr::new(INCREMENTAL)) {
         Ok(dir) => Ok(Some(Incremental { _locks: locks, dir })),
@@ -201,9 +246,10 @@ fn sweep_profile(
         return Ok(());
     };
     let name = OsStr::new(INCREMENTAL);
+    let path = path.join(name);
     if options.all_incremental {
-        report.candidate(dir, name, &incremental.dir, options)
+        report.candidate(dir, name, &incremental.dir, &path, options)
     } else {
-        sessions::sweep(&incremental.dir, &path.join(name), options, report)
+        sessions::sweep(&incremental.dir, &path, options, report)
     }
 }

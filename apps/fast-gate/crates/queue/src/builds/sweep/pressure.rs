@@ -3,8 +3,9 @@ use super::{
     INCREMENTAL, Options, Report, checkout_targets, files, incremental, profiles, sessions,
 };
 use crate::{RunId, Store, model::now_ms};
+use fast_gate_home::flock::FileLock;
 use rustix::fd::OwnedFd;
-use rustix::fs;
+use rustix::fs::{self, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,6 +15,7 @@ use std::{
 };
 
 const FILE: &str = "incremental-sweep.json";
+const LOCK: &str = "incremental-sweep.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Goal {
@@ -42,7 +44,22 @@ impl Receipt {
 }
 
 pub(crate) fn run(store: &Store, id: &RunId, checkout: &Path, goals: &BTreeMap<u64, Goal>) {
+    let _lock = match try_lock(store) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => return,
+        Err(error) => {
+            eprintln!("fast-gate: run {id}: Cargo incremental sweep lock: {error}");
+            return;
+        }
+    };
     let report = sweep(checkout, goals, &free);
+    for skipped in report.skipped.iter().filter(|row| row.access_denied) {
+        eprintln!(
+            "fast-gate: run {id}: Cargo incremental sweep skipped {}: {}",
+            skipped.path.display(),
+            skipped.reason
+        );
+    }
     if report.removed == 0 {
         return;
     }
@@ -63,6 +80,21 @@ pub(crate) fn run(store: &Store, id: &RunId, checkout: &Path, goals: &BTreeMap<u
     {
         eprintln!("fast-gate: run {id}: Cargo incremental sweep receipt: {fault}");
     }
+}
+
+pub(super) fn try_lock(store: &Store) -> io::Result<FileLock> {
+    store
+        .check_pinned()
+        .map_err(|error| io::Error::other(error.cause))?;
+    let root = files::root(store.shared_root())?;
+    let file = fs::openat(
+        &root,
+        LOCK,
+        OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::RUSR | Mode::WUSR,
+    )?;
+    let expected = tree::identity(&fs::fstat(&file)?);
+    tree::lock_opened_owned(file, &root, OsStr::new(LOCK), expected)
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -92,7 +124,9 @@ pub(super) fn sweep(
         if finished.contains(&candidate.device) {
             continue;
         }
-        let goal = goals[&candidate.device];
+        let Some(goal) = goals.get(&candidate.device) else {
+            continue;
+        };
         let threshold = if started.contains(&candidate.device) {
             goal.stop
         } else {
@@ -114,14 +148,20 @@ pub(super) fn sweep(
 
 fn collect(checkout: &Path, goals: &BTreeMap<u64, Goal>, report: &mut Report) -> Vec<Candidate> {
     let mut candidates = Vec::new();
-    for target in checkout_targets(checkout) {
+    for target in checkout_targets(checkout, report) {
         let mut scan = || -> io::Result<()> {
             let root = files::target(&target)?;
-            if !goals.contains_key(&fs::fstat(&root)?.st_dev) {
+            let device = fs::fstat(&root)?.st_dev;
+            if !goals.contains_key(&device) {
                 return Ok(());
             }
             profiles(&root, &target, report, true, &mut |profile, path, _| {
                 let stat = fs::fstat(profile)?;
+                if stat.st_dev != device {
+                    return Err(io::Error::other(
+                        "the Cargo profile is on another filesystem",
+                    ));
+                }
                 if let Some(held) = incremental(profile)?
                     && let Some(last_built) = sessions::last_built(&held.dir)?
                 {
@@ -156,19 +196,9 @@ impl Candidate {
         available: &impl Fn(&OwnedFd) -> io::Result<u64>,
         report: &mut Report,
     ) -> io::Result<Action> {
-        let root = files::target(&self.target)?;
-        let relative = self
-            .profile
-            .strip_prefix(&self.target)
-            .map_err(io::Error::other)?;
-        let dir = files::open_dir(&root, relative.as_os_str())?;
-        if tree::identity(&fs::fstat(&dir)?)
-            != (Identity {
-                dev: self.device,
-                ino: self.inode,
-            })
-        {
-            return Ok(Action::Changed);
+        let dir = self.open_profile()?;
+        if available(&dir)? >= threshold {
+            return Ok(Action::Enough);
         }
         let Some(held) = incremental(&dir)? else {
             return Ok(Action::Changed);
@@ -183,8 +213,34 @@ impl Candidate {
             apply: true,
             all_incremental: true,
         };
-        report.candidate(&dir, OsStr::new(INCREMENTAL), &held.dir, options)?;
+        report.candidate(
+            &dir,
+            OsStr::new(INCREMENTAL),
+            &held.dir,
+            &self.profile.join(INCREMENTAL),
+            options,
+        )?;
         Ok(Action::Removed)
+    }
+
+    fn open_profile(&self) -> io::Result<OwnedFd> {
+        let root = files::target(&self.target)?;
+        let relative = self
+            .profile
+            .strip_prefix(&self.target)
+            .map_err(io::Error::other)?;
+        let dir = relative
+            .iter()
+            .try_fold(root, |dir, name| files::open_dir(&dir, name))?;
+        if tree::identity(&fs::fstat(&dir)?)
+            != (Identity {
+                dev: self.device,
+                ino: self.inode,
+            })
+        {
+            return Err(rustix::io::Errno::STALE.into());
+        }
+        Ok(dir)
     }
 }
 

@@ -3,6 +3,8 @@ use rustix::fs::{FlockOperation, flock};
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 
+mod safety;
+
 const OLD: &str = "s-a-1-a";
 const CURRENT: &str = "s-b-2-b";
 
@@ -52,6 +54,17 @@ impl Fixture {
                 all_incremental,
             },
         )
+    }
+
+    fn goals(&self) -> std::collections::BTreeMap<u64, Goal> {
+        [(
+            fs::metadata(&self.root).unwrap().dev(),
+            Goal {
+                floor: u64::MAX,
+                stop: u64::MAX,
+            },
+        )]
+        .into()
     }
 }
 
@@ -114,13 +127,16 @@ fn locking_files_alone_cannot_prove_an_unrelated_folder_is_cargo() {
 #[test]
 fn a_sweep_bound_to_another_filesystem_does_not_touch_the_profile() {
     let f = Fixture::new();
-    let report = run_on(
+    let options = Options {
+        apply: true,
+        all_incremental: true,
+    };
+    let mut report = Report::new(options);
+    run_on(
         &[f.root.clone()].into(),
-        Options {
-            apply: true,
-            all_incremental: true,
-        },
+        options,
         Some(&BTreeSet::new()),
+        &mut report,
     );
     assert_eq!(report.removed, 0);
     assert!(f.krate.join(OLD).is_dir());

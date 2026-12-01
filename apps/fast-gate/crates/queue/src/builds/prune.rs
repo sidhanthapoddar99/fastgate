@@ -275,14 +275,22 @@ fn session(path: &Path) -> Option<(u64, PathBuf)> {
 }
 
 pub(super) fn parse_session(name: &str) -> Option<(u64, String)> {
+    let (time, lock, working) = parse_session_name(name)?;
+    (!working).then_some((time, lock))
+}
+
+pub(super) fn parse_session_name(name: &str) -> Option<(u64, String, bool)> {
     let [kind, when, seed, checksum] = name.split('-').collect::<Vec<_>>().try_into().ok()?;
-    if kind != "s" || checksum == "working" || seed.is_empty() || checksum.is_empty() {
+    if kind != "s" || seed.is_empty() || checksum.is_empty() {
         return None;
     }
     let time = u64::from_str_radix(when, 36).ok()?;
     let _ = u64::from_str_radix(seed, 36).ok()?;
-    let _ = u128::from_str_radix(checksum, 36).ok()?;
-    Some((time, format!("s-{when}-{seed}.lock")))
+    let working = checksum == "working";
+    if !working {
+        let _ = u128::from_str_radix(checksum, 36).ok()?;
+    }
+    Some((time, format!("s-{when}-{seed}.lock"), working))
 }
 
 fn lock_session(path: &Path) -> io::Result<fast_gate_home::flock::FileLock> {

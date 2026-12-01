@@ -1,6 +1,7 @@
-use super::super::tree::{self, DIRECTORY, dot, identity, kind, node_stat, open_at};
+use super::super::tree::{DIRECTORY, dot, ensure_owner, identity, kind, node_stat, open_at};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
+use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
@@ -12,13 +13,7 @@ const READ: OFlags = OFlags::RDONLY
 const CARGO_CACHE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
 
 pub(super) fn target(path: &Path) -> io::Result<OwnedFd> {
-    let target = fs::openat2(
-        fs::CWD,
-        path,
-        DIRECTORY,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    )?;
+    let target = root(path)?;
     let tag = file(&target, "CACHEDIR.TAG")?;
     let mut bytes = [0; CARGO_CACHE.len()];
     std::fs::File::from(tag).read_exact(&mut bytes)?;
@@ -28,10 +23,29 @@ pub(super) fn target(path: &Path) -> io::Result<OwnedFd> {
     Ok(target)
 }
 
+pub(super) fn root(path: &Path) -> io::Result<OwnedFd> {
+    let root = fs::openat2(
+        fs::CWD,
+        path,
+        DIRECTORY,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    ensure_owner(&fs::fstat(&root)?, path)?;
+    Ok(root)
+}
+
 pub(super) fn file(dir: &OwnedFd, name: &str) -> io::Result<OwnedFd> {
-    let file = open_at(dir, Path::new(name), READ | OFlags::NOFOLLOW)?;
-    if kind(&fs::fstat(&file)?) != FileType::RegularFile {
+    let path = Path::new(name);
+    let expected = stat(dir, OsStr::new(name), path)?;
+    if kind(&expected) != FileType::RegularFile {
         return Err(io::Error::other("expected a regular Cargo file"));
+    }
+    let file = open_at(dir, path, READ | OFlags::NOFOLLOW)?;
+    let opened = fs::fstat(&file)?;
+    ensure_owner(&opened, path)?;
+    if identity(&opened) != identity(&expected) {
+        return Err(Errno::STALE.into());
     }
     Ok(file)
 }
@@ -59,38 +73,18 @@ pub(super) fn directories(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
 }
 
 pub(super) fn open_dir(dir: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
-    Ok(open_at(dir, Path::new(name), DIRECTORY)?)
+    let path = Path::new(name);
+    let child = open_at(dir, path, DIRECTORY)?;
+    let opened = fs::fstat(&child)?;
+    ensure_owner(&opened, path)?;
+    if fs::fstat(dir)?.st_dev != opened.st_dev {
+        return Err(Errno::XDEV.into());
+    }
+    Ok(child)
 }
 
-pub(super) fn remove(parent: &OwnedFd, name: &OsStr, dir: &OwnedFd) -> io::Result<()> {
-    let expected = identity(&fs::fstat(dir)?);
-    if identity(&node_stat(parent, name)?) != expected {
-        return Err(io::Error::other("the incremental directory was replaced"));
-    }
-    tree::clear_deadlined(dir)?;
-    tree::unlink(parent, name, expected, AtFlags::REMOVEDIR)
-}
-
-/// Estimate allocated blocks the removal can release. Other hard links can retain a file.
-pub(super) fn reclaimable(dir: &OwnedFd, depth: u8) -> io::Result<u64> {
-    if depth == 0 {
-        return Err(io::Error::other("the incremental directory is too deep"));
-    }
-    let mut bytes = blocks(&fs::fstat(dir)?);
-    for name in names(dir)? {
-        let stat = node_stat(dir, &name)?;
-        let amount = match kind(&stat) {
-            FileType::Directory => reclaimable(&open_dir(dir, &name)?, depth - 1)?,
-            FileType::RegularFile if stat.st_nlink == 1 => blocks(&stat),
-            _ => 0,
-        };
-        bytes = super::super::sum(bytes, amount)?;
-    }
-    Ok(bytes)
-}
-
-fn blocks(stat: &Stat) -> u64 {
-    u64::try_from(stat.st_blocks)
-        .unwrap_or(0)
-        .saturating_mul(512)
+pub(super) fn stat(dir: &OwnedFd, name: &OsStr, path: &Path) -> io::Result<Stat> {
+    let stat = node_stat(dir, name)?;
+    ensure_owner(&stat, path)?;
+    Ok(stat)
 }

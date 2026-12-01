@@ -1,9 +1,13 @@
 //! An owned cache is one mount. Resolve every relative name from a pinned directory before
 //! counting it or removing it. A bind mount may have the same device and inode as its backing tree.
 
+mod locks;
+
 use super::Identity;
+use locks::lock_profiles;
+pub(super) use locks::{CARGO_LOCKS, CargoLocks, lock_opened_owned, lock_owned};
 use rustix::fd::OwnedFd;
-use rustix::fs::{self, AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, ResolveFlags, Stat};
+use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -31,7 +35,7 @@ impl Bucket {
         let (catalog, name) = split(path)?;
         let catalog = catalog_dir(catalog)?;
         let dir = open_at(&catalog, Path::new(name), DIRECTORY)?;
-        private(&dir)?;
+        private(&dir, path)?;
         Ok(Self {
             catalog,
             name: name.to_owned(),
@@ -70,7 +74,7 @@ pub(super) fn catalog_dir(path: &Path) -> io::Result<OwnedFd> {
     let (upper, name) = split(path)?;
     let upper = fs::open(upper, DIRECTORY, Mode::empty())?;
     let dir = open_at(&upper, Path::new(name), DIRECTORY)?;
-    private(&dir)?;
+    private(&dir, path)?;
     Ok(dir)
 }
 
@@ -82,7 +86,7 @@ pub(super) struct Target {
 impl Target {
     pub(super) fn open(bucket: &Bucket, expected: Identity) -> io::Result<Self> {
         let dir = open_at(&bucket.dir, Path::new(super::disk::PAYLOAD), DIRECTORY)?;
-        if identity(&private(&dir)?) != expected {
+        if identity(&private(&dir, Path::new(super::disk::PAYLOAD))?) != expected {
             return Err(Errno::STALE.into());
         }
         Ok(Self { dir, expected })
@@ -93,7 +97,7 @@ impl Target {
     }
 
     pub(super) fn lock_cargo(&self) -> io::Result<CargoLocks> {
-        let mut locks = CargoLocks(Vec::new());
+        let mut locks = CargoLocks::default();
         self.refresh_cargo_locks(&mut locks)?;
         Ok(locks)
     }
@@ -159,77 +163,6 @@ impl Target {
     }
 }
 
-pub(super) const CARGO_LOCKS: [&str; 3] =
-    [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"];
-
-pub(super) struct CargoLocks(Vec<(Identity, fast_gate_home::flock::FileLock)>);
-
-fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
-    let mut locked = false;
-    for entry in Dir::read_from(dir)? {
-        super::check_deadline()?;
-        let entry = entry?;
-        if dot(entry.file_name()) {
-            continue;
-        }
-        let name = OsStr::from_bytes(entry.file_name().to_bytes());
-        if CARGO_LOCKS.iter().any(|lock| name == OsStr::new(lock)) {
-            if !locked {
-                for name in CARGO_LOCKS {
-                    lock_cargo_file(dir, name, locks, true)?;
-                }
-                locked = true;
-            }
-        } else if kind(&node_stat(dir, name)?) == FileType::Directory {
-            lock_profiles(&open_at(dir, Path::new(name), DIRECTORY)?, locks)?;
-        }
-    }
-    Ok(())
-}
-
-impl CargoLocks {
-    pub(super) fn profile(dir: &OwnedFd, create: bool) -> io::Result<Self> {
-        let mut locks = Self(Vec::new());
-        for name in CARGO_LOCKS {
-            lock_cargo_file(dir, name, &mut locks, create)?;
-        }
-        Ok(locks)
-    }
-}
-
-fn lock_cargo_file(
-    dir: &OwnedFd,
-    name: &str,
-    locks: &mut CargoLocks,
-    create: bool,
-) -> io::Result<()> {
-    super::check_deadline()?;
-    let (access, mode) = if create {
-        (OFlags::RDWR | OFlags::CREATE, Mode::RUSR | Mode::WUSR)
-    } else {
-        (OFlags::RDONLY, Mode::empty())
-    };
-    let flags = access | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
-    let file = fs::openat2(dir, name, flags, mode, WITHIN)?;
-    let stat = fs::fstat(&file)?;
-    if kind(&stat) != FileType::RegularFile {
-        return Err(Errno::INVAL.into());
-    }
-    let id = identity(&stat);
-    if identity(&node_stat(dir, OsStr::new(name))?) != id {
-        return Err(Errno::STALE.into());
-    }
-    if !locks.0.iter().any(|(held, _)| *held == id) {
-        fs::flock(&file, FlockOperation::NonBlockingLockExclusive)?;
-        let file = fast_gate_home::flock::FileLock::from_locked(file.into());
-        if identity(&node_stat(dir, OsStr::new(name))?) != id {
-            return Err(Errno::STALE.into());
-        }
-        locks.0.push((id, file));
-    }
-    Ok(())
-}
-
 fn split(path: &Path) -> io::Result<(&Path, &OsStr)> {
     path.parent()
         .zip(path.file_name())
@@ -249,12 +182,10 @@ pub(super) fn open_at(parent: &OwnedFd, path: &Path, flags: OFlags) -> rustix::i
     fs::openat2(parent, path, flags, Mode::empty(), WITHIN)
 }
 
-fn private(dir: &OwnedFd) -> io::Result<Stat> {
+fn private(dir: &OwnedFd, path: &Path) -> io::Result<Stat> {
     let stat = fs::fstat(dir)?;
-    if kind(&stat) != FileType::Directory
-        || stat.st_uid != rustix::process::geteuid().as_raw()
-        || stat.st_mode & 0o777 != 0o700
-    {
+    ensure_owner(&stat, path)?;
+    if kind(&stat) != FileType::Directory || stat.st_mode & 0o777 != 0o700 {
         return Err(io::Error::other("the cache directory is not private"));
     }
     Ok(stat)
@@ -265,6 +196,29 @@ pub(super) fn identity(stat: &Stat) -> Identity {
         dev: stat.st_dev,
         ino: stat.st_ino,
     }
+}
+
+pub(super) fn ensure_owner(stat: &Stat, path: &Path) -> io::Result<()> {
+    let uid = rustix::process::geteuid().as_raw();
+    let owner = stat.st_uid;
+    #[cfg(test)]
+    let owner = TEST_FOREIGN.with(|node| {
+        if node.get() == Some(identity(stat)) {
+            uid ^ 1
+        } else {
+            owner
+        }
+    });
+    if owner != uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} is owned by UID {owner}, expected UID {uid}",
+                path.display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn kind(stat: &Stat) -> FileType {
@@ -316,10 +270,6 @@ fn blocks(stat: &Stat, seen: &mut BTreeSet<u64>) -> u64 {
 
 pub(crate) fn clear(directory: &OwnedFd) -> io::Result<()> {
     clear_with(directory, || Ok(()))
-}
-
-pub(super) fn clear_deadlined(directory: &OwnedFd) -> io::Result<()> {
-    clear_with(directory, super::check_deadline)
 }
 
 fn clear_with(directory: &OwnedFd, check: fn() -> io::Result<()>) -> io::Result<()> {
@@ -375,6 +325,21 @@ fn unlink_with(
 #[cfg(test)]
 thread_local! {
     static TEST_MOUNT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+    static TEST_FOREIGN: std::cell::Cell<Option<Identity>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn with_foreign_owner(path: &Path, test: impl FnOnce()) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_FOREIGN.with(|node| node.set(None));
+        }
+    }
+    let id = Identity::of(&path.symlink_metadata().unwrap());
+    TEST_FOREIGN.with(|node| node.set(Some(id)));
+    let _reset = Reset;
+    test();
 }
 
 #[cfg(test)]
