@@ -2,7 +2,9 @@
 //! Studio's own selection, including a project below the git root and a calling hook's GIT_DIR.
 
 use fast_gate_parity::compare::{Report, case};
-use fast_gate_parity::studio::{Studio, in_child, isolated, read_only_git};
+use fast_gate_parity::studio::{
+    Studio, in_child, isolated, isolated_fast_gate, read_only_git, test_binary_child,
+};
 use fast_gate_parity::{oracle, side};
 use fast_gate_select::{Changes, Outcome, Why};
 use std::fs;
@@ -49,6 +51,36 @@ fn every_child_inherits_nothing_from_the_caller() {
         names,
         ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "HOME", "PATH"]
     );
+}
+
+/// A child that runs fast-gate's code gets only a fixture runtime of its own on top, inside its own
+/// home, because a test build of fast-gate refuses to start scratch without one.
+#[test]
+fn a_fast_gate_child_gets_only_a_fixture_runtime_of_its_own() {
+    let tmp = tempfile::tempdir().expect("a temporary folder");
+    let out = isolated_fast_gate("env", tmp.path())
+        .output()
+        .expect("env runs");
+    let mut set: Vec<(String, String)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            l.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
+        .collect();
+    set.sort();
+    let names: Vec<&str> = set.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "FG_TEST_RUNTIME",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_NOSYSTEM",
+            "HOME",
+            "PATH"
+        ]
+    );
+    assert_eq!(set[0].1, tmp.path().join("runtime").to_string_lossy());
 }
 
 fn write(dir: &Path, path: &str) {
@@ -203,12 +235,7 @@ fn check_4_passes_under_a_calling_hooks_git_dir() {
     let other = tmp.path().join("other");
     fs::create_dir_all(&other).expect("a folder");
     fixture_git(&other, &["init", "-q"]);
-    let exe = std::env::current_exe().expect("the test binary");
-    let mut run = isolated(exe.to_str().expect("a UTF-8 path"), tmp.path());
-    if let Some(studio) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
-        run.env("FASTGATE_PARITY_STUDIO", studio);
-    }
-    let out = run
+    let out = test_binary_child(tmp.path())
         .env("GIT_DIR", other.join(".git"))
         .args([
             "check_4_a_project_below_the_git_root",
