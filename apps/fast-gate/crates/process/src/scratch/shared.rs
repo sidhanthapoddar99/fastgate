@@ -19,7 +19,9 @@ enum Owner {
 impl Scratch {
     /// Take the account lock and give its outputs to this run after retiring the previous owner.
     pub fn lock_shared_outputs(&self) -> fast_gate_diag::Result<Flock<File>> {
-        let root = runtime_root(&scratch_runtime()).map_err(cannot)?;
+        let root = scratch_runtime()
+            .and_then(|runtime| runtime_root(&runtime))
+            .map_err(cannot)?;
         if self.path.parent() != Some(root.as_path()) {
             return Err(cannot(io::Error::other(
                 "shared step outputs need scratch in the account runtime",

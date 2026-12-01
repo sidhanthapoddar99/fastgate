@@ -106,6 +106,27 @@ pub fn isolated(program: &str, home: &Path) -> Command {
     c
 }
 
+/// A child that runs fast-gate's code: [`isolated`], plus a fixture runtime folder of its own in
+/// `home`. A test build of fast-gate's crates takes all its scratch from that folder and refuses
+/// to start without one, so it never touches the account's scratch; an installed fast-gate
+/// ignores it.
+pub fn isolated_fast_gate(program: &str, home: &Path) -> Command {
+    let mut c = isolated(program, home);
+    c.env("FG_TEST_RUNTIME", home.join("runtime"));
+    c
+}
+
+/// The test binary itself in a child, as [`isolated_fast_gate`] runs it, with the Studio checkout
+/// passed on.
+pub fn test_binary_child(home: &Path) -> Command {
+    let exe = std::env::current_exe().expect("the test binary");
+    let mut child = isolated_fast_gate(exe.to_str().expect("a UTF-8 test binary path"), home);
+    if let Some(studio) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
+        child.env("FASTGATE_PARITY_STUDIO", studio);
+    }
+    child
+}
+
 /// `git -C <dir> <args>`, isolated, with a HOME of its own that nothing can write into the checkout.
 pub fn read_only_git(dir: &Path, args: &[&str]) -> Vec<u8> {
     let home = tempfile::tempdir().expect("a temporary folder");
@@ -145,8 +166,7 @@ pub fn nul_split(bytes: &[u8]) -> Vec<String> {
 /// The variable that marks a child of the test binary, so the body runs there instead.
 pub const CHILD: &str = "FASTGATE_PARITY_CHILD";
 
-/// Runs `body` in a child of the test binary, isolated as [`isolated`] is, with the Studio checkout
-/// passed on. fast-gate's git crate reads the process's own GIT_DIR, GIT_WORK_TREE and
+/// Runs `body` in a child of the test binary, as [`test_binary_child`] starts it. fast-gate's git crate reads the process's own GIT_DIR, GIT_WORK_TREE and
 /// GIT_INDEX_FILE, so only a child keeps a calling hook's repository away from the fast-gate side.
 pub fn in_child(name: &str, body: impl FnOnce()) {
     if std::env::var_os(CHILD).is_some() {
@@ -154,12 +174,7 @@ pub fn in_child(name: &str, body: impl FnOnce()) {
         return;
     }
     let home = tempfile::tempdir().expect("a temporary folder");
-    let exe = std::env::current_exe().expect("the test binary");
-    let mut child = isolated(exe.to_str().expect("a UTF-8 test binary path"), home.path());
-    if let Some(studio) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
-        child.env("FASTGATE_PARITY_STUDIO", studio);
-    }
-    let out = child
+    let out = test_binary_child(home.path())
         .env(CHILD, "1")
         .args([name, "--exact", "--nocapture", "--test-threads=1"])
         .output()

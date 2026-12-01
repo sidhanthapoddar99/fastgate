@@ -28,7 +28,8 @@ fn a_sweep_retires_an_overlong_pending_slice_and_keeps_an_unconfirmed_one_it_can
         "app-fastgate_1796050389327_4031798_3d8536_1a22cf20a37_1-fastgate_1796050389327_4031798-0-fastgate_tool_old.slice",
     );
     let mut warnings = Vec::new();
-    sweep(root.path(), &mut warnings, open_run).expect("sweep");
+    let held = RootLock::take(root.path()).expect("root lock");
+    sweep(&held, &mut warnings, open_run).expect("sweep");
     assert!(
         !overlong.exists(),
         "a slice that was never created kept its record"
@@ -46,4 +47,34 @@ fn a_sweep_retires_an_overlong_pending_slice_and_keeps_an_unconfirmed_one_it_can
             .contains("kept 1 run it could not retire: run `tool_old`")
     );
     assert!(!warning.cause.contains("tool_662102"), "{}", warning.cause);
+}
+
+#[test]
+fn a_sweep_removes_a_placement_file_its_gone_writer_left_and_counts_what_it_cannot() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("root");
+    let left = root.path().join(".placing-2rSPFV");
+    std::fs::write(&left, "").expect("an interrupted placement's file");
+    let foreign = root.path().join(".placing-dirXYZ");
+    std::fs::create_dir(&foreign).expect("no placement makes a folder");
+    let mut warnings = Vec::new();
+    let held = RootLock::take(root.path()).expect("root lock");
+    sweep(&held, &mut warnings, open_run).expect("sweep");
+    assert!(
+        !left.exists(),
+        "the sweep kept a placement file whose writer is gone"
+    );
+    assert!(
+        foreign.is_dir(),
+        "the sweep removed what no placement makes"
+    );
+    let [warning] = warnings.as_slice() else {
+        panic!("one warning for the entry it kept: {warnings:?}");
+    };
+    assert!(
+        warning
+            .cause
+            .contains("kept 1 placement entry it could not remove: `.placing-dirXYZ`"),
+        "{}",
+        warning.cause
+    );
 }

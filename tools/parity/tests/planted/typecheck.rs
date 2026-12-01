@@ -2,7 +2,8 @@
 
 use super::{Case, Key, keys};
 use fast_gate_lint::Finding;
-use fast_gate_parity::{reference, scratch::Scratch, studio::isolated};
+use fast_gate_parity::studio::{isolated, isolated_fast_gate};
+use fast_gate_parity::{reference, scratch::Scratch};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -56,7 +57,7 @@ impl Check {
     }
 
     pub(super) fn agrees(&self, case: &Case, root: &Path, want: &[Key]) {
-        let mut command = isolated(
+        let mut command = isolated_fast_gate(
             self.bin.to_str().expect("UTF-8 binary path"),
             self.home.path(),
         );

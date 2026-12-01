@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.70"
+version = "0.1.71"
 dependencies = [
  "clap",
  "fast-gate-cache",
@@ -625,6 +625,7 @@ dependencies = [
  "sha2",
  "signal-hook 0.4.6",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

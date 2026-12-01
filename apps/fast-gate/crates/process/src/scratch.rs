@@ -4,22 +4,25 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 use nix::fcntl::{Flock, FlockArg};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod claim;
 mod cleanup;
 mod kept;
+mod lock;
 mod recovery;
+mod runtime;
 mod shared;
 use cleanup::{OpenRun, clear_producers, open_run};
 use kept::Kept;
+use lock::{ROOT_LOCK, RootLock, lock, lock_file};
 use recovery::{BootId, Recovered, recover};
+use runtime::{capture_temp, check_private, private, runtime_root, scratch_runtime, tools_folder};
 
 const CLAIM: &str = ".fastgate-claim";
 const LOCK: &str = ".lock";
-const ROOT_LOCK: &str = ".sweep-lock";
 // The producer prefix puts shared inputs under the same secure cleanup and recovery walk.
 const STAGING: &str = "producer-stage";
 
@@ -36,7 +39,8 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
-        let scratch = Self::start_with_open(home, &scratch_runtime(), run, warnings, open_run)?;
+        let runtime = scratch_runtime().map_err(cannot)?;
+        let scratch = Self::start_with_open(home, &runtime, run, warnings, open_run)?;
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(scratch.staging())
@@ -46,14 +50,11 @@ impl Scratch {
     }
 
     pub(crate) fn for_capture(run: &str) -> fast_gate_diag::Result<Self> {
-        let fallback = std::env::temp_dir().join(format!(
-            "fastgate-tools-{}",
-            rustix::process::geteuid().as_raw()
-        ));
+        let fallback = capture_temp().map_err(cannot)?.join(tools_folder());
         private(&fallback).map_err(cannot)?;
         let mut warnings = Vec::new();
         let fallback = fallback.join("scratch");
-        let runtime = crate::process::manager::runtime_dir();
+        let runtime = scratch_runtime().map_err(cannot)?;
         let (root, legacy) = match runtime_root(&runtime) {
             Ok(root) => (root, fallback),
             Err(_) => (
@@ -88,8 +89,8 @@ impl Scratch {
         warnings: &mut Vec<Diagnostic>,
         open_run: OpenRun,
     ) -> fast_gate_diag::Result<Self> {
-        let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive).map_err(cannot)?;
-        sweep(&root, warnings, open_run).map_err(cannot)?;
+        let serial = RootLock::take(&root).map_err(cannot)?;
+        sweep(&serial, warnings, open_run).map_err(cannot)?;
         cleanup::probe(&root, open_run).map_err(|why| {
             cannot(io::Error::other(format!(
                 "openat2 cleanup probe failed: {why}"
@@ -99,12 +100,12 @@ impl Scratch {
         if path.parent() != Some(root.as_path()) {
             return Err(cannot(io::Error::other("invalid scratch run ID")));
         }
-        let mut claim = claim::Claim::reserve(&path).map_err(cannot)?;
+        let mut claim = claim::Claim::reserve(&path, &serial).map_err(cannot)?;
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)
             .map_err(cannot)?;
-        claim.bind(&path).map_err(cannot)?;
+        claim.bind(&path, &serial).map_err(cannot)?;
         let lock = lock(&path.join(LOCK), FlockArg::LockExclusive).map_err(cannot)?;
         OpenOptions::new()
             .write(true)
@@ -127,12 +128,11 @@ impl Scratch {
 
     /// An empty run can clean stale scratch without claiming a new producer directory.
     pub fn sweep_only(home: &Path, diagnostics: &mut Vec<Diagnostic>) {
-        for root in [
-            scratch_runtime().join("fastgate/scratch"),
-            home.join("scratch"),
-        ] {
-            try_sweep(&root, diagnostics, open_run);
+        match scratch_runtime() {
+            Ok(runtime) => try_sweep(&runtime.join("fastgate/scratch"), diagnostics, open_run),
+            Err(why) => diagnostics.push(warning(&format!("scratch sweep: {why}"))),
         }
+        try_sweep(&home.join("scratch"), diagnostics, open_run);
     }
 
     pub fn path(&self) -> &Path {
@@ -156,20 +156,6 @@ impl Scratch {
             .prefix("producer-")
             .tempdir_in(&self.path)
     }
-}
-
-#[cfg(not(feature = "test-scratch"))]
-fn scratch_runtime() -> PathBuf {
-    crate::process::manager::runtime_dir()
-}
-
-// Cargo enables this feature for CLI integration tests through the CLI's dev-dependency.
-#[cfg(feature = "test-scratch")]
-fn scratch_runtime() -> PathBuf {
-    let runtime =
-        PathBuf::from(std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime required"));
-    assert!(runtime.is_absolute(), "fixture runtime must be absolute");
-    runtime
 }
 
 impl Drop for Scratch {
@@ -222,55 +208,6 @@ fn remove_run(path: &Path, open_run: OpenRun) -> io::Result<()> {
     claim::release(path)
 }
 
-fn private(path: &Path) -> io::Result<PathBuf> {
-    match std::fs::DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    check_private(path)?;
-    Ok(path.to_owned())
-}
-
-fn check_private(path: &Path) -> io::Result<()> {
-    let meta = path.symlink_metadata()?;
-    if !meta.is_dir()
-        || meta.uid() != rustix::process::geteuid().as_raw()
-        || meta.mode() & 0o777 != 0o700
-    {
-        return Err(io::Error::other(format!(
-            "{} is not a private directory",
-            path.display()
-        )));
-    }
-    Ok(())
-}
-
-fn runtime_root(path: &Path) -> io::Result<PathBuf> {
-    let ram_directory = |path: &Path| -> io::Result<()> {
-        check_private(path)?;
-        use rustix::fs::{Mode, OFlags, fstatfs, open};
-        let fd = open(
-            path,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        if fstatfs(&fd)?.f_type != 0x0102_1994 {
-            return Err(io::Error::other(format!(
-                "{} is not RAM-backed tmpfs",
-                path.display()
-            )));
-        }
-        Ok(())
-    };
-    ram_directory(path)?;
-    let root = private(&path.join("fastgate"))?;
-    ram_directory(&root)?;
-    let scratch = private(&root.join("scratch"))?;
-    ram_directory(&scratch)?;
-    Ok(scratch)
-}
-
 fn try_sweep(path: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) {
     if let Err(why) = sweep_existing(path, warnings, open_run) {
         warnings.push(warning(&format!(
@@ -289,18 +226,20 @@ fn sweep_existing(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     }
-    let _lock = lock(&path.join(ROOT_LOCK), FlockArg::LockExclusive)?;
-    sweep(path, warnings, open_run)
+    sweep(&RootLock::take(path)?, warnings, open_run)
 }
 
-fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::Result<()> {
+/// Sweeps the root `held` locks.
+fn sweep(held: &RootLock, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::Result<()> {
+    let root = held.root.as_path();
     let mut kept = Kept::default();
-    let swept = sweep_into(root, &mut kept, open_run);
+    let swept = sweep_into(root, held, &mut kept, open_run);
     warnings.extend(kept.report(root));
     swept
 }
 
-fn sweep_into(root: &Path, kept: &mut Kept, open_run: OpenRun) -> io::Result<()> {
+fn sweep_into(root: &Path, held: &RootLock, kept: &mut Kept, open_run: OpenRun) -> io::Result<()> {
+    held.covers(root)?;
     let boot = BootId::current();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
@@ -329,6 +268,10 @@ fn sweep_into(root: &Path, kept: &mut Kept, open_run: OpenRun) -> io::Result<()>
     }
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
+        if claim::is_placing(&entry.file_name()) {
+            claim::retire_placing(&entry.path(), held, kept);
+            continue;
+        }
         if let Err(why) = sweep_legacy(&entry, &boot, kept, open_run) {
             kept.not_retired(&entry.path(), &entry.path(), &why);
         }
@@ -403,21 +346,6 @@ fn claimed(path: &Path) -> bool {
     path.join(CLAIM)
         .symlink_metadata()
         .is_ok_and(|meta| meta.is_file())
-}
-
-fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {
-    Flock::lock(lock_file(path)?, how).map_err(|(_, e)| e.into())
-}
-
-fn lock_file(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
 }
 
 fn warning(why: &str) -> Diagnostic {
@@ -548,20 +476,21 @@ mod tests {
     #[test]
     fn the_sweep_finishes_scratch_creation_and_removal_with_an_external_claim() {
         let root = tempfile::tempdir_in("/dev/shm").expect("root");
+        let held = RootLock::take(root.path()).expect("root lock");
         let run = root.path().join("interrupted");
-        claim::Claim::reserve(&run).expect("reserve before mkdir");
+        claim::Claim::reserve(&run, &held).expect("reserve before mkdir");
         let marker = claim::marker(&run).expect("marker");
         assert!(marker.is_file() && !run.exists());
         private(&run).expect("mkdir before binding");
-        sweep(root.path(), &mut Vec::new(), open_run).expect("repair startup");
+        sweep(&held, &mut Vec::new(), open_run).expect("repair startup");
         assert!(!run.exists() && !marker.exists());
 
-        let mut claim = claim::Claim::reserve(&run).expect("reserve again");
+        let mut claim = claim::Claim::reserve(&run, &held).expect("reserve again");
         private(&run).expect("mkdir");
-        claim.bind(&run).expect("bind");
+        claim.bind(&run, &held).expect("bind");
         std::fs::remove_dir(&run).expect("interrupted after rmdir");
         assert!(marker.is_file());
-        sweep(root.path(), &mut Vec::new(), open_run).expect("repair retirement");
+        sweep(&held, &mut Vec::new(), open_run).expect("repair retirement");
         assert!(!marker.exists());
     }
 }

@@ -29,6 +29,7 @@ tempfile.workspace = true
 
 [dev-dependencies]
 fuser.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
