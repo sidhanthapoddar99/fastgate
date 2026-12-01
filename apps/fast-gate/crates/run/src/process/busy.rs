@@ -61,10 +61,15 @@ pub fn reading(slice: Option<&super::Slice>) -> Reading {
     }
 }
 
-/// The samples of one target summed. Times are passed in, so it is tested on a fake clock.
+/// The samples of one span of a target summed, counted from the counter's value when the span
+/// starts, because a second pass on the same slice finds the first pass's CPU time already
+/// charged. Times are passed in, so it is tested on a fake clock.
 #[derive(Debug)]
 pub struct Tally {
     last_at: Instant,
+    /// The counter at the last read of the cgroup there now; `None` while there is none, so a
+    /// cgroup made after that counts from zero.
+    counter: Option<u64>,
     cpu_usec: u64,
     waiting: Duration,
     seen: bool,
@@ -72,33 +77,56 @@ pub struct Tally {
 }
 
 impl Tally {
-    pub fn new(at: Instant) -> Self {
-        Self {
+    /// A span that starts at `at`, when the counter read `start`.
+    pub fn new(at: Instant, start: Reading) -> Self {
+        let mut tally = Self {
             last_at: at,
+            counter: None,
             cpu_usec: 0,
             waiting: Duration::ZERO,
             seen: false,
             unknown: false,
+        };
+        match start {
+            Reading::Usec(usec) => {
+                tally.counter = Some(usec);
+                tally.seen = true;
+            }
+            Reading::Absent => {}
+            Reading::Unknown => tally.unknown = true,
         }
+        tally
     }
 
     pub fn add(&mut self, at: Instant, reading: Reading) {
-        let cpu = match reading {
+        let charged = match reading {
             Reading::Unknown => {
                 self.unknown = true;
-                self.cpu_usec
+                0
             }
-            Reading::Absent => self.cpu_usec,
-            Reading::Usec(usec) => {
-                self.seen = true;
-                usec.max(self.cpu_usec)
+            Reading::Absent => {
+                self.counter = None;
+                0
             }
+            Reading::Usec(usec) => self.charge(usec),
         };
         let spent = at.saturating_duration_since(self.last_at);
-        let charged = Duration::from_micros(cpu - self.cpu_usec);
-        self.waiting += spent.saturating_sub(charged);
+        self.waiting += spent.saturating_sub(Duration::from_micros(charged));
+        self.cpu_usec = self.cpu_usec.saturating_add(charged);
         self.last_at = at;
-        self.cpu_usec = cpu;
+    }
+
+    /// The CPU charged since the last read. A counter that went backwards was replaced between
+    /// two reads, so the CPU the old one charged after the last read is lost: the span is
+    /// unknown.
+    fn charge(&mut self, usec: u64) -> u64 {
+        self.seen = true;
+        let from = self.counter.unwrap_or(0);
+        self.counter = Some(usec);
+        usec.checked_sub(from).unwrap_or_else(|| {
+            self.unknown = true;
+            0
+        })
     }
 
     /// `None` unless the cgroup was read at least once and no read failed, because a missed
@@ -111,19 +139,19 @@ impl Tally {
     }
 }
 
-/// Runs `work` while a second thread reads the CPU counter every 100 ms, and reads it once more
-/// when the work returns. Unknown when no thread could be started.
+/// Runs `work` while a second thread reads the CPU counter every 100 ms, from a read just before
+/// the work starts to one more when it returns. Unknown when no thread could be started.
 pub fn watched<T>(
     read: &(dyn Fn() -> Reading + Sync),
     work: impl FnOnce() -> T,
 ) -> (T, Option<Busy>) {
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let mut tally = Tally::new(Instant::now());
+        let mut tally = Tally::new(Instant::now(), read());
         let sampler = std::thread::Builder::new()
             .name("fast-gate cpu".into())
             .spawn_scoped(scope, || {
-                while !stop.load(Ordering::Relaxed) {
+                while !stop.load(Ordering::Acquire) {
                     std::thread::park_timeout(EVERY);
                     tally.add(Instant::now(), read());
                 }
@@ -152,7 +180,7 @@ struct Stopper<'a> {
 
 impl Drop for Stopper<'_> {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
         if let Some(sampler) = &self.sampler {
             sampler.unpark();
         }
@@ -162,6 +190,7 @@ impl Drop for Stopper<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
 
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
@@ -170,7 +199,7 @@ mod tests {
     #[test]
     fn waiting_is_the_time_no_cpu_was_charged() {
         let t0 = Instant::now();
-        let mut tally = Tally::new(t0);
+        let mut tally = Tally::new(t0, Reading::Absent);
         // Before the first child the cgroup is absent: no CPU, so waiting.
         tally.add(at(t0, 100), Reading::Absent);
         // A busy core for the whole 100 ms.
@@ -189,16 +218,60 @@ mod tests {
     #[test]
     fn a_target_never_measured_or_once_unread_is_unknown_never_zero() {
         let t0 = Instant::now();
-        let mut never = Tally::new(t0);
+        let mut never = Tally::new(t0, Reading::Absent);
         never.add(at(t0, 100), Reading::Absent);
         never.add(at(t0, 200), Reading::Absent);
         assert_eq!(never.busy(), None, "no cgroup was ever read");
-        let mut missed = Tally::new(t0);
+        let mut missed = Tally::new(t0, Reading::Absent);
         missed.add(at(t0, 100), Reading::Usec(50_000));
         missed.add(at(t0, 200), Reading::Unknown);
         missed.add(at(t0, 300), Reading::Usec(90_000));
         assert_eq!(missed.busy(), None, "one failed read hides CPU time");
         assert_eq!(both(Some(Busy::default()), None), None);
+    }
+
+    #[test]
+    fn a_second_pass_on_the_same_slice_counts_only_its_own_cpu() {
+        // One slice, as a target's first pass and its neighbourhood pass share it: the counter
+        // keeps the first pass's 4 s when the second starts.
+        let counter = AtomicU64::new(0);
+        let read = || Reading::Usec(counter.load(Ordering::SeqCst));
+        let ((), first) = watched(&read, || counter.store(4_000_000, Ordering::SeqCst));
+        let ((), second) = watched(&read, || counter.store(4_500_000, Ordering::SeqCst));
+        let (first, second) = (first.expect("measured"), second.expect("measured"));
+        assert_eq!(first.cpu, Duration::from_millis(4_000));
+        assert_eq!(second.cpu, Duration::from_millis(500), "not 4.5 s again");
+        assert_eq!(
+            both(Some(first), Some(second)).map(|b| b.cpu),
+            Some(Duration::from_millis(4_500))
+        );
+        // The same on a fake clock, with its waiting: 500 ms of CPU in a second.
+        let t0 = Instant::now();
+        let mut tally = Tally::new(t0, Reading::Usec(4_000_000));
+        tally.add(at(t0, 1_000), Reading::Usec(4_500_000));
+        let busy = tally.busy().expect("measured");
+        assert_eq!(busy.cpu, Duration::from_millis(500));
+        assert_eq!(busy.waiting, Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_counter_that_goes_back_is_unknown_and_a_new_cgroup_counts_from_zero() {
+        let t0 = Instant::now();
+        let mut back = Tally::new(t0, Reading::Usec(300_000));
+        back.add(at(t0, 100), Reading::Usec(20_000));
+        back.add(at(t0, 200), Reading::Usec(90_000));
+        assert_eq!(
+            back.busy(),
+            None,
+            "the old cgroup's last CPU was never read"
+        );
+        let mut remade = Tally::new(t0, Reading::Absent);
+        remade.add(at(t0, 100), Reading::Usec(80_000));
+        remade.add(at(t0, 200), Reading::Absent);
+        remade.add(at(t0, 300), Reading::Usec(30_000));
+        let busy = remade.busy().expect("measured");
+        assert_eq!(busy.cpu, Duration::from_millis(110));
+        assert_eq!(busy.waiting, Duration::from_millis(20 + 100 + 70));
     }
 
     #[test]
@@ -212,7 +285,7 @@ mod tests {
 
     #[test]
     fn the_watch_reads_while_the_work_runs_and_once_after() {
-        let reads = std::sync::atomic::AtomicU64::new(0);
+        let reads = AtomicU64::new(0);
         let read = || Reading::Usec(1_000 * reads.fetch_add(1, Ordering::Relaxed));
         let (out, busy) = watched(&read, || {
             std::thread::sleep(Duration::from_millis(250));

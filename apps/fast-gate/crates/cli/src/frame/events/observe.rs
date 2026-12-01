@@ -73,7 +73,7 @@ impl Progress {
             doc["estimate"] = estimate(start);
         }
         if doc["targets"].is_array() {
-            let (width, waiting) = run_busy(doc, elapsed_ms).unzip();
+            let (width, waiting) = run_busy(doc, elapsed_ms);
             doc["effective_width"] = json!(width);
             doc["waiting_share"] = json!(waiting);
         }
@@ -81,31 +81,32 @@ impl Progress {
 }
 
 /// The run's effective width, its targets' CPU time over its wall time, and its waiting share,
-/// the time none of a target's processes ran over the targets' summed wall time. Unknown when a
-/// target that ran has no measurement, because a sum without it would understate both.
-fn run_busy(doc: &Value, elapsed_ms: u64) -> Option<(f64, f64)> {
-    let (mut cpu, mut waiting, mut wall) = (0.0, 0.0, 0.0);
-    let mut measured = false;
-    for t in doc["targets"].as_array()? {
-        match (t["cpu_ms"].as_f64(), t["waiting_ms"].as_f64()) {
-            (Some(c), Some(w)) => {
-                cpu += c;
-                waiting += w;
-                wall += t["wall_ms"].as_f64()?;
-                measured = true;
-            }
-            _ if matches!(t["status"].as_str(), Some("passed" | "failed")) && !reused(doc, t) => {
-                return None;
-            }
-            _ => {}
+/// the time none of a target's processes ran over the targets' summed wall time. Each is unknown
+/// when a target that ran, one with wall time that the cache did not serve, lacks its part,
+/// because a sum without it would understate it; a split target's parts run at once, so it has
+/// CPU time but no waiting time.
+pub(super) fn run_busy(doc: &Value, elapsed_ms: u64) -> (Option<f64>, Option<f64>) {
+    let (mut cpu, mut waiting, mut wall) = (Some(0.0), Some(0.0), 0.0);
+    for t in doc["targets"].as_array().into_iter().flatten() {
+        let Some(ran_ms) = t["wall_ms"].as_f64() else {
+            return (None, None);
+        };
+        if ran_ms <= 0.0 || reused(doc, t) {
+            continue;
         }
+        cpu = cpu.zip(t["cpu_ms"].as_f64()).map(|(sum, ms)| sum + ms);
+        waiting = waiting
+            .zip(t["waiting_ms"].as_f64())
+            .map(|(sum, ms)| sum + ms);
+        wall += ran_ms;
     }
-    (measured && elapsed_ms > 0 && wall > 0.0).then(|| {
-        (
-            round(cpu / elapsed_ms as f64),
-            ((waiting / wall).min(1.0) * 100.0).round() / 100.0,
-        )
-    })
+    if wall <= 0.0 || elapsed_ms == 0 {
+        return (None, None);
+    }
+    (
+        cpu.map(|ms| round(ms / elapsed_ms as f64)),
+        waiting.map(|ms| ((ms / wall).min(1.0) * 100.0).round() / 100.0),
+    )
 }
 
 /// A target whose result came from the cache ran nothing to measure.

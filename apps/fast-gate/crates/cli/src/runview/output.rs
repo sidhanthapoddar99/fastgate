@@ -303,8 +303,13 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
-    let busy = t.busy.map(|b| (whole_ms(b.cpu), whole_ms(b.waiting)));
-    busy_fields(&mut doc, busy, ms(t.wall));
+    let cpu = t.busy.map(|b| whole_ms(b.cpu));
+    busy_fields(
+        &mut doc,
+        cpu,
+        t.busy.map(|b| whole_ms(b.waiting)),
+        ms(t.wall),
+    );
     if !t.parts.is_empty() {
         doc["parts"] = json!(
             t.parts
@@ -318,17 +323,15 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
 
 /// What the target's cgroup measured: its CPU time and the time none of its processes ran, and
 /// from them its effective width, the cores it kept busy on average, and its waiting share of the
-/// wall time. Each is `null` when no cgroup measured the target, never 0.
-pub fn busy_fields(doc: &mut Value, busy: Option<(u64, u64)>, wall_ms: f64) {
+/// wall time. Each is `null` when no cgroup measured it, never 0.
+pub fn busy_fields(doc: &mut Value, cpu_ms: Option<u64>, waiting_ms: Option<u64>, wall_ms: f64) {
     let of_wall = |ms: u64| (wall_ms > 0.0).then(|| ms as f64 / wall_ms);
-    doc["cpu_ms"] = json!(busy.map(|(cpu, _)| cpu));
-    doc["waiting_ms"] = json!(busy.map(|(_, waiting)| waiting));
-    doc["effective_width"] = json!(
-        busy.and_then(|(cpu, _)| of_wall(cpu))
-            .map(|w| round_to(w, 10.0))
-    );
+    doc["cpu_ms"] = json!(cpu_ms);
+    doc["waiting_ms"] = json!(waiting_ms);
+    doc["effective_width"] = json!(cpu_ms.and_then(of_wall).map(|w| round_to(w, 10.0)));
     doc["waiting_share"] = json!(
-        busy.and_then(|(_, waiting)| of_wall(waiting))
+        waiting_ms
+            .and_then(of_wall)
             .map(|w| round_to(w.min(1.0), 100.0))
     );
 }
