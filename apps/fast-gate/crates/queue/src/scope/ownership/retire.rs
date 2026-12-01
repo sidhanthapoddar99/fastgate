@@ -182,9 +182,7 @@ mod tests {
     #[test]
     fn a_failed_stop_keeps_the_error_when_the_original_pin_remains_linked() {
         let (_root, path, pin) = fixture();
-        // This fixture checks the refusal after dispatch. A busy bounded reader can
-        // otherwise spend the entire budget before the mock manager is called.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_millis(80);
         let error = pinned_with(
             pin,
             INVOCATION,
@@ -455,7 +453,7 @@ mod tests {
     #[test]
     fn a_lost_manager_reply_leaves_time_to_read_the_unlinked_pin() {
         let (_root, path, pin) = fixture();
-        let cutoff = Instant::now() + Duration::from_secs(5);
+        let cutoff = Instant::now() + Duration::from_millis(800);
         pinned_with(
             pin,
             INVOCATION,
@@ -463,13 +461,8 @@ mod tests {
             true,
             &|| false,
             |_, manager_end| {
-                // The mock returns the timeout immediately. Inspect the allotted window
-                // directly so scheduler delays cannot consume the reserved read time.
-                assert!(
-                    manager_end < cutoff,
-                    "the manager must leave time to verify unlink"
-                );
                 fs::remove_dir(path).expect("the Stop took effect");
+                std::thread::sleep(manager_end.saturating_duration_since(Instant::now()));
                 Err(RetirementError::new(
                     RetirementStage::StopUnconfirmed,
                     "Stop reply timed out",

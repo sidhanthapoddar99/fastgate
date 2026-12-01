@@ -142,7 +142,14 @@ mod tests {
         let fake = dir.path().join("cg");
         std::fs::create_dir_all(fake.join("child")).expect("folders");
         std::fs::write(fake.join("cgroup.procs"), "1\n").expect("write");
-        assert!(members(&fake).is_err(), "a child with no cgroup.procs");
+        // The intentional missing-file wait belongs to this fixture, so concurrent tests
+        // can still use the shared reader pool.
+        let missing = members_now(
+            &fake,
+            &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
+            &read_unlinked,
+        );
+        assert!(missing.is_err(), "a linked child with no cgroup.procs");
         std::fs::write(fake.join("child/cgroup.procs"), "2\nx\n").expect("write");
         assert!(members(&fake).is_err(), "a line that is no process ID");
         std::fs::write(fake.join("child/cgroup.procs"), "2\n3\n").expect("write");

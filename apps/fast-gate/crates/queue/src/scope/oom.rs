@@ -458,6 +458,14 @@ mod tests {
         super::super::memory_events::check_mount(12, AT_START).expect("guarded start");
 
         let dir = tempfile::tempdir().expect("fixture cgroup");
+        for (file, text) in [
+            ("memory.current", "0\n"),
+            ("memory.stat", "inactive_file 0\n"),
+            ("memory.peak", "0\n"),
+            ("cpu.stat", "usage_usec 0\n"),
+        ] {
+            std::fs::write(dir.path().join(file), text).expect("complete usage counters");
+        }
         for file in ["memory.events", "memory.events.local"] {
             std::fs::write(dir.path().join(file), "max 0\noom 0\noom_kill 0\n")
                 .expect("quiet slice after the remount");

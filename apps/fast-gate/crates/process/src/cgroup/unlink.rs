@@ -6,7 +6,7 @@ use rustix::io::Errno;
 use std::io;
 use std::time::Duration;
 
-const COLLECTION_GRACE: Duration = Duration::from_millis(200);
+const UNLINK_GRACE: Duration = Duration::from_millis(200);
 const COLLECTION_POLL: Duration = Duration::from_millis(1);
 const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
 
@@ -56,7 +56,7 @@ pub fn collected(
     if !matches!(error, Some(Errno::NODEV | Errno::NOENT)) {
         return false;
     }
-    let grace = MonotonicDeadline::after(COLLECTION_GRACE).expect("cgroup unlink grace");
+    let grace = MonotonicDeadline::after(UNLINK_GRACE).expect("cgroup unlink grace");
     let end = cutoff.map_or(grace, |cutoff| cutoff.min(grace));
     !end.expired()
         && await_unlinked(probe, || retry_before(|| end.remaining(), COLLECTION_POLL))
