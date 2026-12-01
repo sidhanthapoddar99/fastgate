@@ -29,6 +29,7 @@
         "cpu": "25%",
         "memory-floor": "1.5GiB",
         "disk-floor": "5%",
+        "sweep-all-incremental": false,
         "edit-lane": "15%",
         "starve-after": "10m"
       }
@@ -153,6 +154,11 @@
           "description": "Free space kept on each known output filesystem, excluding tmpfs. A percentage is\nresolved against that filesystem's capacity. Zero disables the floor.",
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
           "default": "5%"
+        },
+        "sweep-all-incremental": {
+          "type": "boolean",
+          "description": "Clear all incremental state in idle Cargo profiles if dead sessions cannot restore the disk floor.",
+          "default": false
         },
         "edit-lane": {
           "type": "string",

@@ -147,6 +147,51 @@ impl ProbeSet {
         }
     }
 
+    fn pressure_devices(&self, policy: &Policy, reserves: &DiskReserves) -> BTreeSet<u64> {
+        let Some(reason) = self.blockages_with(std::iter::once(policy), reserves) else {
+            return BTreeSet::new();
+        };
+        if unusable(&reason).is_some() {
+            return BTreeSet::new();
+        }
+        policy
+            .paths
+            .iter()
+            .filter_map(|path| {
+                let reason = self.path_blockage(path, policy.floor, reserves)?;
+                match (reason, self.paths.get(path)) {
+                    (Reason::DiskFloor { .. }, Some(Ok(Some(space)))) => {
+                        Some(space.filesystem_device)
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn try_incremental_sweep(
+        self,
+        policy: &Policy,
+        reserves: &DiskReserves,
+        allow_full: bool,
+        observe: impl Fn() -> Self,
+        mut sweep: impl FnMut(BTreeSet<u64>, bool),
+    ) -> Self {
+        let devices = self.pressure_devices(policy, reserves);
+        if devices.is_empty() {
+            return self;
+        }
+        sweep(devices, false);
+        let fresh = observe();
+        let devices = fresh.pressure_devices(policy, reserves);
+        if allow_full && !devices.is_empty() {
+            sweep(devices, true);
+            observe()
+        } else {
+            fresh
+        }
+    }
+
     pub(crate) fn check_with<'a>(
         &self,
         policies: impl IntoIterator<Item = &'a Policy>,
@@ -491,6 +536,48 @@ pub(crate) mod test_probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disk_sweep_rechecks_before_escalating_and_needs_permission_for_full() {
+        let path = PathBuf::from("/output");
+        let policy = Policy::new(Amount::Count(30), [path.clone()])
+            .unwrap()
+            .unwrap();
+        let reserves = DiskReserves::default();
+        let sample = |available| {
+            ProbeSet::fixture([(
+                path.clone(),
+                Ok(Some(Space {
+                    path: path.clone(),
+                    filesystem_device: 7,
+                    total: 100,
+                    user_capacity_ceiling: 100,
+                    available,
+                    floor: 30,
+                })),
+            )])
+        };
+        for (start, after, full, expected) in [
+            (31, 31, true, vec![]),
+            (20, 31, true, vec![false]),
+            (20, 21, false, vec![false]),
+            (20, 21, true, vec![false, true]),
+        ] {
+            let mut phases = Vec::new();
+            let observed = sample(start).try_incremental_sweep(
+                &policy,
+                &reserves,
+                full,
+                || sample(after),
+                |devices, all| {
+                    assert_eq!(devices, [7].into());
+                    phases.push(all);
+                },
+            );
+            assert_eq!(phases, expected);
+            assert_eq!(observed.blocked(&policy).is_none(), after >= 30);
+        }
+    }
 
     #[test]
     fn a_kept_reader_reuses_a_stalled_probe_instead_of_starting_another() {

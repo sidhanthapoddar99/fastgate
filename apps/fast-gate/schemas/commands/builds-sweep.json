@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate builds sweep --json",
+  "allOf": [
+    { "$ref": "envelope.json" },
+    {
+      "properties": {
+        "sweep": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["applied", "all_incremental", "candidates", "reclaimable_bytes", "removed", "reclaimed_bytes", "skipped"],
+          "properties": {
+            "applied": { "type": "boolean" },
+            "all_incremental": { "type": "boolean" },
+            "candidates": { "type": "integer", "minimum": 0 },
+            "reclaimable_bytes": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 },
+            "reclaimed_bytes": { "type": "integer", "minimum": 0 },
+            "skipped": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string" },
+                  "reason": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "required": ["sweep"] }
+    }
+  ]
+}

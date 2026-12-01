@@ -11,7 +11,7 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-const DIRECTORY: OFlags = OFlags::RDONLY
+pub(super) const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
@@ -75,7 +75,7 @@ pub(super) fn catalog_dir(path: &Path) -> io::Result<OwnedFd> {
 }
 
 pub(super) struct Target {
-    dir: OwnedFd,
+    pub(super) dir: OwnedFd,
     expected: Identity,
 }
 
@@ -159,7 +159,8 @@ impl Target {
     }
 }
 
-const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"];
+pub(super) const CARGO_LOCKS: [&str; 3] =
+    [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"];
 
 pub(super) struct CargoLocks(Vec<(Identity, fast_gate_home::flock::FileLock)>);
 
@@ -175,7 +176,7 @@ fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
         if CARGO_LOCKS.iter().any(|lock| name == OsStr::new(lock)) {
             if !locked {
                 for name in CARGO_LOCKS {
-                    lock_cargo_file(dir, name, locks)?;
+                    lock_cargo_file(dir, name, locks, true)?;
                 }
                 locked = true;
             }
@@ -186,11 +187,29 @@ fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
     Ok(())
 }
 
-fn lock_cargo_file(dir: &OwnedFd, name: &str, locks: &mut CargoLocks) -> io::Result<()> {
+pub(super) fn lock_profile(dir: &OwnedFd) -> io::Result<CargoLocks> {
+    let mut locks = CargoLocks(Vec::new());
+    for name in CARGO_LOCKS {
+        lock_cargo_file(dir, name, &mut locks, false)?;
+    }
+    Ok(locks)
+}
+
+fn lock_cargo_file(
+    dir: &OwnedFd,
+    name: &str,
+    locks: &mut CargoLocks,
+    create: bool,
+) -> io::Result<()> {
     super::check_deadline()?;
-    let flags =
-        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
-    let file = fs::openat2(dir, name, flags, Mode::RUSR | Mode::WUSR, WITHIN)?;
+    let mut flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+    let mode = if create {
+        flags |= OFlags::CREATE;
+        Mode::RUSR | Mode::WUSR
+    } else {
+        Mode::empty()
+    };
+    let file = fs::openat2(dir, name, flags, mode, WITHIN)?;
     let stat = fs::fstat(&file)?;
     if kind(&stat) != FileType::RegularFile {
         return Err(Errno::INVAL.into());
@@ -247,15 +266,15 @@ pub(super) fn identity(stat: &Stat) -> Identity {
     }
 }
 
-fn kind(stat: &Stat) -> FileType {
+pub(super) fn kind(stat: &Stat) -> FileType {
     FileType::from_raw_mode(stat.st_mode)
 }
 
-fn dot(name: &std::ffi::CStr) -> bool {
+pub(super) fn dot(name: &std::ffi::CStr) -> bool {
     matches!(name.to_bytes(), b"." | b"..")
 }
 
-fn node_stat(parent: &OwnedFd, name: &OsStr) -> rustix::io::Result<Stat> {
+pub(super) fn node_stat(parent: &OwnedFd, name: &OsStr) -> rustix::io::Result<Stat> {
     let node = open_at(parent, Path::new(name), NODE)?;
     fs::fstat(&node)
 }
@@ -296,6 +315,10 @@ fn blocks(stat: &Stat, seen: &mut BTreeSet<u64>) -> u64 {
 
 pub(crate) fn clear(directory: &OwnedFd) -> io::Result<()> {
     clear_with(directory, || Ok(()))
+}
+
+pub(super) fn clear_deadlined(directory: &OwnedFd) -> io::Result<()> {
+    clear_with(directory, super::check_deadline)
 }
 
 fn clear_with(directory: &OwnedFd, check: fn() -> io::Result<()>) -> io::Result<()> {

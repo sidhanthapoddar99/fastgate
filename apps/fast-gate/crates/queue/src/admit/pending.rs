@@ -7,7 +7,10 @@ use crate::model::{self, Grant, Registration, Ticket, now_ms};
 use crate::schedule::{Reason, Verdict};
 use crate::store::{Admission, TicketFile};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 pub(super) struct Pending {
     pub(super) ticket: Ticket,
@@ -16,6 +19,7 @@ pub(super) struct Pending {
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
     last_wait: Option<Reason>,
+    last_disk_sweep: Cell<Option<Instant>>,
 }
 
 pub(super) enum Step {
@@ -171,6 +175,7 @@ impl Queue {
             disk_reader,
             started,
             last_wait: None,
+            last_disk_sweep: Cell::new(None),
         })
     }
 
@@ -216,19 +221,62 @@ impl Queue {
     fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool)> {
         let outside = self.store.scan()?;
         let returned: Vec<_> = outside.returned_tickets().collect();
-        let disk = crate::disk::ProbeSet::for_waiter(
-            &pending.disk_reader,
-            pending.ticket.disk.as_ref(),
-            outside
-                .tickets
-                .iter()
-                .chain(&returned)
-                .filter_map(|peer| peer.disk.as_ref()),
-        );
+        let observe = || {
+            crate::disk::ProbeSet::for_waiter(
+                &pending.disk_reader,
+                pending.ticket.disk.as_ref(),
+                outside
+                    .tickets
+                    .iter()
+                    .chain(&returned)
+                    .filter_map(|peer| peer.disk.as_ref()),
+            )
+        };
+        let mut disk = observe();
+        if let Some(policy) = pending.ticket.disk.as_ref()
+            && pending
+                .last_disk_sweep
+                .get()
+                .is_none_or(|time| time.elapsed() >= Duration::from_secs(30))
+        {
+            disk = disk.try_incremental_sweep(
+                policy,
+                &outside.disk_reserves,
+                self.limits.sweep_all_incremental,
+                observe,
+                |devices, all| {
+                    pending.last_disk_sweep.set(Some(Instant::now()));
+                    self.sweep_for_disk(pending, devices, all);
+                },
+            );
+        }
         Ok((
             disk,
             !outside.retiring.is_empty() || outside.output_recovery_due,
         ))
+    }
+
+    fn sweep_for_disk(
+        &self,
+        pending: &Pending,
+        devices: std::collections::BTreeSet<u64>,
+        all: bool,
+    ) {
+        let store = self.store.clone();
+        let run = pending.ticket.run.clone();
+        let checkout = pending.ticket.who.worktree.clone();
+        let cap = crate::bounded_io::MonotonicDeadline::after(Duration::from_secs(2))
+            .expect("bounded Cargo sweep window");
+        let result = crate::bounded_io::cache_before(cap, move || {
+            crate::builds::sweep::pressure(&store, &run, &checkout, &devices, all);
+            Ok(())
+        });
+        if let Err(error) = result {
+            eprintln!(
+                "fast-gate: run {}: Cargo incremental sweep: {error}",
+                pending.ticket.run
+            );
+        }
     }
 
     fn commit_offer(
