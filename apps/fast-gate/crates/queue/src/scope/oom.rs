@@ -17,8 +17,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SliceMemory {
     pub(crate) owner: SliceOwnership,
-    // Kept readable by old waiters and for recovery of old receipts. New receipts
-    // attribute limits through max and local_oom, never through victim counts.
+    // Local OOM victims in the owned slice and direct launcher scope.
     pub(crate) kills: u64,
     // Sum of the local events from the owned slice and direct launcher scope.
     pub(crate) local_oom: u64,
@@ -40,7 +39,7 @@ impl Slice {
         pin: &OwnedFd,
     ) -> Result<SliceMemory, String> {
         let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
-        let CapEvents { max, oom } = local_cap_events(pin, &self.dir)?;
+        let CapEvents { max, oom, kills } = local_cap_events(pin, &self.dir)?;
         // The pin was bound to this activation before sampling. Seeing the same invocation
         // and inode after the read rules out a restart that retained the inode.
         let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
@@ -49,7 +48,7 @@ impl Slice {
         }
         Ok(SliceMemory {
             owner: owner.clone(),
-            kills: 0,
+            kills,
             local_oom: oom,
             local_max: max,
             max,
@@ -138,6 +137,7 @@ fn recorded_oom(unit: &str, record: ScopeRecord) -> Result<bool, String> {
 struct CapEvents {
     max: u64,
     oom: u64,
+    kills: u64,
 }
 
 fn local_cap_events(pin: &OwnedFd, dir: &Path) -> Result<CapEvents, String> {
@@ -160,6 +160,7 @@ fn local_cap_events(pin: &OwnedFd, dir: &Path) -> Result<CapEvents, String> {
     Ok(CapEvents {
         max: count("max")?,
         oom: count("oom")?,
+        kills: count("oom_kill")?,
     })
 }
 
@@ -192,7 +193,8 @@ impl HeldUnit {
         scope: &Self,
     ) -> Result<SliceMemory, String> {
         let mut memory = slice.final_memory(owner, &self.fd)?;
-        let CapEvents { max, oom } = scope.scope_cap_events()?;
+        let CapEvents { max, oom, kills } = scope.scope_cap_events()?;
+        memory.kills = memory.kills.saturating_add(kills);
         memory.max = memory.max.saturating_add(max);
         memory.local_oom = memory.local_oom.saturating_add(oom);
         Ok(memory)
@@ -448,7 +450,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cap_sample_reads_only_local_allocation_events() {
+    fn a_memory_sample_reads_only_local_events() {
         let dir = tempfile::tempdir().expect("fixture cgroup");
         let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin"));
         let write =
@@ -467,8 +469,36 @@ mod tests {
         write("memory.events.local", "max 7\noom 2\noom_kill 9\n");
         assert_eq!(
             local_cap_events(&pin, dir.path()),
-            Ok(CapEvents { max: 7, oom: 2 })
+            Ok(CapEvents {
+                max: 7,
+                oom: 2,
+                kills: 9
+            })
         );
+    }
+
+    #[test]
+    fn an_oom_kill_without_a_local_cap_hit_counts_only_if_the_victim_is_local() {
+        let dir = tempfile::tempdir().expect("fixture cgroup");
+        let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin"));
+        std::fs::write(
+            dir.path().join("memory.events"),
+            "max 1\noom 1\noom_kill 9\n",
+        )
+        .expect("hierarchical counters");
+        let local = dir.path().join("memory.events.local");
+        for kills in [0, 1] {
+            std::fs::write(&local, format!("max 0\noom 0\noom_kill {kills}\n"))
+                .expect("local counters");
+            assert_eq!(
+                local_cap_events(&pin, dir.path()),
+                Ok(CapEvents {
+                    max: 0,
+                    oom: 0,
+                    kills
+                })
+            );
+        }
     }
 
     #[test]

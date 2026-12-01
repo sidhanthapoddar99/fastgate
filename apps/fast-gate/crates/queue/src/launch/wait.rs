@@ -809,7 +809,7 @@ mod tests {
 
     fn fixture_group(dir: &Path, kills: u64, invocation: &str) -> (OwnedFd, SliceOwnership) {
         std::fs::create_dir(dir).expect("fixture cgroup");
-        let events = format!("max {kills}\noom {kills}\n");
+        let events = format!("max {kills}\noom {kills}\noom_kill {kills}\n");
         std::fs::write(dir.join("memory.events.local"), events).expect("fixture cap events");
         let pin = OwnedFd::from(std::fs::File::open(dir).expect("pin fixture cgroup"));
         let stat = rustix::fs::fstat(&pin).expect("fixture cgroup identity");
@@ -857,7 +857,7 @@ mod tests {
         assert_eq!(fault.code.exit.code(), 3);
         assert_eq!(
             std::fs::read_to_string(dir.join("memory.events.local")).unwrap(),
-            "max 7\noom 7\n"
+            "max 7\noom 7\noom_kill 7\n"
         );
     }
 
@@ -997,12 +997,14 @@ mod tests {
     }
 
     #[test]
-    fn a_successful_wrapper_does_not_hide_an_oom_kill() {
-        let clean = Ended::Exited(std::os::unix::process::ExitStatusExt::from_raw(0));
-        assert_eq!(memory_outcome(clean.clone(), 0), clean);
-        assert!(
-            matches!(memory_outcome(clean, 1), Ended::Retired(why) if why.contains("OOM kill"))
+    fn a_successful_wrapper_with_a_local_victim_is_unjudged_without_a_cap_hit() {
+        let clean = Ended::Exited(ExitStatus::from_raw(0));
+        assert_eq!(
+            judge_memory(Ok(clean.clone()), 0, 0, 0).expect("settled"),
+            clean
         );
+        let verdict = judge_memory(Ok(clean), 1, 0, 0).expect("settled");
+        assert!(matches!(verdict, Ended::Retired(why) if why.contains("OOM kill")));
     }
 
     #[test]
