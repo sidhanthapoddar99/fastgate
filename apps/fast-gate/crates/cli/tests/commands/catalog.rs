@@ -123,7 +123,7 @@ fn json_is_global_and_listed_once() {
         .iter()
         .filter_map(|f| f["long"].as_str())
         .collect();
-    assert_eq!(root, ["--version"], "--version is root-only");
+    assert_eq!(root, ["--skill", "--version"], "both flags are root-only");
 }
 
 #[test]

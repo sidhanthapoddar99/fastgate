@@ -96,6 +96,8 @@ struct Batch {
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     publication: Publication,
+    /// When each job was granted and when it settled, for a split target's own wall time.
+    spans: BTreeMap<JobId, (Instant, Option<Instant>)>,
 }
 
 enum Publication {
@@ -265,7 +267,6 @@ impl Driver<'_, '_> {
         selection: Selection<'_>,
         mut warnings: Vec<Diagnostic>,
     ) -> Result<Delivery, Failure> {
-        let started = Instant::now();
         let Selection { mut graph, prepare } = selection;
         let prepare = prepare
             .into_iter()
@@ -344,6 +345,7 @@ impl Driver<'_, '_> {
             results: BTreeMap::new(),
             report_bytes: 0,
             publication: Publication::Complete,
+            spans: BTreeMap::new(),
         };
         let retry = self.drive(&mut batch)?;
         let mut warnings = warnings;
@@ -370,7 +372,7 @@ impl Driver<'_, '_> {
             }
         }
         self.reconcile_publication(&mut batch)?;
-        report::render_selection(self, &dir, batch, warnings, started.elapsed(), &producers)
+        report::render_selection(self, &dir, batch, warnings, &producers)
     }
 
     fn retry_unstarted(&self, warnings: Vec<Diagnostic>) -> Result<Delivery, Failure> {
@@ -657,6 +659,7 @@ impl Driver<'_, '_> {
                     } else {
                         None
                     };
+                    batch.spans.insert(id.clone(), (Instant::now(), None));
                     launch(id, pending.plan, job, writer)?;
                 }
                 JobAdmission::NotRun(job) => {
@@ -784,6 +787,9 @@ impl Driver<'_, '_> {
         if let Some(reason) = close {
             self.ledger
                 .close_invocation(self.invocation, Close::Stop(format!("{id:?}: {reason:?}")))?;
+        }
+        if let Some((_, end)) = batch.spans.get_mut(&id) {
+            *end = Some(Instant::now());
         }
         batch.results.insert(id, result);
         Ok(())

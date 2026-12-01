@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 /// The last line of root help, for agents.
 pub const AGENT_LINE: &str =
-    "Agent? Run: fast-gate help --json for every command, flag, default and example.";
+    "Agent? Run fast-gate --skill for the edit loop, output modes and exit codes.";
 
 /// The help layout of every subcommand: an example comes right after the usage line.
 const SUB_TEMPLATE: &str =
@@ -42,6 +42,12 @@ pub fn tree() -> Command {
         .disable_help_subcommand(true)
         .help_template(ROOT_TEMPLATE)
         .arg(json_arg())
+        .arg(
+            Arg::new(super::skill::NAME)
+                .long("skill")
+                .action(ArgAction::SetTrue)
+                .help("Print the agent guide for this version"),
+        )
         .arg(commands::load_args::config_dir_arg())
         .before_help(groups(false))
         .before_long_help(groups(true))
@@ -81,7 +87,9 @@ fn groups(long: bool) -> String {
                 .unwrap_or_default();
             let _ = writeln!(out, "  {:<width$}  {about}", spec.name);
         }
-        out.push('\n');
+        if long {
+            out.push('\n');
+        }
     }
     if long {
         out.push_str("Topics (fast-gate help <topic>):\n");

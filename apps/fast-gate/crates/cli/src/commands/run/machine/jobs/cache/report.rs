@@ -101,6 +101,7 @@ fn target_report(name: &str, log: std::path::PathBuf) -> TargetReport {
         wall: Duration::ZERO,
         peak_bytes: None,
         peak_scope: "none",
+        busy: None,
         build_placement: Placement::Disk("a command has no build placement".into()),
         writes: Err("not sampled"),
         log,

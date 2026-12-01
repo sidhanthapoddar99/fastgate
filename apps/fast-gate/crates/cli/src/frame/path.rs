@@ -35,6 +35,23 @@ pub fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
     path
 }
 
+/// Whether a flag occurs at the root, before a subcommand or a parser stop.
+pub(super) fn root_flag_in_args(root: &Command, args: &[String], flag: &str) -> bool {
+    let mut words = args.iter().skip(1);
+    while let Some(word) = words.next() {
+        if word == "--" || !word.starts_with('-') || acts_at_once(root, word) {
+            return false;
+        }
+        if word == flag {
+            return true;
+        }
+        if takes_separate_value(root, word) {
+            words.next();
+        }
+    }
+    false
+}
+
 /// Whether clap acts on help or version at `word` and stops: `-h`, `--help`, `-V`, `--version`, or
 /// a cluster of short flags such as `-hV` or `-qh` that reaches `h` or `V` before a letter that
 /// takes the rest of the cluster as its value.

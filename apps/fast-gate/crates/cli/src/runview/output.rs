@@ -288,17 +288,6 @@ fn omitted<'a>(
 }
 
 fn target_json(report: &Report, t: &TargetReport) -> Value {
-    // The cases' own times summed, over the target's wall time: how many cases ran at once on
-    // average, its effective width.
-    let case_ms: f64 = t
-        .cases
-        .iter()
-        .filter_map(|row| row.result.duration)
-        .map(|d| d.as_secs_f64() * 1000.0)
-        // From +0, because a float sum of nothing is -0, which would print as `-0.0`.
-        .fold(0.0, |sum, ms| sum + ms);
-    let wall_ms = ms(t.wall);
-    let effective_width = (wall_ms > 0.0).then(|| (case_ms / wall_ms * 10.0).round() / 10.0);
     let mut doc = json!({
         "name": t.name,
         "status": t.status.name(),
@@ -313,9 +302,14 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "build_placement_reason": t.build_placement.reason(),
         "log": t.log,
         "cases": counts(report, t),
-        "case_ms": case_ms,
-        "effective_width": effective_width,
     });
+    let cpu = t.busy.map(|b| whole_ms(b.cpu));
+    busy_fields(
+        &mut doc,
+        cpu,
+        t.busy.map(|b| whole_ms(b.waiting)),
+        ms(t.wall),
+    );
     if !t.parts.is_empty() {
         doc["parts"] = json!(
             t.parts
@@ -325,6 +319,29 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         );
     }
     doc
+}
+
+/// What the target's cgroup measured: its CPU time and the time none of its processes ran, and
+/// from them its effective width, the cores it kept busy on average, and its waiting share of the
+/// wall time. Each is `null` when no cgroup measured it, never 0.
+pub fn busy_fields(doc: &mut Value, cpu_ms: Option<u64>, waiting_ms: Option<u64>, wall_ms: f64) {
+    let of_wall = |ms: u64| (wall_ms > 0.0).then(|| ms as f64 / wall_ms);
+    doc["cpu_ms"] = json!(cpu_ms);
+    doc["waiting_ms"] = json!(waiting_ms);
+    doc["effective_width"] = json!(cpu_ms.and_then(of_wall).map(|w| round_to(w, 10.0)));
+    doc["waiting_share"] = json!(
+        waiting_ms
+            .and_then(of_wall)
+            .map(|w| round_to(w.min(1.0), 100.0))
+    );
+}
+
+fn whole_ms(d: std::time::Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn round_to(x: f64, per: f64) -> f64 {
+    (x * per).round() / per
 }
 
 fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {

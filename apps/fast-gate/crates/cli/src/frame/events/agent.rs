@@ -17,16 +17,16 @@ const MORE_CAUSE: usize = 2;
 
 /// `fast-gate run: 14 targets · about 1,203 cases · about 1m40s`, with the queue wait if any.
 pub(super) fn start_line(snap: &Snapshot) -> String {
-    let cases = snap.cases.expected.map_or_else(
+    let expected = snap.cases.expected.map_or_else(
         || "cases unknown".to_owned(),
-        |n| format!("about {} cases", count(n)),
+        |n| format!("about {}", cases(n)),
     );
     let time = snap.finish_ms.map_or_else(
         || "time unknown".to_owned(),
         |ms| format!("about {}", millis(Some(ms))),
     );
     let mut line = format!(
-        "fast-gate run: {} · {cases} · {time}",
+        "fast-gate run: {} · {expected} · {time}",
         targets(snap.targets_total)
     );
     if let Some(queue) = &snap.queue {
@@ -35,20 +35,23 @@ pub(super) fn start_line(snap: &Snapshot) -> String {
     line
 }
 
-fn targets(n: usize) -> String {
+pub(super) fn targets(n: usize) -> String {
     match n {
         1 => "1 target".into(),
         n => format!("{} targets", count(n)),
     }
 }
 
+pub(super) fn cases(n: usize) -> String {
+    match n {
+        1 => "1 case".into(),
+        n => format!("{} cases", count(n)),
+    }
+}
+
 /// `waiting for the queue: 2nd of 3, needs 4 cores and 6 GiB, about 35s, behind 2 runs`.
 fn wait_text(wait: &fast_gate_status::wait::QueueWait, start_ms: Option<u64>) -> String {
-    let place = if wait.place == 0 {
-        "next".to_owned()
-    } else {
-        format!("{} of {}", ordinal(wait.place), wait.waiting)
-    };
+    let place = place(wait);
     let start = start_ms.map_or_else(
         || "start unknown".to_owned(),
         |ms| format!("about {}", millis(Some(ms))),
@@ -63,6 +66,15 @@ fn wait_text(wait: &fast_gate_status::wait::QueueWait, start_ms: Option<u64>) ->
         wait.threads,
         fast_gate_queue::bytes(wait.memory)
     )
+}
+
+/// The run's place in the queue: `next`, or `2nd of 3`.
+pub(super) fn place(wait: &fast_gate_status::wait::QueueWait) -> String {
+    if wait.place == 0 {
+        "next".to_owned()
+    } else {
+        format!("{} of {}", ordinal(wait.place), wait.waiting)
+    }
 }
 
 /// The queue's line in the log.
@@ -146,16 +158,7 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     } else {
         "?"
     };
-    let mut first = format!("{mark} {} {}", f.target, f.case);
-    if let Some(at) = &f.location {
-        first.push(' ');
-        first.push_str(at);
-    }
-    if let Some(cause) = f.cause.first() {
-        first.push(' ');
-        first.push_str(cause.trim());
-    }
-    let mut lines = vec![single_line(&first)];
+    let mut lines = vec![single_line(&format!("{mark} {} {}", f.target, headline(f)))];
     lines.extend(
         f.cause
             .iter()
@@ -171,6 +174,20 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     }
     lines.push(format!("  rerun: {}", single_line(&f.rerun)));
     lines
+}
+
+/// A failure in one line: its case, where it failed and its first cause.
+pub(super) fn headline(f: &Failure) -> String {
+    let mut line = f.case.clone();
+    if let Some(at) = &f.location {
+        line.push(' ');
+        line.push_str(at);
+    }
+    if let Some(cause) = f.cause.first() {
+        line.push(' ');
+        line.push_str(cause.trim());
+    }
+    single_line(&line)
 }
 
 /// The agent's end: the verdict line, the failures that fit under `max` lines with the start
@@ -201,9 +218,9 @@ fn verdict_line(doc: &Value) -> String {
     let v = &doc["verdict"];
     let t = &v["targets"];
     let n = |key: &str| t[key].as_u64().unwrap_or(0) as usize;
-    let cases = &doc["cases"];
-    let selected = cases["selected"].as_u64().unwrap_or(0) as usize;
-    let failed_cases = cases["failed"].as_u64().unwrap_or(0) as usize;
+    let tally = &doc["cases"];
+    let selected = tally["selected"].as_u64().unwrap_or(0) as usize;
+    let failed_cases = tally["failed"].as_u64().unwrap_or(0) as usize;
     let elapsed = millis(v["elapsed_ms"].as_u64());
     let mut parts = vec![match v["state"].as_str().unwrap_or("could_not_run") {
         "green" => "green".to_owned(),
@@ -225,8 +242,8 @@ fn verdict_line(doc: &Value) -> String {
         parts.push(targets(n("selected")));
     }
     parts.push(match failed_cases {
-        0 => format!("{} cases", count(selected)),
-        f => format!("{} cases, {} failed", count(selected), count(f)),
+        0 => cases(selected),
+        f => format!("{}, {} failed", cases(selected), count(f)),
     });
     parts.push(elapsed);
     for (key, word) in [("cached", "cached"), ("not_run", "not run")] {
@@ -234,13 +251,27 @@ fn verdict_line(doc: &Value) -> String {
             parts.push(format!("{} {word}", count(n(key))));
         }
     }
-    if let Some(width) = doc["effective_width"].as_f64() {
-        match doc["width"].as_u64().filter(|w| *w > 0) {
-            Some(of) => parts.push(format!("width {width:.1} of {of}")),
-            None => parts.push(format!("width {width:.1}")),
-        }
+    if doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
+        parts.push(busy_text(doc, doc["width"].as_u64()));
     }
     format!("fast-gate run: {}", parts.join(" · "))
+}
+
+/// `width 1.4 of 32 · waiting 35%`: the cores a run or target kept busy on average against its
+/// granted width, and the share of its time no process ran; `width unknown` when no cgroup
+/// measured it.
+pub(super) fn busy_text(measured: &Value, of: Option<u64>) -> String {
+    let Some(width) = measured["effective_width"].as_f64() else {
+        return "width unknown".to_owned();
+    };
+    let mut text = match of.filter(|w| *w > 0) {
+        Some(of) => format!("width {width:.1} of {of}"),
+        None => format!("width {width:.1}"),
+    };
+    if let Some(share) = measured["waiting_share"].as_f64() {
+        text.push_str(&format!(" · waiting {:.0}%", share * 100.0));
+    }
+    text
 }
 
 pub(super) fn next_line(doc: &Value) -> String {

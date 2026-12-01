@@ -3,6 +3,7 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
+pub mod busy;
 mod charges;
 mod launch;
 pub(crate) use launch::WriteProfile;
@@ -50,7 +51,7 @@ pub struct Launcher {
     log: Arc<Mutex<File>>,
     log_path: PathBuf,
     redactor: Redactor,
-    slice: Mutex<Option<Slice>>,
+    slice: Mutex<Option<Arc<Slice>>>,
     /// How long a tree may outlive its child.
     grace: Duration,
     /// A tree outlived its child and was killed.
@@ -139,7 +140,7 @@ impl Launcher {
             log: Arc::new(Mutex::new(log)),
             log_path,
             redactor: Redactor::from_process(env).with_arguments(wrap),
-            slice: Mutex::new(slice),
+            slice: Mutex::new(slice.map(Arc::new)),
             grace: launcher_grace(),
             forced: AtomicBool::new(false),
             starts: AtomicU32::new(0),
@@ -383,7 +384,7 @@ impl Launcher {
         {
             let slice = lock(&self.slice);
             lock(&self.charges).retired(
-                slice.as_ref().and_then(Slice::locate),
+                slice.as_deref().and_then(Slice::locate),
                 reaped.get() && retired != Retire::Unknown,
             );
         }
@@ -457,7 +458,7 @@ impl Launcher {
 
     /// The slice's peak memory, retirement and faults, after the last producer.
     pub fn finish(&self) -> Finished {
-        let peak_bytes = lock(&self.slice).as_ref().and_then(Slice::peak_bytes);
+        let peak_bytes = lock(&self.slice).as_deref().and_then(Slice::peak_bytes);
         let retire = match self.retire_children() {
             Retire::Clean if self.forced.load(Ordering::Relaxed) => Retire::Killed,
             r => r,

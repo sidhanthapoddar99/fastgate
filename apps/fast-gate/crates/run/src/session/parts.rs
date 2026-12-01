@@ -245,6 +245,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         build_placement: crate::builds::Placement::Disk("no workload started".into()),
         writes: Err("no workload started"),
         peak_scope: "none",
+        busy: None,
         log: PathBuf::new(),
         parts: Vec::new(),
         observations: Vec::new(),
@@ -288,6 +289,10 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
                             "the parts used different write counters or the total overflowed",
                         )
                     })
+                };
+                combined.busy = match exit {
+                    None => leaf.busy,
+                    Some(_) => crate::process::busy::both(combined.busy, leaf.busy),
                 };
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
                 merge(combined, *leaf, reason)
