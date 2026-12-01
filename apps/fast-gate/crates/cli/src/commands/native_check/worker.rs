@@ -10,7 +10,7 @@ use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_git::Repo;
-use fast_gate_lint::{Control, Mode, ReportBudget, run_jobs};
+use fast_gate_lint::{Control, Mode, ReportBudget, Tool, run_jobs};
 use fast_gate_process::process::capture::Session;
 use fast_gate_process::process::owned::WorkPhase;
 use fast_gate_queue::launch::{Interrupt, StartWait};
@@ -55,6 +55,12 @@ pub(super) fn run(
                 .initial_memory()
                 .min(limit.memory.unwrap_or(u64::MAX));
             let memory = queue.cold_memory_for_run(cold)?;
+            let jobs = pick.jobs(loaded);
+            let threads_max = if queue.child_memory_budget().is_some() {
+                nested_threads_max(jobs.iter().map(|job| job.unit.tool))
+            } else {
+                u32::MAX
+            };
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
@@ -66,7 +72,7 @@ pub(super) fn run(
                 checkout_cap,
                 ask: Ask {
                     threads_min: 1,
-                    threads_max: u32::MAX,
+                    threads_max,
                     memory,
                     temp: None,
                     slots: Default::default(),
@@ -74,8 +80,7 @@ pub(super) fn run(
                     alone: false,
                 },
             };
-            let wait = pick
-                .jobs(loaded)
+            let wait = jobs
                 .iter()
                 .map(|job| job.limit)
                 .min()
@@ -88,6 +93,19 @@ pub(super) fn run(
             Ok(report)
         }
     }
+}
+
+fn nested_threads_max(tools: impl IntoIterator<Item = Tool>) -> u32 {
+    let mut lanes = 0_u32;
+    for tool in tools {
+        match tool {
+            // Independent units can overlap. A single nested typecheck gets one lane.
+            Tool::Tsc | Tool::Mypy => lanes = lanes.saturating_add(1),
+            // These tools can use additional threads for file work.
+            Tool::Oxlint | Tool::Oxfmt | Tool::Ruff => return u32::MAX,
+        }
+    }
+    lanes.max(1)
 }
 
 fn check(
@@ -328,4 +346,22 @@ fn report_fault(error: impl std::fmt::Display) -> Failure {
 
 fn fault(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+
+    #[test]
+    fn nested_typechecks_request_one_lane_per_unit() {
+        assert_eq!(nested_threads_max([Tool::Tsc]), 1);
+        assert_eq!(nested_threads_max([Tool::Tsc, Tool::Mypy, Tool::Tsc]), 3);
+    }
+
+    #[test]
+    fn parallel_native_tools_can_use_the_available_parent_share() {
+        for tool in [Tool::Oxlint, Tool::Oxfmt, Tool::Ruff] {
+            assert_eq!(nested_threads_max([tool]), u32::MAX);
+        }
+    }
 }
