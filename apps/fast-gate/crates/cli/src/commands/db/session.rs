@@ -20,8 +20,8 @@ pub const DOC: Doc = Doc {
     path: "db session",
     examples: &[
         Example {
-            run: "fast-gate db session --help",
-            does: "Show how a database run wraps a test command",
+            run: "fast-gate db session --test-threads 4 --connections-per-case 32 --pool-copies 4 --help",
+            does: "Show how a session keeps four offline copies ready for separate cases",
         },
         Example {
             run: "fast-gate db session --config fast-gate.toml --tier heavy --budget 1m --test-threads 6 --connections-per-case 12 --createdb-case suite::creates_database --handout-timings --serve-handouts --hook-socket /tmp/fixture/socket --hook-pid 1234 --help",
@@ -30,10 +30,6 @@ pub const DOC: Doc = Doc {
         Example {
             run: "fast-gate db session --test-threads 4 --connections-per-case 32 --prepare-worker-slots --help",
             does: "Show how a session prepares one template copy per worker slot",
-        },
-        Example {
-            run: "fast-gate db session --test-threads 4 --connections-per-case 32 --pool-copies 4 --help",
-            does: "Show how a session keeps four offline copies ready for separate cases",
         },
     ],
     failing: &[Example {
