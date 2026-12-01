@@ -102,6 +102,57 @@ fn a_broken_manifest_leaves_no_partial_config() {
     assert!(!root.join(PROJECT_FILE).exists());
 }
 
+#[test]
+fn init_refuses_workspace_globs_with_a_symlinked_prefix() {
+    for glob in ["crates/*", "crates/**/core"] {
+        let sample = fresh();
+        let root = sample.dir.path();
+        let outside = tempfile::tempdir().unwrap();
+        write(
+            outside.path(),
+            "core/Cargo.toml",
+            "[package]\nname='core'\n",
+        );
+        write(
+            root,
+            "Cargo.toml",
+            &format!("[package]\nname='root'\n[workspace]\nmembers=['{glob}']\n"),
+        );
+        std::os::unix::fs::symlink(outside.path(), root.join("crates")).unwrap();
+
+        let out = sample.run(&["init"]);
+        assert_eq!(code(&out), 2, "{glob}: {}", stdout(&out));
+        assert!(stderr(&out).contains("crates"), "{}", stderr(&out));
+        assert!(stderr(&out).contains("workspace path traverses a symbolic link"));
+        assert!(!root.join(PROJECT_FILE).exists());
+    }
+}
+
+#[test]
+fn init_accepts_dot_slash_and_keeps_excluded_subtrees_out() {
+    let sample = fresh();
+    let root = sample.dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{
+        "name":"root","scripts":{"test":"true"},
+        "workspaces":["./","packages/**","!packages/vendor"]
+    }"#,
+    );
+    write(
+        root,
+        "packages/lib/sub/package.json",
+        r#"{"name":"lib","scripts":{"test":"true"}}"#,
+    );
+    write(root, "packages/vendor/sub/package.json", "not json");
+    std::os::unix::fs::symlink(root.join("packages"), root.join("unrelated")).unwrap();
+
+    let (doc, out) = sample.json(&["init"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["targets"], json!(["js-root", "js-lib"]));
+}
+
 fn fresh() -> Sample {
     let sample = Sample::new();
     fs::remove_file(sample.dir.path().join(PROJECT_FILE)).unwrap();
