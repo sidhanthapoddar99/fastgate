@@ -37,16 +37,12 @@ pub const SPEC: Spec = Spec {
                 does: "Stream JSON Lines with ordinary results caching enabled",
             },
             Example {
-                run: "fast-gate run --verify-warm-tools --json gradle-tests",
-                does: "Compare a Gradle target with a scoped warm daemon",
-            },
-            Example {
                 run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t --verbose --headless --log logs/run.log",
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
             },
             Example {
-                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why",
-                does: "One case by its whole ID, bypassing reuse and showing the reason; `--agent`, the last mode given, prints the compact lines an agent reads, with at most 20 lines in all",
+                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why --verify-warm-tools",
+                does: "Run one case by its whole ID, bypass reuse and enable comparison for an eligible tool. `--agent` prints at most 20 lines",
             },
         ],
         failing: &[

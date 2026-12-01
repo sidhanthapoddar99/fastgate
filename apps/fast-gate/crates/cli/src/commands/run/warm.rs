@@ -96,8 +96,7 @@ impl<'a> Comparison<'a> {
         else {
             return None;
         };
-        if work.filter.is_some()
-            || !run.needs.is_empty()
+        if !run.needs.is_empty()
             || !run.wrap.is_empty()
             || work
                 .loaded
