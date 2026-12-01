@@ -56,11 +56,9 @@ pub(super) fn run(
                 .min(limit.memory.unwrap_or(u64::MAX));
             let memory = queue.cold_memory_for_run(cold)?;
             let jobs = pick.jobs(loaded);
-            let threads_max = if queue.is_nested_child() {
-                nested_threads_max(jobs.iter().map(|job| job.unit))
-            } else {
-                u32::MAX
-            };
+            let threads_max = queue.child_thread_share().map_or(u32::MAX, |share| {
+                nested_threads_max(jobs.iter().map(|job| job.unit), share)
+            });
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
@@ -95,13 +93,14 @@ pub(super) fn run(
     }
 }
 
-fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>) -> u32 {
+fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32) -> u32 {
     let mut lanes = 0_u32;
     for unit in units {
         let width = match unit.tool {
-            // A child keeps its grant until retirement. One lane per typecheck unit
-            // lets later requests use the rest of the parent's grant.
-            Tool::Mypy | Tool::Tsc => 1,
+            // A child's grant stays held through retirement. Leave room for peers even
+            // when the first typechecker reaches admission before they do.
+            Tool::Tsc => share.clamp(1, 4),
+            Tool::Mypy => 1,
             // These tools can use additional threads for file work.
             Tool::Oxlint | Tool::Oxfmt | Tool::Ruff => return u32::MAX,
         };
@@ -370,18 +369,23 @@ mod width_tests {
     }
 
     #[test]
-    fn nested_typechecks_request_one_lane_per_selected_unit() {
+    fn nested_typescript_units_use_up_to_four_checkers_from_the_peer_share() {
         let typescript = unit(Tool::Tsc, "web");
         let another = unit(Tool::Tsc, "services");
         let python = unit(Tool::Mypy, "python");
-        assert_eq!(nested_threads_max([&typescript]), 1);
-        assert_eq!(nested_threads_max([&typescript, &another, &python]), 3);
+        for (share, checkers) in [(1, 1), (2, 2), (3, 3), (4, 4), (8, 4)] {
+            assert_eq!(nested_threads_max([&typescript], share), checkers);
+            assert_eq!(
+                nested_threads_max([&typescript, &another, &python], share),
+                2 * checkers + 1
+            );
+        }
     }
 
     #[test]
     fn parallel_native_tools_can_use_the_available_parent_share() {
         for tool in [Tool::Oxlint, Tool::Oxfmt, Tool::Ruff] {
-            assert_eq!(nested_threads_max([&unit(tool, "")]), u32::MAX);
+            assert_eq!(nested_threads_max([&unit(tool, "")], 1), u32::MAX);
         }
     }
 }
