@@ -8,3 +8,21 @@ export function fixtureEnv() {
   ]) delete env[key];
   return env;
 }
+import { cp } from "node:fs/promises";
+import { join } from "node:path";
+
+export const interlock = "3d134f909c9183fa4fdc2adbee7fa1eb3d4adbbf";
+
+export function fixtureGit(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], { cwd });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+}
+
+export async function fixtureCheckout(root: string, dest: string) {
+  fixtureGit(root, "clone", "--quiet", "--shared", "--no-checkout", "--no-tags", root, dest);
+  fixtureGit(dest, "reset", "--quiet", "--hard", interlock);
+  for (const name of ["ctl", "scripts", ".mise.toml"]) {
+    await cp(join(root, name), join(dest, name), { recursive: true });
+  }
+  return dest;
+}

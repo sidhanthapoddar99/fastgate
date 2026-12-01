@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fixtureEnv } from "./fixture-env";
+import { fixtureCheckout, fixtureEnv } from "./fixture-env";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
@@ -55,6 +55,7 @@ function launch(argv: string[], cwd = root) {
       PATH: `${join(home, "bin")}:${process.env.PATH}`,
       FG_GATE_FIXTURE_HOME: home,
       GATE_LOCK_FILE: join(home, "ctl-gate.lock"),
+      WORKTREE_ONLY: "0",
       TEST_MEMORY: "256M",
       TEST_BUILD_JOBS: "1",
       CARGO_BUILD_JOBS: "1",
@@ -251,11 +252,13 @@ live("the live queue fences legacy and exact cancellation retires the job", asyn
 }, 45_000);
 
 live("a staged pin serves an ordinary CTL test rung while active, then deactivates", async () => {
-  const active = await launch([ctl, "gate-queue", "activate", key!, "1", "256"]);
+  const checkout = await fixtureCheckout(root, join(home, "checkout"));
+  const entry = join(checkout, "ctl");
+  const active = await launch([entry, "gate-queue", "activate", key!, "1", "256"], checkout);
   expect(active.code, active.err).toBe(0);
   let run = "";
   try {
-    const result = await launch([ctl, "test", "gate-queue"]);
+    const result = await launch([entry, "test", "gate-queue"], checkout);
     expect(result.code, result.out + result.err).toBe(0);
     expect(result.out).toContain("queued output arrives before exit");
     expect(result.out).toContain("tests passed");
@@ -269,9 +272,9 @@ live("a staged pin serves an ordinary CTL test rung while active, then deactivat
     });
     run = receipt.exec.run;
   } finally {
-    const legacy = await launch([ctl, "gate-queue", "deactivate"]);
+    const legacy = await launch([entry, "gate-queue", "deactivate"], checkout);
     expect(legacy.code, legacy.err).toBe(0);
-    const status = await launch([ctl, "gate-queue", "status"]);
+    const status = await launch([entry, "gate-queue", "status"], checkout);
     expect(status.out.trim()).toBe("legacy is the default");
   }
   console.log(`Active test ${run} exited 0 with zero processes left, then the fixture deactivated.`);

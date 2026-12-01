@@ -66,10 +66,26 @@ fg_queue_started_exit() {
   exit_code=$(jq -er '.exec.exit_code | select(type == "number" and . >= 0 and . <= 255 and floor == .)' "$receipt") ||
     exit_code=$rc
   if (( exit_code == 0 )); then
-    jq -e '.exec.exit_code == 0' "$receipt" >/dev/null && (( rc == 0 )) ||
+    jq -e '.exec.exit_code == 0 and .exec.signal == null' "$receipt" >/dev/null && (( rc == 0 )) ||
       fg_queue_unavailable "run $id supplied no passing payload verdict"
+    fg_queue_publish_gate_receipts "$session" all
+  elif (( exit_code == 1 && rc == 1 )) &&
+       jq -e '.exec.exit_code == 1 and .exec.signal == null' "$receipt" >/dev/null; then
+    fg_queue_publish_gate_receipts "$session" rungs
   fi
+  say "· gate queue: run $id settled, exit $exit_code" >&2 || true
   exit "$exit_code"
+}
+
+fg_queue_publish_gate_receipts() {
+  local session=$1 scope=$2 worktree staging="$1/gate-receipts"
+  [[ -e $staging || -L $staging ]] || return 0
+  if ! (fg_queue_file "$session/request" &&
+        IFS= read -r worktree < "$session/request" &&
+        [[ $worktree == /* ]] && cd -- "$worktree" &&
+        gate_receipt_publish "$staging" "$scope"); then
+    say "· gate queue: could not publish this run's staged gate receipts" >&2 || true
+  fi
 }
 
 fg_queue_receipt() {
@@ -113,6 +129,7 @@ fg_queue_receipt() {
     say "· gate queue: run $id never launched its payload" >&2
     (( rc == 130 )) || exit 3
   fi
+  say "· gate queue: run $id settled, exit $rc" >&2 || true
   exit "$rc"
 }
 

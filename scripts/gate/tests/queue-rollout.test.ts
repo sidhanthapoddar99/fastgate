@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fixtureEnv } from "./fixture-env";
+import { fixtureCheckout, fixtureEnv, fixtureGit, interlock } from "./fixture-env";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
@@ -78,6 +78,20 @@ async function createFixture() {
         printf 'last output\\n' >> "$output"
         jq -n --arg run "$5" --arg output "$output" \
           '{exit_code:0,exec:{run:$run,ended:"exited",exit_code:0,output:$output}}' ;;
+      gate-retired|gate-green)
+        run=$5
+        output_dir="$FASTGATE_HOME/queue/v1/output"
+        mkdir -p -- "$output_dir"
+        output="$output_dir/$run+fixture.log"
+        while [[ $1 != -- ]]; do shift; done; shift
+        "$@" > "$output" 2>&1
+        if [[ $FG_PIN_SCENARIO == gate-retired ]]; then
+          jq -n --arg run "$run" --arg output "$output" \
+            '{exit_code:3,exec:{run:$run,ended:"retired",exit_code:null,output:$output}}'
+          exit 3
+        fi
+        jq -n --arg run "$run" --arg output "$output" \
+          '{exit_code:0,exec:{run:$run,ended:"exited",exit_code:0,output:$output}}' ;;
       wait)
         trap 'exit 130' INT
         printf '%s\\n' "$5" > "$FG_FIXTURE/waiting"
@@ -90,15 +104,16 @@ async function createFixture() {
   return { home, tools, state, gateLock, fullLock, binary };
 }
 
-function spawn(fixture: Fixture, args: string[], scenario = "") {
+function spawn(fixture: Fixture, args: string[], scenario = "", cwd = root) {
   return Bun.spawn(args, {
-    cwd: root,
+    cwd,
     env: {
       ...fixtureEnv(),
       PATH: `${fixture.tools}:${process.env.PATH}`,
       FG_FIXTURE: fixture.home,
       FG_PIN_SCENARIO: scenario,
-      ...(scenario === "live-output" ? { FASTGATE_HOME: join(fixture.home, "fastgate") } : {}),
+      FASTGATE_HOME: join(fixture.home, "fastgate"),
+      WORKTREE_ONLY: "0",
       GATE_LOCK_FILE: fixture.gateLock,
       TEST_MEMORY: "256M",
       CARGO_BUILD_JOBS: "1",
@@ -171,7 +186,8 @@ test("activation refuses a covered run or either legacy guard", () => withFixtur
 
 test("plain ctl keeps its exclusive mode lock until its legacy worker exits", () => withFixture(async (fixture) => {
   const job = outcome(spawn(fixture, ["timeout", "15s", ctl, "test", "fast-gate"], "hold-legacy"));
-  const activate = () => outcome(spawn(fixture, [ctl, "gate-queue", "activate", key, "1", "256"]));
+  const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
+  const activate = () => outcome(spawn(fixture, [join(repo, "ctl"), "gate-queue", "activate", key, "1", "256"], "", repo));
   try {
     await waitForMarker(join(fixture.home, "cargo-ran"));
     const blocked = await activate();
@@ -188,6 +204,58 @@ test("plain ctl keeps its exclusive mode lock until its legacy worker exits", ()
   const rollback = await outcome(spawn(fixture, [ctl, "gate-queue", "deactivate"]));
   expect(rollback.code, rollback.err).toBe(0);
   expect(await access(join(fixture.state, "active")).then(() => true, () => false)).toBe(false);
+}), 20_000);
+
+test("activation names every occupied slot without the interlock, even when it is idle", () => withFixture(async (fixture) => {
+  const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
+  const pool = join(repo, ".worktrees");
+  await mkdir(pool);
+  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "parked", join(pool, "slot-2"), interlock + "^");
+  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "older", join(pool, "slot-11"), interlock + "^");
+  fixtureGit(repo, "worktree", "add", "--quiet", "-b", "updated", join(pool, "slot-3"), interlock);
+  fixtureGit(repo, "worktree", "add", "--quiet", "--detach", join(pool, "slot-4"), interlock + "^");
+  const activate = () => outcome(spawn(fixture, [join(repo, "ctl"), "gate-queue", "activate", key, "1", "256"], "", repo));
+  const blocked = await activate();
+  expect(blocked.code, blocked.err).toBe(3);
+  expect(blocked.err).toContain("slot-2 (parked)");
+  expect(blocked.err).toContain("slot-11 (older)");
+  expect(blocked.err).not.toContain("slot-3");
+  expect(blocked.err).not.toContain("slot-4");
+  expect(await access(join(fixture.state, "active")).then(() => true, () => false)).toBe(false);
+  fixtureGit(join(pool, "slot-2"), "merge", "--ff-only", interlock);
+  fixtureGit(join(pool, "slot-11"), "merge", "--ff-only", interlock);
+  const enabled = await activate();
+  expect(enabled.code, enabled.err).toBe(0);
+}), 20_000);
+
+test("a refused queued gate cannot cache the green ladder it ran", () => withFixture(async (fixture) => {
+  const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
+  const hooks = join(repo, "scripts", "gate");
+  for (const rung of ["lint", "typecheck", "test", "check"]) {
+    await writeFile(join(hooks, rung + ".sh"), `printf '%s\\n' ${rung} >> "$FG_FIXTURE/ran"\n`);
+  }
+  await appendFile(join(hooks, "_queue.sh"), "\nfg_queue_verify_inner() { :; }\n");
+  await writeFile(join(hooks, "queue-enter.sh"), [
+    'export FG_CTL_QUEUE_SESSION="$1"',
+    ': > "$1/payload-start"',
+    'shift 7',
+    'exec "$@"',
+    '',
+  ].join("\n"));
+  const gate = (scenario: string) => outcome(spawn(fixture, [
+    join(repo, "ctl"), "gate-queue", "trial", key, "1", "256", "--", "./ctl", "gate", "--all",
+  ], scenario, repo));
+  const refused = await gate("gate-retired");
+  expect(refused.code, refused.err).toBe(3);
+  expect(refused.out).toContain("gate --all green");
+  const cache = join(repo, ".git", "ctl-gate-green");
+  expect(await readdir(cache).catch(() => [])).toEqual([]);
+  const green = await gate("gate-green");
+  expect(green.code, green.out + green.err).toBe(0);
+  expect(await readFile(join(fixture.home, "ran"), "utf8")).toBe("lint\ntypecheck\ntest\ncheck\n".repeat(2));
+  expect(await readdir(cache)).toHaveLength(5);
+  const reuse = await outcome(spawn(fixture, [join(repo, "ctl"), "gate", "--all"], "", repo));
+  expect(reuse.out).toContain("already green on this tree");
 }), 20_000);
 
 async function checkNeverLaunched(fixture: Fixture, code: number) {
