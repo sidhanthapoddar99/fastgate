@@ -13,9 +13,37 @@ pub fn declared_paths(
     units: &BTreeSet<&str>,
     observed: impl Iterator<Item = PathBuf>,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
-    let git = Repo::open(root)
-        .and_then(|r| r.file_candidates())
+    let git = project_paths(root)?;
+    map_paths(compiled, units, observed, git)
+}
+
+pub(crate) fn project_paths(root: &Path) -> Result<Vec<String>, Unkeyable> {
+    let repo = Repo::open(root)
+        .map_err(|_| Unkeyable("git could not identify the unit's checkout".into()))?;
+    let paths = repo
+        .file_candidates()
         .map_err(|_| Unkeyable("git could not list the unit's project inputs".into()))?;
+    let prefix = root
+        .strip_prefix(&repo.top)
+        .map_err(|_| Unkeyable("the project is outside its checkout".into()))?;
+    Ok(paths
+        .into_iter()
+        .filter_map(|path| {
+            Path::new(&path)
+                .strip_prefix(prefix)
+                .ok()?
+                .to_str()
+                .map(str::to_owned)
+        })
+        .collect())
+}
+
+pub(crate) fn map_paths(
+    compiled: &Compiled,
+    units: &BTreeSet<&str>,
+    observed: impl Iterator<Item = PathBuf>,
+    git: Vec<String>,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut paths: BTreeSet<String> = git.into_iter().collect();
     for path in observed {
         let Ok(path) = path.into_os_string().into_string() else {
@@ -35,7 +63,13 @@ pub fn declared_paths(
 }
 
 fn paths_for(plan: &Plan, units: &BTreeSet<&str>) -> BTreeSet<PathBuf> {
-    let directly_reached = units
+    let mut covered = units.clone();
+    for target in &plan.covered {
+        if units.contains(target.by.as_str()) {
+            covered.insert(target.target.name.as_str());
+        }
+    }
+    let directly_reached = covered
         .iter()
         .filter_map(|unit| plan.reached.get(*unit))
         .flatten();
@@ -44,7 +78,7 @@ fn paths_for(plan: &Plan, units: &BTreeSet<&str>) -> BTreeSet<PathBuf> {
         .iter()
         .chain(plan.covered.iter().map(|c| &c.target));
     let planned = named
-        .filter(|t| units.contains(t.name.as_str()))
+        .filter(|t| covered.contains(t.name.as_str()))
         .flat_map(|t| t.reasons.iter().filter_map(|r| r.path.as_ref()));
     directly_reached.chain(planned).map(PathBuf::from).collect()
 }

@@ -1,5 +1,6 @@
 //! Pass evidence for full test units. Stores only a keyed digest and the origin of a pass.
 
+pub mod declared;
 #[cfg(target_os = "linux")]
 mod engine;
 mod evidence;

@@ -1,0 +1,160 @@
+//! A declared inventory comes from the changed-path selector and the tools it is run with.
+
+use crate::{Unkeyable, inventory};
+use fast_gate_observe::{
+    InputKind, forbidden,
+    ordinary::{InputStamp, declared_input},
+    probe,
+};
+use fast_gate_select::Compiled;
+use std::{
+    collections::BTreeSet,
+    ffi::{OsStr, OsString},
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+pub struct Request<'a> {
+    pub root: &'a Path,
+    pub cwd: &'a Path,
+    pub compiled: &'a Compiled,
+    pub targets: BTreeSet<&'a str>,
+    pub tools: &'a [String],
+    pub configs: &'a [PathBuf],
+    pub search: &'a OsStr,
+}
+
+pub fn collect(request: &Request<'_>, until: Instant) -> Result<Vec<InputStamp>, Unkeyable> {
+    let inventory = inventory::project_paths(request.root)?;
+    let mut paths = inventory::map_paths(
+        request.compiled,
+        &request.targets,
+        std::iter::empty(),
+        inventory.clone(),
+    )?;
+    paths.extend(
+        inventory
+            .into_iter()
+            .filter(|path| settings(Path::new(path)))
+            .map(PathBuf::from),
+    );
+    let inputs = paths
+        .into_iter()
+        .map(|path| (request.root.join(path), InputKind::Content))
+        .chain(
+            request
+                .configs
+                .iter()
+                .cloned()
+                .map(|path| (path, InputKind::Content)),
+        )
+        .chain(tools(request)?);
+    inputs
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|(path, kind)| {
+            probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
+            declared_input(request.root, path, kind)
+                .map_err(|_| refusal("a declared input could not be fingerprinted"))
+        })
+        .collect()
+}
+
+fn settings(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(OsStr::to_str),
+        Some(
+            "Cargo.lock"
+                | "bun.lock"
+                | "bun.lockb"
+                | "package-lock.json"
+                | "pnpm-lock.yaml"
+                | "yarn.lock"
+                | "uv.lock"
+                | "poetry.lock"
+                | "Pipfile.lock"
+                | "go.sum"
+                | ".mise.toml"
+                | "mise.toml"
+                | ".tool-versions"
+                | "rust-toolchain.toml"
+                | "rust-toolchain"
+        )
+    )
+}
+
+fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
+    let mut inputs = BTreeSet::new();
+    let mut names: BTreeSet<&str> = [
+        "bun", "node", "mise", "cargo", "rustc", "python3", "uv", "go", "sh",
+    ]
+    .into_iter()
+    .collect();
+    names.extend(request.tools.iter().map(String::as_str));
+    for name in names {
+        let Some(path) = resolve(request.cwd, request.search, name, &mut inputs) else {
+            if request.tools.iter().any(|required| required == name) {
+                return Err(refusal("a declared command executable was not found"));
+            }
+            continue;
+        };
+        executable(&mut inputs, path)?;
+    }
+    Ok(inputs)
+}
+
+fn resolve(
+    cwd: &Path,
+    search: &OsStr,
+    name: &str,
+    inputs: &mut BTreeSet<(PathBuf, InputKind)>,
+) -> Option<PathBuf> {
+    let paths = if name.contains('/') {
+        vec![cwd.join(name)]
+    } else {
+        std::env::split_paths(search)
+            .map(|dir| cwd.join(dir).join(name))
+            .collect()
+    };
+    for path in paths {
+        if forbidden(&path) {
+            continue;
+        }
+        inputs.insert((path.clone(), InputKind::Metadata));
+        let exists = fs::metadata(&path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        if exists {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn executable(inputs: &mut BTreeSet<(PathBuf, InputKind)>, path: PathBuf) -> Result<(), Unkeyable> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| refusal("a declared tool could not be resolved"))?;
+    if forbidden(&canonical) {
+        return Err(refusal("a declared tool resolves through a private path"));
+    }
+    inputs.insert((path, InputKind::Executable));
+    inputs.insert((canonical, InputKind::Executable));
+    Ok(())
+}
+
+/// A target inherits PATH unless its own command environment sets it.
+pub fn search(environment: &[(OsString, OsString)]) -> OsString {
+    environment
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map_or_else(
+            || OsString::from("/usr/local/bin:/usr/bin:/bin"),
+            |(_, value)| value.clone(),
+        )
+}
+
+fn refusal(why: &str) -> Unkeyable {
+    Unkeyable(why.into())
+}

@@ -8,6 +8,13 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
 
+/// An explicit input contract for result reuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CacheInputs {
+    Declared,
+}
+
 /// One check fast-gate can run.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -23,6 +30,9 @@ pub struct TargetDef {
     /// Settings for capturing and checking this target's observed inputs.
     #[serde(default)]
     pub audit: super::audit::TargetAudit,
+    /// Select the changed-path inputs instead of tracing this target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_inputs: Option<CacheInputs>,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,

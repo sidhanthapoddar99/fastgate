@@ -312,6 +312,7 @@ dependencies = [
  "nix",
  "rustix",
  "serde",
+ "sha2",
 ]
 
 [[package]]

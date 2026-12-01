@@ -124,8 +124,8 @@
         "result-cache-clock-ttl": {
           "type": "string",
           "description": "Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.",
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
         }
       }
     },
@@ -375,6 +375,10 @@
           "default": {
             "strict": false
           }
+        },
+        "cache-inputs": {
+          "description": "Select the changed-path inputs instead of tracing this target.",
+          "$ref": "#/$defs/CacheInputs"
         },
         "rung": {
           "$ref": "#/$defs/Rung",
@@ -704,6 +708,13 @@
           "description": "If set, inherit exactly these variables for a recorded command. An empty list inherits none."
         }
       }
+    },
+    "CacheInputs": {
+      "type": "string",
+      "enum": [
+        "declared"
+      ],
+      "description": "An explicit input contract for result reuse."
     },
     "Rung": {
       "type": "string",

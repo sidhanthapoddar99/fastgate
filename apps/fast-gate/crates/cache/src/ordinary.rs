@@ -51,6 +51,10 @@ impl SampleRate {
         (value <= 10_000).then_some(Self(value))
     }
 
+    pub fn for_declared(self) -> Self {
+        Self(self.0.saturating_mul(4).min(10_000))
+    }
+
     fn choose(self) -> bool {
         match self.0 {
             0 => false,
@@ -105,17 +109,39 @@ impl Results {
     }
 
     pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
+        let until = Instant::now() + Duration::from_millis(650);
+        let root = root.to_owned();
+        self.lookup_verified(target, selector, sample, move |inputs| {
+            probe::within(until, move || inputs_match(&root, &inputs, until)).unwrap_or(false)
+        })
+    }
+
+    pub fn lookup_declared(
+        &self,
+        target: &str,
+        selector: &str,
+        sample: SampleRate,
+        current: &[InputStamp],
+    ) -> Lookup {
+        self.lookup_verified(target, selector, sample.for_declared(), |inputs| {
+            inputs == current
+        })
+    }
+
+    fn lookup_verified(
+        &self,
+        target: &str,
+        selector: &str,
+        sample: SampleRate,
+        verify: impl FnOnce(Vec<InputStamp>) -> bool,
+    ) -> Lookup {
         if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
             return Lookup::Disabled;
         }
         let Some(receipt) = self.receipt(selector) else {
             return Lookup::Miss("no previous pass for this command, tools and environment");
         };
-        let until = Instant::now() + Duration::from_millis(650);
-        let root = root.to_owned();
-        if !probe::within(until, move || inputs_match(&root, &receipt.inputs, until))
-            .unwrap_or(false)
-        {
+        if !verify(receipt.inputs) {
             return Lookup::Miss("a recorded input changed or could not be rechecked");
         }
         if sample.choose() {
@@ -123,6 +149,23 @@ impl Results {
         } else {
             Lookup::Hit(receipt.run_id)
         }
+    }
+
+    pub fn trace_incomplete(&self, selector: &str) -> bool {
+        matches!(regular::open(&self.trace_gap(selector)), Ok(Some(_)))
+    }
+
+    pub fn remember_trace_gap(&self, selector: &str) -> Result<(), Unkeyable> {
+        let _ = atomic::write(&self.trace_gap(selector), b"the trace was incomplete\n")
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    fn trace_gap(&self, selector: &str) -> PathBuf {
+        self.folder.join(format!(
+            "trace-gap-{}",
+            hex(&Sha256::digest(selector.as_bytes()))
+        ))
     }
 
     fn receipt(&self, selector: &str) -> Option<Receipt> {
