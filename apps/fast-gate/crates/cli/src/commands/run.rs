@@ -32,8 +32,8 @@ pub const SPEC: Spec = Spec {
         path: "run",
         examples: &[
             Example {
-                run: "fast-gate run --events",
-                does: "Stream JSON Lines with the first reported failure and a final run document",
+                run: "fast-gate run --events --cache",
+                does: "Stream JSON Lines with ordinary results caching enabled",
             },
             Example {
                 run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t --verbose --headless --log logs/run.log",

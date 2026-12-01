@@ -42,6 +42,14 @@ fn unit_name(binary: &str) -> &str {
         .map_or(binary, |(unit, _)| unit)
 }
 
+fn uses_own_tracer(package: Option<&str>, unit: &str) -> bool {
+    matches!(
+        (package, unit),
+        (Some("fast-gate") | None, "integration")
+            | (Some("fast-gate-cache") | None, "fast_gate_cache")
+    )
+}
+
 fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
     let [target, separator, command @ ..] = args else {
         return Err(io::Error::other("expected TARGET -- COMMAND"));
@@ -58,11 +66,11 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
         .and_then(|name| name.to_str())
         .ok_or_else(|| io::Error::other("the test binary has no name"))?;
     let unit = unit_name(unit);
-    let name = format!("{suite}/{unit}");
-    let target = name.as_str();
     guard()?;
     let cwd = std::env::current_dir()?;
     let repo = fast_gate_git::Repo::open(&cwd).map_err(|why| io::Error::other(why.cause))?;
+    let name = format!("{suite}/{}{unit}", repo.prefix);
+    let target = name.as_str();
     if !matches!(checkout_lock(&repo.git_dir, false), Err(why) if why.kind() == io::ErrorKind::WouldBlock)
     {
         return Err(io::Error::other(
@@ -71,7 +79,9 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
     }
     // These fixtures start their own tracer. An outer strace changes what
     // the kernel lets that tracer attach to.
-    if suite == "fast-gate" && matches!(unit, "integration" | "fast_gate_cache") {
+    if suite == "fast-gate"
+        && uses_own_tracer(std::env::var("CARGO_PKG_NAME").ok().as_deref(), unit)
+    {
         explain(target, "this test binary starts its own tracer");
         return plain(command);
     }

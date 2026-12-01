@@ -64,3 +64,10 @@ fn recompiled_cargo_units_keep_their_disabled_marker_name() {
     );
     assert_eq!(unit_name("custom-harness"), "custom-harness");
 }
+
+#[test]
+fn only_the_fixture_packages_bypass_the_outer_tracer() {
+    assert!(uses_own_tracer(Some("fast-gate"), "integration"));
+    assert!(uses_own_tracer(Some("fast-gate-cache"), "fast_gate_cache"));
+    assert!(!uses_own_tracer(Some("fast-gate-select"), "integration"));
+}
