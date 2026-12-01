@@ -33,8 +33,8 @@ pub(crate) use recover::recover;
 use recover::recover_with;
 use retire_unit::stop_object;
 pub use retire_unit::{
-    RetirementError, RetirementStage, StopSubmitted, inactive_without_job, retire_invocation,
-    retire_invocation_unless, stop_outcome,
+    RetirementError, RetirementStage, StopSubmitted, inactive_without_job, reset_failed_invocation,
+    retire_invocation, retire_invocation_unless, stop_outcome,
 };
 
 /// The run's own slice, the parent of every target's.

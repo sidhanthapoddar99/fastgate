@@ -68,6 +68,19 @@ impl SliceOwnership {
         matches!(self, Self::Unverified)
     }
 
+    fn inactive_owned_record(&self, output: &str) -> bool {
+        let Self::Owned {
+            invocation, inode, ..
+        } = self
+        else {
+            return false;
+        };
+        property(output, "ActiveState") == Some("inactive")
+            && property(output, "Job") == Some("")
+            && property(output, "InvocationID") == Some(invocation)
+            && property(output, "ControlGroupId").and_then(|id| id.parse().ok()) == Some(*inode)
+    }
+
     pub(crate) fn pin(&self, dir: &Path) -> Result<OwnedFd, String> {
         self.pin_if_present(dir)
             .map_err(|e| e.to_string())?
@@ -334,10 +347,7 @@ impl Slice {
                     "an absent unit does not settle an unproved submission",
                 ));
             }
-            let missing = crate::bounded_io::missing(&self.dir).map_err(|why| {
-                RetirementError::new(RetirementStage::UnlinkRead, why.to_string())
-            })?;
-            return if missing {
+            return if self.cgroup_missing()? {
                 Ok(())
             } else {
                 Err(RetirementError::new(
@@ -345,6 +355,10 @@ impl Slice {
                     "the cgroup is still linked",
                 ))
             };
+        }
+        // A failed descendant can make systemd keep the stopped slice and its last IDs.
+        if owned.inactive_owned_record(output) && self.cgroup_missing()? {
+            return Ok(());
         }
         let (SliceOwnership::Owned { invocation, .. }, group) = self.pin_for_stop(owned, output)?
         else {
@@ -355,6 +369,11 @@ impl Slice {
         };
         // A lost create reply needs positive evidence of retirement before dropping the claim.
         retire(group, &invocation, deadline, !now || unsettled)
+    }
+
+    fn cgroup_missing(&self) -> Result<bool, RetirementError> {
+        crate::bounded_io::missing(&self.dir)
+            .map_err(|why| RetirementError::new(RetirementStage::UnlinkRead, why.to_string()))
     }
 
     fn pin_for_stop(

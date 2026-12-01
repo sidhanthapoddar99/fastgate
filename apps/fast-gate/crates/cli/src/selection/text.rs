@@ -55,6 +55,14 @@ pub fn reason(r: &Reason) -> String {
                 "{path}: a tracked symlink changed, so every automatic target on this rung is selected"
             )
         }
+        Why::CargoGraph { from, package } => match from {
+            Some(from) if from == package => format!("{path}: Cargo package `{package}` changed"),
+            Some(from) => format!("{path}: Cargo package `{package}` depends on `{from}`"),
+            None => format!("{path}: shared Cargo input reaches package `{package}`"),
+        },
+        Why::CargoGraphUnavailable => {
+            "Cargo metadata was unavailable, so the Rust target is included".into()
+        }
         Why::FullRun => "no change set: the full run is every default target".into(),
         Why::Follows { name } => format!("follows `{name}`, which the changes select"),
     }
