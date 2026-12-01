@@ -137,6 +137,7 @@ mod recovery {
 
         fn queue(&self, store: Store) -> Queue {
             let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
+            queue.limits.disk_floor = fast_gate_config::amount::Amount::Count(0);
             queue.scopes = false;
             queue.probe = Probe::Fixed(Machine::fixed(8, 32 << 30, 32 << 30));
             queue

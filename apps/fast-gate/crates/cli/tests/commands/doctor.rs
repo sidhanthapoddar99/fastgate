@@ -3,7 +3,7 @@ use std::fs;
 
 #[test]
 fn doctor_shows_an_accounting_source_without_writing() {
-    let s = Sample::new();
+    let s = Sample::without_home();
     let (doc, out) = s.json(&["doctor"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert!(matches!(
@@ -22,11 +22,13 @@ fn doctor_shows_an_accounting_source_without_writing() {
 fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
     let s = Sample::new();
     let home = s.home.path().join("fastgate");
-    fs::create_dir(&home).expect("fixture home");
     for (setting, expected, mode) in [("2GiB", 2_u64 << 30, "configured"), ("0GiB", 0, "disk")] {
         fs::write(
             home.join("config.toml"),
-            format!("[builds]\nram-budget = '{setting}'\n"),
+            format!(
+                "{}[builds]\nram-budget = '{setting}'\n",
+                crate::common::fixture::DISK_RESERVE
+            ),
         )
         .expect("fixture global config");
         let (doc, out) = s.json(&["doctor"]);

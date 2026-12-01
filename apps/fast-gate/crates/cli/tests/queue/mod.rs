@@ -19,13 +19,11 @@ use std::time::{Duration, Instant};
 
 /// The edit lane is all of the budget but the one thread suites keep, and nothing is reserved, so
 /// edit runs ignore the machine's other load and only fast-gate's own leases decide who waits.
-pub(crate) const GLOBAL: &str =
-    "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\nedit-lane = \"99%\"\n";
+pub(crate) const GLOBAL: &str = "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\nedit-lane = \"99%\"\ndisk-floor = '0KiB'\n";
 
 pub(crate) fn sample() -> Sample {
     let s = Sample::new();
     let home = s.home.path().join("fastgate");
-    std::fs::create_dir_all(&home).expect("home");
     std::fs::write(home.join("config.toml"), GLOBAL).expect("global config");
     s
 }
