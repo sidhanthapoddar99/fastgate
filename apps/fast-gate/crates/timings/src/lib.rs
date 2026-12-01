@@ -13,7 +13,9 @@ mod worktree;
 mod write;
 
 pub use count::last_case_count;
-pub use read::{all_case_stats, case_stats, open_reader, open_reader_at, target_stats};
+pub use read::{
+    all_case_stats, case_history, case_stats, open_reader, open_reader_at, target_stats,
+};
 pub use recent::{
     Failure, KnownFailures, RecentRun, RecentTarget, all_target_stats, recent_runs,
     recent_runs_known,
@@ -112,4 +114,12 @@ pub struct CaseStats {
     pub stats: Stats,
     /// The status of the newest attempt.
     pub last_status: String,
+}
+
+/// Keyed history for dispatch. A case can have a verdict before it has a passing time.
+pub struct CaseHistory {
+    pub case_key: String,
+    pub case_id: String,
+    pub last_failed: bool,
+    pub passing: Option<Stats>,
 }

@@ -2,7 +2,7 @@
 
 use super::super::args;
 use super::{profile, results, wire};
-use crate::folder::Folder;
+use crate::{contract::CasePriority, folder::Folder};
 use fast_gate_config::project::RunIgnored;
 use fast_gate_process::process::capture::MAX_OUTPUT;
 use nextest_runner::cargo_config::{CargoConfigs, EnvironmentMap, TargetTriple};
@@ -12,7 +12,9 @@ use nextest_runner::double_spawn::DoubleSpawnInfo;
 use nextest_runner::filtering::{Filterset, FiltersetKind, KnownGroups, ParseContext};
 use nextest_runner::helpers::force_or_new_run_id;
 use nextest_runner::input::InputHandlerKind;
-use nextest_runner::list::{BinaryList, RustTestArtifact, TestExecuteContext, TestList};
+use nextest_runner::list::{
+    BinaryList, HistoryOrder, RustTestArtifact, TestExecuteContext, TestList,
+};
 use nextest_runner::managed::Managed;
 use nextest_runner::path_map::PathMapper;
 use nextest_runner::platform::BuildPlatforms;
@@ -125,10 +127,25 @@ fn prepared(folder: &Folder, request: &wire::Request) -> Result<wire::Reply, Str
                 .as_ref()
                 .is_none_or(|cases| cases.contains(&id))
     });
-    let runner = runner(&profile, &launch, &cases, request, managed.clone())?;
+    let history = case_order(folder);
+    let runner = runner(&profile, &launch, &cases, request, managed.clone(), history)?;
     // Reap orphans during execution, since a case can wait for a detached child to disappear.
     let _reaper = fast_gate_process::process::reaper::Reaper::start()?;
     Ok(results::run(runner, &profile, managed, selected, warning))
+}
+
+fn case_order(folder: &Folder) -> HistoryOrder {
+    let entries = match wire::read_optional::<Vec<CasePriority>>(folder, wire::ORDER) {
+        Ok(entries) => entries.unwrap_or_default(),
+        Err(why) => {
+            eprintln!("could not read case history: {why}");
+            return HistoryOrder::new();
+        }
+    };
+    entries
+        .into_iter()
+        .map(|entry| (entry.case.0, (entry.last_failed, entry.p95)))
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -175,6 +192,7 @@ fn runner<'a>(
     cases: &'a TestList<'a>,
     request: &wire::Request,
     managed: Managed,
+    history: HistoryOrder,
 ) -> Result<TestRunner<'a>, String> {
     if !profile.setup_scripts(cases).is_empty() {
         return Err("the bundled runner cannot execute configured nextest setup scripts".into());
@@ -184,7 +202,8 @@ fn runner<'a>(
         .set_test_threads(TestThreads::Count(request.width))
         .set_max_fail(MaxFail::from_fail_fast(request.fail_fast))
         .set_retries(RetryPolicy::new_without_delay(0))
-        .set_flaky_result(FlakyResult::Fail);
+        .set_flaky_result(FlakyResult::Fail)
+        .set_history_order(history);
     builder
         .build(
             launch.run_id,

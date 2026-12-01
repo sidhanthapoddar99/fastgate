@@ -24,8 +24,7 @@ pub(crate) use fail_fast::Move;
 pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
 pub use parts::{PartReport, StopReason};
 
-use crate::case::CaseId;
-use crate::contract::Filter;
+use crate::contract::{CasePriorities, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
 use crate::guard::{self, Guard};
@@ -55,11 +54,12 @@ pub struct Request<'a> {
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
-    pub priorities: &'a BTreeMap<String, Vec<(CaseId, i32)>>,
+    pub priorities: &'a BTreeMap<String, CasePriorities>,
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
     pub build_cache: Result<&'a Path, &'a str>,
+    pub go_cache: &'a dyn Fn() -> fast_gate_diag::Result<PathBuf>,
     pub prepare_cache: &'a Path,
     pub prepare_cache_leased: bool,
     /// Whether each target's children must run in a guarded slice.
@@ -91,6 +91,7 @@ pub struct TargetReport {
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::builds::Placement,
+    pub build_seed: Vec<String>,
     pub writes: Result<fast_gate_process::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
@@ -336,7 +337,9 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         let argv = match &run.kind {
             fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
             fast_gate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
-            fast_gate_config::RunKind::CargoTest(_) | fast_gate_config::RunKind::Parts(_) => &[],
+            fast_gate_config::RunKind::CargoTest(_)
+            | fast_gate_config::RunKind::Go(_)
+            | fast_gate_config::RunKind::Parts(_) => &[],
         };
         run.wrap.iter().chain(argv)
     });
@@ -586,6 +589,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::builds::Placement::Disk("no workload started".into()),
+        build_seed: Vec::new(),
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,

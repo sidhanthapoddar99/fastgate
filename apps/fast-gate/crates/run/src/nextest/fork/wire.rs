@@ -10,6 +10,7 @@ use std::time::Duration;
 
 pub(super) const COMMAND: &str = "__fastgate-native-nextest";
 pub(super) const REQUEST: &str = "fork.request.json";
+pub(super) const ORDER: &str = "fork.order.json";
 pub(super) const REPLY: &str = "fork.reply.json";
 pub(super) const CASE_LINE: &str = "fast-gate-native-case ";
 pub(super) const MAX_RECORD: usize = 32 * 1024 * 1024;
@@ -81,7 +82,11 @@ impl Event {
     }
 }
 
-pub(super) fn write<T: Serialize>(folder: &Folder, name: &str, value: &T) -> Result<(), String> {
+pub(super) fn write<T: Serialize + ?Sized>(
+    folder: &Folder,
+    name: &str,
+    value: &T,
+) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|why| why.to_string())?;
     if bytes.len() > MAX_RECORD {
         return Err(format!("{name} exceeded the record limit"));
@@ -89,15 +94,19 @@ pub(super) fn write<T: Serialize>(folder: &Folder, name: &str, value: &T) -> Res
     folder.replace(name, &bytes)
 }
 
-pub(super) fn bytes(folder: &Folder, name: &str, limit: usize) -> Result<Vec<u8>, String> {
-    folder
-        .read_bounded(name, limit)?
-        .ok_or_else(|| format!("missing {name}"))
-}
-
 pub(super) fn read<T: serde::de::DeserializeOwned>(
     folder: &Folder,
     name: &str,
 ) -> Result<T, String> {
-    serde_json::from_slice(&bytes(folder, name, MAX_RECORD)?).map_err(|why| why.to_string())
+    read_optional(folder, name)?.ok_or_else(|| format!("missing {name}"))
+}
+
+pub(super) fn read_optional<T: serde::de::DeserializeOwned>(
+    folder: &Folder,
+    name: &str,
+) -> Result<Option<T>, String> {
+    folder
+        .read_bounded(name, MAX_RECORD)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|why| why.to_string()))
+        .transpose()
 }

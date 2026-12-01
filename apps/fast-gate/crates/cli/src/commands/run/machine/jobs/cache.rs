@@ -14,30 +14,51 @@ use fast_gate_config::RunKind;
 use fast_gate_run::session::CommandEnvironment;
 use std::{borrow::Cow, ffi::OsString, time::Duration};
 
-pub(super) struct Recording {
+struct Recording {
     results: Results,
     selector: String,
     sampled: Option<String>,
+    miss: Option<&'static str>,
     declared: Option<Declared>,
 }
 
 pub(super) enum Plan {
-    Run {
-        note: Option<String>,
-        record: Option<Recording>,
-    },
-    Hit {
-        origin: String,
-        declared: bool,
-    },
+    Run(Pending),
+    Hit { origin: String, declared: bool },
+}
+
+#[derive(Default)]
+pub(super) struct Pending {
+    note: Option<String>,
+    record: Option<Recording>,
+}
+
+impl Pending {
+    pub(super) fn traces(&self) -> bool {
+        self.record
+            .as_ref()
+            .is_some_and(|record| record.declared.is_none() && record.sampled.is_none())
+    }
+
+    pub(super) fn settle(
+        self,
+        driver: &Driver<'_, '_>,
+        target: &str,
+        packet: &mut reports::Packet,
+    ) -> Result<(), Failure> {
+        if let Some(record) = self.record {
+            let (decision, why) = record.finish(driver, target, packet);
+            apply(driver, target, packet, decision, why)?;
+        } else if let Some(why) = self.note {
+            apply(driver, target, packet, Decision::Unkeyable, why)?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
     if !driver.work.result_reuse || !driver.queue.scopes {
-        return Plan::Run {
-            note: None,
-            record: None,
-        };
+        return Plan::Run(Pending::default());
     }
     match prepare(driver, target) {
         Ok((mut record, lookup)) => match lookup {
@@ -47,15 +68,18 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
             },
             Lookup::Sample(origin) => {
                 record.sampled = Some(origin);
-                Plan::Run {
+                Plan::Run(Pending {
                     note: None,
                     record: Some(record),
-                }
+                })
             }
-            Lookup::Miss(_) => Plan::Run {
-                note: None,
-                record: Some(record),
-            },
+            Lookup::Miss(why) => {
+                record.miss = Some(why);
+                Plan::Run(Pending {
+                    note: None,
+                    record: Some(record),
+                })
+            }
             Lookup::Disabled => {
                 unkeyable("a sampled verdict disagreed, so the target's cache is disabled".into())
             }
@@ -75,9 +99,11 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
     let rate = sample_rate()?;
     let results =
         Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
+    let repo = fast_gate_git::Repo::open(&loaded.root).map_err(|why| why.cause)?;
     let settings = format!("{run:?}");
     let traced = results.selector(
         &loaded.root,
+        &repo.prefix,
         target,
         ["traced", &settings],
         environment.clone(),
@@ -86,10 +112,18 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
         if crate::commands::run::ordinary_cache::declared(loaded, target)
             || results.trace_incomplete(&traced)
         {
-            let declared = Declared::start(loaded, target, &environment).map_err(|why| why.0)?;
-            let selector =
-                results.selector(&loaded.root, target, ["declared", &settings], environment);
-            let lookup = results.lookup_declared(target, &selector, rate, declared.inputs());
+            let selector = results.selector(
+                &loaded.root,
+                &repo.prefix,
+                target,
+                ["declared", &settings],
+                environment.clone(),
+            );
+            let prior = results.prior_inputs(&loaded.root, &selector);
+            let declared =
+                Declared::start(loaded, target, &environment, prior).map_err(|why| why.0)?;
+            let lookup =
+                results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
             (selector, Some(declared), lookup)
         } else {
             let lookup = results.lookup(&loaded.root, target, &traced, rate);
@@ -100,6 +134,7 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             results,
             selector,
             sampled: None,
+            miss: None,
             declared,
         },
         lookup,
@@ -132,10 +167,10 @@ fn environment(
 }
 
 fn unkeyable(why: String) -> Plan {
-    Plan::Run {
+    Plan::Run(Pending {
         note: Some(why),
         record: None,
-    }
+    })
 }
 
 pub(super) fn hit(
@@ -149,26 +184,12 @@ pub(super) fn hit(
 }
 
 impl Recording {
-    pub(super) fn traces(&self) -> bool {
-        self.declared.is_none() && self.sampled.is_none()
-    }
-
     fn label(&self) -> &'static str {
         if self.declared.is_some() {
             "declared"
         } else {
             "ordinary"
         }
-    }
-
-    pub(super) fn settle(
-        self,
-        driver: &Driver<'_, '_>,
-        target: &str,
-        packet: &mut reports::Packet,
-    ) -> Result<(), Failure> {
-        let (decision, why) = self.finish(driver, target, packet);
-        apply(driver, target, packet, decision, why)
     }
 
     fn finish(
@@ -204,7 +225,11 @@ impl Recording {
         match saved {
             Ok(()) => (
                 Decision::Miss,
-                format!("ran and saved a {} passing result", self.label()),
+                format!(
+                    "{}. Ran and saved a {} passing result",
+                    self.miss.unwrap_or("cache miss"),
+                    self.label()
+                ),
             ),
             Err(why) => (Decision::Unkeyable, why),
         }
@@ -238,7 +263,7 @@ impl Recording {
             .as_str()
             .unwrap_or(work.run_id);
         self.results
-            .remember(target, &self.selector, id, inputs)
+            .remember(&work.loaded.root, target, &self.selector, id, inputs)
             .map_err(|why| why.0)
     }
     fn traced_inputs(

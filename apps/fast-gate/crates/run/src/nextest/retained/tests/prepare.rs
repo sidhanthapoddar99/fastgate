@@ -75,6 +75,7 @@ fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
         scratch: &scratch,
         width: 1,
         priorities: &[],
+        case_order: &[],
         launcher: &launcher,
         cargo_placement: None,
     });

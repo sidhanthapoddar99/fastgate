@@ -47,6 +47,7 @@ fn uses_own_tracer(package: Option<&str>, unit: &str) -> bool {
         (package, unit),
         (Some("fast-gate") | None, "integration")
             | (Some("fast-gate-cache") | None, "fast_gate_cache")
+            | (Some("fast-gate-observe") | None, "fast_gate_observe")
     )
 }
 
@@ -109,6 +110,7 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
     };
     let selector = results.selector(
         &repo.top,
+        "",
         target,
         std::iter::once(cwd.as_os_str()).chain(command.iter().map(OsString::as_os_str)),
         ambient_environment(),
@@ -181,7 +183,7 @@ fn record(
             .map_err(observation_fault)
             .and_then(|inputs| {
                 results
-                    .remember(target, selector, run.as_str(), inputs)
+                    .remember(root, target, selector, run.as_str(), inputs)
                     .map_err(|why| why.0)
             });
         match saved {

@@ -9,6 +9,7 @@ mod eviction_tests;
 mod journal;
 pub mod prune;
 mod reclaim;
+pub mod seed;
 mod tree;
 
 pub use budget::Budget;

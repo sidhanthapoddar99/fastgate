@@ -6,7 +6,7 @@ use std::fs;
 
 const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
 
-fn project(source: &str) -> Sample {
+pub(super) fn project(source: &str) -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
     fs::create_dir(dir.join("src")).expect("source directory");

@@ -10,6 +10,7 @@ use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
+use crate::go_test::{GoRunner, cache::Source};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::mask;
 use crate::machine::LoadWatch;
@@ -146,7 +147,9 @@ pub(super) fn run(
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
-    let none = Vec::new();
+    let none = crate::contract::CasePriorities::default();
+    let priorities = req.priorities.get(t.name).unwrap_or(&none);
+    let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
     let ctx = RunCtx {
         root: req.root,
         target: t.name,
@@ -154,7 +157,8 @@ pub(super) fn run(
         folder: &folder,
         scratch: req.scratch,
         width: t.share.width(),
-        priorities: req.priorities.get(t.name).unwrap_or(&none),
+        priorities: &priorities.external,
+        case_order: part_order.as_deref().unwrap_or(&priorities.bundled),
         launcher: &launcher,
         cargo_placement: route.cargo_placement(),
     };
@@ -166,6 +170,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
+    let build_seed = seed(req, t, &route, &launcher).into_iter().collect();
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -210,11 +215,51 @@ pub(super) fn run(
         busy: pass.busy,
         writes: launcher.writes(),
         build_placement: route.observed(),
+        build_seed,
         log,
         parts: Vec::new(),
         observations: launcher.observation().into_iter().collect(),
     };
     Leaf { report, outcome }
+}
+
+fn seed(req: &Request<'_>, target: &In<'_>, route: &Route, launcher: &Launcher) -> Option<String> {
+    // An observed run must keep its existing input and publication boundary.
+    if req.observation.is_some() {
+        return None;
+    }
+    let placement = route.cargo_placement()?;
+    let note = builds::seed::prepare(
+        req.root,
+        target.run,
+        placement,
+        req.build_cache.ok(),
+        launcher,
+    )?;
+    let note = launcher.redact(&note);
+    launcher.note(&note);
+    Some(note)
+}
+
+fn part_case_order(
+    req: &Request<'_>,
+    parent: &str,
+    part: &str,
+) -> Vec<crate::contract::CasePriority> {
+    let prefix = super::parts::case_name(part, "");
+    req.priorities
+        .get(parent)
+        .into_iter()
+        .flat_map(|order| &order.bundled)
+        .filter_map(|entry| {
+            let id = entry.case.0.strip_prefix(&prefix)?;
+            Some(crate::contract::CasePriority {
+                case: crate::CaseId(id.to_owned()),
+                last_failed: entry.last_failed,
+                p95: entry.p95,
+            })
+        })
+        .collect()
 }
 
 pub(super) struct Pass {
@@ -373,6 +418,9 @@ fn launcher(
         .or_else(|| watched.as_ref().and_then(|w| w.environment.clone()))
         .unwrap_or_else(|| t.ordinary_environment(req));
     env.extend(route.environment());
+    if matches!(t.run.kind, fast_gate_config::RunKind::Go(_)) {
+        Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
+    }
     if req.queue_job
         && matches!(
             t.run.kind,
@@ -415,6 +463,8 @@ fn drive(
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
         driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
     } else if let Some(r) = CargoTestRunner::of(&ctx.run.kind) {
+        driver::drive(&r, ctx, filter, phase, progress)
+    } else if let Some(r) = GoRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)

@@ -11,6 +11,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+mod pool;
+
 const DATABASE: &str = r#"
 [share]
 memory = "512MiB"

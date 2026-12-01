@@ -66,7 +66,7 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
             return digest(work, &("command-width-v1", name, width, junit, overrides));
         }
         RunKind::Command { junit: false, .. } => name,
-        RunKind::Nextest(_) | RunKind::CargoTest(_) => match work.filter {
+        RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) => match work.filter {
             Some(fast_gate_run::contract::Filter::Case(case)) => &case.0,
             _ => return None,
         },
@@ -392,7 +392,6 @@ impl Driver<'_, '_> {
                 LeafOutcome::Abort(outcome) => Ok(Delivery::Incomplete(outcome)),
             };
         }
-        // A graph leaf has one registered ticket. Cache retries need a replacement ticket.
         self.parallel(selection, warnings)
     }
 
@@ -428,7 +427,7 @@ impl Driver<'_, '_> {
             logs,
             record_result: false,
         };
-        let (note, record) = match plan {
+        let cache = match plan {
             cache::Plan::Hit { origin, declared } => {
                 let work = Work {
                     run_id: run.as_str(),
@@ -436,9 +435,9 @@ impl Driver<'_, '_> {
                 };
                 return cache::hit(self, &work, &assignment, origin, declared);
             }
-            cache::Plan::Run { note, record } => (note, record),
+            cache::Plan::Run(pending) => pending,
         };
-        assignment.record_result = record.as_ref().is_some_and(cache::Recording::traces);
+        assignment.record_result = cache.traces();
         let (request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         let prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
@@ -457,17 +456,7 @@ impl Driver<'_, '_> {
         };
         let mut outcome = self.retire(active)?.packet(self.ctx, target)?;
         if let LeafOutcome::Report(packet) = &mut outcome {
-            if let Some(recording) = record {
-                recording.settle(self, target, packet)?;
-            } else if let Some(why) = note {
-                cache::apply(
-                    self,
-                    target,
-                    packet,
-                    crate::runview::cache::Decision::Unkeyable,
-                    why,
-                )?;
-            }
+            cache.settle(self, target, packet)?;
         }
         Ok(outcome)
     }
@@ -717,6 +706,7 @@ fn leaf_width(run: &fast_gate_config::Run) -> u32 {
         RunKind::Command { .. } => return 1,
         RunKind::CargoTest(test) => test.threads,
         RunKind::Nextest(test) => test.threads,
+        RunKind::Go(test) => test.threads,
         RunKind::Parts(_) => unreachable!("a part is a leaf"),
     };
     max.map_or(u32::MAX, std::num::NonZeroU32::get)

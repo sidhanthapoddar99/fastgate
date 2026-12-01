@@ -92,6 +92,7 @@
             "$ref": "#/$defs/target"
           }
         },
+        "warm_tool": { "$ref": "envelope.json#/$defs/warm-tool" },
         "cache": {
           "description": "Reuse decision for each selected target.",
           "type": "array",
@@ -465,6 +466,10 @@
         "build_placement": {
           "enum": ["disk", "ram", "ram-build-dir", "mixed", null],
           "description": "Where the target kept its native build outputs."
+        },
+        "build_seed": {
+          "type": "array",
+          "items": { "type": "string" }
         },
         "build_placement_reason": {
           "type": ["string", "null"],

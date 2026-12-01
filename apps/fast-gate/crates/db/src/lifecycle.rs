@@ -25,6 +25,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+pub(crate) mod pool;
+
 /// An open copy, ready for its test.
 #[derive(Debug)]
 pub struct Opened {
@@ -122,6 +124,9 @@ fn lease_and_create(
     timings: &mut CopyTimings,
 ) -> fast_gate_diag::Result<Lease> {
     let _admitted = elapsed(&mut timings.admission_us, || admitted(rf))?;
+    if let Some(lease) = pool::borrow(rf, shard, case, by, owner_pid, timings)? {
+        return Ok(lease);
+    }
     for _ in 0..copy::DRAWS {
         let planned =
             copy::plan_with(&rf.run, rf.schemas.len(), |name| Ok(rf.copy_password(name)))?;
@@ -129,39 +134,58 @@ fn lease_and_create(
         if !reserve_case(rf, &lease, timings)? {
             continue;
         }
-        let mut mgmt = match registered_management(rf, shard, timings) {
-            Ok(connection) => connection,
-            Err(e) => {
-                retire_lease(rf, &lease.name)?;
-                return Err(e);
-            }
-        };
-        let target = |d: &str| rf.target(shard, d);
         let options = copy::Options {
             limit: Some(rf.connection_limit),
             createdb: case
                 .is_some_and(|name| rf.createdb_cases.iter().any(|allowed| allowed == name)),
+            standby: false,
         };
-        match copy::create_with_options(
-            &mut mgmt,
-            &target,
-            &rf.template,
-            &rf.schemas,
-            &planned,
-            options,
-            timings,
-        ) {
-            Ok(Created::Made) => return Ok(lease),
-            Ok(Created::Taken) => retire_lease(rf, &lease.name)?,
-            Err(e) => {
-                if copy::drop_copy(&mut mgmt, &planned).is_ok() {
-                    let _ = retire_lease(rf, &lease.name);
-                }
-                return Err(e);
-            }
+        if create_reserved(rf, &lease, &planned, options, timings)? {
+            return Ok(lease);
         }
     }
     Err(copy::all_taken())
+}
+
+fn create_reserved(
+    rf: &RunFile,
+    lease: &Lease,
+    planned: &copy::Copy,
+    options: copy::Options,
+    timings: &mut CopyTimings,
+) -> fast_gate_diag::Result<bool> {
+    let shard = lease.shard;
+    let mut mgmt = match registered_management(rf, shard, timings) {
+        Ok(connection) => connection,
+        Err(e) => {
+            retire_lease(rf, &lease.name)?;
+            return Err(e);
+        }
+    };
+    let target = |d: &str| rf.target(shard, d);
+    match copy::create_with_options(
+        &mut mgmt,
+        &target,
+        &rf.template,
+        &rf.schemas,
+        planned,
+        options,
+        timings,
+    ) {
+        Ok(Created::Made) => Ok(true),
+        Ok(Created::Taken) => {
+            drop(mgmt);
+            retire_lease(rf, &lease.name).map(|()| false)
+        }
+        Err(e) => {
+            let discarded = copy::drop_copy(&mut mgmt, planned).is_ok();
+            drop(mgmt);
+            if discarded {
+                let _ = retire_lease(rf, &lease.name);
+            }
+            Err(e)
+        }
+    }
 }
 
 fn registered_management(
@@ -361,19 +385,7 @@ fn clean_locked(
                 connect_for_cleanup(rf, &mut lease, &mut mgmt)?;
                 drop(width);
                 drop(mgmt);
-                let before = run_hook(
-                    rf,
-                    &urls,
-                    bound,
-                    &mut lease,
-                    &hook.command,
-                    "before-drop",
-                    stop,
-                )
-                .and_then(|()| {
-                    lease.before_drop_done = true;
-                    lease.write(&rf.cases_dir)
-                });
+                let before = before_drop(rf, &urls, bound, &mut lease, hook, stop);
                 before_drop_ms = started.elapsed().as_millis() as u64;
                 before?;
                 mgmt = elapsed(&mut drop_timings.management_connect_us, || {
@@ -399,6 +411,19 @@ fn clean_locked(
         drop_timings,
         result,
     }
+}
+
+fn before_drop(
+    rf: &RunFile,
+    urls: &Urls,
+    bound: &Bound,
+    lease: &mut Lease,
+    hook: &crate::spec::Hook,
+    stop: Option<&AtomicBool>,
+) -> fast_gate_diag::Result<()> {
+    run_hook(rf, urls, bound, lease, &hook.command, "before-drop", stop)?;
+    lease.before_drop_done = true;
+    lease.write(&rf.cases_dir)
 }
 
 fn connect_for_cleanup(

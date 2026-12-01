@@ -9,6 +9,7 @@ pub mod cap;
 pub mod explain;
 pub mod failures;
 pub mod model;
+pub mod order;
 pub mod output;
 pub mod progress;
 pub mod record;
@@ -21,15 +22,11 @@ use clap::ArgMatches;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use fast_gate_home::{Home, ProjectId, Reader};
-use fast_gate_run::CaseId;
 use fast_gate_run::machine::Seen;
 use fast_gate_run::session::Report;
 use fast_gate_select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// How many of a target's slowest known cases start first.
-pub const SLOW_FIRST: usize = 100;
 
 /// The targets a run takes, and those it leaves out with the reason.
 pub struct Picked {
@@ -251,41 +248,6 @@ pub fn log_place(
         let root = canonical_worktree(&loaded.root).map_err(|d| d.cause)?;
         Ok(place.history(&root, run_id, index))
     })())
-}
-
-/// Each target's slowest known cases, slowest first, with nextest priorities from 100 down.
-pub fn priorities(
-    home: &Home,
-    project: &ProjectId,
-    targets: &[String],
-    keys: Option<&fast_gate_home::CaseKeys>,
-) -> fast_gate_diag::Result<BTreeMap<String, Vec<(CaseId, i32)>>> {
-    let mut out = BTreeMap::new();
-    let Some(reader) = fast_gate_timings::open_reader(home)? else {
-        return Ok(out);
-    };
-    for t in targets {
-        let mut cases = fast_gate_timings::case_stats(&reader, project.as_str(), Some(t))?;
-        cases.sort_by(|a, b| b.stats.p95_ms.total_cmp(&a.stats.p95_ms));
-        let top: Vec<(CaseId, i32)> = cases
-            .into_iter()
-            .filter(|c| {
-                !c.whole
-                    && keys.is_some_and(|keys| {
-                        c.case_key
-                            .as_ref()
-                            .is_some_and(|key| *key == keys.for_case(&c.case_id))
-                    })
-            })
-            .take(SLOW_FIRST)
-            .zip((1..=100).rev())
-            .map(|(c, p)| (CaseId(c.case_id), p))
-            .collect();
-        if !top.is_empty() {
-            out.insert(t.clone(), top);
-        }
-    }
-    Ok(out)
 }
 
 pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {

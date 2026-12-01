@@ -21,7 +21,7 @@ use nextest_runner::runner::TestRunner;
 use std::collections::BTreeSet;
 
 pub(super) fn case_id(id: TestInstanceId<'_>) -> CaseId {
-    CaseId(format!("{} {}", id.binary_id, id.test_name))
+    CaseId(id.to_string())
 }
 
 pub(super) fn run(

@@ -325,6 +325,19 @@ impl<H: Eq> Graph<H> {
         Ok(())
     }
 
+    /// A verified cached pass can complete a ready node without a queue ticket.
+    pub fn reuse_ready(&mut self, id: &JobId) -> Result<(), EventError> {
+        match self.state(id) {
+            Some(State::Ready) => {
+                self.jobs.get_mut(id).expect("a ready node").phase =
+                    Phase::Finished(Completion::Passed);
+                Ok(())
+            }
+            Some(_) => Err(EventError::UnexpectedEvent),
+            None => Err(EventError::UnknownJob),
+        }
+    }
+
     /// An accepted failure can request a queue close at the exact observed registration.
     /// Only the first such request is returned.
     pub fn observe(
