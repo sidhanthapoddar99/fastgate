@@ -61,7 +61,7 @@ fn status_finds_each_targets_latest_result_in_this_checkout() {
 
 #[test]
 fn status_reports_an_unrun_target_without_creating_a_home() {
-    let sample = Sample::new();
+    let sample = Sample::without_home();
     let (doc, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{}", stdout(&output));
     assert!(doc["worktree"]["targets"].get("t").unwrap().is_null());
