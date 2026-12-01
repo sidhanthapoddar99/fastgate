@@ -65,6 +65,10 @@ pub struct Running {
     /// not charged again, so a total of held threads leaves it out. It is not in the queue's JSON.
     #[serde(skip)]
     pub machine_charge: bool,
+    /// The project of the live run whose grant holds it, exactly when it is not charged. Its use
+    /// is measured inside that run's slice. It is not in the queue's JSON.
+    #[serde(skip)]
+    pub parent_project: Option<String>,
     /// A claim, such as on a run's outputs: no threads, memory or slice of its own, because the
     /// run it is part of counts its use. It is not in the queue's JSON.
     #[serde(skip)]
@@ -252,6 +256,7 @@ fn running(
     leases: &[Live],
 ) -> Running {
     let t = &l.lease.ticket;
+    let parent = crate::schedule::holding_parent(t, leases);
     Running {
         run: t.run.clone(),
         project: t.who.project.clone(),
@@ -266,7 +271,8 @@ fn running(
         running_ms: now.saturating_sub(l.lease.grant.at_ms),
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
-        machine_charge: crate::schedule::machine_charge(t, leases),
+        machine_charge: parent.is_none(),
+        parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),
         claim: t.ask.claims_only(),
         disk_start_block: disk
             .blockages(crate::disk::registered_policies(leases, &t.registration()))

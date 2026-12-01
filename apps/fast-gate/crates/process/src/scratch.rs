@@ -12,6 +12,7 @@ mod claim;
 mod cleanup;
 mod kept;
 mod lock;
+mod place;
 mod recovery;
 mod runtime;
 mod shared;
@@ -268,8 +269,8 @@ fn sweep_into(root: &Path, held: &RootLock, kept: &mut Kept, open_run: OpenRun) 
     }
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
-        if claim::is_placing(&entry.file_name()) {
-            claim::retire_placing(&entry.path(), held, kept);
+        if place::is_placing(&entry.file_name()) {
+            place::retire_placing(&entry.path(), held, kept);
             continue;
         }
         if let Err(why) = sweep_legacy(&entry, &boot, kept, open_run) {

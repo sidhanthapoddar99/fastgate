@@ -242,6 +242,10 @@ if gate_receipt_key "$FULL" "${CHANGED_BASE:-}"; then
 fi
 
 fg_gate_admit "gate-$GROUP" "${BASH_SOURCE[0]}" "${ORIG_ARGS[@]}"
+receipt_staging=
+if [[ $FG_GATE_ROUTE == queued ]]; then
+  receipt_staging="$FG_CTL_QUEUE_SESSION/gate-receipts"
+fi
 test_settings_line
 if [[ $FG_GATE_ROUTE == legacy ]]; then
   gate_lock_take "gate $GROUP" "${ORIG_ARGS[@]}"
@@ -301,7 +305,7 @@ for i in "${!RUNGS[@]}"; do
   fi
   ok "gate $rung green — ${took}s"
   if (( RECEIPT )) && [[ $(gate_work_tree 2>/dev/null) == "$GATE_RECEIPT_TREE" ]]; then
-    gate_receipt_write "$(rung_receipt "$rung")" "${took}s" || true
+    gate_receipt_write "$(rung_receipt "$rung")" "${took}s" "$receipt_staging" || true
   fi
   ran+=("$rung${label:+ (${RUNG_PLAN[$rung]})}")
 done
@@ -312,7 +316,7 @@ if (( ${#not_run[@]} )); then
 fi
 # Record the run only when the tree is still the one it checked.
 if (( RECEIPT )) && [[ $(gate_work_tree 2>/dev/null) == "$GATE_RECEIPT_TREE" ]]; then
-  gate_receipt_write "$GROUP" "${SECONDS}s" || warn "could not record this green run in $(gate_receipt_dir)"
+  gate_receipt_write "$GROUP" "${SECONDS}s" "$receipt_staging" || warn "could not record this green run in ${receipt_staging:-$(gate_receipt_dir)}"
 fi
 mapfile -t skipped < <(skipped_parts)
 if (( FULL )); then

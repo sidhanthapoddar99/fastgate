@@ -118,6 +118,43 @@ fn a_live_child_without_its_exact_parent_still_charges_the_machine() {
 }
 
 #[test]
+fn a_child_inside_its_live_parents_grant_names_that_parent() {
+    let outer = parent();
+    let inner = child(&outer, "inner", 3, 2, 4);
+    let held = |leases: &[Live]| {
+        crate::schedule::holding_parent(&inner, leases)
+            .map(|parent| parent.lease.ticket.who.project.clone())
+    };
+    let both = [live(outer.clone(), 4), live(inner.clone(), 2)];
+    assert_eq!(held(&both).as_deref(), Some("outer-project"));
+    assert!(!crate::schedule::machine_charge(&inner, &both));
+    assert!(crate::schedule::holding_parent(&outer, &both).is_none());
+    let alone = [live(inner.clone(), 2)];
+    assert_eq!(held(&alone), None);
+    assert!(crate::schedule::machine_charge(&inner, &alone));
+}
+
+#[test]
+fn the_machine_charge_and_the_child_ledger_agree_that_a_later_parent_holds_nothing() {
+    let outer = parent();
+    let inner = child(&outer, "inner", 3, 2, 4);
+    let mut late = child(&outer, "late", 3, 2, 4);
+    late.seq = outer.seq;
+    let leases = [
+        live(outer.clone(), 4),
+        live(inner.clone(), 2),
+        live(late.clone(), 2),
+    ];
+    let mut ledger = super::super::child::Children::default();
+    ledger.take(&outer, 4, 8);
+    assert!(!crate::schedule::machine_charge(&inner, &leases));
+    assert!(!ledger.charges_machine(&inner));
+    assert!(crate::schedule::holding_parent(&late, &leases).is_none());
+    assert!(crate::schedule::machine_charge(&late, &leases));
+    assert!(ledger.charges_machine(&late));
+}
+
+#[test]
 fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
     let mut outer = parent();
     outer.ask.memory = 4 * GIB;

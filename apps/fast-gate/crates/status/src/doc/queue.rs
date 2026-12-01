@@ -21,6 +21,14 @@ pub struct QueueView {
     pub memory_start_block: Option<String>,
 }
 
+impl QueueView {
+    /// The runs that hold a lease: the running rows that are not claims, because a claim, such as
+    /// on a run's outputs, is part of a run, not a run of its own.
+    pub fn runs(&self) -> usize {
+        self.running.iter().filter(|r| !r.claim).count()
+    }
+}
+
 /// When the queue was read, and how often a live view reads it now: every second, or less often
 /// while it holds many entries, because each entry costs a little at every read. A view shows the
 /// age while the clock is slower than its own, so a queue read earlier never looks current.
@@ -68,6 +76,9 @@ pub struct Running {
     /// Whether its grant counts against fast-gate's budget, as admission counts it: false for a
     /// run inside a live parent's grant, which the held totals leave out.
     pub charged: bool,
+    /// The project of the live run whose grant holds it, exactly when it is not charged. Its use
+    /// is measured inside that run's slice.
+    pub parent_project: Option<String>,
     /// A claim, such as on a run's outputs: no threads, memory or slice of its own, because the
     /// run it is part of counts its use. It is listed, but it is not a run.
     pub claim: bool,

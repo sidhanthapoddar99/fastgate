@@ -85,6 +85,30 @@ pub fn folder(path: &std::path::Path) -> String {
         .into_owned()
 }
 
+/// Where a project's use is measured when other projects' runs hold some of its runs, from its
+/// share: `all` when they hold every one, so it has no use of its own, and the words that say
+/// where. `None` when no other project's run holds any of them.
+pub struct Elsewhere {
+    pub all: bool,
+    pub text: String,
+}
+
+pub fn elsewhere(charged_runs: u32, counted_in: &[String]) -> Option<Elsewhere> {
+    if counted_in.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = counted_in.iter().map(|p| format!("{p}'s")).collect();
+    let runs = if counted_in.len() == 1 { "run" } else { "runs" };
+    let inside = format!("inside {} {runs}", names.join(" and "));
+    let all = charged_runs == 0;
+    let text = if all {
+        format!("granted and measured {inside}")
+    } else {
+        format!("and more {inside}")
+    };
+    Some(Elsewhere { all, text })
+}
+
 /// `text` cut to `width` characters, with an ellipsis when cut.
 pub fn fit(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
