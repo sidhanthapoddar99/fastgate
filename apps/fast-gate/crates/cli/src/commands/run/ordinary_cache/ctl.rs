@@ -53,6 +53,16 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
             "CTL must hold the checkout's exclusive lock",
         ));
     }
+    // These fixtures start their own tracer. An outer strace changes what
+    // the kernel lets that tracer attach to.
+    if suite == "fast-gate"
+        && unit
+            .rsplit_once('-')
+            .is_some_and(|(base, _)| matches!(base, "integration" | "fast_gate_cache"))
+    {
+        explain(target, "this test binary starts its own tracer");
+        return plain(command);
+    }
     let rooted = repo
         .common_dir()
         .map_err(|why| io::Error::other(why.cause))?;
