@@ -66,6 +66,10 @@ pub fn main() -> std::process::ExitCode {
     if args.get(1).is_some_and(|arg| arg == ctl::NAME) {
         return std::process::ExitCode::from(ctl::run(&args[2..]));
     }
+    use crate::commands::run::warm::server;
+    if args.get(1).is_some_and(|arg| arg == server::NAME) {
+        return std::process::ExitCode::from(server::run(&args[2..]));
+    }
     let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
         let Some(targets) = args
             .get(2)

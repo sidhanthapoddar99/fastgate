@@ -95,6 +95,13 @@ impl Outcome {
         }
     }
 
+    pub(crate) fn supervised_output(&mut self) -> Option<&mut super::emit::Printed> {
+        match &mut self.output {
+            Output::Supervised(printed) => Some(printed),
+            Output::Text(_) => None,
+        }
+    }
+
     pub(super) fn into_output<T>(
         self,
         render: impl FnOnce(&Self) -> T,

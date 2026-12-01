@@ -219,6 +219,29 @@ impl Lease {
         self.launch_with_memory_wait(argv, StartWait::No, setup)
     }
 
+    /// Starts an idle-expiring tool beneath a lease with a hard CPU and memory limit.
+    pub fn launch_tool(
+        &mut self,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<Launch> {
+        if self.slice.is_none() || self.is_inherited() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "a warm tool requires its own systemd scope",
+            )
+            .into());
+        }
+        let width = self.threads();
+        self.launch_with_creator(
+            argv,
+            StartWait::No,
+            None,
+            setup,
+            |slice, ack, bytes, weight| slice.create_tool(ack, bytes, weight, width),
+        )
+    }
+
     /// Starts the command while allowing a temporary memory block to clear within `wait`.
     pub fn launch_with_memory_wait(
         &mut self,

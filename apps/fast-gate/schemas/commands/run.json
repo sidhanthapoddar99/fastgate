@@ -92,6 +92,7 @@
             "$ref": "#/$defs/target"
           }
         },
+        "warm_tool": { "$ref": "envelope.json#/$defs/warm-tool" },
         "cache": {
           "description": "Reuse decision for each selected target.",
           "type": "array",

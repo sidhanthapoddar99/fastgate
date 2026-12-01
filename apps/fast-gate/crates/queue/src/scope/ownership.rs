@@ -136,28 +136,53 @@ impl Slice {
 
     pub(crate) fn create_with_client(
         &self,
-        mut cmd: std::process::Command,
+        cmd: std::process::Command,
         ack: &str,
         bytes: u64,
         weight: u32,
     ) -> Result<SliceOwnership, RunError> {
+        self.create_budgeted(cmd, ack, bytes, weight, None)
+    }
+
+    pub(crate) fn create_tool(
+        &self,
+        ack: &str,
+        bytes: u64,
+        weight: u32,
+        threads: u32,
+    ) -> Result<SliceOwnership, RunError> {
+        self.create_budgeted(user_command("busctl"), ack, bytes, weight, Some(threads))
+    }
+
+    fn create_budgeted(
+        &self,
+        mut cmd: std::process::Command,
+        ack: &str,
+        bytes: u64,
+        weight: u32,
+        threads: Option<u32>,
+    ) -> Result<SliceOwnership, RunError> {
         let deadline = client::deadline();
         let claim = description(ack);
-        let properties = [
+        let quota = threads.map(|threads| (u64::from(threads) * 1_000_000).to_string());
+        let weight = weight.to_string();
+        let bytes = bytes.to_string();
+        let memory_high = u64::MAX.to_string();
+        let pressure = pressure_scale().to_string();
+        let mut properties = vec![
             ["Description", "s", &claim],
-            ["CPUWeight", "t", &weight.to_string()],
-            ["MemoryMax", "t", &bytes.to_string()],
-            ["MemoryHigh", "t", &u64::MAX.to_string()],
+            ["CPUWeight", "t", &weight],
+            ["MemoryMax", "t", &bytes],
+            ["MemoryHigh", "t", &memory_high],
             ["MemorySwapMax", "t", "0"],
             ["MemoryAccounting", "b", "true"],
             ["TasksAccounting", "b", "true"],
             ["ManagedOOMMemoryPressure", "s", "kill"],
-            [
-                "ManagedOOMMemoryPressureLimit",
-                "u",
-                &pressure_scale().to_string(),
-            ],
+            ["ManagedOOMMemoryPressureLimit", "u", &pressure],
         ];
+        if let Some(quota) = quota.as_deref() {
+            properties.push(["CPUQuotaPerSecUSec", "t", quota]);
+        }
         // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
         fast_gate_process::client::plain_busctl_stderr(&mut cmd);
         cmd.env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -174,7 +199,7 @@ impl Slice {
                 "fail",
                 &properties.len().to_string(),
             ])
-            .args(properties.into_iter().flatten())
+            .args(properties.iter().flatten())
             .arg("0");
         let (status, stderr) = run_tracked_until(&mut cmd, Capture::Stderr, deadline)?;
         submission::outcome(status, &stderr, &self.name, &properties)?;
