@@ -146,8 +146,8 @@ impl Slice {
             ],
         ];
         // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
+        fast_gate_process::client::plain_busctl_stderr(&mut cmd);
         cmd.env_remove("DBUS_SESSION_BUS_ADDRESS")
-            .env("LC_ALL", "C")
             .args([
                 "--user",
                 &busctl_timeout(deadline),

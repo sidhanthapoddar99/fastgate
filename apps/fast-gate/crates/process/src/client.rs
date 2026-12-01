@@ -81,6 +81,23 @@ impl RunError {
     }
 }
 
+/// Keep the diagnostics of a busctl child on its default stderr format for reply matching.
+pub fn plain_busctl_stderr(cmd: &mut Command) {
+    cmd.env("LC_ALL", "C");
+    for name in [
+        "SYSTEMD_LOG_LEVEL",
+        "SYSTEMD_LOG_TARGET",
+        "SYSTEMD_LOG_LOCATION",
+        "SYSTEMD_LOG_TIME",
+        "SYSTEMD_LOG_TID",
+        "SYSTEMD_LOG_COLOR",
+        "SYSTEMD_LOG_RATELIMIT_KMSG",
+        "DEBUG_INVOCATION",
+    ] {
+        cmd.env_remove(name);
+    }
+}
+
 /// busctl exits 1 after a single `Call failed: <message>` line when the manager answers with an
 /// error. Callers must still recognize a specific pre-job message.
 pub fn manager_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
@@ -326,6 +343,43 @@ pub fn valid_invocation(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busctl_reply_uses_plain_stderr_without_changing_its_manager_runtime() {
+        let dirty = [
+            "SYSTEMD_LOG_LEVEL",
+            "SYSTEMD_LOG_TARGET",
+            "SYSTEMD_LOG_LOCATION",
+            "SYSTEMD_LOG_TIME",
+            "SYSTEMD_LOG_TID",
+            "SYSTEMD_LOG_COLOR",
+            "SYSTEMD_LOG_RATELIMIT_KMSG",
+            "DEBUG_INVOCATION",
+        ];
+        let mut command = Command::new("busctl");
+        command
+            .envs(dirty.map(|name| (name, "inherited")))
+            .env("LC_ALL", "C.UTF-8")
+            .env("XDG_RUNTIME_DIR", "/manager-runtime");
+
+        plain_busctl_stderr(&mut command);
+
+        let value = |name: &str| {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .expect("entry in the child command")
+                .1
+        };
+        for name in dirty {
+            assert_eq!(value(name), None, "{name}");
+        }
+        assert_eq!(value("LC_ALL"), Some(std::ffi::OsStr::new("C")));
+        assert_eq!(
+            value("XDG_RUNTIME_DIR"),
+            Some(std::ffi::OsStr::new("/manager-runtime"))
+        );
+    }
 
     #[test]
     fn a_client_with_open_output_cannot_hold_the_join() {

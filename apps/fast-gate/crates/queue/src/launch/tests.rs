@@ -346,6 +346,41 @@ fn a_cancelled_lane_records_its_definite_create_refusal() {
 }
 
 #[test]
+fn cancelling_a_lane_before_submission_prevents_the_create() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, lease, slice) = planned_in_layout(root.path(), true);
+    let id = lease.record().ticket.registration();
+    let ack_path = reserve_ack(&store, &id).expect("reserve the receipt");
+    let ack = ack_name(&ack_path);
+    assert!(
+        lease
+            .mark_launching(Some(&slice), &id, ack, None, None)
+            .expect("claim before submit")
+    );
+    let admission = store.admission().expect("cancel before submitting");
+    store.mark_cancel(&id.run, Some(id.seq)).expect("cancel");
+    admission.release().expect("release admission");
+
+    let cutoff = MonotonicDeadline::after(Duration::from_secs(10)).expect("lane cutoff");
+    let update = lane_start::Update {
+        store: &store,
+        registration: &id,
+        ack,
+        slice: &slice,
+        cutoff,
+        job_input: None,
+    };
+    let result = lease
+        .submit_slice(&slice, &id, ack, cutoff.instant(), Some(update), || {
+            panic!("a cancelled lane must not call the manager")
+        })
+        .expect("cancel during launch returns no submission");
+    assert_eq!(result, None);
+    let pending = check_monitor(&store, &id.run, &slice, ack, SliceOwnership::claim(ack));
+    assert_released_without_create(&store, lease, &pending, root.path());
+}
+
+#[test]
 fn an_unknown_create_reply_keeps_the_grant_charged() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned_in_layout(root.path(), true);

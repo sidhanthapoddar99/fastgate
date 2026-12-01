@@ -276,7 +276,7 @@ fn unknown_kill_method(stderr: &[u8]) -> bool {
 
 pub(super) fn request_stop(object: &str, deadline: Instant) -> Result<(), RetirementError> {
     let mut command = command(object, UNIT, "Stop", &["s", "fail"], deadline);
-    command.env("LC_ALL", "C");
+    client::plain_busctl_stderr(&mut command);
     stop_outcome(client::run_tracked_until(
         &mut command,
         Capture::Stderr,
