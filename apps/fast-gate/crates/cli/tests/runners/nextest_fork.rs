@@ -207,16 +207,13 @@ fn unsupported_native_start_uses_external_nextest_before_running_cases() {
 #[test]
 fn embedded_nextest_reports_case_timeout_without_switching_runners() {
     let sample = project("#[test] fn blocked() { loop { std::thread::park(); } }");
-    let config = sample.dir.path().join(".config");
-    fs::create_dir(&config).unwrap();
-    fs::write(
-        config.join("nextest.toml"),
-        "[profile.default]\nslow-timeout = { period = '40ms', terminate-after = 1 }\n",
-    )
-    .unwrap();
+    let config = sample.dir.path().join("fast-gate.toml");
+    let body = fs::read_to_string(&config).unwrap();
+    fs::write(config, body.replace("budget = '30s'", "budget = '100ms'")).unwrap();
     let result = run(&sample, 1);
     assert_eq!(result["targets"][0]["tool"], "fast-gate nextest 0.9.152");
-    assert_eq!(result["failures"][0]["status"], "timed_out");
+    assert_eq!(result["failures"][0]["status"], "failed");
+    assert_eq!(result["failures"][0]["why"], "timed_out");
 }
 
 #[test]
