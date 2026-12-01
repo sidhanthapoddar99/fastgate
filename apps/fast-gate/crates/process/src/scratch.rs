@@ -4,55 +4,27 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 use nix::fcntl::{Flock, FlockArg};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod claim;
 mod cleanup;
 mod kept;
+mod lock;
 mod recovery;
+mod runtime;
 mod shared;
 use cleanup::{OpenRun, clear_producers, open_run};
 use kept::Kept;
+use lock::{ROOT_LOCK, RootLock, lock, lock_file};
 use recovery::{BootId, Recovered, recover};
+use runtime::{capture_temp, check_private, private, runtime_root, scratch_runtime};
 
 const CLAIM: &str = ".fastgate-claim";
 const LOCK: &str = ".lock";
-const ROOT_LOCK: &str = ".sweep-lock";
 // The producer prefix puts shared inputs under the same secure cleanup and recovery walk.
 const STAGING: &str = "producer-stage";
-
-/// The scratch root's exclusive lock. A claim marker and its `.placing-` file are written only
-/// while it is held, so a sweep that holds it knows no placement is under way: a `.placing-` file
-/// it finds was left by a writer that is gone.
-pub(super) struct RootLock {
-    root: PathBuf,
-    _lock: Flock<File>,
-}
-
-impl RootLock {
-    fn take(root: &Path) -> io::Result<Self> {
-        Ok(Self {
-            root: root.to_path_buf(),
-            _lock: lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive)?,
-        })
-    }
-
-    /// An error unless this is the lock of `root`, so the proof cannot be borrowed from another
-    /// root.
-    fn covers(&self, root: &Path) -> io::Result<()> {
-        if self.root == root {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!(
-                "the lock of {} does not cover {}",
-                self.root.display(),
-                root.display()
-            )))
-        }
-    }
-}
 
 pub struct Scratch {
     path: PathBuf,
@@ -67,7 +39,8 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
-        let scratch = Self::start_with_open(home, &scratch_runtime(), run, warnings, open_run)?;
+        let runtime = scratch_runtime().map_err(cannot)?;
+        let scratch = Self::start_with_open(home, &runtime, run, warnings, open_run)?;
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(scratch.staging())
@@ -77,14 +50,14 @@ impl Scratch {
     }
 
     pub(crate) fn for_capture(run: &str) -> fast_gate_diag::Result<Self> {
-        let fallback = std::env::temp_dir().join(format!(
+        let fallback = capture_temp().map_err(cannot)?.join(format!(
             "fastgate-tools-{}",
             rustix::process::geteuid().as_raw()
         ));
         private(&fallback).map_err(cannot)?;
         let mut warnings = Vec::new();
         let fallback = fallback.join("scratch");
-        let runtime = crate::process::manager::runtime_dir();
+        let runtime = scratch_runtime().map_err(cannot)?;
         let (root, legacy) = match runtime_root(&runtime) {
             Ok(root) => (root, fallback),
             Err(_) => (
@@ -158,12 +131,11 @@ impl Scratch {
 
     /// An empty run can clean stale scratch without claiming a new producer directory.
     pub fn sweep_only(home: &Path, diagnostics: &mut Vec<Diagnostic>) {
-        for root in [
-            scratch_runtime().join("fastgate/scratch"),
-            home.join("scratch"),
-        ] {
-            try_sweep(&root, diagnostics, open_run);
+        match scratch_runtime() {
+            Ok(runtime) => try_sweep(&runtime.join("fastgate/scratch"), diagnostics, open_run),
+            Err(why) => diagnostics.push(warning(&format!("scratch sweep: {why}"))),
         }
+        try_sweep(&home.join("scratch"), diagnostics, open_run);
     }
 
     pub fn path(&self) -> &Path {
@@ -187,20 +159,6 @@ impl Scratch {
             .prefix("producer-")
             .tempdir_in(&self.path)
     }
-}
-
-#[cfg(not(feature = "test-scratch"))]
-fn scratch_runtime() -> PathBuf {
-    crate::process::manager::runtime_dir()
-}
-
-// Cargo enables this feature for CLI integration tests through the CLI's dev-dependency.
-#[cfg(feature = "test-scratch")]
-fn scratch_runtime() -> PathBuf {
-    let runtime =
-        PathBuf::from(std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime required"));
-    assert!(runtime.is_absolute(), "fixture runtime must be absolute");
-    runtime
 }
 
 impl Drop for Scratch {
@@ -251,55 +209,6 @@ fn remove_run(path: &Path, open_run: OpenRun) -> io::Result<()> {
     clear_producers(path, open_run)?;
     cleanup::remove_run(path, open_run)?;
     claim::release(path)
-}
-
-fn private(path: &Path) -> io::Result<PathBuf> {
-    match std::fs::DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    check_private(path)?;
-    Ok(path.to_owned())
-}
-
-fn check_private(path: &Path) -> io::Result<()> {
-    let meta = path.symlink_metadata()?;
-    if !meta.is_dir()
-        || meta.uid() != rustix::process::geteuid().as_raw()
-        || meta.mode() & 0o777 != 0o700
-    {
-        return Err(io::Error::other(format!(
-            "{} is not a private directory",
-            path.display()
-        )));
-    }
-    Ok(())
-}
-
-fn runtime_root(path: &Path) -> io::Result<PathBuf> {
-    let ram_directory = |path: &Path| -> io::Result<()> {
-        check_private(path)?;
-        use rustix::fs::{Mode, OFlags, fstatfs, open};
-        let fd = open(
-            path,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        if fstatfs(&fd)?.f_type != 0x0102_1994 {
-            return Err(io::Error::other(format!(
-                "{} is not RAM-backed tmpfs",
-                path.display()
-            )));
-        }
-        Ok(())
-    };
-    ram_directory(path)?;
-    let root = private(&path.join("fastgate"))?;
-    ram_directory(&root)?;
-    let scratch = private(&root.join("scratch"))?;
-    ram_directory(&scratch)?;
-    Ok(scratch)
 }
 
 fn try_sweep(path: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) {
@@ -440,21 +349,6 @@ fn claimed(path: &Path) -> bool {
     path.join(CLAIM)
         .symlink_metadata()
         .is_ok_and(|meta| meta.is_file())
-}
-
-fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {
-    Flock::lock(lock_file(path)?, how).map_err(|(_, e)| e.into())
-}
-
-fn lock_file(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
 }
 
 fn warning(why: &str) -> Diagnostic {

@@ -20,6 +20,8 @@ tempfile = "3.27.0"
 
 [dev-dependencies]
 fast-gate-lint = { path = "../../apps/fast-gate/crates/lint" }
+# A test's captures take their scratch from the fixture runtime, never the account's.
+fast-gate-process = { path = "../../apps/fast-gate/crates/process", features = ["test-scratch"] }
 fast-gate-git = { path = "../../apps/fast-gate/crates/git" }
 fast-gate-testcode = { path = "../../apps/fast-gate/crates/testcode" }
 # The versions of the fast-gate workspace, which reads Studio's file through the committed schema
