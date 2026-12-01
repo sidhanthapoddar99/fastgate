@@ -9,13 +9,13 @@ use fast_gate_config::{Run, RunKind};
 use fast_gate_diag::{Diagnostic, codes::home};
 use fast_gate_run::folder::Folder;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Serialize)]
 pub struct Note<'a> {
     pub target: &'a str,
     pub decision: Decision,
-    pub why: &'static str,
+    pub why: Cow<'a, str>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -50,8 +50,8 @@ pub fn notes<'a>(
         .iter()
         .map(|target| {
             let reason = match runs.get(target).map(|run| &run.kind) {
-                Some(RunKind::Nextest(_)) => "nextest has no sealed artifact and runtime grant",
-                _ => "the target has no verified protected execution view",
+                Some(RunKind::Nextest(_)) => "this runner has no reusable whole-command verdict",
+                _ => "ordinary results caching was unavailable for this run",
             };
             let (decision, why) = bypass.map_or((Decision::Unkeyable, reason), |why| {
                 (Decision::Bypassed, why)
@@ -59,7 +59,7 @@ pub fn notes<'a>(
             Note {
                 target,
                 decision,
-                why,
+                why: Cow::Borrowed(why),
             }
         })
         .collect()

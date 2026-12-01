@@ -412,6 +412,10 @@
             "strict": false
           }
         },
+        "cache-inputs": {
+          "description": "Select the changed-path inputs instead of tracing this target.",
+          "$ref": "#/$defs/CacheInputs"
+        },
         "rung": {
           "$ref": "#/$defs/Rung",
           "description": "The gate rung this target belongs to.",
@@ -740,6 +744,13 @@
           "description": "If set, inherit exactly these variables for a recorded command. An empty list inherits none."
         }
       }
+    },
+    "CacheInputs": {
+      "type": "string",
+      "enum": [
+        "declared"
+      ],
+      "description": "An explicit input contract for result reuse."
     },
     "Rung": {
       "type": "string",

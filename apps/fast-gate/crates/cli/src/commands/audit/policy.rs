@@ -24,6 +24,7 @@ pub(super) fn for_run(
         policy,
         targets,
         audit,
+        result_cache: false,
     }))
 }
 

@@ -84,10 +84,7 @@ fn long_help_ends_with_the_agent_line_and_lists_exit_codes() {
         .rev()
         .find(|l| !l.is_empty())
         .unwrap_or_default();
-    assert!(
-        last.starts_with("Agent? Run: fast-gate help --json"),
-        "{last}"
-    );
+    assert!(last.starts_with("Agent? Run fast-gate --skill"), "{last}");
 }
 
 #[test]

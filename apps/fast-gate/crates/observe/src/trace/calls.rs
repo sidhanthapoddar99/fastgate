@@ -23,6 +23,7 @@ pub(super) fn record(
         | "getxattr" | "lgetxattr" | "listxattr" | "llistxattr" => {
             call.path_read(trace, Kind::Metadata, None, 0)
         }
+        "statx" if trace.ordinary.is_some() && call.statx_availability_probe() => Some(()),
         "newfstatat" | "fstatat64" | "statx" | "faccessat" | "faccessat2" | "readlinkat" => {
             call.path_read(trace, Kind::Metadata, Some(0), 1)
         }
@@ -38,10 +39,13 @@ pub(super) fn record(
         "mmap" | "mmap2" => call.fd_read(trace, Kind::Content, 4),
         "pipe" | "pipe2" => call.pipe(trace),
         "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
+        "sched_getaffinity" | "sched_setaffinity" if trace.ordinary.is_some() => Some(()),
         "sched_getaffinity" => call.affinity(trace),
         "connect" | "accept" | "accept4" | "sendto" | "recvfrom" | "sendmsg" | "recvmsg"
         | "sendmmsg" | "recvmmsg" => {
-            trace.faults.insert(Unkeyable::Network);
+            if trace.ordinary.is_none() {
+                trace.faults.insert(Unkeyable::Network);
+            }
             Some(())
         }
         "io_uring_setup" | "io_uring_enter" | "io_uring_register" if call.success() => {
@@ -56,32 +60,18 @@ pub(super) fn record(
         "ioctl" if call.result.starts_with("-1 ENOTTY") => Some(()),
         "mkdir" => call.mkdir(trace, None, 0),
         "mkdirat" => call.mkdir(trace, Some(0), 1),
-        "rmdir" | "unlink" | "creat" | "chmod" | "truncate" => {
-            trace.generated.clear();
-            call.path_read(trace, Kind::Metadata, None, 0)
-        }
-        "unlinkat" | "fchmodat" | "fchmodat2" => {
-            trace.generated.clear();
-            call.path_read(trace, Kind::Metadata, Some(0), 1)
-        }
+        "rmdir" | "unlink" | "creat" | "chmod" | "truncate" => call.path_write(trace, None, 0),
+        "unlinkat" | "fchmodat" | "fchmodat2" => call.path_write(trace, Some(0), 1),
         "rename" | "link" => {
-            trace.generated.clear();
-            call.path_read(trace, Kind::Metadata, None, 0)?;
-            call.path_read(trace, Kind::Metadata, None, 1)
+            call.path_write(trace, None, 0)?;
+            call.path_write(trace, None, 1)
         }
         "renameat" | "renameat2" | "linkat" => {
-            trace.generated.clear();
-            call.path_read(trace, Kind::Metadata, Some(0), 1)?;
-            call.path_read(trace, Kind::Metadata, Some(2), 3)
+            call.path_write(trace, Some(0), 1)?;
+            call.path_write(trace, Some(2), 3)
         }
-        "symlink" => {
-            trace.generated.clear();
-            call.path_read(trace, Kind::Metadata, None, 1)
-        }
-        "symlinkat" => {
-            trace.generated.clear();
-            call.path_read(trace, Kind::Metadata, Some(1), 2)
-        }
+        "symlink" => call.path_write(trace, None, 1),
+        "symlinkat" => call.path_write(trace, Some(1), 2),
         // Unknown syscall names are fixed by strace, never derived from a trace argument.
         _ if name
             .bytes()
@@ -135,6 +125,14 @@ impl Call<'_> {
         Some(())
     }
 
+    fn statx_availability_probe(&self) -> bool {
+        // libc probes for kernel support with invalid pointers. EFAULT observes the API,
+        // with no path lookup or returned file metadata.
+        self.arg(1) == Some("NULL")
+            && self.arg(4) == Some("NULL")
+            && self.result.starts_with("-1 EFAULT ")
+    }
+
     fn arg(&self, i: usize) -> Option<&str> {
         self.args.get(i).copied()
     }
@@ -144,7 +142,7 @@ impl Call<'_> {
     }
 
     fn presence(&self) -> Presence {
-        if self.success() {
+        if self.success() || self.result.starts_with("-1 EEXIST ") {
             Presence::Present
         } else if self.result.starts_with("-1 ENOENT ") {
             Presence::Missing
@@ -159,10 +157,17 @@ impl Call<'_> {
             return Some(path);
         }
         let base = match dir {
+            Some(n) if trace.ordinary.is_some() && self.arg(n) == Some("AT_FDCWD") => {
+                trace.cwd.get(&self.pid)?.clone()
+            }
             Some(n) => fd_path(self.arg(n)?)?,
             None => trace.cwd.get(&self.pid)?.clone(),
         };
-        Some(base.join(path))
+        if trace.ordinary.is_some() && path.as_os_str().is_empty() {
+            Some(base)
+        } else {
+            Some(base.join(path))
+        }
     }
 
     fn path_read(
@@ -181,9 +186,25 @@ impl Call<'_> {
         Some(())
     }
 
+    fn path_write(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize) -> Option<()> {
+        let path = self.path(trace, dir, idx)?;
+        if trace.mutation(&path) {
+            return Some(());
+        }
+        self.path_read(trace, Kind::Metadata, dir, idx)
+    }
+
     fn fd_read(&self, trace: &mut Parsed, kind: Kind, idx: usize) -> Option<()> {
         let fd = self.arg(idx)?;
+        if trace.ordinary.is_some()
+            && descriptor_identity(fd).is_some_and(|id| trace.generated_descriptors.contains(id))
+        {
+            return Some(());
+        }
         if !self.success() {
+            if trace.ordinary.is_some() {
+                return Some(());
+            }
             trace.faults.insert(Unkeyable::UnverifiedDescriptor);
         }
         if let Some(path) = fd_path(fd) {
@@ -199,8 +220,13 @@ impl Call<'_> {
                 presence,
             });
         } else if fd.contains("<TCP") || fd.contains("<UDP") || fd.contains("<UNIX") {
-            trace.faults.insert(Unkeyable::Network);
-        } else if self.success() && !pipe_identity(fd).is_some_and(|id| trace.pipes.contains(&id)) {
+            if trace.ordinary.is_none() {
+                trace.faults.insert(Unkeyable::Network);
+            }
+        } else if self.success()
+            && !(trace.ordinary.is_some() && self.result == "0")
+            && !pipe_identity(fd).is_some_and(|id| trace.pipes.contains(&id))
+        {
             trace.faults.insert(Unkeyable::UnverifiedDescriptor);
         }
         Some(())
@@ -232,10 +258,28 @@ impl Call<'_> {
     }
 
     fn open(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize, flags: usize) -> Option<()> {
-        let path = self.path(trace, dir, idx)?;
+        let Some(path) = self.path(trace, dir, idx) else {
+            if trace.ordinary.is_some() && trace.ordinary_gap.is_none() {
+                trace.ordinary_gap = Some("an openat pathname or directory descriptor".into());
+            }
+            return None;
+        };
         let flags = self.arg(flags)?;
         let resolved = self.success().then(|| fd_path(self.result)).flatten();
         if self.success() && resolved.is_none() {
+            if trace.ordinary.is_some() {
+                if flags.contains("O_TMPFILE") {
+                    let identity = descriptor_identity(self.result)?;
+                    trace.generated_descriptors.insert(identity.to_owned());
+                    return Some(());
+                }
+                if crate::ordinary::ignored(&path) || trace.generated_path(&path) {
+                    return Some(());
+                }
+                trace.ordinary_gap.get_or_insert_with(|| {
+                    "an openat result without a named file descriptor".into()
+                });
+            }
             return None;
         }
         if flags.contains("O_CREAT")
@@ -336,7 +380,7 @@ impl Call<'_> {
         };
         let kind = if self.success() {
             // Input evidence cannot bind a relative read to a changed name.
-            if trace.live.len() > 1 {
+            if trace.ordinary.is_none() && trace.live.len() > 1 {
                 trace.incomplete();
             }
             if dir.is_some() {
@@ -388,4 +432,9 @@ fn pipe_identity(fd: &str) -> Option<u64> {
     let (number, object) = fd.trim().split_once("<pipe:[")?;
     let _ = number.parse::<u32>().ok()?;
     object.strip_suffix("]>")?.parse().ok()
+}
+
+fn descriptor_identity(fd: &str) -> Option<&str> {
+    let (_, label) = fd.trim().split_once('<')?;
+    label.strip_suffix('>')
 }

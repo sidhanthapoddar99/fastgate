@@ -8,6 +8,7 @@ fn audit(events: &str) -> Parsed {
         None,
         None,
         true,
+        None,
     )
 }
 

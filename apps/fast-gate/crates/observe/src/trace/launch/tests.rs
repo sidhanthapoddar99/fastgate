@@ -12,6 +12,7 @@ fn decoded_call(name: &str, args: &str, result: &str) -> crate::trace::Parsed {
         None,
         Some(("/helper".into(), "/p/binary".into())),
         false,
+        None,
     )
 }
 

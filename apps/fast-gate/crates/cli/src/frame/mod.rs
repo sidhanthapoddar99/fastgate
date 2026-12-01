@@ -12,6 +12,7 @@ mod flood;
 mod outcome;
 mod panic;
 mod path;
+pub(crate) mod skill;
 pub mod spec;
 pub mod suggest;
 pub mod tree;
@@ -60,6 +61,10 @@ pub fn main() -> std::process::ExitCode {
     if args.get(1).is_some_and(|a| a == fast_gate_queue::LAUNCHER) {
         let code = fast_gate_queue::launch::launcher(&args[2..]);
         return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
+    use crate::commands::run::ordinary_cache::ctl;
+    if args.get(1).is_some_and(|arg| arg == ctl::NAME) {
+        return std::process::ExitCode::from(ctl::run(&args[2..]));
     }
     let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
         let Some(targets) = args
@@ -146,6 +151,14 @@ fn invoke(
     match root.clone().try_get_matches_from(args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
+            if m.get_flag(skill::NAME) {
+                panic::set_json(json);
+                return emit::result(
+                    json,
+                    skill::NAME,
+                    skill::run(&root, m.subcommand().is_some()),
+                );
+            }
             let run = m.subcommand_matches("run");
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             if let (Some(run), None) = (run, &run_worker) {
@@ -157,7 +170,11 @@ fn invoke(
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
-            let json = parse_mode(&e, &path, &words, stream);
+            let json = if path::root_flag_in_args(&root, &words, "--skill") {
+                panic::json()
+            } else {
+                parse_mode(&e, &path, &words, stream)
+            };
             parse_error(&root, &e, &path, &words, json)
         }
     }

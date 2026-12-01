@@ -15,20 +15,27 @@ use std::{
 const UNSUPPORTED: &str = "executable-interpreter";
 
 pub fn interpreter(path: &Path) -> Result<Option<PathBuf>, Unkeyable> {
-    let file = open_regular(path)?;
+    read_interpreter(&open_regular(path)?)
+}
+
+pub(crate) fn ordinary_interpreter(path: &Path) -> Result<Option<PathBuf>, Unkeyable> {
+    let resolved = path.canonicalize().map_err(|_| unsupported())?;
+    read_interpreter(&open_regular(&resolved)?)
+}
+
+fn read_interpreter(file: &File) -> Result<Option<PathBuf>, Unkeyable> {
     let metadata = file.metadata().map_err(|_| Unkeyable::IncompleteTrace)?;
     if metadata.mode() & 0o6000 != 0 {
         return Err(unsupported());
     }
     let mut entry = Vec::new();
-    (&file)
-        .take(256)
+    file.take(256)
         .read_to_end(&mut entry)
         .map_err(|_| Unkeyable::IncompleteTrace)?;
     let interpreter = if let Some(script) = entry.strip_prefix(b"#!") {
         script_path(script)
     } else if entry.starts_with(b"\x7fELF") {
-        return Elf::new(&file, &entry)
+        return Elf::new(file, &entry)
             .and_then(|elf| elf.interpreter())
             .ok_or_else(unsupported);
     } else {

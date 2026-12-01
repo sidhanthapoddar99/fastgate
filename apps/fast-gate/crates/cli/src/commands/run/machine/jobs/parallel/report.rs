@@ -325,6 +325,7 @@ fn render(
             text,
             diagnostics,
             evidence: Some(crate::frame::worker::JobEvidence {
+                cache: None,
                 reason: cause,
                 filter_missed,
                 cases: Vec::new(),
@@ -585,6 +586,7 @@ mod tests {
                     } else { json!([]) },
                 }),
                 evidence: Some(crate::frame::worker::JobEvidence {
+                    cache: None,
                     reason: None,
                     filter_missed: missed,
                     cases: Vec::new(),

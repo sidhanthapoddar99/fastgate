@@ -10,6 +10,7 @@ pub struct Observations {
     pub policy: Policy,
     pub targets: BTreeMap<String, Option<Vec<String>>>,
     pub audit: bool,
+    pub result_cache: bool,
 }
 
 pub(super) struct Watched {
@@ -36,6 +37,25 @@ pub(super) fn target(
     };
     if !plan.audit && (t.filter.is_some() || t.part.is_some()) {
         return Ok(None);
+    }
+    if plan.result_cache {
+        let mut recorder = Recorder::new(
+            plan.policy.clone(),
+            RunIdentity {
+                run_id: req.run_id.to_owned(),
+                target: target.to_owned(),
+                lane: lane.to_owned(),
+            },
+        );
+        recorder.ordinary();
+        recorder.scratch(req.scratch.path().to_owned());
+        if let Some(cwd) = &t.run.cwd {
+            recorder.working_dir(cwd.clone());
+        }
+        return Ok(Some(Watched {
+            recorder,
+            environment: None,
+        }));
     }
     let environment = allowed
         .as_ref()

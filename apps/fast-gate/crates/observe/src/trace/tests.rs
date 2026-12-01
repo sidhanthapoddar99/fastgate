@@ -14,6 +14,7 @@ fn protected_tracing_requires_the_exact_payload_transition() {
             None,
             Some(("/helper".into(), "/p/program".into())),
             false,
+            None,
         )
     };
     let setup = "1 execve(\"/helper\", [...], 0x0) = 0\n\
@@ -251,6 +252,7 @@ fn the_prepare_trace_records_denials_descriptor_writes_and_metadata_mutations() 
         None,
         None,
         true,
+        None,
     );
     assert!(parsed.matches_exit(Some(0)));
     assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
@@ -289,6 +291,7 @@ fn a_vfork_child_keeps_its_inherited_path_for_relative_metadata_writes() {
         None,
         None,
         true,
+        None,
     );
     assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
     assert_eq!(
@@ -311,6 +314,7 @@ fn a_transient_link_leaves_a_named_metadata_write_unbound() {
         None,
         None,
         true,
+        None,
     );
     assert_eq!(
         parsed.writes.unwrap().changed_lookup(),
@@ -335,6 +339,7 @@ fn a_write_audit_preserves_parent_cwd_across_a_childs_chdir() {
         None,
         None,
         true,
+        None,
     );
     assert!(parsed.matches_exit(Some(0)));
     assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
@@ -357,6 +362,7 @@ fn a_cwd_change_without_a_traced_child_still_prevents_write_certification() {
         None,
         None,
         true,
+        None,
     );
     assert!(parsed.faults.contains(&Unkeyable::IncompleteTrace));
 }
@@ -380,6 +386,7 @@ fn a_relative_write_with_a_shared_cwd_requires_a_directory_descriptor() {
             None,
             None,
             true,
+            None,
         )
     };
     let exact = parse(passed);
@@ -408,6 +415,7 @@ fn tty_probes_and_eventfd_notifications_leave_no_filesystem_mutation() {
             None,
             None,
             true,
+            None,
         )
     };
     for event in [

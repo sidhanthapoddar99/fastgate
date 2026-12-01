@@ -3,6 +3,7 @@
 mod classify;
 mod dep_info;
 mod executable;
+pub mod ordinary;
 pub use executable::interpreter as executable_interpreter;
 pub mod probe;
 mod readonly;
@@ -106,6 +107,8 @@ pub struct Evidence {
     protected_root: Option<RootIdentity>,
     producers_passed: bool,
     affinity: Option<Vec<u32>>,
+    ordinary: Option<Vec<ordinary::InputStamp>>,
+    ordinary_gap: Option<Unkeyable>,
 }
 
 impl Evidence {
@@ -119,6 +122,8 @@ impl Evidence {
             protected_root: None,
             producers_passed: false,
             affinity: None,
+            ordinary: None,
+            ordinary_gap: None,
         }
     }
 
@@ -130,6 +135,33 @@ impl Evidence {
                 self.unkeyable.insert(Unkeyable::InvalidEnvironmentName);
             }
         }
+    }
+
+    pub fn ordinary_trace_incomplete(&self) -> bool {
+        self.ordinary_gap.is_some()
+            || self.unkeyable.iter().any(|why| {
+                matches!(
+                    why,
+                    Unkeyable::IncompleteTrace
+                        | Unkeyable::TracerUnavailable
+                        | Unkeyable::UnverifiedDescriptor
+                        | Unkeyable::IoUring
+                )
+            })
+    }
+
+    pub fn ordinary_pass(&self) -> Result<&[ordinary::InputStamp], Unkeyable> {
+        if let Some(why) = self
+            .ordinary_gap
+            .as_ref()
+            .or_else(|| self.unkeyable.iter().next())
+        {
+            return Err(why.clone());
+        }
+        self.ordinary
+            .as_deref()
+            .filter(|inputs| !inputs.is_empty() && self.producers_passed)
+            .ok_or(Unkeyable::IncompleteTrace)
     }
 
     pub fn version(&self) -> u32 {
@@ -168,6 +200,13 @@ impl Evidence {
 
     /// Paths that carry a secret cannot become reusable inputs or appear in a persisted audit.
     pub fn hide_private_paths(&mut self, private: impl Fn(&str) -> bool) {
+        if let Some(ordinary) = &mut self.ordinary {
+            let length = ordinary.len();
+            ordinary.retain(|input| !input.path().to_str().is_some_and(&private));
+            if ordinary.len() != length {
+                self.unkeyable.insert(Unkeyable::ForbiddenPath);
+            }
+        }
         let before = self.inputs.len() + self.unkeyable.len();
         self.inputs
             .retain(|input| !input.path.to_str().is_some_and(&private));

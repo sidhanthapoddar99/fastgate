@@ -121,6 +121,7 @@ pub(super) fn history(path: &Path, limit: usize) -> io::Result<Option<Trace>> {
         samples,
         incomplete_tail: complete.len() != bytes.len(),
         skipped_rows,
+        ..Trace::default()
     }))
 }
 

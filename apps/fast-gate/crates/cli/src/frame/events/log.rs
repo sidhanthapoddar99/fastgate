@@ -4,6 +4,7 @@
 //! new and private, so no other run's file is ever written through it.
 
 use crate::frame::emit::Printed;
+use crate::runview::retained::{LOCATION, LOG, Location, REPORT};
 use fast_gate_diag::{Diagnostic, codes::home as code, render};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -12,9 +13,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const LOG: &str = "run.log";
-const REPORT: &str = "report.json";
-
 /// Where one run's log and report go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
@@ -22,6 +20,14 @@ pub struct Place {
     report: PathBuf,
     /// A folder to make new for this run, when the place is the configured one.
     claim: Option<PathBuf>,
+    history: Option<History>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct History {
+    worktree: PathBuf,
+    id: String,
+    index: Option<PathBuf>,
 }
 
 impl Place {
@@ -32,6 +38,7 @@ impl Place {
             log: folder.join(LOG),
             report: folder.join(REPORT),
             claim: Some(folder),
+            history: None,
         }
     }
 
@@ -42,7 +49,17 @@ impl Place {
             log: log.to_owned(),
             report: log.with_extension("report.json"),
             claim: None,
+            history: None,
         }
+    }
+
+    pub fn history(mut self, worktree: &Path, id: &str, index: Option<PathBuf>) -> Self {
+        self.history = Some(History {
+            worktree: worktree.to_owned(),
+            id: id.to_owned(),
+            index,
+        });
+        self
     }
 }
 
@@ -86,27 +103,43 @@ impl LogFile {
         self.file.write_all(text.as_bytes())
     }
 
-    /// The end: the report's text, then the report's path; and the report itself beside it.
-    fn finish(mut self, doc: &Value) -> Result<String, String> {
-        let fault = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
-        let mut options = OpenOptions::new();
-        options
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .custom_flags(libc_nofollow());
-        let report = options
-            .open(&self.place.report)
-            .map_err(|e| fault(&self.place.report, e))?;
-        serde_json::to_writer_pretty(&report, doc).map_err(|e| e.to_string())?;
+    /// Publish the report after the final log line so a reader sees a settled result.
+    fn finish(mut self, doc: &Value) -> Result<(String, Option<String>), String> {
         let text = format!(
             "{}report: {}\n",
             report_text(doc),
             self.place.report.display()
         );
-        self.line(&text).map_err(|e| fault(&self.place.log, e))?;
-        Ok(self.place.log.display().to_string())
+        self.line(&text)
+            .map_err(|e| format!("{}: {e}", self.place.log.display()))?;
+        let _written = fast_gate_home::atomic::write_with(&self.place.report, |file| {
+            serde_json::to_writer_pretty(file, doc).map_err(std::io::Error::other)
+        })
+        .map_err(|d| d.cause)?;
+        let warning = self.index(doc).err();
+        Ok((self.place.log.display().to_string(), warning))
+    }
+
+    fn index(&self, doc: &Value) -> Result<(), String> {
+        let Some(folder) = self.place.history.as_ref().and_then(|h| h.index.as_ref()) else {
+            return Ok(());
+        };
+        let absolute = |path: &Path| std::path::absolute(path).map_err(|e| e.to_string());
+        let location = Location {
+            log: absolute(&self.place.log)?,
+            report: absolute(&self.place.report)?,
+            run_id: doc["run_id"]
+                .as_str()
+                .ok_or("the report has no run ID")?
+                .to_owned(),
+        };
+        let bytes = serde_json::to_vec(&location).map_err(|e| e.to_string())?;
+        let parent = folder.parent().ok_or("the history folder has no parent")?;
+        let _written = fast_gate_home::entry_dir(parent).map_err(|d| d.cause)?;
+        fast_gate_run::folder::Folder::claim(folder)?;
+        let _written =
+            fast_gate_home::atomic::write(&folder.join(LOCATION), &bytes).map_err(|d| d.cause)?;
+        Ok(())
     }
 }
 
@@ -122,7 +155,7 @@ pub fn stamped(since: Duration, text: &str) -> String {
 }
 
 /// The whole result as text: the verdict, each target, every failure with no cap, and `next`.
-fn report_text(doc: &Value) -> String {
+pub fn report_text(doc: &Value) -> String {
     let mut out = String::from("--- report ---\n");
     let v = &doc["verdict"];
     out.push_str(&format!(
@@ -190,25 +223,61 @@ pub(super) fn keep(
         Value::Null,
         |log| json!({"path": log.place.log, "report": log.place.report}),
     );
-    let result = match (log, fault) {
-        (Some(log), _) => log.finish(&doc.clone()).map(Some),
-        (None, Some(why)) => Err(why.to_owned()),
-        (None, None) => Ok(None),
-    };
-    result.unwrap_or_else(|why| {
-        let warning = Diagnostic::warning(
-            &code::HOME_IO,
-            format!("the run's log could not be kept: {why}"),
-        );
-        if let Some(diagnostics) = doc["diagnostics"].as_array_mut() {
-            diagnostics.push(json!(render::json(&warning)));
+    match (log, fault) {
+        (Some(log), _) => {
+            if let Some(history) = &log.place.history {
+                if let Some(root) = history.worktree.to_str() {
+                    doc["root"] = json!(root);
+                }
+                if doc["run_id"].is_null() {
+                    doc["run_id"] = json!(history.id);
+                }
+            }
+            match log.finish(doc) {
+                Ok((path, fault)) => {
+                    if let Some(why) = fault {
+                        warn(
+                            doc,
+                            printed,
+                            json,
+                            format!("the run could not be added to history: {why}"),
+                        );
+                    }
+                    Some(path)
+                }
+                Err(why) => {
+                    doc["log"] = Value::Null;
+                    warn(
+                        doc,
+                        printed,
+                        json,
+                        format!("the run's log could not be kept: {why}"),
+                    );
+                    None
+                }
+            }
         }
-        if !json {
-            printed.stderr.push_str(&render::text(&warning));
+        (None, Some(why)) => {
+            warn(
+                doc,
+                printed,
+                json,
+                format!("the run's log could not be kept: {why}"),
+            );
+            None
         }
-        doc["log"] = Value::Null;
-        None
-    })
+        (None, None) => None,
+    }
+}
+
+fn warn(doc: &mut Value, printed: &mut Printed, json: bool, cause: String) {
+    let warning = Diagnostic::warning(&code::HOME_IO, cause);
+    if let Some(diagnostics) = doc["diagnostics"].as_array_mut() {
+        diagnostics.push(json!(render::json(&warning)));
+    }
+    if !json {
+        printed.stderr.push_str(&render::text(&warning));
+    }
 }
 
 /// The text mode names the log under the summary's `machine:` line, which names the run's

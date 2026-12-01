@@ -45,9 +45,12 @@ pub(crate) struct Parsed {
     primary_exit: Option<Option<i32>>,
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
+    generated_descriptors: BTreeSet<String>,
     pipes: BTreeSet<u64>,
     boundary: Option<(PathBuf, PathBuf)>,
     protected: bool,
+    pub(super) ordinary: Option<crate::ordinary::Observing>,
+    pub(crate) ordinary_gap: Option<String>,
 }
 
 struct Pending {
@@ -85,24 +88,59 @@ impl PeerGroups {
 
 impl Parsed {
     fn create(&mut self, path: &Path) -> bool {
-        if !crate::forbidden(path)
+        let safe = path
+            .components()
+            .all(|part| !matches!(part, std::path::Component::ParentDir));
+        let scratch = self
+            .scratch
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root) && root != path);
+        let temp = self.ordinary.is_some()
             && path
-                .components()
-                .all(|part| !matches!(part, std::path::Component::ParentDir))
-            && self
-                .scratch
-                .as_ref()
-                .is_some_and(|root| path.starts_with(root) && root != path)
-        {
+                .strip_prefix("/tmp")
+                .is_ok_and(|tail| !tail.as_os_str().is_empty());
+        if safe && (scratch || temp) && !crate::forbidden(path) {
             self.generated.insert(path.to_owned());
             return true;
         }
         false
     }
 
-    fn access(&mut self, access: Access) {
-        if access.kind == InputKind::Executable || !self.generated.contains(&access.path) {
+    fn generated_path(&self, path: &Path) -> bool {
+        path.components()
+            .all(|part| !matches!(part, std::path::Component::ParentDir))
+            && path.ancestors().any(|name| self.generated.contains(name))
+    }
+
+    fn access(&mut self, mut access: Access) {
+        if self.ordinary.is_some() {
+            if self.generated_path(&access.path) {
+                let named = access.resolved.take().or_else(|| {
+                    (access.presence == Presence::Present && !crate::forbidden(&access.path))
+                        .then(|| access.path.canonicalize().ok())
+                        .flatten()
+                });
+                let Some(path) = named.filter(|path| !self.generated_path(path)) else {
+                    return;
+                };
+                access.path = path;
+            }
+            if let Some(ordinary) = &mut self.ordinary {
+                ordinary.access(&access);
+            }
+        } else if access.kind == InputKind::Executable || !self.generated.contains(&access.path) {
             self.accesses.insert(access);
+        }
+    }
+
+    fn mutation(&mut self, path: &Path) -> bool {
+        if self.ordinary.is_some() {
+            let generated = self.generated_path(path);
+            self.generated.remove(path);
+            generated
+        } else {
+            self.generated.clear();
+            false
         }
     }
 
@@ -125,17 +163,43 @@ impl Parsed {
         let (pid, text) = line.split_once(' ')?;
         let pid: u32 = pid.parse().ok()?;
         let text = text.trim_start();
-        if self.writes.is_some() && self.primary.is_some() && !self.known_pid(pid) {
+        if (self.writes.is_some() || self.ordinary.is_some())
+            && self.primary.is_some()
+            && !self.known_pid(pid)
+        {
             self.early.hold(pid, position, text);
             return Some(());
         }
-        self.event(pid, text, root)?;
+        self.event_with_reason(pid, text, root)?;
         while let Some((pid, text)) = self.early.next() {
-            if self.event(pid, &text, root).is_none() {
+            if self.event_with_reason(pid, &text, root).is_none() {
                 self.incomplete();
             }
         }
         Some(())
+    }
+
+    fn event_with_reason(&mut self, pid: u32, text: &str, root: &Path) -> Option<()> {
+        let result = self.event(pid, text, root);
+        if result.is_none() && self.ordinary.is_some() && self.ordinary_gap.is_none() {
+            let call = text
+                .strip_prefix("<... ")
+                .and_then(|text| text.split_once(' '))
+                .or_else(|| text.split_once('('))
+                .map(|(call, _)| call)
+                .filter(|call| {
+                    !call.is_empty()
+                        && call.len() < 40
+                        && call
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                });
+            self.ordinary_gap = Some(call.map_or_else(
+                || "a strace process event".into(),
+                |call| format!("the strace event for {call}"),
+            ));
+        }
+        result
     }
 
     fn event(&mut self, pid: u32, text: &str, root: &Path) -> Option<()> {
@@ -324,7 +388,7 @@ impl Parsed {
 
 #[cfg(test)]
 pub(crate) fn read(source: impl BufRead, root: &Path, scratch: Option<PathBuf>) -> Parsed {
-    decode(source, root, scratch, None, false)
+    decode(source, root, scratch, None, false, None)
 }
 
 pub(crate) fn decode(
@@ -333,24 +397,40 @@ pub(crate) fn decode(
     scratch: Option<PathBuf>,
     boundary: Option<(PathBuf, PathBuf)>,
     record_writes: bool,
+    ordinary: Option<crate::ordinary::Observing>,
 ) -> Parsed {
     let mut parsed = Parsed {
         scratch,
+        ordinary,
         protected: boundary.is_some(),
         boundary,
         writes: record_writes.then(WriteEvidence::default),
         ..Parsed::default()
     };
-    if consume(&mut source, root, &mut parsed).is_err()
+    let read_failed = consume(&mut source, root, &mut parsed).is_err();
+    if read_failed
         || parsed.primary_exit.is_none()
         || parsed.boundary.is_some()
         || !parsed.live.is_empty()
         || !parsed.pending.is_empty()
         || !parsed.early.is_empty()
         || !parsed.spawned.is_subset(&parsed.exited)
-        || (record_writes && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
+        || ((record_writes || parsed.ordinary.is_some())
+            && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
     {
         parsed.incomplete();
+        if parsed.ordinary.is_some() && parsed.ordinary_gap.is_none() {
+            let reason = if read_failed {
+                "the trace stream"
+            } else if !parsed.early.is_empty() {
+                "a child whose creation event was missing"
+            } else if !parsed.pending.is_empty() {
+                "a syscall without a matching return"
+            } else {
+                "a process whose exit status was missing"
+            };
+            parsed.ordinary_gap = Some(reason.into());
+        }
     }
     // Keep draining even on overflow so recording does not stop the workload.
     if io::copy(&mut source, &mut io::sink()).is_err() {
