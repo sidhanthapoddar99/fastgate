@@ -217,6 +217,30 @@ fn embedded_nextest_reports_case_timeout_without_switching_runners() {
 }
 
 #[test]
+fn embedded_nextest_reaps_an_orphan_before_its_case_exits() {
+    let sample = project(
+        r#"#[test]
+        fn observes_orphan_retirement() {
+            use std::{path::PathBuf, process::Command, thread, time::{Duration, Instant}};
+            let child = Command::new("/bin/sh")
+                .args(["-c", "sleep 0.05 </dev/null >/dev/null 2>&1 & echo $!"])
+                .output().unwrap();
+            assert!(child.status.success());
+            let pid = String::from_utf8(child.stdout).unwrap();
+            let process = PathBuf::from("/proc").join(pid.trim());
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while process.try_exists().unwrap() {
+                assert!(Instant::now() < deadline, "orphan {pid} persisted");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }"#,
+    );
+    let result = run(&sample, 0);
+    assert_eq!(result["targets"][0]["tool"], "fast-gate nextest 0.9.152");
+    assert_eq!(result["targets"][0]["cases"]["passed"], 1);
+}
+
+#[test]
 fn embedded_nextest_keeps_a_leak_note_and_honors_the_projects_policy() {
     let sample = project(
         r#"#[test]

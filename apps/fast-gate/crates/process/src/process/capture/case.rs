@@ -37,12 +37,12 @@ pub fn capture_case(
         grace,
     };
     limits.check().map_err(Failed::Start)?;
-    let child = command
+    command
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let child = super::super::reaper::spawn(&mut command)
         .map_err(|error| Failed::Start(error.to_string()))?;
     let group = Pid::from_raw(child.id() as i32);
     // The wait keeps the group leader unreaped until after its last signal.

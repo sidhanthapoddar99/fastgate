@@ -126,6 +126,8 @@ fn prepared(folder: &Folder, request: &wire::Request) -> Result<wire::Reply, Str
                 .is_none_or(|cases| cases.contains(&id))
     });
     let runner = runner(&profile, &launch, &cases, request, managed.clone())?;
+    // Reap orphans during execution, since a case can wait for a detached child to disappear.
+    let _reaper = fast_gate_process::process::reaper::Reaper::start()?;
     Ok(results::run(runner, &profile, managed, selected, warning))
 }
 
