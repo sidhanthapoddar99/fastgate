@@ -141,10 +141,11 @@ fn a_port_docker_does_not_map_to_the_record_is_never_reached(
 fn a_stray_goes_and_a_held_server_stays(dir: &std::path::Path) {
     let held = server::ensure(dir, &spec()).expect("the server");
     let tag = server::home_tag(dir);
+    let name = format!("fastgate-pg-{tag}-live-stray");
     let (ok, stray) = docker(&[
         "create",
         "--name",
-        "fastgate-pg-live-stray",
+        &name,
         "--label",
         &format!("fastgate.db.home={tag}"),
         "--label",
@@ -162,11 +163,7 @@ fn a_stray_goes_and_a_held_server_stays(dir: &std::path::Path) {
         "{:?}",
         report.not_collected
     );
-    assert!(
-        report
-            .removed_containers
-            .contains(&"fastgate-pg-live-stray".to_owned())
-    );
+    assert!(report.removed_containers.contains(&name));
     assert!(!docker(&["inspect", &stray]).0, "the stray is gone");
     let (ok, running) = docker(&[
         "inspect",
@@ -221,7 +218,6 @@ fn a_container_holding_our_name_is_left_alone(dir: &std::path::Path, identity: &
     assert!(ok, "a foreign container");
     let refused = server::ensure(dir, &spec()).expect_err("the name is taken");
     let kept = docker(&["inspect", &foreign]).0;
-    let _ = docker(&["rm", "-f", &foreign]);
     assert_eq!(refused.code.id, "FG7018", "{}", refused.cause);
     assert!(kept, "the foreign container was left alone");
 }
