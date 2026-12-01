@@ -84,6 +84,7 @@ pub(super) fn legacy_queue(store: &Store) -> Queue {
         Limits::from_config(&Default::default()).expect("limits"),
     );
     queue.scopes = false;
+    queue.limits.disk_floor = fast_gate_config::amount::Amount::Count(0);
     queue.probe = Probe::Fixed(Machine::fixed(16, 32 << 30, 32 << 30));
     queue
 }
@@ -178,6 +179,10 @@ impl LegacyFixture {
         );
         let folder = private.path().join("fastgate");
         make_dir(&folder).expect("private runtime");
+        let home = private.path().join("home");
+        make_dir(&home).expect("fixture home");
+        fs::write(home.join("config.toml"), "[reserve]\ndisk-floor = '0KiB'\n")
+            .expect("fixture disk reserve");
         let v1 = Store::at(&folder.join("queue")).expect("shared ledger");
         Self {
             private,

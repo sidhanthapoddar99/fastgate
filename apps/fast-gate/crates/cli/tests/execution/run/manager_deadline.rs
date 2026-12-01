@@ -215,10 +215,9 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
     let fx = RefusedStop::by_manager(Sample::new());
     let s = &fx.sample;
     let threads = fast_gate_queue::machine::own_threads().expect("caller width");
-    std::fs::create_dir_all(s.home.path().join("fastgate")).expect("home");
     std::fs::write(
         s.home.path().join("fastgate/config.toml"),
-        "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\nedit-lane = \"99%\"\n",
+        crate::queue::GLOBAL,
     )
     .expect("reserve policy");
     let (queue, out) = s.json(&["queue"]);
@@ -227,9 +226,9 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
         .as_u64()
         .expect("machine width");
     if machine > u64::from(threads) {
-        let policy = format!(
-            "[reserve]\ncpu = \"{}\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\nedit-lane = \"99%\"\n",
-            machine - u64::from(threads)
+        let policy = crate::queue::GLOBAL.replace(
+            "cpu = \"0\"",
+            &format!("cpu = \"{}\"", machine - u64::from(threads)),
         );
         std::fs::write(s.home.path().join("fastgate/config.toml"), policy).expect("caller reserve");
     }

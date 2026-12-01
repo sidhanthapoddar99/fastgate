@@ -101,11 +101,10 @@ impl Queue {
         if let Some(lease) = &enclosing {
             let ticket = &lease.record().ticket;
             let registration = ticket.registration();
-            if ticket.explicit_share()
-                && self
-                    .parent
-                    .as_ref()
-                    .is_none_or(|parent| parent.registration == registration)
+            let parent = self.parent.as_ref().map(|parent| &parent.registration);
+            let same_grant = parent == Some(&registration);
+            if (ticket.explicit_share() && (parent.is_none() || same_grant))
+                || (same_grant && lease.case_shares_grant())
             {
                 self.parent = None;
                 return Ok(enclosing);

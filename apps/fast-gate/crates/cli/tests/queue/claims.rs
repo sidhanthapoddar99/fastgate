@@ -255,7 +255,7 @@ fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
     let root = s.dir.path();
     fs::write(
         s.home.path().join("fastgate/config.toml"),
-        format!("{GLOBAL}disk-floor = '1MiB'\n"),
+        GLOBAL.replace("0KiB", "1MiB"),
     )
     .expect("disk floor");
     fs::create_dir(root.join(".cargo")).expect("Cargo configuration");
@@ -317,7 +317,7 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
     let root = s.dir.path();
     fs::write(
         s.home.path().join("fastgate/config.toml"),
-        format!("{GLOBAL}disk-floor = '1MiB'\n"),
+        GLOBAL.replace("0KiB", "1MiB"),
     )
     .expect("disk floor");
     fs::create_dir(root.join(".cargo")).expect("Cargo config");
