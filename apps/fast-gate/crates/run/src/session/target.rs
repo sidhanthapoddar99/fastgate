@@ -207,6 +207,7 @@ pub(super) fn run(
             "none"
         },
         peak_bytes,
+        busy: pass.busy,
         writes: launcher.writes(),
         build_placement: route.observed(),
         log,
@@ -222,6 +223,7 @@ pub(super) struct Pass {
     tool: Option<String>,
     filterable: bool,
     pub peak_bytes: Option<u64>,
+    pub busy: Option<crate::process::busy::Busy>,
     build: Build,
 }
 
@@ -235,8 +237,12 @@ pub(super) fn judged(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Pass {
     watch.begin_window();
-    let driven = drive(ctx, filter, schedule, phase, progress);
-    let finished = ctx.launcher.finish();
+    let slice = ctx.launcher.slice();
+    let read = move || crate::process::busy::reading(slice.as_deref());
+    let ((driven, finished), busy) = crate::process::busy::watched(&read, || {
+        let driven = drive(ctx, filter, schedule, phase, progress);
+        (driven, ctx.launcher.finish())
+    });
     let mut evidence = driven.evidence;
     evidence.pressure = match watch.window().pressure() {
         Ok(over_full) => Pressure::Measured(over_full),
@@ -257,6 +263,7 @@ pub(super) fn judged(
         tool: driven.tool,
         filterable: driven.filterable,
         peak_bytes: finished.peak_bytes,
+        busy,
         build: match evidence.selection {
             Listing::Unbuilt(_) => Build::Failed,
             _ if evidence

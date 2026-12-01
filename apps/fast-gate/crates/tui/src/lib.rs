@@ -9,6 +9,7 @@ mod app;
 mod fmt;
 mod overlay;
 mod pages;
+pub mod run;
 mod theme;
 mod ui;
 mod widgets;
