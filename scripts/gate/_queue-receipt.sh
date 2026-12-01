@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
 # Verify and archive evidence before releasing a gate registration.
 
-fg_queue_relay_log() {
-  local receipt=$1 id=$2 home output canonical
-  output=$(jq -er '.exec.output // empty' "$receipt") || return 1
-  home=${FASTGATE_HOME:-${HOME:-${FG_QUEUE_STATE%/.local/state/fast-gate-dev}}/.fastgate}
-  [[ $home == /* ]] || return 1
-  home=$(realpath -e -- "$home") || return 1
-  [[ $output == "$home/queue/v1/output/$id+"*.log && "$output/" != */.cswap/* ]] || return 1
-  canonical=$(realpath -e -- "$output") || return 1
-  [[ $canonical == "$output" ]] && fg_queue_file "$output" || return 1
-  cat -- "$output"
-}
-
 fg_queue_archive() {
   local session=$1 id=${1##*/}
   mv -T -- "$session" "$FG_QUEUE_STATE/receipts/$id" ||
@@ -118,7 +106,9 @@ fg_queue_receipt() {
   if [[ $ended == exited && -f $session/payload-start && ! -e $session/scope-refused ]]; then
     fg_queue_started_exit "$session" "$rc"
   fi
-  if [[ $ended == exited || $ended == retired ]]; then fg_queue_relay_log "$receipt" "$id" || true; fi
+  if [[ $ended == exited || $ended == retired || $ended == cancelled ]]; then
+    fg_queue_relay_log "$receipt" "$id" || true
+  fi
   if [[ -f $session/never-launched ]]; then
     say "· gate queue: run $id never launched its payload" >&2
     (( rc == 130 )) || exit 3
