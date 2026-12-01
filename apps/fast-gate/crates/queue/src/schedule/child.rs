@@ -77,8 +77,11 @@ impl Children {
         Ok(i64::from(threads))
     }
 
+    /// Whether `ticket` is charged to the machine: no grant in this ledger holds it.
     pub(super) fn charges_machine(&self, ticket: &Ticket) -> bool {
-        super::unbacked(ticket, |parent| self.0.contains_key(parent))
+        ticket
+            .earlier_allocation_parent()
+            .is_none_or(|parent| !self.0.contains_key(parent))
     }
 
     pub(super) fn has_ancestor(&self, ticket: &Ticket, parent: &Registration) -> bool {

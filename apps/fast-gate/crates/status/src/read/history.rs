@@ -5,7 +5,7 @@
 use super::{count, millis};
 use crate::doc::{
     Analytics, Builds, CaseFailure, CaseLists, CaseTimes, History, Part, ProjectStats, RunResult,
-    Share, TargetResult, TargetTimes,
+    Share, ShareRow, TargetResult, TargetTimes,
 };
 use fast_gate_home::Reader;
 use fast_gate_timings::{CaseStats, KnownFailures, RecentRun, Stats};
@@ -189,6 +189,8 @@ fn project_stats(
                 saved_ms: hit.map(|(_, ms)| ms),
                 cpu_threads: None,
                 memory: None,
+                charged_runs: 0,
+                counted_in: Vec::new(),
             }
         })
         .collect()
@@ -204,22 +206,8 @@ pub fn analytics(
     if let Some(share) = share.read() {
         for row in &share.projects {
             match projects.iter_mut().find(|p| p.project == row.project) {
-                Some(p) => {
-                    p.cpu_threads = row.cpu_threads;
-                    p.memory = row.memory;
-                }
-                None => projects.push(ProjectStats {
-                    project: row.project.clone(),
-                    runs: 0,
-                    passed: 0,
-                    failed: 0,
-                    run_ms: Vec::new(),
-                    median_run_ms: None,
-                    cache_hits: None,
-                    saved_ms: None,
-                    cpu_threads: row.cpu_threads,
-                    memory: row.memory,
-                }),
+                Some(p) => live_use(p, row),
+                None => projects.push(live_only(row)),
             }
         }
         // A project with no run now uses nothing; one whose runs could not be measured stays
@@ -240,6 +228,34 @@ pub fn analytics(
     }
 }
 
+/// A project's use now, as its share row says it.
+fn live_use(p: &mut ProjectStats, row: &ShareRow) {
+    p.cpu_threads = row.cpu_threads;
+    p.memory = row.memory;
+    p.charged_runs = row.charged_runs;
+    p.counted_in.clone_from(&row.counted_in);
+}
+
+/// A project with live runs and none in the store's newest runs.
+fn live_only(row: &ShareRow) -> ProjectStats {
+    let mut p = ProjectStats {
+        project: row.project.clone(),
+        runs: 0,
+        passed: 0,
+        failed: 0,
+        run_ms: Vec::new(),
+        median_run_ms: None,
+        cache_hits: None,
+        saved_ms: None,
+        cpu_threads: None,
+        memory: None,
+        charged_runs: 0,
+        counted_in: Vec::new(),
+    };
+    live_use(&mut p, row);
+    p
+}
+
 fn median(values: &[u64]) -> Option<u64> {
     let mut sorted = values.to_vec();
     sorted.sort_unstable();
@@ -253,7 +269,6 @@ fn ms(value: f64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::ShareRow;
 
     fn stored(project: &str) -> ProjectStats {
         ProjectStats {
@@ -267,6 +282,8 @@ mod tests {
             saved_ms: None,
             cpu_threads: None,
             memory: None,
+            charged_runs: 0,
+            counted_in: Vec::new(),
         }
     }
 
@@ -274,10 +291,12 @@ mod tests {
         ShareRow {
             project: project.into(),
             runs: 1,
+            charged_runs: 1,
             threads_granted: 2,
             memory_granted: 1 << 30,
             cpu_threads: cpu,
             memory,
+            counted_in: Vec::new(),
         }
     }
 
@@ -308,6 +327,33 @@ mod tests {
         Part::None {
             why: "not measured".into(),
         }
+    }
+
+    #[test]
+    fn a_project_whose_runs_all_run_inside_another_projects_run_says_so_as_its_share_does() {
+        let mut nested = row("b", None, None);
+        (nested.charged_runs, nested.counted_in) = (0, vec!["a".into()]);
+        let mut both = row("c", None, None);
+        both.counted_in = vec!["a".into()];
+        let a = analytics(
+            vec![stored("b")],
+            &share(vec![row("a", Some(1.5), Some(64)), nested, both]),
+            builds(),
+            7,
+        );
+        let get = |name: &str| a.projects.iter().find(|p| p.project == name).expect(name);
+        let b = get("b");
+        assert_eq!((b.runs, b.cpu_threads, b.memory), (3, None, None));
+        assert_eq!(
+            (b.charged_runs, b.counted_in.as_slice()),
+            (0, &["a".to_owned()][..])
+        );
+        let c = get("c");
+        assert_eq!(
+            (c.charged_runs, c.counted_in.as_slice()),
+            (1, &["a".to_owned()][..])
+        );
+        assert_eq!((get("a").charged_runs, get("a").counted_in.len()), (1, 0));
     }
 
     #[test]

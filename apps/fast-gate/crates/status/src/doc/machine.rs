@@ -67,10 +67,17 @@ pub struct Share {
 pub struct ShareRow {
     pub project: String,
     pub runs: u32,
+    /// How many of its runs hold a grant of their own, as admission charges them. The rest are
+    /// inside other runs' grants, and their use is measured there.
+    pub charged_runs: u32,
     pub threads_granted: u32,
     pub memory_granted: u64,
+    /// Its runs' use; `None` while one is unmeasured, and when every run is inside another
+    /// project's run, whose slice measures it, so such a project never reads as idle.
     pub cpu_threads: Option<f64>,
     pub memory: Option<u64>,
+    /// The other projects whose runs hold some of its runs, and their use, in name order.
+    pub counted_in: Vec<String>,
 }
 
 /// One reading of the machine and fast-gate's use, for the charts.

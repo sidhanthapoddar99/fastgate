@@ -83,8 +83,8 @@ pub type WorkCheck<'a> = &'a (
     );
 
 mod compiler;
-use compiler::Compiler;
-pub use compiler::{CompilerCpu, Producer, RetiredProducer};
+use compiler::{Compiler, Staged};
+pub use compiler::{CompilerCpu, Producer, Reservation, RetiredProducer};
 
 #[derive(Clone, Copy)]
 enum Gate<'a> {
@@ -258,21 +258,19 @@ impl Session {
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated, checker_arg)?;
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, producer) =
+        let (mut child, staged) =
             self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
         let pid = child.id() as i32;
-        let retired = || match (gate.compiler(), producer) {
-            (Some(compiler), Some(producer)) => compiler
-                .cpu
-                .retired(RetiredProducer(producer), Instant::now() + GRACE)
-                .map_err(Failed::Refused),
-            _ => Ok(()),
+        let retired = || {
+            if let (Some(compiler), Some(staged)) = (gate.compiler(), staged) {
+                compiler.retired(staged, Instant::now() + GRACE);
+            }
         };
         let writer = match write_input(&mut child, input, deadline) {
             Ok(writer) => writer,
             Err(why) => {
                 self.retire(child, slice, true)?;
-                retired()?;
+                retired();
                 return Err(incomplete(why));
             }
         };
@@ -295,7 +293,7 @@ impl Session {
         gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
-    ) -> Result<(Child, Option<Producer>), Failed> {
+    ) -> Result<(Child, Option<Staged>), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
                 &codes::run::CANNOT_START,
@@ -366,13 +364,13 @@ impl Session {
         marker: &Path,
         writer: Option<InputWriter>,
         limit: Duration,
-        retired: impl FnOnce() -> Result<(), Failed>,
+        retired: impl FnOnce(),
     ) -> Result<Output, Failed> {
         let mut seen = match monitored {
             Ok(seen) => seen,
             Err(failure) => {
                 self.retire(failure.child, slice, true)?;
-                retired()?;
+                retired();
                 return Err(Failed::Incomplete(failure.why));
             }
         };
@@ -393,7 +391,7 @@ impl Session {
         let ready = std::fs::read(marker);
         let _ = std::fs::remove_file(marker);
         let retire = retire?;
-        retired()?;
+        retired();
         if let Some(why) = seen.unread.or(seen.unseen) {
             return Err(Failed::Incomplete(why));
         }

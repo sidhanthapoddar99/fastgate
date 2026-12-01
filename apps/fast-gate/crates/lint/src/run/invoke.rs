@@ -93,19 +93,22 @@ pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -
     })
 }
 
-/// Only the actual TypeScript check can ask for the compiler loan.
-pub(super) fn compiler(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv) -> Result<Checked> {
+/// The selected TypeScript payload may borrow CPU until its own tree retires.
+pub(super) fn with_compiler_loan(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    words: &[String],
+    env: &[(String, String)],
+) -> Result<Output> {
     if ctx.control.compiler_cpu.is_none() {
-        return check(unit, ctx, argv, &[]);
+        return call(unit, ctx, words, env);
     }
-    let words = argv.words(&unit.args, &[]);
     let checker_arg = words
         .iter()
         .rposition(|word| word == "--checkers")
         .map(|option| option + 1)
         .ok_or_else(|| unreadable(unit, "has no compiler width argument"))?;
-    let out = call_with(unit, ctx, &words, &argv.env, Some(checker_arg))?;
-    decode(unit, ctx, &out, Warnings::of(unit.tool, &unit.args))
+    call_with(unit, ctx, words, env, Some(checker_arg))
 }
 
 pub(super) fn check_with_policy(
