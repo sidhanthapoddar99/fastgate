@@ -1,6 +1,6 @@
 //! Reading the history: one target's run times, and each of its cases' times, for one project.
 
-use super::{CaseStats, Stats};
+use super::{CaseHistory, CaseStats, Stats};
 use fast_gate_home::{Area, Home, Reader, store::MIGRATIONS};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -72,6 +72,30 @@ pub fn case_stats(
         .collect())
 }
 
+/// Keyed, individual cases with a judged attempt. A newer unjudged attempt does not
+/// supersede the last observed pass or failure.
+pub fn case_history(
+    reader: &Reader,
+    project: &str,
+    target: &str,
+) -> fast_gate_diag::Result<Vec<CaseHistory>> {
+    let rows = case_rows(reader, Some(project), Some(target))?;
+    Ok(histories(rows)
+        .into_iter()
+        .filter_map(|((_, _, whole, key, _), history)| {
+            if whole {
+                return None;
+            }
+            Some(CaseHistory {
+                case_key: key?,
+                case_id: history.case_id,
+                last_failed: history.last_failed?,
+                passing: Stats::of(&history.times),
+            })
+        })
+        .collect())
+}
+
 /// Every project's cases, each with its project, slowest newest time first: what
 /// [`case_stats`] gives for one project, read in one pass over the store, so the cost does not
 /// grow with the number of projects.
@@ -137,30 +161,53 @@ fn case_rows(
 /// passed case's time says how long the case takes, because a failed one may stop early and a
 /// timed-out one stops at its cap. A case that never passed has no stats and is left out.
 fn by_case(rows: Vec<Row>) -> Vec<(String, CaseStats)> {
-    let mut cases = BTreeMap::new();
+    histories(rows)
+        .into_iter()
+        .filter_map(|((project, target, whole, case_key, _), history)| {
+            let case = CaseStats {
+                target,
+                case_key,
+                case_id: history.case_id,
+                whole,
+                stats: Stats::of(&history.times)?,
+                last_status: history.last_status,
+            };
+            Some((project, case))
+        })
+        .collect()
+}
+
+type Identity = (String, String, bool, Option<String>, Option<String>);
+
+struct History {
+    case_id: String,
+    last_status: String,
+    last_failed: Option<bool>,
+    times: Vec<Duration>,
+}
+
+fn histories(rows: Vec<Row>) -> BTreeMap<Identity, History> {
+    let mut cases = BTreeMap::<_, History>::new();
     for r in rows {
-        let passed = r.status == "passed";
+        let failed = match r.status.as_str() {
+            "passed" => Some(false),
+            "failed" => Some(true),
+            _ => None,
+        };
         let entry = cases
             .entry((r.project, r.target, r.whole, r.case_key, r.legacy_id))
-            .or_insert_with(|| (r.case_id, r.status, Vec::new()));
-        entry.2.extend(r.ns.filter(|_| passed).map(nanos));
+            .or_insert_with(|| History {
+                case_id: r.case_id,
+                last_status: r.status,
+                last_failed: None,
+                times: Vec::new(),
+            });
+        entry.last_failed = entry.last_failed.or(failed);
+        entry
+            .times
+            .extend(r.ns.filter(|_| failed == Some(false)).map(nanos));
     }
     cases
-        .into_iter()
-        .filter_map(
-            |((project, target, whole, case_key, _), (case_id, last_status, times))| {
-                let case = CaseStats {
-                    target,
-                    case_key,
-                    case_id,
-                    whole,
-                    stats: Stats::of(&times)?,
-                    last_status,
-                };
-                Some((project, case))
-            },
-        )
-        .collect()
 }
 
 /// One attempt of a case as the store holds it.

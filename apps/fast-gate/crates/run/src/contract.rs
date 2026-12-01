@@ -42,6 +42,20 @@ pub struct Capabilities {
     pub filter: bool,
 }
 
+/// The target's history snapshot for either nextest engine.
+#[derive(Default)]
+pub struct CasePriorities {
+    pub external: Vec<(CaseId, i32)>,
+    pub bundled: Vec<CasePriority>,
+}
+
+#[derive(serde::Deserialize, Serialize)]
+pub struct CasePriority {
+    pub case: CaseId,
+    pub last_failed: bool,
+    pub p95: Option<Duration>,
+}
+
 /// What a runner reads about the target it runs.
 pub struct RunCtx<'a> {
     /// The project root, the base of every path in the config.
@@ -55,6 +69,8 @@ pub struct RunCtx<'a> {
     pub width: u32,
     /// Cases to start first, highest priority first, from the timing history.
     pub priorities: &'a [(CaseId, i32)],
+    /// The bundled runner's history, in this test program's case IDs.
+    pub case_order: &'a [CasePriority],
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
     pub(crate) cargo_placement: Option<&'a crate::builds::Placement>,

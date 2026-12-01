@@ -131,6 +131,14 @@ fn stage(
             _ => None,
         },
     };
+    if !ctx.case_order.is_empty()
+        && let Err(why) = wire::write(folder, wire::ORDER, ctx.case_order)
+    {
+        ctx.launcher.note(&format!(
+            "could not stage case history: {}",
+            ctx.launcher.redact(&why)
+        ));
+    }
     profile::write(pass, folder)
         .and_then(|()| wire::write(folder, wire::REQUEST, &request))
         .map_err(|why| failed(ctx, why))

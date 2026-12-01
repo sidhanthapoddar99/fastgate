@@ -146,7 +146,9 @@ pub(super) fn run(
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
-    let none = Vec::new();
+    let none = crate::contract::CasePriorities::default();
+    let priorities = req.priorities.get(t.name).unwrap_or(&none);
+    let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
     let ctx = RunCtx {
         root: req.root,
         target: t.name,
@@ -154,7 +156,8 @@ pub(super) fn run(
         folder: &folder,
         scratch: req.scratch,
         width: t.share.width(),
-        priorities: req.priorities.get(t.name).unwrap_or(&none),
+        priorities: &priorities.external,
+        case_order: part_order.as_deref().unwrap_or(&priorities.bundled),
         launcher: &launcher,
         cargo_placement: route.cargo_placement(),
     };
@@ -214,6 +217,27 @@ pub(super) fn run(
         observations: launcher.observation().into_iter().collect(),
     };
     Leaf { report, outcome }
+}
+
+fn part_case_order(
+    req: &Request<'_>,
+    parent: &str,
+    part: &str,
+) -> Vec<crate::contract::CasePriority> {
+    let prefix = super::parts::case_name(part, "");
+    req.priorities
+        .get(parent)
+        .into_iter()
+        .flat_map(|order| &order.bundled)
+        .filter_map(|entry| {
+            let id = entry.case.0.strip_prefix(&prefix)?;
+            Some(crate::contract::CasePriority {
+                case: crate::CaseId(id.to_owned()),
+                last_failed: entry.last_failed,
+                p95: entry.p95,
+            })
+        })
+        .collect()
 }
 
 pub(super) struct Pass {

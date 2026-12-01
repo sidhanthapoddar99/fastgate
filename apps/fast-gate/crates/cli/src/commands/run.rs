@@ -604,7 +604,7 @@ fn targets(
         ..*d
     };
     let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
-    let priorities = runview::priorities(run.home, run.project, &picked.targets, keys.as_ref())
+    let priorities = runview::order::priorities(run.home, run.project, &picked.targets, keys.as_ref())
         .unwrap_or_else(|d| {
             diags.push(warn(d));
             Default::default()

@@ -24,8 +24,7 @@ pub(crate) use fail_fast::Move;
 pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
 pub use parts::{PartReport, StopReason};
 
-use crate::case::CaseId;
-use crate::contract::Filter;
+use crate::contract::{CasePriorities, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
 use crate::guard::{self, Guard};
@@ -55,7 +54,7 @@ pub struct Request<'a> {
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
-    pub priorities: &'a BTreeMap<String, Vec<(CaseId, i32)>>,
+    pub priorities: &'a BTreeMap<String, CasePriorities>,
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
