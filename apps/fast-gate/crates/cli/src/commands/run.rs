@@ -20,6 +20,7 @@ use fast_gate_run::folder::Folder;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
 mod machine;
 pub(crate) mod ordinary_cache;
+pub(crate) mod warm;
 use fast_gate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,8 +41,8 @@ pub const SPEC: Spec = Spec {
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
             },
             Example {
-                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why",
-                does: "One case by its whole ID, bypassing reuse and showing the reason; `--agent`, the last mode given, prints the compact lines an agent reads, with at most 20 lines in all",
+                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why --verify-warm-tools",
+                does: "Run one case by its whole ID, bypass reuse and enable comparison for an eligible tool. `--agent` prints at most 20 lines",
             },
         ],
         failing: &[
@@ -106,6 +107,11 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         meaning: "fraction of valid cache hits rerun for verification, in basis points",
         default: Some("25"),
     },
+    EnvVar {
+        name: "FASTGATE_PYTEST_PRELOAD",
+        meaning: "space-separated installed modules to import in the pytest parent",
+        default: None,
+    },
 ];
 
 fn command() -> Command {
@@ -150,6 +156,13 @@ fn command() -> Command {
                 .long("no-fail-fast")
                 .action(ArgAction::SetTrue)
                 .help("Run the whole selection even when a case fails"),
+        )
+        .arg(
+            Arg::new("verify-warm-tools")
+                .long("verify-warm-tools")
+                .action(ArgAction::SetTrue)
+                .conflicts_with("cache")
+                .help("Compare an eligible command with its warm tool in a separate queue scope"),
         )
         .args(load_args())
 }
@@ -372,33 +385,30 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                             .targets
                             .iter()
                             .any(|target| ordinary_cache::declared(&loaded, target)));
-                let (_checkout, result_reuse) = ordinary_cache::checkout(&loaded.root, reuse)?;
+                let verify_warm = warm::requested(m, guard, audit);
+                let (_checkout, exclusive) =
+                    ordinary_cache::checkout(&loaded.root, reuse || verify_warm)?;
                 let _pressure = fast_gate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| cache::notes(args, &picked, &loaded.config.runs))
                     .unwrap_or_default();
-                return machine::launch(
-                    ctx,
-                    &home,
-                    &queue,
-                    warnings,
-                    machine::Work {
-                        loaded: &loaded,
-                        project: &project,
-                        picked: &picked,
-                        filter: filter.as_ref(),
-                        run_id: &run_id,
-                        started,
-                        rerun: &rerun,
-                        result_reuse,
-                        matches: (!audit).then_some(m),
-                        fail_fast,
-                        quiet,
-                        prepare_audit,
-                        cache_notes: &cache_notes,
-                        explain_cache: !audit && m.get_flag("why"),
-                    },
-                );
+                let work = machine::Work {
+                    loaded: &loaded,
+                    project: &project,
+                    picked: &picked,
+                    filter: filter.as_ref(),
+                    run_id: &run_id,
+                    started,
+                    rerun: &rerun,
+                    result_reuse: reuse && exclusive && !verify_warm,
+                    matches: (!audit).then_some(m),
+                    fail_fast,
+                    quiet,
+                    prepare_audit,
+                    cache_notes: &cache_notes,
+                    explain_cache: !audit && m.get_flag("why"),
+                };
+                return warm::launch(ctx, &home, &queue, warnings, work, verify_warm && exclusive);
             }
         }
     } else {

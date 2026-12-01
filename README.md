@@ -124,6 +124,23 @@ pass cannot be reused, and during sealed recording. Generated values such
 as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
 a per-run value cannot reuse a saved pass.
 
+### Warm tool comparisons
+
+`fast-gate run --verify-warm-tools TARGET` compares a direct Gradle command or a
+single-file `python -I -m pytest` command with a warm execution.
+`fast-gate typecheck --json --verify-warm-tools TARGET` compares one whole mypy
+unit with dmypy from the same Python installation.
+Pytest preloads itself. A target can also set `FASTGATE_PYTEST_PRELOAD` to a
+space-separated list of installed modules it uses.
+
+Each request first runs the ordinary check and uses that verdict. The comparison
+runs the same workload a second time, so use it with repeatable commands. The
+queue funds a separate systemd scope for each active tool and project. Idle
+scopes expire after 45 seconds and appear as `warm-gradle`, `warm-pytest` or
+`warm-dmypy` in machine status and the live view. A disagreement disables that
+tool for the project. The comparison reports its own time and cannot supply a
+fast-gate cache entry.
+
 ## Lock files
 
 `apps/fast-gate/Cargo.lock` is committed, because the program is a binary and its builds must be repeatable.
