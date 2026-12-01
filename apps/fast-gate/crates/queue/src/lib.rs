@@ -29,6 +29,7 @@ pub mod tree;
 pub mod view;
 
 pub use admit::{JobAdmission, Probe, Queue, QueuedJob, Request, Wait};
+pub use disk::DiskProbes;
 pub use launch::{Ended, Finished, LAUNCHER, Launch, Started};
 pub use lease::{
     LEASE_ENV, LEASE_ENV_NAMES, Lease, MEMORY_ENV, SLOTS_ENV, THREADS_ENV, TOOL_WIDTH_ENV_NAMES,

@@ -73,20 +73,24 @@ fn summary(app: &App) -> Vec<Line<'static>> {
         ),
     };
     let share = match s.share.read() {
-        Some(sh) => Line::from(vec![
-            Span::styled("fast-gate ", t.s_dim()),
-            Span::styled(
-                format!(
-                    "{} · CPU {} · memory {}",
-                    fmt::count(sh.runs, "run"),
-                    share_value(sh.cpu_threads, sh.cpu_threads_measured, |v| {
-                        format!("{} threads", fmt::threads(v))
-                    }),
-                    share_value(sh.memory, sh.memory_measured, fmt::bytes),
+        Some(sh) => {
+            let mut spans = vec![
+                Span::styled("fast-gate ", t.s_dim()),
+                Span::styled(
+                    format!(
+                        "{} · CPU {} · memory {}",
+                        fmt::count(sh.runs, "run"),
+                        share_value(sh.cpu_threads, sh.cpu_threads_measured, |v| {
+                            format!("{} threads", fmt::threads(v))
+                        }),
+                        share_value(sh.memory, sh.memory_measured, fmt::bytes),
+                    ),
+                    t.s_text(),
                 ),
-                t.s_text(),
-            ),
-        ]),
+            ];
+            spans.extend(warnings(s, sh.unreadable_leases, t));
+            Line::from(spans)
+        }
         None => Line::styled(
             format!(
                 "fast-gate's share {UNKNOWN}: {}",
@@ -96,6 +100,34 @@ fn summary(app: &App) -> Vec<Line<'static>> {
         ),
     };
     vec![machine, share]
+}
+
+/// What makes the share doubtful: stale leases, whose process has ended but which still hold their
+/// grant, and leases the queue could not read.
+fn warnings(
+    s: &fast_gate_status::Status,
+    unreadable: u32,
+    t: &crate::theme::Theme,
+) -> Vec<Span<'static>> {
+    let stale = s
+        .queue
+        .read()
+        .map_or(0, |q| q.running.iter().filter(|r| !r.holder_alive).count());
+    let mut spans = Vec::new();
+    if stale > 0 {
+        let n = u32::try_from(stale).unwrap_or(u32::MAX);
+        spans.push(Span::styled(
+            format!(" · {}", fmt::count(n, "stale lease")),
+            t.s(t.warn()),
+        ));
+    }
+    if unreadable > 0 {
+        spans.push(Span::styled(
+            format!(" · {}", fmt::count(unreadable, "unreadable lease")),
+            t.s(t.warn()),
+        ));
+    }
+    spans
 }
 
 /// A share's total, or the measured floor marked as such while a run is unmeasured.
@@ -134,11 +166,11 @@ fn table(f: &mut Frame, area: Rect, app: &App) {
             "project",
             "worktree",
             "target",
-            "so far",
+            "vs usual",
             "time / usual",
         ],
         &[
-            Constraint::Length(6),
+            Constraint::Length(7),
             Constraint::Max(28),
             Constraint::Max(16),
             Constraint::Max(16),
@@ -159,12 +191,17 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
         .usual_ms
         .and_then(|u| fmt::pct(r.running_ms as f64, u as f64));
     let usual = fmt::known(r.usual_ms, fmt::duration);
+    // With no usual time there is nothing to compare against, so the bar is left out.
+    let against = match pct {
+        Some(_) => Line::from(bar(t, pct, 10)),
+        None => Line::default(),
+    };
     Row::new(vec![
-        Cell::from(Span::styled("● run", t.s(t.ok()))),
+        super::queue::run_mark(r, t),
         Cell::from(r.project.clone()),
         Cell::from(fmt::folder(&r.worktree)),
         Cell::from(r.target.clone()),
-        Cell::from(Line::from(bar(t, pct, 10))),
+        Cell::from(against),
         cell(format!("{} / {usual}", fmt::duration(r.running_ms)), t),
     ])
 }

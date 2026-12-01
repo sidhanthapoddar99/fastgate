@@ -592,6 +592,7 @@
       "required": [
         "runs",
         "unmeasured",
+        "unreadable_leases",
         "threads_granted",
         "memory_granted",
         "cpu_threads",
@@ -606,6 +607,10 @@
           "minimum": 0
         },
         "unmeasured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unreadable_leases": {
           "type": "integer",
           "minimum": 0
         },
@@ -652,7 +657,7 @@
           }
         }
       },
-      "description": "fast-gate's own use from its runs' slices. A total is null while a run could not be measured; the *_measured fields are then a floor."
+      "description": "fast-gate's own use from its runs' slices. A total is null while a run could not be measured or a lease could not be read; the *_measured fields are then a floor. While a lease could not be read, every project's use is null too, because the lease could be any project's."
     },
     "target_result": {
       "type": "object",
@@ -917,12 +922,38 @@
         }
       }
     },
+    "case_lists": {
+      "type": "object",
+      "required": [
+        "slowest",
+        "slowing",
+        "read_at_ms"
+      ],
+      "properties": {
+        "slowest": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case_times"
+          }
+        },
+        "slowing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case_times"
+          }
+        },
+        "read_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "The slowest cases and the ones getting slower, across every project. A live view reads them only while it shows them, because one read walks every case row; `fast-gate status --machine` always reads them."
+    },
     "timings": {
       "type": "object",
       "required": [
         "targets",
-        "slowest_cases",
-        "slowing_cases",
+        "cases",
         "read_at_ms"
       ],
       "properties": {
@@ -932,17 +963,8 @@
             "$ref": "#/$defs/target_times"
           }
         },
-        "slowest_cases": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/case_times"
-          }
-        },
-        "slowing_cases": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/case_times"
-          }
+        "cases": {
+          "$ref": "#/$defs/part_case_lists"
         },
         "read_at_ms": {
           "type": "integer",
@@ -1487,6 +1509,7 @@
             "state",
             "runs",
             "unmeasured",
+            "unreadable_leases",
             "threads_granted",
             "memory_granted",
             "cpu_threads",
@@ -1504,6 +1527,10 @@
               "minimum": 0
             },
             "unmeasured": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unreadable_leases": {
               "type": "integer",
               "minimum": 0
             },
@@ -1593,8 +1620,7 @@
           "required": [
             "state",
             "targets",
-            "slowest_cases",
-            "slowing_cases",
+            "cases",
             "read_at_ms"
           ],
           "properties": {
@@ -1607,17 +1633,8 @@
                 "$ref": "#/$defs/target_times"
               }
             },
-            "slowest_cases": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/case_times"
-              }
-            },
-            "slowing_cases": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/case_times"
-              }
+            "cases": {
+              "$ref": "#/$defs/part_case_lists"
             },
             "read_at_ms": {
               "type": "integer",
@@ -1741,6 +1758,43 @@
               }
             },
             "measured_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_case_lists": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "slowest",
+            "slowing",
+            "read_at_ms"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "slowest": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/case_times"
+              }
+            },
+            "slowing": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/case_times"
+              }
+            },
+            "read_at_ms": {
               "type": "integer",
               "minimum": 0
             }

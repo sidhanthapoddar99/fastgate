@@ -1,11 +1,14 @@
-//! The store's history, timings and per-project analytics, read in one pass over the store.
+//! The store's history, timings and per-project analytics. The light read takes the newest runs
+//! and every target's times; the case lists are a separate read, because they walk every case
+//! row the store keeps.
 
+use super::{count, millis};
 use crate::doc::{
-    Analytics, Builds, CaseFailure, CaseTimes, History, Part, ProjectStats, RunResult, Share,
-    TargetResult, TargetTimes, Timings,
+    Analytics, Builds, CaseFailure, CaseLists, CaseTimes, History, Part, ProjectStats, RunResult,
+    Share, TargetResult, TargetTimes,
 };
 use fast_gate_home::Reader;
-use fast_gate_timings::{CaseStats, RecentRun, Stats};
+use fast_gate_timings::{CaseStats, KnownFailures, RecentRun, Stats};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many finished runs the history shows.
@@ -13,25 +16,33 @@ pub const RUNS: usize = 100;
 /// How many cases each case list keeps.
 pub const CASES: usize = 25;
 
-/// What one read of the store gives.
+/// What the light read of the store gives.
 pub struct Read {
     pub history: History,
-    pub timings: Timings,
+    /// Every target with a full run, slowest newest time first.
+    pub targets: Vec<TargetTimes>,
     /// Per project, from the store alone; the share and the disk join it later.
     pub projects: Vec<ProjectStats>,
 }
 
-/// Reads everything the views show from the store. `None` reader means no store yet.
-pub fn read(reader: &Reader, now_ms: u64) -> fast_gate_diag::Result<Read> {
-    let recent = fast_gate_timings::recent_runs(reader, RUNS)?;
+/// Reads the newest runs, the targets' times and the cache hits. Every query runs in one
+/// snapshot of the store, so History, Timings and Analytics agree. `known` keeps the failed cases
+/// of runs read before, so a later read looks only at new runs' cases.
+pub fn read(
+    reader: &Reader,
+    now_ms: u64,
+    known: &mut KnownFailures,
+) -> fast_gate_diag::Result<Read> {
+    reader.in_one_snapshot(|reader| read_now(reader, now_ms, known))
+}
+
+fn read_now(
+    reader: &Reader,
+    now_ms: u64,
+    known: &mut KnownFailures,
+) -> fast_gate_diag::Result<Read> {
+    let recent = fast_gate_timings::recent_runs_known(reader, RUNS, known)?;
     let targets = fast_gate_timings::all_target_stats(reader)?;
-    let projects: BTreeSet<&str> = targets.iter().map(|(p, ..)| p.as_str()).collect();
-    let mut cases = Vec::new();
-    for project in &projects {
-        for case in fast_gate_timings::case_stats(reader, project, None)? {
-            cases.push(case_times(project, &case));
-        }
-    }
     let hits = reader.cache_hits()?;
     Ok(Read {
         projects: project_stats(&recent, hits.as_ref()),
@@ -39,8 +50,18 @@ pub fn read(reader: &Reader, now_ms: u64) -> fast_gate_diag::Result<Read> {
             runs: recent.iter().map(run_result).collect(),
             read_at_ms: now_ms,
         },
-        timings: timings(&targets, cases, now_ms),
+        targets: target_times(&targets),
     })
+}
+
+/// The slowest cases and the ones getting slower, across every project, in one pass over the
+/// store's case rows.
+pub fn read_cases(reader: &Reader, now_ms: u64) -> fast_gate_diag::Result<CaseLists> {
+    let cases = fast_gate_timings::all_case_stats(reader)?
+        .iter()
+        .map(|(project, case)| case_times(project, case))
+        .collect();
+    Ok(case_lists(cases, now_ms))
 }
 
 fn run_result(r: &RecentRun) -> RunResult {
@@ -77,7 +98,7 @@ fn run_result(r: &RecentRun) -> RunResult {
     }
 }
 
-fn timings(targets: &[(String, String, Stats)], mut cases: Vec<CaseTimes>, now_ms: u64) -> Timings {
+fn target_times(targets: &[(String, String, Stats)]) -> Vec<TargetTimes> {
     let mut targets: Vec<TargetTimes> = targets
         .iter()
         .map(|(project, target, s)| TargetTimes {
@@ -91,6 +112,10 @@ fn timings(targets: &[(String, String, Stats)], mut cases: Vec<CaseTimes>, now_m
         })
         .collect();
     targets.sort_by_key(|t| std::cmp::Reverse(t.last_ms));
+    targets
+}
+
+fn case_lists(mut cases: Vec<CaseTimes>, now_ms: u64) -> CaseLists {
     cases.sort_by_key(|c| std::cmp::Reverse(c.last_ms));
     let slowest: Vec<CaseTimes> = cases.iter().take(CASES).cloned().collect();
     // Growth against the median, for cases with at least three runs, so one noisy run of a new
@@ -99,10 +124,9 @@ fn timings(targets: &[(String, String, Stats)], mut cases: Vec<CaseTimes>, now_m
     cases.retain(|c| c.runs >= 3 && c.last_ms > c.p50_ms);
     cases.sort_by(|a, b| growth(b).total_cmp(&growth(a)));
     cases.truncate(CASES);
-    Timings {
-        targets,
-        slowest_cases: slowest,
-        slowing_cases: cases,
+    CaseLists {
+        slowest,
+        slowing: cases,
         read_at_ms: now_ms,
     }
 }
@@ -199,9 +223,11 @@ pub fn analytics(
             }
         }
         // A project with no run now uses nothing; one whose runs could not be measured stays
-        // unknown, set above.
+        // unknown, set above. An unreadable lease could be any project's, so then none is zero.
         for p in &mut projects {
-            if !share.projects.iter().any(|row| row.project == p.project) {
+            if share.unreadable_leases == 0
+                && !share.projects.iter().any(|row| row.project == p.project)
+            {
                 p.cpu_threads = Some(0.0);
                 p.memory = Some(0);
             }
@@ -220,16 +246,8 @@ fn median(values: &[u64]) -> Option<u64> {
     sorted.get(sorted.len().checked_sub(1)? / 2).copied()
 }
 
-fn millis(d: std::time::Duration) -> u64 {
-    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
-}
-
 fn ms(value: f64) -> u64 {
     value.max(0.0).round() as u64
-}
-
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
@@ -264,9 +282,14 @@ mod tests {
     }
 
     fn share(projects: Vec<ShareRow>) -> Part<Share> {
+        share_with(projects, 0)
+    }
+
+    fn share_with(projects: Vec<ShareRow>, unreadable_leases: u32) -> Part<Share> {
         Part::Read(Share {
             runs: 2,
-            unmeasured: 1,
+            unmeasured: 1 + unreadable_leases,
+            unreadable_leases,
             threads_granted: 4,
             memory_granted: 2 << 30,
             cpu_threads: None,
@@ -316,5 +339,18 @@ mod tests {
             (a.projects[0].cpu_threads, a.projects[0].memory),
             (None, None)
         );
+    }
+
+    #[test]
+    fn while_a_lease_cannot_be_read_no_project_reads_as_idle() {
+        let a = analytics(
+            vec![stored("a"), stored("c")],
+            &share_with(vec![row("a", None, None)], 1),
+            builds(),
+            7,
+        );
+        for p in &a.projects {
+            assert_eq!((p.cpu_threads, p.memory), (None, None), "{}", p.project);
+        }
     }
 }

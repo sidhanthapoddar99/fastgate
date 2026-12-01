@@ -31,6 +31,9 @@ pub trait Source: Send + 'static {
     fn status(&mut self) -> Status;
     /// Reads every slow part again at the next look.
     fn refresh(&mut self);
+    /// Whether the case lists are read: only while a page shows them, because one read walks
+    /// every case the store keeps.
+    fn want_cases(&mut self, wanted: bool);
 }
 
 /// How often the reader asks for a new document.
@@ -40,6 +43,7 @@ const KEY_WAIT: Duration = Duration::from_millis(250);
 
 enum Ask {
     Refresh,
+    Cases(bool),
 }
 
 /// Opens the view on this terminal until the person quits. The terminal is restored on every
@@ -65,7 +69,20 @@ fn read_loop(mut source: impl Source, docs: &mpsc::Sender<Status>, asks: &mpsc::
             return;
         }
         match asks.recv_timeout(EVERY) {
-            Ok(Ask::Refresh) => source.refresh(),
+            Ok(first) => {
+                // Asks that queued behind this one are taken together, so presses of `r` that
+                // came while a read ran cost one refresh.
+                let mut refresh = false;
+                for ask in std::iter::once(first).chain(asks.try_iter()) {
+                    match ask {
+                        Ask::Refresh => refresh = true,
+                        Ask::Cases(wanted) => source.want_cases(wanted),
+                    }
+                }
+                if refresh {
+                    source.refresh();
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -81,6 +98,7 @@ fn screen_loop(
 ) -> std::io::Result<()> {
     let mut dirty = true;
     let mut drawn = Instant::now();
+    let mut cases_shown = false;
     loop {
         app.now_ms = fast_gate_status::now_ms();
         // A new document redraws at once; the clock alone ("updated 3s ago") redraws at most once
@@ -112,6 +130,11 @@ fn screen_loop(
         }
         if std::mem::take(&mut app.refresh_asked) {
             let _ = asks.send(Ask::Refresh);
+        }
+        let shown = app.shows_cases();
+        if shown != cases_shown {
+            cases_shown = shown;
+            let _ = asks.send(Ask::Cases(shown));
         }
         if app.quit {
             return Ok(());

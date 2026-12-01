@@ -45,6 +45,8 @@ toml.workspace = true
 fast-gate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fast-gate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }
 jsonschema.workspace = true
+# A pseudo-terminal, so a test can give the binary a terminal on stdin and stdout.
+rustix = { workspace = true, features = ["pty"] }
 serde_json.workspace = true
 
 [lints]

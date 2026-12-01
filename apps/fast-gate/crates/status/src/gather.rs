@@ -1,21 +1,28 @@
 //! The gatherer: reads every part on its own clock and assembles the document. The queue, the
-//! machine and fast-gate's share are read at every tick. The store is read again only when its
-//! files changed, and at most every few seconds; the config and the global limits every few
-//! seconds; the capabilities once, because one check starts a process, and again on a refresh;
-//! the build folders rarely, on a thread of their own. So a view that asks once a second costs
-//! little, and each slow part carries the time it was read.
+//! machine and fast-gate's share are read at every tick. The store's runs and target times are
+//! read again only when its files changed, and at most every few seconds; its case lists, which
+//! walk every case row, only while someone wants them and at most every few minutes; the config
+//! and the global limits every few seconds; the capabilities once, because one check starts a
+//! process, and again on a refresh; the build folders rarely, on a thread of their own. So a
+//! view that asks once a second costs little, and each slow part carries the time it was read.
 
-use crate::doc::{Builds, Capability, ConfigView, FORMAT, Part, Point, Remote, Status};
-use crate::read::{self, history};
+use crate::doc::{Builds, Capability, CaseLists, ConfigView, FORMAT, Part, Point, Remote, Status};
+use crate::read::{self, history, millis};
+use crate::stored::{Stored, stamp};
 use fast_gate_config::LoadOptions;
 use fast_gate_queue::{CpuWindow, Limits};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The store is read again no sooner than this after its files change.
-const STORE_EVERY: Duration = Duration::from_secs(5);
+/// The store's runs and target times are read again no sooner than this after its files change.
+const STORE_EVERY: Duration = Duration::from_secs(10);
+/// The case lists are read again no sooner than this after the store's files change. One read
+/// walks every case row: about 0.4 s of CPU with three projects of four targets at their kept
+/// runs, so a view showing them stays under 1% of a core even while runs land every few seconds.
+const CASES_EVERY: Duration = Duration::from_secs(180);
 /// The config and the global limits are read this often.
 const CONFIG_EVERY: Duration = Duration::from_secs(10);
 /// The build folders are walked this often, because one can hold a million files.
@@ -45,6 +52,9 @@ pub struct Setup {
     /// The version of fast-gate that gathers.
     pub version: String,
     pub disk: Disk,
+    /// Read the case lists from the first document. A live view asks for them only while it
+    /// shows them, with [`Gatherer::want_cases`].
+    pub cases: bool,
 }
 
 /// Keeps the readers' state between ticks.
@@ -53,9 +63,16 @@ pub struct Gatherer {
     window: CpuWindow,
     queue: read::queue::QueueReader,
     slow: Option<Slow>,
-    store: Option<Stored>,
+    store: Option<Stored<history::Read>>,
+    /// The failed cases of runs already read, so a store read looks only at new runs' cases.
+    failures: fast_gate_timings::KnownFailures,
+    cases: Option<Stored<CaseLists>>,
+    cases_wanted: bool,
     builds: Arc<Mutex<Option<Part<Builds>>>>,
     builds_started: Option<Instant>,
+    /// Set while a walk of the build folders runs on its thread, so only one runs at a time and
+    /// an older walk cannot overwrite a newer one.
+    walking: Arc<AtomicBool>,
     /// Read once, and again after a refresh.
     capabilities: Option<Vec<Capability>>,
     recent: VecDeque<Point>,
@@ -68,26 +85,20 @@ struct Slow {
     config: Part<ConfigView>,
 }
 
-/// The last read of the store, with the stamp of its files then.
-struct Stored {
-    at: Instant,
-    stamp: Stamp,
-    read: Result<Option<history::Read>, String>,
-}
-
-/// The store's files' sizes and change times: a write changes one of them.
-type Stamp = [(u64, Option<SystemTime>); 2];
-
 impl Gatherer {
     pub fn new(setup: Setup) -> Self {
         Self {
+            cases_wanted: setup.cases,
             setup,
             window: CpuWindow::default(),
             queue: read::queue::QueueReader::default(),
             slow: None,
             store: None,
+            failures: fast_gate_timings::KnownFailures::default(),
+            cases: None,
             builds: Arc::new(Mutex::new(None)),
             builds_started: None,
+            walking: Arc::new(AtomicBool::new(false)),
             capabilities: None,
             recent: VecDeque::new(),
         }
@@ -97,8 +108,19 @@ impl Gatherer {
     pub fn refresh_all(&mut self) {
         self.slow = None;
         self.store = None;
-        self.builds_started = None;
+        self.failures = fast_gate_timings::KnownFailures::default();
+        self.cases = None;
+        // A walk already running answers this ask too.
+        if !self.walking.load(Ordering::Acquire) {
+            self.builds_started = None;
+        }
         self.capabilities = None;
+    }
+
+    /// Whether the case lists are read: a view asks for them while it shows them. The last read
+    /// stays in the document, with the time it was read.
+    pub fn want_cases(&mut self, wanted: bool) {
+        self.cases_wanted = wanted;
     }
 
     /// The document now.
@@ -110,7 +132,7 @@ impl Gatherer {
         let look = self.look();
         let machine = Part::from_result(read::machine::read(look.busy_threads));
         let builds = self.builds(&look.queue, at_ms);
-        let parts = StoreParts::of(self.store.as_ref().map(|s| &s.read));
+        let parts = StoreParts::of(self.store.as_ref().map(|s| &s.read), self.cases_part());
         let slow = self.slow.as_ref();
         let status = Status {
             format: FORMAT,
@@ -154,7 +176,6 @@ impl Gatherer {
             .and_then(Option::as_ref);
         let usual = |project: &str, target: &str| {
             read?
-                .timings
                 .targets
                 .iter()
                 .find_map(|t| (t.project == project && t.target == target).then_some(t.p50_ms))
@@ -231,19 +252,34 @@ impl Gatherer {
             return;
         };
         let stamp = stamp(home);
-        if let Some(s) = &self.store
-            && (s.stamp == stamp || now - s.at < STORE_EVERY)
-        {
-            return;
+        if !Stored::stands(self.store.as_ref(), &stamp, now, STORE_EVERY) {
+            let known = &mut self.failures;
+            let read = Stored::read(home, stamp, now, |r| history::read(r, at_ms, known));
+            self.store = Some(read);
         }
-        let read = fast_gate_timings::open_reader_at(home)
-            .and_then(|reader| reader.map(|r| history::read(&r, at_ms)).transpose())
-            .map_err(|d| d.cause.clone());
-        self.store = Some(Stored {
-            at: now,
-            stamp,
-            read,
-        });
+        if self.cases_wanted && !Stored::stands(self.cases.as_ref(), &stamp, now, CASES_EVERY) {
+            let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));
+            self.cases = Some(read);
+        }
+    }
+
+    /// The case lists as last read, or why there are none.
+    fn cases_part(&self) -> Part<CaseLists> {
+        match self.cases.as_ref().map(|s| &s.read) {
+            Some(Ok(Some(lists))) => Part::Read(lists.clone()),
+            Some(Ok(None)) => Part::None {
+                why: "no runs yet: the store holds no timings".into(),
+            },
+            Some(Err(why)) => Part::Unknown { why: why.clone() },
+            None if self.cases_wanted => Part::None {
+                why: "not read yet".into(),
+            },
+            None => Part::None {
+                why: "not read: a live view reads the case lists only while it shows them; \
+                      `fast-gate status --machine` reads them"
+                    .into(),
+            },
+        }
     }
 
     /// The build folders' part: measured now, on a thread, or not at all, as the setup says.
@@ -256,7 +292,7 @@ impl Gatherer {
                 why: "not measured: `fast-gate status --machine --disk` measures them".into(),
             };
         }
-        if !due {
+        if !due || self.walking.load(Ordering::Acquire) {
             return self.measured();
         }
         self.builds_started = Some(Instant::now());
@@ -274,13 +310,17 @@ impl Gatherer {
             }
             Disk::Background => {
                 let slot = Arc::clone(&self.builds);
+                let walking = Arc::clone(&self.walking);
+                walking.store(true, Ordering::Release);
                 let started = std::thread::Builder::new()
                     .name("fast-gate-builds".into())
                     .spawn(move || {
                         let measured = crate::builds::measure(&roots, now_ms());
                         *lock(&slot) = Some(Part::Read(measured));
+                        walking.store(false, Ordering::Release);
                     });
                 if let Err(why) = started {
+                    self.walking.store(false, Ordering::Release);
                     *lock(&self.builds) = Some(Part::Unknown {
                         why: format!("the measuring thread could not start: {why}"),
                     });
@@ -307,7 +347,7 @@ struct StoreParts {
 }
 
 impl StoreParts {
-    fn of(store: Option<&Result<Option<history::Read>, String>>) -> Self {
+    fn of(store: Option<&Result<Option<history::Read>, String>>, cases: Part<CaseLists>) -> Self {
         let unknown = |why: String| Self {
             history: Part::Unknown { why: why.clone() },
             timings: Part::Unknown { why: why.clone() },
@@ -316,7 +356,11 @@ impl StoreParts {
         match store {
             Some(Ok(Some(read))) => Self {
                 history: Part::Read(read.history.clone()),
-                timings: Part::Read(read.timings.clone()),
+                timings: Part::Read(crate::doc::Timings {
+                    targets: read.targets.clone(),
+                    cases,
+                    read_at_ms: read.history.read_at_ms,
+                }),
                 projects: Ok(read.projects.clone()),
             },
             Some(Ok(None)) => {
@@ -361,19 +405,6 @@ fn roots(
     roots
 }
 
-/// The store file's and its write-ahead log's sizes and change times.
-fn stamp(home: &std::path::Path) -> Stamp {
-    let store = fast_gate_home::Area::Store.path(home);
-    let mut wal = store.clone().into_os_string();
-    wal.push("-wal");
-    let one = |path: &std::path::Path| {
-        std::fs::metadata(path)
-            .map(|m| (m.len(), m.modified().ok()))
-            .unwrap_or((0, None))
-    };
-    [one(&store), one(std::path::Path::new(&wal))]
-}
-
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -385,6 +416,48 @@ pub fn now_ms() -> u64 {
         .map_or(0, millis)
 }
 
-fn millis(d: Duration) -> u64 {
-    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gatherer() -> Gatherer {
+        Gatherer::new(Setup {
+            home: Err("no home in this test".into()),
+            folder: PathBuf::from("/"),
+            config: None,
+            version: "0.0.0".into(),
+            disk: Disk::Background,
+            cases: false,
+        })
+    }
+
+    #[test]
+    fn the_case_lists_say_why_they_were_not_read_until_a_view_wants_them() {
+        let mut g = gatherer();
+        let why = |g: &Gatherer| match g.cases_part() {
+            Part::None { why } => why,
+            other => panic!("expected none, got {other:?}"),
+        };
+        assert!(why(&g).contains("only while it shows them"), "{}", why(&g));
+        g.want_cases(true);
+        assert_eq!(why(&g), "not read yet");
+    }
+
+    #[test]
+    fn a_refresh_while_the_build_folders_are_walked_starts_no_second_walk() {
+        let mut g = gatherer();
+        g.builds_started = Some(Instant::now());
+        g.walking.store(true, Ordering::Release);
+        g.refresh_all();
+        assert!(
+            g.builds_started.is_some(),
+            "the running walk answers the refresh"
+        );
+        g.walking.store(false, Ordering::Release);
+        g.refresh_all();
+        assert!(
+            g.builds_started.is_none(),
+            "with no walk running, a refresh walks again"
+        );
+    }
 }

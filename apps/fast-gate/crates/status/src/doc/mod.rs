@@ -7,7 +7,9 @@ mod machine;
 mod project;
 mod queue;
 
-pub use history::{CaseFailure, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings};
+pub use history::{
+    CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
+};
 pub use machine::{Capability, Machine, Point, Pressure, Remote, Share, ShareRow, Switch};
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
 pub use queue::{Budget, Damaged, QueueView, Running, Waiting};

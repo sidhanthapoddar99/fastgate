@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Clear, Paragraph, Row};
 
 /// The keys, and the promise that the view only reads.
-const KEYS: [(&str, &str); 13] = [
+const KEYS: [(&str, &str); 14] = [
     ("1 … 9", "open a page"),
     ("Tab  ← →", "the next or the last page"),
     ("↑ ↓  j k", "move through rows; PgUp PgDn, g G jump"),
@@ -24,7 +24,11 @@ const KEYS: [(&str, &str); 13] = [
     ),
     ("r", "read everything again now, the build disk too"),
     ("?", "this help"),
-    ("q  Esc", "quit, or close what is open"),
+    (
+        "Esc",
+        "close what is open, else clear the search, else the filter",
+    ),
+    ("q", "quit"),
     ("", ""),
     (
         "",
@@ -154,8 +158,7 @@ fn target_table(f: &mut Frame, area: Rect, run: &RunResult, view: &RunView, app:
 /// The first `shown` failed cases, each with its attempt and time.
 fn failed_cases(run: &RunResult, shown: usize, app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
-    let count = fmt::count(run.failures.len() as u64, "failed case");
-    let mut lines = vec![Line::styled(count, t.s_dim())];
+    let mut lines = vec![Line::styled(crate::pages::history_cases(run), t.s_dim())];
     lines.extend(run.failures.iter().take(shown).map(|c| {
         let attempt = format!(
             " (attempt {}, {})",
@@ -194,12 +197,89 @@ fn log_tail(f: &mut Frame, area: Rect, view: &RunView, app: &App) {
         }
         Some(Ok(text)) => text,
     };
-    let lines: Vec<&str> = text.lines().collect();
-    let end = lines.len().saturating_sub(view.scroll.min(lines.len()));
+    let rows = screen_rows(text, area.width as usize);
+    let end = rows.len().saturating_sub(view.scroll.min(rows.len()));
     let start = end.saturating_sub(area.height as usize);
-    let shown: Vec<Line> = lines[start..end]
+    let shown: Vec<Line> = rows[start..end]
         .iter()
-        .map(|l| Line::styled((*l).to_owned(), t.s_text()))
+        .map(|l| Line::styled(l.clone(), t.s_text()))
         .collect();
     f.render_widget(Paragraph::new(shown), area);
+}
+
+/// A log as screen rows `width` wide: colour and other escape sequences removed, tabs expanded,
+/// and long lines wrapped, so nothing is cut off and no code shows as text.
+pub(crate) fn screen_rows(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let plain: Vec<char> = plain(line).chars().collect();
+        if plain.is_empty() {
+            rows.push(String::new());
+        }
+        rows.extend(plain.chunks(width).map(|chunk| chunk.iter().collect()));
+    }
+    rows
+}
+
+/// One log line as a terminal would show its text: escape sequences dropped, tabs expanded to the
+/// next multiple of 8, and other control characters dropped.
+pub(crate) fn plain(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // A control sequence ends at its final byte, `@` to `~`.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // An operating-system command ends at BEL or at ESC `\`.
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\t' => {
+                let col = out.chars().count();
+                out.extend(std::iter::repeat_n(' ', 8 - col % 8));
+            }
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plain, screen_rows};
+
+    #[test]
+    fn a_log_line_shows_its_text_without_codes_and_with_tabs_expanded() {
+        assert_eq!(plain("\u{1b}[31merror\u{1b}[0m: x"), "error: x");
+        assert_eq!(
+            plain("\u{1b}]8;;http://x\u{7}link\u{1b}]8;;\u{1b}\\ end"),
+            "link end"
+        );
+        assert_eq!(plain("a\tb"), "a       b");
+        assert_eq!(plain("12345678\tc"), "12345678        c");
+        assert_eq!(plain("done\r"), "done");
+    }
+
+    #[test]
+    fn a_long_log_line_wraps_instead_of_being_cut() {
+        assert_eq!(
+            screen_rows("abcdefgh\n\nxy", 3),
+            ["abc", "def", "gh", "", "xy"]
+        );
+    }
 }

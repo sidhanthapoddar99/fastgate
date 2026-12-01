@@ -177,6 +177,28 @@ impl Reader {
         &self.conn
     }
 
+    /// Runs `read` in one read transaction. Every query in it sees the store as it stood at the
+    /// first one, so a run written meanwhile, with the prune that follows it, is wholly in or
+    /// wholly out, and readings taken together cannot disagree.
+    pub fn in_one_snapshot<T>(
+        &self,
+        read: impl FnOnce(&Self) -> fast_gate_diag::Result<T>,
+    ) -> fast_gate_diag::Result<T> {
+        let snapshot = self.conn.unchecked_transaction().map_err(|e| {
+            Box::new(
+                Diagnostic::error(
+                    &code::STORE_OPEN,
+                    format!("a read of the store could not begin: {e}"),
+                )
+                .at(Location::file(&self.path)),
+            )
+        })?;
+        let out = read(self);
+        // Ending it rolls back, which for a read changes nothing.
+        drop(snapshot);
+        out
+    }
+
     /// Each project's credited cache hits and the wall time they stand for, in milliseconds.
     /// `None` for a store set up before hits were kept, so no hits is never read as zero.
     pub fn cache_hits(

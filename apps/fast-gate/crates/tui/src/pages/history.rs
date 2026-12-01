@@ -10,6 +10,7 @@ use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row};
+use std::collections::BTreeSet;
 
 /// The runs the filter and the search keep, newest first.
 pub fn runs(app: &App) -> Vec<&RunResult> {
@@ -54,7 +55,7 @@ fn outcome(r: &RunResult, app: &App) -> (&'static str, Color) {
 pub fn result_line(r: &RunResult, app: &App) -> Line<'static> {
     let t = &app.theme;
     let (glyph, color) = outcome(r, app);
-    let time: u64 = r.targets.iter().map(|x| x.wall_ms).sum();
+    let time = target_time(r);
     Line::from(vec![
         Span::styled(format!("{glyph} "), t.s(color)),
         Span::styled(format!("{:<24}", fmt::fit(&r.project, 24)), t.s_text()),
@@ -67,12 +68,48 @@ pub fn result_line(r: &RunResult, app: &App) -> Line<'static> {
             format!(
                 "{}, {} · ",
                 fmt::count(r.targets.len() as u64, "target"),
-                fmt::count(r.failures.len() as u64, "failed case")
+                cases(r)
             ),
             t.s_dim(),
         ),
         Span::styled(fmt::ago(started(r), app.now_ms), t.s_faint()),
     ])
+}
+
+/// The targets' times added up. Targets that ran side by side make it more than the run took,
+/// so it is labelled as target time.
+pub fn target_time(r: &RunResult) -> u64 {
+    r.targets.iter().map(|x| x.wall_ms).sum()
+}
+
+/// Each case counted once, however many attempts it took. A case whose target passed failed an
+/// attempt and passed a retry, so it is flaky, not failed.
+pub fn case_counts(r: &RunResult) -> (usize, usize) {
+    let mut failed = BTreeSet::new();
+    let mut flaky = BTreeSet::new();
+    for c in &r.failures {
+        let target_failed = r
+            .targets
+            .iter()
+            .any(|t| t.target == c.target && t.status == "failed");
+        let set = if target_failed {
+            &mut failed
+        } else {
+            &mut flaky
+        };
+        set.insert((c.target.as_str(), c.case_id.as_str()));
+    }
+    (failed.len(), flaky.len())
+}
+
+/// "2 failed cases", with ", 1 flaky" when a case passed on a retry.
+pub fn cases(r: &RunResult) -> String {
+    let (failed, flaky) = case_counts(r);
+    let mut text = fmt::count(failed as u64, "failed case");
+    if flaky > 0 {
+        text.push_str(&format!(", {flaky} flaky"));
+    }
+    text
 }
 
 fn started(r: &RunResult) -> u64 {
@@ -101,14 +138,21 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         f,
         inner,
         &[
-            "", "when", "project", "worktree", "time", "targets", "failed", "run",
+            "",
+            "when",
+            "project",
+            "worktree",
+            "target time",
+            "targets",
+            "failed",
+            "run",
         ],
         &[
             Constraint::Length(1),
             Constraint::Length(12),
             Constraint::Max(24),
             Constraint::Max(18),
-            Constraint::Length(8),
+            Constraint::Length(11),
             Constraint::Length(7),
             Constraint::Length(6),
             Constraint::Fill(1),
@@ -122,11 +166,17 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
 fn run_row(r: &RunResult, app: &App) -> Row<'static> {
     let t = &app.theme;
     let (glyph, color) = outcome(r, app);
-    let time: u64 = r.targets.iter().map(|x| x.wall_ms).sum();
-    let failed = if r.failures.is_empty() {
+    let time = target_time(r);
+    let (failed_cases, flaky) = case_counts(r);
+    let failed = if failed_cases == 0 {
         t.s_dim()
     } else {
         t.s(t.bad())
+    };
+    let failed_text = if flaky > 0 {
+        format!("{failed_cases} +{flaky}")
+    } else {
+        failed_cases.to_string()
     };
     Row::new(vec![
         Cell::from(Span::styled(glyph, t.s(color))),
@@ -135,7 +185,7 @@ fn run_row(r: &RunResult, app: &App) -> Row<'static> {
         Cell::from(fmt::folder(r.worktree.as_ref())),
         Cell::from(fmt::duration(time)),
         Cell::from(r.targets.len().to_string()),
-        Cell::from(Span::styled(r.failures.len().to_string(), failed)),
+        Cell::from(Span::styled(failed_text, failed)),
         Cell::from(Span::styled(r.id.clone(), t.s_faint())),
     ])
 }

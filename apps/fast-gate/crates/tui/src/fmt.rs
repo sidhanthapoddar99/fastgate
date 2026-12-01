@@ -3,21 +3,9 @@
 /// What a value that could not be read shows.
 pub const UNKNOWN: &str = "unknown";
 
-/// A byte count in the largest binary unit that keeps it at or above 1.
-pub fn bytes(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut value = n as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{n} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
+/// A byte count in the largest binary unit that keeps it at or above 1, as every fast-gate
+/// command prints one.
+pub use fast_gate_status::bytes;
 
 /// A duration such as `850ms`, `4.2s`, `1m02s` or `2h05m`.
 pub fn duration(ms: u64) -> String {

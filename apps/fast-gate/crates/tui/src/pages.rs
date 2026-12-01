@@ -10,6 +10,7 @@ mod remote;
 mod settings;
 mod timings;
 
+pub use history::cases as history_cases;
 pub use history::run_at as history_run;
 pub use settings::theme_at as settings_theme;
 

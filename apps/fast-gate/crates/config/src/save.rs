@@ -38,17 +38,28 @@ pub fn set_global(
     Ok(file)
 }
 
-/// Writes `bytes` to a new file beside `file` and renames it over `file`.
+/// Writes `bytes` to a new file beside `file` and renames it over `file`. The new file keeps the
+/// old one's mode, or is private to its owner when there was none, so saving never opens a file
+/// to other users.
 fn replace(file: &Path, bytes: &[u8]) -> fast_gate_diag::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = file
         .parent()
         .ok_or_else(|| fault(file, "it has no folder"))?;
     let temp = dir.join(format!(".{GLOBAL_FILE}.{}", std::process::id()));
+    let mode = match std::fs::metadata(file) {
+        Ok(meta) => meta.permissions().mode() & 0o7777,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0o600,
+        Err(e) => return Err(fault(file, &e.to_string())),
+    };
     let write = || -> std::io::Result<()> {
         let mut out = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(mode)
             .open(&temp)?;
+        // The umask narrowed the mode at creation; set it exactly.
+        out.set_permissions(std::fs::Permissions::from_mode(mode))?;
         out.write_all(bytes)?;
         out.sync_all()?;
         std::fs::rename(&temp, file)
@@ -111,5 +122,18 @@ mod tests {
         set_global(home.path(), "tui", "theme", "dark").expect("saved");
         let text = std::fs::read_to_string(home.path().join(GLOBAL_FILE)).expect("read");
         assert_eq!(text, "[tui]\ntheme = \"dark\"\n");
+    }
+
+    #[test]
+    fn saving_keeps_the_files_mode_and_a_new_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |path: &Path| std::fs::metadata(path).expect("meta").permissions().mode() & 0o777;
+        let home = tempfile::tempdir().expect("home");
+        let file = set_global(home.path(), "tui", "theme", "blue").expect("saved");
+        assert_eq!(mode(&file), 0o600, "a new global config is private");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).expect("chmod");
+        set_global(home.path(), "tui", "theme", "green").expect("saved again");
+        assert_eq!(mode(&file), 0o640, "an existing file keeps its mode");
     }
 }

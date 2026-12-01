@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::fmt::{self, UNKNOWN};
+use crate::theme::Theme;
 use crate::widgets::{self, card, cell};
 use fast_gate_status::{QueueView, Running, Waiting};
 use ratatui::Frame;
@@ -109,9 +110,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
             "waits for",
         ],
         &[
-            Constraint::Length(6),
+            Constraint::Length(7),
             Constraint::Max(24),
-            Constraint::Max(12),
+            Constraint::Max(11),
             Constraint::Length(19),
             Constraint::Length(17),
             Constraint::Length(6),
@@ -135,7 +136,7 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
         ),
     };
     Row::new(vec![
-        Cell::from(Span::styled("● run", t.s(t.ok()))),
+        run_mark(r, t),
         Cell::from(r.project.clone()),
         Cell::from(r.target.clone()),
         Cell::from(format!("{} thr · {}", r.threads, fmt::bytes(r.memory))),
@@ -143,6 +144,16 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
         Cell::from(fmt::duration(r.running_ms)),
         Cell::from(""),
     ])
+}
+
+/// A running run's mark: green while the process that holds its lease lives. Once that process
+/// has ended the lease is stale but still holds its grant, so it is marked as a warning.
+pub fn run_mark(r: &Running, t: &Theme) -> Cell<'static> {
+    if r.holder_alive {
+        Cell::from(Span::styled("● run", t.s(t.ok())))
+    } else {
+        Cell::from(Span::styled("◌ stale", t.s(t.warn())))
+    }
 }
 
 fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {

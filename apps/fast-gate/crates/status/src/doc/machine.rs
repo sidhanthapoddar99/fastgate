@@ -37,9 +37,12 @@ pub struct Pressure {
 pub struct Share {
     /// Runs that hold a lease.
     pub runs: u32,
-    /// Runs whose slice could not be measured. While any is, the totals are unknown and the
-    /// measured sums are a floor.
+    /// Runs whose slice could not be measured, the unreadable leases included. While any is, the
+    /// totals are unknown and the measured sums are a floor.
     pub unmeasured: u32,
+    /// Leases the queue holds but could not read. Their project and use are unknown, so while
+    /// any is, every project's use is unknown too.
+    pub unreadable_leases: u32,
     pub threads_granted: u32,
     pub memory_granted: u64,
     /// The CPU every run kept busy, in threads; `None` while a run is unmeasured.

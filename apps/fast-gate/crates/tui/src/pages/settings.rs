@@ -24,9 +24,12 @@ pub fn theme_at(_: &App, at: usize) -> Option<Scheme> {
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
+    // The theme list keeps its full height, so Enter never saves a theme nobody can see; the
+    // capabilities take what is left.
+    let themes_h = u16::try_from(Scheme::ALL.len() + 3).unwrap_or(9);
     let caps_h = u16::try_from(s.capabilities.len() * 3 + 2).unwrap_or(14);
     let [caps, themes] =
-        Layout::vertical([Constraint::Length(caps_h), Constraint::Min(8)]).areas(area);
+        Layout::vertical([Constraint::Max(caps_h), Constraint::Length(themes_h)]).areas(area);
     let inner = card(f, caps, "What fast-gate can use here", t);
     let lines = capability_lines(s, app);
     widgets::text(f, inner, lines);

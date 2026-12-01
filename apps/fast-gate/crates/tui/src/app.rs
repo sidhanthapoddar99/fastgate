@@ -78,6 +78,11 @@ impl App {
     }
 
     /// The selected row of the current page, kept inside its rows.
+    /// Whether a page that shows the case lists is open, so the reader reads them.
+    pub fn shows_cases(&self) -> bool {
+        self.page == Page::Timings
+    }
+
     pub fn selected(&self) -> usize {
         let rows = self.page.rows(self);
         self.selected[self.page.index()].min(rows.saturating_sub(1))
@@ -131,7 +136,8 @@ impl App {
         }
         self.toast = None;
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Esc => self.back(),
             KeyCode::Char('?') => self.overlay = Some(Overlay::Help),
             KeyCode::Char(c @ '1'..='9') => {
                 let at = c.to_digit(10).unwrap_or(1) as usize - 1;
@@ -155,6 +161,17 @@ impl App {
             KeyCode::Char('/') if self.page == Page::History => self.searching = true,
             KeyCode::Enter => self.activate(actions),
             _ => {}
+        }
+    }
+
+    /// Esc on a page: clears the search, else the project filter. It never quits, because most
+    /// views use Esc to go back; `q` quits.
+    fn back(&mut self) {
+        if !self.search.is_empty() {
+            self.search.clear();
+            self.toast = Some(("search cleared".into(), Tone::Good));
+        } else if self.filter.take().is_some() {
+            self.toast = Some(("every project".into(), Tone::Good));
         }
     }
 

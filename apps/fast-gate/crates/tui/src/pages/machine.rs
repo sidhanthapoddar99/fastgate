@@ -4,7 +4,7 @@
 use crate::app::App;
 use crate::fmt::{self, UNKNOWN};
 use crate::widgets::{self, bar, card, pair, spark, tail};
-use fast_gate_status::{Machine, Status};
+use fast_gate_status::{Machine, Point, Share, ShareRow, Status};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -23,41 +23,72 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     widgets::text(f, inner, chart_lines(s, inner.width as usize, app));
     let inner = card(f, bottom, "fast-gate's share, per project", t);
     if let Some(share) = widgets::part(f, inner, &s.share, t) {
-        let mut lines: Vec<Line> = share
-            .projects
-            .iter()
-            .filter(|p| app.shows(&p.project))
-            .map(|p| {
-                Line::from(vec![
-                    Span::styled(format!("{:<24}", fmt::fit(&p.project, 23)), t.s_text()),
-                    Span::styled(
-                        format!(
-                            "{} · granted {} threads and {} · using {} threads and {}",
-                            fmt::count(p.runs, "run"),
-                            p.threads_granted,
-                            fmt::bytes(p.memory_granted),
-                            fmt::known(p.cpu_threads, fmt::threads),
-                            fmt::known(p.memory, fmt::bytes)
-                        ),
-                        t.s_dim(),
-                    ),
-                ])
-            })
-            .collect();
-        if lines.is_empty() {
-            lines.push(Line::styled("no fast-gate run holds a lease", t.s_dim()));
-        }
-        if share.unmeasured > 0 {
-            lines.push(Line::styled(
-                format!(
-                    "{} could not be measured, so totals are unknown; the measured part is a floor",
-                    fmt::count(share.unmeasured, "run")
-                ),
-                t.s(t.warn()),
-            ));
-        }
-        widgets::text(f, inner, lines);
+        widgets::text(f, inner, share_lines(share, app));
     }
+}
+
+/// Each project's runs, grant and use, then what makes the totals unknown.
+fn share_lines(share: &Share, app: &App) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let mut lines: Vec<Line> = share
+        .projects
+        .iter()
+        .filter(|p| app.shows(&p.project))
+        .map(|p| project_line(p, app))
+        .collect();
+    if lines.is_empty() {
+        let none = match &app.filter {
+            Some(project) => format!("no run of {project} holds a lease"),
+            None => "no fast-gate run holds a lease".to_owned(),
+        };
+        lines.push(Line::styled(none, t.s_dim()));
+    }
+    if share.unreadable_leases > 0 {
+        lines.push(Line::styled(
+            format!(
+                "{} unreadable: whose and how much is unknown, so every project's use is unknown",
+                fmt::count(share.unreadable_leases, "lease")
+            ),
+            t.s(t.warn()),
+        ));
+    }
+    // `unmeasured` counts the unreadable leases too, which have their own line above.
+    let unmeasured = share.unmeasured.saturating_sub(share.unreadable_leases);
+    if unmeasured > 0 {
+        lines.push(Line::styled(
+            format!(
+                "{} could not be measured, so totals are unknown; the measured part is a floor",
+                fmt::count(unmeasured, "run")
+            ),
+            t.s(t.warn()),
+        ));
+    }
+    lines
+}
+
+/// One project's runs, grant and use.
+fn project_line(p: &ShareRow, app: &App) -> Line<'static> {
+    let t = &app.theme;
+    let using = match (p.cpu_threads, p.memory) {
+        (None, None) => UNKNOWN.to_owned(),
+        (cpu, memory) => format!(
+            "{} threads and {}",
+            fmt::known(cpu, fmt::threads),
+            fmt::known(memory, fmt::bytes)
+        ),
+    };
+    Line::from(vec![
+        Span::styled(format!("{:<24}", fmt::fit(&p.project, 23)), t.s_text()),
+        Span::styled(
+            format!(
+                "{} · granted {} threads and {} · using {using}",
+                fmt::count(p.runs, "run"),
+                p.threads_granted,
+                fmt::bytes(p.memory_granted),
+            ),
+            t.s_dim(),
+        ),
+    ])
 }
 
 fn machine_lines(m: &Machine, s: &Status, app: &App) -> Vec<Line<'static>> {
@@ -134,16 +165,49 @@ fn facts(m: &Machine, app: &App) -> Vec<Line<'static>> {
     ]
 }
 
+/// One chart: its label, its points with a gap where a point is unknown, and its scale.
+type Series = (&'static str, Vec<Option<f64>>, Option<f64>);
+
 /// Sparklines of the machine and fast-gate over the points the document carries.
 fn chart_lines(s: &Status, width: usize, app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
     let cells = width.saturating_sub(16).max(1);
     let points = tail(&s.recent, cells);
-    let (threads, total) = s.machine.read().map_or((0.0, 0.0), |m| {
-        (f64::from(m.threads), m.memory_total as f64)
+    let mut lines = Vec::new();
+    for (label, values, top) in series(s, &points) {
+        let drawn = match top {
+            Some(top) if values.iter().any(Option::is_some) => {
+                Span::styled(spark(&values, top), t.s_accent())
+            }
+            _ => Span::styled(UNKNOWN, t.s_faint()),
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{label:<15}"), t.s_dim()),
+            drawn,
+        ]));
+        lines.push(Line::default());
+    }
+    let span = points.first().map(|p| fmt::ago(p.at_ms, s.at_ms));
+    lines.push(Line::styled(
+        format!(
+            "{} points, the oldest {}; each one is a look",
+            points.len(),
+            span.unwrap_or_else(|| "now".into())
+        ),
+        t.s_faint(),
+    ));
+    lines
+}
+
+/// The four charts. With the machine unknown there is no scale, so no point is drawn rather
+/// than a flat line.
+fn series(s: &Status, points: &[Point]) -> [Series; 4] {
+    let (threads, total) = s.machine.read().map_or((None, None), |m| {
+        (Some(f64::from(m.threads)), Some(m.memory_total as f64))
     });
-    let used = |avail: Option<u64>| avail.map(|a| (total - a as f64).max(0.0));
-    let series: [(&str, Vec<Option<f64>>, f64); 4] = [
+    let used = |avail: Option<u64>| Some((total? - avail? as f64).max(0.0));
+    let bytes = |m: Option<u64>| m.map(|m| m as f64);
+    [
         (
             "CPU busy",
             points.iter().map(|p| p.busy_threads).collect(),
@@ -161,29 +225,8 @@ fn chart_lines(s: &Status, width: usize, app: &App) -> Vec<Line<'static>> {
         ),
         (
             "fast-gate mem",
-            points
-                .iter()
-                .map(|p| p.fast_gate_memory.map(|m| m as f64))
-                .collect(),
+            points.iter().map(|p| bytes(p.fast_gate_memory)).collect(),
             total,
         ),
-    ];
-    let mut lines = Vec::new();
-    for (label, values, top) in series {
-        lines.push(Line::from(vec![
-            Span::styled(format!("{label:<15}"), t.s_dim()),
-            Span::styled(spark(&values, top), t.s_accent()),
-        ]));
-        lines.push(Line::default());
-    }
-    let span = points.first().map(|p| fmt::ago(p.at_ms, s.at_ms));
-    lines.push(Line::styled(
-        format!(
-            "{} points, the oldest {}; each one is a look",
-            points.len(),
-            span.unwrap_or_else(|| "now".into())
-        ),
-        t.s_faint(),
-    ));
-    lines
+    ]
 }

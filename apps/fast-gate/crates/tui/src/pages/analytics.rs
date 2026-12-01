@@ -4,7 +4,7 @@
 use crate::app::App;
 use crate::fmt;
 use crate::widgets::{self, bar, card, cell, spark, tail};
-use fast_gate_status::{Analytics, ProjectStats};
+use fast_gate_status::{Analytics, ProjectStats, WorktreeBuild};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -30,7 +30,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let [top, bottom] = Layout::vertical([Constraint::Min(6), Constraint::Length(10)]).areas(area);
-    let inner = card(f, top, "Projects", t);
+    // Runs and times count the newest runs on the machine, hits every hit the store kept, so the
+    // title says which window each column reads.
+    let title = format!(
+        "Projects · runs and times: the newest {} on this machine · hits: all time",
+        fast_gate_status::HISTORY_RUNS
+    );
+    let inner = card(f, top, &title, t);
     let Some(a) = widgets::part(f, inner, &s.analytics, t) else {
         return;
     };
@@ -88,27 +94,34 @@ fn builds(f: &mut Frame, area: Rect, a: &Analytics, app: &App) {
         t.s_dim(),
     )];
     let width = (area.width as usize).saturating_sub(62).max(8);
-    for w in b
+    let shown: Vec<_> = b
         .worktrees
         .iter()
         .filter(|w| w.project.as_deref().is_none_or(|p| app.shows(p)))
-        .take(area.height.saturating_sub(2) as usize)
-    {
-        let pct = w.bytes.and_then(|n| fmt::pct(n as f64, b.bytes as f64));
-        let mut spans = vec![Span::styled(
-            format!("{:<22}", fmt::fit(&fmt::folder(&w.worktree), 22)),
-            t.s_text(),
-        )];
-        spans.extend(bar(t, pct, width));
-        spans.push(Span::styled(
+        .collect();
+    // One row for the summary; when they do not all fit, the last row says how many are left.
+    let room = (area.height as usize).saturating_sub(1);
+    let fits = if shown.len() > room {
+        room.saturating_sub(1)
+    } else {
+        shown.len()
+    };
+    lines.extend(
+        shown[..fits]
+            .iter()
+            .map(|w| worktree_line(w, b.bytes, width, app)),
+    );
+    if fits < shown.len() {
+        let rest = &shown[fits..];
+        let bytes: u64 = rest.iter().filter_map(|w| w.bytes).sum();
+        lines.push(Line::styled(
             format!(
-                " {:>10}  {}",
-                fmt::known(w.bytes, fmt::bytes),
-                fmt::fit(w.project.as_deref().unwrap_or(""), 26)
+                "+{} more, {}",
+                fmt::count(u32::try_from(rest.len()).unwrap_or(u32::MAX), "worktree"),
+                fmt::bytes(bytes)
             ),
-            t.s_dim(),
+            t.s_faint(),
         ));
-        lines.push(Line::from(spans));
     }
     lines.extend(
         b.unknown
@@ -116,6 +129,26 @@ fn builds(f: &mut Frame, area: Rect, a: &Analytics, app: &App) {
             .map(|u| Line::styled(u.clone(), t.s_faint())),
     );
     widgets::text(f, area, lines);
+}
+
+/// One worktree's build disk, against the whole.
+fn worktree_line(w: &WorktreeBuild, total: u64, width: usize, app: &App) -> Line<'static> {
+    let t = &app.theme;
+    let pct = w.bytes.and_then(|n| fmt::pct(n as f64, total as f64));
+    let mut spans = vec![Span::styled(
+        format!("{:<22}", fmt::fit(&fmt::folder(&w.worktree), 22)),
+        t.s_text(),
+    )];
+    spans.extend(bar(t, pct, width));
+    spans.push(Span::styled(
+        format!(
+            " {:>10}  {}",
+            fmt::known(w.bytes, fmt::bytes),
+            fmt::fit(w.project.as_deref().unwrap_or(""), 26)
+        ),
+        t.s_dim(),
+    ));
+    Line::from(spans)
 }
 
 /// One project: its runs, their trend, its cache hits and its use now.
@@ -136,15 +169,16 @@ fn project_row(p: &ProjectStats, app: &App) -> Row<'static> {
         ])),
         cell(none_yet(p, fmt::known(p.median_run_ms, fmt::duration)), t),
         Cell::from(Span::styled(spark(&trend, top), t.s_accent())),
-        cell(none_yet(p, fmt::known(p.cache_hits, |n| n.to_string())), t),
-        cell(none_yet(p, fmt::known(p.saved_ms, fmt::duration)), t),
+        // Hits are counted over all time, so a project with no recent run still shows its own.
+        cell(fmt::known(p.cache_hits, |n| n.to_string()), t),
+        cell(fmt::known(p.saved_ms, fmt::duration), t),
         cell(fmt::known(p.cpu_threads, fmt::threads), t),
         cell(fmt::known(p.memory, fmt::bytes), t),
     ])
 }
 
-/// A project with no finished run in the store has no times or hits to show: a dash, because
-/// nothing failed to be read.
+/// A project with no run among the newest has no time to show: a dash, because nothing failed to
+/// be read.
 fn none_yet(p: &ProjectStats, value: String) -> String {
     if p.runs == 0 { "–".to_owned() } else { value }
 }

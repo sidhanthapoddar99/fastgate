@@ -1,9 +1,11 @@
 //! `fast-gate tui`: the live view, a full-screen view of the machine status document. Bare
-//! `fast-gate` opens it too when stdin and stdout are a terminal. `fast-gate tui theme`: its
+//! `fast-gate` opens it too for a person who typed it at a terminal. `fast-gate tui theme`: its
 //! colour theme, saved in the global config.
 
-use super::load_args::{CONFIG_VARS, HOME_VAR, process_options};
-use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use super::load_args::{
+    BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, process_options,
+};
+use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as code};
@@ -35,6 +37,14 @@ pub const SPEC: Spec = Spec {
                 does: "Exit 3: stdin and stdout are not a terminal, so the view cannot open",
             }],
             related: &["status --machine", "queue"],
+            env: Some(&[
+                HOME_VAR,
+                CONFIG_VAR,
+                CONFIG_DIR_VAR,
+                TIER_VAR,
+                BUDGET_VAR,
+                NO_TUI_VAR,
+            ]),
             ..Doc::EMPTY
         },
         Doc {
@@ -59,7 +69,17 @@ pub const SPEC: Spec = Spec {
             ..Doc::EMPTY
         },
     ],
-    env: CONFIG_VARS,
+    env: &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR],
+};
+
+/// Set to anything but empty or `0`, bare `fast-gate` prints its help and never opens the view.
+pub const NO_TUI_ENV: &str = "FASTGATE_NO_TUI";
+
+pub const NO_TUI_VAR: EnvVar = EnvVar {
+    name: NO_TUI_ENV,
+    meaning: "set to 1, bare `fast-gate` prints its help instead of opening the live view, as an \
+              agent whose shell is a terminal needs; `fast-gate tui` still opens it",
+    default: None,
 };
 
 const KEYS: &str = "Pages: 1 Now, 2 Live queue, 3 Machine, 4 History, 5 Timings, 6 Analytics, \
@@ -117,6 +137,33 @@ pub fn here(json: bool) -> bool {
     )
 }
 
+/// Whether bare `fast-gate` opens the view: a person typed it at a prompt. That needs a terminal
+/// on stdin and stdout, no opt-out, and this process leading the terminal's foreground job. An
+/// interactive shell gives each command typed at its prompt a process group of its own and hands
+/// it the terminal; a command a script runs stays in the script's group, so a script's empty
+/// command never opens the view.
+pub fn invited(json: bool) -> bool {
+    here(json)
+        && !opted_out(std::env::var_os(NO_TUI_ENV).as_deref())
+        && leads(
+            rustix::process::getpid().as_raw_nonzero().get(),
+            rustix::process::getpgrp().as_raw_nonzero().get(),
+            rustix::termios::tcgetpgrp(std::io::stdin())
+                .ok()
+                .map(|group| group.as_raw_nonzero().get()),
+        )
+}
+
+/// Whether `FASTGATE_NO_TUI` turns the view off.
+pub fn opted_out(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Whether process `pid`, in group `group`, leads the terminal's foreground group `foreground`.
+pub fn leads(pid: i32, group: i32, foreground: Option<i32>) -> bool {
+    pid == group && foreground == Some(group)
+}
+
 /// Opens the view until the person quits.
 pub fn open(json: bool) -> Result<Outcome, Failure> {
     if !here(json) {
@@ -142,6 +189,8 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
         config: Some(options),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         disk: Disk::Background,
+        // Read while the Timings page shows them; the view asks.
+        cases: false,
     }));
     fast_gate_tui::run(source, &Local { located }, scheme).map_err(|e| {
         Diagnostic::error(&code::TERMINAL, format!("the live view could not use the terminal: {e}"))
@@ -198,6 +247,9 @@ impl fast_gate_tui::Source for Live {
     fn refresh(&mut self) {
         self.0.refresh_all();
     }
+    fn want_cases(&mut self, wanted: bool) {
+        self.0.want_cases(wanted);
+    }
 }
 
 /// What the view may ask: a log's end, and the same theme save `tui theme` does.
@@ -206,8 +258,23 @@ struct Local {
 }
 
 impl fast_gate_tui::Actions for Local {
+    /// Reads on a thread of its own and waits at most [`LOG_WAIT`], so a log on a stalled disk
+    /// cannot freeze the view; a read that never ends leaves only that thread behind.
     fn log(&self, path: &Path, max: usize) -> Result<String, String> {
-        tail(path, max).map_err(|e| format!("{} could not be read: {e}", path.display()))
+        let owned = path.to_owned();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("fast-gate-log".into())
+            .spawn(move || drop(send.send(tail(&owned, max))))
+            .map_err(|e| format!("the log could not be read: {e}"))?;
+        match receive.recv_timeout(LOG_WAIT) {
+            Ok(read) => read.map_err(|e| format!("{} could not be read: {e}", path.display())),
+            Err(_) => Err(format!(
+                "{} gave nothing within {} s; its disk may be stalled",
+                path.display(),
+                LOG_WAIT.as_secs()
+            )),
+        }
     }
 
     fn save_theme(&self, scheme: Scheme) -> Result<String, String> {
@@ -218,10 +285,20 @@ impl fast_gate_tui::Actions for Local {
     }
 }
 
-/// The last `max` bytes of a file, from the first whole line in them.
+/// How long the view waits for a run's log.
+const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The last `max` bytes of a regular file, from the first whole line in them. It never follows a
+/// link and never waits on a pipe, because the path comes from the store.
 fn tail(path: &Path, max: usize) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let mut file = std::fs::File::from(rustix::fs::open(path, flags | OFlags::CLOEXEC, Mode::empty())?);
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::other("it is not a regular file"));
+    }
+    let len = meta.len();
     let start = len.saturating_sub(max as u64);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::with_capacity(max);
@@ -243,6 +320,40 @@ mod tests {
         assert!(!can_open(true, true, true), "--json wants a document");
         assert!(!can_open(false, false, true), "no keys can reach it");
         assert!(!can_open(false, true, false), "its output goes to a pipe or a file");
+    }
+
+    #[test]
+    fn bare_fast_gate_opens_the_view_only_for_the_terminals_foreground_job() {
+        assert!(leads(40, 40, Some(40)), "a command typed at an interactive prompt");
+        assert!(!leads(41, 40, Some(40)), "a command a script runs, in the script's group");
+        assert!(!leads(40, 40, Some(39)), "a job in the background");
+        assert!(!leads(40, 40, None), "a terminal that is not its controlling terminal");
+    }
+
+    #[test]
+    fn fastgate_no_tui_turns_the_view_off_unless_empty_or_zero() {
+        use std::ffi::OsStr;
+        assert!(opted_out(Some(OsStr::new("1"))));
+        assert!(opted_out(Some(OsStr::new("yes"))));
+        assert!(!opted_out(Some(OsStr::new("0"))));
+        assert!(!opted_out(Some(OsStr::new(""))));
+        assert!(!opted_out(None));
+    }
+
+    #[test]
+    fn a_log_that_is_a_link_or_a_pipe_is_refused_without_waiting() {
+        use rustix::fs::{FileType, Mode};
+        let dir = tempfile::tempdir().expect("a folder");
+        let real = dir.path().join("real.log");
+        std::fs::write(&real, "secret\n").expect("write");
+        let link = dir.path().join("t.log");
+        std::os::unix::fs::symlink(&real, &link).expect("a link");
+        assert!(tail(&link, 100).is_err(), "a link is not followed");
+        let pipe = dir.path().join("p.log");
+        rustix::fs::mknodat(rustix::fs::CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0)
+            .expect("a pipe");
+        let refused = tail(&pipe, 100).expect_err("a pipe is not a log");
+        assert!(refused.to_string().contains("not a regular file"), "{refused}");
     }
 
     #[test]

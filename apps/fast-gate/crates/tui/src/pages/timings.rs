@@ -70,10 +70,19 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     );
     let [slow, slower] =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(bottom);
-    let inner = card(f, slow, "Slowest cases", t);
-    widgets::text(f, inner, cases(&x.slowest_cases, app, false, inner.width));
+    let age = x
+        .cases
+        .read()
+        .map(|lists| format!(" · read {}", fmt::ago(lists.read_at_ms, app.now_ms)))
+        .unwrap_or_default();
+    let inner = card(f, slow, &format!("Slowest cases{age}"), t);
+    if let Some(lists) = widgets::part(f, inner, &x.cases, t) {
+        widgets::text(f, inner, cases(&lists.slowest, app, false, inner.width));
+    }
     let inner = card(f, slower, "Getting slower (newest against median)", t);
-    widgets::text(f, inner, cases(&x.slowing_cases, app, true, inner.width));
+    if let Some(lists) = widgets::part(f, inner, &x.cases, t) {
+        widgets::text(f, inner, cases(&lists.slowing, app, true, inner.width));
+    }
 }
 
 /// Red when the newest time is over a fifth above the median, green when under it.

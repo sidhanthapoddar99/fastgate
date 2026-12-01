@@ -176,6 +176,93 @@ fn a_masked_value_is_drawn_masked() {
 }
 
 #[test]
+fn a_lease_whose_holder_ended_is_drawn_stale_not_running() {
+    let mut status = fixture();
+    if let Part::Read(q) = &mut status.queue {
+        q.running[0].holder_alive = false;
+    }
+    let a = app(status);
+    let text = screen(&a, W, H);
+    assert!(text.contains("◌ stale  studio-3c1d2e4f5a6b"), "{text}");
+    assert!(text.contains("● run    fast-gate-77ab01cd23ef"), "{text}");
+    assert!(text.contains("1 stale lease"), "{text}");
+}
+
+#[test]
+fn an_unreadable_lease_is_named_and_no_project_reads_as_idle() {
+    let mut status = fixture();
+    if let Part::Read(share) = &mut status.share {
+        share.unreadable_leases = 1;
+        share.unmeasured += 1;
+        for p in &mut share.projects {
+            (p.cpu_threads, p.memory) = (None, None);
+        }
+    }
+    let mut a = app(status);
+    assert!(screen(&a, W, H).contains("1 unreadable lease"));
+    a.page = Page::Machine;
+    let text = screen(&a, W, H);
+    assert!(text.contains("1 lease unreadable"), "{text}");
+    assert!(text.contains("1 run could not be measured"), "{text}");
+    assert!(!text.contains("using 0"), "{text}");
+}
+
+#[test]
+fn a_filter_that_hides_every_share_says_so_for_that_project() {
+    let mut a = app(fixture());
+    a.page = Page::Machine;
+    a.filter = Some("billing".into());
+    let text = screen(&a, W, H);
+    assert!(text.contains("no run of billing holds a lease"), "{text}");
+}
+
+#[test]
+fn a_document_the_reader_stopped_sending_is_marked_stale() {
+    let mut a = app(fixture());
+    assert!(!screen(&a, W, H).contains("stale ·"));
+    a.now_ms += 9_000;
+    assert!(screen(&a, W, H).contains("stale · updated"));
+}
+
+#[test]
+fn charts_with_no_scale_say_unknown_instead_of_a_flat_line() {
+    // Earlier points were read, but the machine's size no longer is, so nothing gives the scale.
+    let mut status = fixture();
+    status.machine = Part::Unknown {
+        why: "/proc/meminfo could not be read".into(),
+    };
+    let mut a = app(status);
+    a.page = Page::Machine;
+    let text = screen(&a, W, H);
+    assert!(text.contains("CPU busy       unknown"), "{text}");
+    assert!(text.contains("memory used    unknown"), "{text}");
+}
+
+#[test]
+fn at_the_smallest_size_settings_still_shows_the_themes_enter_saves() {
+    let mut a = app(fixture());
+    a.page = Page::Settings;
+    let text = screen(&a, 80, 20);
+    assert!(text.contains("violet"), "{text}");
+    assert!(text.contains("terminal"), "{text}");
+}
+
+#[test]
+fn esc_clears_the_search_then_the_filter_and_never_quits() {
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    a.page = Page::History;
+    a.search = "billing".into();
+    a.filter = Some("studio-3c1d2e4f5a6b".into());
+    press(&mut a, &fake, KeyCode::Esc);
+    assert_eq!((a.search.as_str(), a.filter.is_some()), ("", true));
+    press(&mut a, &fake, KeyCode::Esc);
+    assert!(a.filter.is_none());
+    press(&mut a, &fake, KeyCode::Esc);
+    assert!(!a.quit, "Esc goes back; q quits");
+}
+
+#[test]
 fn keys_move_between_pages_and_rows() {
     let fake = Fake::default();
     let mut a = app(fixture());

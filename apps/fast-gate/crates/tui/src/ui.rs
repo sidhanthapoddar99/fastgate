@@ -70,9 +70,16 @@ fn header(f: &mut Frame, area: Rect, app: &App) {
             if let Some(host) = &s.host {
                 left.push(Span::styled(format!("  ·  {host}"), t.s_dim()));
             }
-            format!("updated {}", fmt::ago(s.at_ms, app.now_ms))
+            let updated = format!("updated {}", fmt::ago(s.at_ms, app.now_ms));
+            // A new document comes every second; one much older means the reader is stuck, and
+            // every number on the page is that old.
+            if app.now_ms.saturating_sub(s.at_ms) > STALE_MS {
+                Span::styled(format!("stale · {updated}"), t.s(t.warn()))
+            } else {
+                Span::styled(updated, t.s_dim())
+            }
         }
-        None => "reading…".to_owned(),
+        None => Span::styled("reading…", t.s_dim()),
     };
     if let Some(project) = &app.filter {
         left.push(Span::styled(
@@ -81,11 +88,11 @@ fn header(f: &mut Frame, area: Rect, app: &App) {
         ));
     }
     f.render_widget(Paragraph::new(Line::from(left)), row);
-    f.render_widget(
-        Paragraph::new(Span::styled(right, t.s_dim())).alignment(Alignment::Right),
-        row,
-    );
+    f.render_widget(Paragraph::new(right).alignment(Alignment::Right), row);
 }
+
+/// A document older than this is drawn as stale.
+const STALE_MS: u64 = 3_000;
 
 fn sidebar(f: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
@@ -106,27 +113,26 @@ fn sidebar(f: &mut Frame, area: Rect, app: &App) {
             t.s_dim()
         };
         let badge = badge(app, page);
-        let tail = badge.as_ref().map_or(0, |(b, _)| b.chars().count() + 1) + 2;
-        let label = fmt::fit(
-            page.title(),
-            (inner.width as usize).saturating_sub(2 + tail),
-        );
-        let width = (inner.width as usize).saturating_sub(2 + tail);
+        let bg = style.bg.unwrap_or(t.panel());
+        // The hotkey leads and the count sits at the right edge, so the two never read as one
+        // number.
+        let tail = badge.as_ref().map_or(0, |(b, _)| b.chars().count() + 1);
+        let width = (inner.width as usize).saturating_sub(5 + tail);
+        let label = fmt::fit(page.title(), width);
         let mut spans = vec![
             Span::styled(if current { "▌" } else { " " }, t.s_accent()),
-            Span::styled(format!(" {label:<width$}"), style),
+            Span::styled(
+                format!(" {} ", page.hotkey()),
+                Style::default().fg(t.faint()).bg(bg),
+            ),
+            Span::styled(format!("{label:<width$}"), style),
         ];
-        let bg = style.bg.unwrap_or(t.panel());
         if let Some((text, color)) = badge {
             spans.push(Span::styled(
-                format!("{text} "),
+                format!(" {text}"),
                 Style::default().fg(color).bg(bg),
             ));
         }
-        spans.push(Span::styled(
-            format!("{:>2}", page.hotkey()),
-            Style::default().fg(t.faint()).bg(bg),
-        ));
         f.render_widget(
             Paragraph::new(Line::from(spans)).style(Style::default().bg(bg)),
             rect,
@@ -151,7 +157,8 @@ fn badge(app: &App, page: Page) -> Option<(String, ratatui::style::Color)> {
             let off = s
                 .capabilities
                 .iter()
-                .filter(|c| c.state != fast_gate_status::Switch::On)
+                // Only a capability known to be off: an unknown one is not something to turn on.
+                .filter(|c| c.state == fast_gate_status::Switch::Off)
                 .count();
             (off > 0).then(|| (off.to_string(), t.warn()))
         }

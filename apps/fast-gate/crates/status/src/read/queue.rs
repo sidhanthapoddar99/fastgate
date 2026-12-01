@@ -1,8 +1,9 @@
 //! The queue and fast-gate's share, read without the admission lock.
 
+use super::count;
 use crate::doc::{Budget, Damaged, Part, QueueView, Running, Share, ShareRow, Waiting};
 use fast_gate_queue::view::{Containment, Snapshot};
-use fast_gate_queue::{Class, CpuWindow, Limits, Priority, Queue, Store};
+use fast_gate_queue::{Class, CpuWindow, DiskProbes, Limits, Priority, Queue, Store};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -11,6 +12,8 @@ use std::path::Path;
 #[derive(Default)]
 pub struct QueueReader {
     queue: Option<Queue>,
+    /// Kept between looks, so a stalled mount holds one probe, not one per second.
+    disk: DiskProbes,
 }
 
 /// What one look at the queue gives: the queue, the share, and the machine's busy threads.
@@ -29,32 +32,23 @@ impl QueueReader {
         window: &mut CpuWindow,
         usual: &dyn Fn(&str, &str) -> Option<u64>,
     ) -> Look {
-        let snapshot = match self.open(queue_dir, limits) {
-            Ok(Some(queue)) => queue.glimpse(window).map_err(|d| d.cause.clone()),
+        let snapshot = match open(&mut self.queue, queue_dir, limits) {
+            Ok(Some(queue)) => queue
+                .glimpse(window, &self.disk)
+                .map_err(|d| d.cause.clone()),
             Ok(None) => {
                 return Look {
                     queue: Part::None {
                         why: "no queue yet: no run has used it on this machine".into(),
                     },
-                    share: Part::Read(share(&[])),
+                    share: Part::Read(share(&[], 0)),
                     busy_threads: window.machine().map_err(|d| d.cause.clone()),
                 };
             }
             Err(why) => Err(why),
         };
         match snapshot {
-            Ok(snap) => {
-                let rows: Vec<Running> = snap
-                    .running
-                    .iter()
-                    .map(|r| running(r, usual(&r.project, &r.target)))
-                    .collect();
-                Look {
-                    share: Part::Read(share(&rows)),
-                    busy_threads: Ok(snap.machine.busy_threads),
-                    queue: Part::Read(view(&snap, rows)),
-                }
-            }
+            Ok(snap) => seen(&snap, usual),
             Err(why) => {
                 // A queue that was replaced is opened again at the next tick.
                 self.queue = None;
@@ -66,15 +60,39 @@ impl QueueReader {
             }
         }
     }
+}
 
-    fn open(&mut self, dir: &Path, limits: &Limits) -> Result<Option<&Queue>, String> {
-        if self.queue.is_none() {
-            self.queue = Store::existing(dir)
-                .map_err(|d| d.cause.clone())?
-                .map(|store| Queue::new(store, *limits));
-        }
-        Ok(self.queue.as_ref())
+/// What one glimpse of the queue shows, each run with its target's name and usual time.
+fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>) -> Look {
+    let rows: Vec<Running> = snap
+        .running
+        .iter()
+        .map(|r| {
+            let named = super::label::named(&r.target);
+            let usual_ms = named.timed.as_deref().and_then(|t| usual(&r.project, t));
+            running(r, named.shown, usual_ms)
+        })
+        .collect();
+    let unreadable = snap.damaged.iter().filter(|d| d.lease).count();
+    Look {
+        share: Part::Read(share(&rows, count(unreadable))),
+        busy_threads: Ok(snap.machine.busy_threads),
+        queue: Part::Read(view(snap, rows)),
     }
+}
+
+/// The queue kept in `slot`, opened when there is none yet.
+fn open<'q>(
+    slot: &'q mut Option<Queue>,
+    dir: &Path,
+    limits: &Limits,
+) -> Result<Option<&'q Queue>, String> {
+    if slot.is_none() {
+        *slot = Store::existing(dir)
+            .map_err(|d| d.cause.clone())?
+            .map(|store| Queue::new(store, *limits));
+    }
+    Ok(slot.as_ref())
 }
 
 fn view(s: &Snapshot, running: Vec<Running>) -> QueueView {
@@ -111,7 +129,7 @@ fn view(s: &Snapshot, running: Vec<Running>) -> QueueView {
     }
 }
 
-fn running(r: &fast_gate_queue::view::Running, usual_ms: Option<u64>) -> Running {
+fn running(r: &fast_gate_queue::view::Running, target: String, usual_ms: Option<u64>) -> Running {
     let note = [r.disk_start_block.clone(), r.group_uncertainty.clone()]
         .into_iter()
         .flatten()
@@ -120,7 +138,7 @@ fn running(r: &fast_gate_queue::view::Running, usual_ms: Option<u64>) -> Running
         run: r.run.to_string(),
         project: r.project.clone(),
         worktree: r.worktree.clone(),
-        target: r.target.clone(),
+        target,
         class: class(r.class).into(),
         priority: priority(r.priority).into(),
         threads: r.threads,
@@ -140,7 +158,7 @@ fn waiting(w: &fast_gate_queue::view::Waiting) -> Waiting {
         run: w.run.to_string(),
         project: w.project.clone(),
         worktree: w.worktree.clone(),
-        target: w.target.clone(),
+        target: super::label::named(&w.target).shown,
         class: class(w.class).into(),
         priority: priority(w.priority).into(),
         threads_min: w.threads_min,
@@ -175,21 +193,24 @@ fn priority(p: Priority) -> &'static str {
 }
 
 /// fast-gate's share: the sums over the runs, whole and per project. A sum over a run whose slice
-/// could not be measured is unknown, so only the measured part is given as a floor.
-pub fn share(rows: &[Running]) -> Share {
+/// could not be measured is unknown, so only the measured part is given as a floor. An unreadable
+/// lease belongs to no known project, so while one exists every project's use is unknown.
+pub fn share(rows: &[Running], unreadable_leases: u32) -> Share {
     let mut projects: BTreeMap<&str, Vec<&Running>> = BTreeMap::new();
     for r in rows {
         projects.entry(&r.project).or_default().push(r);
     }
     let all: Vec<&Running> = rows.iter().collect();
     let (cpu, memory, unmeasured, cpu_measured, memory_measured) = sums(&all);
+    let whole = unreadable_leases == 0;
     Share {
         runs: count(all.len()),
-        unmeasured,
+        unmeasured: unmeasured.saturating_add(unreadable_leases),
+        unreadable_leases,
         threads_granted: all.iter().map(|r| r.threads).sum(),
         memory_granted: all.iter().map(|r| r.memory).sum(),
-        cpu_threads: cpu,
-        memory,
+        cpu_threads: cpu.filter(|_| whole),
+        memory: memory.filter(|_| whole),
         cpu_threads_measured: cpu_measured,
         memory_measured,
         projects: projects
@@ -201,8 +222,8 @@ pub fn share(rows: &[Running]) -> Share {
                     runs: count(runs.len()),
                     threads_granted: runs.iter().map(|r| r.threads).sum(),
                     memory_granted: runs.iter().map(|r| r.memory).sum(),
-                    cpu_threads,
-                    memory,
+                    cpu_threads: cpu_threads.filter(|_| whole),
+                    memory: memory.filter(|_| whole),
                 }
             })
             .collect(),
@@ -230,10 +251,6 @@ fn sums(runs: &[&Running]) -> Sums {
         cpu_measured,
         memory_measured,
     )
-}
-
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
@@ -268,7 +285,7 @@ mod tests {
             running("b", None, None),
             running("a", Some(1.0), Some(50)),
         ];
-        let s = share(&rows);
+        let s = share(&rows, 0);
         assert_eq!((s.runs, s.unmeasured), (3, 1));
         assert_eq!((s.cpu_threads, s.memory), (None, None));
         assert_eq!((s.cpu_threads_measured, s.memory_measured), (3.5, 150));
@@ -284,7 +301,7 @@ mod tests {
 
     #[test]
     fn no_runs_is_a_measured_zero() {
-        let s = share(&[]);
+        let s = share(&[], 0);
         assert_eq!(
             (s.cpu_threads, s.memory, s.unmeasured),
             (Some(0.0), Some(0), 0)
@@ -292,5 +309,19 @@ mod tests {
         // An empty float sum is -0.0, which a document would write as "-0.0".
         assert!(s.cpu_threads_measured.is_sign_positive());
         assert_eq!(serde_json::to_string(&s.cpu_threads).unwrap(), "0.0");
+    }
+
+    #[test]
+    fn an_unreadable_lease_makes_every_total_unknown_and_keeps_the_floor() {
+        let rows = [running("a", Some(2.0), Some(100))];
+        let s = share(&rows, 1);
+        assert_eq!((s.runs, s.unmeasured, s.unreadable_leases), (1, 1, 1));
+        assert_eq!((s.cpu_threads, s.memory), (None, None));
+        assert_eq!((s.cpu_threads_measured, s.memory_measured), (2.0, 100));
+        // The unreadable lease could be project a's, so a's sum is a floor too.
+        assert_eq!(
+            (s.projects[0].cpu_threads, s.projects[0].memory),
+            (None, None)
+        );
     }
 }

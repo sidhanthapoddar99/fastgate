@@ -16,34 +16,46 @@ pub fn read() -> Vec<Capability> {
 }
 
 fn containment() -> Capability {
-    let on = fast_gate_queue::scope::available();
+    let (state, detail) = match fast_gate_queue::scope::state() {
+        Ok(true) => (
+            Switch::On,
+            "each run's processes live in a scope of their own, measured by its cgroup".to_owned(),
+        ),
+        Ok(false) => (
+            Switch::Off,
+            "no systemd user manager or `systemd-run`: runs live in process groups, and their \
+             CPU and memory are not measured"
+                .to_owned(),
+        ),
+        Err(why) => (Switch::Unknown, why),
+    };
     Capability {
         name: "systemd-scopes".into(),
         title: "Runs in systemd user scopes".into(),
-        state: if on { Switch::On } else { Switch::Off },
-        detail: if on {
-            "each run's processes live in a scope of their own, measured by its cgroup".into()
-        } else {
-            "no systemd user manager or `systemd-run`: runs live in process groups, and their \
-             CPU and memory are not measured"
-                .into()
-        },
+        state,
+        detail,
         enable: None,
     }
 }
 
 fn io_accounting() -> Capability {
-    let on = fast_gate_process::process::scope::io_available();
+    let (state, detail) = match fast_gate_process::process::scope::io_state() {
+        Ok(true) => (
+            Switch::On,
+            "measured from the cgroup's `io.stat`".to_owned(),
+        ),
+        Ok(false) => (
+            Switch::Off,
+            "the user manager does not expose `io`: measured with the per-tree counter".to_owned(),
+        ),
+        Err(why) => (Switch::Unknown, why),
+    };
     Capability {
         name: "io-accounting".into(),
         title: "Bytes written, from the cgroup".into(),
-        state: if on { Switch::On } else { Switch::Off },
-        detail: if on {
-            "measured from the cgroup's `io.stat`".into()
-        } else {
-            "the user manager does not expose `io`: measured with the per-tree counter".into()
-        },
-        enable: (!on).then(|| "fast-gate doctor --fix io-accounting".into()),
+        enable: (state == Switch::Off).then(|| "fast-gate doctor --fix io-accounting".into()),
+        state,
+        detail,
     }
 }
 

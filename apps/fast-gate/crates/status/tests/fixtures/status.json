@@ -113,6 +113,7 @@
   "state": "read",
   "runs": 2,
   "unmeasured": 1,
+  "unreadable_leases": 0,
   "threads_granted": 15,
   "memory_granted": 23622320128,
   "cpu_threads": null,
@@ -265,43 +266,47 @@
     "p95_ms": 99000
    }
   ],
-  "slowest_cases": [
-   {
-    "project": "studio-3c1d2e4f5a6b",
-    "target": "api",
-    "case_id": "sync::replays_a_day_of_events",
-    "runs": 50,
-    "last_ms": 31200,
-    "previous_ms": 30900,
-    "p50_ms": 30500,
-    "p95_ms": 33800,
-    "last_status": "passed"
-   },
-   {
-    "project": "fast-gate-77ab01cd23ef",
-    "target": "fast-gate",
-    "case_id": "queue::launch::a_cancel_ends_the_whole_tree",
-    "runs": 24,
-    "last_ms": 18800,
-    "previous_ms": 18100,
-    "p50_ms": 18300,
-    "p95_ms": 19900,
-    "last_status": "passed"
-   }
-  ],
-  "slowing_cases": [
-   {
-    "project": "studio-3c1d2e4f5a6b",
-    "target": "web",
-    "case_id": "editor renders a long page",
-    "runs": 50,
-    "last_ms": 9100,
-    "previous_ms": 5200,
-    "p50_ms": 5000,
-    "p95_ms": 6100,
-    "last_status": "passed"
-   }
-  ]
+  "cases": {
+   "state": "read",
+   "read_at_ms": 1764590398000,
+   "slowest": [
+    {
+     "project": "studio-3c1d2e4f5a6b",
+     "target": "api",
+     "case_id": "sync::replays_a_day_of_events",
+     "runs": 50,
+     "last_ms": 31200,
+     "previous_ms": 30900,
+     "p50_ms": 30500,
+     "p95_ms": 33800,
+     "last_status": "passed"
+    },
+    {
+     "project": "fast-gate-77ab01cd23ef",
+     "target": "fast-gate",
+     "case_id": "queue::launch::a_cancel_ends_the_whole_tree",
+     "runs": 24,
+     "last_ms": 18800,
+     "previous_ms": 18100,
+     "p50_ms": 18300,
+     "p95_ms": 19900,
+     "last_status": "passed"
+    }
+   ],
+   "slowing": [
+    {
+     "project": "studio-3c1d2e4f5a6b",
+     "target": "web",
+     "case_id": "editor renders a long page",
+     "runs": 50,
+     "last_ms": 9100,
+     "previous_ms": 5200,
+     "p50_ms": 5000,
+     "p95_ms": 6100,
+     "last_status": "passed"
+    }
+   ]
+  }
  },
  "analytics": {
   "state": "read",

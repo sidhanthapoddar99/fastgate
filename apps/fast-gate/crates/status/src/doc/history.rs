@@ -51,10 +51,19 @@ pub struct CaseFailure {
 pub struct Timings {
     /// Every target with a full run, slowest newest time first.
     pub targets: Vec<TargetTimes>,
+    /// The case lists, read on a clock of their own: one read walks every case row the store
+    /// keeps, so a live view reads them only while they are shown.
+    pub cases: super::Part<CaseLists>,
+    pub read_at_ms: u64,
+}
+
+/// The slowest cases and the ones getting slower, across every project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaseLists {
     /// The slowest cases, by their newest time.
-    pub slowest_cases: Vec<CaseTimes>,
+    pub slowest: Vec<CaseTimes>,
     /// The cases whose newest time grew most against their median.
-    pub slowing_cases: Vec<CaseTimes>,
+    pub slowing: Vec<CaseTimes>,
     pub read_at_ms: u64,
 }
 

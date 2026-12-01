@@ -4,7 +4,7 @@ use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_config::Find;
-use fast_gate_status::{Disk, Gatherer, Part, Setup, Status};
+use fast_gate_status::{Disk, Gatherer, Part, Setup, Status, bytes};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -81,6 +81,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         } else {
             Disk::Skip
         },
+        // One document, read once: the case lists' cost is paid once.
+        cases: true,
     };
     let status = Gatherer::new(setup).gather();
     Ok(Outcome::new()
@@ -181,8 +183,4 @@ fn part<T>(p: &Part<T>, read: impl FnOnce(&T) -> String) -> String {
 
 fn known(v: Option<String>) -> String {
     v.unwrap_or_else(|| "unknown".into())
-}
-
-fn bytes(n: u64) -> String {
-    format!("{:.1} GiB", n as f64 / f64::from(1u32 << 30))
 }

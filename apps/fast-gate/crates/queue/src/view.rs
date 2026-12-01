@@ -129,14 +129,20 @@ impl Queue {
         let machine = self.measured(&admission, &mut scan)?;
         let served = self.store.served(&admission)?;
         drop(admission);
-        self.view(scan, tickets, machine, &served)
+        let disk = crate::disk::ProbeReader::default();
+        self.view(scan, tickets, machine, &served, &disk)
     }
 
     /// The queue as it stands, read without the admission lock and without writing anything, for
     /// a view that refreshes often: a run never waits on it. Entries are locked before they are
     /// renamed into place and `turns.json` is written whole, so the scan sees each entry whole.
-    /// The CPU is measured against `window`, this reader's own last reading.
-    pub fn glimpse(&self, window: &mut CpuWindow) -> fast_gate_diag::Result<Snapshot> {
+    /// The CPU is measured against `window`, this reader's own last reading, and the disks are
+    /// probed through `disk`, the reader's own pool, kept between looks.
+    pub fn glimpse(
+        &self,
+        window: &mut CpuWindow,
+        disk: &crate::DiskProbes,
+    ) -> fast_gate_diag::Result<Snapshot> {
         let mut scan = self.store.scan()?;
         let tickets = self.tickets(&mut scan);
         let mut machine = self.machine()?;
@@ -144,7 +150,7 @@ impl Queue {
             machine.busy_threads = window.sample(&mut scan.leases)?;
         }
         let served = self.store.served_unlocked()?;
-        self.view(scan, tickets, machine, &served)
+        self.view(scan, tickets, machine, &served, disk.reader())
     }
 
     /// The waiting tickets, with the ones handed back to a parent, and their rooms sampled.
@@ -161,9 +167,10 @@ impl Queue {
         tickets: Vec<crate::model::Ticket>,
         machine: Machine,
         served: &std::collections::BTreeMap<String, u64>,
+        disk: &crate::disk::ProbeReader,
     ) -> fast_gate_diag::Result<Snapshot> {
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
-        let disk = crate::disk::ProbeSet::observe(
+        let disk = disk.observe(
             scan.tickets
                 .iter()
                 .chain(scan.leases.iter().map(|live| &live.lease.ticket))

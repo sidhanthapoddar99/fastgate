@@ -240,6 +240,18 @@ impl Pending {
     }
 }
 
+/// A disk prober a reader keeps between looks. A probe still running from an earlier look is
+/// waited on again instead of started again, so a stalled mount holds one probe and the pool's two
+/// threads, not two more threads at every look.
+#[derive(Default)]
+pub struct DiskProbes(ProbeReader);
+
+impl DiskProbes {
+    pub(crate) fn reader(&self) -> &ProbeReader {
+        &self.0
+    }
+}
+
 /// Reuse in-flight work only within this observer. A caller's previous poll can leave a kernel
 /// operation blocked, but it cannot consume readers for a different caller or for memory records.
 #[derive(Default)]
@@ -249,7 +261,7 @@ pub(crate) struct ProbeReader {
 }
 
 impl ProbeReader {
-    fn observe<'a>(&self, policies: impl IntoIterator<Item = &'a Policy>) -> ProbeSet {
+    pub(crate) fn observe<'a>(&self, policies: impl IntoIterator<Item = &'a Policy>) -> ProbeSet {
         let end = disk_deadline();
         let paths = self
             .submit_paths(policies.into_iter().flat_map(|policy| &policy.paths), end)
