@@ -32,7 +32,7 @@ enum Inert {
 impl Inert {
     fn what(self) -> &'static str {
         match self {
-            Self::OldShape => "a slice name from an older fast-gate that this one cannot address",
+            Self::OldShape => "a slice an older fast-gate named and never confirmed",
             Self::Unconfirmed => "a slice that was never created",
             Self::Unclaimed => "no fast-gate claim, so it is skipped",
         }
@@ -173,8 +173,8 @@ fn notes(warning: Diagnostic, retried: bool, inert: &BTreeMap<Inert, Vec<&String
     }
     if inert.contains_key(&Inert::OldShape) {
         warning = warning.note(
-            "This fast-gate cannot look up a slice an older build named; its record stays until \
-             the machine restarts.",
+            "A slice an older fast-gate named and never confirmed is never looked up, because a \
+             lost reply could still create it; its record stays until the machine restarts.",
         );
     }
     warning
@@ -241,8 +241,8 @@ mod tests {
             warnings[1].cause,
             "scratch at /run/user/1000/fastgate/scratch kept 19 runs it could not retire: run \
              `unread`: record `scope`: systemd did not answer; run `tool_00` and 16 more: a slice \
-             name from an older fast-gate that this one cannot address; run `crashed`: a slice \
-             that was never created"
+             an older fast-gate named and never confirmed; run `crashed`: a slice that was never \
+             created"
         );
         assert!(warnings.iter().all(|w| !w.cause.contains("other reasons")));
         assert_eq!(warnings[1].notes.len(), 3, "{:?}", warnings[1].notes);

@@ -34,8 +34,14 @@ pub fn slice_unit(parent: Option<&str>, component: &str) -> String {
     }
 }
 
+/// Whether systemd must refuse `unit` for its length. StartTransientUnit checks the name before it
+/// builds a job, so no unit by this name can exist, even when the reply to its submission was lost.
+pub fn impossible(unit: &str) -> bool {
+    unit.len() > MAX_UNIT_BYTES
+}
+
 pub fn check(unit: &str, logical: &str) -> Result<(), String> {
-    if unit.len() <= MAX_UNIT_BYTES {
+    if !impossible(unit) {
         return Ok(());
     }
     Err(format!(

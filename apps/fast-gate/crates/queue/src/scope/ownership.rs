@@ -6,7 +6,7 @@ use fast_gate_process::cgroup;
 use fast_gate_process::client::{
     Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
 };
-use fast_gate_process::process::scope::{RetirementError, RetirementStage};
+use fast_gate_process::process::scope::{RetirementError, RetirementStage, inactive_without_job};
 use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -392,14 +392,6 @@ impl Slice {
             }
         }
     }
-}
-
-fn inactive_without_job(output: &str) -> bool {
-    property(output, "Job") == Some("")
-        && (property(output, "LoadState") == Some("not-found")
-            || (property(output, "ActiveState") == Some("inactive")
-                && property(output, "InvocationID") == Some("")
-                && property(output, "ControlGroupId") == Some("0")))
 }
 
 fn pressure_scale() -> u32 {

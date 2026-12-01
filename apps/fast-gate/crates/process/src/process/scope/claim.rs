@@ -80,6 +80,20 @@ impl SliceClaim {
         self.logical.as_deref()
     }
 
+    /// Whether this record proves its slice was never created: its creation was never confirmed,
+    /// and systemd must refuse its name, which StartTransientUnit received exactly as written here.
+    pub(super) fn never_created(&self) -> bool {
+        matches!(self.phase, Phase::Pending)
+            && self.check().is_ok()
+            && super::name::impossible(&self.name)
+    }
+
+    /// Whether systemd confirmed this slice's creation, with a valid invocation.
+    pub(super) fn bound(&self) -> bool {
+        self.check().is_ok()
+            && matches!(&self.phase, Phase::Bound(identity) if valid_invocation(&identity.invocation))
+    }
+
     pub(super) fn description(&self) -> String {
         match &self.logical {
             Some(logical) => format!("fast-gate runner {} {logical}", self.nonce),
@@ -206,7 +220,7 @@ impl SliceClaim {
     }
 }
 
-fn missing_until(dir: &Path, deadline: Instant) -> Result<bool, String> {
+pub(super) fn missing_until(dir: &Path, deadline: Instant) -> Result<bool, String> {
     let path = dir.to_path_buf();
     cgroup::within(deadline, move || Ok(missing(&path)))
         .map_err(|e| format!("could not check the cgroup {}: {e}", dir.display()))

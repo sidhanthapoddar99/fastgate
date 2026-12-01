@@ -432,6 +432,9 @@ fn cannot(why: io::Error) -> Box<Diagnostic> {
 }
 
 #[cfg(test)]
+mod sweep_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rustix::fd::OwnedFd;
