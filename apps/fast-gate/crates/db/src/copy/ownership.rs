@@ -11,6 +11,7 @@ pub(crate) struct Ownership {
     pub present: bool,
     pub published: bool,
     pub role_owns_other_databases: bool,
+    pub standby: bool,
 }
 
 pub(crate) fn marker(copy: &Copy) -> String {
@@ -30,18 +31,21 @@ pub(crate) fn create_role(conn: &mut Conn, copy: &Copy) -> Result<(), PgError> {
 pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError> {
     let rows = conn.query(&format!(
         "WITH owned_role AS (
-           SELECT oid FROM pg_roles
+           SELECT oid, rolcanlogin FROM pg_roles
              WHERE rolname = {name} AND shobj_description(oid, 'pg_authid') = {mark}
          ), selected_database AS (
            SELECT COALESCE(pg_get_userbyid(datdba) = current_user
-                    AND shobj_description(oid, 'pg_database') = {mark}, false) AS marked
+                    AND shobj_description(oid, 'pg_database') = {mark}, false) AS marked,
+                  datallowconn
              FROM pg_database WHERE datname = {name}
          )
          SELECT EXISTS(SELECT FROM owned_role),
                 EXISTS(SELECT FROM selected_database),
                 EXISTS(SELECT FROM selected_database WHERE marked),
                 EXISTS(SELECT FROM pg_database d JOIN owned_role r ON d.datdba = r.oid
-                       WHERE d.datname <> {name})",
+                       WHERE d.datname <> {name}),
+                EXISTS(SELECT FROM owned_role WHERE NOT rolcanlogin)
+                AND EXISTS(SELECT FROM selected_database WHERE marked AND NOT datallowconn)",
         name = literal(&copy.name),
         mark = literal(&marker(copy)),
     ))?;
@@ -54,5 +58,6 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
         present: flag(1),
         published: flag(2),
         role_owns_other_databases: flag(3),
+        standby: flag(4),
     })
 }

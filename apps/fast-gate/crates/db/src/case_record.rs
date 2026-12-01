@@ -22,6 +22,8 @@ pub struct CaseRecord {
     pub before_drop_ms: u64,
     pub drop_ms: u64,
     pub drop_timings: crate::timing::DropTimings,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub drop_deferred: bool,
     /// [`STARTED`], `passed`, `failed`, `killed` (by a signal) or [`BROKER_FAILED`].
     pub status: &'static str,
     pub exit_code: Option<i32>,

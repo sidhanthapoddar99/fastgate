@@ -23,6 +23,7 @@ pub struct SessionOptions {
     pub createdb_cases: Vec<String>,
     /// Write separate copy and drop timings for callers that manage their own test results.
     pub handout_timings: bool,
+    pub pool_copies: u32,
     /// The socket path and the expected PID of the session-local fixture worker.
     pub hook_socket: Option<(PathBuf, u32)>,
 }
@@ -51,8 +52,16 @@ pub struct Session {
 /// Build results and the shared server lock for the managed command's lifetime.
 #[derive(Debug)]
 pub struct Prepared {
+    pool: Option<crate::lifecycle::pool::Worker>,
     _server: Server,
     pub built_ms: Vec<Option<u64>>,
+}
+
+impl Prepared {
+    /// Stop background copy work before the admitted command returns and releases its server pin.
+    pub fn close_pool(mut self) -> fast_gate_diag::Result<()> {
+        self.pool.as_mut().map_or(Ok(()), |pool| pool.close())
+    }
 }
 
 impl Session {
@@ -84,6 +93,16 @@ impl Session {
         queue: &Queue,
         mut request: Request,
     ) -> fast_gate_diag::Result<Session> {
+        if options.pool_copies > 0
+            && (options.pool_copies > crate::lifecycle::pool::MAX_DEPTH
+                || options
+                    .capacity
+                    .is_none_or(|c| options.pool_copies > c.test_threads))
+        {
+            return Err(bad_worker_slots(
+                "pool copies require a sized run and fit within its width (at most four)",
+            ));
+        }
         let worker = options
             .hook_socket
             .as_ref()
@@ -185,7 +204,9 @@ impl Session {
         }
         let server = server::join(file)?;
         let built_ms = prepare_templates(&server, db, &file.template)?;
+        let pool = crate::lifecycle::pool::Worker::start(file)?;
         Ok(Prepared {
+            pool,
             _server: server,
             built_ms,
         })
@@ -346,6 +367,7 @@ fn write_run_file(
         shared_shards: Some(usize::from(db.server.shards)),
         createdb_cases: options.createdb_cases.clone(),
         handout_timings: options.handout_timings,
+        pool_copies: (options.pool_copies != 0).then_some(options.pool_copies),
         hook_socket: worker,
         worker_scope,
         cases_dir,

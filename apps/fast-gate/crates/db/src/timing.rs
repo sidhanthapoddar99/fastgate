@@ -8,6 +8,8 @@ pub(crate) const HANDOUT_DIR: &str = "handout-timings";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyTimings {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pool_hit: bool,
     pub admission_us: u64,
     pub management_connect_us: u64,
     pub lease_write_us: u64,

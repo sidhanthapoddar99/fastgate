@@ -111,6 +111,7 @@ pub fn create(
 pub(crate) struct Options {
     pub limit: Option<u32>,
     pub createdb: bool,
+    pub standby: bool,
 }
 
 pub(crate) fn create_with_options(
@@ -167,7 +168,31 @@ pub(crate) fn create_with_options(
         .map_err(|e| failed(name, "rename its schemas", &e))
     });
     made?;
+    if options.standby {
+        mgmt.execute(&format!(
+            "ALTER DATABASE {} ALLOW_CONNECTIONS false",
+            q(name)
+        ))
+        .map_err(|e| failed(name, "seal it for the pool", &e))?;
+    }
     Ok(Created::Made)
+}
+
+/// A ready copy must prove both its role and its offline database before leaving standby.
+pub(crate) fn activate(mgmt: &mut Conn, copy: &Copy) -> fast_gate_diag::Result<()> {
+    let proof = ownership::inspect(mgmt, copy)
+        .map_err(|e| failed(&copy.name, "verify the pool copy", &e))?;
+    if !proof.role || !proof.published || !proof.standby || proof.role_owns_other_databases {
+        return Err(Box::new(Diagnostic::error(
+            &code::COPY_FAILED,
+            format!("{} is not an owned, offline pool copy", copy.name),
+        )));
+    }
+    mgmt.execute(&format!(
+        "ALTER ROLE {name} LOGIN; ALTER DATABASE {name} ALLOW_CONNECTIONS true",
+        name = q(&copy.name),
+    ))
+    .map_err(|e| failed(&copy.name, "enable its borrower", &e))
 }
 
 /// Plan and create a copy for `run`, drawing a new plan when a name is taken. Nothing records it:
