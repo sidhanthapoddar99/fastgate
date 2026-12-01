@@ -10,7 +10,7 @@ mod tests;
 mod trend;
 
 use crate::bounded_io::MonotonicDeadline;
-use crate::model::boot_ms;
+use crate::model::{Registration, boot_ms};
 use crate::schedule::Reason;
 use crate::store::{Store, boot_id};
 use fast_gate_home::{Area, Home, flock::FileLock, regular};
@@ -39,8 +39,8 @@ pub struct GrantMemory {
 }
 
 pub(crate) struct GrantProbe {
-    pub(crate) run: String,
-    pub(crate) registration: u64,
+    pub(crate) registration: Registration,
+    pub(crate) parent: Option<Registration>,
     pub(crate) pin: Option<rustix::fd::OwnedFd>,
 }
 
@@ -54,8 +54,8 @@ impl GrantProbe {
             crate::machine::parse::count(&raw)
         });
         GrantMemory {
-            run: self.run.clone(),
-            registration: self.registration,
+            run: self.registration.run.to_string(),
+            registration: self.registration.seq,
             memory_current,
         }
     }

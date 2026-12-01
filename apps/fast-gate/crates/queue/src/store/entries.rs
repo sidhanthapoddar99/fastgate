@@ -272,16 +272,17 @@ impl Store {
         let mut scan = Scan::default();
         let leases = current.entries::<Lease>("leases", &mut scan)?;
         let complete = scan.damaged.is_empty() && leases.len() <= MAX_GRANTS;
-        let grants = leases
+        let mut grants: Vec<_> = leases
             .into_iter()
             .filter(|(_, lease, _)| !lease.ticket.ask.claims_only())
             .take(MAX_GRANTS)
             .map(|(_, lease, _)| crate::pressure::GrantProbe {
-                run: lease.run().to_string(),
-                registration: lease.ticket.seq,
+                registration: lease.ticket.registration(),
+                parent: lease.ticket.earlier_allocation_parent().cloned(),
                 pin: current.pressure_grant_pin(&lease),
             })
             .collect();
+        grants.sort_by_key(|grant| grant.registration.seq);
         current.check_pinned()?;
         Ok((grants, complete))
     }
