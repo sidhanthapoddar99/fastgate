@@ -281,6 +281,25 @@ impl<'a> Reports<'a> {
         self.packets.push(leaf);
     }
 
+    pub(super) fn cache_notes(&self) -> Vec<Value> {
+        let decisions: std::collections::BTreeMap<_, _> = self
+            .packets
+            .iter()
+            .filter_map(|packet| packet.worker.document["cache"].as_array())
+            .flatten()
+            .filter_map(|note| Some((note["target"].as_str()?, note)))
+            .collect();
+        self.work
+            .cache_notes
+            .iter()
+            .map(|note| {
+                decisions
+                    .get(note.target)
+                    .map_or_else(|| json!(note), |value| (*value).clone())
+            })
+            .collect()
+    }
+
     pub(super) fn refused(&mut self, target: &str, leaf: Packet) {
         self.unsettled.push(target.into());
         self.push(
@@ -409,7 +428,7 @@ impl<'a> Reports<'a> {
             "targets": self.packets.iter().flat_map(|packet| {
                 packet.worker.document["targets"].as_array().into_iter().flatten().cloned()
             }).collect::<Vec<_>>(),
-            "cache": self.work.cache_notes,
+            "cache": self.cache_notes(),
             "failures": collect(&self.packets, "failures")?,
             "diagnostics": collect(&self.packets, "diagnostics")?,
             "cases": counts(&self.packets)?,
@@ -564,8 +583,10 @@ impl<'a> Reports<'a> {
             }
         }
         if self.work.explain_cache || !self.work.quiet {
-            for note in self.work.cache_notes {
-                let _ = writeln!(out, "  cache {} — {}", note.target, note.why);
+            for note in doc["cache"].as_array().into_iter().flatten() {
+                if let (Some(name), Some(why)) = (note["target"].as_str(), note["why"].as_str()) {
+                    let _ = writeln!(out, "  cache {name} — {why}");
+                }
             }
         }
         let count = |status| {

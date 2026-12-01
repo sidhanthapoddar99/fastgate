@@ -17,6 +17,7 @@ sha2.workspace = true
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.
 fast-gate-process = { workspace = true, features = ["test-scratch"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

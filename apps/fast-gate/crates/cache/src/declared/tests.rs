@@ -73,6 +73,7 @@ command = ["/bin/sh", "test.sh"]
                 configs: std::slice::from_ref(&project.file),
                 search: OsStr::new("/usr/bin:/bin"),
             },
+            &[],
             Instant::now() + Duration::from_secs(2),
         )
         .unwrap()
@@ -80,7 +81,13 @@ command = ["/bin/sh", "test.sh"]
 
     fn edited_input_misses(&self, path: &str, new: &str) {
         self.results
-            .remember("t", "declared", "previous", self.collect())
+            .remember(
+                &self.project.root,
+                "t",
+                "declared",
+                "previous",
+                self.collect(),
+            )
             .unwrap();
         assert!(matches!(self.lookup(), Lookup::Hit(_)));
         fs::write(self.project.root.join(path), new).unwrap();
@@ -92,6 +99,7 @@ command = ["/bin/sh", "test.sh"]
 
     fn lookup(&self) -> Lookup {
         self.results.lookup_declared(
+            &self.project.root,
             "t",
             "declared",
             SampleRate::from_basis_points(0).unwrap(),
@@ -155,4 +163,32 @@ fn symlinked_project_roots_still_hash_working_file_bytes() {
         .unwrap();
 
     assert_ne!(fixture.collect_at(&alias), before);
+}
+
+#[test]
+fn a_declared_pass_compares_the_consuming_checkout_inventory() {
+    let first = Fixture::new("sub", "default", Some("test.sh"));
+    let other = Fixture::new("sub", "default", Some("test.sh"));
+    first
+        .results
+        .remember(
+            &first.project.root,
+            "t",
+            "declared",
+            "first",
+            first.collect(),
+        )
+        .unwrap();
+    let lookup = || {
+        first.results.lookup_declared(
+            &other.project.root,
+            "t",
+            "declared",
+            SampleRate::from_basis_points(0).unwrap(),
+            &other.collect(),
+        )
+    };
+    assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
+    fs::write(other.project.root.join("Cargo.lock"), "# changed\n").unwrap();
+    assert!(matches!(lookup(), Lookup::Miss(_)));
 }

@@ -19,6 +19,7 @@ usage() { print_help "gate-queue" "run heavy work under the local pin or the leg
 legacy  explicitly run once under the old lock and lid after checking other heavy work is retired.
 trial   use an explicit staged pin and resource profile for a proof. Leaves activation unchanged.
 pin     build and stage the tracked tree of an exact landed main commit.
+        Historical commits need a local main reflog entry for their time as its tip.
 activate    the lead enables a staged pin after the guards and pending-run check pass.
 deactivate  pause new queued runs and wait for admitted work to settle before returning to legacy.
 settle  archive the exact run after verifying its terminal receipt. For an incomplete receipt,
