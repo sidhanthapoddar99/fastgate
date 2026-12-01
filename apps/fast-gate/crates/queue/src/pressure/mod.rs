@@ -105,6 +105,9 @@ impl Sample {
 pub struct Trace {
     pub samples: Vec<Sample>,
     pub incomplete_tail: bool,
+    /// Malformed complete rows skipped across the recorder's files.
+    #[serde(default)]
+    pub skipped_rows: usize,
 }
 
 /// A bounded history. Reading never opens the queue, takes a lock or creates a file.
@@ -126,6 +129,7 @@ fn merge(parts: [Option<Trace>; 3]) -> Option<Trace> {
     let mut trace = parts.next()?;
     for next in parts {
         trace.incomplete_tail |= next.incomplete_tail;
+        trace.skipped_rows += next.skipped_rows;
         trace.samples.extend(next.samples);
     }
     trace
