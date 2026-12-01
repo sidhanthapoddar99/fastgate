@@ -108,6 +108,7 @@ pub struct Evidence {
     producers_passed: bool,
     affinity: Option<Vec<u32>>,
     ordinary: Option<Vec<ordinary::InputStamp>>,
+    ordinary_gap: Option<Unkeyable>,
 }
 
 impl Evidence {
@@ -122,6 +123,7 @@ impl Evidence {
             producers_passed: false,
             affinity: None,
             ordinary: None,
+            ordinary_gap: None,
         }
     }
 
@@ -135,8 +137,25 @@ impl Evidence {
         }
     }
 
+    pub fn ordinary_trace_incomplete(&self) -> bool {
+        self.ordinary_gap.is_some()
+            || self.unkeyable.iter().any(|why| {
+                matches!(
+                    why,
+                    Unkeyable::IncompleteTrace
+                        | Unkeyable::TracerUnavailable
+                        | Unkeyable::UnverifiedDescriptor
+                        | Unkeyable::IoUring
+                )
+            })
+    }
+
     pub fn ordinary_pass(&self) -> Result<&[ordinary::InputStamp], Unkeyable> {
-        if let Some(why) = self.unkeyable.iter().next() {
+        if let Some(why) = self
+            .ordinary_gap
+            .as_ref()
+            .or_else(|| self.unkeyable.iter().next())
+        {
             return Err(why.clone());
         }
         self.ordinary

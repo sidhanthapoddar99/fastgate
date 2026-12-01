@@ -23,6 +23,7 @@ pub(super) fn record(
         | "getxattr" | "lgetxattr" | "listxattr" | "llistxattr" => {
             call.path_read(trace, Kind::Metadata, None, 0)
         }
+        "statx" if trace.ordinary.is_some() && call.statx_availability_probe() => Some(()),
         "newfstatat" | "fstatat64" | "statx" | "faccessat" | "faccessat2" | "readlinkat" => {
             call.path_read(trace, Kind::Metadata, Some(0), 1)
         }
@@ -124,6 +125,14 @@ impl Call<'_> {
         Some(())
     }
 
+    fn statx_availability_probe(&self) -> bool {
+        // libc probes for kernel support with invalid pointers. EFAULT observes the API,
+        // with no path lookup or returned file metadata.
+        self.arg(1) == Some("NULL")
+            && self.arg(4) == Some("NULL")
+            && self.result.starts_with("-1 EFAULT ")
+    }
+
     fn arg(&self, i: usize) -> Option<&str> {
         self.args.get(i).copied()
     }
@@ -148,6 +157,9 @@ impl Call<'_> {
             return Some(path);
         }
         let base = match dir {
+            Some(n) if trace.ordinary.is_some() && self.arg(n) == Some("AT_FDCWD") => {
+                trace.cwd.get(&self.pid)?.clone()
+            }
             Some(n) => fd_path(self.arg(n)?)?,
             None => trace.cwd.get(&self.pid)?.clone(),
         };
@@ -246,14 +258,27 @@ impl Call<'_> {
     }
 
     fn open(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize, flags: usize) -> Option<()> {
-        let path = self.path(trace, dir, idx)?;
+        let Some(path) = self.path(trace, dir, idx) else {
+            if trace.ordinary.is_some() && trace.ordinary_gap.is_none() {
+                trace.ordinary_gap = Some("an openat pathname or directory descriptor".into());
+            }
+            return None;
+        };
         let flags = self.arg(flags)?;
         let resolved = self.success().then(|| fd_path(self.result)).flatten();
         if self.success() && resolved.is_none() {
-            if trace.ordinary.is_some() && flags.contains("O_TMPFILE") {
-                let identity = descriptor_identity(self.result)?;
-                trace.generated_descriptors.insert(identity.to_owned());
-                return Some(());
+            if trace.ordinary.is_some() {
+                if flags.contains("O_TMPFILE") {
+                    let identity = descriptor_identity(self.result)?;
+                    trace.generated_descriptors.insert(identity.to_owned());
+                    return Some(());
+                }
+                if crate::ordinary::ignored(&path) || trace.generated_path(&path) {
+                    return Some(());
+                }
+                trace.ordinary_gap.get_or_insert_with(|| {
+                    "an openat result without a named file descriptor".into()
+                });
             }
             return None;
         }

@@ -125,6 +125,12 @@ impl Observing {
     }
 }
 
+/// Sample one input from a declared set using the same fingerprint as the ordinary recorder.
+pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result<InputStamp> {
+    let digest = capture(root, &path, kind)?.digest;
+    Ok(InputStamp { path, kind, digest })
+}
+
 pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool {
     !inputs.is_empty()
         && inputs.iter().all(|input| {
@@ -134,7 +140,7 @@ pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool 
         })
 }
 
-fn ignored(path: &Path) -> bool {
+pub(crate) fn ignored(path: &Path) -> bool {
     // Per-process runtime information, randomness and socket activity are outside the key.
     path.starts_with("/proc/self")
         || path.starts_with("/proc/thread-self")

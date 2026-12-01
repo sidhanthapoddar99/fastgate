@@ -50,6 +50,7 @@ pub(crate) struct Parsed {
     boundary: Option<(PathBuf, PathBuf)>,
     protected: bool,
     pub(super) ordinary: Option<crate::ordinary::Observing>,
+    pub(crate) ordinary_gap: Option<String>,
 }
 
 struct Pending {
@@ -164,13 +165,36 @@ impl Parsed {
             self.early.hold(pid, position, text);
             return Some(());
         }
-        self.event(pid, text, root)?;
+        self.event_with_reason(pid, text, root)?;
         while let Some((pid, text)) = self.early.next() {
-            if self.event(pid, &text, root).is_none() {
+            if self.event_with_reason(pid, &text, root).is_none() {
                 self.incomplete();
             }
         }
         Some(())
+    }
+
+    fn event_with_reason(&mut self, pid: u32, text: &str, root: &Path) -> Option<()> {
+        let result = self.event(pid, text, root);
+        if result.is_none() && self.ordinary.is_some() && self.ordinary_gap.is_none() {
+            let call = text
+                .strip_prefix("<... ")
+                .and_then(|text| text.split_once(' '))
+                .or_else(|| text.split_once('('))
+                .map(|(call, _)| call)
+                .filter(|call| {
+                    !call.is_empty()
+                        && call.len() < 40
+                        && call
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                });
+            self.ordinary_gap = Some(call.map_or_else(
+                || "a strace process event".into(),
+                |call| format!("the strace event for {call}"),
+            ));
+        }
+        result
     }
 
     fn event(&mut self, pid: u32, text: &str, root: &Path) -> Option<()> {
@@ -378,7 +402,8 @@ pub(crate) fn decode(
         writes: record_writes.then(WriteEvidence::default),
         ..Parsed::default()
     };
-    if consume(&mut source, root, &mut parsed).is_err()
+    let read_failed = consume(&mut source, root, &mut parsed).is_err();
+    if read_failed
         || parsed.primary_exit.is_none()
         || parsed.boundary.is_some()
         || !parsed.live.is_empty()
@@ -389,6 +414,18 @@ pub(crate) fn decode(
             && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
     {
         parsed.incomplete();
+        if parsed.ordinary.is_some() && parsed.ordinary_gap.is_none() {
+            let reason = if read_failed {
+                "the trace stream"
+            } else if !parsed.early.is_empty() {
+                "a child whose creation event was missing"
+            } else if !parsed.pending.is_empty() {
+                "a syscall without a matching return"
+            } else {
+                "a process whose exit status was missing"
+            };
+            parsed.ordinary_gap = Some(reason.into());
+        }
     }
     // Keep draining even on overflow so recording does not stop the workload.
     if io::copy(&mut source, &mut io::sink()).is_err() {

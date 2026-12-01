@@ -165,6 +165,9 @@ impl Recorder {
         if exit == Some(0) && !killed {
             self.passed += 1;
         }
+        if let Some(gap) = &parsed.ordinary_gap {
+            self.evidence.ordinary_gap = Some(Unkeyable::UnsupportedOperation(gap.clone()));
+        }
         self.evidence.unkeyable.extend(parsed.faults);
         if let Some(ordinary) = parsed.ordinary {
             match probe::within(until, move || ordinary.finish(until)) {
@@ -336,6 +339,9 @@ impl Trace {
         let parsed = self
             .finish(deadline)
             .map_err(|_| Unkeyable::IncompleteTrace)?;
+        if let Some(gap) = parsed.ordinary_gap {
+            return Err(Unkeyable::UnsupportedOperation(gap));
+        }
         if !parsed.matches_exit(exit) {
             return Err(Unkeyable::IncompleteTrace);
         }
