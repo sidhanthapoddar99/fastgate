@@ -234,6 +234,11 @@ fn drop_owned(
     timings: &mut DropTimings,
 ) -> Result<(), crate::wire::PgError> {
     let proof = ownership::inspect(mgmt, copy)?;
+    if proof.role_owns_other_databases {
+        return Err(crate::wire::PgError::Protocol(
+            "the copy role still owns other databases".into(),
+        ));
+    }
     if proof.present && !proof.published {
         return Err(crate::wire::PgError::Protocol(
             "the database lacks the copy ownership marker".into(),

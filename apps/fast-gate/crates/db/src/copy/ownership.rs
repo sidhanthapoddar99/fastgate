@@ -10,6 +10,7 @@ pub(crate) struct Ownership {
     pub role: bool,
     pub present: bool,
     pub published: bool,
+    pub role_owns_other_databases: bool,
 }
 
 pub(crate) fn marker(copy: &Copy) -> String {
@@ -38,7 +39,9 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
          )
          SELECT EXISTS(SELECT FROM owned_role),
                 EXISTS(SELECT FROM selected_database),
-                EXISTS(SELECT FROM selected_database WHERE marked)",
+                EXISTS(SELECT FROM selected_database WHERE marked),
+                EXISTS(SELECT FROM pg_database d JOIN owned_role r ON d.datdba = r.oid
+                       WHERE d.datname <> {name})",
         name = literal(&copy.name),
         mark = literal(&marker(copy)),
     ))?;
@@ -50,5 +53,6 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
         role: flag(0),
         present: flag(1),
         published: flag(2),
+        role_owns_other_databases: flag(3),
     })
 }

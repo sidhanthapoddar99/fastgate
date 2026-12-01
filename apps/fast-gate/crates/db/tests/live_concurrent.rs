@@ -565,7 +565,15 @@ fn createdb_is_exact_and_unmarked_extra_databases_are_kept(root: &Path) {
     );
     assert_isolated(&session, &db, &[&regular, &other], &privileged);
     assert!(handout::copy(run_file, Some("suite::privileged")).is_err());
-    assert!(handout::drop(run_file, &privileged.name).is_err());
+    let refused = handout::drop(run_file, &privileged.name).unwrap_err();
+    assert!(
+        refused.cause.contains("still owns other databases"),
+        "{refused}"
+    );
+    assert!(
+        raw.query("SELECT 1").is_ok(),
+        "the refused cleanup keeps the marked copy too"
+    );
     let mut mgmt = session
         .file
         .management(privileged.shard)
