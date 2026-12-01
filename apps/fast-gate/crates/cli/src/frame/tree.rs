@@ -82,7 +82,9 @@ fn groups(long: bool) -> String {
                 .unwrap_or_default();
             let _ = writeln!(out, "  {:<width$}  {about}", spec.name);
         }
-        out.push('\n');
+        if long {
+            out.push('\n');
+        }
     }
     if long {
         out.push_str("Topics (fast-gate help <topic>):\n");

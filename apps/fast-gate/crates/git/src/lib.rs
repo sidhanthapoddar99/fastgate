@@ -118,6 +118,18 @@ impl Repo {
 
     /// The merge base of `reference` and HEAD.
     pub fn merge_base(&self, reference: &str) -> fast_gate_diag::Result<String> {
+        let commit = self.resolve_commit(reference)?;
+        let base = self.git(&["merge-base", &commit, "HEAD"], &[1])?;
+        if base.code != Some(0) {
+            return Err(fail(
+                &codes::git::NO_MERGE_BASE,
+                format!("`{reference}` and HEAD share no commit"),
+            ));
+        }
+        Ok(line(&base.stdout))
+    }
+
+    fn resolve_commit(&self, reference: &str) -> fast_gate_diag::Result<String> {
         let spec = format!("{reference}^{{commit}}");
         let args = [
             "rev-parse",
@@ -134,15 +146,7 @@ impl Repo {
                 format!("`{reference}` names no commit here"),
             ));
         }
-        let commit = line(&resolved.stdout);
-        let base = self.git(&["merge-base", &commit, "HEAD"], &[1])?;
-        if base.code != Some(0) {
-            return Err(fail(
-                &codes::git::NO_MERGE_BASE,
-                format!("`{reference}` and HEAD share no commit"),
-            ));
-        }
-        Ok(line(&base.stdout))
+        Ok(line(&resolved.stdout))
     }
 
     /// Every path changed since the merge base of `reference` and HEAD: in the index, in the working
@@ -154,6 +158,17 @@ impl Repo {
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fast_gate_diag::Result<Changed> {
         Ok(self.compare(reference, skip_untracked)?.changed)
+    }
+
+    /// The current index, working tree and untracked paths compared with one exact commit.
+    pub fn changed_since(
+        &self,
+        reference: &str,
+        skip_untracked: impl Fn(&str) -> bool,
+    ) -> fast_gate_diag::Result<Changed> {
+        Ok(self
+            .compare_at(self.resolve_commit(reference)?, skip_untracked)?
+            .changed)
     }
 
     /// Select changes and capture the native checker inventory in the same Git comparison.
@@ -191,7 +206,14 @@ impl Repo {
         reference: &str,
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fast_gate_diag::Result<Compared> {
-        let base = self.merge_base(reference)?;
+        self.compare_at(self.merge_base(reference)?, skip_untracked)
+    }
+
+    fn compare_at(
+        &self,
+        base: String,
+        skip_untracked: impl Fn(&str) -> bool,
+    ) -> fast_gate_diag::Result<Compared> {
         let (tracked, untracked, tracked_records) = self.changed_paths(&base)?;
         let tracked_link = tracked
             .iter()

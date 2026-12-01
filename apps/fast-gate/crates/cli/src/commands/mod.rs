@@ -21,6 +21,7 @@ commands! {
     run,
     times,
     status,
+    last,
     tui,
     why,
     help,

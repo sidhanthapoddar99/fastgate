@@ -6,3 +6,4 @@ mod doctor;
 mod home;
 mod schemas;
 mod scratch;
+mod worktree_history;
