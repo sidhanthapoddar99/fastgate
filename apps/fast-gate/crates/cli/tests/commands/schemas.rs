@@ -454,6 +454,8 @@ fn status_pressure_reads_and_validates_the_home_trace_without_creating_it() {
     let (doc, out) = s.json(&["status", "--machine", "--pressure"]);
     assert_eq!(code(&out), 0);
     assert_eq!(doc["status"]["pressure"]["samples"][0], sample);
+    assert_eq!(doc["status"]["pressure"]["freshness"]["stale"], true);
+    assert!(doc["status"]["pressure"]["freshness"]["newest_sample_age_ms"].is_null());
     assert_eq!(std::fs::read_to_string(path).unwrap(), data);
     check(
         &validator(&bundled("status.json")),

@@ -185,15 +185,31 @@ fn text(s: &Status) -> String {
         let _ = writeln!(out, "{label:<10}{body}");
     }
     if let Some(trace) = &s.pressure {
-        let summary = part(trace, |trace| {
-            format!("{} recent samples", trace.samples.len())
-        });
+        let summary = part(trace, pressure_summary);
         let _ = writeln!(out, "pressure  {summary}");
     }
     for c in &s.capabilities {
         let _ = writeln!(out, "{:<10}{}", "can use", capability(c));
     }
     out
+}
+
+fn pressure_summary(trace: &fast_gate_queue::pressure::Trace) -> String {
+    let mut summary = format!("{} samples", trace.samples.len());
+    let Some(freshness) = &trace.freshness else {
+        summary.push_str(", freshness unknown");
+        return summary;
+    };
+    if freshness.stale {
+        summary.push_str(", stale");
+    }
+    if let Some(age) = freshness.newest_sample_age_ms {
+        let _ = write!(summary, ", newest {age} ms ago");
+    }
+    if let Some(error) = &freshness.last_write_error {
+        let _ = write!(summary, ", last write error ({}): {}", error.file, error.cause);
+    }
+    summary
 }
 
 fn machine(m: &fast_gate_status::Machine) -> String {
