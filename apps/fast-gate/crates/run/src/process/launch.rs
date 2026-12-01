@@ -319,13 +319,13 @@ impl Launcher {
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
         // The recorded startup also clears inherited descriptors before a sealed write.
         let prefix = if explicit.is_some() {
-            scope::start_explicit_prefix(slice.as_ref(), &marker, &names)
+            scope::start_explicit_prefix(slice.as_deref(), &marker, &names)
         } else if trace.is_some() || sealed.is_some() {
-            scope::start_recorded_prefix(slice.as_ref(), &marker, &names, self.isolated)
+            scope::start_recorded_prefix(slice.as_deref(), &marker, &names, self.isolated)
         } else if self.isolated {
-            scope::start_isolated_prefix(slice.as_ref(), &marker, &names)
+            scope::start_isolated_prefix(slice.as_deref(), &marker, &names)
         } else {
-            scope::start_prefix(slice.as_ref(), &marker, &names)
+            scope::start_prefix(slice.as_deref(), &marker, &names)
         };
         let mut full = prefix.map_err(|why| {
             if slice.is_some() {
@@ -394,7 +394,7 @@ impl Launcher {
                 lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
             }
         }
-        lock(&self.charges).starting(slice.as_ref().and_then(scope::Slice::locate));
+        lock(&self.charges).starting(slice.as_deref().and_then(scope::Slice::locate));
         Ok(())
     }
 

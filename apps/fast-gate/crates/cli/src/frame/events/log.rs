@@ -126,9 +126,10 @@ fn report_text(doc: &Value) -> String {
     let mut out = String::from("--- report ---\n");
     let v = &doc["verdict"];
     out.push_str(&format!(
-        "verdict: {} {}\n",
+        "verdict: {} {} · {}\n",
         v["state"].as_str().unwrap_or("could_not_run"),
-        v["reason"].as_str().unwrap_or_default()
+        v["reason"].as_str().unwrap_or_default(),
+        super::agent::busy_text(doc, doc["width"].as_u64()),
     ));
     for t in doc["targets"].as_array().into_iter().flatten() {
         out.push_str(&target_text(t));
@@ -167,10 +168,11 @@ fn target_text(t: &Value) -> String {
         .map(|path| format!(" · log {path}"))
         .unwrap_or_default();
     format!(
-        "target {} {} · {cases} · {:.1}s{log}\n",
+        "target {} {} · {cases} · {:.1}s · {}{log}\n",
         t["name"].as_str().unwrap_or_default(),
         t["status"].as_str().unwrap_or_default(),
         t["wall_ms"].as_f64().unwrap_or(0.0) / 1000.0,
+        super::agent::busy_text(t, None),
     )
 }
 

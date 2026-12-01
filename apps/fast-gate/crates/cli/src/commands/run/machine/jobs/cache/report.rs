@@ -114,6 +114,7 @@ pub(super) fn deliver(
         wall: Duration::from_millis(if result.ran { result.wall_ms } else { 0 }),
         peak_bytes: None,
         peak_scope: "none",
+        busy: None,
         build_placement: Placement::Disk("a command has no build placement".into()),
         writes: Err("not sampled"),
         log: dir.path().join(log),
