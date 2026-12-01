@@ -44,6 +44,16 @@ pub fn call(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Output> {
+    call_with(unit, ctx, words, env, None)
+}
+
+fn call_with(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    words: &[String],
+    env: &[(String, String)],
+    checker_arg: Option<usize>,
+) -> Result<Output> {
     let mut argv = unit.launcher.clone();
     argv.push(
         unit.executable
@@ -66,6 +76,7 @@ pub fn call(
         ctx.threads,
         ctx.limit,
         ctx.control,
+        checker_arg.map(|arg| arg + unit.launcher.len() + 1),
     )
     .map_err(|f| failed(unit, f))
 }
@@ -80,6 +91,21 @@ pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -
     check_with_policy(unit, ctx, argv, paths, |_| {
         Ok(Warnings::of(unit.tool, &unit.args))
     })
+}
+
+/// Only the actual TypeScript check can ask for the compiler loan.
+pub(super) fn compiler(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv) -> Result<Checked> {
+    if ctx.control.compiler_cpu.is_none() {
+        return check(unit, ctx, argv, &[]);
+    }
+    let words = argv.words(&unit.args, &[]);
+    let checker_arg = words
+        .iter()
+        .rposition(|word| word == "--checkers")
+        .map(|option| option + 1)
+        .ok_or_else(|| unreadable(unit, "has no compiler width argument"))?;
+    let out = call_with(unit, ctx, &words, &argv.env, Some(checker_arg))?;
+    decode(unit, ctx, &out, Warnings::of(unit.tool, &unit.args))
 }
 
 pub(super) fn check_with_policy(

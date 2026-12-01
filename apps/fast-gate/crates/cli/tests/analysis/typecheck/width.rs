@@ -4,8 +4,12 @@ use std::collections::BTreeSet;
 
 const CHILD_WITNESS: &str = r#"
 case " $* " in
-  *" --version "*|*" --showConfig "*|*" --listFilesOnly "*) ;;
-  *) python3 - "$FASTGATE_LEASE" "$@" <<'PY'
+  *" --listFilesOnly "*) phase=preflight ;;
+  *" --version "*|*" --showConfig "*) phase=skip ;;
+  *) phase=compile ;;
+esac
+if [ "$phase" != skip ]; then
+python3 - "$phase" "$FASTGATE_LEASE" "$@" <<'PY'
 import json
 import os
 import sys
@@ -13,21 +17,27 @@ import time
 from pathlib import Path
 
 witness = Path(os.environ["NATIVE_CHECK_OVERLAP"])
-record = witness / (sys.argv[1] + ".new")
-record.write_text(json.dumps({
+phase, lease, *args = sys.argv[1:]
+record = witness / (lease + "." + phase)
+temporary = record.with_suffix(".new")
+temporary.write_text(json.dumps({
     "cpus": sorted(os.sched_getaffinity(0)),
-    "checkers": int(sys.argv[sys.argv.index("--checkers") + 1]),
+    "checkers": int(args[args.index("--checkers") + 1]),
     "go_width": os.environ.get("GOMAXPROCS"),
 }))
-record.rename(record.with_suffix(".started"))
+temporary.rename(record)
 deadline = time.monotonic() + 50
 while not (witness / "release").is_file():
+    if phase == "preflight" and (witness / "preflight").is_file():
+        break
+    if (witness / (lease + "." + phase + ".release")).is_file():
+        break
     if time.monotonic() >= deadline:
         raise SystemExit("the overlap barrier did not release")
     time.sleep(0.01)
 PY
-     test "$?" = 0 || exit 9 ;;
-esac
+test "$?" = 0 || exit 9
+fi
 "#;
 
 const PARENT: &str = r#"
@@ -42,7 +52,7 @@ held = bytearray(96 << 20)
 for offset in range(0, len(held), 4096):
     held[offset] = 1
 
-binary, receipts, *projects = sys.argv[1:]
+binary, receipts, mode, *projects = sys.argv[1:]
 receipts = Path(receipts)
 allowed = sorted(os.sched_getaffinity(0))
 if len(allowed) < 4:
@@ -53,32 +63,61 @@ os.sched_setaffinity(0, cpus)
 witness = receipts / "witness"
 witness.mkdir()
 env = dict(os.environ, NATIVE_CHECK_OVERLAP=str(witness))
-children = []
-for index, project in enumerate(projects):
-    with (receipts / f"child-{index}.json").open("w") as output:
-        children.append(subprocess.Popen([binary, "typecheck", "web-types", "--json"],
-            cwd=project, env=env, stdout=output))
+queue = Path(os.environ["FASTGATE_PRIVATE_QUEUE"]) / "fastgate/queue"
 
-def live_grants():
-    queue = Path(os.environ["FASTGATE_PRIVATE_QUEUE"]) / "fastgate/queue"
-    for path in queue.glob("v*/leases/*.json"):
+def start(index):
+    with (receipts / f"child-{index}.json").open("w") as output:
+        return subprocess.Popen([binary, "typecheck", "web-types", "--json"],
+            cwd=projects[index], env=env, stdout=output)
+
+def native_records(folder):
+    for path in queue.glob(f"v*/{folder}/*.json"):
         try:
             record = json.loads(path.read_text())
         except FileNotFoundError:
             continue
         if record["who"]["target"] == "typecheck":
-            yield record["run"]
+            yield record["run"], path
 
-deadline = time.monotonic() + 12
-overlap = []
-while time.monotonic() < deadline:
-    started = {path.stem for path in witness.glob("*.started")}
-    overlap = sorted(started.intersection(live_grants()))
-    if len(overlap) == len(children):
-        break
-    time.sleep(0.01)
-(receipts / "overlap.json").write_text(json.dumps(overlap))
-(witness / "release").touch()
+def wait_for(state, description):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if (seen := state()):
+            return seen
+        time.sleep(0.01)
+    raise RuntimeError(description)
+
+def all_preflights(count):
+    paths = list(witness.glob("*.preflight"))
+    return paths if len(paths) == count else None
+
+if mode == "late":
+    children = [start(0)]
+    path, = wait_for(lambda: all_preflights(1), "the borrower never ran preflight")
+    path.with_suffix(".preflight.release").touch()
+    running, = wait_for(lambda: list(witness.glob("*.compile")), "the compiler never started")
+    lease = running.stem
+    record = next(path for run, path in native_records("leases") if run == lease)
+    (receipts / "charged.json").write_text(record.with_suffix(".run").read_text())
+    children.append(start(1))
+    waiting, = wait_for(lambda: list(native_records("tickets")), "the peer never queued")
+    assert waiting[0] != lease
+    assert not (witness / (waiting[0] + ".preflight")).exists()
+    running.with_suffix(".compile.release").touch()
+    wait_for(lambda: (witness / (waiting[0] + ".preflight")).exists(),
+        "the peer did not get the returned lanes")
+    (witness / "release").touch()
+else:
+    children = [start(i) for i in range(len(projects))]
+    wait_for(lambda: all_preflights(len(children)), "not all children reached preflight")
+    (witness / "preflight").touch()
+    def overlapping():
+        started = {path.stem for path in witness.glob("*.compile")}
+        live = sorted(started.intersection(run for run, _ in native_records("leases")))
+        return live if len(live) == len(children) else None
+    overlap = wait_for(overlapping, "not all compilers overlapped")
+    (receipts / "overlap.json").write_text(json.dumps(overlap))
+    (witness / "release").touch()
 exits = [child.wait() for child in children]
 raise SystemExit(0 if not any(exits) and held[0] else 1)
 "#;
@@ -93,6 +132,48 @@ fn four_nested_medium_typechecks_start_together_and_retire_cleanly() {
     assert_four_nested_typechecks_overlap(256);
 }
 
+#[test]
+fn a_lone_compiler_borrows_spare_lanes_and_returns_them_to_a_waiting_peer() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let parent = crate::queue::sample();
+    let children: Vec<_> = (0..2).map(|_| fixture()).collect();
+    for child in &children {
+        configure_child(child, 2);
+    }
+    configure_parent(&parent, &children, "late");
+    let (doc, out) = parent.json(&["run", "outer"]);
+    let children = child_reports(&parent, 2);
+    assert_eq!(code(&out), 0, "{doc}\n{children:?}");
+    let charged: Value =
+        serde_json::from_slice(&fs::read(parent.home.path().join("charged.json")).unwrap())
+            .unwrap();
+    assert_eq!(charged["compiler_cpu"]["charged"]["extra"], 3, "{charged}");
+    let mask: Value =
+        serde_json::from_slice(&fs::read(parent.home.path().join("parent-mask.json")).unwrap())
+            .unwrap();
+    for child in &children {
+        assert_eq!(child["exit_code"], 0, "{child}");
+        assert_eq!(child["threads"], 1, "{child}");
+        assert_eq!(child["units"][0]["checked"], 2, "{child}");
+        assert_tool_cpu_policy(
+            &parent,
+            child["lease"].as_str().unwrap(),
+            "preflight",
+            1,
+            &mask,
+        );
+    }
+    assert_tool_cpu_policy(
+        &parent,
+        children[0]["lease"].as_str().unwrap(),
+        "compile",
+        4,
+        &mask,
+    );
+}
+
 fn assert_four_nested_typechecks_overlap(source_files: usize) {
     if crate::common::guard_off() {
         return;
@@ -102,9 +183,9 @@ fn assert_four_nested_typechecks_overlap(source_files: usize) {
     for child in &children {
         configure_child(child, source_files);
     }
-    configure_parent(&parent, &children);
+    configure_parent(&parent, &children, "overlap");
     let (doc, out) = parent.json(&["run", "outer"]);
-    let children = child_reports(&parent);
+    let children = child_reports(&parent, 4);
     assert_eq!(code(&out), 0, "{doc}\n{children:?}");
     let witness = fs::read(parent.home.path().join("overlap.json")).unwrap();
     let overlap: BTreeSet<String> = serde_json::from_slice(&witness).unwrap();
@@ -126,7 +207,8 @@ fn assert_four_nested_typechecks_overlap(source_files: usize) {
         assert_eq!(child["memory_bytes"], 768 << 20, "{child}");
         let lease = child["lease"].as_str().unwrap();
         assert!(overlap.contains(lease), "{child}");
-        assert_tool_cpu_policy(&parent, lease, &mask);
+        assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
+        assert_tool_cpu_policy(&parent, lease, "compile", 1, &mask);
         let run = fast_gate_queue::RunId::new(lease).unwrap();
         assert_eq!(
             store.tree(&run).expect("verifiable retirement"),
@@ -136,16 +218,16 @@ fn assert_four_nested_typechecks_overlap(source_files: usize) {
     }
 }
 
-fn assert_tool_cpu_policy(parent: &Sample, lease: &str, mask: &Value) {
+fn assert_tool_cpu_policy(parent: &Sample, lease: &str, phase: &str, width: u32, mask: &Value) {
     let path = parent
         .home
         .path()
         .join("witness")
-        .join(format!("{lease}.started"));
+        .join(format!("{lease}.{phase}"));
     let tool: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(tool["cpus"], *mask, "tool {lease}: {tool}");
-    assert_eq!(tool["checkers"], 1, "{tool}");
-    assert_eq!(tool["go_width"], "1", "{tool}");
+    assert_eq!(tool["checkers"], width, "{tool}");
+    assert_eq!(tool["go_width"], width.to_string(), "{tool}");
 }
 fn configure_child(child: &Sample, source_files: usize) {
     let root = child.dir.path();
@@ -169,7 +251,7 @@ fn configure_child(child: &Sample, source_files: usize) {
     git(root, &["add", "--", "web"]);
 }
 
-fn configure_parent(parent: &Sample, children: &[Sample]) {
+fn configure_parent(parent: &Sample, children: &[Sample], mode: &str) {
     let root = parent.dir.path();
     let reserve = crate::queue::GLOBAL.replace("99%", "0%");
     fs::write(parent.home.path().join("fastgate/config.toml"), reserve).unwrap();
@@ -190,15 +272,15 @@ cpu = "4"
 [target.outer]
 runner = "command"
 threads = 4
-command = ["python3", "drive.py", {bin}, {receipts}, {projects}]
+command = ["python3", "drive.py", {bin}, {receipts}, "{mode}", {projects}]
 timeout = "60s"
 "#
     );
     fs::write(root.join("fast-gate.toml"), config).unwrap();
 }
 
-fn child_reports(parent: &Sample) -> Vec<Value> {
-    (0..4)
+fn child_reports(parent: &Sample, count: usize) -> Vec<Value> {
+    (0..count)
         .map(|index| {
             let path = parent.home.path().join(format!("child-{index}.json"));
             fs::read(&path)

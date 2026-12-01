@@ -31,6 +31,7 @@
 //! refuse grants at that fence because they cannot account for retained job outputs.
 
 mod activation;
+pub(crate) mod compiler;
 mod cpu;
 mod entries;
 mod files;
