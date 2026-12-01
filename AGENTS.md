@@ -38,7 +38,7 @@ These bind every agent on every change.
 
 | Axis | Choice |
 |---|---|
-| Product | one command-line program. Warm-tool comparisons can keep Gradle, dmypy and a pytest parent in queue-funded, idle-expiring scopes. The ordinary run supplies the verdict. |
+| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. Queue scopes can keep tools warm. Cold runs decide. |
 | App shape | the `<cli>` surface: a Cargo workspace at `apps/fast-gate/`, crates under `apps/fast-gate/crates/`, gate target `fast-gate` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fast-gate-home` |

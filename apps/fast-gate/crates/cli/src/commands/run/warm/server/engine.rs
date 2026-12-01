@@ -1,4 +1,4 @@
-use super::super::{Tool, gradle, mypy, pytest};
+use super::super::{Tool, gradle, identity, mypy, pytest};
 use std::fs::File;
 use std::io::{self, Read, Seek};
 use std::os::unix::net::UnixStream;
@@ -9,6 +9,7 @@ use std::time::Instant;
 pub(super) struct Engine {
     argv: Vec<String>,
     process: Process,
+    gradle_inputs: Option<(Vec<String>, String)>,
 }
 
 enum Process {
@@ -24,9 +25,12 @@ impl Engine {
         scratch: &Path,
         width: u32,
     ) -> io::Result<Self> {
+        let mut gradle_inputs = None;
         let process = match tool {
             Tool::Gradle if gradle::eligible(&argv) => {
-                argv = gradle::warm(argv, scratch, width)?;
+                let (evidence, configuration_cache) = gradle_inputs_at_start(&argv)?;
+                gradle_inputs = Some((argv.clone(), evidence));
+                argv = gradle::warm(argv, scratch, width, configuration_cache)?;
                 Process::Command(None)
             }
             Tool::Pytest if pytest::eligible(&argv) => Process::Pytest(None),
@@ -36,7 +40,20 @@ impl Engine {
             }
             _ => return Err(io::Error::other("unsupported warm invocation")),
         };
-        Ok(Self { argv, process })
+        Ok(Self {
+            argv,
+            process,
+            gradle_inputs,
+        })
+    }
+
+    pub(super) fn verify_inputs(&self) -> io::Result<()> {
+        if let Some((argv, expected)) = &self.gradle_inputs
+            && gradle_inputs_at_start(argv)?.0 != *expected
+        {
+            return Err(io::Error::other("the warm Gradle inputs changed"));
+        }
+        Ok(())
     }
 
     pub(super) fn begin(&mut self) -> io::Result<()> {
@@ -103,6 +120,22 @@ impl Engine {
             }
         }
     }
+}
+
+fn gradle_inputs_at_start(argv: &[String]) -> io::Result<(String, bool)> {
+    let mut inputs = identity::Inputs::default();
+    let enabled = gradle::evidence(
+        &std::env::current_dir()?,
+        argv,
+        identity::inherited,
+        &mut inputs,
+    )?;
+    inputs.field(if enabled {
+        "config-cache:on"
+    } else {
+        "config-cache:unchanged"
+    });
+    Ok((inputs.finish(), enabled))
 }
 
 fn command(argv: &[String]) -> Command {

@@ -1,6 +1,7 @@
 //! Compare an optional warm execution with the ordinary target's authoritative result.
 
 mod gradle;
+mod identity;
 pub(crate) mod mypy;
 mod pytest;
 mod scope;
@@ -28,10 +29,13 @@ pub(super) fn launch(
     verify: bool,
 ) -> Result<Outcome, Failure> {
     let verification = verify.then(|| Comparison::new(&work)).flatten();
+    let started = verification
+        .as_ref()
+        .map(|comparison| comparison.execution().identity());
     let project = work.project;
     let mut outcome = machine::launch(ctx, home, queue, warnings, work)?;
-    if let Some(verification) = verification {
-        verification.report(ctx, home, queue, project, &mut outcome);
+    if let Some((verification, started)) = verification.zip(started) {
+        verification.report(ctx, home, queue, project, &mut outcome, started);
     }
     Ok(outcome)
 }
@@ -115,6 +119,19 @@ impl<'a> Comparison<'a> {
         })
     }
 
+    fn execution(&self) -> Execution<'_> {
+        Execution {
+            loaded: self.loaded,
+            cwd: self.run.cwd.as_deref().unwrap_or(&self.loaded.root),
+            env: Some(&self.run.env),
+            tool: self.tool,
+            argv: self.argv,
+            timeout: self.run.timeout,
+            width: self.run.kind.command_width().unwrap_or(2),
+            native: None,
+        }
+    }
+
     pub(super) fn report(
         &self,
         ctx: &Ctx<'_>,
@@ -122,6 +139,7 @@ impl<'a> Comparison<'a> {
         queue: &Queue,
         project: &ProjectId,
         outcome: &mut Outcome,
+        started: std::io::Result<String>,
     ) {
         let Some(printed) = outcome.supervised_output() else {
             return;
@@ -143,16 +161,11 @@ impl<'a> Comparison<'a> {
             _ => return,
         };
         let cold_ms = row["wall_ms"].as_f64();
-        let execution = Execution {
-            loaded: self.loaded,
-            cwd: self.run.cwd.as_deref().unwrap_or(&self.loaded.root),
-            env: Some(&self.run.env),
-            tool: self.tool,
-            argv: self.argv,
-            timeout: self.run.timeout,
-            width: self.run.kind.command_width().unwrap_or(2),
-        };
-        let result = execution.compare(home, queue, project, |warm| Ok(cold == (warm.exit == 0)));
+        let result = self
+            .execution()
+            .compare(home, queue, project, started, |warm| {
+                Ok(cold == (warm.exit == 0))
+            });
         document["warm_tool"] = serde_json::json!({
             "tool": self.tool.name(),
             "target": self.target,

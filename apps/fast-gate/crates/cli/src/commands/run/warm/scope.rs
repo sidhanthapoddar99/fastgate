@@ -1,14 +1,12 @@
 //! Fund one independently retiring tool scope and compare its result.
 
-use super::{Tool, server};
+use super::{Tool, gradle, identity::Inputs, mypy, server};
 use fast_gate_config::Loaded;
 use fast_gate_home::{Area, Home, ProjectId};
 use fast_gate_queue::model::LockMode;
 use fast_gate_queue::{Ask, Class, Launch, Priority, Queue, Request, RunId, Wait};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -23,6 +21,7 @@ pub(super) struct Execution<'a> {
     pub(super) argv: &'a [String],
     pub(super) timeout: Duration,
     pub(super) width: u32,
+    pub(super) native: Option<mypy::Native<'a>>,
 }
 
 impl Execution<'_> {
@@ -31,6 +30,7 @@ impl Execution<'_> {
         home: &Home,
         queue: &Queue,
         project: &ProjectId,
+        started: io::Result<String>,
         verify: impl FnOnce(&server::Checked) -> io::Result<bool>,
     ) -> ComparisonResult {
         let result = (|| {
@@ -44,12 +44,10 @@ impl Execution<'_> {
             let key = format!(
                 "fast-gate-{}-{}",
                 self.tool.label(),
-                digest([
-                    queue.store.root().as_os_str().as_encoded_bytes(),
-                    project.as_str().as_bytes(),
-                ])
+                socket_key(queue.store.root(), project)
             );
-            let identity = self.identity();
+            let identity = started?;
+            self.verify_identity(&identity)?;
             let mut client = match server::Client::connect(&key, &identity, self.timeout) {
                 Ok(client) => client,
                 Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
@@ -59,26 +57,16 @@ impl Execution<'_> {
                 Err(error) => return Err(error),
             };
             let checked = client.result()?;
-            let agreed = verify(&checked)?;
-            record_agreement(&marker, agreed)?;
-            client.finish(agreed)?;
-            Ok(if agreed {
-                ComparisonResult::Agreed {
-                    warm_ms: checked.wall_ms,
-                }
-            } else {
-                ComparisonResult::Disagreed {
-                    warm_ms: checked.wall_ms,
-                }
-            })
+            self.verify_identity(&identity)?;
+            finish_comparison(&marker, client, checked, verify)
         })();
         result.unwrap_or_else(|error: io::Error| ComparisonResult::Unavailable {
             why: error.to_string(),
         })
     }
 
-    fn identity(&self) -> String {
-        let mut environment: std::collections::BTreeMap<_, _> =
+    pub(super) fn identity(&self) -> io::Result<String> {
+        let mut environment: BTreeMap<_, _> =
             super::super::ordinary_cache::ambient_environment().collect();
         environment.extend(
             self.env
@@ -86,19 +74,47 @@ impl Execution<'_> {
                 .flatten()
                 .map(|(key, value)| (key.into(), value.into())),
         );
-        let width = self.width.to_le_bytes();
-        let timeout = self.timeout.as_millis().to_le_bytes();
-        let mut inputs = vec![
-            self.cwd.as_os_str().as_encoded_bytes(),
-            env!("CARGO_PKG_VERSION").as_bytes(),
-            width.as_slice(),
-            timeout.as_slice(),
-        ];
-        inputs.extend(self.argv.iter().map(|arg| arg.as_bytes()));
-        for (name, value) in &environment {
-            inputs.extend([name.as_encoded_bytes(), value.as_encoded_bytes()]);
+        let env = |key: &str| environment.get(std::ffi::OsStr::new(key)).cloned();
+        let mut inputs = Inputs::default();
+        inputs.field(self.cwd);
+        inputs.field(env!("CARGO_PKG_VERSION"));
+        inputs.field(self.width.to_string());
+        inputs.field(self.timeout.as_nanos().to_string());
+        inputs.field(self.argv.len().to_string());
+        for arg in self.argv {
+            inputs.field(arg);
         }
-        digest(inputs)
+        for (name, value) in &environment {
+            inputs.field(name);
+            inputs.field(value);
+        }
+        match self.tool {
+            Tool::Gradle => {
+                let enabled = gradle::evidence(self.cwd, self.argv, env, &mut inputs)?;
+                inputs.field(if enabled {
+                    "config-cache:on"
+                } else {
+                    "config-cache:unchanged"
+                });
+            }
+            Tool::Pytest | Tool::Dmypy => {
+                inputs.program(self.cwd, &self.argv[0], env("PATH").as_deref())?;
+            }
+        }
+        if let Some(native) = &self.native {
+            native.evidence(&mut inputs, &self.loaded.root, self.cwd)?;
+        }
+        Ok(inputs.finish())
+    }
+
+    fn verify_identity(&self, wanted: &str) -> io::Result<()> {
+        if self.identity()? == wanted {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "the warm tool inputs changed during comparison",
+            ))
+        }
     }
 
     fn start(
@@ -178,17 +194,29 @@ impl Execution<'_> {
     }
 }
 
-fn digest<'a>(fields: impl IntoIterator<Item = &'a [u8]>) -> String {
-    let mut hash = Sha256::new();
-    for field in fields {
-        hash.update(field.len().to_le_bytes());
-        hash.update(field);
+fn socket_key(queue: &Path, project: &ProjectId) -> String {
+    let mut inputs = Inputs::default();
+    inputs.field(queue);
+    inputs.field(project.as_str());
+    inputs.finish()
+}
+
+fn finish_comparison(
+    marker: &Path,
+    client: server::Client,
+    checked: server::Checked,
+    verify: impl FnOnce(&server::Checked) -> io::Result<bool>,
+) -> io::Result<ComparisonResult> {
+    let agreed = verify(&checked)?;
+    let warm_ms = checked.wall_ms;
+    record_agreement(marker, agreed)?;
+    if agreed {
+        client.finish(true)?;
+        Ok(ComparisonResult::Agreed { warm_ms })
+    } else {
+        let _ = client.finish(false);
+        Ok(ComparisonResult::Disagreed { warm_ms })
     }
-    let mut output = String::with_capacity(64);
-    for byte in hash.finalize() {
-        write!(output, "{byte:02x}").expect("writing to a string");
-    }
-    output
 }
 
 fn disabled(marker: &Path) -> io::Result<bool> {

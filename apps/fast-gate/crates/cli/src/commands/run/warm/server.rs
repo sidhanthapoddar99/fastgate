@@ -163,6 +163,7 @@ fn check(
     timeout: Duration,
 ) -> io::Result<bool> {
     let arrived = Instant::now();
+    engine.verify_inputs()?;
     let cap = arrived
         .checked_add(timeout)
         .ok_or_else(|| io::Error::other("the warm time cap is too large"))?;
@@ -179,6 +180,7 @@ fn check(
     let Some((exit, output)) = engine.end(&mut stream, cap)? else {
         return Ok(false);
     };
+    engine.verify_inputs()?;
     let wall = u64::try_from(arrived.elapsed().as_millis()).unwrap_or(u64::MAX);
     stream.set_write_timeout(Some(HANDSHAKE))?;
     stream.write_all(&exit.to_le_bytes())?;

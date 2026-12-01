@@ -1,6 +1,6 @@
 //! Compare the full native mypy unit with the same install's daemon and diagnostics.
 
-use super::{Execution, Tool, server};
+use super::{Execution, Tool, identity, server};
 use crate::frame::spec::Outcome;
 use fast_gate_config::Loaded;
 use fast_gate_git::Repo;
@@ -9,6 +9,27 @@ use serde_json::Value;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+
+mod configuration;
+
+pub(super) struct Native<'a> {
+    unit: &'a Unit,
+    version: &'a str,
+}
+
+impl Native<'_> {
+    pub(super) fn evidence(
+        &self,
+        inputs: &mut identity::Inputs,
+        root: &Path,
+        cwd: &Path,
+    ) -> io::Result<()> {
+        inputs.field(self.version);
+        let path = std::env::var_os("PATH");
+        inputs.program(cwd, program(self.unit), path.as_deref())?;
+        configuration::track(self.unit, root, inputs)
+    }
+}
 
 pub(crate) fn report(
     loaded: &Loaded,
@@ -67,12 +88,16 @@ fn prepare(
         argv: &args,
         timeout: job.limit,
         width: 1,
+        native: Some(Native {
+            unit,
+            version: row["version"].as_str()?,
+        }),
     };
     let place = Place {
         root: &loaded.root,
         cwd: &cwd,
     };
-    let result = execution.compare(&home, &queue, &project, |checked| {
+    let result = execution.compare(&home, &queue, &project, execution.identity(), |checked| {
         Ok(expected == observed(checked, place)?)
     });
     Some(serde_json::json!({
@@ -94,7 +119,7 @@ fn expected(row: &Value) -> Option<(bool, Vec<String>)> {
 
 fn observed(result: &server::Checked, place: Place<'_>) -> io::Result<(bool, Vec<String>)> {
     let raw = std::str::from_utf8(&result.output).map_err(io::Error::other)?;
-    let raw = raw.strip_prefix("Daemon started\n").unwrap_or(raw);
+    let raw = diagnostics(raw);
     let seen = fast_gate_lint::parse::mypy_findings(raw, place)
         .map_err(|_| io::Error::other("the mypy daemon did not return structured diagnostics"))?;
     let seen = serde_json::to_value(seen).map_err(io::Error::other)?;
@@ -102,6 +127,13 @@ fn observed(result: &server::Checked, place: Place<'_>) -> io::Result<(bool, Vec
         .as_array()
         .ok_or_else(|| io::Error::other("invalid mypy findings"))?;
     Ok((result.exit == 0, findings(seen)))
+}
+
+fn diagnostics(raw: &str) -> &str {
+    let raw = raw
+        .strip_prefix("Restarting: configuration changed\nDaemon stopped\n")
+        .unwrap_or(raw);
+    raw.strip_prefix("Daemon started\n").unwrap_or(raw)
 }
 
 fn findings(seen: &[Value]) -> Vec<String> {
@@ -114,7 +146,9 @@ fn argv(unit: &Unit, cwd: &Path, files: Vec<String>) -> Option<Vec<String>> {
     if !unit.launcher.is_empty() {
         return None;
     }
-    let python = console_python(executable(unit, cwd)?)?;
+    let executable =
+        identity::program(cwd, program(unit), std::env::var_os("PATH").as_deref()).ok()?;
+    let python = console_python(executable)?;
     let mut argv = vec![
         python.to_str()?.to_owned(),
         "-I".into(),
@@ -128,14 +162,8 @@ fn argv(unit: &Unit, cwd: &Path, files: Vec<String>) -> Option<Vec<String>> {
     eligible(&argv).then_some(argv)
 }
 
-fn executable(unit: &Unit, cwd: &Path) -> Option<PathBuf> {
-    let executable = Path::new(unit.executable.as_deref().unwrap_or("mypy"));
-    if executable.components().count() > 1 {
-        return Some(cwd.join(executable));
-    }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|folder| cwd.join(folder).join(executable))
-        .find(|path| path.is_file())
+fn program(unit: &Unit) -> &str {
+    unit.executable.as_deref().unwrap_or("mypy")
 }
 
 fn console_python(executable: PathBuf) -> Option<PathBuf> {
@@ -166,4 +194,13 @@ pub(super) fn scope_args(argv: &mut Vec<String>, scratch: &Path) -> io::Result<(
         ["--status-file", status, "run", "--timeout", "40", "--"].map(str::to_owned),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dmypy_control_lines_are_removed_from_a_config_restart() {
+        let output = "Restarting: configuration changed\nDaemon stopped\nDaemon started\n";
+        assert_eq!(super::diagnostics(&format!("{output}{{}}\n")), "{}\n");
+    }
 }

@@ -86,3 +86,55 @@ impl Drop for Parent {
         let _ = self.child.kill();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn editing_a_loaded_module_retires_the_parent_before_a_second_fork() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("editable.py");
+        std::fs::write(&source, "RESULT = 0\n").unwrap();
+        assert_eq!(commands_after_edit(&source), (0, Vec::new()));
+    }
+
+    fn commands_after_edit(source: &std::path::Path) -> (i32, Vec<u8>) {
+        let bootstrap = r#"
+import sys
+import types
+import importlib.util
+
+spec = importlib.util.spec_from_file_location("editable", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules["editable"] = module
+spec.loader.exec_module(module)
+pytest = types.ModuleType("pytest")
+pytest.main = lambda args: module.RESULT
+sys.modules["pytest"] = pytest
+"#;
+        let mut parent = Command::new("/usr/bin/python3")
+            .args(["-I", "-B", "-u", "-c"])
+            .arg(format!("{bootstrap}\n{}", include_str!("pytest.py")))
+            .arg(source)
+            .env_remove("FASTGATE_PYTEST_PRELOAD")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut commands = parent.stdin.take().unwrap();
+        let mut replies = parent.stdout.take().unwrap();
+        commands.write_all(&[1]).unwrap();
+        let mut status = [0; 4];
+        replies.read_exact(&mut status).unwrap();
+        std::fs::write(source, "RESULT = 1 # updated\n").unwrap();
+        commands.write_all(&[1]).unwrap();
+        drop(commands);
+        let mut after_edit = Vec::new();
+        replies.read_to_end(&mut after_edit).unwrap();
+        assert_eq!(parent.wait().unwrap().into_raw(), 0);
+        (i32::from_le_bytes(status), after_edit)
+    }
+}
