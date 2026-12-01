@@ -499,7 +499,7 @@ impl Lease {
         match create() {
             Ok(owned) => Ok(Some(owned)),
             Err(fault) => {
-                if matches!(fault, RunError::NotSpawned(_)) {
+                if matches!(fault, RunError::NotSpawned(_) | RunError::Refused(_)) {
                     if let Some(lane) = lane {
                         lane.apply(lane_start::Phase::Monitor(SliceOwnership::claim(ack)))?;
                     } else {

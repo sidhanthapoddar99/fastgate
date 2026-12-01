@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 mod pin;
 mod retire;
+mod submission;
 #[cfg(test)]
 pub(crate) use pin::{stall_probe, take_counter_stall, with_stalled_counter, with_stalled_pin};
 
@@ -128,58 +129,43 @@ impl Slice {
         weight: u32,
     ) -> Result<SliceOwnership, RunError> {
         let deadline = client::deadline();
-        // Use the same manager runtime as systemd-run. A caller's bus setting belongs to its
-        // payload and cannot redirect the authority creating or probing our units.
-        cmd.env_remove("DBUS_SESSION_BUS_ADDRESS").args([
-            "--user",
-            &busctl_timeout(deadline),
-            "call",
-            "org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "StartTransientUnit",
-            "ssa(sv)a(sa(sv))",
-            &self.name,
-            "fail",
-            "9",
-            "Description",
-            "s",
-            &description(ack),
-            "CPUWeight",
-            "t",
-            &weight.to_string(),
-            "MemoryMax",
-            "t",
-            &bytes.to_string(),
-            "MemoryHigh",
-            "t",
-            &u64::MAX.to_string(),
-            "MemorySwapMax",
-            "t",
-            "0",
-            "MemoryAccounting",
-            "b",
-            "true",
-            "TasksAccounting",
-            "b",
-            "true",
-            "ManagedOOMMemoryPressure",
-            "s",
-            "kill",
-            "ManagedOOMMemoryPressureLimit",
-            "u",
-            &pressure_scale().to_string(),
-            "0",
-        ]);
-        let (status, _) = run_tracked_until(&mut cmd, Capture::None, deadline)?;
-        if !status.success() {
-            return Err(RunError::Unconfirmed(io::Error::other(format!(
-                "StartTransientUnit exited with {status}"
-            ))));
-        }
-        Ok(SliceOwnership::Created {
-            claim: description(ack),
-        })
+        let claim = description(ack);
+        let properties = [
+            ["Description", "s", &claim],
+            ["CPUWeight", "t", &weight.to_string()],
+            ["MemoryMax", "t", &bytes.to_string()],
+            ["MemoryHigh", "t", &u64::MAX.to_string()],
+            ["MemorySwapMax", "t", "0"],
+            ["MemoryAccounting", "b", "true"],
+            ["TasksAccounting", "b", "true"],
+            ["ManagedOOMMemoryPressure", "s", "kill"],
+            [
+                "ManagedOOMMemoryPressureLimit",
+                "u",
+                &pressure_scale().to_string(),
+            ],
+        ];
+        // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
+        cmd.env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env("LC_ALL", "C")
+            .args([
+                "--user",
+                &busctl_timeout(deadline),
+                "call",
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1",
+                "org.freedesktop.systemd1.Manager",
+                "StartTransientUnit",
+                "ssa(sv)a(sa(sv))",
+                &self.name,
+                "fail",
+                &properties.len().to_string(),
+            ])
+            .args(properties.into_iter().flatten())
+            .arg("0");
+        let (status, stderr) = run_tracked_until(&mut cmd, Capture::Stderr, deadline)?;
+        submission::outcome(status, &stderr, &self.name, &properties)?;
+        Ok(SliceOwnership::Created { claim })
     }
 
     /// A successful create queues the unit's job. Verify the realized cgroup once the launcher
