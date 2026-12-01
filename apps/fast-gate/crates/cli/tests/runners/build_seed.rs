@@ -173,7 +173,7 @@ command = ["true"]
     let run = project.run(
         &project.receiver,
         "1",
-        &["run", "suite", "--no-cache", "--why"],
+        &["run", "suite", "--no-cache", "--verbose", "--why"],
     );
     let text = stdout(&run);
     assert!(
