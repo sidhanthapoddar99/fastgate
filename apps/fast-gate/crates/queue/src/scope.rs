@@ -33,7 +33,6 @@ const PREFIX: &str = "fastgate_";
 #[cfg(test)]
 const OOMD_PRESSURE: &str = "40%";
 mod client;
-mod memory_events;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
@@ -204,7 +203,6 @@ impl Slice {
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<[HeldUnit; 2]>, String> {
         let monitor = owned.pin(&self.dir)?;
-        memory_events::require_hierarchical(&monitor, &self.dir)?;
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(

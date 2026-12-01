@@ -146,7 +146,19 @@ fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
     let (doc, out) = sample.json(&["run", "work"]);
     assert!(sample.dir.path().join("quiet-kill").is_file(), "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("OOM kill"), "{doc}");
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .any(|item| {
+                item["code"] == "FG8024"
+                    && item["cause"]
+                        .as_str()
+                        .is_some_and(|why| why.contains("hard memory cap"))
+            }),
+        "{doc}"
+    );
     assert!(doc["cases"].is_null(), "{doc}");
     assert_eq!(
         grants(&sample),

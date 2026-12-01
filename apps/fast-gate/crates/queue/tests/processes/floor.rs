@@ -110,6 +110,59 @@ const OOM_CAP: u64 = 256 << 20;
 const OOM_RUN: &str = "oom-launcher";
 
 #[test]
+fn a_nested_scope_oom_does_not_retire_the_passing_outer_run() {
+    if let Some(finished) = finish_after_nested_allocation(128 << 20) {
+        assert!(
+            matches!(finished.ended, Ended::Exited(status) if status.success()),
+            "{finished:?}"
+        );
+    }
+}
+
+#[test]
+fn an_outer_cap_oom_retires_the_run_when_the_victim_is_in_a_nested_scope() {
+    if let Some(finished) = finish_after_nested_allocation(384 << 20) {
+        assert!(
+            matches!(finished.ended, Ended::Retired(ref why) if why.contains("hard memory cap") && why.contains("OOM")),
+            "{finished:?}"
+        );
+    }
+}
+
+fn finish_after_nested_allocation(cap: u64) -> Option<Finished> {
+    let _one = serial();
+    let root = tempfile::tempdir().expect("fixture");
+    let q = helper::queue(root.path());
+    if !q.scopes || !fast_gate_queue::scope::available() {
+        return None;
+    }
+    let (_lease, started, gate) = start_oom_fixture(&q);
+    let mut run = helper::HeldLaunch::new(started, gate);
+    run.gate.ready();
+    let id = RunId::new(OOM_RUN).expect("id");
+    let record = q
+        .store
+        .launch_record(&id)
+        .expect("read launch")
+        .expect("launch record");
+    let dir = record.slice_dir.expect("owned slice");
+    let scope = dir.join(record.scope.expect("launcher scope"));
+    capped_without_throttle(&dir, &scope);
+    quiet_kernel_oom(&dir, cap);
+    let events =
+        std::fs::read_to_string(dir.join("memory.events.local")).expect("outer cap events");
+    let oom = events
+        .lines()
+        .find_map(|line| line.strip_prefix("oom "))
+        .expect("local OOM counter")
+        .parse::<u64>()
+        .expect("numeric OOM counter");
+    assert_eq!(oom > 0, cap > OOM_CAP, "{events}");
+    run.gate.release();
+    Some(run.wait().expect("the outer run settled"))
+}
+
+#[test]
 fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     use fast_gate_queue::machine::procs::exited_within;
 
@@ -140,7 +193,7 @@ fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
     cleanup.remember();
 
-    quiet_kernel_oom(&dir);
+    quiet_kernel_oom(&dir, 384 << 20);
     proof.kill_launcher();
     proof.kill_payload();
     assert_eq!(
@@ -168,16 +221,16 @@ fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
     (lease, started, gate)
 }
 
-fn quiet_kernel_oom(dir: &Path) {
+fn quiet_kernel_oom(dir: &Path, cap: u64) {
     use std::os::unix::process::ExitStatusExt;
 
-    const CAP: u64 = 128 << 20;
     let mut worker = helper::launcher();
     *worker.last_mut().expect("internal helper mode") = "fgq-oom-scope".into();
+    worker.push((cap.min(OOM_CAP) + (64 << 20)).to_string().into());
     let output = std::process::Command::new("/bin/bash")
         .args(["-ec", include_str!("../fixtures/quiet_oom.sh"), "oom"])
         .arg(dir)
-        .arg(CAP.to_string())
+        .arg(cap.to_string())
         .args(worker)
         .output()
         .expect("start the bounded sibling allocator");
@@ -230,7 +283,7 @@ fn assert_memory_retirement(finished: &Finished, dir: &Path) {
         panic!("{finished:?}");
     };
     assert!(
-        why.contains("kernel recorded") && why.contains("OOM kill"),
+        why.contains("hard memory cap") && why.contains("OOM"),
         "{why}"
     );
     assert!(

@@ -255,9 +255,9 @@ pub const FLOOR_BROKEN: Code = Code {
     title: "the run was stopped for memory",
     explain: "Fast-gate reads available memory while work runs and stops its newest owned run when \
 the machine crosses the strictest live hard floor, or the reading is lost. It checks memory again \
-after that run has stopped before choosing another. A run whose own slice records an OOM kill \
-also cannot pass, even if its wrapper exits zero. The message names the reason. `fast-gate queue` \
-shows the machine's memory now.",
+after that run has stopped before choosing another. A cap hit in the run's slice or launcher scope \
+can also make its verdict unjudged, even if the wrapper exits zero. The message names the reason. \
+`fast-gate queue` shows the machine's memory now.",
     next: Some("fast-gate queue"),
 };
 
