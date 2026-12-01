@@ -520,6 +520,74 @@ mod tests {
         }
     }
 
+    fn incomplete_submission(store: &Store, bytes: usize) -> (RunId, PathBuf) {
+        let lease = lease("unattached-slice", 1, 256 << 20);
+        let run = lease.run().clone();
+        let ack = format!("{run}+fixture.ack");
+        let mut record = LaunchRecord::for_ticket(&lease.ticket);
+        record.stage = crate::store::Stage::Launching;
+        record.ack = Some(ack.clone());
+        record.boot_id = Some(crate::store::boot_id().unwrap().to_owned());
+        let unique = RunId::generate().as_str().replace('-', "_");
+        let suffix = format!("-fastgate_{unique}.slice");
+        let unit = format!("{}{suffix}", "a".repeat(bytes - suffix.len()));
+        let dir = crate::machine::cgroup_dir(&format!("user-fixture.slice/{unit}"));
+        let slice = crate::scope::Slice::from_dir(&dir).unwrap();
+        let admission = store.admission().unwrap();
+        let held = store
+            .write_lease_with_launch(&admission, &lease, &record)
+            .unwrap();
+        store
+            .claim_monitor(
+                &admission,
+                &lease.ticket.registration(),
+                &ack,
+                &slice,
+                crate::scope::SliceOwnership::submitting(&ack),
+            )
+            .unwrap();
+        admission.release().unwrap();
+        assert_eq!(
+            store.lease_liveness(&store.lease_path(&run)),
+            Liveness::Alive
+        );
+        held.release().unwrap();
+        (run, store.dir("cleanup").join(format!("{ack}.monitor")))
+    }
+
+    #[test]
+    fn an_overlong_slice_submission_reclaims_its_unattached_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let (run, claim) = incomplete_submission(&store, 256);
+        let lease = store.lease_path(&run);
+        assert_eq!(store.lease_liveness(&lease), Liveness::Retiring);
+
+        store.cleanup();
+
+        assert_eq!(store.lease_liveness(&lease), Liveness::Dead);
+        assert!(!claim.exists());
+        let admission = store.admission().unwrap();
+        let scan = store.scan().unwrap();
+        assert_eq!(scan.dead, vec![lease.clone()]);
+        store.reclaim(&admission, &scan.dead).unwrap();
+        assert!(!lease.exists());
+        assert!(store.dir("retired").join(format!("{run}.json")).exists());
+    }
+
+    #[test]
+    fn a_missing_slice_with_a_valid_length_keeps_its_submission_charged() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let (run, claim) = incomplete_submission(&store, 255);
+        store.cleanup();
+        assert!(claim.exists());
+        assert_eq!(
+            store.lease_liveness(&store.lease_path(&run)),
+            Liveness::Retiring
+        );
+    }
+
     #[test]
     fn a_claim_in_a_runs_slice_leaves_the_slices_use_to_the_run() {
         let dir = tempfile::tempdir().expect("temp");
