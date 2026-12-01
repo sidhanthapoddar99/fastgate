@@ -174,6 +174,22 @@ impl Theme {
         }
     }
 
+    /// The scheme for lines printed in the terminal's own screen: 24-bit colour when
+    /// `COLORTERM` says so, the 256-colour cube when `TERM` names it, and otherwise the
+    /// terminal's own 16 colours, because a terminal that claims neither may draw an indexed
+    /// colour as garbage.
+    pub fn inline(scheme: Scheme) -> Self {
+        let read = |name| std::env::var(name).unwrap_or_default().to_lowercase();
+        let (colorterm, term) = (read("COLORTERM"), read("TERM"));
+        let truecolor = colorterm.contains("truecolor") || colorterm.contains("24bit");
+        let scheme = if truecolor || term.contains("256") {
+            scheme
+        } else {
+            Scheme::Terminal
+        };
+        Self { scheme, truecolor }
+    }
+
     /// The scheme in 24-bit colour, for tests that must not depend on the terminal.
     pub fn exact(scheme: Scheme) -> Self {
         Self {

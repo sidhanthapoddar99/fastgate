@@ -52,6 +52,7 @@ pub const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../../schemas/commands/audit.json")),
         env: None,
+        wrapper: false,
     }],
     env: run::RUN_VARS,
 };

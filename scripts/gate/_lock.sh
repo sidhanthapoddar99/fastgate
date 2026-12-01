@@ -57,7 +57,9 @@ gate_checkout_busy_take() {
   # folder, where git status never sees it. Outside a git checkout no worktree needs it.
   if own=$(git -C "${1:-$CTL_ROOT}" rev-parse --absolute-git-dir 2>/dev/null); then
     exec {GATE_CHECKOUT_FD}>>"$own/ctl-gate.lock" || die "cannot open the checkout's gate lock $own/ctl-gate.lock"
-    flock -s "$GATE_CHECKOUT_FD" || die "could not take the checkout's gate lock $own/ctl-gate.lock"
+    local mode=-s
+    if [[ -n ${FG_CTL_CACHE_BIN:-} && ${CTL_MERGE:-} != 1 ]]; then mode=-x; fi
+    flock "$mode" "$GATE_CHECKOUT_FD" || die "could not take the checkout's gate lock $own/ctl-gate.lock"
   fi
 }
 

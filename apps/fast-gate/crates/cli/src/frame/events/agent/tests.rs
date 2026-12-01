@@ -5,6 +5,7 @@ use std::time::Duration;
 
 fn printed() -> Printed {
     Printed {
+        signal: None,
         run_document: None,
         stdout: "the verbose text".into(),
         stderr: "warning: a note the log keeps\n".into(),
@@ -43,7 +44,9 @@ fn doc(state: &str, failures: Vec<Value>) -> Value {
         "next_action": if failed > 0 { json!({"kind": "fix", "location": "src/grants.rs:88"}) } else { Value::Null },
         "cases": {"selected": 1203, "passed": 1203 - failed, "failed": failed},
         "failures": failures,
+        "targets": [{"name": "studio-access"}],
         "effective_width": 3.8,
+        "waiting_share": 0.35,
         "width": 32,
     })
 }
@@ -59,7 +62,7 @@ fn a_green_run_prints_three_lines_with_the_start() {
     );
     assert_eq!(
         out.stdout,
-        "fast-gate run: green · 14 targets · 1,203 cases · 1m42s · 9 cached · width 3.8 of 32\n\
+        "fast-gate run: green · 14 targets · 1,203 cases · 1m42s · 9 cached · width 3.8 of 32 · waiting 35%\n\
          log: /tmp/fast-gate/r/run.log\n"
     );
     assert!(out.stderr.is_empty(), "the log keeps the diagnostics");
@@ -86,7 +89,7 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     );
     assert_eq!(
         lines[0],
-        "fast-gate run: red · 2 of 14 targets failed · 1,203 cases, 40 failed · 1m42s · 9 cached · width 3.8 of 32"
+        "fast-gate run: red · 2 of 14 targets failed · 1,203 cases, 40 failed · 1m42s · 9 cached · width 3.8 of 32 · waiting 35%"
     );
     assert_eq!(
         lines[1],
@@ -105,6 +108,24 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     assert_eq!(lines[lines.len() - 1], "log: /tmp/r/run.log");
     let block = failure_block(&serde_json::from_value(failure("x", &cause)).unwrap());
     assert!(block.len() <= 6);
+}
+
+#[test]
+fn an_unmeasured_run_says_its_width_is_unknown_never_zero() {
+    let mut unmeasured = doc("green", Vec::new());
+    unmeasured["effective_width"] = Value::Null;
+    unmeasured["waiting_share"] = Value::Null;
+    let mut out = printed();
+    end(&mut out, &unmeasured, 30, None);
+    assert_eq!(
+        out.stdout,
+        "fast-gate run: green · 14 targets · 1,203 cases · 1m42s · 9 cached · width unknown\n"
+    );
+    assert_eq!(
+        busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0}), None),
+        "width 0.0 · waiting 100%",
+        "a measured idle target is 0, shown as measured"
+    );
 }
 
 #[test]

@@ -41,6 +41,11 @@ pub const EXIT_CODES: &[ExitCode] = &[
         name: "crashed",
         meaning: "fast-gate itself crashed; this is a bug, never a check result",
     },
+    ExitCode {
+        code: super::outcome::Exit::Interrupted.code(),
+        name: "interrupted",
+        meaning: "the run was interrupted; inspect the last result and rerun if needed",
+    },
 ];
 
 /// The table as help text, one code per line, indented by two spaces.

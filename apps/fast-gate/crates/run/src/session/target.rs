@@ -210,6 +210,7 @@ pub(super) fn run(
             "none"
         },
         peak_bytes,
+        busy: pass.busy,
         writes: launcher.writes(),
         build_placement: route.observed(),
         log,
@@ -246,6 +247,7 @@ pub(super) struct Pass {
     tool: Option<String>,
     filterable: bool,
     pub peak_bytes: Option<u64>,
+    pub busy: Option<crate::process::busy::Busy>,
     build: Build,
 }
 
@@ -259,8 +261,12 @@ pub(super) fn judged(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Pass {
     watch.begin_window();
-    let driven = drive(ctx, filter, schedule, phase, progress);
-    let finished = ctx.launcher.finish();
+    let slice = ctx.launcher.slice();
+    let read = move || crate::process::busy::reading(slice.as_deref());
+    let ((driven, finished), busy) = crate::process::busy::watched(&read, || {
+        let driven = drive(ctx, filter, schedule, phase, progress);
+        (driven, ctx.launcher.finish())
+    });
     let mut evidence = driven.evidence;
     evidence.pressure = match watch.window().pressure() {
         Ok(over_full) => Pressure::Measured(over_full),
@@ -281,6 +287,7 @@ pub(super) fn judged(
         tool: driven.tool,
         filterable: driven.filterable,
         peak_bytes: finished.peak_bytes,
+        busy,
         build: match evidence.selection {
             Listing::Unbuilt(_) => Build::Failed,
             _ if evidence
@@ -370,18 +377,21 @@ fn launcher(
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let watched = super::observation::target(req, t)?;
-    let explicit = (watched.is_none() && t.part.is_none() && req.staging.is_none())
-        .then(|| super::CommandEnvironment::for_target(req.config, t.name, req.root))
-        .flatten()
-        .map(|env| {
-            env.values(|name| match name {
-                "FASTGATE_RUN_DIR" => Some(req.scratch.staging().to_string_lossy().into_owned()),
-                "FASTGATE_SLICE" => slice.as_ref().map(|slice| slice.name.clone()),
-                _ => t.lease_value(name),
-            })
+    let result_cache = req.observation.is_some_and(|plan| plan.result_cache);
+    let explicit = ((watched.is_none() || result_cache)
+        && t.part.is_none()
+        && req.staging.is_none())
+    .then(|| super::CommandEnvironment::for_target(req.config, t.name, req.root))
+    .flatten()
+    .map(|env| {
+        env.values(|name| match name {
+            "FASTGATE_RUN_DIR" => Some(req.scratch.staging().to_string_lossy().into_owned()),
+            "FASTGATE_SLICE" => slice.as_ref().map(|slice| slice.name.clone()),
+            _ => t.lease_value(name),
         })
-        .transpose()
-        .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string())))?;
+    })
+    .transpose()
+    .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string())))?;
     let uses_explicit_environment = explicit.is_some();
     let mut env = explicit
         .or_else(|| watched.as_ref().and_then(|w| w.environment.clone()))
@@ -409,6 +419,9 @@ fn launcher(
         .with_work_check(t.share.work_check())
         .with_unit_evidence(t.share.hold_unit());
     let launcher = match watched {
+        Some(watched) if uses_explicit_environment => launcher
+            .with_recorder(watched.recorder, true)
+            .with_explicit_environment(),
         Some(watched) => launcher.with_recorder(watched.recorder, watched.environment.is_some()),
         None if uses_explicit_environment => launcher.with_explicit_environment(),
         None => launcher,

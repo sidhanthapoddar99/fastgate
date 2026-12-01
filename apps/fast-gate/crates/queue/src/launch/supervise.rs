@@ -156,9 +156,15 @@ impl Supervisor<'_> {
     }
 
     fn note(&mut self, event: &str) {
+        self.record_note(event);
+    }
+
+    fn record_note(&mut self, event: &str) -> bool {
         if let Err(e) = self.ack.line(event) {
             self.trouble(&format!("the supervisor could not record its result: {e}"));
+            return false;
         }
+        true
     }
 
     fn end_now(&mut self, ending: &mut Option<(Instant, bool)>, signal: Signal) {
@@ -293,14 +299,16 @@ impl Supervisor<'_> {
             Ok(_) => {}
             Err(d) => self.trouble(&d.cause),
         }
-        if self.ack.end(status, memory.as_ref()).is_err() || self.troubled {
+        if self.ack.end(status, memory.as_ref()).is_err() {
             return 3;
         }
         drop(admission);
+        // The tree has been reaped and the terminal evidence is recorded even if the
+        // supervisor had trouble elsewhere. Preserve the original exit verdict.
         if let Some(failed_scope) = failed_scope {
             failed_scope.reset();
         }
-        exit_code(status)
+        if self.troubled { 3 } else { exit_code(status) }
     }
 
     fn final_evidence(&mut self, status: ExitStatus) -> (Option<SliceMemory>, Option<FailedScope>) {
@@ -322,18 +330,25 @@ impl Supervisor<'_> {
         };
         let memory = held.final_memory(&slice, &self.resources.scope_owner, &scope, baseline);
         let (scope_kill, failed_scope) = scope.kill_evidence();
-        for evidence in [held.killed(), scope_kill] {
-            match evidence {
-                Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
-                Ok(false) => {}
-                Err(why) => self.trouble(&why),
-            }
-        }
+        self.record_kill_evidence(held.killed());
+        let scope_recorded = self.record_kill_evidence(scope_kill);
+        let failed_scope = failed_scope.filter(|_| scope_recorded);
         match memory {
             Ok(memory) => (Some(memory), failed_scope),
             Err(why) => {
                 self.trouble(&why);
                 (None, failed_scope)
+            }
+        }
+    }
+
+    fn record_kill_evidence(&mut self, evidence: Result<bool, String>) -> bool {
+        match evidence {
+            Ok(true) => self.record_note("retired systemd recorded an OOM kill in the run"),
+            Ok(false) => true,
+            Err(why) => {
+                self.trouble(&why);
+                false
             }
         }
     }

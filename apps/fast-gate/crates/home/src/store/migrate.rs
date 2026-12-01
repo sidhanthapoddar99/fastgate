@@ -53,6 +53,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: CACHE_HITS,
         oldest_usable: 4,
     },
+    Migration {
+        version: 6,
+        sql: ENGINE_DIGESTS,
+        oldest_usable: 4,
+    },
 ];
 
 /// Step 2: the time of every run, every target in it and every test case in it, which
@@ -126,6 +131,15 @@ CREATE TABLE cache_hit (
   run_id TEXT NOT NULL,
   wall_ms INTEGER NOT NULL CHECK (wall_ms >= 0),
   PRIMARY KEY (project, run_id, target, lane)
+) STRICT;
+";
+
+const ENGINE_DIGESTS: &str = "
+CREATE TABLE engine_digest (
+  stamp BLOB PRIMARY KEY NOT NULL CHECK (length(stamp) = 32),
+  boot TEXT NOT NULL CHECK (length(boot) = 36),
+  recorded_ns INTEGER NOT NULL CHECK (recorded_ns >= 0),
+  digest BLOB NOT NULL CHECK (length(digest) = 32)
 ) STRICT;
 ";
 

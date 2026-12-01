@@ -79,7 +79,7 @@ fn every_case_keeps_its_own_binary_and_a_second_run_with_priorities_passes() {
         assert_eq!(doc["cache"][0]["decision"], "unkeyable");
         assert_eq!(
             doc["cache"][0]["why"],
-            "nextest has no sealed artifact and runtime grant"
+            "this runner has no reusable whole-command verdict"
         );
         let tool = std::path::Path::new(doc["run_dir"].as_str().expect("run_dir"))
             .join("all/nextest-tool.toml");

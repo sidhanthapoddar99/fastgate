@@ -15,7 +15,7 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
                         projected_directory_keys_follow_content -- --ignored --nocapture ;;
                 cli)
                     env -u BASH_ENV "$compiler" test "$@" -p fast-gate --test integration \
-                        execution::results_cache::a_real_run_reuses -- --ignored --nocapture --test-threads=1 ;;
+                        execution::results_cache:: -- --ignored --nocapture --test-threads=1 ;;
                 provider)
                     env -u BASH_ENV "$compiler" test "$@" -p fast-gate-queue --lib \
                         lanes:: -- --ignored --nocapture \
@@ -45,7 +45,7 @@ ln -s "$repo/apps" "$native/apps"
 export MISE_TRUSTED_CONFIG_PATHS="$native"
 export WORKTREE_ONLY=0
 export FAST_GATE_TEST_FUSE_PROOF=${1:-command}
-if [[ $FAST_GATE_TEST_FUSE_PROOF == command || $FAST_GATE_TEST_FUSE_PROOF == cli ]]; then
+if [[ $FAST_GATE_TEST_FUSE_PROOF == command ]]; then
     export FAST_GATE_TEST_CACHE_HELPER="$repo/apps/fast-gate/target/debug/fast-gate"
     export FAST_GATE_TEST_CACHE_COMMAND="$native/command"
     cc -nostdlib -static "$(dirname -- "$script")/command.S" -o "$FAST_GATE_TEST_CACHE_COMMAND"

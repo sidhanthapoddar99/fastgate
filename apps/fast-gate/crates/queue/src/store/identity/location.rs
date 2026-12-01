@@ -88,9 +88,9 @@ fn unavailable(cause: &str) -> Box<Diagnostic> {
 /// The kernel boot ID is constant for the process lifetime.
 pub fn boot_id() -> Result<&'static str> {
     const FILE: &str = "/proc/sys/kernel/random/boot_id";
-    static ID: OnceLock<std::io::Result<String>> = OnceLock::new();
+    static ID: OnceLock<String> = OnceLock::new();
     let path = Path::new(FILE);
-    ID.get_or_init(|| {
+    cached_boot_id(&ID, || {
         let id = crate::bounded_io::text(path)?.trim().to_owned();
         if id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             Ok(id)
@@ -98,13 +98,40 @@ pub fn boot_id() -> Result<&'static str> {
             Err(std::io::Error::other("invalid kernel boot ID"))
         }
     })
-    .as_deref()
-    .map_err(|e| io(path, "read", e))
+    .map_err(|e| io(path, "read", &e))
+}
+
+fn cached_boot_id(
+    cache: &OnceLock<String>,
+    read: impl FnOnce() -> std::io::Result<String>,
+) -> std::io::Result<&str> {
+    if let Some(id) = cache.get() {
+        return Ok(id);
+    }
+    // Optional observers use shorter read deadlines than admission. Share the
+    // stable value only, so a timed-out observer cannot poison a later read.
+    let id = read()?;
+    Ok(cache.get_or_init(|| id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_timed_out_boot_id_read_leaves_the_cache_available() {
+        let cache = OnceLock::new();
+        let timeout = || Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        assert_eq!(
+            cached_boot_id(&cache, timeout).unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        assert_eq!(
+            cached_boot_id(&cache, || Ok("boot".into())).unwrap(),
+            "boot"
+        );
+        assert_eq!(cached_boot_id(&cache, timeout).unwrap(), "boot");
+    }
 
     #[test]
     fn a_test_build_without_a_private_queue_refuses_the_account_home() {

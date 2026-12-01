@@ -29,6 +29,7 @@ impl TraceReader {
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
         raw: Option<File>,
+        ordinary: Option<crate::ordinary::Observing>,
     ) -> io::Result<(OwnedFd, Self)> {
         let (rd, writer) = pipe2(OFlag::O_CLOEXEC)?;
         let (cancelled, cancel) = pipe2(OFlag::O_CLOEXEC)?;
@@ -41,7 +42,14 @@ impl TraceReader {
         };
         let result = spawn("fast-gate trace", move || {
             let mut source = BufReader::new(source);
-            let parsed = trace::decode(&mut source, &root, scratch, payload, record_writes);
+            let parsed = trace::decode(
+                &mut source,
+                &root,
+                scratch,
+                payload,
+                record_writes,
+                ordinary,
+            );
             if let Some(error) = source.into_inner().raw.and_then(|raw| raw.error) {
                 return Err(io::Error::other(format!(
                     "raw write trace could not be retained: {error}"

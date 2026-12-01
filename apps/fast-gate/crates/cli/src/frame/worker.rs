@@ -30,6 +30,8 @@ pub struct TargetJob {
     pub registration: Registration,
     pub invocation: Registration,
     pub logs: LogDirectory,
+    #[serde(default)]
+    pub record_result: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -67,6 +69,7 @@ impl TargetJob {
             &self.part,
             &self.staging,
             &self.logs,
+            self.record_result,
         ))
     }
 }
@@ -77,6 +80,15 @@ pub struct JobEvidence {
     pub reason: Option<fast_gate_run::session::StopReason>,
     pub filter_missed: bool,
     pub cases: Vec<fast_gate_timings::CaseRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<Result<Vec<fast_gate_observe::ordinary::InputStamp>, CacheRefusal>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheRefusal {
+    pub why: String,
+    pub incomplete: bool,
 }
 
 /// The effective recipe used for admission. It travels only in the worker's anonymous
@@ -143,6 +155,7 @@ mod tests {
                 ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
+            record_result: false,
         };
         let current = job.selection.clone();
         assert!(WorkerPlan::Target(job).matches(&current));
@@ -162,6 +175,7 @@ mod tests {
                 ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
+            record_result: false,
         };
         assert!(!WorkerPlan::Target(job).matches(&current));
         let legacy: WorkerPlan = serde_json::from_str(r#"["first","second"]"#).unwrap();

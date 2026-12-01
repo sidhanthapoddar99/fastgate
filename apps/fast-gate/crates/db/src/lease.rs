@@ -1,0 +1,155 @@
+//! A copy's lease: the file `<cases>/<copy>.copy.json` that says a copy is this run's, and holds
+//! everything its cleanup needs. It is written before the copy's `CREATE DATABASE`, so no copy
+//! exists without one. It is removed only once `before-drop` and the drop have both succeeded, so a
+//! cleanup that failed, or never ran because its owner died, can run again from the lease alone.
+
+use crate::copy::Copy;
+use crate::runfile::RunFile;
+use fast_gate_diag::{Diagnostic, codes::db as code};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The ending every lease file has, and no case record has.
+pub const SUFFIX: &str = ".copy.json";
+
+/// Who made a copy, and so who drops it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum By {
+    /// `wrap-db`, which drops it when its test ends.
+    Wrap,
+    /// `db copy`, whose caller drops it with `db drop`, or the session's end does.
+    Handout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Transition {
+    Parking,
+    Resuming,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lease {
+    pub name: String,
+    pub shard: usize,
+    pub schemas: Vec<String>,
+    /// Older leases saved their random password. They can be cleaned up with that credential.
+    #[serde(default, skip_serializing, rename = "password")]
+    pub(crate) legacy_password: Option<String>,
+    /// The case the copy is for, which a hook's `cases` filter matches.
+    pub case: Option<String>,
+    pub by: By,
+    /// The process that owns the copy, given to the hooks: the wrapper, or `db copy`'s caller.
+    pub owner_pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) owner_birth: Option<String>,
+    /// A worker copy with connections disabled, which occupies no active slot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) transition: Option<Transition>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) before_drop_done: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) hook_in_flight: bool,
+}
+
+impl Lease {
+    pub fn new(planned: &Copy, shard: usize, case: Option<&str>, by: By, owner_pid: u32) -> Self {
+        Lease {
+            name: planned.name.clone(),
+            shard,
+            schemas: planned.schemas.clone(),
+            legacy_password: None,
+            case: case.map(str::to_owned),
+            by,
+            owner_pid,
+            owner_birth: crate::procs::start_time(owner_pid).ok().flatten(),
+            parked: false,
+            transition: None,
+            before_drop_done: false,
+            hook_in_flight: false,
+        }
+    }
+
+    /// Both sides of a transition stay charged until the new server state is recorded.
+    pub(crate) fn charges(&self, parked: bool) -> bool {
+        self.transition.is_some() || self.parked == parked
+    }
+
+    pub(crate) fn online(&self) -> bool {
+        !self.charges(true)
+    }
+
+    pub fn copy(&self, run: &RunFile) -> Copy {
+        Copy {
+            name: self.name.clone(),
+            schemas: self.schemas.clone(),
+            password: self
+                .legacy_password
+                .clone()
+                .unwrap_or_else(|| run.copy_password(&self.name)),
+        }
+    }
+
+    pub fn path(cases_dir: &Path, name: &str) -> PathBuf {
+        cases_dir.join(format!("{name}{SUFFIX}"))
+    }
+
+    /// Write the lease, private to its owner, before anything is made under its name.
+    pub fn write(&self, cases_dir: &Path) -> fast_gate_diag::Result<()> {
+        if self.legacy_password.is_some() {
+            return Err(bad(
+                &Self::path(cases_dir, &self.name),
+                "an older copy can only be cleaned up",
+            ));
+        }
+        let json = serde_json::to_vec(self).expect("a lease serialises");
+        fast_gate_home::atomic::write(&Self::path(cases_dir, &self.name), &json).map(|_| ())
+    }
+
+    /// Reserve a name without replacing an earlier copy's intent.
+    pub(crate) fn reserve(&self, cases_dir: &Path) -> fast_gate_diag::Result<bool> {
+        let json = serde_json::to_vec(self).expect("a lease serialises");
+        fast_gate_home::atomic::create_new(&Self::path(cases_dir, &self.name), &json)
+            .map(|(created, _)| created)
+    }
+
+    pub fn read(path: &Path) -> fast_gate_diag::Result<Lease> {
+        let bytes = std::fs::read(path).map_err(|e| bad(path, &e.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|e| bad(path, &e.to_string()))
+    }
+
+    /// Remove the lease once its copy is cleaned up. A lease already gone is fine.
+    pub fn remove(cases_dir: &Path, name: &str) -> fast_gate_diag::Result<()> {
+        match std::fs::remove_file(Self::path(cases_dir, name)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(bad(&Self::path(cases_dir, name), &e.to_string())),
+        }
+    }
+}
+
+/// The lease files in `cases_dir`. A folder that cannot be read is an error, because its copies'
+/// cleanup would then be skipped without a word.
+pub fn list(cases_dir: &Path) -> fast_gate_diag::Result<Vec<PathBuf>> {
+    let entries = std::fs::read_dir(cases_dir).map_err(|e| bad(cases_dir, &e.to_string()))?;
+    let mut out = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| bad(cases_dir, &e.to_string()))?.path();
+        if path.to_string_lossy().ends_with(SUFFIX) {
+            out.push(path);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn bad(path: &Path, why: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::DROP_FAILED,
+        format!("the copy lease {} cannot be used: {why}", path.display()),
+    ))
+}

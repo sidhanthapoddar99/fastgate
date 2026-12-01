@@ -28,25 +28,34 @@ pub struct Sample {
 
 impl Sample {
     pub fn new() -> Self {
-        let sample = Self::without_home();
-        fixture::configure_home(&sample.home.path().join("fastgate"));
-        sample
+        Self::with_home(Self::tmp_home())
     }
 
     pub fn without_home() -> Self {
-        Self::at(tempfile::tempdir().expect("temp"))
+        Self::at(tempfile::tempdir().expect("temp"), Self::tmp_home())
     }
 
     pub fn on_disk() -> Self {
-        let sample = Self::at(tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap());
+        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let sample = Self::at(dir, Self::tmp_home());
         fixture::configure_home(&sample.home.path().join("fastgate"));
         sample
     }
 
-    fn at(dir: tempfile::TempDir) -> Self {
+    pub fn with_home(home: tempfile::TempDir) -> Self {
+        let sample = Self::at(tempfile::tempdir().expect("temp"), home);
+        fixture::configure_home(&sample.home.path().join("fastgate"));
+        sample
+    }
+
+    fn tmp_home() -> tempfile::TempDir {
+        tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home")
+    }
+
+    fn at(dir: tempfile::TempDir, home: tempfile::TempDir) -> Self {
         let s = Self {
             dir,
-            home: tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home"),
+            home,
             views: tempfile::tempdir_in("/tmp").expect("fixture source mounts"),
         };
         std::fs::create_dir(s.runtime()).expect("a runtime folder");

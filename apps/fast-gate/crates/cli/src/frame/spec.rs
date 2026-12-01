@@ -88,6 +88,10 @@ pub struct Doc {
     /// The `FASTGATE_*` variables this path reads, when they are fewer than its module's, such as
     /// none for a subcommand that loads no config. `None` means the module's whole list.
     pub env: Option<&'static [EnvVar]>,
+    /// A pass-through wrapper, such as `wrap-db`: it runs a program for its caller, whose stdout,
+    /// stderr and exit status belong to that program. The frame refuses `--json` for it, moves its
+    /// own text to stderr, and lets only it return [`Exit::Child`](super::outcome::Exit::Child).
+    pub wrapper: bool,
 }
 
 impl Doc {
@@ -100,6 +104,7 @@ impl Doc {
         exit_codes: &[],
         schema: None,
         env: None,
+        wrapper: false,
     };
 }
 

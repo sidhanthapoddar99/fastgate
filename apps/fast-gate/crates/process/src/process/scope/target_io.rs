@@ -109,7 +109,33 @@ impl Slice {
         .map_err(|error| error.to_string())
     }
 
+    /// The CPU time the slice's processes have used, `usage_usec` in its `cpu.stat`, in
+    /// microseconds. `None` while the slice has no cgroup: before its first child, or once the
+    /// cgroup was collected.
+    pub fn cpu_usec(&self) -> io::Result<Option<u64>> {
+        self.read("cpu.stat", Instant::now() + PROBE_LIMIT, |text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("usage_usec "))
+                .ok_or_else(|| "no `usage_usec` line".to_owned())?
+                .trim()
+                .parse()
+                .map_err(|e| format!("{e}"))
+        })
+    }
+
     fn counter(&self, key: &'static str, deadline: Instant) -> io::Result<Option<u64>> {
+        self.read(key, deadline, |text| {
+            text.trim().parse().map_err(|e| format!("{e}"))
+        })
+    }
+
+    /// One file of the slice's cgroup, parsed by `parse`. `None` while the cgroup does not exist.
+    fn read<T: Send + 'static>(
+        &self,
+        key: &'static str,
+        deadline: Instant,
+        parse: fn(&str) -> Result<T, String>,
+    ) -> io::Result<Option<T>> {
         let cutoff = MonotonicDeadline::from_instant(deadline)
             .ok_or_else(|| io::Error::other("the counter deadline is too large"))?;
         self.with_group(deadline, move |group| {
@@ -118,11 +144,7 @@ impl Slice {
                 return Ok(None);
             }
             cgroup::retirement_file(&group, key, cutoff)?
-                .map(|text| {
-                    text.trim()
-                        .parse()
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-                })
+                .map(|text| parse(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)))
                 .transpose()
         })
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", self.dir.join(key).display())))

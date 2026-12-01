@@ -93,6 +93,8 @@ pub struct TargetReport {
     pub writes: Result<fast_gate_process::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
+    /// The CPU its processes used and the time none of them ran, when a cgroup measured them.
+    pub busy: Option<crate::process::busy::Busy>,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
     /// In-memory evidence from this exact workload, including failed executions.
@@ -585,6 +587,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         build_placement: crate::builds::Placement::Disk("no workload started".into()),
         writes: Err("no workload started"),
         peak_scope: "none",
+        busy: None,
         log,
         parts: Vec::new(),
         observations: Vec::new(),

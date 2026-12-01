@@ -1,4 +1,6 @@
-//! `fast-gate status --machine`: the machine status document every live view draws, read once.
+//! Worktree history by default, or the machine status document every live view draws.
+
+mod worktree;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -17,41 +19,45 @@ pub const SPEC: Spec = Spec {
         path: "status",
         examples: &[
             Example {
+                run: "fast-gate status",
+                does: "The last recorded result of each target in this worktree",
+            },
+            Example {
                 run: "fast-gate status --machine",
                 does: "What runs, what waits, the machine and fast-gate's share, read once",
             },
             Example {
-                run: "fast-gate status --machine --pressure --json",
-                does: "Read the rolling memory-pressure samples",
-            },
-            Example {
-                run: "fast-gate status --machine --disk --config fast-gate.toml --tier fast --budget 1m",
-                does: "The same with the build folders measured and the config read from a named file",
+                run: "fast-gate status --machine --disk --pressure --config fast-gate.toml --tier fast --budget 1m",
+                does: "Include build folder sizes and memory-pressure samples, and read a named config",
             },
         ],
         failing: &[Example {
-            run: "fast-gate status",
-            does: "Exit 2: only the machine's status exists so far, so --machine is required",
+            run: "fast-gate status --disk",
+            does: "Exit 2: measuring build folders requires --machine",
         }],
-        related: &["tui", "queue", "times"],
+        related: &["last", "tui", "queue", "times"],
         exit_codes: &[
             (
                 0,
                 "the document was gathered; a part that could not be read says so inside it",
             ),
             (2, "a usage or config error"),
+            (3, "the worktree history could not be read"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/status.json")),
         env: None,
+        wrapper: false,
     }],
     env: CONFIG_VARS,
 };
 
 fn command() -> Command {
     Command::new("status")
-        .about("Show the machine's live status: runs, waits, use, results and times")
+        .about("Show this worktree's last results, or the machine's live status")
         .long_about(
-            "Show the machine status document the live view draws: the queue's leases and waiting \
+            "Show each configured target's last recorded result in this worktree, with its start \
+             time, filter and paths changed against the recorded Git commit. With --machine, \
+             show the machine status document the live view draws: the queue's leases and waiting \
              runs with why each waits, the machine's CPU, memory, pressure and swap, fast-gate's \
              own share from its runs' slices, recent results and per-target times from the store, \
              per-project numbers, the config in force here, and what fast-gate can use on this \
@@ -61,19 +67,20 @@ fn command() -> Command {
         .arg(
             Arg::new("machine")
                 .long("machine")
-                .required(true)
                 .action(ArgAction::SetTrue)
                 .help("The whole machine's status, every project's runs included"),
         )
         .arg(
             Arg::new("disk")
                 .long("disk")
+                .requires("machine")
                 .action(ArgAction::SetTrue)
                 .help("Also measure each worktree's build folders, which can take seconds [default: not measured]"),
         )
         .arg(
             Arg::new("pressure")
                 .long("pressure")
+                .requires("machine")
                 .action(ArgAction::SetTrue)
                 .help("Read the recent memory-pressure samples kept by the queue"),
         )
@@ -81,6 +88,14 @@ fn command() -> Command {
 }
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    if m.get_flag("machine") {
+        machine_status(m)
+    } else {
+        worktree::run(m)
+    }
+}
+
+fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
     let (options, warnings) = load_options(m)?;
     let home = fast_gate_home::locate()
         .map(|located| located.path)
@@ -170,15 +185,31 @@ fn text(s: &Status) -> String {
         let _ = writeln!(out, "{label:<10}{body}");
     }
     if let Some(trace) = &s.pressure {
-        let summary = part(trace, |trace| {
-            format!("{} recent samples", trace.samples.len())
-        });
+        let summary = part(trace, pressure_summary);
         let _ = writeln!(out, "pressure  {summary}");
     }
     for c in &s.capabilities {
         let _ = writeln!(out, "{:<10}{}", "can use", capability(c));
     }
     out
+}
+
+fn pressure_summary(trace: &fast_gate_queue::pressure::Trace) -> String {
+    let mut summary = format!("{} samples", trace.samples.len());
+    let Some(freshness) = &trace.freshness else {
+        summary.push_str(", freshness unknown");
+        return summary;
+    };
+    if freshness.stale {
+        summary.push_str(", stale");
+    }
+    if let Some(age) = freshness.newest_sample_age_ms {
+        let _ = write!(summary, ", newest {age} ms ago");
+    }
+    if let Some(error) = &freshness.last_write_error {
+        let _ = write!(summary, ", last write error ({}): {}", error.file, error.cause);
+    }
+    summary
 }
 
 fn machine(m: &fast_gate_status::Machine) -> String {

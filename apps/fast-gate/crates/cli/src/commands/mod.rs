@@ -21,6 +21,7 @@ commands! {
     run,
     times,
     status,
+    last,
     tui,
     why,
     help,
@@ -31,10 +32,13 @@ commands! {
     lint,
     typecheck,
     lint_tests,
+    init,
     config,
     doctor,
     builds,
     home,
+    db,
+    wrap_db,
     queue,
 }
 

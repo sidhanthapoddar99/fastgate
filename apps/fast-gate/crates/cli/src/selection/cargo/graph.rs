@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Graph {
     inventory: Inventory,
     root_manifest: PathBuf,
+    queried_root: bool,
     has_root_defaults: bool,
     reached: BTreeMap<PathBuf, Reach>,
 }
@@ -40,11 +41,13 @@ impl Graph {
             return None;
         }
         let reached = Dependencies::new(&inventory)?.affected(&inventory, changes);
-        let has_root_defaults = manifest == root_manifest
+        let queried_root = manifest == root_manifest;
+        let has_root_defaults = queried_root
             && !inventory.workspace_default_members.is_empty()
             && inventory.workspace_default_members.is_subset(&members);
         Some(Self {
             inventory,
+            queried_root,
             has_root_defaults,
             root_manifest,
             reached,
@@ -58,6 +61,10 @@ impl Graph {
                 .packages
                 .iter()
                 .any(|p| p.manifest_path == manifest)
+    }
+
+    pub(super) fn needs_root_defaults(&self, manifest: &Path) -> bool {
+        manifest == self.root_manifest && !self.queried_root
     }
 
     pub(super) fn reason(&self, manifest: &Path, specs: &[String]) -> Option<Reason> {

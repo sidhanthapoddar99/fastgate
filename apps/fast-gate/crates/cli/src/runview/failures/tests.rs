@@ -145,6 +145,7 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
         build_placement: fast_gate_run::builds::Placement::Disk("test fixture".into()),
         writes: Err("no workload started"),
         peak_scope: "none",
+        busy: None,
         log: "/l".into(),
         parts: Vec::new(),
         observations: Vec::new(),

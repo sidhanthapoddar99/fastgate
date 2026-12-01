@@ -9,6 +9,7 @@ mod count;
 mod read;
 mod recent;
 mod stats;
+mod worktree;
 mod write;
 
 pub use count::last_case_count;
@@ -20,6 +21,7 @@ pub use recent::{
     recent_runs_known,
 };
 pub use stats::{Stats, percentile};
+pub use worktree::{WorktreeResult, worktree_results};
 pub use write::{KEEP_RUNS, no_start_time, record};
 
 use serde::Serialize;

@@ -5,13 +5,14 @@
 
 mod agent;
 mod foreground;
+mod live;
 mod log;
 mod observe;
 pub(crate) mod seen;
 mod wire;
 pub(crate) mod worker;
 pub(super) use foreground::Foreground;
-pub use log::Place as LogPlace;
+pub use log::{Place as LogPlace, report_text};
 pub use observe::Plan;
 
 use super::emit::{self, Printed};
@@ -34,7 +35,10 @@ const QUEUED_LINES: usize = 1 << 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Every line, for a person who reads text: `--verbose`, and the default on a terminal.
+    /// The live view, the default on a terminal: lines that redraw in place, then a coloured
+    /// result.
+    Live,
+    /// Every line as plain text: `--verbose`.
     Text,
     Quiet,
     Json,
@@ -51,7 +55,7 @@ impl Mode {
     }
 
     fn streams(self) -> bool {
-        matches!(self, Self::Text | Self::Events)
+        matches!(self, Self::Live | Self::Text | Self::Events)
     }
 }
 
@@ -175,6 +179,7 @@ impl Stream {
             Mode::Json => printed.stdout = json_document(&doc),
             Mode::Quiet => {}
             Mode::Text => log::name_in_text(&mut printed, &doc),
+            Mode::Live => live::end(&mut printed, &doc, state.progress.scheme(), kept.as_deref()),
             Mode::Agent => agent::end(&mut printed, &doc, self.live.max_output, kept.as_deref()),
             Mode::Headless => agent::silent(&mut printed, kept.as_deref()),
         }
@@ -191,10 +196,15 @@ impl Live {
         self.mode == Mode::Events
     }
 
-    /// Whether this mode prints the queue's waits as lines of its own: not the agent's compact
-    /// lines, and nothing at all when headless.
+    /// Whether this mode prints the queue's waits as lines of its own: not the live view, whose
+    /// board shows the queue, not the agent's compact lines, and nothing at all when headless.
     pub fn prints_waits(&self) -> bool {
-        !matches!(self.mode, Mode::Agent | Mode::Headless)
+        !matches!(self.mode, Mode::Live | Mode::Agent | Mode::Headless)
+    }
+
+    /// Whether the live view draws the run, and so wants its colour theme.
+    pub fn draws(&self) -> bool {
+        self.mode == Mode::Live
     }
 
     pub fn headless(&self) -> bool {
@@ -250,7 +260,7 @@ impl Live {
                 self.enqueue(Line::Text(verdict::reported_line(&failure)));
             }
             Mode::Quiet | Mode::Json => return,
-            Mode::Text | Mode::Agent | Mode::Headless => {}
+            Mode::Live | Mode::Text | Mode::Agent | Mode::Headless => {}
         }
         state.first = Some(failure);
     }

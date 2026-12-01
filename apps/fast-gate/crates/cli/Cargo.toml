@@ -19,6 +19,7 @@ path = "src/main.rs"
 clap.workspace = true
 fast-gate-cache.workspace = true
 fast-gate-config.workspace = true
+fast-gate-db.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-git.workspace = true
 fast-gate-home.workspace = true
@@ -42,6 +43,7 @@ tempfile.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+fast-gate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
 fast-gate-process = { workspace = true, features = ["test-scratch"] }
 fast-gate-queue = { workspace = true, features = ["test-machine", "test-queue"] }

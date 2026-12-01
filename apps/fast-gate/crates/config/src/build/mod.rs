@@ -4,6 +4,7 @@
 pub mod amount;
 pub mod check;
 pub(crate) mod checks;
+mod database;
 pub mod duration;
 pub mod graph;
 mod names;

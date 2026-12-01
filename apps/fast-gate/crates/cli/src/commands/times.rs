@@ -36,6 +36,7 @@ pub const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../schemas/commands/times.json")),
         env: None,
+        wrapper: false,
     }],
     env: CONFIG_VARS,
 };
@@ -109,7 +110,11 @@ fn text(shown: &[&CaseStats]) -> String {
             c.stats.runs,
             c.last_status,
             c.target,
-            if c.whole { "(the whole command)" } else { &c.case_id },
+            if c.whole {
+                "(the whole command)"
+            } else {
+                &c.case_id
+            },
         ));
     }
     body

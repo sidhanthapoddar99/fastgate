@@ -2,6 +2,8 @@
 //! out, the project's home folder and ID, the slow-first order from history, the timings a run
 //! records, and the run's output.
 
+pub(crate) mod retained;
+
 pub mod cache;
 pub mod cap;
 pub mod explain;
@@ -24,6 +26,7 @@ use fast_gate_run::machine::Seen;
 use fast_gate_run::session::Report;
 use fast_gate_select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// The targets a run takes, and those it leaves out with the reason.
 pub struct Picked {
@@ -107,6 +110,18 @@ pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<Stri
             })
             .collect(),
     }
+}
+
+/// An identity shared by the history writer and readers even if the config was named via an alias.
+pub(crate) fn canonical_worktree(root: &Path) -> fast_gate_diag::Result<PathBuf> {
+    root.canonicalize().map_err(|e| {
+        Diagnostic::error(
+            &fast_gate_diag::codes::config::UNREADABLE,
+            format!("cannot resolve the worktree {}: {e}", root.display()),
+        )
+        .at(fast_gate_diag::Location::file(root))
+        .into()
+    })
 }
 
 /// The project's ID: `project.id`, or else the repository's shared git folder, so every worktree
@@ -209,20 +224,30 @@ pub fn log_place(
     headless: bool,
 ) -> Option<Result<crate::frame::events::LogPlace, String>> {
     use crate::frame::events::LogPlace;
-    if let Some(path) = named {
-        return Some(Ok(LogPlace::named(path)));
-    }
     let log = &loaded.config.log;
-    if !log.enabled && !headless {
+    if named.is_none() && !log.enabled && !headless {
         return None;
     }
-    Some(match &log.dir {
-        Some(dir) => Ok(LogPlace::in_folder(dir, run_id)),
-        None => home
+    Some((|| {
+        let (runs, _) = home
             .project_dir(fast_gate_home::Area::Runs, project)
-            .map(|(runs, _)| LogPlace::in_folder(&runs.join("logs"), run_id))
-            .map_err(|d| d.cause),
-    })
+            .map_err(|d| d.cause)?;
+        let default = runs.join("logs");
+        let mut index = None;
+        let place = match (named, log.dir.as_deref()) {
+            (Some(path), _) => {
+                index = Some(default.join(run_id));
+                LogPlace::named(path)
+            }
+            (None, Some(dir)) if dir != default => {
+                index = Some(default.join(run_id));
+                LogPlace::in_folder(dir, run_id)
+            }
+            (None, _) => LogPlace::in_folder(&default, run_id),
+        };
+        let root = canonical_worktree(&loaded.root).map_err(|d| d.cause)?;
+        Ok(place.history(&root, run_id, index))
+    })())
 }
 
 pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {

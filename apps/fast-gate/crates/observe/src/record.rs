@@ -53,6 +53,8 @@ pub struct Recorder {
     scratch: Option<PathBuf>,
     working_dir: Option<PathBuf>,
     payload: Option<(PathBuf, PathBuf)>,
+    ordinary: bool,
+    ordinary_inputs: BTreeMap<(PathBuf, crate::InputKind), crate::ordinary::InputStamp>,
 }
 
 impl Recorder {
@@ -65,8 +67,14 @@ impl Recorder {
             scratch: None,
             working_dir: None,
             payload: None,
+            ordinary: false,
+            ordinary_inputs: BTreeMap::new(),
             evidence: Evidence::new(identity),
         }
+    }
+
+    pub fn ordinary(&mut self) {
+        self.ordinary = true;
     }
 
     pub fn scratch(&mut self, root: PathBuf) {
@@ -123,6 +131,8 @@ impl Recorder {
             self.scratch.clone(),
             self.payload.clone(),
             None,
+            self.ordinary
+                .then(|| crate::ordinary::Observing::new(self.classifier.policy.root.clone())),
         ) {
             Ok(trace) => {
                 self.started += 1;
@@ -155,7 +165,18 @@ impl Recorder {
         if exit == Some(0) && !killed {
             self.passed += 1;
         }
+        if let Some(gap) = &parsed.ordinary_gap {
+            self.evidence.ordinary_gap = Some(Unkeyable::UnsupportedOperation(gap.clone()));
+        }
         self.evidence.unkeyable.extend(parsed.faults);
+        if let Some(ordinary) = parsed.ordinary {
+            match probe::within(until, move || ordinary.finish(until)) {
+                Ok(Ok(inputs)) => self.collect_ordinary(inputs),
+                Ok(Err(why)) => self.refuse(why),
+                Err(why) => self.finalization_failed(why),
+            }
+            return;
+        }
         if let Some(mask) = parsed.affinity {
             if self
                 .evidence
@@ -174,6 +195,22 @@ impl Recorder {
         self.collect(until, move || {
             classifier.run(evidence, parsed.accesses, until)
         });
+    }
+
+    fn collect_ordinary(&mut self, inputs: Vec<crate::ordinary::InputStamp>) {
+        for input in inputs {
+            let key = input.identity();
+            if self
+                .ordinary_inputs
+                .get(&key)
+                .is_some_and(|before| before != &input)
+            {
+                self.refuse(crate::ordinary::refusal(
+                    "a traced input changed between commands",
+                ));
+            }
+            self.ordinary_inputs.insert(key, input);
+        }
     }
 
     fn collect(
@@ -225,6 +262,9 @@ impl Recorder {
                 Err(why) => self.finalization_failed(why),
             }
         }
+        if self.ordinary {
+            self.evidence.ordinary = Some(self.ordinary_inputs.into_values().collect());
+        }
         self.evidence
     }
 }
@@ -252,6 +292,7 @@ pub struct WriteTraceDiagnostics {
 
 pub struct Trace {
     record_writes: bool,
+    ordinary: bool,
     writer: OwnedFd,
     reader: bounded::TraceReader,
 }
@@ -262,14 +303,54 @@ impl Trace {
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
         raw: Option<File>,
+        ordinary: Option<crate::ordinary::Observing>,
     ) -> io::Result<Self> {
         let record_writes = raw.is_some();
-        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload, raw)?;
+        let is_ordinary = ordinary.is_some();
+        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload, raw, ordinary)?;
         Ok(Self {
             writer,
             reader,
             record_writes,
+            ordinary: is_ordinary,
         })
+    }
+
+    pub fn ordinary(root: PathBuf, cwd: PathBuf, scratch: Option<PathBuf>) -> io::Result<Self> {
+        if !tracer_supported()? {
+            return Err(io::Error::other(
+                "the supported strace recorder is unavailable",
+            ));
+        }
+        Self::start(
+            cwd,
+            scratch,
+            None,
+            None,
+            Some(crate::ordinary::Observing::new(root)),
+        )
+    }
+
+    pub fn finish_ordinary(
+        self,
+        exit: Option<i32>,
+        deadline: Instant,
+    ) -> Result<Vec<crate::ordinary::InputStamp>, Unkeyable> {
+        let parsed = self
+            .finish(deadline)
+            .map_err(|_| Unkeyable::IncompleteTrace)?;
+        if let Some(gap) = parsed.ordinary_gap {
+            return Err(Unkeyable::UnsupportedOperation(gap));
+        }
+        if !parsed.matches_exit(exit) {
+            return Err(Unkeyable::IncompleteTrace);
+        }
+        if let Some(why) = parsed.faults.into_iter().next() {
+            return Err(why);
+        }
+        let observation = parsed.ordinary.ok_or(Unkeyable::IncompleteTrace)?;
+        probe::within(deadline, move || observation.finish(deadline))
+            .map_err(|_| Unkeyable::FinalizationTimedOut)?
     }
 
     pub fn writes(cwd: PathBuf, deadline: Option<Instant>, raw: File) -> io::Result<Self> {
@@ -278,7 +359,7 @@ impl Trace {
                 "the prepare audit requires the supported strace recorder",
             ));
         }
-        Self::start(cwd, None, None, Some(raw))
+        Self::start(cwd, None, None, Some(raw), None)
     }
 
     pub fn finish_write_diagnostics(self, exit: Option<i32>) -> io::Result<WriteTraceDiagnostics> {
@@ -330,6 +411,9 @@ impl Trace {
         let mut prefix = vec![STRACE, "-f"];
         if !protected {
             prefix.push("--seccomp-bpf");
+        }
+        if self.ordinary {
+            prefix.extend(["-e", "abbrev=!pipe,pipe2"]);
         }
         prefix.extend([
             "--kill-on-exit",

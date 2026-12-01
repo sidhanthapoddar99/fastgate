@@ -83,6 +83,7 @@ fn pack_job(
     };
     let value = serde_json::to_value(packet).map_err(io::Error::other)?;
     Ok(Printed {
+        signal: None,
         run_document: None,
         stdout: bounded_json(&value, JOB_REPORT_LIMIT)?,
         stderr: String::new(),
@@ -97,6 +98,7 @@ pub struct Printed {
     pub stdout: String,
     pub stderr: String,
     pub exit: u8,
+    pub signal: Option<i32>,
 }
 
 /// The output of a finished command: `result`, for the command path `command`.
@@ -114,6 +116,7 @@ pub fn result(json: bool, command: &str, result: Result<Outcome, Failure>) -> Pr
 pub fn failed(json: bool, command: &str, diags: &[Diagnostic], exit: u8) -> Printed {
     if json {
         Printed {
+            signal: None,
             run_document: None,
             stdout: document(command, exit, &Map::new(), diags, &[]),
             stderr: String::new(),
@@ -121,6 +124,7 @@ pub fn failed(json: bool, command: &str, diags: &[Diagnostic], exit: u8) -> Prin
         }
     } else {
         Printed {
+            signal: None,
             run_document: (command == "run")
                 .then(|| envelope(command, exit, &Map::new(), diags, &[])),
             stdout: String::new(),
@@ -206,6 +210,7 @@ fn render_outcome(
     if json {
         let stdout = bounded_json(&envelope(command, exit, fields, &diags, next), limit)?;
         return Ok(Printed {
+            signal: None,
             run_document: None,
             stdout,
             stderr: String::new(),
@@ -227,6 +232,7 @@ fn render_outcome(
         stderr.write_all(render::text(d).as_bytes())?;
     }
     Ok(Printed {
+        signal: outcome.signal(json),
         run_document: (command == "run").then(|| envelope(command, exit, fields, &diags, next)),
         stdout: stdout.finish()?,
         stderr: stderr.finish()?,
@@ -246,6 +252,7 @@ pub fn version(json: bool) -> Printed {
         format!("fast-gate {version}\n")
     };
     Printed {
+        signal: None,
         run_document: None,
         stdout,
         stderr: String::new(),

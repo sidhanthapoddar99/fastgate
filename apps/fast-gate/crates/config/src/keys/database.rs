@@ -1,0 +1,169 @@
+//! `[database.<name>]` in `fast-gate.toml`, and `[db]` in the global config: the test database
+//! broker's keys. The broker reads the resolved values, never this file.
+
+use crate::de::Sourced;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// One test database: the server image, the template's recipe, and what each test case gets.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[schemars(extend("required" = ["image", "schemas", "build-template"]))]
+pub struct DatabaseDef {
+    /// The PostgreSQL image the server runs, such as `postgres:19.0-alpine`. Pin the one
+    /// production runs. The server is keyed by the image's content ID, so a moved tag starts a new
+    /// server.
+    pub image: Sourced<String>,
+    /// Server settings, `name=value`, each passed as `-c name=value`, such as
+    /// `default_toast_compression=pglz`. The broker adds `fsync=off`, `synchronous_commit=off`,
+    /// `full_page_writes=off` and the connection limit after these.
+    #[serde(default)]
+    pub settings: Vec<String>,
+    /// Arguments for `initdb`, such as `--no-data-checksums`.
+    #[serde(default)]
+    pub initdb_args: Vec<String>,
+    /// The schema names the template holds, such as `test_template`. In each copy every one is
+    /// renamed to a fresh `test_<32 hex>`. At least one.
+    #[schemars(length(min = 1))]
+    pub schemas: Sourced<Vec<String>>,
+    /// Globs, relative to the project root, of every file the template is built from, such as the
+    /// migrations and the script that applies them. A change to any of them builds a new template.
+    /// At least one. A word of `build-template` that names a project file is hashed too.
+    #[serde(default)]
+    pub inputs: Sourced<Vec<String>>,
+    /// The program and its arguments that migrate one schema of the template, run from the project
+    /// root once per schema, with `FASTGATE_DB_URL` naming that schema.
+    #[schemars(length(min = 1))]
+    pub build_template: Sourced<Vec<String>>,
+    /// Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}` and
+    /// `{database}`.
+    #[serde(default)]
+    pub build_env: BTreeMap<String, String>,
+    /// Servers to spread copies over. More than one only where one published port runs out of
+    /// source ports, as Docker Desktop's forwarder does under a connection per query.
+    #[serde(default = "one")]
+    #[schemars(range(min = 1, max = 16))]
+    pub shards: Sourced<u16>,
+    /// Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,
+    /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}` and `{database}`.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// A command run after a copy is made, before the test starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_copy: Option<HookDef>,
+    /// A command run after the test ends, before the copy is dropped: it removes what `after-copy`
+    /// made outside the database.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_drop: Option<HookDef>,
+    /// What the database is for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+fn one() -> Sourced<u16> {
+    Sourced::default_value(1)
+}
+
+/// A command run around a copy.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct HookDef {
+    /// The program and its arguments, run from the project root with the test's variables,
+    /// `FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by
+    /// spaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,
+    /// `FASTGATE_DB_CASE` (the case's name) and `FASTGATE_DB_WRAPPER_PID`.
+    #[schemars(length(min = 1))]
+    pub command: Sourced<Vec<String>>,
+    /// Globs over case names, such as `canvas_http_ws::*`. Empty or absent: every case.
+    #[serde(default)]
+    pub cases: Sourced<Vec<String>>,
+}
+
+/// `[db]` in the global config: how large each test server may grow on this machine.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct DbSection {
+    /// The memory cap of each server container, in Docker's form, such as `3g`.
+    #[serde(default = "memory")]
+    pub memory: String,
+    /// The size of each server's in-memory data folder, in Docker's form, such as `2g`.
+    #[serde(default = "tmpfs")]
+    pub tmpfs: String,
+    /// The connection limit of each server, from 10 to 10,000.
+    #[serde(default = "max_connections")]
+    #[schemars(range(min = 10, max = 10000))]
+    pub max_connections: u32,
+    /// Minutes a server may sit unused before `fast-gate db gc` stops it. At least 1.
+    #[serde(default = "idle_stop_minutes")]
+    #[schemars(range(min = 1))]
+    pub idle_stop_minutes: u32,
+}
+
+impl Default for DbSection {
+    fn default() -> Self {
+        Self {
+            memory: memory(),
+            tmpfs: tmpfs(),
+            max_connections: max_connections(),
+            idle_stop_minutes: idle_stop_minutes(),
+        }
+    }
+}
+
+fn memory() -> String {
+    "3g".into()
+}
+fn tmpfs() -> String {
+    "2g".into()
+}
+fn max_connections() -> u32 {
+    400
+}
+fn idle_stop_minutes() -> u32 {
+    30
+}
+
+impl crate::Loaded {
+    /// The global config's `[db]`, or its defaults when the global config sets none. The load
+    /// already checked it, so a value that does not read is left at its default.
+    pub fn global_db(&self) -> DbSection {
+        self.layers
+            .iter()
+            .filter(|l| l.kind == crate::LayerKind::Global)
+            .find_map(|l| l.tree.at(&["db"]))
+            .and_then(|node| crate::de::read(node, "db", &crate::de::Sink::default()))
+            .unwrap_or_default()
+    }
+}
+
+/// The global config's `[db]` in the home at `home`, read alone, for commands that load no project
+/// config, such as `fast-gate db gc`. No file, or no `[db]`, gives the defaults; a file with any
+/// fault is an error, so a typo never silently falls back to a default.
+pub fn read_global_db(
+    home: &std::path::Path,
+) -> Result<DbSection, Vec<fast_gate_diag::Diagnostic>> {
+    let file = home.join(crate::global::GLOBAL_FILE);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DbSection::default()),
+        Err(e) => {
+            return Err(vec![fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::config::UNREADABLE,
+                format!("{} cannot be read: {e}", file.display()),
+            )]);
+        }
+    };
+    let tree = crate::tree::toml_doc::parse(&text, &file)?;
+    let faults: Vec<_> = crate::build::check::global_layer(&tree)
+        .into_iter()
+        .filter(|d| d.severity == fast_gate_diag::Severity::Error)
+        .collect();
+    if !faults.is_empty() {
+        return Err(faults);
+    }
+    Ok(tree
+        .at(&["db"])
+        .and_then(|node| crate::de::read(node, "db", &crate::de::Sink::default()))
+        .unwrap_or_default())
+}
