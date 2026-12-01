@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 const CHILD_WITNESS: &str = r#"
 case " $* " in
   *" --listFilesOnly "*) phase=preflight ;;
-  *" --version "*|*" --showConfig "*) phase=skip ;;
+  *" --version "*) phase=version ;;
+  *" --showConfig "*) phase=skip ;;
   *) phase=compile ;;
 esac
 if [ "$phase" != skip ]; then
@@ -22,13 +23,13 @@ record = witness / (lease + "." + phase)
 temporary = record.with_suffix(".new")
 temporary.write_text(json.dumps({
     "cpus": sorted(os.sched_getaffinity(0)),
-    "checkers": int(args[args.index("--checkers") + 1]),
+    "checkers": int(args[args.index("--checkers") + 1]) if "--checkers" in args else None,
     "go_width": os.environ.get("GOMAXPROCS"),
 }))
 temporary.rename(record)
 deadline = time.monotonic() + 50
 while not (witness / "release").is_file():
-    if phase == "preflight" and (witness / "preflight").is_file():
+    if phase != "compile" and (witness / phase).is_file():
         break
     if (witness / (lease + "." + phase + ".release")).is_file():
         break
@@ -89,13 +90,15 @@ def wait_for(state, description):
         time.sleep(0.01)
     raise RuntimeError(description)
 
-def all_preflights(count):
-    paths = list(witness.glob("*.preflight"))
+def arrivals(phase, count):
+    paths = list(witness.glob("*." + phase))
     return paths if len(paths) == count else None
 
 if mode == "late":
     children = [start(0)]
-    path, = wait_for(lambda: all_preflights(1), "the borrower never ran preflight")
+    wait_for(lambda: arrivals("version", 1), "the borrower never reached its version probe")
+    (witness / "version").touch()
+    path, = wait_for(lambda: arrivals("preflight", 1), "the borrower never ran preflight")
     path.with_suffix(".preflight.release").touch()
     running, = wait_for(lambda: list(witness.glob("*.compile")), "the compiler never started")
     lease = running.stem
@@ -111,7 +114,9 @@ if mode == "late":
     (witness / "release").touch()
 else:
     children = [start(i) for i in range(len(projects))]
-    wait_for(lambda: all_preflights(len(children)), "not all children reached preflight")
+    wait_for(lambda: arrivals("version", len(children)), "not all children reached the version probe")
+    (witness / "version").touch()
+    wait_for(lambda: arrivals("preflight", len(children)), "not all children reached preflight")
     (witness / "preflight").touch()
     def overlapping():
         started = {path.stem for path in witness.glob("*.compile")}
@@ -142,7 +147,7 @@ fn a_lone_compiler_borrows_spare_lanes_and_returns_them_to_a_waiting_peer() {
     let parent = crate::queue::sample();
     let children: Vec<_> = (0..2).map(|_| fixture()).collect();
     for child in &children {
-        configure_child(child, 2);
+        configure_child(child, 256);
     }
     configure_parent(&parent, &children, "late");
     let (doc, out) = parent.json(&["run", "outer"]);
@@ -158,22 +163,12 @@ fn a_lone_compiler_borrows_spare_lanes_and_returns_them_to_a_waiting_peer() {
     for child in &children {
         assert_eq!(child["exit_code"], 0, "{child}");
         assert_eq!(child["threads"], 1, "{child}");
-        assert_eq!(child["units"][0]["checked"], 2, "{child}");
-        assert_tool_cpu_policy(
-            &parent,
-            child["lease"].as_str().unwrap(),
-            "preflight",
-            1,
-            &mask,
-        );
+        assert_eq!(child["units"][0]["checked"], 256, "{child}");
     }
-    assert_tool_cpu_policy(
-        &parent,
-        children[0]["lease"].as_str().unwrap(),
-        "compile",
-        4,
-        &mask,
-    );
+    let borrower = children[0]["lease"].as_str().unwrap();
+    assert_tool_cpu_policy(&parent, borrower, "version", 1, &mask);
+    assert_tool_cpu_policy(&parent, borrower, "preflight", 4, &mask);
+    assert_tool_cpu_policy(&parent, borrower, "compile", 4, &mask);
 }
 
 #[test]
@@ -211,6 +206,28 @@ fn an_unreadable_loan_probe_preserves_the_base_width_and_verdict() {
         1,
         &mask,
     );
+}
+
+#[test]
+fn a_short_nested_compile_keeps_the_base_width_even_with_spare_cpu() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let parent = crate::queue::sample();
+    let child = fixture();
+    configure_child(&child, 16);
+    configure_parent(&parent, std::slice::from_ref(&child), "overlap");
+    let (doc, out) = parent.json(&["run", "outer"]);
+    let reports = child_reports(&parent, 1);
+    let report = &reports[0];
+    assert_eq!(code(&out), 0, "{doc}\n{report}");
+    assert_eq!(report["units"][0]["checked"], 16, "{report}");
+    let mask: Value =
+        serde_json::from_slice(&fs::read(parent.home.path().join("parent-mask.json")).unwrap())
+            .unwrap();
+    let lease = report["lease"].as_str().unwrap();
+    assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
+    assert_tool_cpu_policy(&parent, lease, "compile", 1, &mask);
 }
 
 fn assert_four_nested_typechecks_overlap(source_files: usize) {
@@ -265,7 +282,9 @@ fn assert_tool_cpu_policy(parent: &Sample, lease: &str, phase: &str, width: u32,
         .join(format!("{lease}.{phase}"));
     let tool: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(tool["cpus"], *mask, "tool {lease}: {tool}");
-    assert_eq!(tool["checkers"], width, "{tool}");
+    if phase != "version" {
+        assert_eq!(tool["checkers"], width, "{tool}");
+    }
     assert_eq!(tool["go_width"], width.to_string(), "{tool}");
 }
 fn configure_child(child: &Sample, source_files: usize) {
