@@ -1,7 +1,8 @@
 //! The machine-wide admission transaction.
 use super::super::{Store, StoreKind, identity, io};
 use crate::bounded_io::{self, MonotonicDeadline};
-use rustix::fs::{FlockOperation, OFlags};
+use fast_gate_home::flock::FileLock;
+use rustix::fs::OFlags;
 use rustix::io::Errno;
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
@@ -42,10 +43,7 @@ impl Store {
             bounded_io::read_before(cutoff, move || Ok(store.prepare_admission()))
                 .map_err(|e| io(&legacy.root, "opened for admission", &e))??;
 
-        let guard = HeldAdmission(Some(Admission { file, dir }));
-        guard
-            .get()
-            .acquire(cutoff)
+        let guard = Admission::acquire(file, dir.into(), cutoff)
             .map_err(|e| io(&legacy.root, "locked for admission", &e))?;
 
         let store = legacy.clone();
@@ -58,7 +56,7 @@ impl Store {
             Ok(store.check_admission_names(locked_file))
         })
         .map_err(|e| io(&legacy.root, "verified under admission", &e))??;
-        Ok(guard)
+        Ok(HeldAdmission(guard))
     }
 
     fn prepare_admission(&self) -> fast_gate_diag::Result<(File, rustix::fd::OwnedFd, (u64, u64))> {
@@ -90,8 +88,8 @@ impl Store {
         check()?;
         let file = self.lock_file(end, check)?;
         let dir = self.open_admission_directory()?;
-        lock_until(&dir, &self.root, end, check)?;
-        Ok(Admission { file, dir })
+        let dir = lock_until(dir.into(), &self.root, end, check)?;
+        Ok(Admission { dir, file })
     }
 
     fn open_admission_directory(&self) -> fast_gate_diag::Result<rustix::fd::OwnedFd> {
@@ -128,11 +126,11 @@ impl Store {
         &self,
         end: Instant,
         check: &dyn Fn() -> fast_gate_diag::Result<()>,
-    ) -> fast_gate_diag::Result<File> {
+    ) -> fast_gate_diag::Result<FileLock> {
         let path = &self.lock;
         loop {
             let (file, held) = self.open_lock()?;
-            lock_until(&file, path, end, check)?;
+            let file = lock_until(file, path, end, check)?;
             // Gone or replaced since it was opened: take the file that has the name now. Any
             // other failure to look is an error, never a reason to try again forever.
             let named = match std::fs::symlink_metadata(path) {
@@ -148,16 +146,16 @@ impl Store {
 }
 
 fn lock_until(
-    fd: impl rustix::fd::AsFd,
+    file: File,
     path: &Path,
     end: Instant,
     check: &dyn Fn() -> fast_gate_diag::Result<()>,
-) -> fast_gate_diag::Result<()> {
+) -> fast_gate_diag::Result<FileLock> {
     use rustix::fs::FlockOperation::NonBlockingLockExclusive;
     while Instant::now() < end {
         check()?;
-        match rustix::fs::flock(&fd, NonBlockingLockExclusive) {
-            Ok(()) => return Ok(()),
+        match rustix::fs::flock(&file, NonBlockingLockExclusive) {
+            Ok(()) => return Ok(FileLock::from_locked(file)),
             Err(Errno::WOULDBLOCK | Errno::INTR) => {
                 std::thread::sleep(
                     end.saturating_duration_since(Instant::now())
@@ -177,21 +175,25 @@ fn lock_until(
 /// Proof that the caller holds both admission locks.
 #[derive(Debug)]
 pub struct Admission {
-    file: File,
-    dir: rustix::fd::OwnedFd,
+    dir: FileLock,
+    file: FileLock,
 }
 
 impl Admission {
     // The queue lives on a local filesystem. Acquire only already opened descriptors here.
     // Contention on the directory must release the first flock before another attempt.
-    fn acquire(&self, cutoff: MonotonicDeadline) -> std::io::Result<()> {
+    fn acquire(mut file: File, dir: File, cutoff: MonotonicDeadline) -> std::io::Result<Self> {
         loop {
             let left = cutoff.time_left()?;
-            if try_flock(&self.file)? {
-                if try_flock(&self.dir)? {
-                    return Ok(());
+            if try_flock(&file)? {
+                let held = FileLock::from_locked(file);
+                if try_flock(&dir)? {
+                    return Ok(Self {
+                        dir: FileLock::from_locked(dir),
+                        file: held,
+                    });
                 }
-                self.file.unlock()?;
+                file = held.unlock()?;
             }
             std::thread::sleep(left.min(Duration::from_millis(5)));
         }
@@ -199,14 +201,12 @@ impl Admission {
 
     /// End the transaction, even if a child still holds an inherited descriptor before exec.
     pub fn release(self) -> std::io::Result<()> {
-        let dir =
-            rustix::fs::flock(&self.dir, FlockOperation::Unlock).map_err(std::io::Error::from);
-        dir.and(self.file.unlock())
+        self.dir.unlock().and(self.file.unlock()).map(drop)
     }
 }
 
 fn try_flock(fd: impl rustix::fd::AsFd) -> std::io::Result<bool> {
-    match rustix::fs::flock(fd, FlockOperation::NonBlockingLockExclusive) {
+    match rustix::fs::flock(fd, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(true),
         Err(Errno::WOULDBLOCK | Errno::INTR) => Ok(false),
         Err(error) => Err(error.into()),
@@ -214,23 +214,15 @@ fn try_flock(fd: impl rustix::fd::AsFd) -> std::io::Result<bool> {
 }
 
 /// Owned transaction for protected startup, including release when a bounded check returns early.
-pub(crate) struct HeldAdmission(Option<Admission>);
+pub(crate) struct HeldAdmission(Admission);
 
 impl HeldAdmission {
     pub(crate) fn get(&self) -> &Admission {
-        self.0.as_ref().expect("held admission")
+        &self.0
     }
 
-    pub(crate) fn release(mut self) -> std::io::Result<()> {
-        self.0.take().expect("held admission").release()
-    }
-}
-
-impl Drop for HeldAdmission {
-    fn drop(&mut self) {
-        if let Some(admission) = self.0.take() {
-            let _ = admission.release();
-        }
+    pub(crate) fn release(self) -> std::io::Result<()> {
+        self.0.release()
     }
 }
 
@@ -239,11 +231,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dropping_admission_releases_both_aliased_locks() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let held = store.admission().expect("first admission");
+        let _file = held
+            .file
+            .file()
+            .try_clone()
+            .expect("duplicate the file lock");
+        let _directory = held
+            .dir
+            .file()
+            .try_clone()
+            .expect("duplicate the directory lock");
+        drop(held);
+        store.admission().expect("both admission locks are free");
+    }
+
+    #[test]
     fn a_replaced_admission_lock_never_lets_a_second_process_in() {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(&dir.path().join("queue")).expect("store");
         let first = store.admission().expect("lock");
-        let _inherited_directory = first.dir.try_clone().expect("duplicate lock descriptor");
+        let _inherited_directory = first
+            .dir
+            .file()
+            .try_clone()
+            .expect("duplicate lock descriptor");
         std::fs::remove_file(&store.lock).expect("remove");
         let (tx, rx) = std::sync::mpsc::channel();
         let other = store.clone();

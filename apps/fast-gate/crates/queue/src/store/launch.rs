@@ -8,6 +8,8 @@ use super::{Admission, Store, io, staged};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use rustix::fd::OwnedFd;
+use rustix::fs::{self, AtFlags, CWD, Mode, OFlags};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -227,19 +229,33 @@ pub enum Presence {
 /// none, because the kernel removes only an empty one; a `cgroup.events` that cannot be read or
 /// says nothing about it is an error, never empty.
 pub fn populated(dir: &Path) -> Result<bool, String> {
-    let file = dir.join("cgroup.events");
-    let text = match crate::bounded_io::text(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return match crate::bounded_io::missing(dir) {
-                Ok(true) => Ok(false),
-                Err(e) => Err(format!("{} cannot be read: {e}", dir.display())),
-                Ok(false) => Err(format!("{} has no cgroup.events", dir.display())),
-            };
-        }
-        Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
+    let name = dir.to_path_buf();
+    let path = dir.join("cgroup.events");
+    let text = crate::bounded_io::with_deadline(move || named_population_file(&name))
+        .map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    text.map(|text| parse_population(&path, &text))
+        .transpose()
+        .map(|populated| populated.unwrap_or(false))
+}
+
+fn named_population_file(dir: &Path) -> std::io::Result<Option<String>> {
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let pin = match fs::open(dir, flags, Mode::empty()) {
+        Ok(pin) => pin,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(e) => return Err(e.into()),
     };
-    parse_population(&file, &text)
+    let events = crate::bounded_io::retirement_file(&pin, "cgroup.events")?;
+    if events.is_none() {
+        // Legacy callers ask about the current name. Unlink of our pin cannot
+        // account for a successor at that name.
+        match fs::statat(CWD, dir, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => return Err(std::io::Error::other("another cgroup occupies the name")),
+        }
+    }
+    Ok(events)
 }
 
 pub(crate) fn populated_owned(dir: &Path, pin: &OwnedFd) -> Result<bool, String> {
@@ -268,7 +284,7 @@ fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
     crate::bounded_io::with_deadline(move || {
         #[cfg(test)]
         crate::scope::stall_probe(stall);
-        fast_gate_process::cgroup::retirement_file(&pin, "cgroup.events")
+        crate::bounded_io::retirement_file(&pin, "cgroup.events")
     })
     .map_err(error)?
     .map(|text| parse_population(&path, &text))

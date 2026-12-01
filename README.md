@@ -64,11 +64,18 @@ threads = 3
 
 The queue supplies `FASTGATE_LEASE_THREADS` from the verified lease. Set
 `threads` to limit the value this command sees even when a serial or nested
-run shares a wider lease. A nested run refuses a command that needs more
-CPUs than its enclosing lease holds. The command can size its own workers
+run shares a wider lease. The queue supplies the same width to
+`CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `RUST_TEST_THREADS`,
+`CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL` unless the target
+sets a value explicitly. Targets and prepare steps reserve environment names
+beginning with `FASTGATE_LEASE` for the queue. A nested run refuses a command
+that needs more CPUs than its enclosing lease holds. The command can size its own workers
 with `bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`. With a
 strict target environment, list the variable in `audit.environment`.
-The CPU setting does not change the memory request.
+A command with its own job starts with the standard cold memory request. Recent
+passing runs at the same width and tool-width settings can raise that request
+within the existing admission caps. Shared serial and enclosing leases keep
+their own memory budgets.
 
 ### Command result cache configuration
 

@@ -252,7 +252,7 @@ fn a_command_runs_from_its_configured_working_directory() {
     assert!(s.dir.path().join("src/proof").is_file());
 }
 
-fn hold_shared_lock(s: &Sample) -> std::fs::File {
+fn hold_shared_lock(s: &Sample) -> fast_gate_home::flock::FileLock {
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -270,8 +270,7 @@ fn hold_shared_lock(s: &Sample) -> std::fs::File {
         .mode(0o600)
         .open(scratch.join(".shared-outputs.lock"))
         .expect("lock");
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("hold output lock");
-    lock
+    fast_gate_home::flock::FileLock::exclusive(lock).expect("hold output lock")
 }
 
 #[test]

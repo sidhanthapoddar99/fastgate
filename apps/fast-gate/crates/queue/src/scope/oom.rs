@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SliceMemory {
     pub(crate) owner: SliceOwnership,
+    // Local OOM victims in the owned slice and direct launcher scope.
     pub(crate) kills: u64,
+    // Sum of the local events from the owned slice and direct launcher scope.
     pub(crate) local_oom: u64,
     pub(crate) local_max: u64,
     pub(crate) max: u64,
@@ -26,7 +28,7 @@ pub(crate) struct SliceMemory {
 
 #[derive(Debug)]
 pub(crate) enum LauncherOom {
-    Kernel(u64),
+    SliceCap(u64),
     Scope,
 }
 
@@ -36,25 +38,8 @@ impl Slice {
         owner: &SliceOwnership,
         pin: &OwnedFd,
     ) -> Result<SliceMemory, String> {
-        self.final_memory_with_check(owner, pin, super::memory_events::require_hierarchical)
-    }
-
-    fn final_memory_with_check(
-        &self,
-        owner: &SliceOwnership,
-        pin: &OwnedFd,
-        verify_mount: impl FnOnce(&OwnedFd, &Path) -> Result<(), String>,
-    ) -> Result<SliceMemory, String> {
         let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
-        let events = self.read_events(pin, "memory.events")?;
-        let local = self.read_events(pin, "memory.events.local")?;
-        verify_mount(pin, &self.dir)?;
-        let kills = memory_kills(&events)?;
-        let local_oom = event_count(&local, "memory.events.local", "oom")?;
-        let local_max = event_count(&local, "memory.events.local", "max")?;
-        // The launcher has its own MemoryMax. Its hits propagate to the slice's
-        // hierarchical counter even when the slice's own local counter stays zero.
-        let max = event_count(&events, "memory.events", "max")?.max(local_max);
+        let CapEvents { max, oom, kills } = local_cap_events(pin, &self.dir)?;
         // The pin was bound to this activation before sampling. Seeing the same invocation
         // and inode after the read rules out a restart that retained the inode.
         let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
@@ -64,8 +49,8 @@ impl Slice {
         Ok(SliceMemory {
             owner: owner.clone(),
             kills,
-            local_oom,
-            local_max,
+            local_oom: oom,
+            local_max: max,
             max,
             cpu_usec,
         })
@@ -77,7 +62,10 @@ impl Slice {
         pin: &OwnedFd,
         scope_invocation: Option<&str>,
     ) -> Result<Option<LauncherOom>, String> {
-        let kills = self.read_memory_kills(pin).ok().filter(|kills| *kills > 0);
+        let oom = local_cap_events(pin, &self.dir)
+            .ok()
+            .map(|events| events.oom)
+            .filter(|oom| *oom > 0);
         let shown = properties(&self.name, &["ControlGroupId", "InvocationID"]);
         let owned = match shown {
             Ok(shown) => self.sample_owner_matches(owner, &shown)?,
@@ -90,26 +78,7 @@ impl Slice {
         if scope {
             return Ok(Some(LauncherOom::Scope));
         }
-        Ok(kills.filter(|_| owned).map(LauncherOom::Kernel))
-    }
-
-    fn read_memory_kills(&self, pin: &OwnedFd) -> Result<u64, String> {
-        memory_kills(&self.read_events(pin, "memory.events")?)
-    }
-
-    fn read_events(&self, pin: &OwnedFd, file: &'static str) -> Result<String, String> {
-        let pin = pin.try_clone().map_err(|e| e.to_string())?;
-        let path = self.dir.join(file);
-        crate::bounded_io::with_deadline(move || {
-            cgroup::retirement_file(&pin, file)?
-                .ok_or_else(|| io::Error::other("the original cgroup was removed"))
-        })
-        .map_err(|e| {
-            format!(
-                "{} could not be read from the owned cgroup: {e}",
-                path.display()
-            )
-        })
+        Ok(oom.filter(|_| owned).map(LauncherOom::SliceCap))
     }
 
     // An unavailable source supplies no proof. An affirmative identity conflict invalidates
@@ -164,22 +133,35 @@ fn recorded_oom(unit: &str, record: ScopeRecord) -> Result<bool, String> {
     }
 }
 
-fn event_count(text: &str, file: &str, key: &str) -> Result<u64, String> {
-    machine::parse::keyed(text, key).ok_or_else(|| format!("{file} has no readable {key} counter"))
+#[derive(Debug, PartialEq, Eq)]
+struct CapEvents {
+    max: u64,
+    oom: u64,
+    kills: u64,
 }
 
-fn memory_kills(text: &str) -> Result<u64, String> {
-    let count = |key: &str| machine::parse::keyed(text, key);
-    let killed = count("oom_kill").ok_or("has no oom_kill counter")?;
-    // Older kernels supplied only oom_kill. A fresh lease cgroup starts at zero.
-    let grouped = match count("oom_group_kill") {
-        Some(n) => n,
-        None if text.lines().any(|line| line.starts_with("oom_group_kill ")) => {
-            return Err("has an unreadable oom_group_kill counter".into());
-        }
-        None => 0,
+fn local_cap_events(pin: &OwnedFd, dir: &Path) -> Result<CapEvents, String> {
+    const FILE: &str = "memory.events.local";
+    let pin = pin.try_clone().map_err(|e| e.to_string())?;
+    let events = crate::bounded_io::with_deadline(move || {
+        crate::bounded_io::retirement_file(&pin, FILE)?
+            .ok_or_else(|| io::Error::other("the original cgroup was removed"))
+    })
+    .map_err(|e| {
+        format!(
+            "{} could not be read from the owned cgroup: {e}",
+            dir.join(FILE).display()
+        )
+    })?;
+    let count = |key| {
+        machine::parse::keyed(&events, key)
+            .ok_or_else(|| format!("{} has no readable {key} counter", dir.join(FILE).display()))
     };
-    Ok(killed.max(grouped))
+    Ok(CapEvents {
+        max: count("max")?,
+        oom: count("oom")?,
+        kills: count("oom_kill")?,
+    })
 }
 
 /// Keeps the cgroup inode readable even if systemd collects a successful unit.
@@ -208,8 +190,25 @@ impl HeldUnit {
         &self,
         slice: &Slice,
         owner: &SliceOwnership,
+        scope: &Self,
     ) -> Result<SliceMemory, String> {
-        slice.final_memory(owner, &self.fd)
+        let mut memory = slice.final_memory(owner, &self.fd)?;
+        let CapEvents { max, oom, kills } = scope.scope_cap_events()?;
+        memory.kills = memory.kills.saturating_add(kills);
+        memory.max = memory.max.saturating_add(max);
+        memory.local_oom = memory.local_oom.saturating_add(oom);
+        Ok(memory)
+    }
+
+    fn scope_cap_events(&self) -> Result<CapEvents, String> {
+        let (unit, invocation) = self.scope.as_ref().ok_or("no pinned launcher scope")?;
+        let events = local_cap_events(&self.fd, &self.dir)?;
+        let shown = properties(unit, &["ControlGroup", "ControlGroupId", "InvocationID"])?;
+        let current = scope_identity(unit, &self.dir, &self.fd, &shown)?;
+        if current.as_ref() != Some(invocation) {
+            return Err(not_this_scope(unit));
+        }
+        Ok(events)
     }
 
     /// Pin an owned cgroup while the command is still gated. Scope group-kill policy is checked
@@ -305,9 +304,10 @@ fn await_scope_invocation(
     cancelled: impl Fn() -> Result<bool, String>,
 ) -> Result<Option<String>, String> {
     let pin = Arc::clone(fd);
-    let policy =
-        crate::bounded_io::with_deadline(move || cgroup::retirement_file(&pin, "memory.oom.group"))
-            .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
+    let policy = crate::bounded_io::with_deadline(move || {
+        crate::bounded_io::retirement_file(&pin, "memory.oom.group")
+    })
+    .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
     if !policy.is_some_and(|policy| policy.trim() == "1") {
         return Err(format!("{unit} did not apply OOMPolicy=kill"));
     }
@@ -451,37 +451,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_local_only_remount_invalidates_terminal_counters() {
-        const AT_START: &[u8] = b"12 1 0:32 / /cg rw - cgroup2 cgroup2 rw\n";
-        const AT_END: &[u8] = b"12 1 0:32 / /cg rw - cgroup2 cgroup2 rw,memory_localevents\n";
-        super::super::memory_events::check_mount(12, AT_START).expect("guarded start");
-
+    fn a_memory_sample_reads_only_local_events() {
         let dir = tempfile::tempdir().expect("fixture cgroup");
-        for file in ["memory.events", "memory.events.local"] {
-            std::fs::write(dir.path().join(file), "max 0\noom 0\noom_kill 0\n")
-                .expect("quiet slice after the remount");
-        }
-        let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin the slice"));
-        let run = crate::model::RunId::new("remount").expect("run");
-        let slice = Slice::for_run(&run).at_fixture_dir(dir.path().to_path_buf());
-        let error = slice
-            .final_memory_with_check(&SliceOwnership::Unverified, &pin, |_, _| {
-                super::super::memory_events::check_mount(12, AT_END).map_err(|e| e.to_string())
+        let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin"));
+        let write =
+            |file, counters| std::fs::write(dir.path().join(file), counters).expect("write");
+        write("memory.events", "max 5\noom 3\noom_kill 9\n");
+        assert!(
+            local_cap_events(&pin, dir.path()).is_err(),
+            "the local file is required"
+        );
+        write("memory.events.local", "oom 0\noom_kill 9\n");
+        assert!(
+            local_cap_events(&pin, dir.path())
+                .unwrap_err()
+                .contains("max")
+        );
+        write("memory.events.local", "max 7\noom 2\noom_kill 9\n");
+        assert_eq!(
+            local_cap_events(&pin, dir.path()),
+            Ok(CapEvents {
+                max: 7,
+                oom: 2,
+                kills: 9
             })
-            .expect_err("zero counters cannot certify a local-only mount");
-        assert!(error.contains("memory_localevents"), "{error}");
+        );
     }
 
     #[test]
-    fn hierarchical_kernel_kills_and_group_kills_are_both_evidence() {
-        for (reading, expected) in [
-            ("oom_kill 0\noom_group_kill 1\n", Ok(1)),
-            ("oom_kill 2\n", Ok(2)),
-            ("oom_kill 0\noom_group_kill 0\n", Ok(0)),
-        ] {
-            assert_eq!(memory_kills(reading), expected);
+    fn an_oom_kill_without_a_local_cap_hit_counts_only_if_the_victim_is_local() {
+        let dir = tempfile::tempdir().expect("fixture cgroup");
+        let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin"));
+        std::fs::write(
+            dir.path().join("memory.events"),
+            "max 1\noom 1\noom_kill 9\n",
+        )
+        .expect("hierarchical counters");
+        let local = dir.path().join("memory.events.local");
+        for kills in [0, 1] {
+            std::fs::write(&local, format!("max 0\noom 0\noom_kill {kills}\n"))
+                .expect("local counters");
+            assert_eq!(
+                local_cap_events(&pin, dir.path()),
+                Ok(CapEvents {
+                    max: 0,
+                    oom: 0,
+                    kills
+                })
+            );
         }
-        assert!(memory_kills("oom_kill 0\noom_group_kill unknown\n").is_err());
     }
 
     #[test]

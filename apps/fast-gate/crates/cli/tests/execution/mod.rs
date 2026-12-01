@@ -1,5 +1,6 @@
 mod dispatch;
 mod ending;
+mod events;
 mod frame;
 mod grant_pressure;
 mod graph_queue;

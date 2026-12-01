@@ -263,6 +263,14 @@ pub(crate) fn missing(path: &Path) -> io::Result<bool> {
     })
 }
 
+/// Read a counter while the worker is inside the queue's existing filesystem cutoff.
+pub(crate) fn retirement_file(
+    group: &rustix::fd::OwnedFd,
+    name: &str,
+) -> io::Result<Option<String>> {
+    fast_gate_process::cgroup::retirement_file(group, name, call_cutoff().ok_or_else(read_timeout)?)
+}
+
 pub(crate) fn text_now(path: &Path) -> io::Result<String> {
     text_at(rustix::fs::CWD, path)
 }

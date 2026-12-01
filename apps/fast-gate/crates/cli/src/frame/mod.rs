@@ -6,6 +6,7 @@ pub mod catalog;
 pub(crate) mod confirm;
 mod crash;
 pub mod emit;
+pub(crate) mod events;
 pub mod exits;
 mod flood;
 mod outcome;
@@ -23,15 +24,29 @@ use emit::Printed;
 use fast_gate_diag::{Diagnostic, codes::cli as code};
 pub use worker::{LogDirectory, TargetJob, WorkerPlan};
 
+use events::{Foreground, Mode};
 use spec::{Ctx, Failure};
-use std::ffi::OsString;
+use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe};
 
 /// Replay this invocation with the plan the queue admitted.
 pub fn worker_args(plan: &(impl serde::Serialize + ?Sized)) -> std::io::Result<Vec<OsString>> {
+    worker_args_with(plan, None)
+}
+
+pub(crate) fn worker_args_with(
+    plan: &(impl serde::Serialize + ?Sized),
+    live: Option<&events::worker::Address>,
+) -> std::io::Result<Vec<OsString>> {
     let exe = std::env::current_exe()?;
     let selected = serde_json::to_string(plan)?;
+    let channel = live.map(serde_json::to_string).transpose()?;
     Ok(std::iter::once(exe.into_os_string())
         .chain(["__run".into(), selected.into()])
+        .chain(
+            channel
+                .into_iter()
+                .flat_map(|channel| ["__live".into(), channel.into()]),
+        )
         .chain(std::env::args_os().skip(1))
         .collect())
 }
@@ -58,15 +73,40 @@ pub fn main() -> std::process::ExitCode {
     } else {
         None
     };
+    let address = run_worker.as_ref().and_then(|_| worker_channel(&mut args));
+    let stream = OnceCell::new();
     panic::set_json(wants_json(&args));
     panic::install();
-    let (printed, panics) = panic::guard(|| invoke(&args, run_worker));
+    let (printed, panics) = panic::guard(AssertUnwindSafe(|| {
+        invoke(&args, run_worker, address.as_ref(), &stream)
+    }));
     let printed = match printed {
         Some(p) if panics.is_empty() => p,
-        _ => emit::failed(panic::json(), "", &panics, exits::PANIC_EXIT),
+        _ => emit::failed(
+            panic::json(),
+            if stream.get().is_some() { "run" } else { "" },
+            &panics,
+            exits::PANIC_EXIT,
+        ),
     };
     crash::late();
-    std::process::ExitCode::from(emit::write(&printed))
+    let exit = match stream.into_inner() {
+        Some(stream) => stream.finish(printed),
+        None => emit::write(&printed),
+    };
+    std::process::ExitCode::from(exit)
+}
+
+fn worker_channel(args: &mut Vec<OsString>) -> Option<events::worker::Address> {
+    if args.get(1)? != "__live" {
+        return None;
+    }
+    let address = args
+        .get(2)?
+        .to_str()
+        .and_then(|text| serde_json::from_str(text).ok());
+    args.drain(1..3);
+    address
 }
 
 /// `--json` before `--`, read from the raw arguments. Only a command line the parser refuses, and a
@@ -78,7 +118,12 @@ fn wants_json(args: &[OsString]) -> bool {
         .any(|a| a == "--json")
 }
 
-fn invoke(args: &[OsString], run_worker: Option<WorkerPlan>) -> Printed {
+fn invoke(
+    args: &[OsString],
+    run_worker: Option<WorkerPlan>,
+    address: Option<&events::worker::Address>,
+    stream: &OnceCell<Foreground>,
+) -> Printed {
     use crate::commands::queue::output_view;
     if run_worker.is_none() && args.get(1).is_some_and(|arg| arg == output_view::NAME) {
         return emit::result(false, output_view::NAME, output_view::run(&args[2..]));
@@ -94,14 +139,64 @@ fn invoke(args: &[OsString], run_worker: Option<WorkerPlan>) -> Printed {
     match root.clone().try_get_matches_from(args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
+            let run = m.subcommand_matches("run");
+            let json = json || run.is_some_and(|m| m.get_flag("events"));
+            if let (Some(run), None) = (run, &run_worker) {
+                let max = run.get_one::<usize>("max-output").copied().unwrap_or(30);
+                stream.get_or_init(|| Foreground::start(run_mode(run, json), max));
+            }
             panic::set_json(json);
-            dispatch(&root, &m, json, run_worker)
+            dispatch(&root, &m, json, run_worker, address, stream.get())
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
-            parse_error(&root, &e, &path, &words, panic::json())
+            let json = parse_mode(&e, &path, &words, stream);
+            parse_error(&root, &e, &path, &words, json)
         }
     }
+}
+
+fn run_mode(run: &ArgMatches, json: bool) -> Mode {
+    if run.get_flag("events") {
+        Mode::Events
+    } else if json {
+        Mode::Json
+    } else if run.get_flag("quiet") {
+        Mode::Quiet
+    } else {
+        Mode::Text
+    }
+}
+
+fn parse_mode(
+    error: &clap::Error,
+    path: &[String],
+    words: &[String],
+    stream: &OnceCell<Foreground>,
+) -> bool {
+    let json = panic::json();
+    if path != ["run"]
+        || matches!(
+            error.kind(),
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+        )
+    {
+        return json;
+    }
+    let events = !json
+        && words
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--events");
+    let mode = if events {
+        Mode::Events
+    } else if json {
+        Mode::Json
+    } else {
+        Mode::Quiet
+    };
+    stream.get_or_init(|| Foreground::start(mode, 30));
+    mode.json()
 }
 
 fn dispatch(
@@ -109,6 +204,8 @@ fn dispatch(
     m: &ArgMatches,
     json: bool,
     run_worker: Option<WorkerPlan>,
+    address: Option<&events::worker::Address>,
+    stream: Option<&Foreground>,
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
@@ -126,20 +223,22 @@ fn dispatch(
         );
         return emit::failed(json, name, &[d], 3);
     };
+    let admission = admission::Waits::new(stream.map(|stream| stream.live.clone()));
     let ctx = Ctx {
         json,
+        live: stream.map(|stream| &stream.live),
+        event_address: address,
         run_worker,
         path: leaf_path(name, sub),
         root,
-        admission: &admission::Waits::default(),
+        admission: &admission,
     };
     let command = ctx.path.join(" ");
     let result = (spec.run)(&ctx, sub);
     if ctx
         .run_worker
         .as_ref()
-        .and_then(WorkerPlan::target)
-        .is_some()
+        .is_some_and(|worker| name == "run" || worker.target().is_some())
     {
         emit::job_result(&command, result)
     } else {

@@ -40,7 +40,7 @@ fn write_with_sync(
     let previous = destination(&pinned).map_err(|e| fail(path, "read before staging", e))?;
     let (_, temp) = prepare_with(&pinned, |file| file.write_all(bytes), sync_file)?;
     check_deadline(path, until)?;
-    dir.lock()
+    let lock = crate::flock::FileLock::exclusive(dir)
         .map_err(|e| fail(path, "locked for publication", e))?;
     let current = destination(&pinned).map_err(|e| fail(path, "read before publication", e))?;
     if current.as_ref().map(|entry| &entry.generation)
@@ -56,7 +56,7 @@ fn write_with_sync(
     temp.persist(&pinned)
         .map_err(|e| fail(path, "renamed into place", e.error))?;
     // The writer has no changes left to make. A slow directory flush cannot fence out a newer write.
-    Ok(match dir.unlock().and_then(|()| dir.sync_all()) {
+    Ok(match lock.unlock().and_then(|dir| dir.sync_all()) {
         Ok(()) => Written::Durable,
         Err(why) => Written::DurabilityUnknown(why),
     })

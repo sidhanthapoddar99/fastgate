@@ -19,7 +19,8 @@ use crate::verdict;
 use crate::verdict::TargetStatus;
 use fast_gate_config::Run;
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use std::time::Instant;
+use fast_gate_queue::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
+use std::{collections::BTreeMap, time::Instant};
 
 /// One target as the run hands it over.
 #[derive(Clone, Copy)]
@@ -36,16 +37,29 @@ pub struct In<'a> {
 
 impl In<'_> {
     pub(super) fn lease_value(&self, name: &str) -> Option<String> {
-        if name == fast_gate_queue::THREADS_ENV
-            && let Some(width) = self.run.kind.command_width()
+        if self.run.env.contains_key(name) {
+            return None;
+        }
+        let leased = self.share.lease_env().iter().find(|(key, _)| key == name);
+        if let Some(width) = self.run.kind.command_width()
+            && (name == THREADS_ENV || (leased.is_some() && TOOL_WIDTH_ENV_NAMES.contains(&name)))
         {
             return Some(width.min(self.share.width()).to_string());
         }
-        self.share
-            .lease_env()
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.clone())
+        leased.map(|(_, value)| value.clone())
+    }
+
+    fn ordinary_environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
+        let mut env = super::run_env(req, &self.run.env, self.share);
+        if self.run.kind.command_width().is_some() {
+            let width_names = std::iter::once(THREADS_ENV).chain(TOOL_WIDTH_ENV_NAMES);
+            env.extend(
+                width_names.filter_map(|name| {
+                    self.lease_value(name).map(|value| (name.to_owned(), value))
+                }),
+            );
+        }
+        env
     }
 }
 
@@ -77,6 +91,17 @@ impl Leaf {
             report,
             outcome: Outcome::Failed(StopReason::CouldNotRun),
         }
+    }
+}
+
+fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a> {
+    match (event, part) {
+        (Event::Case(mut case), Some(part)) => {
+            case.part = Some(case.target);
+            case.target = part.parent;
+            Event::Case(case)
+        }
+        (event, _) => event,
     }
 }
 
@@ -127,7 +152,8 @@ pub(super) fn run(
     } else {
         Schedule::Full
     };
-    let mut pass = judged(&ctx, watch, t.filter, schedule, phase, progress);
+    let mut note = |event: Event<'_>| progress(in_part(event, t.part));
+    let mut pass = judged(&ctx, watch, t.filter, schedule, phase, &mut note);
     if req.fail_fast {
         if pass.first_failed.is_some()
             && let Some(close) = req.close_on_failure
@@ -136,7 +162,7 @@ pub(super) fn run(
             pass.verdict.status = TargetStatus::NotRun;
             pass.verdict.diagnostics.push(*fault);
         }
-        around::after(&ctx, watch, t.filter, &mut pass, phase, progress);
+        around::after(&ctx, watch, t.filter, &mut pass, phase, &mut note);
         around::mask(phase, &ctx);
     }
     let key = |raw: &str| match t.part {
@@ -308,7 +334,6 @@ fn launcher(
             env.values(|name| match name {
                 "FASTGATE_RUN_DIR" => Some(req.scratch.staging().to_string_lossy().into_owned()),
                 "FASTGATE_SLICE" => slice.as_ref().map(|slice| slice.name.clone()),
-                _ if t.run.env.contains_key(name) => None,
                 _ => t.lease_value(name),
             })
         })
@@ -317,13 +342,7 @@ fn launcher(
     let uses_explicit_environment = explicit.is_some();
     let mut env = explicit
         .or_else(|| watched.as_ref().and_then(|w| w.environment.clone()))
-        .unwrap_or_else(|| {
-            let mut env = super::run_env(req, &t.run.env, t.share);
-            if let Some(value) = t.lease_value(fast_gate_queue::THREADS_ENV) {
-                env.insert(fast_gate_queue::THREADS_ENV.into(), value);
-            }
-            env
-        });
+        .unwrap_or_else(|| t.ordinary_environment(req));
     env.extend(route.environment());
     if req.queue_job
         && matches!(

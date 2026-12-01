@@ -8,6 +8,7 @@ mod exec;
 #[path = "../../../queue/tests/common/held.rs"]
 mod held;
 mod homes;
+mod orphans;
 mod steer;
 
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, stderr};

@@ -1,7 +1,7 @@
 //! Dispatch and verify retirement through the verified cgroup and its invocation.
 
 use crate::bounded_io;
-use crate::machine::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
+use fast_gate_process::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
 use fast_gate_process::process::scope::{
     RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
 };
@@ -139,7 +139,7 @@ mod wiring_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::machine::cgroup::unlink::retry_delay;
+    use fast_gate_process::cgroup::unlink::retry_delay;
     use std::fs::{self, File};
     use std::path::PathBuf;
 

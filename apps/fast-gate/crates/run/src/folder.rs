@@ -61,6 +61,16 @@ impl Folder {
         Self::claimed(path.to_owned(), &fd)
     }
 
+    /// Opens an existing private run folder without creating it or following its final name.
+    pub fn open_private(path: &Path) -> Result<Self, String> {
+        let fd = Self::open_path(path)?;
+        let st = stat_of(&fd, path)?;
+        if st.st_uid != rustix::process::geteuid().as_raw() || st.st_mode & 0o077 != 0 {
+            return Err(format!("{} is not a private run folder", path.display()));
+        }
+        Self::claimed(path.to_owned(), &fd)
+    }
+
     pub fn identity(&self) -> (u64, u64) {
         (self.dev, self.ino)
     }
@@ -107,6 +117,12 @@ impl Folder {
 
     /// The bytes of a regular file in this exact folder, or `None` when the name is absent.
     pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        self.read_bounded(name, usize::MAX)
+    }
+
+    /// Like `read`, refusing a record larger than the limit.
+    pub fn read_bounded(&self, name: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
+        file_name(name)?;
         let dir = self.open()?;
         let shown = self.path.join(name);
         let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
@@ -125,8 +141,12 @@ impl Folder {
         self.own(&st, &shown)?;
         let mut bytes = Vec::new();
         std::fs::File::from(fd)
+            .take((max as u64).saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|e| format!("{}: {e}", shown.display()))?;
+        if bytes.len() > max {
+            return Err(format!("{} exceeded the record limit", shown.display()));
+        }
         Ok(Some(bytes))
     }
 

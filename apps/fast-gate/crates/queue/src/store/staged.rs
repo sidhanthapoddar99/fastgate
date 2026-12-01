@@ -2,6 +2,7 @@
 
 use crate::bounded_io::{self, MonotonicDeadline};
 use fast_gate_diag::Result;
+use fast_gate_home::flock::FileLock;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::fs::File;
 use std::io::{self, Write};
@@ -13,6 +14,7 @@ use super::io as fault;
 
 pub(crate) struct Prepared {
     temp: tempfile::NamedTempFile,
+    lock: Option<FileLock>,
     parent: File,
     path: PathBuf,
     deadline: MonotonicDeadline,
@@ -69,15 +71,16 @@ impl Prepared {
             let mut temp = tempfile::Builder::new()
                 .prefix(&fast_gate_home::atomic::temp_prefix())
                 .tempfile_in(format!("/proc/self/fd/{}", parent.as_raw_fd()))?;
-            if lock {
-                temp.as_file().lock()?;
-            }
+            let lock = lock
+                .then(|| FileLock::exclusive(temp.as_file().try_clone()?))
+                .transpose()?;
             temp.write_all(&bytes)?;
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
             temp.as_file().sync_all()?;
             Ok(Self {
                 temp,
+                lock,
                 parent,
                 path: name,
                 deadline,
@@ -107,6 +110,7 @@ impl Prepared {
     pub(super) fn install(self, replace: bool) -> Result<Installed> {
         let Self {
             temp,
+            lock,
             parent,
             path,
             deadline,
@@ -121,9 +125,9 @@ impl Prepared {
         } else {
             temp.persist_noclobber(name)
         };
-        let file = result.map_err(|e| fault(&path, "committed", &e.error))?;
+        result.map_err(|e| fault(&path, "committed", &e.error))?;
         Ok(Installed {
-            file,
+            lock,
             parent,
             path,
             deadline,
@@ -132,7 +136,7 @@ impl Prepared {
 }
 
 pub(crate) struct Installed {
-    pub(super) file: File,
+    pub(super) lock: Option<FileLock>,
     pub(super) parent: File,
     path: PathBuf,
     deadline: MonotonicDeadline,

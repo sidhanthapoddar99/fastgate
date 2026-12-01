@@ -22,6 +22,7 @@ commands! {
     times,
     status,
     tui,
+    why,
     help,
     explain,
     schema,

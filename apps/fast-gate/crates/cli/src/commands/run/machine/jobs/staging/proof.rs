@@ -2,7 +2,7 @@
 
 use super::{Candidate, Failure, fault, output_fault};
 use crate::commands::run::machine::Work;
-use fast_gate_home::{Area, Home};
+use fast_gate_home::{Area, Home, flock::FileLock};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, FileType, FlockOperation, Mode, OFlags, ResolveFlags};
 use std::os::fd::AsRawFd;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 const CERTIFICATE: &[u8] = b"prepare mount and Landlock boundary verified v5\n";
 
 pub(in super::super) struct Verified {
-    _lock: OwnedFd,
+    _lock: FileLock,
 }
 
 pub(in super::super) fn verified(
@@ -29,7 +29,7 @@ pub(in super::super) fn verified(
 pub(in super::super) struct Audit {
     directory: OwnedFd,
     key: PathBuf,
-    _lock: OwnedFd,
+    _lock: FileLock,
 }
 
 impl Audit {
@@ -70,7 +70,7 @@ fn address(dir: &OwnedFd, key: &Path) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(key)
 }
 
-fn lock(dir: &Path, key: &Path, operation: FlockOperation) -> std::io::Result<(OwnedFd, OwnedFd)> {
+fn lock(dir: &Path, key: &Path, operation: FlockOperation) -> std::io::Result<(OwnedFd, FileLock)> {
     let dir = fs::openat2(
         fs::CWD,
         dir,
@@ -95,7 +95,7 @@ fn lock(dir: &Path, key: &Path, operation: FlockOperation) -> std::io::Result<(O
         ));
     }
     fs::flock(&lock, operation)?;
-    Ok((dir, lock))
+    Ok((dir, FileLock::from_locked(lock.into())))
 }
 
 pub(in super::super) fn key(work: &Work<'_>, candidate: &Candidate<'_>) -> Option<PathBuf> {
@@ -123,5 +123,23 @@ mod tests {
         assert!(lock(folder.path(), key, Write).is_err());
         drop(writer);
         assert!(lock(folder.path(), key, Read).is_ok());
+    }
+
+    #[test]
+    fn dropping_a_proof_lock_unlocks_a_still_open_copy() {
+        use FlockOperation::{NonBlockingLockExclusive as Write, NonBlockingLockShared as Read};
+        use rustix::fd::AsFd;
+
+        let folder = tempfile::tempdir().unwrap();
+        let key = Path::new("prepare-proof");
+        for operation in [Read, Write] {
+            let (_, holder) = lock(folder.path(), key, operation).unwrap();
+            let inherited = holder.as_fd().try_clone_to_owned().unwrap();
+            assert!(lock(folder.path(), key, Write).is_err());
+            drop(holder);
+            let (_, _next) = lock(folder.path(), key, Write)
+                .expect("the dropped proof holder released the lock");
+            fs::fstat(&inherited).expect("the inherited descriptor is still open");
+        }
     }
 }

@@ -704,7 +704,7 @@ impl Driver<'_, '_> {
                     staging::Publication::MountChanged(log) => Settled::MountChanged(log),
                 });
         }
-        leaf.settled()
+        leaf.settled(self.ctx)
     }
 
     fn settle_grant(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
@@ -896,7 +896,7 @@ impl Batch {
 }
 
 impl Leaf {
-    fn settled(self) -> Result<Settled, Failure> {
+    fn settled(self, ctx: &crate::frame::spec::Ctx<'_>) -> Result<Settled, Failure> {
         let receipt = self.retired.finished();
         let result = match &receipt.ended {
             Ended::Exited(status) if receipt.left == 0 => {
@@ -934,7 +934,8 @@ impl Leaf {
                 let measured = fast_gate_queue::history::MeasuredRun::exited(receipt);
                 let job = self.retired.finish(reports::verdict(&packet))?;
                 let packet = packet?;
-                super::record_verified(self.history, measured, &job, &packet);
+                packet.observe(ctx);
+                super::record_verified(self.history, self.whole_command, measured, &job, &packet);
                 return Ok(Settled::Judged(Box::new(packet)));
             }
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),

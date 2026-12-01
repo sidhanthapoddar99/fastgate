@@ -6,11 +6,13 @@ use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::Registration;
 use crate::scope::SliceMemory;
 use crate::store::Store;
+use fast_gate_home::flock::FileLock;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -143,7 +145,10 @@ enum StartupPhase {
 }
 
 /// A reserved acknowledgement is claimed once and then receives complete event lines.
-pub(super) struct AckFile(std::fs::File);
+pub(super) enum AckFile {
+    New(std::fs::File),
+    Locked(Arc<FileLock>),
+}
 
 impl AckFile {
     fn create(path: &Path) -> std::io::Result<Self> {
@@ -153,7 +158,23 @@ impl AckFile {
             .create_new(true)
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
             .open(path)
-            .map(Self)
+            .map(Self::New)
+    }
+
+    fn file(&self) -> &std::fs::File {
+        match self {
+            Self::New(file) => file,
+            Self::Locked(lock) => lock.file(),
+        }
+    }
+
+    /// A bounded writer can finish after the caller times out. Keep its share of the guard
+    /// until that write is over, so another writer cannot take the lock during it.
+    fn share_writer(&self) -> std::io::Result<Self> {
+        match self {
+            Self::New(file) => file.try_clone().map(Self::New),
+            Self::Locked(lock) => Ok(Self::Locked(Arc::clone(lock))),
+        }
     }
 
     /// Publish startup permission only after the starter has a child handle.
@@ -243,15 +264,16 @@ impl AckFile {
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::other("the acknowledgement is invalid"));
         }
-        match file.try_lock() {
-            Ok(()) => {}
+        let lock = match FileLock::try_exclusive(file) {
+            Ok(lock) => lock,
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(e) => return Err(std::io::Error::other(e)),
-        }
+        };
         let owner = owner(path, seq).map_err(|d| std::io::Error::other(d.cause))?;
         let pending = format!("{owner}\n");
         let ready = format!("{pending}authorized\n");
-        let bytes = crate::bounded_io::bytes(&file, ready.len(), crate::bounded_io::READ_TIMEOUT)?;
+        let bytes =
+            crate::bounded_io::bytes(lock.file(), ready.len(), crate::bounded_io::READ_TIMEOUT)?;
         if phase == StartupPhase::Authorized && bytes == pending.as_bytes() {
             return Ok(None);
         }
@@ -260,7 +282,7 @@ impl AckFile {
             StartupPhase::Reserved => pending,
         };
         if bytes == expected.as_bytes() {
-            Ok(Some(Self(file)))
+            Ok(Some(Self::Locked(Arc::new(lock))))
         } else {
             Err(std::io::Error::other(
                 "the acknowledgement has another owner or has already moved",
@@ -270,7 +292,7 @@ impl AckFile {
 
     pub(super) fn line(&mut self, text: &str) -> std::io::Result<()> {
         let one = text.replace('\n', " ");
-        self.0.write_all(format!("{one}\n").as_bytes())
+        self.file().write_all(format!("{one}\n").as_bytes())
     }
 
     pub(super) fn end(
@@ -377,7 +399,7 @@ impl<'a> StartNotes<'a> {
         let Some(cutoff) = self.cutoff else {
             return self.file.line(line);
         };
-        let mut copy = AckFile(self.file.0.try_clone()?);
+        let mut copy = self.file.share_writer()?;
         bounded_io::write_before(cutoff, move || {
             cutoff.time_left()?;
             copy.line(line)
@@ -652,7 +674,6 @@ mod tests {
         let mut claimed = AckFile::claim(&a, reg.seq, None).expect("first claim");
         claimed.line("started 7 12").expect("started");
         claimed.line("end 0").expect("end");
-        claimed.0.unlock().expect("release the claimed receipt");
         drop(claimed);
         assert!(AckFile::claim(&a, reg.seq, None).is_err());
         assert!(AckFile::claim(&b, reg.seq + 1, None).is_err());
@@ -689,8 +710,38 @@ mod tests {
         )
         .expect("authorize before the deadline");
         author.line("authorized").expect("authorizes");
-        author.0.unlock().expect("release the authorized receipt");
+        let _inherited = author
+            .file()
+            .try_clone()
+            .expect("duplicate the receipt descriptor");
         drop(author);
+        assert!(AckFile::claim(&path, reg.seq, None).is_ok());
+    }
+
+    #[test]
+    fn a_receipt_stays_locked_until_its_last_writer_finishes() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("queue");
+        let reg = Registration {
+            run: crate::model::RunId::new("last-writer").expect("id"),
+            seq: 21,
+            ledger_root: None,
+        };
+        let path = reserve_ack(&store, &reg).expect("reserve");
+        let open = || AckFile::open_reserved(&path, reg.seq, StartupPhase::Reserved);
+        let author = open().expect("open").expect("lock the receipt");
+        let _inherited = author
+            .file()
+            .try_clone()
+            .expect("duplicate the receipt descriptor");
+        let mut writer = author.share_writer().expect("share with a bounded writer");
+        drop(author);
+        assert!(
+            open().expect("open").is_none(),
+            "the writer still owns the receipt"
+        );
+        writer.line("authorized").expect("finish the write");
+        drop(writer);
         assert!(AckFile::claim(&path, reg.seq, None).is_ok());
     }
 

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 mod membership;
 mod memory_sample;
-pub(crate) mod unlink;
 pub(crate) use membership::prove as prove_membership;
 
 /// A cgroup's hard limit and the bytes the kernel currently charges to it.
