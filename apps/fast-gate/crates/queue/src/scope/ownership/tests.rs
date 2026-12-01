@@ -36,6 +36,34 @@ fn an_absent_unit_cannot_settle_an_unproved_submission() {
     assert_eq!(record.presence(), crate::store::Presence::Retiring);
 }
 
+#[test]
+fn stale_slice_metadata_does_not_keep_an_unlinked_owned_cgroup() {
+    let root = tempfile::tempdir().expect("fixture");
+    let mut slice = Slice::for_run(&crate::model::RunId::new("stale-slice").expect("run ID"));
+    slice.dir = root.path().join("owned.slice");
+    std::fs::create_dir(&slice.dir).expect("owned cgroup");
+    let stat = rustix::fs::stat(&slice.dir).expect("cgroup identity");
+    let invocation = "0123456789abcdef0123456789abcdef";
+    let owner = SliceOwnership::Owned {
+        device: stat.st_dev,
+        inode: stat.st_ino,
+        invocation: invocation.to_owned(),
+    };
+    std::fs::remove_dir(&slice.dir).expect("retired cgroup");
+    let fields = format!(
+        "LoadState=loaded\nActiveState=inactive\nJob=\nInvocationID={invocation}\nControlGroupId={}\n",
+        stat.st_ino
+    );
+    let stop = |owner: &SliceOwnership, fields: &str| {
+        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _| {
+            panic!("an unlinked cgroup needs no manager call")
+        })
+    };
+    assert!(stop(&SliceOwnership::submitting("lost-reply"), &fields).is_err());
+    assert!(stop(&owner, &fields.replace("Job=\n", "Job=17\n")).is_err());
+    assert_eq!(stop(&owner, &fields), Ok(()));
+}
+
 fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
     let end = client::deadline();
     loop {

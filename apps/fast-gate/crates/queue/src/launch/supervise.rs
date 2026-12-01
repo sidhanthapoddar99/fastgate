@@ -7,7 +7,7 @@ use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL};
 use crate::machine::{group, group::GroupWitness, members, procs};
-use crate::scope::{Slice, SliceMemory};
+use crate::scope::{FailedScope, Slice, SliceMemory};
 use crate::store::Store;
 use pressure::SlicePressure;
 use rustix::process::Signal;
@@ -271,8 +271,8 @@ impl Supervisor<'_> {
         {
             self.note(&format!("retired {why}"));
         }
-        let memory = self.final_memory(status);
-        let _admission = match self.store.admission() {
+        let (memory, failed_scope) = self.final_evidence(status);
+        let admission = match self.store.admission() {
             Ok(a) => a,
             Err(d) => {
                 self.trouble(&d.cause);
@@ -296,18 +296,24 @@ impl Supervisor<'_> {
         if self.ack.end(status, memory.as_ref()).is_err() || self.troubled {
             return 3;
         }
+        drop(admission);
+        if let Some(failed_scope) = failed_scope {
+            failed_scope.reset();
+        }
         exit_code(status)
     }
 
-    fn final_memory(&mut self, status: ExitStatus) -> Option<SliceMemory> {
-        let [held, scope] = self.resources.units.take()?;
+    fn final_evidence(&mut self, status: ExitStatus) -> (Option<SliceMemory>, Option<FailedScope>) {
+        let Some([held, scope]) = self.resources.units.take() else {
+            return (None, None);
+        };
         let Tree::Slice(dir) = &self.call.tree else {
             self.trouble("memory evidence has no launcher slice");
-            return None;
+            return (None, None);
         };
         let Some(slice) = Slice::from_dir(dir) else {
             self.trouble("memory evidence has an invalid launcher slice");
-            return None;
+            return (None, None);
         };
         let baseline = if status.code() == Some(1) {
             self.resources.cap_baseline
@@ -315,18 +321,19 @@ impl Supervisor<'_> {
             [None; 2]
         };
         let memory = held.final_memory(&slice, &self.resources.scope_owner, &scope, baseline);
-        for unit in [&held, &scope] {
-            match unit.killed() {
+        let (scope_kill, failed_scope) = scope.kill_evidence();
+        for evidence in [held.killed(), scope_kill] {
+            match evidence {
                 Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
                 Ok(false) => {}
                 Err(why) => self.trouble(&why),
             }
         }
         match memory {
-            Ok(memory) => Some(memory),
+            Ok(memory) => (Some(memory), failed_scope),
             Err(why) => {
                 self.trouble(&why);
-                None
+                (None, failed_scope)
             }
         }
     }

@@ -302,6 +302,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 )?)
             }
             None => {
+                let _pressure = fast_gate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| cache::notes(args, &picked, &loaded.config.runs))
                     .unwrap_or_default();

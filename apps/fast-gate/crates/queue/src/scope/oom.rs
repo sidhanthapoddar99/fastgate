@@ -34,6 +34,17 @@ pub(crate) enum LauncherOom {
     Scope,
 }
 
+#[derive(Debug)]
+pub(crate) struct FailedScope(String);
+
+impl FailedScope {
+    pub(crate) fn reset(self) {
+        // Collection is best effort. The verdict and cgroup retirement have their own evidence.
+        let _ =
+            fast_gate_process::process::scope::reset_failed_invocation(&self.0, client::deadline());
+    }
+}
+
 impl Slice {
     pub(crate) fn final_memory(
         &self,
@@ -70,7 +81,7 @@ impl Slice {
         owner: &SliceOwnership,
         pin: &OwnedFd,
         scope_invocation: Option<&str>,
-    ) -> Result<Option<LauncherOom>, String> {
+    ) -> Result<(Option<LauncherOom>, Option<FailedScope>), String> {
         let oom = local_cap_events(pin, &self.dir, None)
             .ok()
             .map(|events| events.oom)
@@ -80,10 +91,10 @@ impl Slice {
             Ok(shown) => self.sample_owner_matches(owner, &shown)?,
             Err(_) => false,
         };
-        let scope = scope_invocation.map_or(Ok(false), |invocation| {
+        let (scope, failed) = scope_invocation.map_or((Ok(false), None), |invocation| {
             scope_oom_evidence(&self.scope, invocation)
         });
-        launcher_oom_cause(oom.filter(|_| owned), scope)
+        Ok((launcher_oom_cause(oom.filter(|_| owned), scope)?, failed))
     }
 
     // An unavailable source supplies no proof. An affirmative identity conflict invalidates
@@ -129,10 +140,10 @@ fn launcher_oom_cause(
 
 /// After the launcher died, an unreadable, absent or unidentified scope proves nothing. Another
 /// activation under this run's unit name contradicts the identity the launcher recorded.
-fn scope_oom_evidence(unit: &str, expected: &str) -> Result<bool, String> {
+fn scope_oom_evidence(unit: &str, expected: &str) -> (Result<bool, String>, Option<FailedScope>) {
     match scope_record(unit, expected) {
-        Ok(record) => recorded_oom(unit, record),
-        Err(_) => Ok(false),
+        Ok((record, failed)) => (recorded_oom(unit, record), failed),
+        Err(_) => (Ok(false), None),
     }
 }
 
@@ -349,15 +360,26 @@ impl HeldUnit {
 
     /// Either oomd mark, or a retained oom-kill result, proves the unit must not pass.
     pub fn killed(&self) -> Result<bool, String> {
-        let result = self.scope.as_ref().map_or(Ok(false), |(unit, invocation)| {
-            scope_killed(unit, invocation)
-        });
+        let (result, failed) = self.kill_evidence();
+        if let Some(failed) = failed {
+            failed.reset();
+        }
+        result
+    }
+
+    pub(crate) fn kill_evidence(&self) -> (Result<bool, String>, Option<FailedScope>) {
+        let (result, failed) = self
+            .scope
+            .as_ref()
+            .map_or((Ok(false), None), |(unit, invocation)| {
+                scope_killed(unit, invocation)
+            });
         let attempted = self.marked("user.oomd_ooms");
         let killed = self.marked("user.oomd_kill");
         if result == Ok(true) || attempted == Ok(true) || killed == Ok(true) {
-            return Ok(true);
+            return (Ok(true), failed);
         }
-        Ok(result? || attempted? || killed?)
+        (result.and(attempted).and(killed), failed)
     }
 
     fn marked(&self, name: &str) -> Result<bool, String> {
@@ -474,40 +496,47 @@ enum ScopeRecord {
     Ours(Option<String>),
 }
 
-/// Only read the result. A later reset by name could erase a successor's result, and retaining
-/// this failed scope leaves other runs free to use their own unit names.
-fn scope_record(unit: &str, expected: &str) -> Result<ScopeRecord, String> {
-    let names = ["LoadState", "Result", "InvocationID"];
+fn scope_record(unit: &str, expected: &str) -> Result<(ScopeRecord, Option<FailedScope>), String> {
+    let names = ["LoadState", "ActiveState", "Result", "InvocationID"];
     let shown = properties(unit, &names)?;
     if property(&shown, "LoadState") == Some("not-found") {
-        return Ok(ScopeRecord::Gone);
+        return Ok((ScopeRecord::Gone, None));
     }
-    let record = match property(&shown, "InvocationID").filter(|id| valid_invocation(id)) {
-        None => ScopeRecord::Unidentified,
-        Some(id) if id != expected => ScopeRecord::Other,
-        Some(_) => ScopeRecord::Ours(
-            property(&shown, "Result")
-                .filter(|result| !result.is_empty())
-                .map(str::to_owned),
-        ),
+    let Some(invocation) = property(&shown, "InvocationID").filter(|id| valid_invocation(id))
+    else {
+        return Ok((ScopeRecord::Unidentified, None));
     };
-    Ok(record)
+    if invocation != expected {
+        return Ok((ScopeRecord::Other, None));
+    }
+    let result = property(&shown, "Result").filter(|result| !result.is_empty());
+    let failed = (result.is_some() && property(&shown, "ActiveState") == Some("failed"))
+        .then(|| FailedScope(invocation.to_owned()));
+    Ok((ScopeRecord::Ours(result.map(str::to_owned)), failed))
 }
 
-fn scope_killed(unit: &str, expected: &str) -> Result<bool, String> {
-    match scope_record(unit, expected)? {
+fn scope_killed(unit: &str, expected: &str) -> (Result<bool, String>, Option<FailedScope>) {
+    let (record, failed) = match scope_record(unit, expected) {
+        Ok(read) => read,
+        Err(why) => return (Err(why), None),
+    };
+    let result = match record {
         // Default CollectMode keeps failed units. The held inode still supplies the oomd marks.
         ScopeRecord::Gone => Ok(false),
         ScopeRecord::Unidentified | ScopeRecord::Other => Err(not_this_scope(unit)),
         ScopeRecord::Ours(result) => result
             .map(|result| result == "oom-kill")
             .ok_or_else(|| format!("{unit} has no readable systemd result")),
-    }
+    };
+    (result, failed)
 }
 
 fn not_this_scope(unit: &str) -> String {
     format!("systemd no longer identifies {unit} as this run's scope")
 }
+
+#[cfg(test)]
+mod reset_tests;
 
 #[cfg(test)]
 mod tests {
@@ -622,7 +651,7 @@ mod tests {
         const TEST: &str =
             "scope::oom::tests::reading_a_failed_scope_preserves_its_replacements_failure";
         if std::env::var_os(MODE).is_some() {
-            assert_eq!(scope_killed("fixture.scope", ORIGINAL), Ok(true));
+            assert_eq!(scope_killed("fixture.scope", ORIGINAL).0, Ok(true));
             return;
         }
         let fixture = tempfile::tempdir().expect("fixture");

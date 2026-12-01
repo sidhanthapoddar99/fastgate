@@ -21,6 +21,7 @@ pub mod lease;
 pub mod machine;
 pub mod model;
 mod mountinfo;
+pub mod pressure;
 pub mod schedule;
 pub mod scope;
 pub mod steer;

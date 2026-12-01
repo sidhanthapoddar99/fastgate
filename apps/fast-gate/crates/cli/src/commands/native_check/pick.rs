@@ -302,10 +302,13 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, outside: bool) -> Result<
             | Why::ToolConfig
             | Why::FullRun
             | Why::UnverifiedInput
-            | Why::TrackedLinkChanged => true,
-            Why::Reads { .. } | Why::Owner { .. } | Why::Selects { .. } | Why::Follows { .. } => {
-                false
-            }
+            | Why::TrackedLinkChanged
+            | Why::CargoGraphUnavailable => true,
+            Why::Reads { .. }
+            | Why::Owner { .. }
+            | Why::Selects { .. }
+            | Why::Follows { .. }
+            | Why::CargoGraph { .. } => false,
         });
     Ok(UnitPick::new(unit.name, full))
 }

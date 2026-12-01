@@ -7,7 +7,7 @@ use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
 use crate::model::now_ms;
-use crate::scope::{LauncherOom, Slice, SliceMemory, SliceOwnership};
+use crate::scope::{FailedScope, LauncherOom, Slice, SliceMemory, SliceOwnership};
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_process::process::scope::{RetirementError, RetirementStage};
@@ -89,6 +89,7 @@ impl SampledSlice {
 pub(super) struct RetiredSlice {
     owner: SliceOwnership,
     oom: Option<LauncherOom>,
+    failed_scope: Option<FailedScope>,
 }
 
 pub(super) fn remove_receipt(ack: &Path, group: bool) {
@@ -242,7 +243,11 @@ impl Started {
     ) -> fast_gate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
-        let retired = self.settle(deadline, sampled, interrupted(ack.as_ref(), status), asked)?;
+        let mut retired =
+            self.settle(deadline, sampled, interrupted(ack.as_ref(), status), asked)?;
+        let failed_scope = retired
+            .as_mut()
+            .and_then(|retired| retired.failed_scope.take());
         let (ended, memory) = self.verdict(retired, ack.as_ref(), status)?;
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
@@ -258,6 +263,9 @@ impl Started {
         drop(a);
         if receipt == ReceiptOwner::Waiter {
             remove_receipt(&self.ack, self.owns && self.slice.is_none());
+        }
+        if let Some(failed_scope) = failed_scope {
+            failed_scope.reset();
         }
         let measured = memory
             .filter(|_| matches!(ended, Ended::Exited(_) | Ended::Retired(_)))
@@ -490,7 +498,7 @@ impl Started {
         let SampledSlice { owner, pin, .. } = self.pinned_sample(slice, sampled)?;
         let observation_error = wait_for_empty(&dir, &pin, deadline);
         // Read before the stop, which collects the slice and with it the counters.
-        let oom = interrupted_receipt.map_or(Ok(None), |ack| {
+        let oom = interrupted_receipt.map_or(Ok((None, None)), |ack| {
             slice.launcher_oom(&owner, &pin, ack.scope_invocation.as_deref())
         });
         // The caller's interrupt or a cancel mark ends the wait after a failed manager call. An
@@ -502,8 +510,12 @@ impl Started {
             }
             self.unproved_retirement(error)
         })?;
-        let oom = oom.map_err(|why| self.unknown(&why))?;
-        Ok(Some(RetiredSlice { owner, oom }))
+        let (oom, failed_scope) = oom.map_err(|why| self.unknown(&why))?;
+        Ok(Some(RetiredSlice {
+            owner,
+            oom,
+            failed_scope,
+        }))
     }
 
     fn settle_without_slice(
@@ -1029,7 +1041,11 @@ mod tests {
         let waiter = fixture_waiter(fixture.store, fixture.registration, fixture.slice, ack_path);
         let (result, _) = waiter
             .verdict(
-                Some(RetiredSlice { owner, oom: None }),
+                Some(RetiredSlice {
+                    owner,
+                    oom: None,
+                    failed_scope: None,
+                }),
                 Some(&ack),
                 ExitStatus::from_raw(0),
             )

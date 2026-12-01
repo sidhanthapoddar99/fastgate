@@ -263,6 +263,37 @@ impl Store {
         Ok(scan)
     }
 
+    /// Find the current grants' exact slice pins. The recorder reuses them between discoveries.
+    pub(crate) fn pressure_grant_pins(
+        &self,
+    ) -> fast_gate_diag::Result<(Vec<crate::pressure::GrantProbe>, bool)> {
+        const MAX_GRANTS: usize = 128;
+        let current = Self::for_launcher(self.shared_root())?.routed()?;
+        let mut scan = Scan::default();
+        let leases = current.entries::<Lease>("leases", &mut scan)?;
+        let complete = scan.damaged.is_empty() && leases.len() <= MAX_GRANTS;
+        let grants = leases
+            .into_iter()
+            .filter(|(_, lease, _)| !lease.ticket.ask.claims_only())
+            .take(MAX_GRANTS)
+            .map(|(_, lease, _)| crate::pressure::GrantProbe {
+                run: lease.run().to_string(),
+                registration: lease.ticket.seq,
+                pin: current.pressure_grant_pin(&lease),
+            })
+            .collect();
+        current.check_pinned()?;
+        Ok((grants, complete))
+    }
+
+    fn pressure_grant_pin(&self, lease: &Lease) -> Option<rustix::fd::OwnedFd> {
+        let launch = self.registered_launch(&lease.ticket.registration()).ok()?;
+        let dir = launch.slice_dir.as_deref()?;
+        let pin = launch.slice_ownership.pin(dir).ok()?;
+        let same = self.registered_launch(&lease.ticket.registration()).ok()? == launch;
+        same.then_some(pin)
+    }
+
     pub(super) fn refresh_output_debits(&self, scan: &mut Scan) -> fast_gate_diag::Result<()> {
         let charged: Vec<_> = scan.charged_leases().cloned().collect();
         (scan.output_debits, scan.output_recovery_due) = self.output_debits(&charged)?;

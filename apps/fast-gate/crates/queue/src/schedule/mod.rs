@@ -116,6 +116,11 @@ pub enum Reason {
     Pressure {
         full10: f64,
     },
+    /// Recent stall and falling memory near the reserve hold a new start.
+    MemoryTrend {
+        available: u64,
+        reserve: u64,
+    },
     Threads {
         need: u32,
         free: u32,
@@ -247,10 +252,14 @@ impl Plan {
 
     /// Makes every run that would start wait for `reason` instead, keeping its place.
     pub fn wait_all(&mut self, reason: &Reason) {
+        self.wait_for(reason, |_| true);
+    }
+
+    pub(crate) fn wait_for(&mut self, reason: &Reason, selected: impl Fn(&RunId) -> bool) {
         let mut place = 0;
-        for (_, v) in &mut self.entries {
+        for (run, v) in &mut self.entries {
             match v {
-                Verdict::Granted { .. } => {
+                Verdict::Granted { .. } if selected(run) => {
                     place += 1;
                     *v = Verdict::Waits {
                         reason: reason.clone(),
@@ -261,7 +270,7 @@ impl Plan {
                     place += 1;
                     *p = place;
                 }
-                Verdict::Waits { .. } => {}
+                _ => {}
             }
         }
     }
