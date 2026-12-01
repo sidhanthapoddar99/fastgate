@@ -80,6 +80,17 @@ impl Leaf {
     }
 }
 
+fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a> {
+    match (event, part) {
+        (Event::Case(mut case), Some(part)) => {
+            case.part = Some(case.target);
+            case.target = part.parent;
+            Event::Case(case)
+        }
+        (event, _) => event,
+    }
+}
+
 fn outcome(pass: &Pass) -> Outcome {
     match &pass.verdict {
         v if v.filter_missed => Outcome::Filtered,
@@ -127,7 +138,8 @@ pub(super) fn run(
     } else {
         Schedule::Full
     };
-    let mut pass = judged(&ctx, watch, t.filter, schedule, phase, progress);
+    let mut note = |event: Event<'_>| progress(in_part(event, t.part));
+    let mut pass = judged(&ctx, watch, t.filter, schedule, phase, &mut note);
     if req.fail_fast {
         if pass.first_failed.is_some()
             && let Some(close) = req.close_on_failure
@@ -136,7 +148,7 @@ pub(super) fn run(
             pass.verdict.status = TargetStatus::NotRun;
             pass.verdict.diagnostics.push(*fault);
         }
-        around::after(&ctx, watch, t.filter, &mut pass, phase, progress);
+        around::after(&ctx, watch, t.filter, &mut pass, phase, &mut note);
         around::mask(phase, &ctx);
     }
     let key = |raw: &str| match t.part {

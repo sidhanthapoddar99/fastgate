@@ -1,7 +1,7 @@
 //! A command target that writes a JUnit report: fast-gate names the report's path for each run,
 //! reads only that file, and takes nothing that is not a whole JUnit document as a report.
 
-use crate::common::{Sample, code, stdout};
+use crate::common::{self, Sample, code, stdout};
 use serde_json::Value;
 
 /// Runs one command target whose shell script is `script`, and returns the run's document.
@@ -277,14 +277,21 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
     let text = stdout(&out);
     assert_eq!(code(&out), 1, "{text}");
     assert!(text.contains("not run in j: 0 selected case(s)"), "{text}");
-    let failures: Vec<&str> = text
+    let early = common::stderr(&out);
+    let live = early
         .lines()
-        .skip_while(|l| !l.starts_with("FAIL "))
-        .take_while(|l| !l.starts_with("not run in "))
-        .collect();
-    assert!(failures.len() <= 4, "{text}");
+        .filter(|line| line.starts_with("REPORTED FAILURE "))
+        .count();
+    assert_eq!(live, 1, "{early}");
+    let details = text
+        .lines()
+        .skip_while(|line| !line.starts_with("FAIL ") && !line.contains("failure(s) not shown"))
+        .collect::<Vec<_>>();
+    assert!(live + details.len() <= 4, "{early}\n{text}");
     assert!(
-        failures.last().is_some_and(|l| l.contains("not shown")),
+        details
+            .last()
+            .is_some_and(|line| line.contains("not shown")),
         "{text}"
     );
     assert!(

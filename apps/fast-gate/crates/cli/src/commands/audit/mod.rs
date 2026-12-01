@@ -7,7 +7,7 @@ pub(crate) mod store;
 mod verification;
 
 use super::{load_args::load_args, run};
-use crate::frame::spec::{Doc, Example, Exit, Failure, Group, Outcome, Spec};
+use crate::frame::spec::{Doc, Example, Failure, Group, Outcome, Spec};
 use crate::runview;
 use clap::{Arg, ArgAction, Command};
 use fast_gate_config::Loaded;
@@ -105,8 +105,11 @@ pub(super) fn finish(
     commit: Option<String>,
     clean_at_start: bool,
     report: Report,
-    exit: Exit,
+    rerun: &str,
 ) -> Result<Outcome, Failure> {
+    let exit = run::worst(&report);
+    let failures = runview::failures::collect(&report.targets, rerun);
+    let failure_text = runview::failures::text(&failures, 30).0;
     let loaded = loaded.clone();
     let until = probe::deadline(None);
     let verified = verification::read("post-run verification", until, move || {
@@ -117,7 +120,7 @@ pub(super) fn finish(
     let count: usize = audit.runs.iter().map(|run| run.inputs.len()).sum();
     let mut outcome = Outcome::new()
         .text(format!(
-            "fast-gate audit {} recorded {count} input observations at {}\nlog: {}\n",
+            "fast-gate audit {} recorded {count} input observations at {}\nlog: {}\n{failure_text}",
             verified.target,
             audit.commit,
             verified.log.display()

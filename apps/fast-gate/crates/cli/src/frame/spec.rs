@@ -140,6 +140,8 @@ impl Spec {
 #[derive(Debug, Clone)]
 pub struct Ctx<'a> {
     pub(crate) admission: &'a super::admission::Waits,
+    pub(crate) live: Option<&'a super::events::Live>,
+    pub(crate) event_address: Option<&'a super::events::worker::Address>,
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,
     /// This invocation is the worker of an outer run; it must already be inside a lease.

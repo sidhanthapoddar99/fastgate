@@ -13,10 +13,17 @@ use serde_json::Value;
 
 /// Documents the frame prints that belong to no command, by the name `fast-gate schema` takes:
 /// `version` is `fast-gate --version --json`. No command may take one of these names.
-pub const FRAME_DOCUMENTS: &[(&str, &str)] = &[(
-    "version",
-    include_str!("../../../../schemas/commands/version.json"),
-)];
+const RUN_EVENTS: &str = "run-events";
+pub const FRAME_DOCUMENTS: &[(&str, &str)] = &[
+    (
+        "version",
+        include_str!("../../../../schemas/commands/version.json"),
+    ),
+    (
+        RUN_EVENTS,
+        include_str!("../../../../schemas/commands/run-events.json"),
+    ),
+];
 
 /// The envelope every document shares.
 pub const ENVELOPE: &str = include_str!("../../../../schemas/commands/envelope.json");
@@ -51,14 +58,13 @@ pub const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("schema")
-        .about("Print the JSON Schema of a command's --json document")
+        .about("Print the JSON Schema for command output or run events")
         .arg(
             Arg::new("command")
                 .value_name("COMMAND")
                 .action(ArgAction::Append)
                 .help(
-                    "A command path, such as explain or config show, or version for the \
-                     --version document; none lists them",
+                    "A command path, version for --version, or run-events for the event stream; none lists them",
                 ),
         )
 }
@@ -78,19 +84,26 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     let path = words.join(" ");
     if let Some((_, schema)) = FRAME_DOCUMENTS.iter().find(|(name, _)| *name == path) {
-        return print(ctx, bundle(schema)?);
+        let mut schema = bundle(schema)?;
+        if path == RUN_EVENTS {
+            let mut run = parse(include_str!("../../../../schemas/commands/run.json"))?;
+            run.as_object_mut()
+                .ok_or_else(|| internal("the run schema is not an object"))?
+                .remove("$schema");
+            run["$id"] = Value::from("run.json");
+            schema["$defs"]["run"] = run;
+        }
+        return print(ctx, schema);
     }
     if tree::find(root, &words).is_none() {
         return Err(unknown(root, &path).into());
     }
-    let schema = tree::doc_of(&path)
-        .and_then(|d| d.schema)
-        .ok_or_else(|| {
-            Diagnostic::error(
-                &code::NO_SCHEMA,
-                format!("`fast-gate {path}` has no JSON document of its own"),
-            )
-        })?;
+    let schema = tree::doc_of(&path).and_then(|d| d.schema).ok_or_else(|| {
+        Diagnostic::error(
+            &code::NO_SCHEMA,
+            format!("`fast-gate {path}` has no JSON document of its own"),
+        )
+    })?;
     print(ctx, bundle(schema)?)
 }
 
@@ -159,7 +172,10 @@ mod tests {
     fn no_command_takes_a_frame_documents_name() {
         let root = tree::tree();
         for (name, _) in FRAME_DOCUMENTS {
-            assert!(tree::find(&root, &[name]).is_none(), "`{name}` is a command");
+            assert!(
+                tree::find(&root, &[name]).is_none(),
+                "`{name}` is a command"
+            );
         }
     }
 }

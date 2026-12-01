@@ -122,6 +122,7 @@ pub struct Started {
     began: Instant,
     startup: StartTimers,
     foreground: Option<handoff::Foreground>,
+    progress: Option<wait::CommandObserver>,
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
     pub warnings: Vec<String>,
@@ -464,6 +465,7 @@ impl Lease {
             began: Instant::now(),
             startup,
             foreground,
+            progress: None,
             warnings: Vec::new(),
         })))
     }

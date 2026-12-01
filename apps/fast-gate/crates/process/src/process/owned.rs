@@ -6,6 +6,10 @@
 //! run until none is left, stops the run's slice, and exits 130, the shell's code for a run stopped
 //! by a signal. When it cannot see that every process ended, it says so.
 
+mod report;
+
+pub use report::{StopReport, on_stop};
+
 use super::scope;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -74,24 +78,28 @@ pub fn install_watcher_with(
             STOPPING.store(true, Ordering::SeqCst);
             // A start under way ends before anything is killed, so its child is seen.
             drop(LAUNCH.lock());
-            let stopped = stop_everything();
+            let mut retirement = stop_everything();
             let captured = super::capture::stop_scopes();
-            let proved = stopped.is_ok() && captured && !launches_blocked();
-            match stopped {
-                Err(why) => {
-                    eprintln!("fast-gate: stopped by a signal. Retirement was not proved. {why}")
-                }
-                Ok(()) if proved => {
-                    eprintln!("fast-gate: stopped by a signal. Every process of the run ended")
-                }
-                Ok(()) => eprintln!("fast-gate: stopped by a signal. Retirement was not proved"),
+            if retirement.is_ok() && (!captured || launches_blocked()) {
+                retirement =
+                    Err("a captured scope or an earlier producer has no retirement proof".into());
             }
-            clean_scratch(!proved);
-            std::process::exit(STOPPED_EXIT);
+            let scratch_fault = clean_scratch(retirement.is_err()).err();
+            if report::publish(StopReport {
+                retirement,
+                scratch_fault,
+            }) {
+                std::process::exit(STOPPED_EXIT);
+            }
         }
     }))
     .map_err(|e| format!("fast-gate could not start the signal watcher: {e}"))?;
     Ok(())
+}
+
+/// Whether the watcher has begun to stop this process's workloads.
+pub fn stopping() -> bool {
+    STOPPING.load(Ordering::SeqCst)
 }
 
 /// Never returns once a signal has arrived. The signal's thread kills the run's processes, so the
@@ -115,16 +123,11 @@ pub fn own_scratch(path: &std::path::Path) {
     *owned = Some(path.to_owned());
 }
 
-fn clean_scratch(keep_records: bool) {
-    let path = SCRATCH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    if let Some(path) = path
-        && let Err(e) = crate::scratch::clean_owned(&path, keep_records)
-    {
-        eprintln!("fast-gate: private scratch could not be cleaned: {e}");
-    }
+fn clean_scratch(keep_records: bool) -> Result<(), String> {
+    let path = super::lock(&SCRATCH).clone();
+    path.map_or(Ok(()), |path| {
+        crate::scratch::clean_owned(&path, keep_records).map_err(|error| error.to_string())
+    })
 }
 
 static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());

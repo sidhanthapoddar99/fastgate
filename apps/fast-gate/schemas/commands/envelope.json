@@ -161,6 +161,7 @@
       "properties": {
         "elapsed_ms": { "type": "integer", "minimum": 0 },
         "place": { "type": "integer", "minimum": 0 },
+        "detail": { "type": "string" },
         "reason": {
           "type": "object",
           "description": "The blocking check and the values from that same scheduler decision. Memory amounts are bytes.",

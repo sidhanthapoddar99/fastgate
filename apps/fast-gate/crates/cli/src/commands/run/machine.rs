@@ -171,7 +171,6 @@ pub(super) struct Work<'a> {
     pub matches: Option<&'a clap::ArgMatches>,
     pub fail_fast: bool,
     pub quiet: bool,
-    pub max_output: usize,
     pub prepare_audit: bool,
     pub cache_notes: &'a [crate::runview::cache::Note<'a>],
     pub explain_cache: bool,
@@ -478,7 +477,19 @@ fn supervised(
     work: &Work<'_>,
     peaks: &mut [Option<u64>],
 ) -> Result<Supervised, Failure> {
-    let args = crate::frame::worker_args(&work.picked.targets).map_err(output_fault)?;
+    let channel = crate::frame::events::worker::Channel::new(
+        ctx.live,
+        lease.run().as_str(),
+        work.picked.targets.clone(),
+        None,
+    );
+    let args = crate::frame::worker_args_with(
+        &work.picked.targets,
+        channel
+            .as_ref()
+            .map(crate::frame::events::worker::Channel::address),
+    )
+    .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
@@ -490,9 +501,14 @@ fn supervised(
             }
         })
         .and_then(|launch| match launch {
-            Launch::Started(started) => started
-                .wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))
-                .map(Some),
+            Launch::Started(mut started) => {
+                if let Some(channel) = channel {
+                    channel.observe(&mut started);
+                }
+                started
+                    .wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))
+                    .map(Some)
+            }
             Launch::Cancelled => Ok(None),
         });
     let interrupted = interrupt.requested();
@@ -571,6 +587,9 @@ fn finish<'a>(
             130,
         )));
     }
+    if ctx.path.as_slice() == ["run"] {
+        return settled_run(ctx, file, exit, warnings, finished.temp.as_ref());
+    }
     let mut stdout = String::new();
     file.rewind()
         .and_then(|()| file.read_to_string(&mut stdout))
@@ -579,6 +598,7 @@ fn finish<'a>(
         return Err(fault("the runner supplied no final report"));
     }
     let printed = Printed {
+        run_document: None,
         stdout,
         stderr: String::new(),
         exit,
@@ -591,6 +611,63 @@ fn finish<'a>(
         finished.temp.as_ref(),
     )
     .map(Outcome::supervised)
+}
+
+fn settled_run(
+    ctx: &Ctx<'_>,
+    mut file: File,
+    exit: u8,
+    warnings: Vec<Diagnostic>,
+    temp: Option<&fast_gate_queue::launch::TempUsage>,
+) -> Result<Outcome, Failure> {
+    file.rewind().map_err(output_fault)?;
+    let mut bytes = Vec::new();
+    file.take((emit::JOB_REPORT_LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(output_fault)?;
+    if bytes.len() > emit::JOB_REPORT_LIMIT {
+        return Err(fault("the runner's final report exceeded its limit"));
+    }
+    let mut packet: emit::JobPacket = serde_json::from_slice(&bytes).map_err(output_fault)?;
+    if packet.document["exit_code"] != exit
+        || packet.document["command"] != "run"
+        || packet.document["ok"] != (exit == 0)
+    {
+        return Err(fault("the runner's final report contradicts its exit"));
+    }
+    for warning in &warnings {
+        let diagnostics = packet.document["diagnostics"]
+            .as_array_mut()
+            .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
+        diagnostics.push(
+            serde_json::to_value(fast_gate_diag::render::json(warning)).map_err(output_fault)?,
+        );
+        packet
+            .diagnostics
+            .push_str(&fast_gate_diag::render::text(warning));
+    }
+    if let Some(usage) = temp {
+        packet.document["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
+        packet.text.push_str(&usage.summary());
+        packet.text.push('\n');
+    }
+    let printed = if ctx.json {
+        Printed {
+            run_document: None,
+            stdout: emit::bounded_json(&packet.document, emit::JOB_REPORT_LIMIT)
+                .map_err(output_fault)?,
+            stderr: String::new(),
+            exit,
+        }
+    } else {
+        Printed {
+            run_document: Some(packet.document),
+            stdout: packet.text,
+            stderr: packet.diagnostics,
+            exit,
+        }
+    };
+    Ok(Outcome::supervised(printed))
 }
 
 fn relay(
@@ -650,6 +727,9 @@ fn with_handoff_waits(
         doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
         printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
     } else {
+        if let Some(doc) = &mut printed.run_document {
+            doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
+        }
         for (run, wait) in waits {
             printed.stderr.push_str(&format!(
                 "run {run} retried handoff {} times over {} ms. Last reason: {}\n",

@@ -25,3 +25,15 @@ too, with `program` and `version`; `fast-gate schema version` prints its schema.
 Related:
   fast-gate schema           the commands that have a schema
   fast-gate help --json      every command, flag, default and example
+
+Live test results
+
+`fast-gate run --events` streams JSON Lines on stdout. The first record is start. A wait
+record explains a queue block and first_failure carries the earliest reported failure with a
+location or rerun command. Those observations are provisional. The one summary record contains
+the final run document and exit code. After retiring work on interruption, fast-gate can
+exit 130 without a summary if output remains blocked. An incomplete stream has no verdict.
+
+Use `fast-gate schema run-events` for the record schema. The run document also carries
+verdict and, when there is a next move, next_action. A required check that could not run
+never gets a green verdict. A verified empty selection is no_work.
