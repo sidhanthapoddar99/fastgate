@@ -74,17 +74,21 @@ fn a_refused_history_write_is_reported_with_the_recorder_age() {
     std::fs::write(&archive, "").unwrap();
     std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o644)).unwrap();
     let limits = Limits::from_config(&Default::default()).unwrap();
-    Sampler::resume(dir.path(), "boot", boot_ms())
-        .sample(&store, limits, "boot", dir.path(), &archive);
+    Sampler::resume(dir.path(), "boot", boot_ms()).sample(
+        &store,
+        limits,
+        "boot",
+        dir.path(),
+        &archive,
+    );
 
     let trace = files::history(&dir.path().join(OVERVIEW), files::OVERVIEW_BYTES)
         .unwrap()
         .unwrap();
     let now = trace.samples[0].tick_ms;
     let checkpoint = Checkpoint::read(dir.path()).unwrap();
-    let fresh = crate::pressure::freshness::measure(
-        &trace.samples, Some(checkpoint), "boot", now + 500,
-    );
+    let fresh =
+        crate::pressure::freshness::measure(&trace.samples, Some(checkpoint), "boot", now + 500);
     assert!(!fresh.stale);
     assert_eq!(fresh.newest_sample_age_ms, Some(500));
     assert_eq!(fresh.recorder_age_ms, Some(500));
@@ -94,7 +98,10 @@ fn a_refused_history_write_is_reported_with_the_recorder_age() {
     assert!(failure.cause.contains("private regular file"));
 
     let stale = crate::pressure::freshness::measure(
-        &trace.samples, Checkpoint::read(dir.path()), "boot", now + 1_000,
+        &trace.samples,
+        Checkpoint::read(dir.path()),
+        "boot",
+        now + 1_000,
     );
     assert!(stale.stale);
     assert_eq!(stale.newest_sample_age_ms, Some(1_000));

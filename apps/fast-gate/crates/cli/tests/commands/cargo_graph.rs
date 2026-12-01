@@ -64,14 +64,26 @@ fn root_targets_use_workspace_defaults_after_a_member_query() {
     .unwrap();
     git(
         dir,
-        &["commit", "-qm", "root target", "--", "fast-gate.toml", "Cargo.toml"],
+        &[
+            "commit",
+            "-qm",
+            "root target",
+            "--",
+            "fast-gate.toml",
+            "Cargo.toml",
+        ],
     );
 
     let (plan, exit) = json(&sample, &["plan", "--changed", "HEAD"]);
     assert_eq!(exit, 0, "{plan}");
     let targets = plan["targets"].as_array().unwrap();
     assert!(targets.iter().any(|target| target["name"] == "dependent"));
-    assert!(targets.iter().all(|target| target["name"] != "root-defaults"), "{plan}");
+    assert!(
+        targets
+            .iter()
+            .all(|target| target["name"] != "root-defaults"),
+        "{plan}"
+    );
 }
 
 fn json(sample: &Sample, args: &[&str]) -> (Value, i32) {
@@ -102,7 +114,10 @@ fn one_stalled_metadata_probe_widens_other_manifests_without_retrying() {
     assert_eq!(exit, 0, "{plan}");
     let targets = plan["targets"].as_array().unwrap();
     for name in ["dependent", "independent", "suite"] {
-        let target = targets.iter().find(|target| target["name"] == name).unwrap();
+        let target = targets
+            .iter()
+            .find(|target| target["name"] == name)
+            .unwrap();
         assert_eq!(target["reasons"][0]["kind"], "cargo-graph-unavailable");
     }
     assert_eq!(fs::read_to_string(marker).unwrap(), "probe\n");

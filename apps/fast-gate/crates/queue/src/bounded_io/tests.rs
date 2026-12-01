@@ -169,7 +169,9 @@ fn stalled_recorder_reads_leave_the_admission_pool_available() {
             })
         });
         stalled.push((release, caller));
-        ready.recv_timeout(READ_TIMEOUT).expect("recorder worker entered");
+        ready
+            .recv_timeout(READ_TIMEOUT)
+            .expect("recorder worker entered");
     }
     assert_eq!(with_deadline(|| Ok(7)).unwrap(), 7);
     for (release, caller) in stalled {

@@ -11,7 +11,11 @@ const TEST: &str = "scope::oom::reset_tests::an_owned_failed_scope_is_reset_by_i
 #[test]
 fn an_owned_failed_scope_is_reset_by_its_invocation() {
     if let Ok(mode) = std::env::var(MODE) {
-        let invocation = if mode == "digit" { DIGIT_INVOCATION } else { INVOCATION };
+        let invocation = if mode == "digit" {
+            DIGIT_INVOCATION
+        } else {
+            INVOCATION
+        };
         let unit = HeldUnit {
             dir: PathBuf::from("."),
             fd: Arc::new(fs::File::open(".").unwrap().into()),

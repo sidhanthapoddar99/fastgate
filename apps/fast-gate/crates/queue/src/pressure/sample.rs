@@ -183,8 +183,8 @@ impl GrantCache {
     fn refresh(&mut self, store: &Store, tick: u64) {
         if grants_due(self.at, tick) {
             self.at = Some(tick);
-            let cutoff = MonotonicDeadline::after(super::READER_WINDOW)
-                .expect("grant read window fits");
+            let cutoff =
+                MonotonicDeadline::after(super::READER_WINDOW).expect("grant read window fits");
             let store = store.clone();
             (self.pins, self.complete) = bounded_io::pressure_before(cutoff, move || {
                 store

@@ -71,7 +71,9 @@ impl<'a> Catalog<'a> {
     fn read(&mut self, manifest: &Path) -> Option<Graph> {
         // All metadata probes share one deadline. A stalled member cannot spend the
         // same budget again for every manifest in its workspace.
-        let deadline = *self.deadline.get_or_insert_with(|| Instant::now() + TIMEOUT);
+        let deadline = *self
+            .deadline
+            .get_or_insert_with(|| Instant::now() + TIMEOUT);
         if Instant::now() >= deadline {
             return None;
         }
@@ -89,7 +91,9 @@ impl<'a> Catalog<'a> {
             ])
             .arg(manifest);
         let remaining = deadline.checked_duration_since(Instant::now())?;
-        let output = session.run(&command, false, Vec::new(), remaining, MAX_BYTES).ok()?;
+        let output = session
+            .run(&command, false, Vec::new(), remaining, MAX_BYTES)
+            .ok()?;
         if output.code != Some(0) {
             return None;
         }

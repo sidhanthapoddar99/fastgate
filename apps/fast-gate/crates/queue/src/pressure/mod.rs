@@ -15,13 +15,13 @@ use crate::model::{Registration, boot_ms};
 use crate::schedule::Reason;
 use crate::store::{Store, boot_id};
 use fast_gate_home::{Area, Home, flock::FileLock, regular};
+pub use freshness::{Freshness, WriteFailure};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use trend::PERIOD_MS;
-pub use freshness::{Freshness, WriteFailure};
 pub use trend::{Phase, Stall};
 
 const FILE: &str = "pressure-v1.jsonl";
