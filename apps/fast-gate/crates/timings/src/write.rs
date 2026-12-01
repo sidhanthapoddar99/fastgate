@@ -1,6 +1,7 @@
 //! Writing a run's times in one batch, and pruning each target's history to its last runs.
 
 use super::{CaseRow, Completion, RunRow, TargetRow};
+use fast_gate_diag::{Diagnostic, codes::home as code};
 use fast_gate_home::Store;
 use rusqlite::{Transaction, params};
 use std::time::Duration;
@@ -10,7 +11,8 @@ use std::time::Duration;
 pub const KEEP_RUNS: usize = 50;
 
 /// Writes one run, its targets and its cases in one transaction, then prunes each target it ran to
-/// its last `keep` runs. A run row with no target left is dropped too.
+/// its last `keep` runs. A run row with no target left is dropped too. A run with no start time
+/// after 1970 is refused before the batch.
 pub fn record(
     store: &mut Store,
     run: &RunRow,
@@ -18,6 +20,9 @@ pub fn record(
     cases: &[CaseRow],
     keep: usize,
 ) -> fast_gate_diag::Result<()> {
+    if run.started_ms <= 0 {
+        return Err(no_start_time(&run.id));
+    }
     store.batch(|tx| {
         insert_run(tx, run)?;
         for t in targets {
@@ -35,6 +40,18 @@ pub fn record(
         )?;
         Ok(())
     })
+}
+
+/// `FG5012`: run `id` has no start time after 1970, so it is not written. History is ordered by
+/// the start, and the prune drops the oldest runs first, so such a run would sort among the oldest
+/// and be among the first dropped.
+pub fn no_start_time(id: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::STORE_WRITE,
+        format!(
+            "run `{id}` was not kept in the store: it has no start time after 1970, and history is ordered by its start"
+        ),
+    ))
 }
 
 fn insert_run(tx: &Transaction<'_>, run: &RunRow) -> rusqlite::Result<usize> {

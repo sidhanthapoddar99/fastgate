@@ -69,7 +69,12 @@ impl Owner {
             let scratch = root.join(&previous);
             match scratch.symlink_metadata() {
                 Ok(meta) if meta.is_dir() => {
-                    sweep_run(&scratch, &BootId::current(), &mut Vec::new(), open_run)?;
+                    sweep_run(
+                        &scratch,
+                        &BootId::current(),
+                        &mut super::Kept::default(),
+                        open_run,
+                    )?;
                     match scratch.symlink_metadata() {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                         Err(e) => return Err(e),

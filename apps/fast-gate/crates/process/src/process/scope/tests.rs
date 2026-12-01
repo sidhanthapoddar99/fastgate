@@ -624,7 +624,7 @@ fn a_pending_claim_cannot_pin_a_replacement_after_the_manager_read() {
     let replacement = replace_runner(&owned.0);
     assert!(matches!(
         pending.claim.pin(&pending.dir, &reading, client::default_deadline()),
-        Err(why) if why.contains("changed before pinning")
+        Err(fault) if fault.why.contains("changed before pinning")
     ));
     replacement
         .0

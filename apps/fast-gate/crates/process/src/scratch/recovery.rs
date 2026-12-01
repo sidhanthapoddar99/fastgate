@@ -98,7 +98,7 @@ fn recover_entry(path: &Path, entry: &DirEntry, boot: &io::Result<BootId>) -> io
                     .file_name()
                     .and_then(|id| id.to_str())
                     .ok_or_else(|| io::Error::other("invalid scratch run ID"))?;
-                scope::recover(run, payload).map_err(io::Error::other)
+                scope::recover(run, payload).map_err(io::Error::from)
             } else {
                 recover_group(payload)
             }
@@ -112,10 +112,11 @@ fn recover_group(text: &str) -> io::Result<()> {
         return Err(io::Error::other("invalid scratch group record"));
     };
     let bad = || io::Error::other("invalid scratch group identity");
+    // A group the sweep could not prove gone may still run, so it is never counted as harmless.
     tree::recover_group(
         pid.parse().map_err(|_| bad())?,
         group.parse().map_err(|_| bad())?,
         start.parse().map_err(|_| bad())?,
     )
-    .map_err(io::Error::other)
+    .map_err(|why| scope::fault::Fault::new(scope::fault::Kind::Running, why).into())
 }

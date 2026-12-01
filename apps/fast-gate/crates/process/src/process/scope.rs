@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
 mod claim;
+pub(crate) mod fault;
 pub mod name;
 mod retire_unit;
 mod target_io;
@@ -202,7 +203,9 @@ impl RunSlice {
         deadline: Instant,
         stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.claim.recover(&self.dir, deadline, stop)
+        self.claim
+            .recover(&self.dir, deadline, stop)
+            .map_err(|fault| fault.why)
     }
 }
 
@@ -445,7 +448,8 @@ pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize
         .max()
 }
 
-pub(crate) fn recover(run: &str, record: &str) -> Result<(), String> {
+/// Retires the slice a scratch `record` names, or says why not and what kind of reason it is.
+pub(crate) fn recover(run: &str, record: &str) -> Result<(), fault::Fault> {
     let deadline = client::default_deadline();
     recover_with(run, record, deadline, |object, pin| {
         stop_object(object, pin, deadline)
@@ -457,30 +461,24 @@ fn recover_with(
     record: &str,
     deadline: Instant,
     stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), fault::Fault> {
+    use fault::{Fault, Kind};
+    let unchecked = |why: &str| Fault::new(Kind::Unchecked, why);
     let claim: SliceClaim = serde_json::from_str(record)
-        .map_err(|_| "scratch has no verified runner slice ownership claim")?;
+        .map_err(|_| unchecked("scratch has no verified runner slice ownership claim"))?;
     let name = claim.name();
     let own = match claim.logical() {
         Some(logical) if logical == run => name::slice_unit(None, &name::component('r', run)),
         None => format!("fastgate_{}.slice", clean(run)),
-        Some(_) => return Err("scratch contains a claim for another run".into()),
+        Some(_) => return Err(unchecked("scratch contains a claim for another run")),
     };
-    let manager = manager::manager_dir()?;
+    let manager = manager::manager_dir().map_err(|why| Fault::new(Kind::Unchecked, why))?;
     if name == own {
         return claim.recover(&manager.join(name), deadline, stop);
     }
-    let parent = name
-        .strip_suffix(&format!("-{own}"))
-        .filter(|stem| {
-            stem.split('-').all(|part| {
-                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            }) && stem
-                .rsplit('-')
-                .next()
-                .is_some_and(|p| p.starts_with("fastgate_") || name::is_component(p, 'q'))
-        })
-        .ok_or("scratch contains an invalid scope name")?;
+    // A name this fast-gate cannot address came from an older build; it is never looked up.
+    let parent = addressable_parent(name, &own)
+        .ok_or_else(|| Fault::new(Kind::OldShape, "scratch contains an invalid scope name"))?;
     let mut dir = manager;
     for (index, byte) in parent.bytes().enumerate() {
         if byte == b'-' {
@@ -489,6 +487,19 @@ fn recover_with(
     }
     dir.push(format!("{parent}.slice"));
     claim.recover(&dir.join(name), deadline, stop)
+}
+
+/// The parent of slice `name` when it is `own` nested under a slice this fast-gate makes: a legacy
+/// `fastgate_` slice or a queue component.
+fn addressable_parent<'a>(name: &'a str, own: &str) -> Option<&'a str> {
+    name.strip_suffix(&format!("-{own}")).filter(|stem| {
+        stem.split('-').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        }) && stem
+            .rsplit('-')
+            .next()
+            .is_some_and(|p| p.starts_with("fastgate_") || name::is_component(p, 'q'))
+    })
 }
 
 fn missing(dir: &Path) -> bool {

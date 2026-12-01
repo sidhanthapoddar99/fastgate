@@ -16,7 +16,7 @@ pub use recent::{
     recent_runs_known,
 };
 pub use stats::{Stats, percentile};
-pub use write::{KEEP_RUNS, record};
+pub use write::{KEEP_RUNS, no_start_time, record};
 
 use serde::Serialize;
 use std::time::Duration;
