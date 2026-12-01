@@ -63,6 +63,24 @@ fn unavailable_cargo_metadata_widens_automatic_rust_targets() {
     assert_eq!(targets[2]["reasons"][0]["kind"], "cargo-graph-unavailable");
 }
 
+#[test]
+fn one_stalled_metadata_probe_widens_other_manifests_without_retrying() {
+    let sample = workspace();
+    let marker = sample.dir.path().join("metadata-probes");
+    let shim = format!(
+        "if [ \"$1\" = metadata ]; then printf '%s\\n' probe >> {marker:?}; exec /bin/sleep 60; fi"
+    );
+    let path = fixture::cargo_shim(sample.home.path(), &shim);
+    let (plan, exit) = json_with(&sample, &["plan", "--changed", "HEAD"], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "{plan}");
+    let targets = plan["targets"].as_array().unwrap();
+    for name in ["dependent", "independent", "suite"] {
+        let target = targets.iter().find(|target| target["name"] == name).unwrap();
+        assert_eq!(target["reasons"][0]["kind"], "cargo-graph-unavailable");
+    }
+    assert_eq!(fs::read_to_string(marker).unwrap(), "probe\n");
+}
+
 fn json_with(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
     let args: Vec<_> = args.iter().copied().chain(["--json"]).collect();
     let out = fixture::run(

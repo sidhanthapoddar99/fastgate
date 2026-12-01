@@ -7,7 +7,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -18,6 +18,7 @@ pub(super) struct Catalog<'a> {
     graphs: Vec<Graph>,
     unavailable: BTreeSet<PathBuf>,
     session: OnceCell<Option<Session>>,
+    deadline: Option<Instant>,
 }
 
 impl<'a> Catalog<'a> {
@@ -28,6 +29,7 @@ impl<'a> Catalog<'a> {
             graphs: Vec::new(),
             unavailable: BTreeSet::new(),
             session: OnceCell::new(),
+            deadline: None,
         }
     }
 
@@ -56,6 +58,12 @@ impl<'a> Catalog<'a> {
     }
 
     fn read(&mut self, manifest: &Path) -> Option<Graph> {
+        // All metadata probes share one deadline. A stalled member cannot spend the
+        // same budget again for every manifest in its workspace.
+        let deadline = *self.deadline.get_or_insert_with(|| Instant::now() + TIMEOUT);
+        if Instant::now() >= deadline {
+            return None;
+        }
         let session = self.session.get_or_init(|| Session::new().ok()).as_ref()?;
         let mut command = Command::new("cargo");
         command
@@ -69,9 +77,8 @@ impl<'a> Catalog<'a> {
                 "--manifest-path",
             ])
             .arg(manifest);
-        let output = session
-            .run(&command, false, Vec::new(), TIMEOUT, MAX_BYTES)
-            .ok()?;
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        let output = session.run(&command, false, Vec::new(), remaining, MAX_BYTES).ok()?;
         if output.code != Some(0) {
             return None;
         }
