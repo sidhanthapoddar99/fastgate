@@ -101,8 +101,8 @@ pub struct ProjectSection {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Defaults {
-    /// Which runner every Rust target uses. Set `fast-gate` to use the built-in nextest fork or
-    /// `cargo-test` to use Cargo’s test harness.
+    /// Rust test engine. Defaults to bundled nextest (`fast-gate`). Set `nextest` for
+    /// external cargo-nextest or `cargo-test` for Cargo’s test harness.
     #[serde(default)]
     pub rust_runner: Sourced<RustRunner>,
     /// The tier a target runs in when it sets none.
@@ -133,8 +133,8 @@ impl Default for Defaults {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum RustRunner {
-    #[default]
     Nextest,
+    #[default]
     FastGate,
     CargoTest,
 }

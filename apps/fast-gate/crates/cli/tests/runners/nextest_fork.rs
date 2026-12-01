@@ -4,6 +4,8 @@ use crate::common::{self, Sample, fixture};
 use serde_json::Value;
 use std::fs;
 
+const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
+
 fn project(source: &str) -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
@@ -16,7 +18,7 @@ fn project(source: &str) -> Sample {
     fs::write(dir.join("src/lib.rs"), source).expect("source");
     fs::write(dir.join(".gitignore"), "/target\n").expect("ignore Cargo outputs");
     fixture::lock(dir, "fork-fixture");
-    settings(&sample, "fast-gate");
+    fs::write(dir.join("fast-gate.toml"), TARGET).expect("default runner configuration");
     common::git(dir, &["add", "-A"]);
     common::git(dir, &["commit", "-qm", "fork fixture"]);
     sample
@@ -25,9 +27,7 @@ fn project(source: &str) -> Sample {
 fn settings(sample: &Sample, runner: &str) {
     fs::write(
         sample.dir.path().join("fast-gate.toml"),
-        format!(
-            "[defaults]\nrust-runner = '{runner}'\n[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n"
-        ),
+        format!("[defaults]\nrust-runner = '{runner}'\n{TARGET}"),
     )
     .expect("runner configuration");
 }
