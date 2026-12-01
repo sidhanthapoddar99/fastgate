@@ -877,6 +877,7 @@ dependencies = [
  "fast-gate-cache",
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-git",
  "fast-gate-home",
  "fast-gate-observe",
  "fast-gate-process",

@@ -1,7 +1,10 @@
 //! Placement of the native Cargo outputs of one run target.
 
 mod cargo_config;
+pub(crate) mod seed;
 pub(crate) mod studio;
+
+pub use seed::ENABLE as SEED_ENV;
 
 use fast_gate_config::{Run, RunKind};
 use sha2::{Digest, Sha256};
@@ -93,12 +96,16 @@ pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
 }
 
 fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
-    let build = match &run.kind {
-        RunKind::Nextest(n) => &n.build,
-        RunKind::CargoTest(c) => &c.build,
-        _ => return None,
-    };
+    let build = rust_build(run)?;
     Some((&build.manifest, build.target_dir.as_deref()))
+}
+
+fn rust_build(run: &Run) -> Option<&fast_gate_config::RustBuild> {
+    match &run.kind {
+        RunKind::Nextest(n) => Some(&n.build),
+        RunKind::CargoTest(c) => Some(&c.build),
+        _ => None,
+    }
 }
 
 fn workspace(root: &Path, manifest: &str) -> Result<PathBuf, String> {
@@ -165,16 +172,7 @@ fn select(
 
 /// Namespace by physical workspace and the output it had already selected.
 pub(crate) fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<PathBuf, String> {
-    let mut digest = Sha256::new();
-    digest.update(workspace.as_os_str().as_encoded_bytes());
-    digest.update([0]);
-    digest.update(output.as_os_str().as_encoded_bytes());
-    let key: String = digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let path = root.join(key);
+    let path = namespace_path(root, workspace, output);
     match DirBuilder::new().mode(0o700).create(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -184,6 +182,19 @@ pub(crate) fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<
         return Err("the admitted Cargo target directory could not be verified".into());
     }
     Ok(path)
+}
+
+fn namespace_path(root: &Path, workspace: &Path, output: &Path) -> PathBuf {
+    let mut digest = Sha256::new();
+    digest.update(workspace.as_os_str().as_encoded_bytes());
+    digest.update([0]);
+    digest.update(output.as_os_str().as_encoded_bytes());
+    let key: String = digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    root.join(key)
 }
 
 #[cfg(test)]

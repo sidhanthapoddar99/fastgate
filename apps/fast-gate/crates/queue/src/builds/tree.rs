@@ -175,7 +175,7 @@ fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
         if CARGO_LOCKS.iter().any(|lock| name == OsStr::new(lock)) {
             if !locked {
                 for name in CARGO_LOCKS {
-                    lock_cargo_file(dir, name, locks)?;
+                    lock_cargo_file(dir, name, locks, true)?;
                 }
                 locked = true;
             }
@@ -186,11 +186,30 @@ fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
     Ok(())
 }
 
-fn lock_cargo_file(dir: &OwnedFd, name: &str, locks: &mut CargoLocks) -> io::Result<()> {
+impl CargoLocks {
+    pub(super) fn profile(dir: &OwnedFd, create: bool) -> io::Result<Self> {
+        let mut locks = Self(Vec::new());
+        for name in CARGO_LOCKS {
+            lock_cargo_file(dir, name, &mut locks, create)?;
+        }
+        Ok(locks)
+    }
+}
+
+fn lock_cargo_file(
+    dir: &OwnedFd,
+    name: &str,
+    locks: &mut CargoLocks,
+    create: bool,
+) -> io::Result<()> {
     super::check_deadline()?;
-    let flags =
-        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
-    let file = fs::openat2(dir, name, flags, Mode::RUSR | Mode::WUSR, WITHIN)?;
+    let (access, mode) = if create {
+        (OFlags::RDWR | OFlags::CREATE, Mode::RUSR | Mode::WUSR)
+    } else {
+        (OFlags::RDONLY, Mode::empty())
+    };
+    let flags = access | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+    let file = fs::openat2(dir, name, flags, mode, WITHIN)?;
     let stat = fs::fstat(&file)?;
     if kind(&stat) != FileType::RegularFile {
         return Err(Errno::INVAL.into());

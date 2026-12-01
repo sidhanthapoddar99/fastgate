@@ -239,6 +239,16 @@ fn render(
             json!({"target": target, "why": why})).collect::<Vec<_>>(),
         "next": [],
     });
+    let seeds = merged
+        .packets
+        .iter()
+        .filter_map(|packet| packet.worker.document["targets"][0]["build_seed"].as_array())
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>();
+    if !seeds.is_empty() {
+        document["targets"][0]["build_seed"] = json!(seeds);
+    }
     if merged.packets.iter().all(|packet| !packet.has_target()) && !filter_missed {
         document["targets"][0]["cases"] = Value::Null;
         let mut absent = merged.rows.iter().filter(|row| row["state"].is_string());

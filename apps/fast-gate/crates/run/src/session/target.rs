@@ -169,6 +169,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
+    let build_seed = seed(req, t, &route, &launcher).into_iter().collect();
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -213,11 +214,30 @@ pub(super) fn run(
         busy: pass.busy,
         writes: launcher.writes(),
         build_placement: route.observed(),
+        build_seed,
         log,
         parts: Vec::new(),
         observations: launcher.observation().into_iter().collect(),
     };
     Leaf { report, outcome }
+}
+
+fn seed(req: &Request<'_>, target: &In<'_>, route: &Route, launcher: &Launcher) -> Option<String> {
+    // An observed run must keep its existing input and publication boundary.
+    if req.observation.is_some() {
+        return None;
+    }
+    let placement = route.cargo_placement()?;
+    let note = builds::seed::prepare(
+        req.root,
+        target.run,
+        placement,
+        req.build_cache.ok(),
+        launcher,
+    )?;
+    let note = launcher.redact(&note);
+    launcher.note(&note);
+    Some(note)
 }
 
 fn part_case_order(
