@@ -52,6 +52,7 @@ fn planned() -> Stream {
         targets: vec![plan("target"), plan("other")],
         header: "one named target".into(),
         log: None,
+        theme: None,
     });
     stream
 }

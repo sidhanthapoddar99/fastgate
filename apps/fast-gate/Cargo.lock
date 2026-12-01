@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.83"
+version = "0.1.87"
 dependencies = [
  "clap",
  "fast-gate-cache",

@@ -3,6 +3,7 @@
 mod cadence;
 mod census;
 mod files;
+mod freshness;
 mod runtime;
 mod sample;
 #[cfg(test)]
@@ -14,6 +15,7 @@ use crate::model::{Registration, boot_ms};
 use crate::schedule::Reason;
 use crate::store::{Store, boot_id};
 use fast_gate_home::{Area, Home, flock::FileLock, regular};
+pub use freshness::{Freshness, WriteFailure};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,7 @@ const CHECKPOINT: &str = "checkpoint.json";
 const OVERVIEW: &str = "overview.jsonl";
 const EPISODE: &str = "episode.jsonl";
 const LOCK: &str = "pressure-recorder.lock";
+const READER_WINDOW: Duration = Duration::from_millis(75);
 /// Observe pressure until the recorded traces can calibrate an admission policy.
 const START_HOLDS_ENABLED: bool = false;
 
@@ -101,25 +104,43 @@ impl Sample {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trace {
     pub samples: Vec<Sample>,
     pub incomplete_tail: bool,
     /// Malformed complete rows skipped across the recorder's files.
     #[serde(default)]
     pub skipped_rows: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freshness: Option<Freshness>,
 }
 
 /// A bounded history. Reading never opens the queue, takes a lock or creates a file.
 pub fn read(home: &Path) -> io::Result<Option<Trace>> {
     let mut trace = files::history(&history_path(home), files::ARCHIVE_BYTES)?;
-    if !cfg!(test)
-        && !Store::uses_private_fixture()
-        && let Some(dir) = runtime::directory(false).ok().flatten()
-    {
+    let runtime = (!cfg!(test) && !Store::uses_private_fixture())
+        .then(|| runtime::directory(false).ok().flatten())
+        .flatten();
+    let checkpoint = if let Some(dir) = runtime {
         let overview = files::history(&dir.join(OVERVIEW), files::OVERVIEW_BYTES)?;
         let episode = files::history(&dir.join(EPISODE), files::EPISODE_BYTES)?;
         trace = merge([episode, overview, trace]);
+        sample::Checkpoint::read(&dir)
+    } else {
+        None
+    };
+    if checkpoint.is_some() {
+        trace.get_or_insert_with(Trace::default);
+    }
+    if let Some(trace) = &mut trace
+        && let Ok(boot) = boot_id()
+    {
+        trace.freshness = Some(freshness::measure(
+            &trace.samples,
+            checkpoint,
+            boot,
+            boot_ms(),
+        ));
     }
     Ok(trace)
 }
@@ -201,7 +222,11 @@ pub fn record(queue: &crate::Queue, home: &Home) -> Option<Arc<()>> {
     if cfg!(test) || Store::uses_private_fixture() || std::env::var_os(crate::LEASE_ENV).is_some() {
         return None;
     }
-    let cgroup = crate::machine::cgroup::own().ok()?;
+    let cutoff = MonotonicDeadline::after(READER_WINDOW)?;
+    let (cgroup, boot) = crate::bounded_io::pressure_before(cutoff, || {
+        Ok(crate::machine::cgroup::own().ok().zip(boot_id().ok()))
+    })
+    .ok()??;
     if !outside_managed(&cgroup) {
         return None;
     }
@@ -213,7 +238,7 @@ pub fn record(queue: &crate::Queue, home: &Home) -> Option<Arc<()>> {
     let limits = queue.limits;
     std::thread::Builder::new()
         .name("fast-gate-pressure".into())
-        .spawn(move || sample_while(store, limits, &dir, &archive, &alive))
+        .spawn(move || sample_while(store, limits, boot, &dir, &archive, &alive))
         .ok()?;
     Some(active)
 }
@@ -222,8 +247,14 @@ fn outside_managed(cgroup: &Path) -> bool {
     !cgroup.ancestors().any(census::owned)
 }
 
-fn sample_while(store: Store, limits: crate::Limits, dir: &Path, archive: &Path, alive: &Weak<()>) {
-    let Ok(boot) = boot_id() else { return };
+fn sample_while(
+    store: Store,
+    limits: crate::Limits,
+    boot: &str,
+    dir: &Path,
+    archive: &Path,
+    alive: &Weak<()>,
+) {
     let lock_path = dir.join(LOCK);
     let mut leader = None;
     let mut sampler = None;

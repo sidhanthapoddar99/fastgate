@@ -92,7 +92,11 @@ pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Wri
         log_fault: None,
     };
     let mut writable = true;
-    let mut next_tick = Instant::now() + TICK;
+    // The live view draws on its own clock, ten times a second; the log's progress and the
+    // agent's heartbeat keep their own once-a-second and once-a-minute limits.
+    let mut screen = (ticker.mode == Mode::Live).then(super::live::Screen::new);
+    let every = screen.as_ref().map_or(TICK, super::live::Screen::every);
+    let mut next_tick = Instant::now() + every;
     loop {
         let line = match receive.recv_timeout(next_tick.saturating_duration_since(Instant::now())) {
             Ok(Line::End) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -103,16 +107,27 @@ pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Wri
         let now = Instant::now();
         if now >= next_tick {
             lines.extend(ticker.tick(now));
-            next_tick = now + TICK;
+            if let Some(screen) = screen.as_mut() {
+                screen.frame(&ticker.state, now);
+            }
+            next_tick = now + every;
         }
         for line in lines {
-            write_one(line, &mut written, &mut writable);
+            write_one(line, &mut written, &mut writable, screen.as_mut());
         }
+    }
+    if let Some(screen) = screen.as_mut() {
+        screen.end(&ticker.state);
     }
     written
 }
 
-fn write_one(line: Line, written: &mut Written, writable: &mut bool) {
+fn write_one(
+    line: Line,
+    written: &mut Written,
+    writable: &mut bool,
+    screen: Option<&mut super::live::Screen>,
+) {
     let result = match line {
         Line::End => return,
         Line::Event(mut event) => {
@@ -120,7 +135,13 @@ fn write_one(line: Line, written: &mut Written, writable: &mut bool) {
             written.seq += 1;
             writable.then(|| write_line(io::stdout().lock(), &json_line(&event)))
         }
-        Line::Text(text) => writable.then(|| write_line(io::stderr().lock(), &text)),
+        Line::Text(text) => match screen {
+            Some(screen) => {
+                screen.text(&text);
+                return;
+            }
+            None => writable.then(|| write_line(io::stderr().lock(), &text)),
+        },
         Line::Out(text) => writable.then(|| write_line(io::stdout().lock(), &format!("{text}\n"))),
         Line::OpenLog(log) => {
             written.log = Some(*log);

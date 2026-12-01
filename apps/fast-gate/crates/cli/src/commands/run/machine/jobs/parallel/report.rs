@@ -20,7 +20,6 @@ pub(super) fn render_selection(
     dir: &Folder,
     mut batch: Batch,
     mut warnings: Vec<Diagnostic>,
-    wall: Duration,
     producers: &BTreeMap<JobId, String>,
 ) -> Result<Delivery, Failure> {
     let stop = batch
@@ -53,7 +52,7 @@ pub(super) fn render_selection(
     let mut reports = reports::Reports::new(driver.work);
     for target in &driver.work.picked.targets {
         if let Some(parts) = driver.parts(target) {
-            let packet = render(driver, target, parts, dir, &mut batch, wall)?;
+            let packet = render(driver, target, parts, dir, &mut batch)?;
             if packet.worker.document["targets"][0]["state"]
                 .as_str()
                 .is_some_and(|state| {
@@ -172,8 +171,8 @@ fn render(
     names: &[String],
     dir: &Folder,
     batch: &mut Batch,
-    wall: Duration,
 ) -> Result<reports::Packet, Failure> {
+    let wall = own_wall(batch, target, names);
     let mut warnings = Vec::new();
     let mut merged = Merge::default();
     let stop = batch
@@ -254,6 +253,7 @@ fn render(
             }
         }
     }
+    measured(&mut document["targets"][0], &merged, wall);
     reports::merge_measurements(&mut document, &merged.packets)?;
     reports::bound_failures(&mut document, &merged.packets)?;
     let target_row = TargetRow {
@@ -337,6 +337,33 @@ fn render(
     })
 }
 
+/// A split target's CPU time and effective width. Its parts run in separate cgroups at once, so
+/// no counter says when none of them ran: its waiting time and share stay unknown, while their
+/// CPU times add up.
+fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
+    crate::runview::output::busy_fields(target, merged.cpu(), None, wall.as_secs_f64() * 1000.0);
+}
+
+/// A split target's own wall time: from its first part's grant to its last part's end, or to now
+/// for a part with no end yet, not the whole batch's, because the batch may run other targets
+/// before or after it. Zero when no part started.
+fn own_wall(batch: &Batch, target: &str, names: &[String]) -> Duration {
+    let now = std::time::Instant::now();
+    names
+        .iter()
+        .filter_map(|name| {
+            batch.spans.get(&JobId::Part {
+                parent: target.into(),
+                name: name.clone(),
+            })
+        })
+        .map(|&(start, end)| (start, end.unwrap_or(now)))
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+        .map_or(Duration::ZERO, |(first, last)| {
+            last.saturating_duration_since(first)
+        })
+}
+
 #[derive(Default)]
 struct Merge {
     rows: Vec<Value>,
@@ -347,6 +374,10 @@ struct Merge {
     exit: u8,
     bytes: usize,
     incomplete: bool,
+    /// The CPU time of the parts that ran, and whether one of them had no measurement.
+    cpu_ms: u64,
+    measured: bool,
+    unmeasured: bool,
 }
 
 impl Merge {
@@ -418,6 +449,7 @@ impl Merge {
     }
 
     fn judged(&mut self, mut packet: reports::Packet) -> Result<Value, Failure> {
+        self.measure(&packet);
         let missed = packet.filter_missed();
         let evidence = packet
             .worker
@@ -446,6 +478,23 @@ impl Merge {
         self.cases.extend(evidence.cases);
         self.packets.push(packet);
         Ok(row)
+    }
+
+    /// Adds a part's CPU time, which a part that matched no case also spent.
+    fn measure(&mut self, packet: &reports::Packet) {
+        match packet.worker.document["targets"][0]["cpu_ms"].as_u64() {
+            Some(ms) => {
+                self.cpu_ms = self.cpu_ms.saturating_add(ms);
+                self.measured = true;
+            }
+            None => self.unmeasured = true,
+        }
+    }
+
+    /// The parts' CPU time summed; `None` when a part that ran was not measured or did not
+    /// report, because the sum would leave its CPU out.
+    fn cpu(&self) -> Option<u64> {
+        (self.measured && !self.unmeasured && !self.incomplete).then_some(self.cpu_ms)
     }
 
     fn placement(&self) -> (Value, Value) {
@@ -571,6 +620,7 @@ mod tests {
             cache: Default::default(),
             report_bytes: 0,
             publication: Publication::Complete,
+            spans: BTreeMap::new(),
         };
         let mut first = part(0, false, 1);
         first.bytes = JOB_REPORT_LIMIT;
@@ -581,6 +631,38 @@ mod tests {
             Settled::Unjudged(_)
         ));
         assert_eq!(batch.report_bytes, JOB_REPORT_LIMIT);
+    }
+
+    #[test]
+    fn four_parts_at_once_add_their_cpu_and_leave_the_waiting_unknown() {
+        // Four parts run together for 10 s, each busy 7.5 s and idle 2.5 s.
+        let measured_part = || {
+            let mut packet = part(0, false, 1);
+            let target = &mut packet.worker.document["targets"][0];
+            target["cpu_ms"] = json!(7_500);
+            target["waiting_ms"] = json!(2_500);
+            packet
+        };
+        let mut merged = Merge::default();
+        for _ in 0..4 {
+            merged.judged(measured_part()).unwrap();
+        }
+        let mut target = json!({});
+        measured(&mut target, &merged, Duration::from_secs(10));
+        assert_eq!(target["cpu_ms"], 30_000);
+        assert_eq!(target["effective_width"], 3.0);
+        assert!(target["waiting_ms"].is_null(), "{target}");
+        assert!(target["waiting_share"].is_null(), "not 100%: {target}");
+
+        // A fifth part stopped after it started: its CPU is missing from the sum.
+        merged.incomplete = true;
+        measured(&mut target, &merged, Duration::from_secs(10));
+        assert!(target["cpu_ms"].is_null() && target["effective_width"].is_null());
+        // One part that ran unmeasured leaves the sum unknown too.
+        let mut merged = Merge::default();
+        merged.judged(measured_part()).unwrap();
+        merged.judged(part(0, false, 1)).unwrap();
+        assert_eq!(merged.cpu(), None);
     }
 
     #[test]

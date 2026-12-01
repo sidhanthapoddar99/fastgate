@@ -35,7 +35,7 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
     assert!(
         lines
             .iter()
-            .any(|l| l.starts_with("fast-gate run: green · 1 target · 1 cases")),
+            .any(|l| l.starts_with("fast-gate run: green · 1 target · 1 case")),
         "{text}"
     );
     let log = named_log(&out);
@@ -188,8 +188,21 @@ fn the_log_folder_comes_from_config_and_config_show_says_where() {
     let log = folder.path().join(run_id).join("run.log");
     assert_eq!(doc["log"]["path"], log.to_str().expect("UTF-8"), "{doc}");
     assert!(log.is_file());
-    assert!(doc["effective_width"].as_f64().is_some(), "{doc}");
-    assert!(doc["targets"][0]["case_ms"].as_f64().is_some(), "{doc}");
+    // A cgroup measures the target's CPU when it has one; without one every share is unknown,
+    // never 0.
+    let target = &doc["targets"][0];
+    let measured = target["peak_scope"] == "cgroup slice";
+    for (doc, key) in [
+        (target, "cpu_ms"),
+        (target, "waiting_ms"),
+        (target, "effective_width"),
+        (target, "waiting_share"),
+        (&doc, "effective_width"),
+        (&doc, "waiting_share"),
+    ] {
+        assert_eq!(doc[key].is_number(), measured, "{key}: {doc}");
+        assert!(measured || doc[key].is_null(), "{key}: {doc}");
+    }
     assert_eq!(doc["estimate"]["targets"], 1, "{doc}");
 
     let (shown, out) = s.json(&["config", "show", "--effective"]);

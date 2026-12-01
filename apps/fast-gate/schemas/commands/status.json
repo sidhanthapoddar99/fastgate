@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "fast-gate status --machine --json",
+  "title": "fast-gate status --json",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -8,13 +8,59 @@
     {
       "type": "object",
       "properties": {
+        "worktree": {"$ref": "#/$defs/worktree"},
         "status": {
           "$ref": "#/$defs/status"
         }
-      }
+      },
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {"oneOf": [{"required": ["status"]}, {"required": ["worktree"]}]}
     }
   ],
   "$defs": {
+    "worktree": {
+      "type": "object",
+      "required": ["root", "project", "targets", "changes_by_commit"],
+      "properties": {
+        "root": {"type": "string"},
+        "project": {"type": "string"},
+        "targets": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/worktree_target"}
+        },
+        "changes_by_commit": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/worktree_changes"}
+        }
+      }
+    },
+    "worktree_target": {
+      "type": ["object", "null"],
+      "required": ["run_id", "started_ms", "commit", "filter", "status", "complete"],
+      "properties": {
+        "run_id": {"type": "string"},
+        "started_ms": {"$ref": "#/$defs/count"},
+        "commit": {"type": ["string", "null"]},
+        "filter": {"type": ["string", "null"]},
+        "status": {"enum": ["passed", "failed", "not_run", "no_tests"]},
+        "complete": {"type": "boolean"}
+      }
+    },
+    "worktree_changes": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {"state": {"enum": ["read", "unknown"]}},
+      "if": {"properties": {"state": {"const": "read"}}},
+      "then": {
+        "required": ["base", "paths", "outside_project"],
+        "properties": {
+          "base": {"type": "string"},
+          "paths": {"type": "array", "items": {"type": "string"}},
+          "outside_project": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "else": {"required": ["why"], "properties": {"why": {"type": "string"}}}
+    },
     "count": {"type": "integer", "minimum": 0},
     "pressure_trace": {
       "oneOf": [
@@ -33,7 +79,25 @@
             "state": {"const": "read"},
             "samples": {"type": "array", "items": {"$ref": "#/$defs/pressure_sample"}},
             "incomplete_tail": {"type": "boolean"},
-            "skipped_rows": {"$ref": "#/$defs/count"}
+            "skipped_rows": {"$ref": "#/$defs/count"},
+            "freshness": {
+              "type": "object",
+              "required": ["stale", "newest_sample_age_ms", "recorder_age_ms"],
+              "properties": {
+                "stale": {"type": "boolean"},
+                "newest_sample_age_ms": {"type": ["integer", "null"], "minimum": 0},
+                "recorder_age_ms": {"type": ["integer", "null"], "minimum": 0},
+                "last_write_error": {
+                  "type": "object",
+                  "required": ["file", "tick_ms", "cause"],
+                  "properties": {
+                    "file": {"type": "string"},
+                    "tick_ms": {"$ref": "#/$defs/count"},
+                    "cause": {"type": "string"}
+                  }
+                }
+              }
+            }
           }
         }
       ]

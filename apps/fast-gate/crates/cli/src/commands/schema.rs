@@ -16,6 +16,10 @@ use serde_json::Value;
 const RUN_EVENTS: &str = "run-events";
 pub const FRAME_DOCUMENTS: &[(&str, &str)] = &[
     (
+        crate::frame::skill::NAME,
+        include_str!("../../../../schemas/commands/skill.json"),
+    ),
+    (
         "version",
         include_str!("../../../../schemas/commands/version.json"),
     ),
@@ -64,7 +68,7 @@ fn command() -> Command {
                 .value_name("COMMAND")
                 .action(ArgAction::Append)
                 .help(
-                    "A command path, version for --version, or run-events for the event stream; none lists them",
+                    "A command path, skill for --skill, version for --version, or run-events for the event stream; none lists them",
                 ),
         )
 }
@@ -84,16 +88,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     let path = words.join(" ");
     if let Some((_, schema)) = FRAME_DOCUMENTS.iter().find(|(name, _)| *name == path) {
-        let mut schema = bundle(schema)?;
-        if path == RUN_EVENTS {
-            let mut run = parse(include_str!("../../../../schemas/commands/run.json"))?;
-            run.as_object_mut()
-                .ok_or_else(|| internal("the run schema is not an object"))?
-                .remove("$schema");
-            run["$id"] = Value::from("run.json");
-            schema["$defs"]["run"] = run;
-        }
-        return print(ctx, schema);
+        return print(ctx, bundle_for(&path, schema)?);
     }
     if tree::find(root, &words).is_none() {
         return Err(unknown(root, &path).into());
@@ -104,7 +99,20 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             format!("`fast-gate {path}` has no JSON document of its own"),
         )
     })?;
-    print(ctx, bundle(schema)?)
+    print(ctx, bundle_for(&path, schema)?)
+}
+
+fn bundle_for(path: &str, schema: &str) -> Result<Value, Failure> {
+    let mut schema = bundle(schema)?;
+    if matches!(path, RUN_EVENTS | "last") {
+        let mut run = parse(include_str!("../../../../schemas/commands/run.json"))?;
+        run.as_object_mut()
+            .ok_or_else(|| internal("the run schema is not an object"))?
+            .remove("$schema");
+        run["$id"] = Value::from("run.json");
+        schema["$defs"]["run"] = run;
+    }
+    Ok(schema)
 }
 
 fn print(ctx: &Ctx, bundled: Value) -> Result<Outcome, Failure> {

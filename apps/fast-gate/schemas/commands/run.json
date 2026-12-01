@@ -169,9 +169,15 @@
           "description": "The text output cut failures at --max-output lines; the logs hold the rest."
         },
         "effective_width": {
-          "type": "number",
+          "type": ["number", "null"],
           "minimum": 0,
-          "description": "How many cases ran at once on average over the whole run: every target's case_ms over the run's elapsed time, to one decimal. Compare it with width."
+          "description": "The cores the run kept busy on average: its targets' cpu_ms, from each target's cgroup cpu.stat, over the run's elapsed time, to one decimal. Compare it with width. null when a target that ran had no cgroup to measure it, never 0."
+        },
+        "waiting_share": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The targets' waiting_ms over their summed wall_ms, to two decimals: at least this share of the time no process of a target used a CPU. null when a target that ran had no cgroup to measure it, never 0."
         },
         "log": {
           "oneOf": [
@@ -471,15 +477,26 @@
         "cases": {
           "oneOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }]
         },
-        "case_ms": {
-          "type": "number",
+        "cpu_ms": {
+          "type": ["integer", "null"],
           "minimum": 0,
-          "description": "The cases' own times summed, in milliseconds."
+          "description": "The CPU time the target's processes used, every core summed, from its cgroup's cpu.stat; null when no cgroup measured it."
+        },
+        "waiting_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "At least this long no process of the target used a CPU, from its cgroup's cpu.stat read every 100 ms; null when no cgroup measured it."
         },
         "effective_width": {
           "type": ["number", "null"],
           "minimum": 0,
-          "description": "How many cases ran at once on average: case_ms over wall_ms, to one decimal; null with no wall time."
+          "description": "The cores the target kept busy on average: cpu_ms over wall_ms, to one decimal; null when no cgroup measured it or it had no wall time."
+        },
+        "waiting_share": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "waiting_ms over wall_ms, to two decimals; null when no cgroup measured it or it had no wall time."
         },
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "parts": {

@@ -12,6 +12,7 @@ mod flood;
 mod outcome;
 mod panic;
 mod path;
+pub(crate) mod skill;
 pub mod spec;
 pub mod suggest;
 pub mod tree;
@@ -150,6 +151,14 @@ fn invoke(
     match root.clone().try_get_matches_from(args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
+            if m.get_flag(skill::NAME) {
+                panic::set_json(json);
+                return emit::result(
+                    json,
+                    skill::NAME,
+                    skill::run(&root, m.subcommand().is_some()),
+                );
+            }
             let run = m.subcommand_matches("run");
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             if let (Some(run), None) = (run, &run_worker) {
@@ -161,15 +170,19 @@ fn invoke(
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
-            let json = parse_mode(&e, &path, &words, stream);
+            let json = if path::root_flag_in_args(&root, &words, "--skill") {
+                panic::json()
+            } else {
+                parse_mode(&e, &path, &words, stream)
+            };
             parse_error(&root, &e, &path, &words, json)
         }
     }
 }
 
 /// The run's output mode. A flag is the only switch, never a variable, so an agent can always
-/// see why a run looks as it does; with none, a terminal gets every line and a pipe, where agents
-/// read, gets the agent's compact lines.
+/// see why a run looks as it does; with none, a terminal gets the live view and a pipe, where
+/// agents read, gets the agent's compact lines.
 fn run_mode(run: &ArgMatches, json: bool) -> Mode {
     use std::io::IsTerminal;
     if run.get_flag("events") {
@@ -182,8 +195,10 @@ fn run_mode(run: &ArgMatches, json: bool) -> Mode {
         Mode::Agent
     } else if run.get_flag("headless") {
         Mode::Headless
-    } else if run.get_flag("verbose") || std::io::stdout().is_terminal() {
+    } else if run.get_flag("verbose") {
         Mode::Text
+    } else if std::io::stdout().is_terminal() {
+        Mode::Live
     } else {
         Mode::Agent
     }

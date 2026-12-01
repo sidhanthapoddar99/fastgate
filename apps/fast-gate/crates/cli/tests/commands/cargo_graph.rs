@@ -47,6 +47,45 @@ fn cargo_graph_widens_parts_without_selecting_unrelated_or_opt_in_targets() {
     assert_eq!(targets[2]["reasons"][0]["path"], "provider/Cargo.toml");
 }
 
+#[test]
+fn root_targets_use_workspace_defaults_after_a_member_query() {
+    let sample = workspace();
+    let dir = sample.dir.path();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = ['provider', 'consumer', 'independent']\n\
+         default-members = ['independent']\nresolver = '3'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("fast-gate.toml"),
+        format!("{CONFIG}\n[target.root-defaults]\nrunner = 'rust'\n"),
+    )
+    .unwrap();
+    git(
+        dir,
+        &[
+            "commit",
+            "-qm",
+            "root target",
+            "--",
+            "fast-gate.toml",
+            "Cargo.toml",
+        ],
+    );
+
+    let (plan, exit) = json(&sample, &["plan", "--changed", "HEAD"]);
+    assert_eq!(exit, 0, "{plan}");
+    let targets = plan["targets"].as_array().unwrap();
+    assert!(targets.iter().any(|target| target["name"] == "dependent"));
+    assert!(
+        targets
+            .iter()
+            .all(|target| target["name"] != "root-defaults"),
+        "{plan}"
+    );
+}
+
 fn json(sample: &Sample, args: &[&str]) -> (Value, i32) {
     json_with(sample, args, &[LIGHT_JOBS])
 }
@@ -61,6 +100,27 @@ fn unavailable_cargo_metadata_widens_automatic_rust_targets() {
     assert_eq!(targets.len(), 4, "{plan}");
     assert_eq!(targets[2]["name"], "independent");
     assert_eq!(targets[2]["reasons"][0]["kind"], "cargo-graph-unavailable");
+}
+
+#[test]
+fn one_stalled_metadata_probe_widens_other_manifests_without_retrying() {
+    let sample = workspace();
+    let marker = sample.dir.path().join("metadata-probes");
+    let shim = format!(
+        "if [ \"$1\" = metadata ]; then printf '%s\\n' probe >> {marker:?}; exec /bin/sleep 60; fi"
+    );
+    let path = fixture::cargo_shim(sample.home.path(), &shim);
+    let (plan, exit) = json_with(&sample, &["plan", "--changed", "HEAD"], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "{plan}");
+    let targets = plan["targets"].as_array().unwrap();
+    for name in ["dependent", "independent", "suite"] {
+        let target = targets
+            .iter()
+            .find(|target| target["name"] == name)
+            .unwrap();
+        assert_eq!(target["reasons"][0]["kind"], "cargo-graph-unavailable");
+    }
+    assert_eq!(fs::read_to_string(marker).unwrap(), "probe\n");
 }
 
 fn json_with(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {

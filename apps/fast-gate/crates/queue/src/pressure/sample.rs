@@ -1,6 +1,8 @@
 use super::cadence::{Cadence, Due, grants_due, near_recording_band};
 use super::trend::{Reading, Signal, Trend};
-use super::{CHECKPOINT, EPISODE, OVERVIEW, OutsideMemory, Phase, Sample, Stall, census, files};
+use super::{
+    CHECKPOINT, EPISODE, OVERVIEW, OutsideMemory, Phase, Sample, Stall, WriteFailure, census, files,
+};
 use crate::Limits;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::machine::{MEMINFO, MEMORY_PSI, parse};
@@ -23,13 +25,26 @@ pub(super) struct Sampler {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Checkpoint {
-    boot: String,
-    tick_ms: u64,
+    pub(super) boot: String,
+    pub(super) tick_ms: u64,
     cadence: Cadence,
     pub(super) signal: Option<Signal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_write_error: Option<WriteFailure>,
 }
 
 impl Checkpoint {
+    pub(super) fn read(dir: &Path) -> Option<Self> {
+        let bytes = regular::read(&dir.join(CHECKPOINT), files::SIGNAL_BYTES)
+            .ok()
+            .flatten()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn publish(&self, dir: &Path) -> std::io::Result<()> {
+        files::replace(&dir.join(CHECKPOINT), &serde_json::to_vec(self)?)
+    }
+
     #[cfg(test)]
     pub(super) fn with_signal(signal: Signal) -> Self {
         Self {
@@ -56,11 +71,7 @@ struct GrantCache {
 
 impl Sampler {
     pub(super) fn resume(dir: &Path, boot: &str, tick: u64) -> Self {
-        let path = dir.join(CHECKPOINT);
-        let checkpoint = regular::read(&path, files::SIGNAL_BYTES)
-            .ok()
-            .flatten()
-            .and_then(|bytes| serde_json::from_slice::<Checkpoint>(&bytes).ok())
+        let checkpoint = Checkpoint::read(dir)
             .filter(|checkpoint| checkpoint.boot == boot && checkpoint.tick_ms <= tick);
         Self::from_checkpoint(boot, tick, checkpoint.unwrap_or_default())
     }
@@ -84,27 +95,12 @@ impl Sampler {
         archive: &Path,
     ) {
         let at_ms = now_ms();
-        let (reading, total) = read_host(boot_ms());
-        let (stall, phase) = self.observe(boot, reading);
-        let nearby = reading
-            .available
-            .zip(total)
-            .is_some_and(|(available, total)| {
-                let reserve = limits
-                    .reserve_bytes(total)
-                    .max(limits.memory_floor.of(total));
-                near_recording_band(available, reserve)
-            });
-        let due = self
-            .checkpoint
-            .cadence
-            .tick(reading.tick_ms, nearby, phase != Phase::Clear);
+        let (reading, stall, phase, due) = self.tick(limits, boot);
         // Stamp the cadence before optional work. A successor cannot duplicate the walk
         // or the archive write if this leader exits during either operation.
-        let Ok(bytes) = serde_json::to_vec(&self.checkpoint) else {
-            return;
-        };
-        if files::replace(&dir.join(CHECKPOINT), &bytes).is_err() {
+        if let Err(error) = self.checkpoint.publish(dir) {
+            self.checkpoint.last_write_error =
+                Some(WriteFailure::new(CHECKPOINT, reading.tick_ms, &error));
             return;
         }
         if !due.record_sample() {
@@ -124,7 +120,29 @@ impl Sampler {
             outside_tick_ms: None,
         };
         self.capture(store, &mut row, due.census);
-        write_row(dir, archive, &row, due);
+        if let Some(failure) = write_row(dir, archive, &row, due) {
+            self.checkpoint.last_write_error = Some(failure);
+            let _ = self.checkpoint.publish(dir);
+        }
+    }
+
+    fn tick(&mut self, limits: Limits, boot: &str) -> (Reading, Option<Stall>, Phase, Due) {
+        let (reading, total) = read_host(boot_ms());
+        let (stall, phase) = self.observe(boot, reading);
+        let nearby = reading
+            .available
+            .zip(total)
+            .is_some_and(|(available, total)| {
+                let reserve = limits
+                    .reserve_bytes(total)
+                    .max(limits.memory_floor.of(total));
+                near_recording_band(available, reserve)
+            });
+        let due = self
+            .checkpoint
+            .cadence
+            .tick(reading.tick_ms, nearby, phase != Phase::Clear);
+        (reading, stall, phase, due)
     }
 
     fn observe(&mut self, boot: &str, reading: Reading) -> (Option<Stall>, Phase) {
@@ -165,11 +183,15 @@ impl GrantCache {
     fn refresh(&mut self, store: &Store, tick: u64) {
         if grants_due(self.at, tick) {
             self.at = Some(tick);
-            let cutoff = MonotonicDeadline::after(Duration::from_millis(75))
-                .expect("grant read window fits");
-            (self.pins, self.complete) =
-                bounded_io::within_cutoff(Some(cutoff), || store.pressure_grant_pins())
-                    .unwrap_or_default();
+            let cutoff =
+                MonotonicDeadline::after(super::READER_WINDOW).expect("grant read window fits");
+            let store = store.clone();
+            (self.pins, self.complete) = bounded_io::pressure_before(cutoff, move || {
+                store
+                    .pressure_grant_pins()
+                    .map_err(|fault| std::io::Error::other(fault.cause))
+            })
+            .unwrap_or_default();
         }
     }
 
@@ -194,16 +216,23 @@ impl GrantCache {
     }
 }
 
-fn write_row(dir: &Path, archive: &Path, row: &Sample, due: Due) {
+fn write_row(dir: &Path, archive: &Path, row: &Sample, due: Due) -> Option<WriteFailure> {
+    let mut failure = None;
+    let mut write = |path: &Path, name, bytes| {
+        if let Err(error) = files::append(path, row, bytes) {
+            failure = Some(WriteFailure::new(name, row.tick_ms, &error));
+        }
+    };
     if due.overview {
-        let _ = files::append(&dir.join(OVERVIEW), row, files::OVERVIEW_BYTES);
+        write(&dir.join(OVERVIEW), OVERVIEW, files::OVERVIEW_BYTES);
     }
     if due.episode {
-        let _ = files::append(&dir.join(EPISODE), row, files::EPISODE_BYTES);
+        write(&dir.join(EPISODE), EPISODE, files::EPISODE_BYTES);
     }
     if due.archive {
-        let _ = files::append(archive, row, files::ARCHIVE_BYTES);
+        write(archive, super::FILE, files::ARCHIVE_BYTES);
     }
+    failure
 }
 
 fn read_host(tick_ms: u64) -> (Reading, Option<u64>) {

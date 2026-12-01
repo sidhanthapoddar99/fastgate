@@ -86,7 +86,9 @@ fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
 }
 
 fn impact(catalog: &mut Catalog<'_>, build: &RustBuild) -> Option<Reason> {
-    let (Some(graph), manifest) = catalog.for_manifest(&build.manifest_declared) else {
+    let (Some(graph), manifest) =
+        catalog.for_manifest(&build.manifest_declared, build.packages.is_empty())
+    else {
         return Some(Reason {
             path: None,
             why: Why::CargoGraphUnavailable,
