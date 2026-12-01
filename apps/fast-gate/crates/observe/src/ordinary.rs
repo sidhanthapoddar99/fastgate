@@ -42,11 +42,15 @@ pub(crate) struct Observing {
 
 impl Observing {
     pub(crate) fn new(root: PathBuf) -> Self {
+        let (root, fault) = match root.canonicalize() {
+            Ok(root) => (root, None),
+            Err(_) => (root, Some("the traced project root could not be resolved")),
+        };
         Self {
             root,
             started: SystemTime::now(),
             samples: BTreeMap::new(),
-            fault: None,
+            fault,
         }
     }
 
@@ -126,16 +130,20 @@ impl Observing {
 }
 
 /// Sample one input from a declared set using the same fingerprint as the ordinary recorder.
+/// The inventory resolves the project root once before it samples its paths.
 pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result<InputStamp> {
     let digest = capture(root, &path, kind)?.digest;
     Ok(InputStamp { path, kind, digest })
 }
 
 pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool {
+    let Ok(root) = root.canonicalize() else {
+        return false;
+    };
     !inputs.is_empty()
         && inputs.iter().all(|input| {
             Instant::now() < until
-                && capture(root, &input.path, input.kind)
+                && capture(&root, &input.path, input.kind)
                     .is_ok_and(|current| current.digest == input.digest)
         })
 }

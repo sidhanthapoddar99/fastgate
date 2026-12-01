@@ -7,6 +7,7 @@ use fast_gate_observe::Trace;
 use std::{
     ffi::OsString,
     io::{self, Write},
+    os::unix::process::ExitStatusExt,
     path::Path,
     process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
@@ -16,15 +17,29 @@ pub(crate) const NAME: &str = "__ctl-test-cache";
 
 pub(crate) fn run(args: &[OsString]) -> u8 {
     match invocation(args) {
-        Ok(status) => status
-            .code()
-            .and_then(|status| u8::try_from(status).ok())
-            .unwrap_or(130),
+        Ok(status) => exit_code(status),
         Err(why) => {
             let _ = writeln!(io::stderr().lock(), "fast-gate test cache: {why}");
             3
         }
     }
+}
+
+fn exit_code(status: ExitStatus) -> u8 {
+    status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .and_then(|code| u8::try_from(code).ok())
+        .unwrap_or(3)
+}
+
+fn unit_name(binary: &str) -> &str {
+    binary
+        .rsplit_once('-')
+        .filter(|(_, suffix)| {
+            suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .map_or(binary, |(unit, _)| unit)
 }
 
 fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
@@ -42,6 +57,7 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| io::Error::other("the test binary has no name"))?;
+    let unit = unit_name(unit);
     let name = format!("{suite}/{unit}");
     let target = name.as_str();
     guard()?;
@@ -55,11 +71,7 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
     }
     // These fixtures start their own tracer. An outer strace changes what
     // the kernel lets that tracer attach to.
-    if suite == "fast-gate"
-        && unit
-            .rsplit_once('-')
-            .is_some_and(|(base, _)| matches!(base, "integration" | "fast_gate_cache"))
-    {
+    if suite == "fast-gate" && matches!(unit, "integration" | "fast_gate_cache") {
         explain(target, "this test binary starts its own tracer");
         return plain(command);
     }
@@ -93,7 +105,6 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
     );
     match results.lookup(&repo.top, target, &selector, rate) {
         Lookup::Hit(origin) => {
-            use std::os::unix::process::ExitStatusExt;
             explain(
                 target,
                 &format!("reused a verified passing result from run {origin}"),
@@ -178,7 +189,7 @@ fn sample(
     origin: &str,
 ) -> io::Result<ExitStatus> {
     let status = plain(command)?;
-    if status.code() == Some(101) {
+    if !status.success() {
         results
             .disable(target)
             .map_err(|why| io::Error::other(why.0))?;
@@ -205,3 +216,6 @@ fn plain(command: &[OsString]) -> io::Result<ExitStatus> {
 fn explain(target: &str, why: &str) {
     let _ = writeln!(io::stderr().lock(), "  cache {target} — {why}");
 }
+
+#[cfg(test)]
+mod tests;

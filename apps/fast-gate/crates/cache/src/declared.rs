@@ -27,7 +27,11 @@ pub struct Request<'a> {
 }
 
 pub fn collect(request: &Request<'_>, until: Instant) -> Result<Vec<InputStamp>, Unkeyable> {
-    let inventory = inventory::project_paths(request.root)?;
+    let root = request
+        .root
+        .canonicalize()
+        .map_err(|_| refusal("the declared project root could not be resolved"))?;
+    let inventory = inventory::project_paths(&root)?;
     let mut paths = inventory::map_paths(
         request.compiled,
         &request.targets,
@@ -56,7 +60,7 @@ pub fn collect(request: &Request<'_>, until: Instant) -> Result<Vec<InputStamp>,
         .into_iter()
         .map(|(path, kind)| {
             probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
-            declared_input(request.root, path, kind)
+            declared_input(&root, path, kind)
                 .map_err(|_| refusal("a declared input could not be fingerprinted"))
         })
         .collect()
@@ -158,3 +162,6 @@ pub fn search(environment: &[(OsString, OsString)]) -> OsString {
 fn refusal(why: &str) -> Unkeyable {
     Unkeyable(why.into())
 }
+
+#[cfg(test)]
+mod tests;
