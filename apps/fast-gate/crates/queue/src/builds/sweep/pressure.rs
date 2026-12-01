@@ -163,7 +163,8 @@ fn collect(checkout: &Path, goals: &BTreeMap<u64, Goal>, report: &mut Report) ->
                     ));
                 }
                 if let Some(held) = incremental(profile)?
-                    && let Some(last_built) = sessions::last_built(&held.dir)?
+                    && let Some(last_built) =
+                        sessions::last_built(&held.dir, &path.join(INCREMENTAL))?
                 {
                     candidates.push(Candidate {
                         last_built,
@@ -206,20 +207,15 @@ impl Candidate {
         if available(&dir)? >= threshold {
             return Ok(Action::Enough);
         }
-        if sessions::last_built(&held.dir)? != Some(self.last_built) {
+        let path = self.profile.join(INCREMENTAL);
+        if sessions::last_built(&held.dir, &path)? != Some(self.last_built) {
             return Ok(Action::Changed);
         }
         let options = Options {
             apply: true,
             all_incremental: true,
         };
-        report.candidate(
-            &dir,
-            OsStr::new(INCREMENTAL),
-            &held.dir,
-            &self.profile.join(INCREMENTAL),
-            options,
-        )?;
+        report.candidate(&dir, OsStr::new(INCREMENTAL), &held.dir, &path, options)?;
         Ok(Action::Removed)
     }
 

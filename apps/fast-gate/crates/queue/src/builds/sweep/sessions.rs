@@ -41,7 +41,7 @@ fn older(krate: &OwnedFd, path: &Path, options: Options, report: &mut Report) ->
         return Ok(());
     };
     let current = files::open_dir(krate, &name)?;
-    if !complete(&current)? {
+    if !complete(&current, &path.join(&name))? {
         return Ok(());
     }
     let _current = session_lock(krate, &lock)?;
@@ -146,9 +146,9 @@ fn unexpected(path: &Path) -> io::Error {
     io::Error::other(format!("unexpected incremental entry {}", path.display()))
 }
 
-fn complete(session: &OwnedFd) -> io::Result<bool> {
+fn complete(session: &OwnedFd, path: &Path) -> io::Result<bool> {
     for name in ["dep-graph.bin", "work-products.bin"] {
-        match files::file(session, name) {
+        match files::file(session, name, &path.join(name)) {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error),
@@ -158,14 +158,15 @@ fn complete(session: &OwnedFd) -> io::Result<bool> {
 }
 
 /// The time of the newest completed rustc session, in the compiler's timestamp units.
-pub(super) fn last_built(incremental: &OwnedFd) -> io::Result<Option<u64>> {
+pub(super) fn last_built(incremental: &OwnedFd, path: &Path) -> io::Result<Option<u64>> {
     let mut last = None;
     for name in files::directories(incremental)? {
         let krate = files::open_dir(incremental, &name)?;
+        let path = path.join(name);
         for name in files::directories(&krate)? {
             if let Some((stamp, _)) = name.to_str().and_then(parse_session) {
                 let session = files::open_dir(&krate, &name)?;
-                if complete(&session)? {
+                if complete(&session, &path.join(name))? {
                     last = last.max(Some(stamp));
                 }
             }

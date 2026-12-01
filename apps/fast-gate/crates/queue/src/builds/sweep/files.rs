@@ -14,7 +14,7 @@ const CARGO_CACHE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55\n# This
 
 pub(super) fn target(path: &Path) -> io::Result<OwnedFd> {
     let target = root(path)?;
-    let tag = file(&target, "CACHEDIR.TAG")?;
+    let tag = file(&target, "CACHEDIR.TAG", &path.join("CACHEDIR.TAG"))?;
     let mut bytes = [0; CARGO_CACHE.len()];
     std::fs::File::from(tag).read_exact(&mut bytes)?;
     if bytes != CARGO_CACHE {
@@ -35,13 +35,12 @@ pub(super) fn root(path: &Path) -> io::Result<OwnedFd> {
     Ok(root)
 }
 
-pub(super) fn file(dir: &OwnedFd, name: &str) -> io::Result<OwnedFd> {
-    let path = Path::new(name);
+pub(super) fn file(dir: &OwnedFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
     let expected = stat(dir, OsStr::new(name), path)?;
     if kind(&expected) != FileType::RegularFile {
         return Err(io::Error::other("expected a regular Cargo file"));
     }
-    let file = open_at(dir, path, READ | OFlags::NOFOLLOW)?;
+    let file = open_at(dir, Path::new(name), READ | OFlags::NOFOLLOW)?;
     let opened = fs::fstat(&file)?;
     ensure_owner(&opened, path)?;
     if identity(&opened) != identity(&expected) {
