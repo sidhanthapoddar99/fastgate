@@ -1,16 +1,10 @@
 //! Use the queue operation's remaining budget for each user-manager call.
 
-use fast_gate_process::client::{self, Capture};
-use std::io;
-use std::process::{Command, ExitStatus};
+use fast_gate_process::client;
 use std::time::Instant;
 
 pub(super) fn deadline() -> Instant {
     crate::bounded_io::call_deadline().unwrap_or_else(client::default_deadline)
-}
-
-pub(super) fn run(cmd: &mut Command, deadline: Instant) -> io::Result<(ExitStatus, Vec<u8>)> {
-    client::run_until(cmd, Capture::None, deadline)
 }
 
 #[cfg(test)]
