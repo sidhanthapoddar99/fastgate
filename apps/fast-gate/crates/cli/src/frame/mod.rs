@@ -167,9 +167,12 @@ fn leaf_path(name: &str, mut m: &ArgMatches) -> Vec<String> {
     path
 }
 
-/// `fast-gate` with no command: the short help, and exit 2, because a gate that calls fast-gate with
-/// an empty command must fail, not pass.
+/// `fast-gate` with no command: the live view for a person at a terminal. Otherwise the short
+/// help, and exit 2, because a gate that calls fast-gate with an empty command must fail, not pass.
 fn bare(root: &clap::Command, json: bool) -> Printed {
+    if crate::commands::tui::here(json) {
+        return emit::result(false, "tui", crate::commands::tui::open(false));
+    }
     let names: Vec<&str> = crate::commands::ALL.iter().map(|s| s.name).collect();
     let d = Diagnostic::error(&code::MISSING_COMMAND, "`fast-gate` needs a command")
         .note(format!("commands: {}", names.join(", ")))

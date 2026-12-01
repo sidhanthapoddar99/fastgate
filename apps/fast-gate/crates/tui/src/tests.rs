@@ -1,0 +1,281 @@
+//! Screens drawn on ratatui's test backend from a fixed document, compared with the committed
+//! screens in `tests/screens.txt`. `FASTGATE_WRITE_SCREENS=1` writes that file again after a
+//! deliberate change to a page; read its diff before committing it.
+
+use crate::app::{Actions, App, Overlay};
+use crate::pages::Page;
+use crate::theme::{Scheme, Theme};
+use crate::ui;
+use fast_gate_status::{Part, Status};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+const FIXTURE: &str = include_str!("../../status/tests/fixtures/status.json");
+const SCREENS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/screens.txt");
+const W: u16 = 132;
+const H: u16 = 40;
+
+fn fixture() -> Status {
+    serde_json::from_str(FIXTURE).expect("the fixture is a status document")
+}
+
+fn app(status: Status) -> App {
+    let mut app = App::new(Theme::exact(Scheme::Violet));
+    app.now_ms = status.at_ms + 3_000;
+    app.status = Some(status);
+    app
+}
+
+/// The screen as text, one line per row, trailing blanks cut.
+fn screen(app: &App, w: u16, h: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(w, h)).expect("a test terminal");
+    term.draw(|f| ui::draw(f, app)).expect("a frame");
+    let buf = term.backend().buffer();
+    let mut out = String::new();
+    for y in 0..h {
+        let mut line = String::new();
+        for x in 0..w {
+            line.push_str(buf[(x, y)].symbol());
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+#[derive(Default)]
+struct Fake {
+    saved: RefCell<Vec<Scheme>>,
+    logs: RefCell<Vec<PathBuf>>,
+}
+
+impl Actions for Fake {
+    fn log(&self, path: &Path, _max: usize) -> Result<String, String> {
+        self.logs.borrow_mut().push(path.to_owned());
+        Ok("compiling api\ntest billing::invoices::rounds_half_even ... FAILED\nleft: 1.25 right: 1.24".into())
+    }
+    fn save_theme(&self, scheme: Scheme) -> Result<String, String> {
+        self.saved.borrow_mut().push(scheme);
+        Ok("/home/u/.fastgate/config.toml".into())
+    }
+}
+
+fn press(app: &mut App, actions: &Fake, code: KeyCode) {
+    app.on_key(KeyEvent::new(code, KeyModifiers::NONE), actions);
+}
+
+/// Every screen the committed file holds, by name.
+fn screens() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for page in Page::ALL {
+        let mut a = app(fixture());
+        a.page = page;
+        out.push((page.title().to_owned(), screen(&a, W, H)));
+    }
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    a.page = Page::History;
+    press(&mut a, &fake, KeyCode::Enter);
+    out.push(("History, a run opened".into(), screen(&a, W, H)));
+    let mut a = app(fixture());
+    a.overlay = Some(Overlay::Help);
+    out.push(("Help".into(), screen(&a, W, H)));
+    out.push(("Every part unknown".into(), screen(&app(unknown()), W, H)));
+    out.push(("Too small".into(), screen(&app(fixture()), 60, 12)));
+    out
+}
+
+fn joined(screens: &[(String, String)]) -> String {
+    screens
+        .iter()
+        .map(|(name, text)| format!("=== {name} ===\n{text}"))
+        .collect()
+}
+
+#[test]
+fn every_screen_matches_the_committed_screens() {
+    let now = joined(&screens());
+    if std::env::var_os("FASTGATE_WRITE_SCREENS").is_some() {
+        std::fs::write(SCREENS, &now).expect("writing the screens");
+        return;
+    }
+    let committed = std::fs::read_to_string(SCREENS).unwrap_or_default();
+    if committed != now {
+        let first = committed
+            .lines()
+            .zip(now.lines())
+            .position(|(a, b)| a != b)
+            .unwrap_or(committed.lines().count().min(now.lines().count()));
+        let context: Vec<&str> = now.lines().skip(first.saturating_sub(2)).take(6).collect();
+        panic!(
+            "the screens differ from {SCREENS} at line {}:\n{}\nrun with FASTGATE_WRITE_SCREENS=1 to write them again",
+            first + 1,
+            context.join("\n")
+        );
+    }
+}
+
+/// A document where nothing could be read.
+fn unknown() -> Status {
+    let mut s = fixture();
+    let why = || "the queue's folder could not be read".to_owned();
+    s.machine = Part::Unknown { why: why() };
+    s.queue = Part::Unknown { why: why() };
+    s.share = Part::Unknown { why: why() };
+    s.history = Part::Unknown { why: why() };
+    s.timings = Part::Unknown { why: why() };
+    s.analytics = Part::Unknown { why: why() };
+    s.config = Part::Unknown { why: why() };
+    s.capabilities
+        .iter_mut()
+        .for_each(|c| c.state = fast_gate_status::Switch::Unknown);
+    for p in &mut s.recent {
+        p.busy_threads = None;
+        p.memory_available = None;
+        p.fast_gate_cpu = None;
+        p.fast_gate_memory = None;
+    }
+    s
+}
+
+#[test]
+fn a_part_that_cannot_be_read_shows_as_unknown_never_as_zero_or_idle() {
+    for page in Page::ALL {
+        let mut a = app(unknown());
+        a.page = page;
+        let text = screen(&a, W, H);
+        if page != Page::Remote {
+            assert!(text.contains("unknown"), "{}:\n{text}", page.title());
+        }
+        for idle in ["0 B", "0.0 of", "nothing runs or waits", "0 runs"] {
+            assert!(
+                !text.contains(idle),
+                "{} shows {idle:?}:\n{text}",
+                page.title()
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unmeasured_run_makes_the_share_unknown_with_its_floor() {
+    let text = screen(&app(fixture()), W, H);
+    assert!(text.contains("CPU unknown (≥ 7.6 threads)"), "{text}");
+    assert!(text.contains("memory unknown (≥ 9.0 GiB)"), "{text}");
+}
+
+#[test]
+fn a_masked_value_is_drawn_masked() {
+    let mut a = app(fixture());
+    a.page = Page::Config;
+    let text = screen(&a, W, H);
+    assert!(text.contains("[redacted]"), "{text}");
+}
+
+#[test]
+fn keys_move_between_pages_and_rows() {
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    press(&mut a, &fake, KeyCode::Char('4'));
+    assert_eq!(a.page, Page::History);
+    press(&mut a, &fake, KeyCode::Tab);
+    assert_eq!(a.page, Page::Timings);
+    press(&mut a, &fake, KeyCode::BackTab);
+    press(&mut a, &fake, KeyCode::BackTab);
+    assert_eq!(a.page, Page::Machine);
+    press(&mut a, &fake, KeyCode::Char('4'));
+    press(&mut a, &fake, KeyCode::Down);
+    press(&mut a, &fake, KeyCode::Down);
+    press(&mut a, &fake, KeyCode::Down);
+    assert_eq!(a.selected(), 2, "the selection stops at the last run");
+    press(&mut a, &fake, KeyCode::Char('q'));
+    assert!(a.quit);
+}
+
+#[test]
+fn opening_a_run_shows_its_failed_targets_log() {
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    a.page = Page::History;
+    press(&mut a, &fake, KeyCode::Enter);
+    let Some(Overlay::Run(view)) = &a.overlay else {
+        panic!("no run opened");
+    };
+    assert_eq!(view.target, 0, "the failed target comes first");
+    assert_eq!(
+        fake.logs.borrow().as_slice(),
+        [PathBuf::from(
+            "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
+        )]
+    );
+    let text = screen(&a, W, H);
+    assert!(
+        text.contains("billing::invoices::rounds_half_even ... FAILED"),
+        "{text}"
+    );
+    press(&mut a, &fake, KeyCode::Right);
+    assert_eq!(fake.logs.borrow().len(), 2, "the next target's log is read");
+    press(&mut a, &fake, KeyCode::Esc);
+    assert!(a.overlay.is_none());
+    assert!(!a.quit, "Esc closes the run before it quits");
+}
+
+#[test]
+fn the_project_filter_steps_through_projects_then_all() {
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    a.page = Page::History;
+    press(&mut a, &fake, KeyCode::Char('p'));
+    assert_eq!(a.filter.as_deref(), Some("fast-gate-77ab01cd23ef"));
+    assert_eq!(a.page.rows(&a), 1);
+    press(&mut a, &fake, KeyCode::Char('p'));
+    assert_eq!(a.filter.as_deref(), Some("studio-3c1d2e4f5a6b"));
+    assert_eq!(a.page.rows(&a), 2);
+    press(&mut a, &fake, KeyCode::Char('p'));
+    assert_eq!(a.filter, None);
+    assert_eq!(a.page.rows(&a), 3);
+}
+
+#[test]
+fn search_keeps_the_runs_that_name_a_failed_case() {
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    a.page = Page::History;
+    press(&mut a, &fake, KeyCode::Char('/'));
+    for c in "half_even".chars() {
+        press(&mut a, &fake, KeyCode::Char(c));
+    }
+    press(&mut a, &fake, KeyCode::Enter);
+    assert!(!a.searching);
+    assert_eq!(a.page.rows(&a), 1);
+    press(&mut a, &fake, KeyCode::Char('/'));
+    press(&mut a, &fake, KeyCode::Esc);
+    assert_eq!(a.page.rows(&a), 3, "Esc clears the search");
+}
+
+#[test]
+fn choosing_a_theme_saves_it_through_the_command_code() {
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    a.page = Page::Settings;
+    press(&mut a, &fake, KeyCode::Down);
+    press(&mut a, &fake, KeyCode::Enter);
+    assert_eq!(fake.saved.borrow().as_slice(), [Scheme::Blue]);
+    assert_eq!(a.theme.scheme, Scheme::Blue);
+    assert!(
+        a.toast
+            .as_ref()
+            .is_some_and(|(t, _)| t.contains("theme blue saved"))
+    );
+}
+
+#[test]
+fn refresh_is_asked_of_the_reader_not_done_on_the_screen() {
+    let fake = Fake::default();
+    let mut a = app(fixture());
+    press(&mut a, &fake, KeyCode::Char('r'));
+    assert!(a.refresh_asked);
+}

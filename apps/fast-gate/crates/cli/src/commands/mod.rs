@@ -21,6 +21,7 @@ commands! {
     run,
     times,
     status,
+    tui,
     help,
     explain,
     schema,

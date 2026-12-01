@@ -127,6 +127,25 @@ verified. Inspect the cache or wait for its writers to retire, then run the comm
     next: Some("fast-gate doctor"),
 };
 
+pub const NO_TERMINAL: Code = Code {
+    id: "FG1015",
+    exit: ExitClass::CouldNotRun,
+    title: "the live view needs a terminal",
+    explain: "`fast-gate tui` draws a full-screen view, which needs stdin and stdout to be a \
+terminal. An agent, a pipe or a script gets this error instead of a screen it cannot leave. \
+`fast-gate status --machine --json` gives the same numbers as one document.",
+    next: Some("fast-gate status --machine"),
+};
+
+pub const TERMINAL: Code = Code {
+    id: "FG1016",
+    exit: ExitClass::CouldNotRun,
+    title: "the terminal could not be used",
+    explain: "The live view could not set up, draw on or read the terminal. The cause names the \
+step. The terminal is restored before fast-gate exits.",
+    next: Some("fast-gate status --machine"),
+};
+
 pub const PANIC: Code = Code {
     id: "FG1900",
     exit: ExitClass::Crashed,
@@ -162,6 +181,8 @@ pub const ALL: &[&Code] = &[
     &NOT_JSON,
     &DOCTOR_FIX,
     &BUILDS_PRUNE,
+    &NO_TERMINAL,
+    &TERMINAL,
     &PANIC,
     &INTERNAL,
 ];

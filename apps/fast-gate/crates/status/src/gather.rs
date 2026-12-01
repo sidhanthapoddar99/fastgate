@@ -19,7 +19,7 @@ const STORE_EVERY: Duration = Duration::from_secs(5);
 /// The config and the global limits are read this often.
 const CONFIG_EVERY: Duration = Duration::from_secs(10);
 /// The build folders are walked this often, because one can hold a million files.
-const BUILDS_EVERY: Duration = Duration::from_secs(600);
+const BUILDS_EVERY: Duration = Duration::from_secs(30 * 60);
 /// How long the charts look back.
 const RECENT: Duration = Duration::from_secs(300);
 

@@ -32,6 +32,7 @@ fast-gate-run.workspace = true
 fast-gate-select.workspace = true
 fast-gate-status.workspace = true
 fast-gate-timings.workspace = true
+fast-gate-tui.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

@@ -21,3 +21,25 @@ fn help_lists_the_commands() {
         );
     }
 }
+
+#[test]
+fn bare_fast_gate_without_a_terminal_prints_the_help_and_the_view_refuses() {
+    let s = crate::common::Sample::new();
+    let out = s.run(&[]);
+    assert_eq!(
+        crate::common::code(&out),
+        2,
+        "a gate that calls fast-gate bare must fail"
+    );
+    let stdout = crate::common::stdout(&out);
+    assert!(stdout.contains("Usage:"), "the short help: {stdout}");
+    let out = s.run(&["tui"]);
+    assert_eq!(
+        crate::common::code(&out),
+        3,
+        "no terminal means it could not run"
+    );
+    let stderr = crate::common::stderr(&out);
+    assert!(stderr.contains("FG1015"), "{stderr}");
+    assert!(stderr.contains("fast-gate status --machine"), "{stderr}");
+}

@@ -289,5 +289,8 @@ mod tests {
             (s.cpu_threads, s.memory, s.unmeasured),
             (Some(0.0), Some(0), 0)
         );
+        // An empty float sum is -0.0, which a document would write as "-0.0".
+        assert!(s.cpu_threads_measured.is_sign_positive());
+        assert_eq!(serde_json::to_string(&s.cpu_threads).unwrap(), "0.0");
     }
 }

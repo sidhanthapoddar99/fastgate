@@ -226,6 +226,16 @@ pub const UNKNOWN_OPTION: Code = Code {
     next: Some("fast-gate config show"),
 };
 
+pub const GLOBAL_WRITE: Code = Code {
+    id: "FG2032",
+    exit: ExitClass::CouldNotRun,
+    title: "the global config could not be written",
+    explain: "A command that saves a machine setting, such as the live view's theme, rewrites the \
+global config.toml in fast-gate's home. It keeps the file's comments and every other key. The \
+cause names the file and the step that failed; a file that does not parse is left as it is.",
+    next: Some("fast-gate home status"),
+};
+
 pub const ALL: &[&Code] = &[
     &NOT_FOUND,
     &UNREADABLE,
@@ -251,4 +261,5 @@ pub const ALL: &[&Code] = &[
     &MOVED_RESERVE,
     &UNKNOWN_OPTION,
     &MULTIPLE_FILE_ROLES,
+    &GLOBAL_WRITE,
 ];

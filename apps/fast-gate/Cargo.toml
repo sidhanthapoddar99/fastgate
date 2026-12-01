@@ -17,6 +17,7 @@ members = [
   "crates/queue",
   "crates/observe",
   "crates/status",
+  "crates/tui",
 ]
 
 # Only the `fast-gate` binary crate takes this version. Every library crate keeps version 0.0.0, so
@@ -55,6 +56,7 @@ fast-gate-select = { path = "crates/select" }
 fast-gate-status = { path = "crates/status" }
 fast-gate-testcode = { path = "crates/testcode" }
 fast-gate-timings = { path = "crates/timings" }
+fast-gate-tui = { path = "crates/tui" }
 globset = "0.4.22"
 jsonc-parser = "0.34.0"
 jsonschema = { version = "0.63.2", default-features = false }
@@ -62,6 +64,7 @@ landlock = "0.4.8"
 libc = "0.2.191"
 nix = { version = "0.32.0", default-features = false, features = ["fs", "process", "resource", "signal"] }
 quick-xml = "0.42.0"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustc-stable-hash = "0.1.2"
@@ -76,6 +79,7 @@ strsim = "0.11.1"
 syn = { version = "2.0.119", features = ["full"] }
 tempfile = "3.27.0"
 toml = "1.2.3"
+toml_edit = "0.25.21"
 tree-sitter = "0.27.2"
 tree-sitter-javascript = "0.25.0"
 tree-sitter-python = "0.25.0"

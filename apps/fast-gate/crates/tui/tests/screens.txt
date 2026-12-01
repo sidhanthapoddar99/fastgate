@@ -1,0 +1,505 @@
+=== Now ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│ ▌ Now         2  1 │  Now   what runs and what waits, against its usual time
+│   Live queue  2  2 │ ╭ Machine ─────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │ CPU ━━━━━━━━━━━━━━  36%   memory ━━━━━━━━━━━━━━ 26.0 GiB of 64.0 GiB                                     │
+│   History        4 │ │ fast-gate 2 runs · CPU unknown (≥ 7.6 threads) · memory unknown (≥ 9.0 GiB)                              │
+│   Timings        5 │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│   Analytics      6 │ ╭ Running and waiting ─────────────────────────────────────────────────────────────────────────────────────╮
+│   Config         7 │ │          project                     worktree          target            so far        time / usual      │
+│   Remote hosts   8 │ │ ▌● run   studio-3c1d2e4f5a6b         slot-2            api               ━━━━━━━━━━    2m22s / 3m00s     │
+│   Settings    1  9 │ │  ● run   fast-gate-77ab01cd23ef      slot-4            fast-gate         unknown╌╌╌    31s / unknown     │
+│                    │ │  ○ wait  studio-3c1d2e4f5a6b         slot-3            web               for memory    48s               │
+│                    │ │  ○ wait  fast-gate-77ab01cd23ef      slot-1            parity            for lock      12s               │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │ run 20261201T101500-a1f3 · pid 41230 · suite at normal priority                                          │
+│                    │ │ /work/studio/.worktrees/slot-2                                                                           │
+│                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                    │ ╭ Newest results ──────────────────────────────────────────────────────────────────────────────────────────╮
+│                    │ │ ✗ studio-3c1d2e4f5a6b     slot-2             4m30s  2 targets, 2 failed cases · 5m33s ago                │
+│                    │ │ ✓ fast-gate-77ab01cd23ef  slot-4             6m42s  1 target, 0 failed cases · 30m03s ago                │
+│                    │ │ ▲ studio-3c1d2e4f5a6b     slot-3             3m01s  2 targets, 0 failed cases · 1h15m ago                │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== Live queue ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  Live queue   every lease and ticket, its grant and why it waits
+│ ▌ Live queue  2  2 │ ╭ Queue ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │ budget  15 of 24 threads and 22.0 GiB of 48.0 GiB granted · 2 running · 2 waiting                        │
+│   History        4 │ │ reserve 8 threads and 8.0 GiB kept free · floor 1.5 GiB · edit lane 3 threads and 7.0 GiB · systemd      │
+│   Timings        5 │ │                                                                                                          │
+│   Analytics      6 │ │                                                                                                          │
+│   Config         7 │ │          project                 target        grant / ask          use now            time    waits for │
+│   Remote hosts   8 │ │ ▌● run   studio-3c1d2e4f5a6b     api           12 thr · 18.0 GiB    7.6 thr · 9.0 GiB  2m22s             │
+│   Settings    1  9 │ │  ● run   fast-gate-77ab01cd23ef  fast-gate     3 thr · 4.0 GiB      unknown            31s               │
+│                    │ │  ○ 1.    studio-3c1d2e4f5a6b     web           8-16 thr · 20.0 GiB                     48s     memory    │
+│                    │ │  ○ 2.    fast-gate-77ab01cd23ef  parity        4 thr · 2.0 GiB                         12s     lock      │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │ run 20261201T101500-a1f3 · pid 41230 · suite at normal priority                                          │
+│                    │ │ /work/studio/.worktrees/slot-2                                                                           │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== Machine ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  Machine   CPU, memory and pressure, and fast-gate's share
+│   Live queue  2  2 │ ╭ Now ───────────────────────────────────────────────╮╭ The last minutes ──────────────────────────────────╮
+│ ▌ Machine        3 │ │ CPU           ━━━━━━━━━━━━ 11.4 of 32 threads      ││ CPU busy       ▃▃▃▃▄▄▄▃▃▃▃▄▄▄▃▃▃▃▄▄▄▃▃▃▃▄▄▄▃▃      │
+│   History        4 │ │ memory        ━━━━━━━━━━━━ 38.0 GiB free           ││                                                    │
+│   Timings        5 │ │ load          9.82                                 ││ memory used    ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄      │
+│   Analytics      6 │ │ swap          none                                 ││                                                    │
+│   Config         7 │ │ pressure      cpu 4.1% · io 1.2% (full 0.4%)       ││ fast-gate CPU  ▂▂▂▂▂▂▂▂▂▂▂▂ ▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂      │
+│   Remote hosts   8 │ │ mem pressure  0.3% some · 0.0% full                ││                                                    │
+│   Settings    1  9 │ │ kept free     8 thr, 8.0 GiB · floor 1.5 GiB       ││ fast-gate mem  ▂▂▂▂▂▂▂▂▂▂▂▂ ▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂      │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││ 30 points, the oldest 29s ago; each one is a look  │
+│                    │ ╰────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────╯
+│                    │ ╭ fast-gate's share, per project ──────────────────────────────────────────────────────────────────────────╮
+│                    │ │ fast-gate-77ab01cd23ef  1 run · granted 3 threads and 4.0 GiB · using unknown threads and unknown        │
+│                    │ │ studio-3c1d2e4f5a6b     1 run · granted 12 threads and 18.0 GiB · using 7.6 threads and 9.0 GiB          │
+│                    │ │ 1 run could not be measured, so totals are unknown; the measured part is a floor                         │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== History ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  History   finished runs; Enter opens a run's log and failures
+│   Live queue  2  2 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │     when          project                   worktree            time      targets  failed  run           │
+│ ▌ History        4 │ │ ▌✗  5m33s ago     studio-3c1d2e4f5a6b       slot-2              4m30s     2        2       20261201T1009 │
+│   Timings        5 │ │  ✓  30m03s ago    fast-gate-77ab01cd23ef    slot-4              6m42s     1        0       20261201T0945 │
+│   Analytics      6 │ │  ▲  1h15m ago     studio-3c1d2e4f5a6b       slot-3              3m01s     2        0       20261201T0900 │
+│   Config         7 │ │                                                                                                          │
+│   Remote hosts   8 │ │                                                                                                          │
+│   Settings    1  9 │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   ⏎ open run   / search   p project   r refresh   ? help   q quit
+=== Timings ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  Timings   the slowest targets and cases, and the ones getting slower
+│   Live queue  2  2 │ ╭ Targets, slowest first ──────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │  project                     target                    last      median    p95       change   runs       │
+│   History        4 │ │ ▌fast-gate-77ab01cd23ef      fast-gate                 6m42s     6m31s     7m35s     +4%      24         │
+│ ▌ Timings        5 │ │  studio-3c1d2e4f5a6b         api                       2m56s     2m59s     3m34s     -3%      50         │
+│   Analytics      6 │ │  studio-3c1d2e4f5a6b         web                       1m34s     1m12s     1m39s     +32%     50         │
+│   Config         7 │ │                                                                                                          │
+│   Remote hosts   8 │ │                                                                                                          │
+│   Settings    1  9 │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                    │ ╭ Slowest cases ─────────────────────────────────────╮╭ Getting slower (newest against median) ────────────╮
+│                    │ │      31s api · sync::replays_a_day_of_events       ││     +82% web · editor renders a long page          │
+│                    │ │      18s fast-gate · queue::launch::a_cancel_end…  ││                                                    │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││                                                    │
+│                    │ │                                                    ││                                                    │
+╰────────────────────╯ ╰────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== Analytics ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  Analytics   per project: runs, times, cache hits and build disk
+│   Live queue  2  2 │ ╭ Projects ────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │  project                   runs  pass/fail  median   trend         hits     saved    CPU      memory     │
+│   History        4 │ │ ▌fast-gate-77ab01cd23ef    24    22 / 2     6m31s    ▇█████        61       1h35m    unknown  unknown    │
+│   Timings        5 │ │  studio-3c1d2e4f5a6b       50    44 / 6     4m22s    ▇█▇██▆        unknown  unknown  7.6      9.0 GiB    │
+│ ▌ Analytics      6 │ │                                                                                                          │
+│   Config         7 │ │                                                                                                          │
+│   Remote hosts   8 │ │                                                                                                          │
+│   Settings    1  9 │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                    │ ╭ Build disk by worktree ──────────────────────────────────────────────────────────────────────────────────╮
+│                    │ │ 131.0 GiB over 3 worktrees, measured 1m03s ago                                                           │
+│                    │ │ slot-2                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━   71.0 GiB  studio-3c1d2e4f5a6b         │
+│                    │ │ slot-3                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━   44.0 GiB  studio-3c1d2e4f5a6b         │
+│                    │ │ slot-4                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━   16.0 GiB  fast-gate-77ab01cd23ef      │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== Config ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  Config   the config in force here, with each value's source
+│   Live queue  2  2 │ ╭ Config for /work/fast-gate/.worktrees/slot-6 ────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │ file /work/fast-gate/.worktrees/slot-6/fast-gate.toml  ·  read 7.0s ago                                  │
+│   History        4 │ │                                                                                                          │
+│   Timings        5 │ │  key                                   value                       source                                │
+│   Analytics      6 │ │ ▌defaults.tier                         fast                        built-in default                      │
+│ ▌ Config         7 │ │  project.id                            fast-gate                   fast-gate.toml:2:1                    │
+│   Remote hosts   8 │ │  target.fast-gate.env.API_TOKEN        [redacted]                  fast-gate.local.toml:3:1      over 1  │
+│   Settings    1  9 │ │  target.fast-gate.runner               nextest                     fast-gate.toml:6:1                    │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== Remote hosts ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  Remote hosts   the hosts fast-gate can run on
+│   Live queue  2  2 │ ╭ Remote hosts ────────────────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │ No remote host is configured: fast-gate runs only on this machine.                                       │
+│   History        4 │ │                                                                                                          │
+│   Timings        5 │ │ When remote runs exist, each host shows here with whether it can be reached,                             │
+│   Analytics      6 │ │ its fast-gate version, its free room and what runs there.                                                │
+│   Config         7 │ │                                                                                                          │
+│ ▌ Remote hosts   8 │ │                                                                                                          │
+│   Settings    1  9 │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== Settings ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│   Now         2  1 │  Settings   what fast-gate can use here, and the colour theme
+│   Live queue  2  2 │ ╭ What fast-gate can use here ─────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │ ✓ Runs in systemd user scopes       on                                                                   │
+│   History        4 │ │   each run's processes live in a scope of their own, measured by its cgroup                              │
+│   Timings        5 │ │                                                                                                          │
+│   Analytics      6 │ │ ✗ Bytes written, from the cgroup    off                                                                  │
+│   Config         7 │ │   the user manager does not expose `io`: measured with the per-tree counter                              │
+│   Remote hosts   8 │ │   turn on: fast-gate doctor --fix io-accounting                                                          │
+│ ▌ Settings    1  9 │ │ ✓ Memory pressure stop              on                                                                   │
+│                    │ │   the queue starts nothing while memory pressure is high                                                 │
+│                    │ │                                                                                                          │
+│                    │ │ ✓ Observed inputs (strace)          on                                                                   │
+│                    │ │   inputs are recorded, so results can be reused                                                          │
+│                    │ │                                                                                                          │
+│                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                    │ ╭ Colour theme ────────────────────────────────────────────────────────────────────────────────────────────╮
+│                    │ │     theme                                                                                                │
+│                    │ │ ▌●  violet      violet on blue-black                                                                     │
+│                    │ │  ○  blue        blue on navy                                                                             │
+│                    │ │  ○  green       green on dark teal                                                                       │
+│                    │ │  ○  dark        amber on true black                                                                      │
+│                    │ │  ○  grey        greyscale, no colour at all                                                              │
+│                    │ │  ○  terminal    your terminal's own 16 colours                                                           │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   ⏎ use theme   p project   r refresh   ? help   q quit
+=== History, a run opened ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭ Run 20261201T100930-77c1 ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ studio-3c1d2e4f5a6b · /work/studio/.worktrees/slot-2 · commit 4bae43e3 · fast-gate 0.1.52                                        │
+│                                                                                                                                  │
+│  result    target                        time      peak                                                                          │
+│ ▌failed    api                           2m56s     11.0 GiB                                                                      │
+│  passed    web                           1m34s     6.0 GiB                                                                       │
+│                                                                                                                                  │
+│ 2 failed cases                                                                                                                   │
+│ ✗ api · billing::invoices::rounds_half_even (attempt 1, 420ms)                                                                   │
+│ ✗ api · billing::invoices::rounds_half_even (attempt 2, 415ms)                                                                   │
+│                                                                                                                                  │
+│ ── the end of api's log · /home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log                                │
+│ compiling api                                                                                                                    │
+│ test billing::invoices::rounds_half_even ... FAILED                                                                              │
+│ left: 1.25 right: 1.24                                                                                                           │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+│                                                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   ← → target   ↑↓ scroll the log   Esc close
+=== Help ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│ ▌ Now         2  1 │  Now   what runs and what waits, against its usual time
+│   Live queue  2  2 │ ╭ Machine ─────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │ CPU ━━━━━━━━━━━━━━  36%   memory ━━━━━━━━━━━━━━ 26.0 GiB of 64.0 GiB                                     │
+│   History        4 │ │ fast-gate 2 runs · CPU unknown (≥ 7.6 threads) · memory unknown (≥ 9.0 GiB)                              │
+│   Timings        5 │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│   Analytics      6 │ ╭ Running and waiting ─────────────────────────────────────────────────────────────────────────────────────╮
+│   Config         7 │ │          project                     worktree          target            so far        time / usual      │
+│   Remote hosts   8 │ │ ▌● run   studio-3c1d2e4f5a6b         slot-2            api               ━━━━━━━━━━    2m22s / 3m00s     │
+│   Settings    1  9 │ │  ● run   fast-gate-77ab01cd23ef      slot-4            fast-gate         unknown╌╌╌    31s / unknown     │
+│                    │ │  ○ w╭ Keys ──────────────────────────────────────────────────────────────────╮emory    48s               │
+│                    │ │  ○ w│ 1 … 9       open a page                                                │ock      12s               │
+│                    │ │     │ Tab  ← →    the next or the last page                                  │                           │
+│                    │ │     │ ↑ ↓  j k    move through rows; PgUp PgDn, g G jump                     │                           │
+│                    │ │     │ Enter       History: open a run · Settings: use a theme                │                           │
+│                    │ │     │ /           History: search runs, targets and failed cases             │                           │
+│                    │ │     │ p           one project, then the next; every project after the last   │                           │
+│                    │ │     │ r           read everything again now, the build disk too              │                           │
+│                    │ │     │ ?           this help                                                  │                           │
+│                    │ │     │ q  Esc      quit, or close what is open                                │                           │
+│                    │ │     │                                                                        │                           │
+│                    │ │     │             The view only reads: each change is a fast-gate command,   │                           │
+│                    │ │     │             and Settings names the one for each capability. A value    │                           │
+│                    │ │     │             that could not be read shows as unknown, never as 0.       │                           │
+│                    │ │     ╰────────────────────────────────────────────────────────────────────────╯                           │
+│                    │ │ run 20261201T101500-a1f3 · pid 41230 · suite at normal priority                                          │
+│                    │ │ /work/studio/.worktrees/slot-2                                                                           │
+│                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                    │ ╭ Newest results ──────────────────────────────────────────────────────────────────────────────────────────╮
+│                    │ │ ✗ studio-3c1d2e4f5a6b     slot-2             4m30s  2 targets, 2 failed cases · 5m33s ago                │
+│                    │ │ ✓ fast-gate-77ab01cd23ef  slot-4             6m42s  1 target, 0 failed cases · 30m03s ago                │
+│                    │ │ ▲ studio-3c1d2e4f5a6b     slot-3             3m01s  2 targets, 0 failed cases · 1h15m ago                │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   Esc close
+=== Every part unknown ===
+  ◆ fast-gate  0.1.52  ·  forge                                                                                   updated 3.0s ago
+
+╭────────────────────╮
+│ ▌ Now            1 │  Now   what runs and what waits, against its usual time
+│   Live queue     2 │ ╭ Machine ─────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   Machine        3 │ │ machine unknown: the queue's folder could not be read                                                    │
+│   History        4 │ │ fast-gate's share unknown: the queue's folder could not be read                                          │
+│   Timings        5 │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│   Analytics      6 │ ╭ Running and waiting ─────────────────────────────────────────────────────────────────────────────────────╮
+│   Config         7 │ │ unknown: the queue's folder could not be read                                                            │
+│   Remote hosts   8 │ │                                                                                                          │
+│   Settings    4  9 │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                    │ ╭ Newest results ──────────────────────────────────────────────────────────────────────────────────────────╮
+│                    │ │ unknown: the queue's folder could not be read                                                            │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+│                    │ │                                                                                                          │
+╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   1-9 pages   ↑↓ rows   p project   r refresh   ? help   q quit
+=== Too small ===
+             fast-gate needs a little more room
+                    this window is 60×12
+               make it at least 80×20; q quits
+
+
+
+
+
+
+
+
+

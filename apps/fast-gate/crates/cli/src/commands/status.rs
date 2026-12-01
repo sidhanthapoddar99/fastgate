@@ -29,7 +29,7 @@ pub const SPEC: Spec = Spec {
             run: "fast-gate status",
             does: "Exit 2: only the machine's status exists so far, so --machine is required",
         }],
-        related: &["queue", "times"],
+        related: &["tui", "queue", "times"],
         exit_codes: &[
             (0, "the document was gathered; a part that could not be read says so inside it"),
             (2, "a usage or config error"),

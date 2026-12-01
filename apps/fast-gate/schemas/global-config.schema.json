@@ -27,6 +27,11 @@
       "$ref": "#/$defs/Builds",
       "description": "Retained native build output on tmpfs, across all checkouts on this machine.",
       "default": {}
+    },
+    "tui": {
+      "$ref": "#/$defs/Tui",
+      "description": "The live view's own settings.",
+      "default": {}
     }
   },
   "title": "fast-gate global config",
@@ -131,6 +136,17 @@
         }
       },
       "description": "`[builds]`: capacity for verified RAM-backed native build targets."
+    },
+    "Tui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": {
+          "type": "string",
+          "description": "The colour theme: violet, blue, green, dark, grey or terminal, which uses the terminal's\nown 16 colours. `fast-gate tui theme <name>` sets it. A name this version does not know\ndraws violet, so a theme a newer version added never stops an older one."
+        }
+      },
+      "description": "`[tui]`: how `fast-gate tui` looks. Nothing here changes what fast-gate runs."
     }
   }
 }
