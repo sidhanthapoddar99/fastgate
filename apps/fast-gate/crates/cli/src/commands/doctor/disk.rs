@@ -2,16 +2,16 @@
 
 use crate::frame::spec::Failure;
 use fast_gate_config::amount::Amount;
-use fast_gate_git::Repo;
 use fast_gate_home::Area;
 use fast_gate_queue::disk::Space;
 use fast_gate_queue::{Limits, Store, bytes};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write;
-use std::fs::{self, Metadata};
+use fast_gate_git::Repo;
+use fast_gate_status::builds::{allocated, build_folders, worktrees};
+use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default, Serialize)]
@@ -137,88 +137,5 @@ impl Report {
             let _ = writeln!(text, "  unknown · {note}");
         }
         text
-    }
-}
-
-fn worktrees(roots: BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
-    let mut visited = BTreeSet::new();
-    let mut result = BTreeSet::new();
-    for root in roots {
-        if let Ok(repo) = Repo::open(&root)
-            && let Ok(common) = repo.common_dir()
-        {
-            if visited.insert(common) {
-                result.extend(repo.worktrees().unwrap_or_else(|_| vec![root]));
-            }
-        } else {
-            result.insert(root);
-        }
-    }
-    result
-}
-
-fn build_folders(root: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![root.join("target"), root.join("tools/parity/target")];
-    if let Ok(apps) = fs::read_dir(root.join("apps")) {
-        paths.extend(
-            apps.flatten()
-                .filter(|app| app.file_type().is_ok_and(|kind| kind.is_dir()))
-                .map(|app| app.path().join("target")),
-        );
-    }
-    paths.retain(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_dir()));
-    paths
-}
-
-fn allocated(root: &Path, root_meta: &Metadata) -> io::Result<u64> {
-    let mut bytes = 0u64;
-    let mut pending = vec![(root.to_path_buf(), root_meta.clone())];
-    let mut seen = BTreeSet::new();
-    while let Some((path, meta)) = pending.pop() {
-        if meta.dev() != root_meta.dev() || !seen.insert(meta.ino()) {
-            continue;
-        }
-        bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
-        if meta.is_dir() {
-            for entry in fs::read_dir(&path)? {
-                let entry = entry?;
-                match entry.path().symlink_metadata() {
-                    Ok(meta) => pending.push((entry.path(), meta)),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-    }
-    Ok(bytes)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_inventory_counts_hard_links_once_and_never_walks_symlinks() {
-        let temp = tempfile::tempdir().expect("fixture");
-        let root = temp.path().join("target");
-        fs::create_dir(&root).expect("target directory");
-        let artifact = root.join("artifact");
-        fs::write(&artifact, [1; 8192]).expect("allocate artifact");
-        fs::hard_link(&artifact, root.join("same-artifact")).expect("hard link");
-        let elsewhere = temp.path().join("elsewhere");
-        fs::create_dir(&elsewhere).expect("another directory");
-        fs::write(elsewhere.join("other"), [1; 16384]).expect("allocate unrelated output");
-        let link = root.join("outside");
-        std::os::unix::fs::symlink(elsewhere, &link).expect("external link");
-        let metadata = root.symlink_metadata().expect("directory allocation");
-        let file_blocks = artifact
-            .symlink_metadata()
-            .expect("artifact allocation")
-            .blocks();
-        let link_blocks = link.symlink_metadata().expect("link allocation").blocks();
-        assert_eq!(
-            allocated(&root, &metadata).expect("inventory"),
-            (metadata.blocks() + file_blocks + link_blocks) * 512
-        );
     }
 }

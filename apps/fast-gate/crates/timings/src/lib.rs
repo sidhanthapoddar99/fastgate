@@ -6,10 +6,15 @@
 //! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
 
 mod read;
+mod recent;
 mod stats;
 mod write;
 
-pub use read::{case_stats, open_reader, open_reader_at, target_stats};
+pub use read::{all_case_stats, case_stats, open_reader, open_reader_at, target_stats};
+pub use recent::{
+    Failure, KnownFailures, RecentRun, RecentTarget, all_target_stats, recent_runs,
+    recent_runs_known,
+};
 pub use stats::{Stats, percentile};
 pub use write::{KEEP_RUNS, record};
 

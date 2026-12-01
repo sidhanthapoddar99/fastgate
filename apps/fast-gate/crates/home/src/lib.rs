@@ -13,6 +13,7 @@ mod project;
 pub mod regular;
 mod status;
 pub mod store;
+pub mod tui_file;
 mod version;
 
 pub use case_key::CaseKeys;

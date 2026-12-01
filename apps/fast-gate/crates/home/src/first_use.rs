@@ -35,8 +35,10 @@ pub fn scan(root: &Path) -> Result<Scan> {
             .file_type()
             .map_err(|e| fault::io(&entry.path(), "read", &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let may_hold =
-            name == Area::Config.name() || name == VERSION_FILE || name.starts_with(TEMP_PREFIX);
+        let may_hold = name == Area::Config.name()
+            || name == Area::Tui.name()
+            || name == VERSION_FILE
+            || name.starts_with(TEMP_PREFIX);
         if may_hold && kind.is_file() {
             continue;
         }

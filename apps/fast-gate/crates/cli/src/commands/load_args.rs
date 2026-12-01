@@ -107,13 +107,6 @@ fn known_vars() -> Vec<&'static str> {
 /// The load options these arguments, the process's environment and fast-gate's home give, and
 /// the warnings reading the environment raised.
 pub fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
-    let home = fast_gate_home::locate()?.path;
-    let cwd = std::env::current_dir().map_err(|e| {
-        Failure(vec![Diagnostic::error(
-            &codes::cli::INTERNAL,
-            format!("the current folder could not be read: {e}"),
-        )])
-    })?;
     let flags = OPTIONS
         .iter()
         .filter_map(|opt| {
@@ -126,13 +119,27 @@ pub fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Fa
                 })
         })
         .collect();
-    let options = LoadOptions::from_process(
-        cwd,
-        m.get_one::<PathBuf>("config").cloned(),
-        Some(home),
-        flags,
-        &known_vars(),
-    )?;
+    options_from(m.get_one::<PathBuf>("config").cloned(), flags)
+}
+
+/// The load options of the current folder and the process's environment alone, for a command
+/// that takes no load flags, such as the live view.
+pub fn process_options() -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
+    options_from(None, Vec::new())
+}
+
+fn options_from(
+    config: Option<PathBuf>,
+    flags: Vec<FlagValue>,
+) -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
+    let home = fast_gate_home::locate()?.path;
+    let cwd = std::env::current_dir().map_err(|e| {
+        Failure(vec![Diagnostic::error(
+            &codes::cli::INTERNAL,
+            format!("the current folder could not be read: {e}"),
+        )])
+    })?;
+    let options = LoadOptions::from_process(cwd, config, Some(home), flags, &known_vars())?;
     Ok(options)
 }
 

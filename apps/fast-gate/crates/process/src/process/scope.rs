@@ -414,10 +414,17 @@ impl Slice {
 
 /// The live user manager has an I/O controller it can enable for target scopes.
 pub fn io_available() -> bool {
-    manager::manager_dir()
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("cgroup.controllers")).ok())
-        .is_some_and(|controllers| controllers.split_whitespace().any(|name| name == "io"))
+    io_state().unwrap_or(false)
+}
+
+/// Whether the user manager's cgroup delegates `io`, or why that could not be read, for a reader
+/// that must not take an unread answer for "no".
+pub fn io_state() -> Result<bool, String> {
+    let dir = manager::manager_dir()?;
+    let path = dir.join("cgroup.controllers");
+    let controllers = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
+    Ok(controllers.split_whitespace().any(|name| name == "io"))
 }
 
 fn target_unit(run: &str, suffix: &str) -> String {

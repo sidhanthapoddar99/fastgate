@@ -20,6 +20,8 @@ commands! {
     plan,
     run,
     times,
+    status,
+    tui,
     why,
     help,
     explain,

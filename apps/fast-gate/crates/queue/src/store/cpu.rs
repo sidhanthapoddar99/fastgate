@@ -49,19 +49,7 @@ impl Store {
         let boot = super::boot_id()?;
         let mut ring = self.read_ring(boot);
         ring.boot_id = boot.to_owned();
-        let mut now = reading(leases)?;
-        let reference = match pick(&ring.readings, now.boot_ms) {
-            Some(r) => r.clone(),
-            None => {
-                let first = now;
-                std::thread::sleep(Duration::from_millis(FRESH_MS));
-                now = reading(leases)?;
-                ring.readings.push(first.clone());
-                first
-            }
-        };
-        let busy = rates(&reference, &now, leases);
-        keep(&mut ring, now);
+        let busy = measure(&mut ring, leases)?;
         self.write_ring(&ring)?;
         Ok(busy)
     }
@@ -163,6 +151,53 @@ fn lease_rate(from: &Reading, to: &Reading, registration: &str) -> Option<f64> {
         .get(registration)?
         .checked_sub(*from.after.get(registration)?)?;
     Some(used as f64 / (elapsed as f64 * 1000.0))
+}
+
+/// A reader's own CPU readings, kept in memory between looks. A view that refreshes every second
+/// measures the machine and each run against its own last reading, so it never writes the
+/// sampler's file, which only a holder of the admission lock writes.
+#[derive(Debug, Default)]
+pub struct CpuWindow {
+    ring: Ring,
+}
+
+impl CpuWindow {
+    /// Sets each lease's `cpu_threads` and returns the threads the whole machine kept busy, over
+    /// the window since this reader's last look. The first look measures a fresh quarter second.
+    pub(crate) fn sample(&mut self, leases: &mut [Live]) -> fast_gate_diag::Result<f64> {
+        let boot = super::boot_id()?;
+        if self.ring.boot_id != boot {
+            self.ring = Ring {
+                boot_id: boot.to_owned(),
+                ..Ring::default()
+            };
+        }
+        measure(&mut self.ring, leases)
+    }
+
+    /// The threads the whole machine kept busy since this reader's last look.
+    pub fn machine(&mut self) -> fast_gate_diag::Result<f64> {
+        self.sample(&mut [])
+    }
+}
+
+/// Measures against the ring's reference, or a fresh window when it has none, and keeps the
+/// new reading.
+fn measure(ring: &mut Ring, leases: &mut [Live]) -> fast_gate_diag::Result<f64> {
+    let mut now = reading(leases)?;
+    let reference = match pick(&ring.readings, now.boot_ms) {
+        Some(r) => r.clone(),
+        None => {
+            let first = now;
+            std::thread::sleep(Duration::from_millis(FRESH_MS));
+            now = reading(leases)?;
+            ring.readings.push(first.clone());
+            first
+        }
+    };
+    let busy = rates(&reference, &now, leases);
+    keep(ring, now);
+    Ok(busy)
 }
 
 /// Adds `now` to the ring when the newest reading is old enough, and drops old ones.

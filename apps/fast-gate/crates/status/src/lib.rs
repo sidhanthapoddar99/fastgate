@@ -1,0 +1,19 @@
+//! The machine status document: the queue's runs and waits with their reasons, the machine and
+//! fast-gate's share of it, the store's history and timings, per-project analytics, the config in
+//! view, what fast-gate can use here, and the remote hosts. `fast-gate status --machine` prints it,
+//! and every view draws it, so two views cannot disagree.
+//!
+//! Every reader only reads. The queue is read without its admission lock, so a run never waits on
+//! a view.
+
+pub mod builds;
+pub mod doc;
+mod gather;
+mod read;
+mod stored;
+
+pub use doc::*;
+pub use fast_gate_queue::bytes;
+pub use gather::{Disk, Gatherer, Setup, now_ms};
+/// How many of the newest runs the history, and the per-project runs and times, count.
+pub use read::history::RUNS as HISTORY_RUNS;

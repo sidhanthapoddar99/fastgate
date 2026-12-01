@@ -1,0 +1,186 @@
+//! `fast-gate status --machine`: the machine status document every live view draws, read once.
+
+use super::load_args::{CONFIG_VARS, load_args, load_options};
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use fast_gate_config::Find;
+use fast_gate_status::{Disk, Gatherer, Part, Setup, Status, bytes};
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+
+pub const SPEC: Spec = Spec {
+    name: "status",
+    group: Group::Results,
+    command,
+    run,
+    docs: &[Doc {
+        path: "status",
+        examples: &[
+            Example {
+                run: "fast-gate status --machine",
+                does: "What runs, what waits, the machine and fast-gate's share, read once",
+            },
+            Example {
+                run: "fast-gate status --machine --disk --config fast-gate.toml --tier fast --budget 1m",
+                does: "The same with the build folders measured and the config read from a named file",
+            },
+        ],
+        failing: &[Example {
+            run: "fast-gate status",
+            does: "Exit 2: only the machine's status exists so far, so --machine is required",
+        }],
+        related: &["tui", "queue", "times"],
+        exit_codes: &[
+            (0, "the document was gathered; a part that could not be read says so inside it"),
+            (2, "a usage or config error"),
+        ],
+        schema: Some(include_str!("../../../../schemas/commands/status.json")),
+        env: None,
+    }],
+    env: CONFIG_VARS,
+};
+
+fn command() -> Command {
+    Command::new("status")
+        .about("Show the machine's live status: runs, waits, use, results and times")
+        .long_about(
+            "Show the machine status document the live view draws: the queue's leases and waiting \
+             runs with why each waits, the machine's CPU, memory, pressure and swap, fast-gate's \
+             own share from its runs' slices, recent results and per-target times from the store, \
+             per-project numbers, the config in force here, and what fast-gate can use on this \
+             machine. A part that could not be read says unknown and why, never 0 or idle. It \
+             reads only: it takes no queue lock and writes nothing.",
+        )
+        .arg(
+            Arg::new("machine")
+                .long("machine")
+                .required(true)
+                .action(ArgAction::SetTrue)
+                .help("The whole machine's status, every project's runs included"),
+        )
+        .arg(
+            Arg::new("disk")
+                .long("disk")
+                .action(ArgAction::SetTrue)
+                .help("Also measure each worktree's build folders, which can take seconds [default: not measured]"),
+        )
+        .args(load_args())
+}
+
+fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let (options, warnings) = load_options(m)?;
+    let setup = Setup {
+        home: fast_gate_home::locate()
+            .map(|l| l.path)
+            .map_err(|d| d.cause),
+        folder: folder(&options.find),
+        config: Some(options),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        disk: if m.get_flag("disk") {
+            Disk::Wait
+        } else {
+            Disk::Skip
+        },
+        // One document, read once: the case lists' cost is paid once.
+        cases: true,
+    };
+    let status = Gatherer::new(setup).gather();
+    Ok(Outcome::new()
+        .text(text(&status))
+        .diagnostics(warnings)
+        .field("status", &status))
+}
+
+/// The folder the config is found from.
+fn folder(find: &Find) -> PathBuf {
+    match find {
+        Find::Upward(dir) => dir.clone(),
+        Find::File(file) => file.parent().map_or_else(|| file.clone(), Path::to_path_buf),
+    }
+}
+
+/// A few lines a person reads; `--json` has every number.
+fn text(s: &Status) -> String {
+    let builds = match &s.analytics {
+        Part::Read(a) => part(&a.builds, |b| {
+            format!("{} over {} worktrees", bytes(b.bytes), b.worktrees.len())
+        }),
+        other => part(other, |_| String::new()),
+    };
+    let rows = [
+        ("machine", part(&s.machine, machine)),
+        (
+            "queue",
+            part(&s.queue, |q| {
+                format!("{} running, {} waiting", q.running.len(), q.waiting.len())
+            }),
+        ),
+        ("fast-gate", part(&s.share, share)),
+        ("history", part(&s.history, |h| format!("{} recent runs", h.runs.len()))),
+        ("timings", part(&s.timings, |t| format!("{} targets timed", t.targets.len()))),
+        ("builds", builds),
+        (
+            "config",
+            part(&s.config, |c| format!("{} keys from {}", c.rows.len(), c.file.display())),
+        ),
+        ("remote", s.remote.state.clone()),
+    ];
+    let mut out = String::new();
+    for (label, body) in rows {
+        let _ = writeln!(out, "{label:<10}{body}");
+    }
+    for c in &s.capabilities {
+        let _ = writeln!(out, "{:<10}{}", "can use", capability(c));
+    }
+    out
+}
+
+fn machine(m: &fast_gate_status::Machine) -> String {
+    let used = m.memory_total.saturating_sub(m.memory_available);
+    format!(
+        "{} threads, {} busy · memory {} of {} used · load {:.2}",
+        m.threads,
+        known(m.busy_threads.map(|b| format!("{b:.1}"))),
+        bytes(used),
+        bytes(m.memory_total),
+        m.load1
+    )
+}
+
+/// fast-gate's own use; a total with an unmeasured run says unknown and gives its floor.
+fn share(sh: &fast_gate_status::Share) -> String {
+    let cpu = sh.cpu_threads.map_or_else(
+        || format!("unknown (at least {:.1})", sh.cpu_threads_measured),
+        |c| format!("{c:.1}"),
+    );
+    let memory = sh.memory.map_or_else(
+        || format!("unknown (at least {})", bytes(sh.memory_measured)),
+        bytes,
+    );
+    format!("{} runs using {cpu} threads and {memory} memory", sh.runs)
+}
+
+fn capability(c: &fast_gate_status::Capability) -> String {
+    use fast_gate_status::Switch;
+    let state = match c.state {
+        Switch::On => "on",
+        Switch::Off => "off",
+        Switch::Unknown => "unknown",
+    };
+    match (c.state, &c.enable) {
+        (Switch::Off, Some(cmd)) => format!("{}: {state} (turn on: {cmd})", c.title),
+        _ => format!("{}: {state}", c.title),
+    }
+}
+
+fn part<T>(p: &Part<T>, read: impl FnOnce(&T) -> String) -> String {
+    match p {
+        Part::Read(value) => read(value),
+        Part::None { why } => why.clone(),
+        Part::Unknown { why } => format!("unknown: {why}"),
+    }
+}
+
+fn known(v: Option<String>) -> String {
+    v.unwrap_or_else(|| "unknown".into())
+}

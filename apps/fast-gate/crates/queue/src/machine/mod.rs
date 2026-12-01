@@ -51,7 +51,10 @@ impl Machine {
 /// Where the kernel reports memory.
 pub const MEMINFO: &str = "/proc/meminfo";
 const LOADAVG: &str = "/proc/loadavg";
-pub(crate) const MEMORY_PSI: &str = "/proc/pressure/memory";
+/// The kernel's pressure files.
+pub const MEMORY_PSI: &str = "/proc/pressure/memory";
+pub const CPU_PSI: &str = "/proc/pressure/cpu";
+pub const IO_PSI: &str = "/proc/pressure/io";
 
 /// Reads the machine's state now.
 pub fn probe() -> fast_gate_diag::Result<Machine> {
@@ -70,6 +73,16 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
         busy_threads: 0.0,
         memory_full10: memory_pressure()?,
     })
+}
+
+/// The machine's swap, `SwapTotal` and `SwapFree` in bytes. Both are 0 on a machine with no swap.
+pub fn swap() -> fast_gate_diag::Result<(u64, u64)> {
+    let meminfo = read(Path::new(MEMINFO))?;
+    let field = |name: &str| {
+        parse::meminfo(&meminfo, name)
+            .ok_or_else(|| unreadable(Path::new(MEMINFO), &format!("no `{name}` in kB")))
+    };
+    Ok((field("SwapTotal")?, field("SwapFree")?))
 }
 
 const STAT: &str = "/proc/stat";
@@ -104,7 +117,7 @@ pub(crate) fn memory_pressure() -> fast_gate_diag::Result<Option<f64>> {
 
 /// A pressure reading, or `None` on a kernel built without pressure accounting. A file that is
 /// there but cannot be read or understood is an error: the pressure stop would be off unseen.
-pub(crate) fn pressure(file: &Path, line: &str) -> fast_gate_diag::Result<Option<f64>> {
+pub fn pressure(file: &Path, line: &str) -> fast_gate_diag::Result<Option<f64>> {
     let text = match crate::bounded_io::text(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
