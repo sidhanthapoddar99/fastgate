@@ -219,6 +219,11 @@ impl Lease {
             .map_err(|e| crate::store::io(path, "registered for RAM accounting", &e))
     }
 
+    /// Keep the tool's temporary files until the launcher has retired every process in its scope.
+    pub fn tool_scratch(&self) -> std::io::Result<std::path::PathBuf> {
+        crate::launch::temp::tool_scratch(&self.registration())
+    }
+
     pub fn record(&self) -> &model::Lease {
         &self.record
     }

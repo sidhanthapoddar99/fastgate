@@ -52,16 +52,8 @@ fn serve(args: &[OsString]) -> io::Result<()> {
         .map_err(|_| io::Error::other("the warm scope could not verify its queue"))?;
     let lease = own_lease(&queue, tool)?;
     limit_cpus(lease.threads())?;
-    let scratch = fast_gate_process::scratch::Scratch::start(
-        home.root(),
-        lease.run().as_str(),
-        &mut Vec::new(),
-    )
-    .map_err(io::Error::other)?;
-    lease
-        .register_scratch(scratch.path())
-        .map_err(io::Error::other)?;
-    let mut engine = engine::Engine::new(tool, argv, scratch.path(), lease.threads())?;
+    let scratch = lease.tool_scratch()?;
+    let mut engine = engine::Engine::new(tool, argv, &scratch, lease.threads())?;
     let listener = UnixListener::bind_addr(&SocketAddr::from_abstract_name(key)?)?;
     listen(&listener, identity, IDLE, |stream| {
         check(&lease, &mut engine, stream, timeout)
