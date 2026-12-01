@@ -62,6 +62,12 @@ impl Store {
         Ok(self.read_turns()?.served)
     }
 
+    /// When each project last got a grant, for a reader that holds no lock. The file is written
+    /// whole by a rename, so a reader sees one version or the other, never a mix.
+    pub(crate) fn served_unlocked(&self) -> fast_gate_diag::Result<BTreeMap<String, u64>> {
+        self.served_locked()
+    }
+
     /// Notes a grant to `project` now.
     pub(crate) fn serve(&self, _: &Admission, project: &str) -> fast_gate_diag::Result<()> {
         let mut turns = self.read_turns()?;

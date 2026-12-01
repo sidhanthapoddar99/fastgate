@@ -9,7 +9,7 @@ use std::time::Duration;
 
 /// The schema step that created the timing tables.
 const TIMINGS_SCHEMA: u32 = 2;
-const COMPLETION_SCHEMA: u32 = 4;
+pub(crate) const COMPLETION_SCHEMA: u32 = 4;
 
 /// The home's store open for reading, or `None` when it holds no timings yet: no store file, a
 /// store whose first setup never finished, or a store an older build set up before the timing
@@ -139,7 +139,7 @@ struct Row {
     ns: Option<i64>,
 }
 
-fn query<T>(
+pub(crate) fn query<T>(
     reader: &Reader,
     sql: &str,
     args: &[&str],
@@ -159,7 +159,7 @@ fn query<T>(
     })
 }
 
-fn nanos(ns: i64) -> Duration {
+pub(crate) fn nanos(ns: i64) -> Duration {
     Duration::from_nanos(u64::try_from(ns).unwrap_or(0))
 }
 

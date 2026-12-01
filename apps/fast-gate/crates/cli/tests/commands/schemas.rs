@@ -315,3 +315,58 @@ fn a_run_with_failures_passes_its_schema() {
     assert!(!doc["failures"].as_array().expect("failures").is_empty());
     check(&validator(&bundled("run.json")), &doc, "run with failures");
 }
+
+#[test]
+fn the_status_fixture_the_views_draw_passes_the_status_schema() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../status/tests/fixtures/status.json"))
+            .expect("the fixture is JSON");
+    let doc = serde_json::json!({
+        "schema_version": 1, "command": "status --machine", "ok": true, "exit_code": 0,
+        "diagnostics": [], "next": [], "status": fixture,
+    });
+    check(
+        &validator(&bundled("status.json")),
+        &doc,
+        "the status fixture",
+    );
+}
+
+#[test]
+fn a_status_document_says_why_each_part_is_missing() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0);
+    let status = &doc["status"];
+    assert_eq!(status["format"], 1);
+    for part in [
+        "machine",
+        "queue",
+        "share",
+        "history",
+        "timings",
+        "analytics",
+        "config",
+    ] {
+        let state = status[part]["state"].as_str().expect("a state");
+        assert!(
+            matches!(state, "read" | "none" | "unknown"),
+            "{part}: {state}"
+        );
+        if state != "read" {
+            assert!(
+                !status[part]["why"].as_str().expect("why").is_empty(),
+                "{part}"
+            );
+        }
+    }
+    assert_eq!(
+        status["history"]["state"], "none",
+        "a fresh home has no runs"
+    );
+    assert_eq!(
+        status["analytics"]["builds"]["state"], "none",
+        "build folders are measured only with --disk"
+    );
+    assert_eq!(status["remote"]["state"], "none-configured");
+}

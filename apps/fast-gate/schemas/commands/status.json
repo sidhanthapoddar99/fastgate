@@ -1,0 +1,1755 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate status --machine --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/status"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "status": {
+      "type": "object",
+      "required": [
+        "format",
+        "at_ms",
+        "fast_gate",
+        "host",
+        "folder",
+        "machine",
+        "queue",
+        "share",
+        "history",
+        "timings",
+        "analytics",
+        "config",
+        "capabilities",
+        "remote",
+        "recent"
+      ],
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fast_gate": {
+          "type": "string"
+        },
+        "host": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "folder": {
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "#/$defs/part_machine"
+        },
+        "queue": {
+          "$ref": "#/$defs/part_queue"
+        },
+        "share": {
+          "$ref": "#/$defs/part_share"
+        },
+        "history": {
+          "$ref": "#/$defs/part_history"
+        },
+        "timings": {
+          "$ref": "#/$defs/part_timings"
+        },
+        "analytics": {
+          "$ref": "#/$defs/part_analytics"
+        },
+        "config": {
+          "$ref": "#/$defs/part_config"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/capability"
+          }
+        },
+        "remote": {
+          "$ref": "#/$defs/remote"
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        }
+      },
+      "description": "The machine status document every live view draws. Each part is read, none or unknown, with why; a number that could not be read is null, never 0."
+    },
+    "pressure": {
+      "type": "object",
+      "required": [
+        "cpu_some10",
+        "memory_some10",
+        "memory_full10",
+        "io_some10",
+        "io_full10"
+      ],
+      "properties": {
+        "cpu_some10": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_some10": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_full10": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "io_some10": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "io_full10": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "Pressure stall percentages over the last 10 seconds; null where the kernel does not report it."
+    },
+    "machine": {
+      "type": "object",
+      "required": [
+        "threads",
+        "busy_threads",
+        "load1",
+        "memory_total",
+        "memory_available",
+        "swap_total",
+        "swap_free",
+        "pressure",
+        "notes"
+      ],
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "busy_threads": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1": {
+          "type": "number"
+        },
+        "memory_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_available": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "swap_total": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "swap_free": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pressure": {
+          "$ref": "#/$defs/pressure"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "required": [
+        "threads",
+        "memory",
+        "reserve_threads",
+        "reserve_memory",
+        "floor",
+        "lane_threads",
+        "lane_memory"
+      ],
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reserve_threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reserve_memory": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "floor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lane_threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lane_memory": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "running": {
+      "type": "object",
+      "required": [
+        "run",
+        "project",
+        "worktree",
+        "target",
+        "class",
+        "priority",
+        "threads",
+        "memory",
+        "memory_now",
+        "cpu_threads",
+        "running_ms",
+        "usual_ms",
+        "pid",
+        "holder_alive",
+        "note"
+      ],
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_now": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_threads": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "running_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usual_ms": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "holder_alive": {
+          "type": "boolean"
+        },
+        "note": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "waiting": {
+      "type": "object",
+      "required": [
+        "run",
+        "project",
+        "worktree",
+        "target",
+        "class",
+        "priority",
+        "threads_min",
+        "threads_max",
+        "memory",
+        "waited_ms",
+        "place",
+        "kind",
+        "why",
+        "estimate_ms"
+      ],
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "threads_min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "threads_max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waited_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "place": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "why": {
+          "type": "string"
+        },
+        "estimate_ms": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "damaged": {
+      "type": "object",
+      "required": [
+        "run",
+        "lease",
+        "why"
+      ],
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "lease": {
+          "type": "boolean"
+        },
+        "why": {
+          "type": "string"
+        }
+      }
+    },
+    "queue": {
+      "type": "object",
+      "required": [
+        "containment",
+        "budget",
+        "running",
+        "waiting",
+        "held_projects",
+        "held_runs",
+        "damaged",
+        "memory_start_block"
+      ],
+      "properties": {
+        "containment": {
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/budget"
+        },
+        "running": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/running"
+          }
+        },
+        "waiting": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/waiting"
+          }
+        },
+        "held_projects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held_runs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "damaged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/damaged"
+          }
+        },
+        "memory_start_block": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "share_row": {
+      "type": "object",
+      "required": [
+        "project",
+        "runs",
+        "threads_granted",
+        "memory_granted",
+        "cpu_threads",
+        "memory"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "threads_granted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_granted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpu_threads": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "share": {
+      "type": "object",
+      "required": [
+        "runs",
+        "unmeasured",
+        "threads_granted",
+        "memory_granted",
+        "cpu_threads",
+        "memory",
+        "cpu_threads_measured",
+        "memory_measured",
+        "projects"
+      ],
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unmeasured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "threads_granted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_granted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpu_threads": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_threads_measured": {
+          "type": "number"
+        },
+        "memory_measured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/share_row"
+          }
+        }
+      },
+      "description": "fast-gate's own use from its runs' slices. A total is null while a run could not be measured; the *_measured fields are then a floor."
+    },
+    "target_result": {
+      "type": "object",
+      "required": [
+        "target",
+        "status",
+        "complete",
+        "wall_ms",
+        "peak_bytes",
+        "log"
+      ],
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "wall_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "peak_bytes": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "log": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "case_failure": {
+      "type": "object",
+      "required": [
+        "target",
+        "case_id",
+        "attempt",
+        "duration_ms"
+      ],
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "run_result": {
+      "type": "object",
+      "required": [
+        "id",
+        "project",
+        "worktree",
+        "started_ms",
+        "commit",
+        "filter",
+        "fast_gate",
+        "targets",
+        "failures"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "started_ms": {
+          "type": "integer"
+        },
+        "commit": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "filter": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fast_gate": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target_result"
+          }
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case_failure"
+          }
+        }
+      }
+    },
+    "history": {
+      "type": "object",
+      "required": [
+        "runs",
+        "read_at_ms"
+      ],
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/run_result"
+          }
+        },
+        "read_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "target_times": {
+      "type": "object",
+      "required": [
+        "project",
+        "target",
+        "runs",
+        "last_ms",
+        "previous_ms",
+        "p50_ms",
+        "p95_ms"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "previous_ms": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "p50_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "p95_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "case_times": {
+      "type": "object",
+      "required": [
+        "project",
+        "target",
+        "case_id",
+        "runs",
+        "last_ms",
+        "previous_ms",
+        "p50_ms",
+        "p95_ms",
+        "last_status"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "previous_ms": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "p50_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "p95_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_status": {
+          "type": "string"
+        }
+      }
+    },
+    "timings": {
+      "type": "object",
+      "required": [
+        "targets",
+        "slowest_cases",
+        "slowing_cases",
+        "read_at_ms"
+      ],
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target_times"
+          }
+        },
+        "slowest_cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case_times"
+          }
+        },
+        "slowing_cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case_times"
+          }
+        },
+        "read_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "project_stats": {
+      "type": "object",
+      "required": [
+        "project",
+        "runs",
+        "passed",
+        "failed",
+        "run_ms",
+        "median_run_ms",
+        "cache_hits",
+        "saved_ms",
+        "cpu_threads",
+        "memory"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "run_ms": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "median_run_ms": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cache_hits": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "saved_ms": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_threads": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "worktree_build": {
+      "type": "object",
+      "required": [
+        "project",
+        "worktree",
+        "bytes"
+      ],
+      "properties": {
+        "project": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "bytes": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "builds": {
+      "type": "object",
+      "required": [
+        "worktrees",
+        "bytes",
+        "unknown",
+        "measured_at_ms"
+      ],
+      "properties": {
+        "worktrees": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/worktree_build"
+          }
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "measured_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "Build folders' allocated bytes. bytes sums the measured worktrees; it is whole only while unknown is empty."
+    },
+    "analytics": {
+      "type": "object",
+      "required": [
+        "projects",
+        "builds",
+        "read_at_ms"
+      ],
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/project_stats"
+          }
+        },
+        "builds": {
+          "$ref": "#/$defs/part_builds"
+        },
+        "read_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "config_row": {
+      "type": "object",
+      "required": [
+        "key",
+        "value",
+        "source",
+        "overrides"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "overrides": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "root",
+        "file",
+        "rows",
+        "warnings",
+        "read_at_ms"
+      ],
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/config_row"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "read_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "The config in force, masked as `fast-gate config show` masks it."
+    },
+    "capability": {
+      "type": "object",
+      "required": [
+        "name",
+        "title",
+        "state",
+        "detail",
+        "enable"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "on",
+            "off",
+            "unknown"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "enable": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "remote": {
+      "type": "object",
+      "required": [
+        "state",
+        "hosts"
+      ],
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "point": {
+      "type": "object",
+      "required": [
+        "at_ms",
+        "busy_threads",
+        "memory_available",
+        "fast_gate_cpu",
+        "fast_gate_memory"
+      ],
+      "properties": {
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "busy_threads": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_available": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fast_gate_cpu": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fast_gate_memory": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "not_read": {
+      "type": "object",
+      "required": [
+        "state",
+        "why"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "none",
+            "unknown"
+          ]
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "description": "none: nothing to read yet; unknown: it could not be read. why says which."
+    },
+    "part_machine": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "threads",
+            "busy_threads",
+            "load1",
+            "memory_total",
+            "memory_available",
+            "swap_total",
+            "swap_free",
+            "pressure",
+            "notes"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "busy_threads": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "load1": {
+              "type": "number"
+            },
+            "memory_total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "memory_available": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "swap_total": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "swap_free": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pressure": {
+              "$ref": "#/$defs/pressure"
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_queue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "containment",
+            "budget",
+            "running",
+            "waiting",
+            "held_projects",
+            "held_runs",
+            "damaged",
+            "memory_start_block"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "containment": {
+              "type": "string"
+            },
+            "budget": {
+              "$ref": "#/$defs/budget"
+            },
+            "running": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/running"
+              }
+            },
+            "waiting": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/waiting"
+              }
+            },
+            "held_projects": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "held_runs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "damaged": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/damaged"
+              }
+            },
+            "memory_start_block": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_share": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "runs",
+            "unmeasured",
+            "threads_granted",
+            "memory_granted",
+            "cpu_threads",
+            "memory",
+            "cpu_threads_measured",
+            "memory_measured",
+            "projects"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "runs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unmeasured": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "threads_granted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "memory_granted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cpu_threads": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "memory": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cpu_threads_measured": {
+              "type": "number"
+            },
+            "memory_measured": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/share_row"
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_history": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "runs",
+            "read_at_ms"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "runs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run_result"
+              }
+            },
+            "read_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_timings": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "targets",
+            "slowest_cases",
+            "slowing_cases",
+            "read_at_ms"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/target_times"
+              }
+            },
+            "slowest_cases": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/case_times"
+              }
+            },
+            "slowing_cases": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/case_times"
+              }
+            },
+            "read_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_analytics": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "projects",
+            "builds",
+            "read_at_ms"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/project_stats"
+              }
+            },
+            "builds": {
+              "$ref": "#/$defs/part_builds"
+            },
+            "read_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_config": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "root",
+            "file",
+            "rows",
+            "warnings",
+            "read_at_ms"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "root": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/config_row"
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "read_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    },
+    "part_builds": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "worktrees",
+            "bytes",
+            "unknown",
+            "measured_at_ms"
+          ],
+          "properties": {
+            "state": {
+              "const": "read"
+            },
+            "worktrees": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/worktree_build"
+              }
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unknown": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "measured_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/not_read"
+        }
+      ]
+    }
+  }
+}

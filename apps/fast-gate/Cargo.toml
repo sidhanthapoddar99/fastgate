@@ -16,6 +16,7 @@ members = [
   "crates/process",
   "crates/queue",
   "crates/observe",
+  "crates/status",
 ]
 
 # Only the `fast-gate` binary crate takes this version. Every library crate keeps version 0.0.0, so
@@ -51,6 +52,7 @@ fast-gate-process = { path = "crates/process" }
 fast-gate-queue = { path = "crates/queue" }
 fast-gate-run = { path = "crates/run" }
 fast-gate-select = { path = "crates/select" }
+fast-gate-status = { path = "crates/status" }
 fast-gate-testcode = { path = "crates/testcode" }
 fast-gate-timings = { path = "crates/timings" }
 globset = "0.4.22"

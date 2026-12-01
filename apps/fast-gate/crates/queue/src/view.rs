@@ -4,9 +4,12 @@ use crate::admit::{Queue, plan_observed};
 use crate::machine::{Machine, procs};
 use crate::model::{Budget, Class, Priority, RunId, now_ms};
 use crate::schedule::{HoldBy, Live, Reason, Verdict};
-use crate::store::{Damaged, Holds};
+use crate::store::{CpuWindow, Damaged, Holds};
 use serde::Serialize;
 use std::path::PathBuf;
+
+mod reason;
+pub use reason::reason_text;
 
 /// The whole queue now.
 #[derive(Debug, Clone, Serialize)]
@@ -122,12 +125,43 @@ impl Queue {
     pub fn snapshot(&self) -> fast_gate_diag::Result<Snapshot> {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
-        let mut tickets = scan.tickets.clone();
-        tickets.extend(scan.returned_tickets());
-        self.store.sample_child_rooms(&mut scan, &tickets);
+        let tickets = self.tickets(&mut scan);
         let machine = self.measured(&admission, &mut scan)?;
         let served = self.store.served(&admission)?;
         drop(admission);
+        self.view(scan, tickets, machine, &served)
+    }
+
+    /// The queue as it stands, read without the admission lock and without writing anything, for
+    /// a view that refreshes often: a run never waits on it. Entries are locked before they are
+    /// renamed into place and `turns.json` is written whole, so the scan sees each entry whole.
+    /// The CPU is measured against `window`, this reader's own last reading.
+    pub fn glimpse(&self, window: &mut CpuWindow) -> fast_gate_diag::Result<Snapshot> {
+        let mut scan = self.store.scan()?;
+        let tickets = self.tickets(&mut scan);
+        let mut machine = self.machine()?;
+        if matches!(self.probe, crate::Probe::Live) {
+            machine.busy_threads = window.sample(&mut scan.leases)?;
+        }
+        let served = self.store.served_unlocked()?;
+        self.view(scan, tickets, machine, &served)
+    }
+
+    /// The waiting tickets, with the ones handed back to a parent, and their rooms sampled.
+    fn tickets(&self, scan: &mut crate::store::Scan) -> Vec<crate::model::Ticket> {
+        let mut tickets = scan.tickets.clone();
+        tickets.extend(scan.returned_tickets());
+        self.store.sample_child_rooms(scan, &tickets);
+        tickets
+    }
+
+    fn view(
+        &self,
+        scan: crate::store::Scan,
+        tickets: Vec<crate::model::Ticket>,
+        machine: Machine,
+        served: &std::collections::BTreeMap<String, u64>,
+    ) -> fast_gate_diag::Result<Snapshot> {
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
         let disk = crate::disk::ProbeSet::observe(
             scan.tickets
@@ -140,7 +174,7 @@ impl Queue {
             &machine,
             &scan,
             tickets.clone(),
-            &served,
+            served,
             &disk,
         )?;
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
@@ -324,138 +358,6 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
         }
     }
     None
-}
-
-/// Why a run waits, in one line.
-/// The text of a reason that names a run ahead.
-fn behind_text(r: &Reason) -> String {
-    match r {
-        Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
-        Reason::BehindStarved { run } => format!(
-            "run {run} has waited past the bound, and nothing passes it outside the edit lane"
-        ),
-        Reason::BehindLanding { run } => format!(
-            "run {run} is a landing gate that waits for room, and nothing passes it outside the \
-             edit lane"
-        ),
-        Reason::BehindAlone { run } => {
-            format!("run {run} runs alone, and nothing starts beside it")
-        }
-        _ => reason_text(r),
-    }
-}
-
-pub fn reason_text(r: &Reason) -> String {
-    match r {
-        Reason::Memory { .. }
-        | Reason::Floor { .. }
-        | Reason::Cgroup { .. }
-        | Reason::ShareMemory { .. } => memory_text(r),
-        Reason::DiskFloor {
-            path,
-            available,
-            floor,
-        } => format!(
-            "{} has {} free, below the disk floor of {}",
-            path.display(),
-            crate::bytes(*available),
-            crate::bytes(*floor)
-        ),
-        Reason::DiskImpossible {
-            path,
-            capacity,
-            floor,
-        } => format!(
-            "its disk floor of {} exceeds the caller-available capacity of {} at {}",
-            crate::bytes(*floor),
-            crate::bytes(*capacity),
-            path.display()
-        ),
-        Reason::DiskUnknown { path, why } => {
-            format!("disk space for {} is unknown: {why}", path.display())
-        }
-        Reason::DiskPaths { reasons } => reasons
-            .iter()
-            .map(reason_text)
-            .collect::<Vec<_>>()
-            .join(". "),
-        Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
-        Reason::ParentGrant { run } => format!("the enclosing grant for {run} is unavailable"),
-        Reason::ShareThreads { need, free } => {
-            format!("it needs {need} threads and its project's share leaves {free}")
-        }
-        Reason::Held { by: HoldBy::Run } => {
-            "it is held; `fast-gate queue release` lets it start".into()
-        }
-        Reason::Held {
-            by: HoldBy::Project,
-        } => "its project is held; `fast-gate queue release --project` lets it start".into(),
-        Reason::Pressure { full10 } => format!(
-            "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
-            crate::schedule::PRESSURE_STOP
-        ),
-        Reason::Threads { need, free } => format!("it needs {need} threads and {free} are free"),
-        Reason::Slot { name, need, free } => {
-            format!("it needs {need} of `{name}` and {free} are free")
-        }
-        Reason::Lock { name } => format!("another run holds the lock `{name}`"),
-        Reason::BehindLock { .. }
-        | Reason::BehindStarved { .. }
-        | Reason::BehindLanding { .. }
-        | Reason::BehindAlone { .. } => behind_text(r),
-        Reason::RunsAlone => {
-            "it runs alone, because its memory estimate is the most it may be granted, and other \
-             runs hold leases"
-                .to_owned()
-        }
-        Reason::Damaged { run } => format!(
-            "the lease of run {run} cannot be read, so the room it holds is unknown; \
-             `fast-gate queue cancel {run}` ends it"
-        ),
-        Reason::Stalled => "its process has not checked the queue for a while: it is stopped or \
-             stuck, and keeps its place but no room"
-            .into(),
-    }
-}
-
-/// What a run that waits for memory waits for.
-fn memory_text(r: &Reason) -> String {
-    use crate::bytes;
-    match r {
-        Reason::Memory { need, free } => format!(
-            "it needs {} and {} of fast-gate's budget is free",
-            bytes(*need),
-            bytes(*free)
-        ),
-        Reason::Floor {
-            machine_available,
-            floor,
-            need,
-            charged,
-            reserve,
-            ..
-        } => format!(
-            "waiting for memory: need {}, available {}, reserve {} (job {}, existing charges {}, effective floor {})",
-            bytes(floor.saturating_add(*need).saturating_add(*charged)),
-            bytes(*machine_available),
-            bytes(*reserve),
-            bytes(*need),
-            bytes(*charged),
-            bytes(*floor),
-        ),
-        Reason::Cgroup { dir, need, room } => format!(
-            "the requested cap is {} and ancestor {} has {} of room after existing charges",
-            bytes(*need),
-            dir.display(),
-            bytes(*room)
-        ),
-        Reason::ShareMemory { need, free } => format!(
-            "it needs {} and its project's share leaves {}",
-            bytes(*need),
-            bytes(*free)
-        ),
-        _ => String::new(),
-    }
 }
 
 #[cfg(test)]

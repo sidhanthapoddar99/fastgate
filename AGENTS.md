@@ -48,7 +48,7 @@ These bind every agent on every change.
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases, pinned through mise; `publish = false` for crates.io |
 | CI and releases | none yet; the `project-release` skill adds them |
-| Versioned parts | `fast-gate`, the version in `apps/fast-gate/Cargo.toml` `[workspace.package]` (`VERSION_PARTS` in `scripts/release/versions.sh`). Only the `cli` crate takes it; the 14 library crates keep version `0.0.0`, so a landing's raise recompiles one crate and the other programs keep their builds and cached results. Code that reports the product's version reads it in the `cli` crate |
+| Versioned parts | `fast-gate`, the version in `apps/fast-gate/Cargo.toml` `[workspace.package]` (`VERSION_PARTS` in `scripts/release/versions.sh`). Only the `cli` crate takes it; the 15 library crates keep version `0.0.0`, so a landing's raise recompiles one crate and the other programs keep their builds and cached results. Code that reports the product's version reads it in the `cli` crate |
 | Licence | MIT OR Apache-2.0: `LICENSE-MIT` and `LICENSE-APACHE` at the root, `license` in the workspace |
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
@@ -57,7 +57,7 @@ These bind every agent on every change.
 
 ## Skeletons
 
-`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way. The `config` crate builds the `select` model. The `run` crate uses the configured runs, and `timings` writes through `home`. The `run` and `lint` crates launch children through `process`. The `lint` and `testcode` crates report through `findings`. The `queue` crate depends on `config`, `diag`, `home` and the bounded systemd client in `process`.
+`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way. The `config` crate builds the `select` model. The `run` crate uses the configured runs, and `timings` writes through `home`. The `run` and `lint` crates launch children through `process`. The `lint` and `testcode` crates report through `findings`. The `queue` crate depends on `config`, `diag`, `home` and the bounded systemd client in `process`. The `status` crate only reads: it uses the readers of `queue`, `timings`, `home`, `config`, `process` and `observe`, and nothing depends on it but the `cli` crate.
 
 | Folder | Package | Job |
 |---|---|---|
@@ -75,6 +75,7 @@ These bind every agent on every change.
 | `run` | `fast-gate-run` | the runner contract, the nextest and command runners, judging each case against the inventory and its budget, a systemd slice per target, the machine seam a queue fills |
 | `process` | `fast-gate-process` | supervises children in systemd scopes, or retires their whole tree with a subreaper and serial captures when no user manager is available. Captures bounded native output, recovers locked scratch and provides the kernel policy for protected launches |
 | `observe` | `fast-gate-observe` | records the guarded process tree's input paths with strace, classifies them by kind and origin, and ties the evidence to the run, target and lane. The CLI keeps audit inventories under the project's runs. Only current in-memory evidence can accompany a cache write |
+| `status` | `fast-gate-status` | the machine's status document behind `fast-gate status --machine`: live leases and waiting tickets read without the queue's lock, the machine and fast-gate's share from its cgroups, recent runs and times from the store, per-project analytics, build disk, the masked config and the capabilities. Each part says when it could not be read, so a reader never shows an unread value as zero. A gatherer reads each part on its own clock, so a view that asks every second stays cheap |
 | `queue` | `fast-gate-queue` | the machine reserve, leases and the queue: one per user, flock'd files under `.fastgate-queue/v1/` in the account's home from the password database, one plan every waiter computes under the strictest live reserve, a run's command started in its own systemd scope by fast-gate's launcher, which stays its parent, keeps the floor and ends the whole tree on a cancel, a lease alive while its slice holds a process and kept whenever that cannot be told, measured peaks kept in the home |
 
 The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.

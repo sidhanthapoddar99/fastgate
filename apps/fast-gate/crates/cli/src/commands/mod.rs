@@ -20,6 +20,7 @@ commands! {
     plan,
     run,
     times,
+    status,
     help,
     explain,
     schema,

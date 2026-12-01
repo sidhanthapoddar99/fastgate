@@ -15,6 +15,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Whether the tracer that records a run's inputs is installed at the version fast-gate reads.
+/// Without it, no run's result can be reused from the cache.
+pub fn tracer_supported() -> io::Result<bool> {
+    version::supported(STRACE, probe::deadline(None))
+}
+
+/// The tracer's path, for a message that says what to install.
+pub const TRACER: &str = STRACE;
+
 const FINALIZATION_BUDGET: Duration = Duration::from_secs(2);
 const STRACE: &str = "/usr/bin/strace";
 const SYSCALLS: &str = concat!(

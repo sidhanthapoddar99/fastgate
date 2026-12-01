@@ -54,6 +54,7 @@ mod reclaim;
 mod turns;
 
 pub use activation::JobLedger;
+pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
 pub(crate) use identity::HeldAdmission;

@@ -332,6 +332,7 @@ dependencies = [
  "fast-gate-queue",
  "fast-gate-run",
  "fast-gate-select",
+ "fast-gate-status",
  "fast-gate-testcode",
  "fast-gate-timings",
  "jsonschema",
@@ -516,6 +517,23 @@ version = "0.0.0"
 dependencies = [
  "fast-gate-diag",
  "globset",
+]
+
+[[package]]
+name = "fast-gate-status"
+version = "0.0.0"
+dependencies = [
+ "fast-gate-config",
+ "fast-gate-diag",
+ "fast-gate-git",
+ "fast-gate-home",
+ "fast-gate-observe",
+ "fast-gate-process",
+ "fast-gate-queue",
+ "fast-gate-timings",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

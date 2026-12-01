@@ -30,6 +30,7 @@ fast-gate-testcode.workspace = true
 fast-gate-queue.workspace = true
 fast-gate-run.workspace = true
 fast-gate-select.workspace = true
+fast-gate-status.workspace = true
 fast-gate-timings.workspace = true
 rustix.workspace = true
 serde.workspace = true
