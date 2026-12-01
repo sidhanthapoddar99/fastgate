@@ -47,6 +47,7 @@ fn uses_own_tracer(package: Option<&str>, unit: &str) -> bool {
         (package, unit),
         (Some("fast-gate") | None, "integration")
             | (Some("fast-gate-cache") | None, "fast_gate_cache")
+            | (Some("fast-gate-observe") | None, "fast_gate_observe")
     )
 }
 
