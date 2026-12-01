@@ -33,13 +33,20 @@ impl<'a> Catalog<'a> {
         }
     }
 
-    pub(super) fn for_manifest(&mut self, path: &Path) -> (Option<&Graph>, PathBuf) {
+    pub(super) fn for_manifest(
+        &mut self,
+        path: &Path,
+        default_packages: bool,
+    ) -> (Option<&Graph>, PathBuf) {
         let path = self.root.join(path);
         let manifest = path.canonicalize().unwrap_or(path);
-        if let Some(index) = self
+        let cached = self
             .graphs
             .iter()
-            .position(|graph| graph.contains(&manifest))
+            .position(|graph| graph.contains(&manifest));
+        // Cargo supplies the root's default members only for a root-manifest query.
+        if let Some(index) = cached
+            && !(default_packages && self.graphs[index].needs_root_defaults(&manifest))
         {
             return (Some(&self.graphs[index]), manifest);
         }
@@ -50,6 +57,10 @@ impl<'a> Catalog<'a> {
             .read(&manifest)
             .filter(|graph| graph.contains(&manifest))
         {
+            if let Some(index) = cached {
+                self.graphs[index] = graph;
+                return (Some(&self.graphs[index]), manifest);
+            }
             self.graphs.push(graph);
             return (self.graphs.last(), manifest);
         }

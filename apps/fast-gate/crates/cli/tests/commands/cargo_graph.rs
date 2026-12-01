@@ -47,6 +47,33 @@ fn cargo_graph_widens_parts_without_selecting_unrelated_or_opt_in_targets() {
     assert_eq!(targets[2]["reasons"][0]["path"], "provider/Cargo.toml");
 }
 
+#[test]
+fn root_targets_use_workspace_defaults_after_a_member_query() {
+    let sample = workspace();
+    let dir = sample.dir.path();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = ['provider', 'consumer', 'independent']\n\
+         default-members = ['independent']\nresolver = '3'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("fast-gate.toml"),
+        format!("{CONFIG}\n[target.root-defaults]\nrunner = 'rust'\n"),
+    )
+    .unwrap();
+    git(
+        dir,
+        &["commit", "-qm", "root target", "--", "fast-gate.toml", "Cargo.toml"],
+    );
+
+    let (plan, exit) = json(&sample, &["plan", "--changed", "HEAD"]);
+    assert_eq!(exit, 0, "{plan}");
+    let targets = plan["targets"].as_array().unwrap();
+    assert!(targets.iter().any(|target| target["name"] == "dependent"));
+    assert!(targets.iter().all(|target| target["name"] != "root-defaults"), "{plan}");
+}
+
 fn json(sample: &Sample, args: &[&str]) -> (Value, i32) {
     json_with(sample, args, &[LIGHT_JOBS])
 }
