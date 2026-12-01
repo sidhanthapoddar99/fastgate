@@ -91,7 +91,7 @@ fn an_ordinary_hit_reports_its_origin_and_a_sampled_verdict_can_disable_reuse() 
         sampled["cache"][0]["why"]
             .as_str()
             .unwrap()
-            .contains("cache disabled"),
+            .contains("cache is disabled"),
         "{sampled}"
     );
 

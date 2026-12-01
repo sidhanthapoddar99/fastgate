@@ -184,7 +184,7 @@ fn sample(
             .map_err(|why| io::Error::other(why.0))?;
         explain(
             target,
-            &format!("sampled rerun disagreed with run {origin}; cache disabled"),
+            &format!("sampled rerun disagreed with run {origin}. The cache is disabled"),
         );
     } else {
         explain(

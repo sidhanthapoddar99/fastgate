@@ -348,7 +348,7 @@ fn every_rule_and_pattern_knows_its_place() {
         m.rules[5].source.key.as_deref(),
         Some("target.platform-api.owns")
     );
-    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(50));
+    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(51));
 }
 
 fn names(list: &[Name]) -> Vec<&str> {

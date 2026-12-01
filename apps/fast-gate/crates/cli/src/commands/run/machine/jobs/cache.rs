@@ -182,7 +182,7 @@ impl Recording {
                 return match self.results.disable(target) {
                     Ok(()) => (
                         Decision::Unkeyable,
-                        format!("sampled rerun disagreed with run {origin}; cache disabled"),
+                        format!("sampled rerun disagreed with run {origin}. The cache is disabled"),
                     ),
                     Err(_) => (
                         Decision::Unkeyable,
@@ -259,7 +259,7 @@ impl Recording {
                     .remember_trace_gap(&self.selector)
                     .map_err(|why| why.0)?;
                 return Err(format!(
-                    "{}; the next run will use declared inputs",
+                    "{}. The next run will use declared inputs",
                     why.why
                 ));
             }
