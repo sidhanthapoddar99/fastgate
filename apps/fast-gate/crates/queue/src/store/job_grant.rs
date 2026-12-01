@@ -29,7 +29,11 @@ pub(crate) struct CommittedGrant {
 impl CommittedGrant {
     /// Model a lost starter's lock even if another test is between fork and exec.
     pub(super) fn release(self) -> std::io::Result<()> {
-        self.lease.file.unlock()
+        self.lease
+            .lock
+            .expect("a staged lease is locked")
+            .unlock()
+            .map(drop)
     }
 }
 
@@ -131,7 +135,7 @@ impl Store {
         granted.sync()?;
         Ok(LeaseFile {
             path: self.lease_path(run),
-            file: lease.file,
+            file: lease.lock.expect("a staged lease is locked"),
         })
     }
 

@@ -5,6 +5,7 @@ pub mod atomic;
 mod case_key;
 mod fault;
 mod first_use;
+pub mod flock;
 mod home;
 mod layout;
 mod locate;
