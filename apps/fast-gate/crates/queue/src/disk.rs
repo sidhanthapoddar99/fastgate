@@ -147,49 +147,28 @@ impl ProbeSet {
         }
     }
 
-    fn pressure_devices(&self, policy: &Policy, reserves: &DiskReserves) -> BTreeSet<u64> {
-        let Some(reason) = self.blockages_with(std::iter::once(policy), reserves) else {
-            return BTreeSet::new();
-        };
-        if unusable(&reason).is_some() {
-            return BTreeSet::new();
-        }
-        policy
-            .paths
-            .iter()
-            .filter_map(|path| {
-                let reason = self.path_blockage(path, policy.floor, reserves)?;
-                match (reason, self.paths.get(path)) {
-                    (Reason::DiskFloor { .. }, Some(Ok(Some(space)))) => {
-                        Some(space.filesystem_device)
-                    }
-                    _ => None,
-                }
-            })
-            .collect()
-    }
-
-    pub(crate) fn try_incremental_sweep(
-        self,
+    pub(crate) fn incremental_goals(
+        &self,
         policy: &Policy,
         reserves: &DiskReserves,
-        allow_full: bool,
-        observe: impl Fn() -> Self,
-        mut sweep: impl FnMut(BTreeSet<u64>, bool),
-    ) -> Self {
-        let devices = self.pressure_devices(policy, reserves);
-        if devices.is_empty() {
-            return self;
+        enabled: bool,
+    ) -> BTreeMap<u64, crate::builds::sweep::Goal> {
+        let mut goals = BTreeMap::new();
+        if !enabled
+            || self
+                .blockages_with(std::iter::once(policy), reserves)
+                .is_none_or(|reason| unusable(&reason).is_some())
+        {
+            return goals;
         }
-        sweep(devices, false);
-        let fresh = observe();
-        let devices = fresh.pressure_devices(policy, reserves);
-        if allow_full && !devices.is_empty() {
-            sweep(devices, true);
-            observe()
-        } else {
-            fresh
+        for path in &policy.paths {
+            if let Some(Ok(Some(space))) = self.paths.get(path)
+                && let Some(goal) = space.incremental_goal(policy.floor, reserves)
+            {
+                goals.insert(space.filesystem_device, goal);
+            }
         }
+        goals
     }
 
     pub(crate) fn check_with<'a>(
@@ -446,6 +425,23 @@ impl Space {
         })
     }
 
+    fn incremental_goal(
+        &self,
+        floor: Amount,
+        reserves: &DiskReserves,
+    ) -> Option<crate::builds::sweep::Goal> {
+        const MARGIN: u64 = 1 << 30;
+        let floor = floor
+            .of(self.total)
+            .checked_add(reserves.bytes(self.filesystem_device))?;
+        (self.available < floor && floor <= self.user_capacity_ceiling).then_some(
+            crate::builds::sweep::Goal {
+                floor,
+                stop: floor.saturating_add(MARGIN).min(self.user_capacity_ceiling),
+            },
+        )
+    }
+
     fn blocked(self) -> Option<Reason> {
         if self.floor > self.user_capacity_ceiling {
             return Some(Reason::DiskImpossible {
@@ -538,45 +534,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_disk_sweep_rechecks_before_escalating_and_needs_permission_for_full() {
+    fn only_enabled_disk_floor_refusals_get_a_sweep_goal() {
         let path = PathBuf::from("/output");
         let policy = Policy::new(Amount::Count(30), [path.clone()])
             .unwrap()
             .unwrap();
         let reserves = DiskReserves::default();
-        let sample = |available| {
+        let sample = |available, capacity| {
             ProbeSet::fixture([(
                 path.clone(),
                 Ok(Some(Space {
                     path: path.clone(),
                     filesystem_device: 7,
                     total: 100,
-                    user_capacity_ceiling: 100,
+                    user_capacity_ceiling: capacity,
                     available,
                     floor: 30,
                 })),
             )])
         };
-        for (start, after, full, expected) in [
-            (31, 31, true, vec![]),
-            (20, 31, true, vec![false]),
-            (20, 21, false, vec![false]),
-            (20, 21, true, vec![false, true]),
-        ] {
-            let mut phases = Vec::new();
-            let observed = sample(start).try_incremental_sweep(
-                &policy,
-                &reserves,
-                full,
-                || sample(after),
-                |devices, all| {
-                    assert_eq!(devices, [7].into());
-                    phases.push(all);
-                },
-            );
-            assert_eq!(phases, expected);
-            assert_eq!(observed.blocked(&policy).is_none(), after >= 30);
-        }
+        assert!(
+            sample(31, 100)
+                .incremental_goals(&policy, &reserves, true)
+                .is_empty()
+        );
+        assert!(
+            sample(20, 100)
+                .incremental_goals(&policy, &reserves, false)
+                .is_empty()
+        );
+        assert!(
+            sample(20, 25)
+                .incremental_goals(&policy, &reserves, true)
+                .is_empty()
+        );
+        let goals = sample(20, 100).incremental_goals(&policy, &reserves, true);
+        assert_eq!(
+            goals[&7],
+            crate::builds::sweep::Goal {
+                floor: 30,
+                stop: 100
+            }
+        );
     }
 
     #[test]

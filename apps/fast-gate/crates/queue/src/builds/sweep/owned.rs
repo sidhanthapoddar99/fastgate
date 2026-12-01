@@ -1,4 +1,4 @@
-use super::{Options, Report, profiles};
+use super::{Options, Report, profiles, sweep_profile};
 use crate::Store;
 use crate::builds::{disk, tree, writer_retired};
 use std::io;
@@ -46,8 +46,8 @@ fn inspect(
     profiles(
         &target.dir,
         &bucket.join(disk::PAYLOAD),
-        options,
         report,
         true,
+        &mut |dir, path, report| sweep_profile(dir, path, options, report),
     )
 }

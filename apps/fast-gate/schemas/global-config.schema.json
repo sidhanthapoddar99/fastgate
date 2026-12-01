@@ -29,7 +29,7 @@
         "cpu": "25%",
         "memory-floor": "1.5GiB",
         "disk-floor": "5%",
-        "sweep-all-incremental": false,
+        "sweep-all-incremental": true,
         "edit-lane": "15%",
         "starve-after": "10m"
       }
@@ -157,8 +157,8 @@
         },
         "sweep-all-incremental": {
           "type": "boolean",
-          "description": "Clear all incremental state in idle Cargo profiles if dead sessions cannot restore the disk floor.",
-          "default": false
+          "description": "Clear incremental state in idle Cargo profiles when the disk floor would block admission.",
+          "default": true
         },
         "edit-lane": {
           "type": "string",

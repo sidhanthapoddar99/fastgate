@@ -239,16 +239,16 @@ impl Queue {
                 .get()
                 .is_none_or(|time| time.elapsed() >= Duration::from_secs(30))
         {
-            disk = disk.try_incremental_sweep(
+            let goals = disk.incremental_goals(
                 policy,
                 &outside.disk_reserves,
                 self.limits.sweep_all_incremental,
-                observe,
-                |devices, all| {
-                    pending.last_disk_sweep.set(Some(Instant::now()));
-                    self.sweep_for_disk(pending, devices, all);
-                },
             );
+            if !goals.is_empty() {
+                pending.last_disk_sweep.set(Some(Instant::now()));
+                self.sweep_for_disk(pending, goals);
+                disk = observe();
+            }
         }
         Ok((
             disk,
@@ -259,16 +259,15 @@ impl Queue {
     fn sweep_for_disk(
         &self,
         pending: &Pending,
-        devices: std::collections::BTreeSet<u64>,
-        all: bool,
+        goals: std::collections::BTreeMap<u64, crate::builds::sweep::Goal>,
     ) {
         let store = self.store.clone();
         let run = pending.ticket.run.clone();
         let checkout = pending.ticket.who.worktree.clone();
-        let cap = crate::bounded_io::MonotonicDeadline::after(Duration::from_secs(2))
+        let cap = crate::bounded_io::MonotonicDeadline::after(Duration::from_secs(10))
             .expect("bounded Cargo sweep window");
         let result = crate::bounded_io::cache_before(cap, move || {
-            crate::builds::sweep::pressure(&store, &run, &checkout, &devices, all);
+            crate::builds::sweep::pressure(&store, &run, &checkout, &goals);
             Ok(())
         });
         if let Err(error) = result {

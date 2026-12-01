@@ -54,3 +54,22 @@ fn older(krate: &OwnedFd, options: Options, report: &mut Report) -> io::Result<(
 fn session_lock(krate: &OwnedFd, lock: &str) -> io::Result<FileLock> {
     Ok(FileLock::try_exclusive(files::file(krate, lock)?.into())?)
 }
+
+/// The time of the newest completed rustc session, in the compiler's timestamp units.
+pub(super) fn last_built(incremental: &OwnedFd) -> io::Result<Option<u64>> {
+    let mut last = None;
+    for name in files::directories(incremental)? {
+        let krate = files::open_dir(incremental, &name)?;
+        for name in files::directories(&krate)? {
+            if let Some((stamp, _)) = name.to_str().and_then(parse_session) {
+                let session = files::open_dir(&krate, &name)?;
+                if files::file(&session, "dep-graph.bin").is_ok()
+                    && files::file(&session, "work-products.bin").is_ok()
+                {
+                    last = last.max(Some(stamp));
+                }
+            }
+        }
+    }
+    Ok(last)
+}

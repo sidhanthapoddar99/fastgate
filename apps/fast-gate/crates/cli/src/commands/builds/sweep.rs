@@ -8,16 +8,8 @@ pub(super) const DOC: Doc = Doc {
     path: "builds sweep",
     examples: &[
         Example {
-            run: "fast-gate builds sweep",
-            does: "Estimate obsolete incremental state in this checkout",
-        },
-        Example {
-            run: "fast-gate builds sweep --all-incremental --json",
-            does: "Estimate all incremental state in idle profiles",
-        },
-        Example {
-            run: "fast-gate builds sweep --worktrees",
-            does: "Estimate obsolete state in the repository's linked worktrees",
+            run: "fast-gate builds sweep --worktrees --all-incremental --json",
+            does: "Estimate all incremental state in the repository's idle worktree profiles",
         },
         Example {
             run: "fast-gate builds sweep --owned",

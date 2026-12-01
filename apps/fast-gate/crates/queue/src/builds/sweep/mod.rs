@@ -4,6 +4,7 @@ mod files;
 mod owned;
 pub use owned::sweep as sweep_owned;
 mod pressure;
+pub(crate) use pressure::Goal;
 pub use pressure::Receipt;
 pub(crate) use pressure::run as pressure;
 mod sessions;
@@ -120,7 +121,15 @@ pub(crate) fn run_on(
             if devices.is_none_or(|allowed| allowed.contains(&stat.st_dev))
                 && seen.insert((stat.st_dev, stat.st_ino))
             {
-                profiles(&dir, path, options, &mut report, true)?;
+                profiles(
+                    &dir,
+                    path,
+                    &mut report,
+                    true,
+                    &mut |profile, location, report| {
+                        sweep_profile(profile, location, options, report)
+                    },
+                )?;
             }
             Ok(())
         };
@@ -134,9 +143,9 @@ pub(crate) fn run_on(
 fn profiles(
     root: &OwnedFd,
     path: &Path,
-    options: Options,
     report: &mut Report,
     cross: bool,
+    visit: &mut impl FnMut(&OwnedFd, &Path, &mut Report) -> io::Result<()>,
 ) -> io::Result<()> {
     for name in files::directories(root)? {
         let location = path.join(&name);
@@ -147,9 +156,9 @@ fn profiles(
                 .iter()
                 .any(|n| CARGO_LOCKS.iter().any(|lock| n == *lock))
             {
-                profile(&dir, &location, options, report)
+                visit(&dir, &location, report)
             } else if cross {
-                profiles(&dir, &location, options, report, false)
+                profiles(&dir, &location, report, false, visit)
             } else {
                 Ok(())
             }
@@ -161,21 +170,40 @@ fn profiles(
     Ok(())
 }
 
-fn profile(dir: &OwnedFd, path: &Path, options: Options, report: &mut Report) -> io::Result<()> {
-    let _held = lock_profile(dir)?;
-    if files::open_dir(dir, OsStr::new(".fingerprint")).is_err()
-        && files::open_dir(dir, OsStr::new("build")).is_err()
+struct Incremental {
+    _locks: super::tree::CargoLocks,
+    dir: OwnedFd,
+}
+
+const INCREMENTAL: &str = "incremental";
+
+fn incremental(profile: &OwnedFd) -> io::Result<Option<Incremental>> {
+    let locks = lock_profile(profile)?;
+    if files::open_dir(profile, OsStr::new(".fingerprint")).is_err()
+        && files::open_dir(profile, OsStr::new("build")).is_err()
     {
         return Err(io::Error::other("unproved Cargo profile layout"));
     }
-    let name = OsStr::new("incremental");
-    let incremental = match files::open_dir(dir, name) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        result => result?,
+    match files::open_dir(profile, OsStr::new(INCREMENTAL)) {
+        Ok(dir) => Ok(Some(Incremental { _locks: locks, dir })),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn sweep_profile(
+    dir: &OwnedFd,
+    path: &Path,
+    options: Options,
+    report: &mut Report,
+) -> io::Result<()> {
+    let Some(incremental) = incremental(dir)? else {
+        return Ok(());
     };
+    let name = OsStr::new(INCREMENTAL);
     if options.all_incremental {
-        report.candidate(dir, name, &incremental, options)
+        report.candidate(dir, name, &incremental.dir, options)
     } else {
-        sessions::sweep(&incremental, &path.join(name), options, report)
+        sessions::sweep(&incremental.dir, &path.join(name), options, report)
     }
 }

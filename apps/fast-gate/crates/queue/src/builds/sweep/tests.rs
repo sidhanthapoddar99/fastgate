@@ -132,14 +132,56 @@ fn pressure_saves_a_receipt_only_for_completed_removals() {
     let state = crate::builds::fixture_tmpfs();
     let store = crate::Store::at(&state.path().join("queue")).expect("private queue");
     let id = crate::RunId::new("sweep-fixture").expect("run id");
-    let devices = [fs::metadata(&f.root).unwrap().dev()].into();
-    pressure(&store, &id, f.temp.path(), &devices, false);
+    let goals = [(
+        fs::metadata(&f.root).unwrap().dev(),
+        Goal {
+            floor: u64::MAX,
+            stop: u64::MAX,
+        },
+    )]
+    .into();
+    pressure(&store, &id, f.temp.path(), &goals);
     let receipt = Receipt::read(&store).unwrap().unwrap();
     assert_eq!(receipt.run, id.to_string());
     assert_eq!(receipt.removed, 1);
-    assert!(!receipt.all_incremental);
+    assert!(receipt.all_incremental);
     assert!(receipt.reclaimed_bytes > 0);
-    assert!(f.krate.join(CURRENT).is_dir());
-    pressure(&store, &id, f.temp.path(), &devices, false);
+    assert!(!f.profile.join(INCREMENTAL).exists());
+    pressure(&store, &id, f.temp.path(), &goals);
     assert_eq!(Receipt::read(&store).unwrap(), Some(receipt));
+}
+
+#[test]
+fn pressure_clears_the_oldest_profile_first_and_stops_at_the_margin() {
+    let old = Fixture::new();
+    let fresh = Fixture::new();
+    fs::rename(fresh.krate.join(CURRENT), fresh.krate.join("s-z-2-b")).unwrap();
+    // Move into the same proven target directory. Names sort opposite to age.
+    let newer = old.root.join("aaa");
+    fs::rename(fresh.profile, &newer).unwrap();
+    let oldest = old.profile.join(INCREMENTAL);
+    let goals = [(
+        fs::metadata(&old.root).unwrap().dev(),
+        Goal { floor: 5, stop: 10 },
+    )]
+    .into();
+    let report = super::pressure::sweep(old.temp.path(), &goals, &|_| {
+        Ok(if oldest.exists() { 1 } else { 10 })
+    });
+    assert_eq!(report.removed, 1);
+    assert!(!oldest.exists());
+    assert!(newer.join(INCREMENTAL).is_dir());
+}
+
+#[test]
+fn a_recovered_floor_during_inventory_does_not_trigger_cleanup_for_the_margin() {
+    let f = Fixture::new();
+    let goals = [(
+        fs::metadata(&f.root).unwrap().dev(),
+        Goal { floor: 5, stop: 10 },
+    )]
+    .into();
+    let report = super::pressure::sweep(f.temp.path(), &goals, &|_| Ok(5));
+    assert_eq!(report.removed, 0);
+    assert!(f.krate.join(CURRENT).is_dir());
 }

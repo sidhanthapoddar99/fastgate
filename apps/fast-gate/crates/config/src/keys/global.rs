@@ -84,7 +84,7 @@ pub struct Reserve {
     #[serde(default = "default_disk_floor")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
     pub disk_floor: Sourced<String>,
-    /// Clear all incremental state in idle Cargo profiles if dead sessions cannot restore the disk floor.
+    /// Clear incremental state in idle Cargo profiles when the disk floor would block admission.
     #[serde(default = "default_sweep_all_incremental")]
     pub sweep_all_incremental: Sourced<bool>,
     /// The share of fast-gate's budget that only edit-loop runs, a single test or a name
@@ -126,7 +126,7 @@ fn default_disk_floor() -> Sourced<String> {
 }
 
 fn default_sweep_all_incremental() -> Sourced<bool> {
-    Sourced::default_value(false)
+    Sourced::default_value(true)
 }
 
 fn default_edit_lane() -> Sourced<String> {
