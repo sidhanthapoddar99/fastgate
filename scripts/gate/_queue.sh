@@ -106,7 +106,7 @@ fg_gate_cache_requested() {
 
 fg_gate_cache_binary() {
   [[ $FG_GATE_ROUTE == queued ]] || return 1
-  local request="$FG_CTL_QUEUE_SESSION/request" checkout binary enabled git_dir
+  local request="$FG_CTL_QUEUE_SESSION/request" checkout binary enabled git_dir lock
   fg_queue_file "$request" || return 1
   {
     IFS= read -r checkout && IFS= read -r binary && IFS= read -r enabled
@@ -114,7 +114,10 @@ fg_gate_cache_binary() {
   [[ $checkout == "$CTL_ROOT" && $enabled == 1 && $binary == /* && -x $binary ]] &&
     fg_queue_file "$binary" || return 1
   git_dir=$(git rev-parse --absolute-git-dir) || return 1
-  fg_queue_file "$git_dir/ctl-gate.lock" && [[ -r $git_dir/ctl-gate.lock ]] || return 1
+  lock="$git_dir/ctl-gate.lock"
+  # Warm slots can inherit the shared Git directory's group-writable mode.
+  # The adapter checks that this regular file actually carries the exclusive lock.
+  [[ -f $lock && ! -L $lock && -O $lock && -r $lock && -w $lock ]] || return 1
   printf '%s\n' "$binary"
 }
 

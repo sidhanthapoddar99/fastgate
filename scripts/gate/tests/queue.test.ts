@@ -242,6 +242,7 @@ for (const [name, setting, merge, route, record, jqWorks, code, cached] of [
         git init --quiet "$CTL_ROOT"
         mkdir "$FG_CTL_QUEUE_SESSION"
         : > "$CTL_ROOT/.git/ctl-gate.lock"
+        chmod 0664 "$CTL_ROOT/.git/ctl-gate.lock"
         printf '%s\\n%s\\n%s\\n' "$CTL_ROOT" "$CTL_ROOT/cargo" "$5" > "$FG_CTL_QUEUE_SESSION/request"
         if [[ $6 == 0 ]]; then jq() { return 1; }; fi
         cd "$CTL_ROOT"
