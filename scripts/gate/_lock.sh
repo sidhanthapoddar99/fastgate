@@ -100,7 +100,7 @@ gate_lid_reexec() {
   lid_mib=$(test_memory_budget_mib) || exit 1
   how="$(test_memory_budget_words)"
   [[ -n ${TEST_MEMORY:-} ]] || how+=" · --memory or TEST_MEMORY overrides"
-  if ! command -v systemd-run >/dev/null 2>&1 || ! systemd-run --user --scope --quiet -p MemoryMax=1G -- true >/dev/null 2>&1; then
+  if ! command -v systemd-run >/dev/null 2>&1 || ! systemd-run --user --scope --quiet --expand-environment=no -p MemoryMax=1G -- true >/dev/null 2>&1; then
     _gl_say "! no memory lid: systemd-run --user is not available here — the run goes bare"
     export GATE_LID=bare; return 0
   fi

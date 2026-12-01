@@ -63,10 +63,19 @@ fg_queue_verify_inner() {
     fg_queue_unavailable "the enclosing lease's worker limits are invalid"
 }
 
+fg_queue_verify_legacy_lock() {
+  local fd=${FG_CTL_MODE_FD:-} state pid=$BASHPID
+  state=$(fg_queue_state) || fg_queue_unavailable "cannot find the mode interlock"
+  [[ $fd =~ ^[0-9]+$ && /proc/$pid/fd/$fd -ef $state/mode.lock ]] &&
+    awk '$1 == "lock:" && $3 == "FLOCK" && $5 == "WRITE" { found=1 } END { exit !found }' \
+      "/proc/$pid/fdinfo/$fd" ||
+    fg_queue_unavailable "the legacy worker has no inherited exclusive mode lock"
+}
+
 # Called after the worker validates its arguments and resolves TESTING. Returns only when the
 # original worker should continue, either on the template's legacy path or inside its own scope.
 fg_gate_admit() {
-  local name="$1" script="$2" state
+  local name="$1" script="$2"
   shift 2
   FG_GATE_ROUTE=legacy
   if [[ -n ${FG_CTL_QUEUE_SESSION:-} ]]; then
@@ -74,11 +83,13 @@ fg_gate_admit() {
     FG_GATE_ROUTE=queued
     return
   fi
-  [[ -z ${GATE_LID:-} && ${FG_CTL_LEGACY:-} != 1 ]] || return 0
-  state=$(fg_queue_state) || fg_queue_unavailable "cannot find the account's pin directory"
-  [[ -e $state/active || -L $state/active ]] || return 0
+  if [[ ${FG_CTL_LEGACY:-} == 1 ]]; then
+    fg_queue_verify_legacy_lock
+    return
+  fi
+  [[ -z ${GATE_LID:-} ]] || fg_queue_unavailable "the enclosing CTL lid has no mode interlock"
   export FG_CTL_REQUEST_BUILD_JOBS="${TEST_BUILD_JOBS:-}"
-  exec bash "$CTL_ROOT/scripts/gate/queue-run.sh" active "$name" "$CTL_ROOT" -- bash "$script" "$@"
+  exec bash "$CTL_ROOT/scripts/gate/queue-run.sh" auto "$name" "$CTL_ROOT" -- bash "$script" "$@"
 }
 
 fg_gate_worker() {

@@ -20,12 +20,35 @@ fg_queue_legacy_lock() {
   printf '%s\n' "$lock"
 }
 
+# A flock -o parent keeps the lock even though none of its descriptors reaches
+# CTL. Match the held inode in the caller's process tree before joining the lock
+# order. Wait normally for locks held by unrelated processes.
+fg_queue_refuse_outer_lock() {
+  local lock identity major minor inode key pid=$BASHPID
+  lock=$(fg_queue_legacy_lock) || exit 3
+  [[ -f $lock ]] || return 0
+  identity=$(stat -c '%Hd %Ld %i' -- "$lock") || fg_queue_unavailable "cannot identify the legacy heavy lock"
+  read -r major minor inode <<< "$identity"
+  printf -v key '%02x:%02x:%s' "$major" "$minor" "$inode"
+  if ! awk -v key="$key" '$2 == "FLOCK" && $6 == key { seen=1 } END { exit !seen }' /proc/locks; then
+    return 0
+  fi
+  while (( pid > 1 )); do
+    if awk -v key="$key" '$1 == "lock:" && $3 == "FLOCK" && $7 == key { found=1; exit } END { exit !found }' \
+      /proc/"$pid"/fdinfo/* 2>/dev/null; then
+      fg_queue_unavailable "an outer flock holds $lock. Run ctl directly so it can take its own heavy-run lock"
+    fi
+    pid=$(awk '$1 == "PPid:" { print $2 }' "/proc/$pid/status" 2>/dev/null) || break
+  done
+}
+
 fg_queue_legacy_body() {
   local worktree=$1
   shift
   [[ $# -gt 0 && $1 == -- ]] || fg_queue_unavailable "expected -- followed by a legacy command"
   shift
   (( $# )) || fg_queue_unavailable "the legacy job has no command"
+  fg_queue_verify_legacy_lock
   cd -- "$worktree" || fg_queue_unavailable "cannot enter the selected worktree"
   if [[ -z ${GATE_LID:-} ]]; then
     test_settings_prepare

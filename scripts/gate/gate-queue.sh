@@ -11,14 +11,16 @@ usage() { print_help "gate-queue" "run heavy work under the local pin or the leg
   gate-queue trial PIN THREADS MEMORY_MIB [--in CHECKOUT] -- COMMAND [ARG…]
   gate-queue pin LANDED_COMMIT
   gate-queue activate PIN THREADS MEMORY_MIB
-  gate-queue settle RUN
+  gate-queue deactivate
+  gate-queue settle [--not-launched] RUN
   gate-queue status' \
   "run     use the active installed pin. With no activation, use the legacy lock and lid.
 legacy  explicitly run once under the old lock and lid after checking other heavy work is retired.
 trial   use an explicit staged pin and resource profile for a proof. Leaves activation unchanged.
 pin     build and stage the tracked tree of an exact landed main commit.
-activate  the lead selects a verified staged pin and resource profile after the rollout proofs.
-settle  archive an exact run when its terminal receipt survived an interrupted wrapper.
+activate|deactivate  the lead changes the route after the machine drains. Both refuse when a guard is busy.
+settle  archive the exact run after verifying its terminal receipt. For an incomplete receipt,
+        use --not-launched to check the payload marker, queue snapshot and systemd units for that ID.
 status  print the active pin, when set, and any unresolved run IDs." \
   "Workers in a verified enclosing scope reuse it. A red run, interrupt, or unresolved launch never replays automatically."; }
 
@@ -40,7 +42,7 @@ case "$command" in
       if [[ -e $pending || -L $pending ]]; then say "unsettled run: ${pending##*/}"; fi
     done
     exit 0 ;;
-  pin|activate|settle)
+  pin|activate|deactivate|settle)
     [[ -z ${FG_CTL_QUEUE_SESSION:-} && -z ${GATE_LID:-} ]] ||
       fg_queue_unavailable "pin maintenance must run outside enclosing jobs"
     wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
@@ -49,8 +51,11 @@ case "$command" in
       exec bash "$wrapper" legacy "$CTL_ROOT" -- bash "$CTL_ROOT/scripts/gate/queue-pin-stage.sh" "$1"
     fi
     if [[ $command == settle ]]; then
-      [[ $# == 1 ]] || die "settle needs an exact run ID"
-      exec bash "$wrapper" settle "$1"
+      exec bash "$wrapper" settle "$@"
+    fi
+    if [[ $command == deactivate ]]; then
+      [[ $# == 0 ]] || die "deactivate takes no arguments"
+      exec bash "$wrapper" deactivate
     fi
     [[ $# == 3 ]] || die "activate needs a staged pin, threads and memory in MiB"
     exec bash "$wrapper" activate "$@" ;;
@@ -74,6 +79,8 @@ if [[ -n ${FG_CTL_QUEUE_SESSION:-} || -n ${GATE_LID:-} ]]; then
   if [[ -n ${FG_CTL_QUEUE_SESSION:-} ]]; then
     test_settings_prepare
     fg_queue_verify_inner
+  else
+    fg_queue_verify_legacy_lock
   fi
   exec "$@"
 fi
@@ -81,12 +88,5 @@ wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 case "$command" in
   trial) exec bash "$wrapper" trial worker "$worktree" "${pin_args[@]}" -- "$@" ;;
   legacy) exec bash "$wrapper" legacy "$worktree" -- "$@" ;;
-  run)
-    state=$(fg_queue_state) || fg_queue_unavailable "cannot find the account's pin directory"
-    if [[ -e $state/active || -L $state/active ]]; then
-      [[ $worktree == "$CTL_ROOT" ]] ||
-        fg_queue_unavailable "run queued work from its own CTL checkout. Use an explicit trial to qualify another checkout"
-      exec bash "$wrapper" active worker "$worktree" -- "$@"
-    fi
-    exec bash "$wrapper" legacy "$worktree" -- "$@" ;;
+  run) exec bash "$wrapper" auto worker "$worktree" -- "$@" ;;
 esac

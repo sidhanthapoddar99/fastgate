@@ -7,13 +7,18 @@ source "$CTL_ROOT/scripts/gate/_queue-scope.sh"
 
 session=$1 worktree=$2 memory=$3 width=$4 build=$5 tests=$6
 shift 6
-[[ $1 == -- ]] || fg_queue_unavailable "no inner command"
-shift
-[[ $# -gt 0 && $(pwd -P) == "$worktree" && -d $session && ! -L $session && -O $session ]] ||
-  fg_queue_unavailable "the queued worker is not in its registered checkout"
-if ! scope=$(fg_queue_scope "${session##*/}" "$memory" "$width"); then
+[[ -d $session && ! -L $session && -O $session ]] ||
+  fg_queue_unavailable "the queued worker has no owned registration"
+refuse() {
   : > "$session/scope-refused"
-  fg_queue_unavailable "the pinned binary did not place the worker in its exact capped, no-swap scope"
+  fg_queue_unavailable "$1"
+}
+[[ ${1:-} == -- ]] || refuse "no inner command"
+shift
+[[ $# -gt 0 && $(pwd -P) == "$worktree" ]] ||
+  refuse "the queued worker is not in its registered checkout"
+if ! scope=$(fg_queue_scope "${session##*/}" "$memory" "$width"); then
+  refuse "the pinned binary did not place the worker in its exact capped, no-swap scope"
 fi
 (( build <= FASTGATE_LEASE_THREADS )) || build=$FASTGATE_LEASE_THREADS
 (( tests <= FASTGATE_LEASE_THREADS )) || tests=$FASTGATE_LEASE_THREADS

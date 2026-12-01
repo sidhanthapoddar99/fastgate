@@ -7,70 +7,10 @@ source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
+source "$CTL_ROOT/scripts/gate/_queue-receipt.sh"
 
 run_wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 fg_queue_open_state
-
-fg_queue_relay_log() {
-  local receipt=$1 id=$2 home output canonical
-  output=$(jq -er '.exec.output // empty' "$receipt") || return 1
-  home=${FASTGATE_HOME:-${HOME:-${FG_QUEUE_STATE%/.local/state/fast-gate-dev}}/.fastgate}
-  [[ $home == /* ]] || return 1
-  home=$(realpath -e -- "$home") || return 1
-  [[ $output == "$home/queue/v1/output/$id+"*.log && "$output/" != */.cswap/* ]] || return 1
-  canonical=$(realpath -e -- "$output") || return 1
-  [[ $canonical == "$output" ]] && fg_queue_file "$output" || return 1
-  cat -- "$output"
-}
-
-fg_queue_receipt() {
-  local session=$1 id=${1##*/} rc=$2 receipt="$1/exec.json" ended
-  ended=$(jq -er --arg id "$id" 'select(.exec.run == $id) | .exec.ended' "$receipt") ||
-    {
-      jq -r '.diagnostics[]?.rendered // empty' "$receipt" >&2 || true
-      printf '✗ gate queue: run %s has no terminal evidence. Keep its registration until retirement is proved\n' "$id" >&2
-      (( rc == 130 )) && exit 130
-      exit 3
-    }
-  case "$ended" in
-    exited)
-      [[ -f $session/payload-start || -f $session/scope-refused ]] ||
-        fg_queue_unavailable "run $id exited before the wrapper recorded its handoff" ;;
-    not-run)
-      [[ ! -e $session/payload-start && $rc == 3 ]] ||
-        fg_queue_unavailable "run $id supplied contradictory start evidence" ;;
-    cancelled)
-      (( rc == 130 || rc == 3 )) || fg_queue_unavailable "run $id supplied contradictory cancellation evidence" ;;
-    retired)
-      fg_queue_retired_receipt "$receipt" "$rc" ||
-        fg_queue_unavailable "run $id supplied contradictory retirement evidence" ;;
-    *)
-      fg_queue_unavailable "run $id ended as $ended. Confirm retirement before using legacy" ;;
-  esac
-  local settled="$FG_QUEUE_STATE/receipts/$id" exit_code=$rc
-  mv -T -- "$session" "$settled" || fg_queue_unavailable "cannot retain the settled receipt for $id"
-  receipt="$settled/exec.json"
-  say "· gate queue receipt: $receipt" >&2
-  if [[ $ended == exited ]]; then
-    fg_queue_relay_log "$receipt" "$id" ||
-      fg_queue_unavailable "run $id retired but its output could not be relayed"
-    if [[ -f $settled/scope-refused ]]; then
-      fg_queue_unavailable "use ctl gate-queue legacy after checking the machine is drained"
-    fi
-    if (( rc != 130 )); then
-      exit_code=$(jq -er '.exec.exit_code | select(type == "number" and . >= 0 and . <= 255 and floor == .)' "$receipt") ||
-        exit_code=$rc
-      if (( exit_code == 0 )); then
-        jq -e '.exec.exit_code == 0' "$receipt" >/dev/null && (( rc == 0 )) ||
-          fg_queue_unavailable "run $id supplied no passing payload verdict"
-      fi
-    fi
-  elif [[ $ended == retired ]]; then
-    fg_queue_relay_log "$receipt" "$id" || true
-    jq -r '.diagnostics[]?.rendered // empty' "$receipt" >&2
-  fi
-  exit "$exit_code"
-}
 
 fg_queue_run() {
   local route=$1 label=$2 worktree=$3
@@ -99,24 +39,33 @@ fg_queue_run() {
   (( width <= build )) || width=$build
   [[ -n $tests ]] || tests=$width
   [[ $tests =~ ^[1-9][0-9]{0,4}$ ]] || fg_queue_unavailable "RUST_TEST_THREADS must be positive"
-  local session id rc=0
-  session=$(mktemp -d "$FG_QUEUE_STATE/pending/ctl-XXXXXXXX") ||
+  gate_checkout_busy_take "$worktree"
+  local staged session id rc=0 interrupted=0
+  staged=$(mktemp -d "$FG_QUEUE_STATE/ctl-XXXXXXXX") ||
     fg_queue_unavailable "cannot register the queue invocation"
-  id=${session##*/}
-  printf '%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" > "$session/request"
+  id=${staged##*/}
+  session="$FG_QUEUE_STATE/pending/$id"
+  printf '%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" > "$staged/request"
   local -a priority=()
   [[ ${CTL_MERGE:-} != 1 ]] || priority=(--landing)
-  gate_checkout_busy_take "$worktree"
-  "$FG_QUEUE_BINARY" queue exec --json --run "$id" --target "$label" \
-    --threads "1-$width" --memory "${memory}MiB" "${priority[@]}" -- \
-    bash "$CTL_ROOT/scripts/gate/queue-enter.sh" "$session" "$worktree" \
-      "$(( memory * 1048576 ))" "$width" "$build" "$tests" -- "$@" > "$session/exec.json" || rc=$?
+  # Keep the wrapper alive when the foreground process group is interrupted.
+  trap 'interrupted=1' INT
+  : > "$staged/exec.json"
+  mv -T -- "$staged" "$session"
+  if (( interrupted )); then rc=130
+  else
+    "$FG_QUEUE_BINARY" queue exec --json --run "$id" --target "$label" \
+      --threads "1-$width" --memory "${memory}MiB" "${priority[@]}" -- \
+      bash "$CTL_ROOT/scripts/gate/queue-enter.sh" "$session" "$worktree" \
+        "$(( memory * 1048576 ))" "$width" "$build" "$tests" -- "$@" > "$session/exec.json" || rc=$?
+  fi
+  printf '%s\n' "$rc" > "$session/.pin-exit"
+  mv -T -- "$session/.pin-exit" "$session/pin-exit"
   fg_queue_receipt "$session" "$rc"
 }
 
 fg_queue_activate() {
   [[ $# == 3 ]] || fg_queue_unavailable "activate needs a pin, thread ceiling and memory in MiB"
-  fg_queue_require_drained
   fg_queue_profile "$@" || fg_queue_unavailable "the proposed pin and resource profile are invalid"
   local record
   record=$(mktemp "$FG_QUEUE_STATE/.active-XXXXXXXX")
@@ -127,45 +76,85 @@ fg_queue_activate() {
   say "activated $1 at up to $2 threads and $3 MiB"
 }
 
+fg_queue_mode_take() {
+  # Keep the lock through the pin or legacy scope, even if its outer shell exits.
+  exec {mode_fd}>>"$FG_QUEUE_STATE/mode.lock" || fg_queue_unavailable "cannot open the mode interlock"
+  flock "$@" "$mode_fd" || fg_queue_unavailable "the mode interlock is busy"
+}
+
+fg_queue_start_legacy() {
+  local lock
+  fg_queue_require_drained
+  lock=$(fg_queue_legacy_lock) || exit 3
+  export FG_CTL_MODE_FD="$mode_fd"
+  exec flock -x -o "$lock" bash "$run_wrapper" legacy-body "$@"
+}
+
+fg_queue_auto() {
+  local label=$1 worktree=$2
+  shift 2
+  fg_queue_mode_take -s
+  if [[ -e $FG_QUEUE_STATE/active || -L $FG_QUEUE_STATE/active ]]; then
+    [[ $worktree == "$CTL_ROOT" ]] ||
+      fg_queue_unavailable "run queued work from its own CTL checkout. Use an explicit trial to qualify another checkout"
+    fg_queue_run active "$label" "$worktree" "$@"
+  fi
+  exec {mode_fd}>&-
+  fg_queue_mode_take -x
+  # Activation can win while we switch from a shared lock to an exclusive lock.
+  if [[ -e $FG_QUEUE_STATE/active || -L $FG_QUEUE_STATE/active ]]; then
+    exec {mode_fd}>&-
+    exec bash "$run_wrapper" auto "$label" "$worktree" "$@"
+  fi
+  fg_queue_start_legacy "$worktree" "$@"
+}
+
+fg_queue_change_mode() {
+  local action=$1 legacy_lock legacy_fd
+  shift
+  fg_queue_mode_take -n -x
+  fg_queue_require_drained
+  # Check work using the pre-queue guards as well.
+  legacy_lock=$(fg_queue_legacy_lock) || exit 3
+  exec {legacy_fd}>>"$legacy_lock" || fg_queue_unavailable "cannot open the legacy lock"
+  flock -n -x "$legacy_fd" || fg_queue_unavailable "the legacy heavy lock is busy"
+  gate_lock_open
+  flock -n -x "$GATE_LOCK_FD" || fg_queue_unavailable "the legacy gate is busy"
+  if [[ $action == activate ]]; then
+    fg_queue_activate "$@"
+  elif [[ ! -e $FG_QUEUE_STATE/active && ! -L $FG_QUEUE_STATE/active ]]; then
+    say "legacy is the default"
+  else
+    fg_queue_file "$FG_QUEUE_STATE/active" || fg_queue_unavailable "the active pin record is untrusted"
+    rm -- "$FG_QUEUE_STATE/active"
+    say "legacy is the default"
+  fi
+}
+
 case "${1:-}" in
-  active|trial)
-    exec flock -s -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" covered "$@" ;;
-  covered)
+  auto)
     shift
-    fg_queue_run "$@" ;;
+    fg_queue_refuse_outer_lock
+    fg_queue_auto "$@" ;;
+  trial)
+    shift
+    fg_queue_refuse_outer_lock
+    fg_queue_mode_take -s
+    fg_queue_run trial "$@" ;;
   legacy)
     shift
-    exec flock -x -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" legacy-drained "$@" ;;
-  legacy-drained)
-    shift
-    fg_queue_require_drained
-    lock=$(fg_queue_legacy_lock) || exit 3
-    exec flock -x -o "$lock" bash "$run_wrapper" legacy-body "$@" ;;
+    fg_queue_refuse_outer_lock
+    fg_queue_mode_take -x
+    fg_queue_start_legacy "$@" ;;
   legacy-body)
     shift
     fg_queue_legacy_body "$@" ;;
   settle)
     shift
-    exec flock -x -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" settle-locked "$@" ;;
-  settle-locked)
-    shift
-    [[ $# == 1 && $1 =~ ^ctl-[a-zA-Z0-9]{8}$ ]] ||
-      fg_queue_unavailable "settle needs one exact gate queue run ID"
-    session="$FG_QUEUE_STATE/pending/$1"
-    fg_queue_private_dir "$session" && fg_queue_file "$session/exec.json" ||
-      fg_queue_unavailable "run $1 has no owned terminal receipt to settle"
-    rc=$(jq -er '.exit_code | select(type == "number" and . >= 0 and . <= 255 and floor == .)' "$session/exec.json") ||
-      fg_queue_unavailable "run $1 has no verified exit status"
-    fg_queue_receipt "$session" "$rc" ;;
-  activate)
-    shift
-    exec flock -x -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" activate-drained "$@" ;;
-  activate-drained)
-    shift
-    lock=$(fg_queue_legacy_lock) || exit 3
-    exec flock -x -o "$lock" bash "$run_wrapper" activate-locked "$@" ;;
-  activate-locked)
-    shift
-    fg_queue_activate "$@" ;;
+    fg_queue_refuse_outer_lock
+    fg_queue_mode_take -x
+    fg_queue_settle "$@" ;;
+  activate|deactivate)
+    fg_queue_change_mode "$@" ;;
   *) fg_queue_unavailable "invalid wrapper invocation" ;;
 esac
