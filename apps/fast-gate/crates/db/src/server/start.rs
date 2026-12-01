@@ -25,36 +25,82 @@ pub(super) fn start(
     image_id: &str,
     spec: &Spec,
 ) -> fast_gate_diag::Result<()> {
+    start_with_setup(db_dir, dir, identity, image_id, spec, set_up)
+}
+
+fn start_with_setup(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &Identity,
+    image_id: &str,
+    spec: &Spec,
+    setup: impl Fn(&Shard, &str) -> fast_gate_diag::Result<()>,
+) -> fast_gate_diag::Result<()> {
     let tag = home_tag(db_dir);
     remove_old(db_dir, dir, &tag, identity)?;
     let _ = std::fs::remove_file(dir.join("server.json"));
     let password = wire::random_hex(24).map_err(|e| state_error(dir, "given a password", &e))?;
     write_private(&dir.join("password"), password.as_bytes())?;
-    let settings = spec.all_settings();
-    let admission = docker::reserve_memory(&spec.memory, spec.shards)?;
-    let mut shards = Vec::new();
-    for index in 0..spec.shards {
-        let name = format!("{}{tag}-{identity}-{index}", ident::CONTAINER_PREFIX);
-        shards.push(start_shard(
-            &name, &tag, identity, image_id, spec, &settings, &password,
-        )?);
-    }
-    drop(admission);
-    let deadline = Instant::now() + READY_WAIT;
-    for shard in &shards {
-        wait_ready(shard, &password, deadline)?;
-        set_up(shard, &password)?;
-    }
-    let record = Record {
+    let mut record = Record {
         format: RECORD_FORMAT,
         identity: identity.as_str().to_owned(),
         image: spec.image.clone(),
         image_id: image_id.to_owned(),
-        settings,
-        shards,
+        settings: spec.all_settings(),
+        shards: Vec::new(),
     };
-    let json = serde_json::to_vec_pretty(&record).expect("a record serialises");
-    write_private(&dir.join("server.json"), &json)
+    let outcome = (|| {
+        start_shards(&tag, spec, &password, &mut record)?;
+        let deadline = Instant::now() + READY_WAIT;
+        for shard in &record.shards {
+            wait_ready(shard, &password, deadline)?;
+            setup(shard, &password)?;
+        }
+        let json = serde_json::to_vec_pretty(&record).expect("a record serialises");
+        write_private(&dir.join("server.json"), &json)
+    })();
+    outcome.map_err(|mut error| {
+        roll_back(&record, &tag, &mut error);
+        error
+    })
+}
+
+fn roll_back(record: &Record, tag: &str, error: &mut Diagnostic) {
+    // The exclusive server lock still holds. Only this attempt's unpublished IDs are ours.
+    for shard in record.shards.iter().rev() {
+        if let Err(cleanup) = docker::remove(&shard.container_id, tag, &record.identity) {
+            error.notes.push(format!(
+                "could not roll back {}: {cleanup}",
+                shard.container
+            ));
+        }
+    }
+}
+
+fn start_shards(
+    tag: &str,
+    spec: &Spec,
+    password: &str,
+    record: &mut Record,
+) -> fast_gate_diag::Result<()> {
+    let _admission = docker::reserve_memory(&spec.memory, spec.shards)?;
+    for index in 0..spec.shards {
+        let name = format!(
+            "{}{tag}-{}-{index}",
+            ident::CONTAINER_PREFIX,
+            record.identity
+        );
+        record.shards.push(start_shard(
+            &name,
+            tag,
+            &record.identity,
+            &record.image_id,
+            spec,
+            &record.settings,
+            password,
+        )?);
+    }
+    Ok(())
 }
 
 /// This home's containers of this server that Docker no longer runs as recorded, removed by ID
@@ -118,7 +164,7 @@ fn set_up(shard: &Shard, password: &str) -> fast_gate_diag::Result<()> {
 fn start_shard(
     name: &str,
     tag: &str,
-    identity: &Identity,
+    identity: &str,
     image_id: &str,
     spec: &Spec,
     settings: &[String],
@@ -185,7 +231,7 @@ fn random_port() -> fast_gate_diag::Result<u16> {
 fn launch<'a>(
     name: &'a str,
     tag: &'a str,
-    identity: &'a Identity,
+    identity: &'a str,
     image_id: &'a str,
     spec: &'a Spec,
     settings: &'a [String],
@@ -195,7 +241,7 @@ fn launch<'a>(
         name,
         image_id,
         home_label: tag,
-        identity: identity.as_str(),
+        identity,
         port: 0,
         user: USER,
         password,
@@ -212,3 +258,6 @@ fn name_taken(name: &str) -> Box<Diagnostic> {
         format!("a container fast-gate did not make holds the name {name}; it was left alone"),
     ))
 }
+
+#[cfg(test)]
+mod tests;

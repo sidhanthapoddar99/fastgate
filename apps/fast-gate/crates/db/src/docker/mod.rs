@@ -118,7 +118,14 @@ pub fn start(l: &Launch<'_>) -> fast_gate_diag::Result<Result<String, NotStarted
         ));
     }
     let id = stdout(&out);
-    let started = docker(&["start", &id])?;
+    let started = docker(&["start", &id]).map_err(|mut error| {
+        if let Err(cleanup) = remove(&id, l.home_label, l.identity) {
+            error
+                .notes
+                .push(format!("could not roll back {}: {cleanup}", l.name));
+        }
+        error
+    })?;
     if started.status.success() {
         return Ok(Ok(id));
     }
@@ -208,7 +215,7 @@ pub fn remove(id: &str, home_label: &str, identity: &str) -> fast_gate_diag::Res
             ),
         )));
     }
-    let out = docker(&["rm", "-f", id])?;
+    let out = docker(&["rm", "-f", "-v", id])?;
     if inspect(id)?.is_some() {
         return Err(failed(&format!("remove {id}"), &out));
     }
