@@ -42,6 +42,7 @@ selects = ["web-frontend"]
 cwd = "."
 rung = "test"
 runner = "command"
+cache-inputs = "declared"
 command = ["./ctl", "test", "platform-api"]
 selection = "default"
 tier = "heavy"
