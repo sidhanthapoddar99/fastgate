@@ -78,7 +78,16 @@ pub(super) fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<S
     let mut hash = Sha256::new();
     hash.update(meta.mode().to_le_bytes());
     if real != path {
-        hash.update(real.as_os_str().as_encoded_bytes());
+        match real.strip_prefix(root) {
+            Ok(relative) => {
+                hash.update(b"relative\0");
+                hash.update(relative.as_os_str().as_encoded_bytes());
+            }
+            Err(_) => {
+                hash.update(b"absolute\0");
+                hash.update(real.as_os_str().as_encoded_bytes());
+            }
+        }
     }
     hash.update(meta.uid().to_le_bytes());
     hash.update(meta.gid().to_le_bytes());
@@ -88,6 +97,7 @@ pub(super) fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<S
         (InputKind::Executable | InputKind::Content, true, _) if project => {
             content(&mut hash, &real, &revision)?;
         }
+        (InputKind::Metadata, true, _) if project => hash.update(revision.size.to_le_bytes()),
         (InputKind::WorkingDirectory, _, true) | (InputKind::Content, _, true) => {}
         (InputKind::Metadata, _, true) => {}
         (_, true, _) => revision.add_identity(&mut hash),

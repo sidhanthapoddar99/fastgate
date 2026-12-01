@@ -32,6 +32,7 @@ impl Fixture {
     fn selector(&self, tool: &str, environment: &str) -> String {
         self.results.selector(
             self.root.path(),
+            "",
             "t",
             ["/bin/sh", tool],
             [("FLAG".into(), environment.into())],
@@ -57,7 +58,7 @@ impl Fixture {
     fn save(&self, selector: &str, script: &str) {
         let trace = self.run(script).unwrap();
         self.results
-            .remember("t", selector, "first", trace)
+            .remember(self.root.path(), "t", selector, "first", trace)
             .unwrap();
     }
 
@@ -126,4 +127,58 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
         fixture.lookup(&fixture.selector("tool 2", "before"), 0),
         Lookup::Disabled
     ));
+}
+
+#[test]
+fn a_traced_pass_checks_the_consuming_checkout() {
+    if !fast_gate_observe::tracer_supported().unwrap_or(false) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let other = tempfile::tempdir().unwrap();
+    for root in [fixture.root.path(), other.path()] {
+        fs::write(root.join("input"), "first data").unwrap();
+        std::os::unix::fs::symlink("input", root.join("link")).unwrap();
+    }
+    let selector = |root: &Path| {
+        fixture.results.selector(
+            root,
+            "",
+            "t",
+            [root.join("script").into_os_string()],
+            [(
+                "PATH".into(),
+                std::env::join_paths([root.join("bin"), "/usr/bin".into()]).unwrap(),
+            )],
+        )
+    };
+    fixture.save(
+        &selector(fixture.root.path()),
+        "/usr/bin/cat link; /usr/bin/test -f input; test ! -e missing",
+    );
+    let lookup = || {
+        fixture
+            .results
+            .lookup(other.path(), "t", &selector(other.path()), SampleRate(0))
+    };
+    assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
+    fs::write(other.path().join("input"), "later data").unwrap();
+    assert!(matches!(lookup(), Lookup::Miss(_)));
+    fs::write(other.path().join("input"), "first data").unwrap();
+    assert!(matches!(lookup(), Lookup::Hit(_)));
+    fs::write(other.path().join("missing"), "").unwrap();
+    assert!(matches!(lookup(), Lookup::Miss(_)));
+}
+
+#[test]
+fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let similar = OsString::from(format!("{}-outside/bin", root.display()));
+    let key = |project, path: &OsStr| fixture.results.selector(root, project, "t", [path], []);
+    assert_ne!(key("web/", &similar), key("api/", &similar));
+    assert_ne!(
+        key("web/", &similar),
+        key("web/", root.join("bin").as_os_str())
+    );
 }

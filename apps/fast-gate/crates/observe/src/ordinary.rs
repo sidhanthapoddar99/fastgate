@@ -16,7 +16,7 @@ use std::{
 mod fingerprint;
 use fingerprint::{Snapshot, capture};
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct InputStamp {
     path: PathBuf,
     kind: InputKind,
@@ -24,6 +24,14 @@ pub struct InputStamp {
 }
 
 impl InputStamp {
+    /// Keep checkout paths relative so a pass can be checked in the consuming worktree.
+    pub fn relative_to(mut self, root: &Path) -> Self {
+        if let Ok(relative) = self.path.strip_prefix(root) {
+            self.path = relative.to_owned();
+        }
+        self
+    }
+
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
@@ -143,7 +151,7 @@ pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool 
     !inputs.is_empty()
         && inputs.iter().all(|input| {
             Instant::now() < until
-                && capture(&root, &input.path, input.kind)
+                && capture(&root, &root.join(&input.path), input.kind)
                     .is_ok_and(|current| current.digest == input.digest)
         })
 }

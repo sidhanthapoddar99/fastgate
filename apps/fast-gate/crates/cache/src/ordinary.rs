@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod recipe;
+
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -75,7 +77,7 @@ impl Results {
         let (directory, _) = home
             .cache_dir(CacheShare::Results, project)
             .map_err(unavailable)?;
-        let folder = directory.join("ordinary-v1");
+        let folder = directory.join("ordinary-v2");
         let _ = entry_dir(&folder).map_err(unavailable)?;
         Ok(Self {
             folder,
@@ -88,22 +90,23 @@ impl Results {
     pub fn selector(
         &self,
         root: &Path,
+        project_path: &str,
         target: &str,
         recipe: impl IntoIterator<Item = impl AsRef<OsStr>>,
         environment: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> String {
         let mut hash = Sha256::new();
         feed(&mut hash, b"engine", &self.engine);
-        feed(&mut hash, b"root", root.as_os_str().as_encoded_bytes());
+        feed(&mut hash, b"project path", project_path.as_bytes());
         feed(&mut hash, b"target", target.as_bytes());
         for value in recipe {
-            feed(&mut hash, b"argument", value.as_ref().as_encoded_bytes());
+            recipe::value(&mut hash, b"argument", value.as_ref(), root);
         }
         let mut environment: Vec<_> = environment.into_iter().collect();
         environment.sort_unstable();
         for (name, value) in environment {
             feed(&mut hash, b"env name", name.as_encoded_bytes());
-            feed(&mut hash, b"env value", value.as_encoded_bytes());
+            recipe::value(&mut hash, b"env value", &value, root);
         }
         hex(&self.keys.for_result(&hash.finalize().into()))
     }
@@ -176,6 +179,7 @@ impl Results {
 
     pub fn remember(
         &self,
+        root: &Path,
         target: &str,
         selector: &str,
         run_id: &str,
@@ -187,6 +191,11 @@ impl Results {
         if inputs.is_empty() {
             return Err(Unkeyable("the trace contained no inputs".into()));
         }
+        let physical = root.canonicalize().map_err(unavailable)?;
+        let inputs = inputs
+            .into_iter()
+            .map(|input| input.relative_to(root).relative_to(&physical))
+            .collect();
         let data = serde_json::to_vec(&Receipt {
             selector: selector.into(),
             run_id: run_id.into(),

@@ -75,9 +75,11 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
     let rate = sample_rate()?;
     let results =
         Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
+    let repo = fast_gate_git::Repo::open(&loaded.root).map_err(|why| why.cause)?;
     let settings = format!("{run:?}");
     let traced = results.selector(
         &loaded.root,
+        &repo.prefix,
         target,
         ["traced", &settings],
         environment.clone(),
@@ -87,8 +89,13 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             || results.trace_incomplete(&traced)
         {
             let declared = Declared::start(loaded, target, &environment).map_err(|why| why.0)?;
-            let selector =
-                results.selector(&loaded.root, target, ["declared", &settings], environment);
+            let selector = results.selector(
+                &loaded.root,
+                &repo.prefix,
+                target,
+                ["declared", &settings],
+                environment,
+            );
             let lookup = results.lookup_declared(target, &selector, rate, declared.inputs());
             (selector, Some(declared), lookup)
         } else {
@@ -238,7 +245,7 @@ impl Recording {
             .as_str()
             .unwrap_or(work.run_id);
         self.results
-            .remember(target, &self.selector, id, inputs)
+            .remember(&work.loaded.root, target, &self.selector, id, inputs)
             .map_err(|why| why.0)
     }
     fn traced_inputs(

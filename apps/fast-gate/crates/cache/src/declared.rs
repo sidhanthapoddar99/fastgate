@@ -55,15 +55,27 @@ pub fn collect(request: &Request<'_>, until: Instant) -> Result<Vec<InputStamp>,
                 .map(|path| (path, InputKind::Content)),
         )
         .chain(tools(request)?);
-    inputs
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|(path, kind)| {
-            probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
-            declared_input(&root, path, kind)
-                .map_err(|_| refusal("a declared input could not be fingerprinted"))
-        })
-        .collect()
+    snapshot(inputs, request.root, &root, until)
+}
+
+fn snapshot(
+    inputs: impl Iterator<Item = (PathBuf, InputKind)>,
+    requested_root: &Path,
+    root: &Path,
+    until: Instant,
+) -> Result<Vec<InputStamp>, Unkeyable> {
+    let mut stamps = BTreeSet::new();
+    for (path, kind) in inputs.collect::<BTreeSet<_>>() {
+        probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
+        let path = match path.strip_prefix(requested_root) {
+            Ok(relative) => root.join(relative),
+            Err(_) => path,
+        };
+        let stamp = declared_input(root, path, kind)
+            .map_err(|_| refusal("a declared input could not be fingerprinted"))?;
+        stamps.insert(stamp.relative_to(root));
+    }
+    Ok(stamps.into_iter().collect())
 }
 
 fn settings(path: &Path) -> bool {

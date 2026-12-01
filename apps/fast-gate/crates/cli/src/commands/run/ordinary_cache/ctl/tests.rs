@@ -30,7 +30,7 @@ fn disagrees(script: &str, check_status: impl FnOnce(ExitStatus)) {
     std::fs::write(&path, "stable").unwrap();
     let input = declared_input(source.path(), path, InputKind::Content).unwrap();
     results
-        .remember("test", "selector", "previous", vec![input])
+        .remember(source.path(), "test", "selector", "previous", vec![input])
         .unwrap();
     let lookup = |results: &Results, rate| {
         results.lookup(
