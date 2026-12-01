@@ -301,6 +301,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 )?)
             }
             None => {
+                let _pressure = fast_gate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| cache::notes(args, &picked, &loaded.config.runs))
                     .unwrap_or_default();
@@ -618,7 +619,13 @@ fn targets(
     if part.is_none()
         && !matches!(run.staging, Some(session::Staging::Produce { .. }))
         && keys.is_some()
-        && let Err(d) = record::record(run.home, run.project, at, (run.run_id, run.started), &report)
+        && let Err(d) = record::record(
+            run.home,
+            run.project,
+            at,
+            (run.run_id, run.started),
+            &report,
+        )
     {
         diags.push(warn(d));
     }

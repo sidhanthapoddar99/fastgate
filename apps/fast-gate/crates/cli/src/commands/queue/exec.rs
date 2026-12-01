@@ -82,7 +82,7 @@ struct Report {
 }
 
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (_home, mut queue, mut warnings) = open()?;
+    let (home, mut queue, mut warnings) = open()?;
     let project = project(&queue, m, &mut warnings)?;
     let request = request(&project, m)?;
     let cwd = std::env::current_dir().map_err(|error| {
@@ -97,6 +97,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     queue.disk_paths.push(cwd);
     let (wait, memory_wait) =
         queue.prepare_exec(m.get_flag("no-wait"), fast_gate_config::DEFAULT_TIMEOUT)?;
+    let _pressure = fast_gate_queue::pressure::record(&queue, &home);
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
     let run = request.run.clone();
     let mut lease = queue
