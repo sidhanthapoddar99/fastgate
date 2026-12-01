@@ -314,6 +314,30 @@ fn agent_guide_matches_the_installed_catalog_and_schema() {
 }
 
 #[test]
+fn skill_run_conflicts_are_usage_errors_without_run_output() {
+    let sample = Sample::new();
+    for args in [
+        ["--skill", "run"].as_slice(),
+        &["--skill", "run", "--events"],
+    ] {
+        let out = sample.run(args);
+        assert_eq!(code(&out), 2, "{args:?}");
+        assert!(out.stdout.is_empty(), "{}", common::stdout(&out));
+        assert!(common::stderr(&out).contains("error[FG1001]: --skill takes no subcommand"));
+    }
+    let (doc, out) = sample.json(&["--skill", "run"]);
+    assert_eq!(code(&out), 2);
+    assert_eq!(doc["command"], "skill");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG1001");
+    for field in ["event", "verdict", "next_action", "log"] {
+        assert!(doc.get(field).is_none(), "{doc:#}");
+    }
+    let out = sample.run(&["--skill", "run", "--events", "--not-a-flag"]);
+    assert_eq!(code(&out), 2);
+    assert!(out.stdout.is_empty(), "{}", common::stdout(&out));
+}
+
+#[test]
 fn version_is_a_document_in_every_spelling() {
     let s = Sample::new();
     let (printed, out) = s.json(&["schema", "version"]);

@@ -147,6 +147,14 @@ fn invoke(
     match root.clone().try_get_matches_from(args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
+            if m.get_flag(skill::NAME) {
+                panic::set_json(json);
+                return emit::result(
+                    json,
+                    skill::NAME,
+                    skill::run(&root, m.subcommand().is_some()),
+                );
+            }
             let run = m.subcommand_matches("run");
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             if let (Some(run), None) = (run, &run_worker) {
@@ -158,7 +166,11 @@ fn invoke(
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
-            let json = parse_mode(&e, &path, &words, stream);
+            let json = if path::root_flag_in_args(&root, &words, "--skill") {
+                panic::json()
+            } else {
+                parse_mode(&e, &path, &words, stream)
+            };
             parse_error(&root, &e, &path, &words, json)
         }
     }
@@ -225,13 +237,6 @@ fn dispatch(
     address: Option<&events::worker::Address>,
     stream: Option<&Foreground>,
 ) -> Printed {
-    if m.get_flag(skill::NAME) {
-        return emit::result(
-            json,
-            skill::NAME,
-            skill::run(root, m.subcommand().is_some()),
-        );
-    }
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
     };
