@@ -135,6 +135,26 @@ fn a_child_inside_its_live_parents_grant_names_that_parent() {
 }
 
 #[test]
+fn the_machine_charge_and_the_child_ledger_agree_that_a_later_parent_holds_nothing() {
+    let outer = parent();
+    let inner = child(&outer, "inner", 3, 2, 4);
+    let mut late = child(&outer, "late", 3, 2, 4);
+    late.seq = outer.seq;
+    let leases = [
+        live(outer.clone(), 4),
+        live(inner.clone(), 2),
+        live(late.clone(), 2),
+    ];
+    let mut ledger = super::super::child::Children::default();
+    ledger.take(&outer, 4, 8);
+    assert!(!crate::schedule::machine_charge(&inner, &leases));
+    assert!(!ledger.charges_machine(&inner));
+    assert!(crate::schedule::holding_parent(&late, &leases).is_none());
+    assert!(crate::schedule::machine_charge(&late, &leases));
+    assert!(ledger.charges_machine(&late));
+}
+
+#[test]
 fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
     let mut outer = parent();
     outer.ask.memory = 4 * GIB;

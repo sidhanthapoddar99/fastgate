@@ -8,7 +8,7 @@ use fast_gate_status::{Analytics, ProjectStats, WorktreeBuild};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Row};
+use ratatui::widgets::{Cell, Paragraph, Row};
 
 fn projects(app: &App) -> Vec<&ProjectStats> {
     app.status
@@ -40,38 +40,66 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(a) = widgets::part(f, inner, &s.analytics, t) else {
         return;
     };
-    let rows: Vec<Row> = projects(app).iter().map(|p| project_row(p, app)).collect();
+    projects_table(f, inner, app);
+    let inner = card(f, bottom, "Build disk by worktree", t);
+    builds(f, inner, a, app);
+}
+
+const HEADER: [&str; 9] = [
+    "project",
+    "runs",
+    "pass/fail",
+    "median",
+    "trend",
+    "hits",
+    "saved",
+    "CPU",
+    "memory",
+];
+
+const WIDTHS: [Constraint; 9] = [
+    Constraint::Max(24),
+    Constraint::Length(4),
+    Constraint::Length(9),
+    Constraint::Length(7),
+    Constraint::Length(12),
+    Constraint::Length(7),
+    Constraint::Length(7),
+    Constraint::Length(7),
+    Constraint::Length(9),
+];
+
+/// The projects' table, and under it a line for each project whose runs other projects' runs
+/// hold, in the Machine page's words, because the CPU and memory cells have no room to say where.
+fn projects_table(f: &mut Frame, area: Rect, app: &App) {
+    let t = &app.theme;
+    let shown = projects(app);
+    let notes: Vec<Line> = shown
+        .iter()
+        .filter_map(|p| elsewhere_line(p, app))
+        .collect();
+    let below = u16::try_from(notes.len()).unwrap_or(u16::MAX);
+    let [table, below] =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(below)]).areas(area);
     widgets::table(
         f,
-        inner,
-        &[
-            "project",
-            "runs",
-            "pass/fail",
-            "median",
-            "trend",
-            "hits",
-            "saved",
-            "CPU",
-            "memory",
-        ],
-        &[
-            Constraint::Max(24),
-            Constraint::Length(4),
-            Constraint::Length(9),
-            Constraint::Length(7),
-            Constraint::Length(12),
-            Constraint::Length(7),
-            Constraint::Length(7),
-            Constraint::Length(7),
-            Constraint::Length(9),
-        ],
-        rows,
+        table,
+        &HEADER,
+        &WIDTHS,
+        shown.iter().map(|p| project_row(p, app)).collect(),
         Some(app.selected()),
         t,
     );
-    let inner = card(f, bottom, "Build disk by worktree", t);
-    builds(f, inner, a, app);
+    if !notes.is_empty() {
+        f.render_widget(Paragraph::new(notes), below);
+    }
+}
+
+/// Where a project's use is measured when other projects' runs hold some of its runs.
+fn elsewhere_line(p: &ProjectStats, app: &App) -> Option<Line<'static>> {
+    let elsewhere = fmt::elsewhere(p.charged_runs, &p.counted_in)?;
+    let text = format!("{:<24}{}", fmt::fit(&p.project, 23), elsewhere.text);
+    Some(Line::styled(text, app.theme.s_dim()))
 }
 
 fn builds(f: &mut Frame, area: Rect, a: &Analytics, app: &App) {
@@ -159,6 +187,16 @@ fn project_row(p: &ProjectStats, app: &App) -> Row<'static> {
         .map(|ms| Some(*ms as f64))
         .collect();
     let top = p.run_ms.iter().copied().max().unwrap_or(0) as f64;
+    // Every live run inside other projects' runs: its use is there, as the line below the table
+    // says, never a measured 0.
+    let (cpu, memory) = if fmt::elsewhere(p.charged_runs, &p.counted_in).is_some_and(|e| e.all) {
+        ("inside".to_owned(), "inside".to_owned())
+    } else {
+        (
+            fmt::known(p.cpu_threads, fmt::threads),
+            fmt::known(p.memory, fmt::bytes),
+        )
+    };
     Row::new(vec![
         Cell::from(p.project.clone()),
         Cell::from(p.runs.to_string()),
@@ -172,8 +210,8 @@ fn project_row(p: &ProjectStats, app: &App) -> Row<'static> {
         // Hits are counted over all time, so a project with no recent run still shows its own.
         cell(fmt::known(p.cache_hits, |n| n.to_string()), t),
         cell(fmt::known(p.saved_ms, fmt::duration), t),
-        cell(fmt::known(p.cpu_threads, fmt::threads), t),
-        cell(fmt::known(p.memory, fmt::bytes), t),
+        cell(cpu, t),
+        cell(memory, t),
     ])
 }
 

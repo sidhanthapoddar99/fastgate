@@ -61,18 +61,10 @@ pub(crate) fn machine_charge(ticket: &Ticket, live: &[Live]) -> bool {
 /// The live lease whose grant holds `ticket`: its exact allocation parent, registered before it,
 /// holding a lease that is more than claims. A run it holds is not charged to the machine again.
 pub(crate) fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'a Live> {
-    let parent = ticket
-        .allocation_parent()
-        .filter(|parent| parent.seq < ticket.seq)?;
+    let parent = ticket.earlier_allocation_parent()?;
     live.iter().find(|lease| {
         !lease.lease.ticket.ask.claims_only() && lease.lease.ticket.registration() == *parent
     })
-}
-
-fn unbacked(ticket: &Ticket, present: impl FnOnce(&Registration) -> bool) -> bool {
-    ticket
-        .allocation_parent()
-        .is_none_or(|parent| parent.seq >= ticket.seq || !present(parent))
 }
 
 /// A waiting ticket, the hold on it if there is one, the limits of its bounds as read now, and its

@@ -343,7 +343,9 @@
     "cache_hits": 61,
     "saved_ms": 5730000,
     "cpu_threads": null,
-    "memory": null
+    "memory": null,
+    "charged_runs": 1,
+    "counted_in": []
    },
    {
     "project": "studio-3c1d2e4f5a6b",
@@ -362,7 +364,9 @@
     "cache_hits": null,
     "saved_ms": null,
     "cpu_threads": 7.6,
-    "memory": 9663676416
+    "memory": 9663676416,
+    "charged_runs": 1,
+    "counted_in": []
    }
   ],
   "builds": {

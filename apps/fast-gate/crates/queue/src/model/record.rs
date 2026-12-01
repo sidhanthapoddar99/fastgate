@@ -329,6 +329,14 @@ impl Ticket {
         self.parent.as_ref().filter(|_| !self.ask.claims_only())
     }
 
+    /// The allocation parent, when it was registered before this ticket, as a parent must be. A
+    /// parent at or after its child is out of order, so its grant holds nothing of this ticket's.
+    /// Every caller that asks whether a grant holds this ticket uses this one rule.
+    pub(crate) fn earlier_allocation_parent(&self) -> Option<&Registration> {
+        self.allocation_parent()
+            .filter(|parent| parent.seq < self.seq)
+    }
+
     pub(crate) fn supplemental_parent(&self) -> Option<&Registration> {
         self.parent.as_ref().filter(|_| self.ask.claims_only())
     }

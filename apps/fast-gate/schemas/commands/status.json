@@ -1038,7 +1038,9 @@
         "cache_hits",
         "saved_ms",
         "cpu_threads",
-        "memory"
+        "memory",
+        "charged_runs",
+        "counted_in"
       ],
       "properties": {
         "project": {
@@ -1116,6 +1118,18 @@
               "type": "null"
             }
           ]
+        },
+        "charged_runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From the share: how many of its live runs hold a grant of their own."
+        },
+        "counted_in": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "From the share: the other projects whose runs hold some of its live runs and measure their use. While it has live runs and none holds its own grant, cpu_threads and memory are null."
         }
       }
     },

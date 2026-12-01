@@ -463,3 +463,37 @@ fn a_run_inside_another_run_names_that_runs_project_on_the_queue_page() {
     let text = screen(&a, W, H);
     assert!(text.contains("· inside parent-a's run"), "{text}");
 }
+
+#[test]
+fn analytics_says_where_a_nested_projects_use_is_as_the_machine_page_does() {
+    let mut status = fixture();
+    let fast_gate_status::Part::Read(analytics) = &mut status.analytics else {
+        panic!("the fixture's analytics are read");
+    };
+    let parent = analytics.projects[0].project.clone();
+    let mut nested = analytics.projects[1].clone();
+    nested.project = "nested-b".into();
+    (nested.cache_hits, nested.saved_ms) = (Some(3), Some(60_000));
+    (nested.cpu_threads, nested.memory) = (None, None);
+    (nested.charged_runs, nested.counted_in) = (0, vec![parent.clone()]);
+    let mut both = nested.clone();
+    both.project = "both-c".into();
+    both.charged_runs = 1;
+    analytics.projects.extend([nested, both]);
+    let mut a = app(status);
+    a.page = Page::Analytics;
+    let text = screen(&a, W, H);
+    let row = text
+        .lines()
+        .find(|l| l.contains("nested-b") && !l.contains("granted"))
+        .unwrap_or_else(|| panic!("nested-b's row in\n{text}"));
+    assert_eq!(row.matches("inside").count(), 2, "{row}");
+    let both = text
+        .lines()
+        .find(|l| l.contains("both-c") && !l.contains("more"))
+        .unwrap_or_else(|| panic!("both-c's row in\n{text}"));
+    assert_eq!(both.matches("unknown").count(), 2, "{both}");
+    let all = format!("nested-b                granted and measured inside {parent}'s run");
+    let some = format!("both-c                  and more inside {parent}'s run");
+    assert!(text.contains(&all) && text.contains(&some), "{text}");
+}

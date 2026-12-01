@@ -33,6 +33,10 @@ pub struct ProjectStats {
     /// Its runs' CPU and memory now, from the share.
     pub cpu_threads: Option<f64>,
     pub memory: Option<u64>,
+    /// From the share, as its row says them: how many of its live runs hold a grant of their own,
+    /// and the other projects whose runs hold the rest and measure their use.
+    pub charged_runs: u32,
+    pub counted_in: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

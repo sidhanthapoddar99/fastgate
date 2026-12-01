@@ -78,10 +78,10 @@ fn share_lines(share: &Share, app: &App) -> Vec<Line<'static>> {
 fn project_lines(p: &ShareRow, app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
     let runs = fmt::count(p.runs, "run");
-    let inside = (!p.counted_in.is_empty()).then(|| inside(&p.counted_in));
     let name = Span::styled(format!("{:<24}", fmt::fit(&p.project, 23)), t.s_text());
-    if let Some(inside) = inside.as_ref().filter(|_| p.charged_runs == 0) {
-        let detail = format!("{runs} · granted and measured {inside}");
+    let elsewhere = fmt::elsewhere(p.charged_runs, &p.counted_in);
+    if let Some(all) = elsewhere.as_ref().filter(|e| e.all) {
+        let detail = format!("{runs} · {}", all.text);
         return vec![Line::from(vec![name, Span::styled(detail, t.s_dim())])];
     }
     let using = match (p.cpu_threads, p.memory) {
@@ -98,20 +98,10 @@ fn project_lines(p: &ShareRow, app: &App) -> Vec<Line<'static>> {
         fmt::bytes(p.memory_granted),
     );
     let mut lines = vec![Line::from(vec![name, Span::styled(detail, t.s_dim())])];
-    if let Some(inside) = inside {
-        lines.push(Line::styled(
-            format!("{:<24}and more {inside}", ""),
-            t.s_dim(),
-        ));
+    if let Some(some) = elsewhere {
+        lines.push(Line::styled(format!("{:<24}{}", "", some.text), t.s_dim()));
     }
     lines
-}
-
-/// Where use measured in other projects' runs is: "inside a's run", "inside a's and b's runs".
-fn inside(projects: &[String]) -> String {
-    let names: Vec<String> = projects.iter().map(|p| format!("{p}'s")).collect();
-    let runs = if projects.len() == 1 { "run" } else { "runs" };
-    format!("inside {} {runs}", names.join(" and "))
 }
 
 fn machine_lines(m: &Machine, s: &Status, app: &App) -> Vec<Line<'static>> {
