@@ -35,6 +35,9 @@ pub struct Pressure {
 /// fast-gate's own use: the sum over its running runs' slices.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Share {
+    /// Read with the queue, on its clock.
+    #[serde(flatten)]
+    pub clock: crate::doc::Clock,
     /// Runs that hold a lease.
     pub runs: u32,
     /// Runs whose slice could not be measured, the unreadable leases included. While any is, the
@@ -43,6 +46,8 @@ pub struct Share {
     /// Leases the queue holds but could not read. Their project and use are unknown, so while
     /// any is, every project's use is unknown too.
     pub unreadable_leases: u32,
+    /// The grants admission charges to the machine for these runs. A run inside a live parent's
+    /// grant is left out, because the parent's grant already holds it.
     pub threads_granted: u32,
     pub memory_granted: u64,
     /// The CPU every run kept busy, in threads; `None` while a run is unmeasured.

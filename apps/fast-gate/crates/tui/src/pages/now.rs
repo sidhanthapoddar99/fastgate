@@ -24,7 +24,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     .areas(area);
     let inner = card(f, top, "Machine", t);
     widgets::text(f, inner, summary(app));
-    let inner = card(f, runs, "Running and waiting", t);
+    let clock = fmt::clock_note(s.queue.read().map(|q| &q.clock), app.now_ms);
+    let inner = card(f, runs, &format!("Running and waiting{clock}"), t);
     if widgets::part(f, inner, &s.queue, t).is_some() {
         table(f, inner, app);
     }

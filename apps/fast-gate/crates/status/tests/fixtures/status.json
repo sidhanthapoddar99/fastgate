@@ -24,6 +24,8 @@
  },
  "queue": {
   "state": "read",
+  "read_at_ms": 1764590399000,
+  "every_ms": 2000,
   "containment": "systemd",
   "budget": {
    "threads": 24,
@@ -50,6 +52,7 @@
     "usual_ms": 180000,
     "pid": 41230,
     "holder_alive": true,
+    "charged": true,
     "note": null
    },
    {
@@ -67,6 +70,7 @@
     "usual_ms": null,
     "pid": 41980,
     "holder_alive": true,
+    "charged": true,
     "note": null
    }
   ],
@@ -111,6 +115,8 @@
  },
  "share": {
   "state": "read",
+  "read_at_ms": 1764590399000,
+  "every_ms": 2000,
   "runs": 2,
   "unmeasured": 1,
   "unreadable_leases": 0,

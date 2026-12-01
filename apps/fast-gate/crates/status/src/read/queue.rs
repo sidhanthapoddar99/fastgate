@@ -1,11 +1,21 @@
 //! The queue and fast-gate's share, read without the admission lock.
 
 use super::count;
-use crate::doc::{Budget, Damaged, Part, QueueView, Running, Share, ShareRow, Waiting};
+use crate::doc::{Budget, Clock, Damaged, Part, QueueView, Running, Share, ShareRow, Waiting};
 use fast_gate_queue::view::{Containment, Snapshot};
 use fast_gate_queue::{Class, CpuWindow, DiskProbes, Limits, Priority, Queue, Store};
 use std::collections::BTreeMap;
 use std::path::Path;
+
+/// A live view reads the queue at every tick, about once a second, while it holds at most this
+/// many entries, running, waiting and damaged together, and every [`BUSY_EVERY_MS`] above that.
+/// Measured on an optimised build: with 9 entries the whole view cost 1.09 % of a core at one
+/// read a second and 0.67 % at one every 2 s; with 6 entries at one a second, 0.5 to 0.6 %.
+pub const BUSY_ABOVE: usize = 6;
+/// The clock of a queue with few entries: every tick.
+pub const EVERY_MS: u64 = 1_000;
+/// The clock of a queue with more than [`BUSY_ABOVE`] entries.
+pub const BUSY_EVERY_MS: u64 = 2_000;
 
 /// The queue in the home at `home`, kept open between ticks. It is opened again when the folder
 /// it pinned was replaced, because a stale handle would read a queue nobody uses.
@@ -17,20 +27,30 @@ pub struct QueueReader {
 }
 
 /// What one look at the queue gives: the queue, the share, and the machine's busy threads.
+#[derive(Clone)]
 pub struct Look {
     pub queue: Part<QueueView>,
     pub share: Part<Share>,
     pub busy_threads: Result<f64, String>,
 }
 
+impl Look {
+    /// How often the queue should be read next: [`EVERY_MS`] unless it was read and holds many
+    /// entries.
+    pub fn every_ms(&self) -> u64 {
+        self.queue.read().map_or(EVERY_MS, |q| q.clock.every_ms)
+    }
+}
+
 impl QueueReader {
-    /// Reads the queue. `usual` gives a target's median time, by project and target.
+    /// Reads the queue at `at_ms`. `usual` gives a target's median time, by project and target.
     pub fn look(
         &mut self,
         queue_dir: &Path,
         limits: &Limits,
         window: &mut CpuWindow,
         usual: &dyn Fn(&str, &str) -> Option<u64>,
+        at_ms: u64,
     ) -> Look {
         let snapshot = match open(&mut self.queue, queue_dir, limits) {
             Ok(Some(queue)) => queue
@@ -41,14 +61,14 @@ impl QueueReader {
                     queue: Part::None {
                         why: "no queue yet: no run has used it on this machine".into(),
                     },
-                    share: Part::Read(share(&[], 0)),
+                    share: Part::Read(share(&[], 0, clock(at_ms, 0))),
                     busy_threads: window.machine().map_err(|d| d.cause.clone()),
                 };
             }
             Err(why) => Err(why),
         };
         match snapshot {
-            Ok(snap) => seen(&snap, usual),
+            Ok(snap) => seen(&snap, usual, at_ms),
             Err(why) => {
                 // A queue that was replaced is opened again at the next tick.
                 self.queue = None;
@@ -62,8 +82,20 @@ impl QueueReader {
     }
 }
 
+/// The clock of a queue read at `at_ms` that holds `entries`.
+fn clock(at_ms: u64, entries: usize) -> Clock {
+    Clock {
+        read_at_ms: at_ms,
+        every_ms: if entries > BUSY_ABOVE {
+            BUSY_EVERY_MS
+        } else {
+            EVERY_MS
+        },
+    }
+}
+
 /// What one glimpse of the queue shows, each run with its target's name and usual time.
-fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>) -> Look {
+fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, at_ms: u64) -> Look {
     let rows: Vec<Running> = snap
         .running
         .iter()
@@ -74,10 +106,14 @@ fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>) -> Look {
         })
         .collect();
     let unreadable = snap.damaged.iter().filter(|d| d.lease).count();
+    let clock = clock(
+        at_ms,
+        snap.running.len() + snap.waiting.len() + snap.damaged.len(),
+    );
     Look {
-        share: Part::Read(share(&rows, count(unreadable))),
+        share: Part::Read(share(&rows, count(unreadable), clock)),
         busy_threads: Ok(snap.machine.busy_threads),
-        queue: Part::Read(view(snap, rows)),
+        queue: Part::Read(view(snap, rows, clock)),
     }
 }
 
@@ -95,9 +131,10 @@ fn open<'q>(
     Ok(slot.as_ref())
 }
 
-fn view(s: &Snapshot, running: Vec<Running>) -> QueueView {
+fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
     let b = &s.budget;
     QueueView {
+        clock,
         containment: match s.containment {
             Containment::Systemd => "systemd",
             Containment::ProcessGroup => "process-group",
@@ -149,6 +186,7 @@ fn running(r: &fast_gate_queue::view::Running, target: String, usual_ms: Option<
         usual_ms,
         pid: r.pid,
         holder_alive: r.holder_alive,
+        charged: r.machine_charge,
         note: (!note.is_empty()).then(|| note.join("; ")),
     }
 }
@@ -195,7 +233,7 @@ fn priority(p: Priority) -> &'static str {
 /// fast-gate's share: the sums over the runs, whole and per project. A sum over a run whose slice
 /// could not be measured is unknown, so only the measured part is given as a floor. An unreadable
 /// lease belongs to no known project, so while one exists every project's use is unknown.
-pub fn share(rows: &[Running], unreadable_leases: u32) -> Share {
+pub fn share(rows: &[Running], unreadable_leases: u32, clock: Clock) -> Share {
     let mut projects: BTreeMap<&str, Vec<&Running>> = BTreeMap::new();
     for r in rows {
         projects.entry(&r.project).or_default().push(r);
@@ -204,11 +242,12 @@ pub fn share(rows: &[Running], unreadable_leases: u32) -> Share {
     let (cpu, memory, unmeasured, cpu_measured, memory_measured) = sums(&all);
     let whole = unreadable_leases == 0;
     Share {
+        clock,
         runs: count(all.len()),
         unmeasured: unmeasured.saturating_add(unreadable_leases),
         unreadable_leases,
-        threads_granted: all.iter().map(|r| r.threads).sum(),
-        memory_granted: all.iter().map(|r| r.memory).sum(),
+        threads_granted: granted(&all).0,
+        memory_granted: granted(&all).1,
         cpu_threads: cpu.filter(|_| whole),
         memory: memory.filter(|_| whole),
         cpu_threads_measured: cpu_measured,
@@ -220,14 +259,27 @@ pub fn share(rows: &[Running], unreadable_leases: u32) -> Share {
                 ShareRow {
                     project: project.to_owned(),
                     runs: count(runs.len()),
-                    threads_granted: runs.iter().map(|r| r.threads).sum(),
-                    memory_granted: runs.iter().map(|r| r.memory).sum(),
+                    threads_granted: granted(&runs).0,
+                    memory_granted: granted(&runs).1,
                     cpu_threads: cpu_threads.filter(|_| whole),
                     memory: memory.filter(|_| whole),
                 }
             })
             .collect(),
     }
+}
+
+/// The threads and memory admission charges for `runs`: a run inside a live parent's grant is
+/// left out, because the parent's grant already holds it.
+fn granted(runs: &[&Running]) -> (u32, u64) {
+    runs.iter()
+        .filter(|r| r.charged)
+        .fold((0, 0), |(threads, memory), r| {
+            (
+                threads.saturating_add(r.threads),
+                memory.saturating_add(r.memory),
+            )
+        })
 }
 
 type Sums = (Option<f64>, Option<u64>, u32, f64, u64);
@@ -274,6 +326,7 @@ mod tests {
             usual_ms: None,
             pid: 1,
             holder_alive: true,
+            charged: true,
             note: None,
         }
     }
@@ -285,7 +338,7 @@ mod tests {
             running("b", None, None),
             running("a", Some(1.0), Some(50)),
         ];
-        let s = share(&rows, 0);
+        let s = share(&rows, 0, clock(0, 2));
         assert_eq!((s.runs, s.unmeasured), (3, 1));
         assert_eq!((s.cpu_threads, s.memory), (None, None));
         assert_eq!((s.cpu_threads_measured, s.memory_measured), (3.5, 150));
@@ -301,7 +354,7 @@ mod tests {
 
     #[test]
     fn no_runs_is_a_measured_zero() {
-        let s = share(&[], 0);
+        let s = share(&[], 0, clock(0, 0));
         assert_eq!(
             (s.cpu_threads, s.memory, s.unmeasured),
             (Some(0.0), Some(0), 0)
@@ -314,7 +367,7 @@ mod tests {
     #[test]
     fn an_unreadable_lease_makes_every_total_unknown_and_keeps_the_floor() {
         let rows = [running("a", Some(2.0), Some(100))];
-        let s = share(&rows, 1);
+        let s = share(&rows, 1, clock(0, 1));
         assert_eq!((s.runs, s.unmeasured, s.unreadable_leases), (1, 1, 1));
         assert_eq!((s.cpu_threads, s.memory), (None, None));
         assert_eq!((s.cpu_threads_measured, s.memory_measured), (2.0, 100));
@@ -323,5 +376,28 @@ mod tests {
             (s.projects[0].cpu_threads, s.projects[0].memory),
             (None, None)
         );
+    }
+
+    #[test]
+    fn a_queue_with_more_than_a_few_entries_is_read_every_two_seconds() {
+        assert_eq!(clock(5, 0).every_ms, EVERY_MS);
+        assert_eq!(clock(5, BUSY_ABOVE).every_ms, EVERY_MS);
+        let busy = clock(5, BUSY_ABOVE + 1);
+        assert_eq!((busy.read_at_ms, busy.every_ms), (5, BUSY_EVERY_MS));
+    }
+
+    #[test]
+    fn a_run_inside_its_parents_grant_is_listed_but_not_held_twice() {
+        let mut child = running("a", Some(0.5), Some(10));
+        child.threads = 2;
+        child.charged = false;
+        let rows = [running("a", Some(2.0), Some(100)), child];
+        let s = share(&rows, 0, clock(0, 2));
+        assert_eq!(
+            (s.runs, s.threads_granted, s.memory_granted),
+            (2, 4, 1 << 30)
+        );
+        let a = &s.projects[0];
+        assert_eq!((a.runs, a.threads_granted), (2, 4));
     }
 }

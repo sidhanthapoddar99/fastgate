@@ -61,6 +61,10 @@ pub struct Running {
     pub pid: u32,
     /// False once the process that took the lease has exited and only its children hold it.
     pub holder_alive: bool,
+    /// Whether admission charges its grant to the machine. A run inside a live parent's grant is
+    /// not charged again, so a total of held threads leaves it out. It is not in the queue's JSON.
+    #[serde(skip)]
+    pub machine_charge: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_uncertainty: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,6 +262,7 @@ fn running(
         running_ms: now.saturating_sub(l.lease.grant.at_ms),
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
+        machine_charge: crate::schedule::machine_charge(t, leases),
         disk_start_block: disk
             .blockages(crate::disk::registered_policies(leases, &t.registration()))
             .as_ref()

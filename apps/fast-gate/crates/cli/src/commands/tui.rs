@@ -1,6 +1,6 @@
 //! `fast-gate tui`: the live view, a full-screen view of the machine status document. Bare
 //! `fast-gate` opens it too for a person who typed it at a terminal. `fast-gate tui theme`: its
-//! colour theme, saved in the global config.
+//! colour theme, saved in `tui.toml` in fast-gate's home.
 
 use super::load_args::{
     BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, process_options,
@@ -103,9 +103,10 @@ fn command() -> Command {
             Command::new("theme")
                 .about("Show or save the live view's colour theme")
                 .long_about(
-                    "Show the live view's colour theme, or save one in the global config.toml \
-                     as `[tui] theme`. Saving keeps the file's comments and every other key. A \
-                     saved name that is not a theme draws violet.",
+                    "Show the live view's colour theme, or save one in `tui.toml` in fast-gate's \
+                     home. The view's settings live there, not in config.toml, so fast-gate \
+                     versions without the view never read them. Saving keeps the file's comments \
+                     and every other key. A saved name that is not a theme draws violet.",
                 )
                 .arg(
                     Arg::new("name")
@@ -177,12 +178,11 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
     let located = fast_gate_home::locate().map_err(|d| d.cause);
     let home = located.as_ref().map(|l| l.path.clone()).map_err(Clone::clone);
     let folder = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let scheme = home
-        .as_ref()
-        .ok()
-        .and_then(|h| saved(h).ok().flatten())
-        .and_then(|name| Scheme::named(&name))
-        .unwrap_or(Scheme::Violet);
+    let (scheme, note) = match home.as_ref().map(|h| saved(h)) {
+        Ok(Ok(name)) => (name.as_deref().and_then(Scheme::named), None),
+        Ok(Err(why)) => (None, Some(format!("theme not read, so violet: {}", why.cause))),
+        Err(_) => (None, None),
+    };
     let source = Live(Gatherer::new(Setup {
         home: home.clone(),
         folder,
@@ -192,16 +192,16 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
         // Read while the Timings page shows them; the view asks.
         cases: false,
     }));
-    fast_gate_tui::run(source, &Local { located }, scheme).map_err(|e| {
+    let scheme = scheme.unwrap_or(Scheme::Violet);
+    fast_gate_tui::run(source, &Local { located }, scheme, note).map_err(|e| {
         Diagnostic::error(&code::TERMINAL, format!("the live view could not use the terminal: {e}"))
     })?;
     Ok(Outcome::new().diagnostics(warnings))
 }
 
-/// The theme name saved in the global config, if any.
-fn saved(home: &Path) -> Result<Option<String>, Failure> {
-    let global = fast_gate_config::load_global(home).map_err(Failure)?;
-    Ok(global.global.tui.theme.map(|t| t.value))
+/// The theme name saved in the home's `tui.toml`, if any.
+fn saved(home: &Path) -> fast_gate_diag::Result<Option<String>> {
+    fast_gate_home::tui_file::saved_theme(home)
 }
 
 fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
@@ -231,10 +231,10 @@ fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
         .field("themes", themes))
 }
 
-/// Saves `name` as the theme in the global config, creating the home on first use.
+/// Saves `name` as the theme in the home's `tui.toml`, creating the home on first use.
 fn save(located: &fast_gate_home::Located, name: &str) -> fast_gate_diag::Result<PathBuf> {
     let home = fast_gate_home::Home::open(located)?;
-    fast_gate_config::save::set_global(home.root(), "tui", "theme", name)
+    fast_gate_home::tui_file::save_theme(&home, name)
 }
 
 /// The gatherer, on the view's reader thread.

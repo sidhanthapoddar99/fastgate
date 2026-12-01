@@ -291,6 +291,7 @@
         "usual_ms",
         "pid",
         "holder_alive",
+        "charged",
         "note"
       ],
       "properties": {
@@ -361,6 +362,9 @@
           "minimum": 0
         },
         "holder_alive": {
+          "type": "boolean"
+        },
+        "charged": {
           "type": "boolean"
         },
         "note": {
@@ -480,6 +484,8 @@
     "queue": {
       "type": "object",
       "required": [
+        "read_at_ms",
+        "every_ms",
         "containment",
         "budget",
         "running",
@@ -490,6 +496,14 @@
         "memory_start_block"
       ],
       "properties": {
+        "read_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "every_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
         "containment": {
           "type": "string"
         },
@@ -536,7 +550,8 @@
             }
           ]
         }
-      }
+      },
+      "description": "The queue as a view shows it. read_at_ms is when it was read, and every_ms how often a live view reads it now: every second, or every 2 s while it holds more than 6 entries running, waiting and damaged, because each entry costs a little at every read."
     },
     "share_row": {
       "type": "object",
@@ -590,6 +605,8 @@
     "share": {
       "type": "object",
       "required": [
+        "read_at_ms",
+        "every_ms",
         "runs",
         "unmeasured",
         "unreadable_leases",
@@ -602,6 +619,14 @@
         "projects"
       ],
       "properties": {
+        "read_at_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "every_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
         "runs": {
           "type": "integer",
           "minimum": 0
@@ -657,7 +682,7 @@
           }
         }
       },
-      "description": "fast-gate's own use from its runs' slices. A total is null while a run could not be measured or a lease could not be read; the *_measured fields are then a floor. While a lease could not be read, every project's use is null too, because the lease could be any project's."
+      "description": "fast-gate's own use from its runs' slices, read with the queue and on its clock: read_at_ms is when, every_ms how often a live view reads it now. A total is null while a run could not be measured or a lease could not be read; the *_measured fields are then a floor. While a lease could not be read, every project's use is null too, because the lease could be any project's."
     },
     "target_result": {
       "type": "object",
@@ -1435,6 +1460,8 @@
           "type": "object",
           "required": [
             "state",
+            "read_at_ms",
+            "every_ms",
             "containment",
             "budget",
             "running",
@@ -1447,6 +1474,14 @@
           "properties": {
             "state": {
               "const": "read"
+            },
+            "read_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "every_ms": {
+              "type": "integer",
+              "minimum": 0
             },
             "containment": {
               "type": "string"
@@ -1507,6 +1542,8 @@
           "type": "object",
           "required": [
             "state",
+            "read_at_ms",
+            "every_ms",
             "runs",
             "unmeasured",
             "unreadable_leases",
@@ -1521,6 +1558,14 @@
           "properties": {
             "state": {
               "const": "read"
+            },
+            "read_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "every_ms": {
+              "type": "integer",
+              "minimum": 0
             },
             "runs": {
               "type": "integer",

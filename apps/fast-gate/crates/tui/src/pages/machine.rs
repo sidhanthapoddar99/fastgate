@@ -21,7 +21,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     }
     let inner = card(f, charts, "The last minutes", t);
     widgets::text(f, inner, chart_lines(s, inner.width as usize, app));
-    let inner = card(f, bottom, "fast-gate's share, per project", t);
+    let clock = fmt::clock_note(s.share.read().map(|x| &x.clock), app.now_ms);
+    let inner = card(
+        f,
+        bottom,
+        &format!("fast-gate's share, per project{clock}"),
+        t,
+    );
     if let Some(share) = widgets::part(f, inner, &s.share, t) {
         widgets::text(f, inner, share_lines(share, app));
     }

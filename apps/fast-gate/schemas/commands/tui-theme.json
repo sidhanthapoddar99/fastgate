@@ -13,7 +13,7 @@
           "description": "The theme the live view draws: the saved one when it names a theme, else violet."
         },
         "saved": {
-          "description": "The name saved in the global config as `[tui] theme`, as written; null when none is saved.",
+          "description": "The name saved as `theme` in `tui.toml` in fast-gate's home, as written; null when none is saved.",
           "oneOf": [
             {
               "type": "string"
@@ -24,7 +24,7 @@
           ]
         },
         "file": {
-          "description": "The global config file the theme was just saved in; null when nothing was saved.",
+          "description": "The `tui.toml` file the theme was just saved in; null when nothing was saved.",
           "oneOf": [
             {
               "type": "string"

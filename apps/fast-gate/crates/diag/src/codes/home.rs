@@ -189,6 +189,18 @@ Nothing needs doing now; the next run makes it again if it is missing.",
     next: Some("fast-gate help home-folder"),
 };
 
+pub const TUI_SETTINGS: Code = Code {
+    id: "FG5018",
+    exit: ExitClass::Usage,
+    title: "the live view's settings file cannot be used",
+    explain: "The live view keeps its own settings, such as its colour theme, in `tui.toml` in \
+fast-gate's home, apart from `config.toml`, so fast-gate versions without the view never read them. \
+This file is not a regular file, is too long, is not UTF-8, does not parse, or holds a theme that is \
+not a string. Nothing was changed, and the view draws its default theme. Fix the file, or move it \
+aside, then save a theme again.",
+    next: Some("fast-gate tui theme"),
+};
+
 pub const ALL: &[&Code] = &[
     &EMPTY_HOME,
     &RELATIVE_HOME,
@@ -207,4 +219,5 @@ pub const ALL: &[&Code] = &[
     &STORE_WRITE,
     &STORE_NOT_SET_UP,
     &NOT_DURABLE,
+    &TUI_SETTINGS,
 ];

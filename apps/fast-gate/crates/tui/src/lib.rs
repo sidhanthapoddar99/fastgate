@@ -47,14 +47,21 @@ enum Ask {
 }
 
 /// Opens the view on this terminal until the person quits. The terminal is restored on every
-/// way out, a panic included.
-pub fn run(source: impl Source, actions: &dyn Actions, scheme: Scheme) -> std::io::Result<()> {
+/// way out, a panic included. A `note`, such as why the saved theme could not be read, shows until
+/// the first key.
+pub fn run(
+    source: impl Source,
+    actions: &dyn Actions,
+    scheme: Scheme,
+    note: Option<String>,
+) -> std::io::Result<()> {
     let (docs_tx, docs) = mpsc::channel::<Status>();
     let (asks, asks_rx) = mpsc::channel::<Ask>();
     std::thread::Builder::new()
         .name("fast-gate-tui-reader".into())
         .spawn(move || read_loop(source, &docs_tx, &asks_rx))?;
     let mut app = App::new(Theme::detect(scheme));
+    app.toast = note.map(|n| (n, app::Tone::Bad));
     let mut term = ratatui::init();
     let result = screen_loop(&mut term, &mut app, actions, &docs, &asks);
     ratatui::restore();

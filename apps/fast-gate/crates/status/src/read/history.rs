@@ -287,6 +287,10 @@ mod tests {
 
     fn share_with(projects: Vec<ShareRow>, unreadable_leases: u32) -> Part<Share> {
         Part::Read(Share {
+            clock: crate::doc::Clock {
+                read_at_ms: 0,
+                every_ms: 1_000,
+            },
             runs: 2,
             unmeasured: 1 + unreadable_leases,
             unreadable_leases,

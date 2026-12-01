@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueView {
+    /// When it was read, and how often a live view reads it now.
+    #[serde(flatten)]
+    pub clock: Clock,
     /// `systemd` or `process-group`: how a new run would be contained.
     pub containment: String,
     pub budget: Budget,
@@ -16,6 +19,15 @@ pub struct QueueView {
     pub damaged: Vec<Damaged>,
     /// Why running runs cannot start new work under the current memory reading.
     pub memory_start_block: Option<String>,
+}
+
+/// When the queue was read, and how often a live view reads it now: every second, or less often
+/// while it holds many entries, because each entry costs a little at every read. A view shows the
+/// age while the clock is slower than its own, so a queue read earlier never looks current.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clock {
+    pub read_at_ms: u64,
+    pub every_ms: u64,
 }
 
 /// fast-gate's budget on this machine and what it keeps free.
@@ -53,6 +65,9 @@ pub struct Running {
     pub pid: u32,
     /// False once the process that took the lease has exited.
     pub holder_alive: bool,
+    /// Whether its grant counts against fast-gate's budget, as admission counts it: false for a
+    /// run inside a live parent's grant, which the held totals leave out.
+    pub charged: bool,
     /// Anything that stops it starting new work or that cannot be verified.
     pub note: Option<String>,
 }

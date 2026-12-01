@@ -539,7 +539,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
- "toml_edit",
 ]
 
 [[package]]
@@ -578,6 +577,7 @@ dependencies = [
  "serde",
  "sha2",
  "tempfile",
+ "toml_edit",
 ]
 
 [[package]]

@@ -79,7 +79,8 @@ pub fn split(area: Rect) -> (Rect, Rect) {
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
-    let inner = card(f, area, "Queue", t);
+    let clock = fmt::clock_note(s.queue.read().map(|q| &q.clock), app.now_ms);
+    let inner = card(f, area, &format!("Queue{clock}"), t);
     let Some(q) = widgets::part(f, inner, &s.queue, t) else {
         return;
     };
@@ -186,8 +187,10 @@ fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {
 fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
     let b = &q.budget;
-    let granted: u32 = q.running.iter().map(|r| r.threads).sum();
-    let memory: u64 = q.running.iter().map(|r| r.memory).sum();
+    // As admission counts them: a run inside a live parent's grant is held by that grant.
+    let charged = || q.running.iter().filter(|r| r.charged);
+    let granted: u32 = charged().map(|r| r.threads).sum();
+    let memory: u64 = charged().map(|r| r.memory).sum();
     let mut lines = vec![
         Line::from(vec![
             Span::styled("budget  ", t.s_dim()),

@@ -31,10 +31,11 @@ pub enum Area {
     Runs,
     Tools,
     Db,
+    Tui,
 }
 
 impl Area {
-    pub const ALL: [Area; 7] = [
+    pub const ALL: [Area; 8] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -42,6 +43,7 @@ impl Area {
         Self::Runs,
         Self::Tools,
         Self::Db,
+        Self::Tui,
     ];
 
     /// The entry's name inside the home.
@@ -54,12 +56,13 @@ impl Area {
             Self::Runs => "runs",
             Self::Tools => "tools",
             Self::Db => "db",
+            Self::Tui => "tui.toml",
         }
     }
 
     pub const fn kind(self) -> Kind {
         match self {
-            Self::Config | Self::Store => Kind::File,
+            Self::Config | Self::Store | Self::Tui => Kind::File,
             Self::Cache | Self::Runs => Kind::PerProject,
             Self::Queue | Self::Tools | Self::Db => Kind::Dir,
         }
@@ -76,6 +79,7 @@ impl Area {
             Self::Runs => "fast-gate-run",
             Self::Tools => "fast-gate-run",
             Self::Db => "fast-gate-db",
+            Self::Tui => "fast-gate-home",
         }
     }
 
@@ -93,6 +97,10 @@ impl Area {
             Self::Runs => "run records and logs, one folder per project",
             Self::Tools => "the runners and linters fast-gate installs",
             Self::Db => "each test database server's state, one folder per server",
+            Self::Tui => {
+                "the live view's own settings, such as its colour theme, kept out of config.toml \
+                 so fast-gate versions without the view never read them"
+            }
         }
     }
 

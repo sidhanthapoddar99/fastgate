@@ -12,7 +12,7 @@ pub use history::{
 };
 pub use machine::{Capability, Machine, Point, Pressure, Remote, Share, ShareRow, Switch};
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
-pub use queue::{Budget, Damaged, QueueView, Running, Waiting};
+pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

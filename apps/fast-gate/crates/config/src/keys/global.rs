@@ -23,20 +23,6 @@ pub struct GlobalFile {
     /// Retained native build output on tmpfs, across all checkouts on this machine.
     #[serde(default)]
     pub builds: Builds,
-    /// The live view's own settings.
-    #[serde(default)]
-    pub tui: Tui,
-}
-
-/// `[tui]`: how `fast-gate tui` looks. Nothing here changes what fast-gate runs.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct Tui {
-    /// The colour theme: violet, blue, green, dark, grey or terminal, which uses the terminal's
-    /// own 16 colours. `fast-gate tui theme <name>` sets it. A name this version does not know
-    /// draws violet, so a theme a newer version added never stops an older one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme: Option<Sourced<String>>,
 }
 
 /// `[builds]`: capacity for verified RAM-backed native build targets.
@@ -138,7 +124,7 @@ fn default_starve_after() -> Sourced<String> {
 }
 
 /// The top-level keys of [`GlobalFile`].
-pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds", "tui"];
+pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds"];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.

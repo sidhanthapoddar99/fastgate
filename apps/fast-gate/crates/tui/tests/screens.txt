@@ -7,7 +7,7 @@
 │   3 Machine        │ │ CPU ━━━━━━━━━━━━━━  36%   memory ━━━━━━━━━━━━━━ 26.0 GiB of 64.0 GiB                                     │
 │   4 History        │ │ fast-gate 2 runs · CPU unknown (≥ 7.6 threads) · memory unknown (≥ 9.0 GiB)                              │
 │   5 Timings        │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-│   6 Analytics      │ ╭ Running and waiting ─────────────────────────────────────────────────────────────────────────────────────╮
+│   6 Analytics      │ ╭ Running and waiting · every 2 s, read 4.0s ago ──────────────────────────────────────────────────────────╮
 │   7 Config         │ │           project                    worktree          target            vs usual      time / usual      │
 │   8 Remote hosts   │ │ ▌● run    studio-3c1d2e4f5a6b        slot-2            api               ━━━━━━━━━━    2m22s / 3m00s     │
 │   9 Settings    1  │ │  ● run    fast-gate-77ab01cd23ef     slot-4            fast-gate                       31s / unknown     │
@@ -44,7 +44,7 @@
 
 ╭────────────────────╮
 │   1 Now         2  │  Live queue   every lease and ticket, its grant and why it waits
-│ ▌ 2 Live queue  2  │ ╭ Queue ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ▌ 2 Live queue  2  │ ╭ Queue · every 2 s, read 4.0s ago ────────────────────────────────────────────────────────────────────────╮
 │   3 Machine        │ │ budget  15 of 24 threads and 22.0 GiB of 48.0 GiB granted · 2 running · 2 waiting                        │
 │   4 History        │ │ reserve 8 threads and 8.0 GiB kept free · floor 1.5 GiB · edit lane 3 threads and 7.0 GiB · systemd      │
 │   5 Timings        │ │                                                                                                          │
@@ -96,7 +96,7 @@
 │                    │ │                                                    ││                                                    │
 │                    │ │                                                    ││ 30 points, the oldest 29s ago; each one is a look  │
 │                    │ ╰────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────╯
-│                    │ ╭ fast-gate's share, per project ──────────────────────────────────────────────────────────────────────────╮
+│                    │ ╭ fast-gate's share, per project · every 2 s, read 4.0s ago ───────────────────────────────────────────────╮
 │                    │ │ fast-gate-77ab01cd23ef  1 run · granted 3 threads and 4.0 GiB · using unknown                            │
 │                    │ │ studio-3c1d2e4f5a6b     1 run · granted 12 threads and 18.0 GiB · using 7.6 threads and 9.0 GiB          │
 │                    │ │ 1 run could not be measured, so totals are unknown; the measured part is a floor                         │
@@ -417,7 +417,7 @@
 │   3 Machine        │ │ CPU ━━━━━━━━━━━━━━  36%   memory ━━━━━━━━━━━━━━ 26.0 GiB of 64.0 GiB                                     │
 │   4 History        │ │ fast-gate 2 runs · CPU unknown (≥ 7.6 threads) · memory unknown (≥ 9.0 GiB)                              │
 │   5 Timings        │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-│   6 Analytics      │ ╭ Running and waiting ─────────────────────────────────────────────────────────────────────────────────────╮
+│   6 Analytics      │ ╭ Running and waiting · every 2 s, read 4.0s ago ──────────────────────────────────────────────────────────╮
 │   7 Config         │ │           project                    worktree          target            vs usual      time / usual      │
 │   8 Remote hosts   │ │ ▌● run    studio-3c1d2e4f5a6b        slot-2            api               ━━━━━━━━━━    2m22s / 3m00s     │
 │   9 Settings    1  │ │  ● run    fast-gate-77ab01cd23ef     slot-4            fast-gate                       31s / unknown     │

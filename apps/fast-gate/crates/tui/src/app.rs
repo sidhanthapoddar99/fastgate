@@ -13,7 +13,8 @@ use std::path::Path;
 pub trait Actions {
     /// The end of a log file, at most `max` bytes, or why it cannot be read.
     fn log(&self, path: &Path, max: usize) -> Result<String, String>;
-    /// Saves the theme in the global config, as `fast-gate tui theme <name>` does, and says where.
+    /// Saves the theme in `tui.toml` in fast-gate's home, as `fast-gate tui theme <name>` does,
+    /// and says where.
     fn save_theme(&self, scheme: Scheme) -> Result<String, String>;
 }
 

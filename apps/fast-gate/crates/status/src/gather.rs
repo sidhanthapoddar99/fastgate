@@ -1,5 +1,6 @@
-//! The gatherer: reads every part on its own clock and assembles the document. The queue, the
-//! machine and fast-gate's share are read at every tick. The store's runs and target times are
+//! The gatherer: reads every part on its own clock and assembles the document. The machine is read
+//! at every tick; the queue and fast-gate's share too, or every other tick while the queue holds
+//! many entries, with the time they were read. The store's runs and target times are
 //! read again only when its files changed, and at most every few seconds; its case lists, which
 //! walk every case row, only while someone wants them and at most every few minutes; the config
 //! and the global limits every few seconds; the capabilities once, because one check starts a
@@ -27,6 +28,9 @@ const CASES_EVERY: Duration = Duration::from_secs(180);
 const CONFIG_EVERY: Duration = Duration::from_secs(10);
 /// The build folders are walked this often, because one can hold a million files.
 const BUILDS_EVERY: Duration = Duration::from_secs(30 * 60);
+/// A view asks about once a second, a little early or late; with half a tick of slack, a queue
+/// on a 2 s clock is read at every second tick.
+const TICK_SLACK: Duration = Duration::from_millis(500);
 /// How long the charts look back.
 const RECENT: Duration = Duration::from_secs(300);
 
@@ -62,6 +66,11 @@ pub struct Gatherer {
     setup: Setup,
     window: CpuWindow,
     queue: read::queue::QueueReader,
+    /// The last look at the queue and when it was taken, kept until its clock says read again.
+    last_look: Option<(Instant, read::queue::Look)>,
+    /// Measures the machine alone at a tick that keeps the last look. It is apart from `window`,
+    /// because a reading without the leases' counters would leave the next look's runs unmeasured.
+    machine_window: CpuWindow,
     slow: Option<Slow>,
     store: Option<Stored<history::Read>>,
     /// The failed cases of runs already read, so a store read looks only at new runs' cases.
@@ -92,6 +101,8 @@ impl Gatherer {
             setup,
             window: CpuWindow::default(),
             queue: read::queue::QueueReader::default(),
+            last_look: None,
+            machine_window: CpuWindow::default(),
             slow: None,
             store: None,
             failures: fast_gate_timings::KnownFailures::default(),
@@ -106,6 +117,7 @@ impl Gatherer {
 
     /// Reads the slow parts again at the next tick, as a view's refresh key asks.
     pub fn refresh_all(&mut self) {
+        self.last_look = None;
         self.slow = None;
         self.store = None;
         self.failures = fast_gate_timings::KnownFailures::default();
@@ -129,7 +141,7 @@ impl Gatherer {
         let at_ms = now_ms();
         self.refresh_slow(now, at_ms);
         self.refresh_store(now, at_ms);
-        let look = self.look();
+        let look = self.look(now, at_ms);
         let machine = Part::from_result(read::machine::read(look.busy_threads));
         let builds = self.builds(&look.queue, at_ms);
         let parts = StoreParts::of(self.store.as_ref().map(|s| &s.read), self.cases_part());
@@ -167,8 +179,23 @@ impl Gatherer {
         self.remember(status)
     }
 
+    /// The last look while the queue's clock says it is not due, with the machine's busy threads
+    /// measured now; otherwise a new look.
+    fn look(&mut self, now: Instant, at_ms: u64) -> read::queue::Look {
+        if let Some((at, kept)) = &self.last_look
+            && now.duration_since(*at) + TICK_SLACK < Duration::from_millis(kept.every_ms())
+        {
+            let mut kept = kept.clone();
+            kept.busy_threads = self.machine_window.machine().map_err(|d| d.cause.clone());
+            return kept;
+        }
+        let look = self.read_queue(at_ms);
+        self.last_look = Some((now, look.clone()));
+        look
+    }
+
     /// The queue and the share, with each run's usual time from the store.
-    fn look(&mut self) -> read::queue::Look {
+    fn read_queue(&mut self, at_ms: u64) -> read::queue::Look {
         let read = self
             .store
             .as_ref()
@@ -187,7 +214,8 @@ impl Gatherer {
         match (self.setup.home.clone(), limits) {
             (Ok(home), Ok(limits)) => {
                 let dir = fast_gate_home::Area::Queue.path(&home);
-                self.queue.look(&dir, &limits, &mut self.window, &usual)
+                self.queue
+                    .look(&dir, &limits, &mut self.window, &usual, at_ms)
             }
             (Err(why), _) | (_, Err(why)) => read::queue::Look {
                 queue: Part::Unknown { why: why.clone() },

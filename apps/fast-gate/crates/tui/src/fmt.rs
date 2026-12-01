@@ -29,6 +29,19 @@ pub fn ago(then_ms: u64, now_ms: u64) -> String {
     }
 }
 
+/// A card title's note for a part read less often than the view asks: how often, and how long
+/// ago, so a part read earlier never looks current. Empty while it is read at every tick.
+pub fn clock_note(clock: Option<&fast_gate_status::Clock>, now_ms: u64) -> String {
+    match clock {
+        Some(c) if u128::from(c.every_ms) > crate::EVERY.as_millis() => format!(
+            " · every {} s, read {}",
+            c.every_ms / 1000,
+            ago(c.read_at_ms, now_ms)
+        ),
+        _ => String::new(),
+    }
+}
+
 /// Threads, such as `3.4`.
 pub fn threads(t: f64) -> String {
     format!("{t:.1}")
@@ -101,6 +114,25 @@ mod tests {
         assert_eq!(fit("abcdef", 4), "abc…");
         assert_eq!(count(1u32, "run"), "1 run");
         assert_eq!(count(3u32, "run"), "3 runs");
+    }
+
+    #[test]
+    fn a_part_read_less_often_than_the_view_says_how_often_and_how_long_ago() {
+        use fast_gate_status::Clock;
+        let every = |every_ms| Clock {
+            read_at_ms: 10_000,
+            every_ms,
+        };
+        assert_eq!(clock_note(None, 12_000), "");
+        assert_eq!(clock_note(Some(&every(1_000)), 12_000), "");
+        assert_eq!(
+            clock_note(Some(&every(2_000)), 10_400),
+            " · every 2 s, read just now"
+        );
+        assert_eq!(
+            clock_note(Some(&every(2_000)), 11_500),
+            " · every 2 s, read 1.0s ago"
+        );
     }
 
     #[test]
