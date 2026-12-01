@@ -205,11 +205,13 @@ pub(crate) mod tests {
     use crate::{CaseRow, Completion, RunRow, TargetRow, record};
     use fast_gate_home::Store;
 
+    /// A run that started `at` milliseconds after a fixed moment, because the store refuses a run
+    /// with no start time after 1970.
     pub(crate) fn run(id: &str, at: i64) -> RunRow {
         RunRow {
             id: id.into(),
             project: "p".into(),
-            started_ms: at,
+            started_ms: 1_000 + at,
             commit: None,
             worktree: "/w".into(),
             width: 4,
@@ -245,6 +247,23 @@ pub(crate) mod tests {
             cpu: None,
             peak_bytes: None,
         }
+    }
+
+    #[test]
+    fn a_run_with_no_start_time_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+        let mut unset = run("1a22fe16aa0-e4fdb-1", 0);
+        unset.started_ms = 0;
+        let error = record(&mut store, &unset, &[target(1)], &[case("a", 1)], 5).expect_err("0");
+        assert_eq!(error.code.id, "FG5012");
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let rows: i64 = reader
+            .connection()
+            .query_row("SELECT count(*) FROM target_run", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(rows, 0);
     }
 
     #[test]

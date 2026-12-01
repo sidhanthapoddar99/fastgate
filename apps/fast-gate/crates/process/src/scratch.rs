@@ -10,9 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod claim;
 mod cleanup;
+mod kept;
 mod recovery;
 mod shared;
 use cleanup::{OpenRun, clear_producers, open_run};
+use kept::Kept;
 use recovery::{BootId, Recovered, recover};
 
 const CLAIM: &str = ".fastgate-claim";
@@ -292,6 +294,13 @@ fn sweep_existing(
 }
 
 fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::Result<()> {
+    let mut kept = Kept::default();
+    let swept = sweep_into(root, &mut kept, open_run);
+    warnings.extend(kept.report(root));
+    swept
+}
+
+fn sweep_into(root: &Path, kept: &mut Kept, open_run: OpenRun) -> io::Result<()> {
     let boot = BootId::current();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
@@ -310,18 +319,18 @@ fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::
             if let Some(claim) = claim::Claim::read(&path)?
                 && claim.needs_recovery(&path)?
             {
-                retire_claim(&path, &boot, warnings, open_run)?;
+                retire_claim(&path, &boot, kept, open_run)?;
             }
             Ok(())
         })();
         if let Err(why) = result {
-            warnings.push(kept_warning(&path, &entry.path(), &why));
+            kept.not_retired(&path, &entry.path(), &why);
         }
     }
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
-        if let Err(why) = sweep_legacy(&entry, &boot, warnings, open_run) {
-            warnings.push(kept_warning(&entry.path(), &entry.path(), &why));
+        if let Err(why) = sweep_legacy(&entry, &boot, kept, open_run) {
+            kept.not_retired(&entry.path(), &entry.path(), &why);
         }
     }
     Ok(())
@@ -330,19 +339,19 @@ fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::
 fn sweep_legacy(
     entry: &std::fs::DirEntry,
     boot: &io::Result<BootId>,
-    warnings: &mut Vec<Diagnostic>,
+    kept: &mut Kept,
     open_run: OpenRun,
 ) -> io::Result<()> {
     if !entry.file_type()?.is_dir() {
         return Ok(());
     }
-    sweep_run(&entry.path(), boot, warnings, open_run)
+    sweep_run(&entry.path(), boot, kept, open_run)
 }
 
 fn sweep_run(
     path: &Path,
     boot: &io::Result<BootId>,
-    warnings: &mut Vec<Diagnostic>,
+    kept: &mut Kept,
     open_run: OpenRun,
 ) -> io::Result<()> {
     match claim::marker(path)?.symlink_metadata() {
@@ -351,37 +360,29 @@ fn sweep_run(
         Err(e) => return Err(e),
     }
     if !claimed(path) {
-        warnings.push(
-            warning(&format!(
-                "scratch folder {} has no verified fast-gate claim; skipping it",
-                path.display()
-            ))
-            .next("fast-gate help home-folder"),
-        );
+        kept.unclaimed(path);
         return Ok(());
     }
-    retire_claim(path, boot, warnings, open_run)
+    retire_claim(path, boot, kept, open_run)
 }
 
 fn retire_claim(
     path: &Path,
     boot: &io::Result<BootId>,
-    warnings: &mut Vec<Diagnostic>,
+    kept: &mut Kept,
     open_run: OpenRun,
 ) -> io::Result<()> {
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
         Ok(_lock) => match recover(path, boot) {
             Ok(Recovered::Complete) => remove_run(path, open_run),
             Ok(Recovered::Keep(faults)) => {
-                warnings.extend(
-                    faults
-                        .iter()
-                        .map(|(record, why)| kept_warning(path, record, why)),
-                );
+                for (record, why) in &faults {
+                    kept.not_retired(path, record, why);
+                }
                 clear_producers(path, open_run)
             }
             Err(why) => {
-                warnings.push(kept_warning(path, path, &why));
+                kept.not_retired(path, path, &why);
                 clear_producers(path, open_run)
             }
         },
@@ -402,16 +403,6 @@ fn claimed(path: &Path) -> bool {
     path.join(CLAIM)
         .symlink_metadata()
         .is_ok_and(|meta| meta.is_file())
-}
-
-fn kept_warning(path: &Path, record: &Path, why: &io::Error) -> Diagnostic {
-    let run = path.file_name().unwrap_or_default().to_string_lossy();
-    let name = record.file_name().unwrap_or_default().to_string_lossy();
-    warning(&format!(
-        "scratch run `{run}` could not retire record `{name}`: {why}"
-    ))
-    .next("fast-gate help home-folder")
-    .note("The next sweep will retry retirement.")
 }
 
 fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {

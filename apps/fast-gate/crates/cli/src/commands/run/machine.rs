@@ -166,6 +166,8 @@ pub(super) struct Work<'a> {
     pub picked: &'a Picked,
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
+    /// When the command started; the history row keeps it, because the ID does not say it.
+    pub started: std::time::SystemTime,
     pub rerun: &'a str,
     pub result_reuse: bool,
     pub matches: Option<&'a clap::ArgMatches>,

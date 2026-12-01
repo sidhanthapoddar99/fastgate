@@ -4,13 +4,14 @@ use fast_gate_home::{Home, ProjectId};
 use fast_gate_run::session::{PartReport, Report, Stopped, TargetCompletion, TargetReport};
 use fast_gate_timings::{CaseRow, Completion, KEEP_RUNS, RunRow, TargetRow};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Keeps the run's times in the home's store.
 pub fn record(
     home: &Home,
     project: &ProjectId,
     (root, commit): (&Path, Option<String>),
-    run_id: &str,
+    (run_id, started): (&str, SystemTime),
     report: &Report,
 ) -> fast_gate_diag::Result<()> {
     let targets: Vec<_> = report
@@ -26,6 +27,7 @@ pub fn record(
             root,
             commit,
             id: run_id,
+            started,
             width: report.width,
             load_max: report.seen.load_max,
             over_full: report.seen.over_full,
@@ -40,6 +42,8 @@ pub struct Details<'a> {
     pub root: &'a Path,
     pub commit: Option<String>,
     pub id: &'a str,
+    /// When the run started. Never read from the ID: a queue run's ID is not a decimal time.
+    pub started: SystemTime,
     pub width: u32,
     pub load_max: Option<f64>,
     pub over_full: bool,
@@ -53,12 +57,8 @@ pub fn save(
     targets: &[TargetRow],
     cases: &[CaseRow],
 ) -> fast_gate_diag::Result<()> {
-    let started_ms = run
-        .id
-        .split('-')
-        .next()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+    let started_ms =
+        epoch_ms(run.started).ok_or_else(|| fast_gate_timings::no_start_time(run.id))?;
     let run = RunRow {
         id: run.id.to_owned(),
         project: project.as_str().to_owned(),
@@ -73,6 +73,15 @@ pub fn save(
     };
     let mut store = fast_gate_home::Store::open(home)?;
     fast_gate_timings::record(&mut store, &run, targets, cases, KEEP_RUNS)
+}
+
+/// `at` in milliseconds since 1970, or `None` for a time not after 1970 or past what the store
+/// holds, because the store orders history by it.
+fn epoch_ms(at: SystemTime) -> Option<i64> {
+    at.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_millis()).ok())
+        .filter(|ms| *ms > 0)
 }
 
 pub fn case_rows(report: &Report) -> Vec<CaseRow> {
@@ -154,9 +163,81 @@ fn path_text(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fast_gate_home::{Located, Source};
     use fast_gate_run::verdict::Judged;
     use fast_gate_run::{CaseId, CaseResult, CaseStatus, Reported};
     use std::time::Duration;
+
+    fn home(dir: &Path) -> Home {
+        let located = Located {
+            path: dir.join("home"),
+            source: Source::Variable,
+        };
+        Home::open(&located).expect("home")
+    }
+
+    fn save_run(home: &Home, id: &str, started: SystemTime) -> fast_gate_diag::Result<()> {
+        let target = TargetRow {
+            target: "unit".into(),
+            status: "passed".into(),
+            completion: Completion::Complete,
+            wall: Duration::from_secs(1),
+            tool: None,
+            peak_bytes: None,
+            peak_scope: None,
+            log: None,
+        };
+        let run = Details {
+            root: Path::new("/checkout"),
+            commit: None,
+            id,
+            started,
+            width: 1,
+            load_max: None,
+            over_full: false,
+            filter: None,
+        };
+        let project = ProjectId::explicit("history").expect("project");
+        save(home, &project, run, &[target], &[])
+    }
+
+    fn kept(home: &Home) -> Vec<(String, i64)> {
+        let Some(reader) = fast_gate_timings::open_reader(home).expect("reader") else {
+            return Vec::new();
+        };
+        fast_gate_timings::recent_runs(&reader, 10)
+            .expect("runs")
+            .into_iter()
+            .map(|run| (run.id, run.started_ms))
+            .collect()
+    }
+
+    #[test]
+    fn a_queue_runs_hex_id_keeps_the_runs_own_start_and_sorts_as_the_newest() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = home(dir.path());
+        let at = |ms| UNIX_EPOCH + Duration::from_millis(ms);
+        // A queue run's ID starts with the time in hex, which once parsed as no number and kept 0.
+        save_run(&home, "1796099584951-878861", at(1_796_099_584_951)).expect("older run");
+        save_run(&home, "1a22fe16aa0-e4fdb-1", at(1_796_099_628_736)).expect("queue run");
+        assert_eq!(
+            kept(&home),
+            [
+                ("1a22fe16aa0-e4fdb-1".to_owned(), 1_796_099_628_736),
+                ("1796099584951-878861".to_owned(), 1_796_099_584_951),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_with_no_start_after_1970_is_refused_and_not_kept() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = home(dir.path());
+        let error = save_run(&home, "1a22fe16aa0-e4fdb-1", UNIX_EPOCH).expect_err("refused");
+        assert_eq!(error.code.id, "FG5012");
+        assert!(error.cause.contains("no start time"), "{}", error.cause);
+        assert_eq!(kept(&home), []);
+    }
 
     #[test]
     fn each_attempt_of_a_retried_case_is_a_row_of_its_own() {

@@ -190,6 +190,7 @@ fn render(
         let stopped_peer = trigger.is_some_and(|trigger| trigger != &id);
         merged.add(name, batch.take(&id)?, stopped_peer, cause, &mut warnings)?;
     }
+    reports::drop_repeated(&mut merged.packets)?;
     let filter_missed = merged.packets.is_empty()
         && !merged.incomplete
         && merged.untouched.is_empty()
@@ -282,6 +283,7 @@ fn render(
         root: &driver.work.loaded.root,
         commit: crate::commands::run::head_of(&driver.work.loaded.root),
         id: history_id,
+        started: driver.work.started,
         width: document["width"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())

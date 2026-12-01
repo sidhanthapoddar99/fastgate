@@ -164,7 +164,8 @@ pub const STORE_WRITE: Code = Code {
     explain: "A batch of writes to the store, `store-v<N>.sqlite` in the home, failed and was rolled \
 back whole, so the store holds none of it. The message names SQLite's reason. A lock held past the \
 wait means many processes wrote at once; run the command again. Any other reason is a fault in the \
-store, which `fast-gate home status` describes.",
+store, which `fast-gate home status` describes. A run with no start time after 1970 is refused \
+before the batch, because history is ordered by its start; check the machine's clock.",
     next: Some("fast-gate home status"),
 };
 

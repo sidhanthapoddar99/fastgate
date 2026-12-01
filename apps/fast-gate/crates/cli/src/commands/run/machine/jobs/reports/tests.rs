@@ -47,3 +47,40 @@ fn assert_refused(document: Value, json: bool) {
     let result = checked.and_then(|report| report.render(json));
     assert!(matches!(result, Err(refusal) if refusal.exit_code() == 3));
 }
+
+#[test]
+fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
+    let swept = Diagnostic::warning(
+        &fast_gate_diag::codes::run::CANNOT_START,
+        "scratch at /scratch kept 17 runs it could not retire",
+    );
+    let own = Diagnostic::warning(&fast_gate_diag::codes::run::CANNOT_START, "target two only");
+    let packet = |diags: &[&Diagnostic]| {
+        let mut document = passing_document();
+        let mut printed = String::new();
+        append_warnings(&mut document, &mut printed, diags.iter().map(|d| (*d).clone()).collect())
+            .unwrap();
+        Packet {
+            worker: JobPacket {
+                evidence: None,
+                document,
+                text: String::new(),
+                diagnostics: printed,
+            },
+            exit: 0,
+            bytes: 0,
+            temp: None,
+        }
+    };
+    let mut packets = [packet(&[&swept]), packet(&[&swept, &own])];
+    drop_repeated(&mut packets).unwrap();
+    let causes = collect(&packets, "diagnostics")
+        .unwrap()
+        .iter()
+        .map(|d| d["cause"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(causes, [swept.cause.clone(), own.cause.clone()]);
+    let printed: String = packets.iter().map(|p| p.worker.diagnostics.as_str()).collect();
+    assert_eq!(printed.matches("kept 17 runs").count(), 1, "{printed}");
+    assert_eq!(printed.matches("target two only").count(), 1, "{printed}");
+}

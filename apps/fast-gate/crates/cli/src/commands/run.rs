@@ -254,7 +254,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     };
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
-    let mut run_id = new_run_id();
+    // The run's start, kept from here to its history row, because a queue run's ID does not say it.
+    let started = SystemTime::now();
+    let mut run_id = new_run_id(started);
     prepare_stream(ctx, &loaded, &project, &run_id, &picked, filter.as_ref());
     let mut entered_staging = None;
     let machine = if nothing.is_none() {
@@ -313,6 +315,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         picked: &picked,
                         filter: filter.as_ref(),
                         run_id: &run_id,
+                        started,
                         rerun: &rerun,
                         result_reuse: result_reuse(m, audit, &guard),
                         matches: (!audit).then_some(m),
@@ -357,6 +360,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 home: &home,
                 project: &project,
                 run_id: &run_id,
+                started,
                 run_dir: &run_dir,
                 scratch: &scratch,
                 machine,
@@ -509,6 +513,7 @@ struct Started<'a> {
     home: &'a Home,
     project: &'a ProjectId,
     run_id: &'a str,
+    started: SystemTime,
     run_dir: &'a Folder,
     scratch: &'a fast_gate_run::folder::Scratch,
     machine: &'a machine::Reserved,
@@ -613,7 +618,7 @@ fn targets(
     if part.is_none()
         && !matches!(run.staging, Some(session::Staging::Produce { .. }))
         && keys.is_some()
-        && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
+        && let Err(d) = record::record(run.home, run.project, at, (run.run_id, run.started), &report)
     {
         diags.push(warn(d));
     }
@@ -724,9 +729,10 @@ fn report_directory(
     run_dir(home, project, run_id)
 }
 
-/// A run ID no other run takes: the start time in milliseconds and this process's ID.
-fn new_run_id() -> String {
-    let ms = SystemTime::now()
+/// A run ID no other run takes: the start time in milliseconds and this process's ID. Nothing reads
+/// the time back out of it.
+fn new_run_id(started: SystemTime) -> String {
+    let ms = started
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     format!("{ms}-{}", std::process::id())
