@@ -30,6 +30,21 @@ fn a_fresh_handoff_continues_the_live_hold_from_a_measured_delta() {
 }
 
 #[test]
+fn an_early_handoff_keeps_the_signal_until_a_full_delta_is_available() {
+    let mut next = Sampler::from_checkpoint("boot", 550, holding());
+    assert_eq!(
+        next.observe("boot", reading(550, 32, 10_000)),
+        (None, Phase::Holding)
+    );
+    assert_eq!(next.checkpoint.signal.as_ref().unwrap().reading.tick_ms, 500);
+
+    let (stall, phase) = next.observe("boot", reading(800, 48, 16_000));
+    assert_eq!(stall.unwrap().span_ms, 300);
+    assert_eq!(phase, Phase::Holding);
+    assert_eq!(next.checkpoint.signal.unwrap().reading.tick_ms, 800);
+}
+
+#[test]
 fn an_unseeded_handoff_leaves_the_old_stamp_until_its_first_delta() {
     let mut next = Sampler::from_checkpoint("boot", 1_000, holding());
     assert_eq!(
