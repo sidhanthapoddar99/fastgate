@@ -1,5 +1,7 @@
 //! The native runner seeds a real Cargo unit and can rebuild it without writing through a link.
 
+mod script;
+
 use crate::common::{LIGHT_JOBS, assert_json_exit, fixture, git, stdout};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, symlink};
@@ -13,17 +15,22 @@ struct Project {
     donor: PathBuf,
     receiver: PathBuf,
     home: PathBuf,
+    cargo_home: Option<PathBuf>,
 }
 
 impl Project {
     fn new() -> Self {
+        let project = Self::scaffold();
+        project.finish(MANIFEST, SOURCE);
+        project
+    }
+
+    fn scaffold() -> Self {
         let area = tempfile::tempdir_in("/dev/shm").expect("scratch on tmpfs");
         let donor = area.path().join("donor");
         let receiver = area.path().join("receiver");
         let home = area.path().join("home");
         fs::create_dir_all(donor.join("src")).unwrap();
-        fs::write(donor.join("Cargo.toml"), MANIFEST).unwrap();
-        fs::write(donor.join("src/lib.rs"), SOURCE).unwrap();
         fs::write(donor.join("fast-gate.toml"), CONFIG).unwrap();
         fs::write(donor.join(".gitignore"), "/target/\n").unwrap();
         fs::write(
@@ -37,38 +44,60 @@ impl Project {
             "[reserve]\ndisk-floor = '0KiB'\n[builds]\nram-budget = '0KiB'\n",
         )
         .unwrap();
-        let lock = Command::new(env!("CARGO"))
-            .current_dir(&donor)
-            .args(["generate-lockfile", "--offline"])
-            .output()
-            .unwrap();
-        assert!(
-            lock.status.success(),
-            "{}",
-            String::from_utf8_lossy(&lock.stderr)
-        );
-        git(&donor, &["init", "-q", "-b", "main"]);
-        git(&donor, &["add", "-A"]);
-        git(&donor, &["commit", "-qm", "Cargo fixture"]);
-        git(
-            &donor,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "--detach",
-                receiver.to_str().unwrap(),
-            ],
-        );
         Self {
             area,
             donor,
             receiver,
             home,
+            cargo_home: None,
         }
     }
 
+    fn finish(&self, manifest: &str, source: &str) {
+        fs::write(self.donor.join("Cargo.toml"), manifest).unwrap();
+        fs::write(self.donor.join("src/lib.rs"), source).unwrap();
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo.current_dir(&self.donor).arg("generate-lockfile");
+        if let Some(home) = &self.cargo_home {
+            // Cargo's first fetch touches only the local file:// fixture.
+            cargo
+                .env("CARGO_HOME", home)
+                .env("CARGO_NET_OFFLINE", "false");
+        } else {
+            cargo.arg("--offline");
+        }
+        let lock = cargo.output().unwrap();
+        assert!(
+            lock.status.success(),
+            "{}",
+            String::from_utf8_lossy(&lock.stderr)
+        );
+        git(&self.donor, &["init", "-q", "-b", "main"]);
+        git(&self.donor, &["add", "-A"]);
+        git(&self.donor, &["commit", "-qm", "Cargo fixture"]);
+        git(
+            &self.donor,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                self.receiver.to_str().unwrap(),
+            ],
+        );
+    }
+
     fn run(&self, checkout: &Path, enabled: &str, args: &[&str]) -> Output {
+        self.run_with(checkout, enabled, args, &[])
+    }
+
+    fn run_with(
+        &self,
+        checkout: &Path,
+        enabled: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Output {
         let (mut command, _runtime) = fixture::command(checkout, &self.home);
         command
             .args(args)
@@ -77,9 +106,11 @@ impl Project {
             .env_remove("CARGO_BUILD_TARGET_DIR")
             .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
             .env("CARGO_NET_OFFLINE", "true")
-            .env("FASTGATE_SEED_BUILDS", enabled)
-            .output()
-            .unwrap()
+            .env("FASTGATE_SEED_BUILDS", enabled);
+        if let Some(home) = &self.cargo_home {
+            command.env("CARGO_HOME", home);
+        }
+        command.envs(env.iter().copied()).output().unwrap()
     }
 
     fn warm(&self) -> PathBuf {
@@ -118,6 +149,43 @@ rust-runner = "cargo-test"
 [target.rust]
 runner = "rust"
 "#;
+
+#[test]
+fn parallel_parts_report_the_seed_in_plain_why_output() {
+    let project = Project::new();
+    project.warm();
+    fs::write(
+        project.receiver.join("fast-gate.toml"),
+        format!(
+            r#"{CONFIG}
+selection = "opt-in"
+[target.suite]
+runner = "parts"
+parts = ["rust", "other"]
+[target.other]
+runner = "command"
+selection = "opt-in"
+command = ["true"]
+"#
+        ),
+    )
+    .unwrap();
+    let run = project.run(
+        &project.receiver,
+        "1",
+        &["run", "suite", "--no-cache", "--why"],
+    );
+    let text = stdout(&run);
+    assert!(
+        run.status.success(),
+        "{text}\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        text.contains("build seed suite — seeded 1 Cargo dependency unit"),
+        "{text}"
+    );
+}
 
 fn witness(root: &Path) -> Vec<(PathBuf, Vec<u8>, u64, std::time::SystemTime)> {
     let mut result = Vec::new();

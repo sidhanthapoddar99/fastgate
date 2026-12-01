@@ -53,15 +53,19 @@ impl Unit<'_> {
 
     fn dep_info(&self, text: &str) -> io::Result<String> {
         let paths = self.package.paths;
-        let prefix = format!("{}/", paths.donor);
-        let replacement = format!("{}/", paths.receiver);
+        let prefix = format!("{}/{}/", paths.donor, self.relative);
+        let replacement = format!("{}/{}/", paths.receiver, self.relative);
         let mut result = String::new();
         for line in text.split_inclusive('\n') {
-            if line.starts_with('#') {
-                result.push_str(line);
+            // Only a rule's output filename can move. Inputs and env-dep records
+            // can name paths that rustc embedded in the archive.
+            if let Some(rule) = line.strip_prefix(&prefix).filter(|rule| output_rule(rule)) {
+                paths.check(rule.as_bytes())?;
+                result.push_str(&replacement);
+                result.push_str(rule);
             } else {
-                paths.check(line.replace(&prefix, "").as_bytes())?;
-                result.push_str(&line.replace(&prefix, &replacement));
+                paths.check(line.as_bytes())?;
+                result.push_str(line);
             }
         }
         Ok(result)
@@ -80,7 +84,29 @@ impl Unit<'_> {
         }
         let text =
             String::from_utf8(files::read(src, name, METADATA)?).map_err(io::Error::other)?;
+        for line in text.lines().filter(|line| embedded_directive(line)) {
+            paths.check(line.as_bytes())?;
+        }
         paths.check(text.replace(&old_out, "").as_bytes())?;
         Ok(text.replace(&old_out, &new_out).into_bytes())
     }
+}
+
+fn output_rule(rule: &str) -> bool {
+    rule.split_once(':').is_some_and(|(name, _)| {
+        !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '\\'))
+    })
+}
+
+fn embedded_directive(line: &str) -> bool {
+    let line = line.trim();
+    line.strip_prefix("cargo::")
+        .or_else(|| line.strip_prefix("cargo:"))
+        .and_then(|line| line.split_once('='))
+        .is_some_and(|(key, _)| {
+            matches!(
+                key,
+                "rustc-env" | "rustc-link-arg" | "rustc-cdylib-link-arg"
+            ) || key.starts_with("rustc-link-arg-")
+        })
 }

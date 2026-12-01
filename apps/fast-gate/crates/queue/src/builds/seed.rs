@@ -37,8 +37,6 @@ pub struct Placed {
     pub copied: usize,
 }
 
-const BUILD: &str = "debug/build";
-
 /// Seed the Cargo 1.100 per-unit debug layout. The caller derives both roots from the
 /// actual Cargo invocation and checks that the workspaces have the same lockfile.
 pub fn place(
@@ -55,8 +53,8 @@ pub fn place(
         return Err(Errno::INVAL.into());
     }
     let old_profile = open_at(&source, Path::new("debug"), DIRECTORY)?;
-    let old_build = open_at(&source, Path::new(BUILD), DIRECTORY)?;
     let _old_lock = CargoLocks::profile(&old_profile, false)?;
+    let old_build = open_at(&old_profile, Path::new("build"), DIRECTORY)?;
     let new_profile = child_dir(&out, "debug")?;
     let _new_lock = CargoLocks::profile(&new_profile, true)?;
     let new_build = child_dir(&new_profile, "build")?;

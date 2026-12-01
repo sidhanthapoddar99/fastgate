@@ -34,7 +34,9 @@ impl<'a> Paths<'a> {
 
 fn plain(path: &Path) -> io::Result<&str> {
     path.to_str()
-        .filter(|path| !path.contains(|c: char| c.is_whitespace() || matches!(c, '\\' | '$' | '#')))
+        .filter(|path| {
+            !path.contains(|c: char| c.is_whitespace() || matches!(c, '\\' | '$' | '#' | ':'))
+        })
         .ok_or(Errno::INVAL.into())
 }
 

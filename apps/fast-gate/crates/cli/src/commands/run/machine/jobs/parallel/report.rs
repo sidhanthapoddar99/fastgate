@@ -555,6 +555,11 @@ impl Merge {
             let _ = writeln!(text, "  {status:<8} {target}");
             text.push_str(&self.lines);
         }
+        if let Some(seeds) = doc["targets"][0]["build_seed"].as_array() {
+            for seed in seeds.iter().filter_map(Value::as_str) {
+                let _ = writeln!(text, "  build seed {target} — {seed}");
+            }
+        }
         if !self.untouched.is_empty() {
             let _ = writeln!(text, "untouched parts: {}", self.untouched.join(", "));
         }
