@@ -96,7 +96,7 @@ fn go_sources(target: &str, runs: &BTreeMap<String, Run>) -> Vec<String> {
     }
 }
 
-pub fn retain(folder: &Folder, notes: &[Note<'_>]) -> Option<Diagnostic> {
+pub fn retain(folder: &Folder, notes: &[impl Serialize]) -> Option<Diagnostic> {
     let saved = serde_json::to_vec(notes)
         .map_err(|e| e.to_string())
         .and_then(|bytes| folder.replace("cache.json", &bytes));

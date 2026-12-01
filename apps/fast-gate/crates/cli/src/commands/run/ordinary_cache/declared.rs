@@ -24,9 +24,10 @@ impl Declared {
         cwd: &Path,
         tools: Vec<String>,
         environment: &[(OsString, OsString)],
+        prior: Vec<InputStamp>,
     ) -> Result<Self, Unkeyable> {
         let search = declared::search(environment);
-        let before = collect(loaded, target, cwd, &tools, &search)?;
+        let before = collect(loaded, target, cwd, &tools, &search, prior)?;
         Ok(Self {
             before,
             search,
@@ -44,8 +45,15 @@ impl Declared {
         loaded: &Loaded,
         target: &str,
     ) -> Result<Vec<InputStamp>, String> {
-        let after =
-            collect(loaded, target, &self.cwd, &self.tools, &self.search).map_err(|why| why.0)?;
+        let after = collect(
+            loaded,
+            target,
+            &self.cwd,
+            &self.tools,
+            &self.search,
+            self.before.clone(),
+        )
+        .map_err(|why| why.0)?;
         if self.before != after {
             return Err("the declared inputs changed during the command".into());
         }
@@ -59,6 +67,7 @@ fn collect(
     cwd: &Path,
     tools: &[String],
     search: &std::ffi::OsStr,
+    prior: Vec<InputStamp>,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
     let until = Instant::now() + CHECK_BUDGET;
     let loaded = loaded.clone();
@@ -78,6 +87,7 @@ fn collect(
                 configs: &configs,
                 search: &search,
             },
+            &prior,
             until,
         )
     })

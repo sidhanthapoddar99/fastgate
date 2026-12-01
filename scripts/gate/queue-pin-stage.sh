@@ -5,6 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
+source "$CTL_ROOT/scripts/gate/_queue-pin-source.sh"
 
 [[ ${FG_CTL_LEGACY:-} == 1 && ${GATE_LID:-} =~ ^[1-9][0-9]*$ ]] ||
   fg_queue_unavailable "the pin build must run under the legacy guard"
@@ -12,14 +13,7 @@ source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
   fg_queue_unavailable "pin needs the git ID of a landed main commit"
 commit=$(git rev-parse --verify --end-of-options "$1^{commit}") ||
   fg_queue_unavailable "cannot resolve that commit"
-git log --first-parent --format=%H refs/heads/main | grep -Fx -- "$commit" >/dev/null ||
-  fg_queue_unavailable "$commit is outside the landed first-parent history of main"
-version=$(
-  git show "$commit:apps/fast-gate/Cargo.toml" |
-    sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\([^"]*\)"$/\1/p'
-)
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-  fg_queue_unavailable "cannot read the landed CLI version"
+version=$(fg_queue_landed_version "$commit")
 key="$version-$commit"
 fg_queue_open_state
 if [[ -e $FG_QUEUE_STATE/pins/$key || -L $FG_QUEUE_STATE/pins/$key ]]; then

@@ -31,7 +31,6 @@ pub(super) fn render_selection(
             warnings.extend(failure.0);
         }
     }
-    warnings.extend(crate::runview::cache::retain(dir, driver.work.cache_notes));
     let steps = std::mem::take(&mut batch.steps);
     let publication = match &mut batch.publication {
         Publication::Complete => None,
@@ -86,6 +85,7 @@ pub(super) fn render_selection(
     if !batch.results.is_empty() {
         return Err(fault("the receipts do not cover the exact selection"));
     }
+    warnings.extend(crate::runview::cache::retain(dir, &reports.cache_notes()));
     reports
         .finish(driver.ctx, dir.path(), warnings, steps, stop, publication)
         .map(Delivery::Complete)
@@ -634,6 +634,7 @@ mod tests {
             registrations: Default::default(),
             waiting: Default::default(),
             results: Default::default(),
+            cache: Default::default(),
             report_bytes: 0,
             publication: Publication::Complete,
             spans: BTreeMap::new(),

@@ -30,7 +30,7 @@ fn disagrees(script: &str, check_status: impl FnOnce(ExitStatus)) {
     std::fs::write(&path, "stable").unwrap();
     let input = declared_input(source.path(), path, InputKind::Content).unwrap();
     results
-        .remember("test", "selector", "previous", vec![input])
+        .remember(source.path(), "test", "selector", "previous", vec![input])
         .unwrap();
     let lookup = |results: &Results, rate| {
         results.lookup(
@@ -69,5 +69,9 @@ fn recompiled_cargo_units_keep_their_disabled_marker_name() {
 fn only_the_fixture_packages_bypass_the_outer_tracer() {
     assert!(uses_own_tracer(Some("fast-gate"), "integration"));
     assert!(uses_own_tracer(Some("fast-gate-cache"), "fast_gate_cache"));
+    assert!(uses_own_tracer(
+        Some("fast-gate-observe"),
+        "fast_gate_observe"
+    ));
     assert!(!uses_own_tracer(Some("fast-gate-select"), "integration"));
 }

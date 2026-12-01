@@ -19,6 +19,129 @@ async function bash(body: string, args: string[] = []) {
   return { stdout, stderr, code };
 }
 
+async function withLandingHistory(body: string) {
+  const repository = await mkdtemp(join(tmpdir(), "fg-gate-landing-"));
+  try {
+    return await bash(`
+      set -o pipefail
+      source scripts/gate/_queue.sh
+      source scripts/gate/_queue-pin-source.sh
+      cd "$1"
+      unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+      git init --quiet --initial-branch=main --template=
+      git config user.name 'Pin fixture'
+      git config user.email 'pin@example.test'
+      git config commit.gpgsign false
+      git config core.hooksPath /dev/null
+      git config core.logAllRefUpdates true
+      git config merge.ff true
+      mkdir -p apps/fast-gate
+      version() {
+        printf '[workspace.package]\nversion = "%s"\n' "$1" > apps/fast-gate/Cargo.toml
+      }
+      commit() {
+        git add -A
+        git commit --quiet --allow-empty -m "$1"
+      }
+      refuse_pin() {
+        local status=0
+        (fg_queue_landed_version "$1") || status=$?
+        [[ $status == 3 ]]
+      }
+      version 0.1.89
+      commit 'Initial main'
+      initial=$(git rev-parse HEAD)
+      ${body}
+    `, [repository]);
+  } finally {
+    await rm(repository, { recursive: true, force: true });
+  }
+}
+
+test("an unlanded red-gate release stays refused after the retry lands", async () => {
+  const result = await withLandingHistory(`
+    git switch --quiet --create feature
+    version 0.1.90
+    commit 'Release: fast-gate 0.1.89 → 0.1.90'
+    unlanded=$(git rev-parse HEAD)
+    refuse_pin "$unlanded"
+    printf 'fix\n' > feature.txt
+    commit 'Fix the red gate'
+    git switch --quiet main
+    git merge --quiet --ff-only feature
+    git merge-base --is-ancestor "$unlanded" main
+    refuse_pin "$unlanded"
+    fg_queue_landed_version "$(git rev-parse HEAD)"
+  `);
+  expect(result.code).toBe(0);
+  expect(result.stderr.match(/has no record as a landed tip of local main/g)).toHaveLength(2);
+  expect(result.stdout).toBe("0.1.90\n");
+});
+
+test("a pre-merge release stays refused when main advances before the landing", async () => {
+  const result = await withLandingHistory(`
+    git switch --quiet --create feature
+    version 0.1.90
+    commit 'Release: fast-gate 0.1.89 → 0.1.90'
+    unlanded=$(git rev-parse HEAD)
+    git switch --quiet main
+    commit 'Base moved while the gate ran'
+    git switch --quiet feature
+    git merge --quiet --no-edit main
+    git switch --quiet main
+    git merge --quiet --ff-only feature
+    git log --first-parent --format=%H main | grep -Fx "$unlanded" >/dev/null
+    refuse_pin "$unlanded"
+  `);
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("has no record as a landed tip of local main");
+  expect(result.stdout).toBe("");
+});
+
+test("a two-parent landing remains pinnable when later main history hides it", async () => {
+  const result = await withLandingHistory(`
+    git switch --quiet --create feature
+    version 0.1.90
+    commit 'Release: fast-gate 0.1.89 → 0.1.90'
+    git switch --quiet main
+    commit 'Base advanced'
+    git switch --quiet feature
+    git merge --quiet --no-edit main
+    git switch --quiet main
+    git merge --quiet --ff-only feature
+    landed=$(git rev-parse HEAD)
+    git rev-parse --verify "$landed^2" >/dev/null
+    fg_queue_landed_version "$landed"
+    git switch --quiet --create later "$initial"
+    printf 'later\n' > later.txt
+    commit 'Later work'
+    git merge --quiet --no-edit main
+    git switch --quiet main
+    git merge --quiet --ff-only later
+    if git log --first-parent --format=%H main | grep -Fx "$landed" >/dev/null; then exit 1; fi
+    fg_queue_landed_version "$landed"
+  `);
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("0.1.90\n0.1.90\n");
+});
+
+test("a hand-raised CLI version can be pinned at main even without a reflog", async () => {
+  const result = await withLandingHistory(`
+    git switch --quiet --create feature
+    version 0.2.0
+    commit 'Set the new CLI version by hand'
+    landed=$(git rev-parse HEAD)
+    git switch --quiet main
+    git merge --quiet --ff-only feature
+    git reflog expire --expire=all refs/heads/main
+    [[ -z $(git reflog show refs/heads/main) ]]
+    refuse_pin "$initial"
+    fg_queue_landed_version "$landed"
+  `);
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("0.2.0\n");
+});
+
 test("the verified grant caps already resolved compiler and test settings", async () => {
   const result = await bash(`
     source scripts/common/_test-settings.sh
