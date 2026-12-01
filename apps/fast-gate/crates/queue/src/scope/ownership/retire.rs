@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn a_lost_manager_reply_leaves_time_to_read_the_unlinked_pin() {
         let (_root, path, pin) = fixture();
-        let cutoff = Instant::now() + Duration::from_millis(800);
+        let cutoff = Instant::now() + Duration::from_secs(5);
         pinned_with(
             pin,
             INVOCATION,
@@ -463,8 +463,13 @@ mod tests {
             true,
             &|| false,
             |_, manager_end| {
+                // The mock returns the timeout immediately. Inspect the allotted window
+                // directly so scheduler delays cannot consume the reserved read time.
+                assert!(
+                    manager_end < cutoff,
+                    "the manager must leave time to verify unlink"
+                );
                 fs::remove_dir(path).expect("the Stop took effect");
-                std::thread::sleep(manager_end.saturating_duration_since(Instant::now()));
                 Err(RetirementError::new(
                     RetirementStage::StopUnconfirmed,
                     "Stop reply timed out",
