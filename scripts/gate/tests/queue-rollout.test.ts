@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fixtureEnv } from "./fixture-env";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
@@ -46,6 +47,8 @@ async function createFixture() {
     fi
   `);
   await script(join(tools, "systemctl"), '[[ $* == "--user list-units "* ]]; cat "$FG_FIXTURE/units"');
+  // Exercise the wrapper and its inherited locks inside the test rung's lid.
+  await script(join(tools, "systemd-run"), 'while [[ $1 != -- ]]; do shift; done; shift; exec "$@"');
   await writeFile(join(home, "units"), "");
   await writeFile(join(home, "queue.json"), idle);
   const binary = join(pin, "binary");
@@ -65,6 +68,16 @@ async function createFixture() {
       false-pass)
         printf '{"exit_code":0,"exec":{"run":"%s","ended":"exited","exit_code":0}}\\n' "$5"
         exit 0 ;;
+      live-output)
+        output_dir="$FASTGATE_HOME/queue/v1/output"
+        output="$output_dir/$5+fixture.log"
+        mkdir -p -- "$output_dir"
+        touch "$FG_FIXTURE/.local/state/fast-gate-dev/pending/$5/payload-start"
+        printf 'first output\\n' > "$output"
+        until [[ -e $FG_FIXTURE/release ]]; do sleep .05; done
+        printf 'last output\\n' >> "$output"
+        jq -n --arg run "$5" --arg output "$output" \
+          '{exit_code:0,exec:{run:$run,ended:"exited",exit_code:0,output:$output}}' ;;
       wait)
         trap 'exit 130' INT
         printf '%s\\n' "$5" > "$FG_FIXTURE/waiting"
@@ -81,10 +94,11 @@ function spawn(fixture: Fixture, args: string[], scenario = "") {
   return Bun.spawn(args, {
     cwd: root,
     env: {
-      ...process.env,
+      ...fixtureEnv(),
       PATH: `${fixture.tools}:${process.env.PATH}`,
       FG_FIXTURE: fixture.home,
       FG_PIN_SCENARIO: scenario,
+      ...(scenario === "live-output" ? { FASTGATE_HOME: join(fixture.home, "fastgate") } : {}),
       GATE_LOCK_FILE: fixture.gateLock,
       TEST_MEMORY: "256M",
       CARGO_BUILD_JOBS: "1",
@@ -155,7 +169,7 @@ test("activation refuses a covered run or either legacy guard", () => withFixtur
   }
 }));
 
-test("plain ctl keeps its exclusive mode lock until its real legacy scope exits", () => withFixture(async (fixture) => {
+test("plain ctl keeps its exclusive mode lock until its legacy worker exits", () => withFixture(async (fixture) => {
   const job = outcome(spawn(fixture, ["timeout", "15s", ctl, "test", "fast-gate"], "hold-legacy"));
   const activate = () => outcome(spawn(fixture, [ctl, "gate-queue", "activate", key, "1", "256"]));
   try {
@@ -224,6 +238,36 @@ test("SIGINT during admission preserves 130 even when the pin wrote no report", 
     await result;
   }
 }), 10_000);
+
+test("queued output arrives before exit and the receipt relay only emits the remaining bytes", () => withFixture(async (fixture) => {
+  const child = tryTrial(fixture, "live-output", ["timeout", "10s"]);
+  const errors = new Response(child.stderr).text();
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let output = "";
+  try {
+    while (!output.includes("first output\n")) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      output += decoder.decode(chunk.value, { stream: true });
+    }
+    expect(output).toBe("first output\n");
+    expect(child.exitCode).toBeNull();
+  } finally {
+    await writeFile(join(fixture.home, "release"), "");
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      output += decoder.decode(chunk.value, { stream: true });
+    }
+    output += decoder.decode();
+    await child.exited;
+  }
+  expect(child.exitCode, await errors).toBe(0);
+  expect(output).toBe("first output\nlast output\n");
+  expect(await errors).toContain("gate queue log:");
+  expect(await errors).toContain("gate queue receipt:");
+}), 15_000);
 
 test("settle rejects live, started or unreadable evidence before archiving a missing report", () => withFixture(async (fixture) => {
   const id = "ctl-Abc01234";

@@ -21,9 +21,13 @@ pub(super) fn outcome(
             "StartTransientUnit: {reply}"
         ))));
     }
-    Err(RunError::Unconfirmed(io::Error::other(format!(
-        "StartTransientUnit exited with {status}"
-    ))))
+    let stderr = String::from_utf8_lossy(stderr);
+    let mut detail = format!("StartTransientUnit exited with {status}");
+    if let Some(line) = stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
+        detail.push_str(": ");
+        detail.extend(line.chars().filter(|ch| !ch.is_control()));
+    }
+    Err(RunError::Unconfirmed(io::Error::other(detail)))
 }
 
 /// Names, authorization and properties are checked before StartTransientUnit builds a job.
@@ -94,9 +98,23 @@ mod tests {
     }
 
     #[test]
+    fn the_unconfirmed_error_keeps_the_first_nonempty_stderr_line() {
+        let stderr = b"\nCall failed: An unrecognized failure.\nMore client output\n";
+        let result = outcome(ExitStatus::from_raw(256), stderr, SLICE, &PROPERTIES);
+        let Err(RunError::Unconfirmed(error)) = result else {
+            panic!("expected an unconfirmed error, got {result:?}");
+        };
+        assert_eq!(
+            error.to_string(),
+            "StartTransientUnit exited with exit status: 1: Call failed: An unrecognized failure."
+        );
+    }
+
+    #[test]
     fn an_ambiguous_create_reply_cannot_prove_non_submission() {
         for stderr in [
             "",
+            "Call failed: Unit app-fixture.slice already exists.\n",
             "Call failed: Unit app-fixture.slice was already loaded or has a fragment file.\n",
             "Call failed: Unit app-other.slice is masked.\n",
             "Call failed: Unit ap.slice is masked.\n",

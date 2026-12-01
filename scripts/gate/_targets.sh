@@ -24,6 +24,7 @@ GATE_TARGETS=(
   # The Studio parity harness. Its suite needs a Studio checkout, which FASTGATE_PARITY_STUDIO in
   # .env names; with none, its test rung could not run and says so.
   "parity    tools/parity       rust       lint typecheck test worker"
+  "gate-queue scripts/gate/tests bun      test worker"
 )
 
 # gate_target_rows <rung> — "name folder ecosystem", one line per row that lists <rung>
