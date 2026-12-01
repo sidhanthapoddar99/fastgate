@@ -224,7 +224,9 @@ pub(super) fn keep(
     match (log, fault) {
         (Some(log), _) => {
             if let Some(history) = &log.place.history {
-                doc["root"] = json!(history.worktree);
+                if let Some(root) = history.worktree.to_str() {
+                    doc["root"] = json!(root);
+                }
                 if doc["run_id"].is_null() {
                     doc["run_id"] = json!(history.id);
                 }
