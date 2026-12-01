@@ -110,12 +110,17 @@ pub(super) fn history(path: &Path, limit: usize) -> io::Result<Option<Trace>> {
     };
     let complete = complete_prefix(&bytes);
     let mut samples = Vec::new();
+    let mut skipped_rows = 0;
     for row in complete.split_inclusive(|byte| *byte == b'\n') {
-        samples.push(serde_json::from_slice(row)?);
+        match serde_json::from_slice(row) {
+            Ok(sample) => samples.push(sample),
+            Err(_) => skipped_rows += 1,
+        }
     }
     Ok(Some(Trace {
         samples,
         incomplete_tail: complete.len() != bytes.len(),
+        skipped_rows,
     }))
 }
 

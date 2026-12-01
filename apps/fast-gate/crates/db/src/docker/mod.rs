@@ -1,0 +1,267 @@
+//! The Docker calls: the image's content ID, and starting, finding and removing the broker's own
+//! containers. Every call shells out to `docker`, so the broker sees what a person sees.
+//!
+//! The broker removes a container only by the ID it got when it created it, and only after its labels
+//! name this home and its server, so it never stops or removes a container someone else started,
+//! even one that took a name the broker uses.
+
+mod find;
+mod memory;
+
+pub use find::{Found, inspect, list};
+pub(crate) use memory::reserve_memory;
+
+use fast_gate_diag::{Diagnostic, codes::db as code};
+use std::process::{Command, Output, Stdio};
+
+/// The label that names the home a container belongs to.
+pub const HOME_LABEL: &str = "fastgate.db.home";
+/// The label that holds the server identity.
+pub const IDENTITY_LABEL: &str = "fastgate.db.identity";
+
+/// How the container of one shard is started.
+#[derive(Debug, Clone, Copy)]
+pub struct Launch<'a> {
+    pub name: &'a str,
+    pub image_id: &'a str,
+    pub home_label: &'a str,
+    pub identity: &'a str,
+    pub port: u16,
+    pub user: &'a str,
+    pub password: &'a str,
+    pub initdb_args: &'a [String],
+    /// Server settings, `name=value`, each passed as `-c name=value`.
+    pub settings: &'a [String],
+    pub memory: &'a str,
+    pub tmpfs: &'a str,
+}
+
+fn docker(args: &[&str]) -> fast_gate_diag::Result<Output> {
+    Command::new("docker")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| {
+            Box::new(Diagnostic::error(
+                &code::NO_DOCKER,
+                format!("cannot run `docker`: {e}"),
+            ))
+        })
+}
+
+fn failed(what: &str, out: &Output) -> Box<Diagnostic> {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let daemon_down = stderr.contains("Cannot connect to the Docker daemon")
+        || stderr.contains("error during connect");
+    let c = if daemon_down {
+        &code::NO_DOCKER
+    } else {
+        &code::DOCKER_FAILED
+    };
+    let mut d = Diagnostic::error(c, format!("`docker` could not {what} ({})", out.status));
+    for line in stderr.lines().filter(|l| !l.trim().is_empty()).take(8) {
+        d = d.note(line.trim().to_owned());
+    }
+    Box::new(d)
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// The content ID (`sha256:…`) of `image`, pulling it when it is not on the machine.
+pub fn image_id(image: &str) -> fast_gate_diag::Result<String> {
+    let inspect = || docker(&["image", "inspect", "--format", "{{.Id}}", image]);
+    let out = inspect()?;
+    if out.status.success() {
+        return Ok(stdout(&out));
+    }
+    let pulled = docker(&["pull", "--quiet", image])?;
+    if !pulled.status.success() {
+        return Err(failed(&format!("pull {image}"), &pulled));
+    }
+    let out = inspect()?;
+    if !out.status.success() {
+        return Err(failed(&format!("inspect {image}"), &out));
+    }
+    Ok(stdout(&out))
+}
+
+/// Where the server keeps its data: a tmpfs of its own, so the size limit holds on every image
+/// layout, including images through PostgreSQL 17 that declare a volume at `/var/lib/postgresql/data`.
+pub const DATA_MOUNT: &str = "/var/lib/fastgate";
+/// `PGDATA` inside [`DATA_MOUNT`].
+pub const PGDATA: &str = "/var/lib/fastgate/data";
+
+/// Why a container could not be made.
+#[derive(Debug)]
+pub enum NotStarted {
+    /// Its port was taken; the container this call created is removed, and another port can be tried.
+    PortTaken,
+    /// Another container holds the name. It is left alone.
+    NameTaken,
+}
+
+/// Create one shard's container and start it. Returns its ID. The password reaches Docker through
+/// the environment of the `docker` command, never through its arguments, which every user of the
+/// machine can read. A container this call did not create is never removed.
+pub fn start(l: &Launch<'_>) -> fast_gate_diag::Result<Result<String, NotStarted>> {
+    let out = docker_with_password(&create_args(l), l.password)?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("is already in use") {
+            return Ok(Err(NotStarted::NameTaken));
+        }
+        return Err(failed(
+            &format!("create the test server container {}", l.name),
+            &out,
+        ));
+    }
+    let id = stdout(&out);
+    let started = docker(&["start", &id]).map_err(|mut error| {
+        if let Err(cleanup) = remove(&id, l.home_label, l.identity) {
+            error
+                .notes
+                .push(format!("could not roll back {}: {cleanup}", l.name));
+        }
+        error
+    })?;
+    if started.status.success() {
+        return Ok(Ok(id));
+    }
+    let stderr = String::from_utf8_lossy(&started.stderr).into_owned();
+    // The container is ours: this call created it and holds its ID.
+    remove(&id, l.home_label, l.identity)?;
+    if stderr.contains("port is already allocated") || stderr.contains("address already in use") {
+        return Ok(Err(NotStarted::PortTaken));
+    }
+    Err(failed(
+        &format!("start the test server container {}", l.name),
+        &started,
+    ))
+}
+
+fn create_args(l: &Launch<'_>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "create",
+        "--rm",
+        "--name",
+        l.name,
+        "--label",
+        &format!("{HOME_LABEL}={}", l.home_label),
+        "--label",
+        &format!("{IDENTITY_LABEL}={}", l.identity),
+        "--tmpfs",
+        &format!("{DATA_MOUNT}:rw,size={}", l.tmpfs),
+        "--shm-size",
+        "256m",
+        "--memory",
+        l.memory,
+        "--memory-swap",
+        l.memory,
+        "-p",
+        &format!("127.0.0.1:{}:5432", l.port),
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    for e in env_args(l) {
+        args.extend(["-e".to_owned(), e]);
+    }
+    args.push(l.image_id.to_owned());
+    for s in l.settings {
+        args.push("-c".into());
+        args.push(s.clone());
+    }
+    args
+}
+
+/// The image's variables. The password is passed by name, so it never shows in the process list.
+fn env_args(l: &Launch<'_>) -> [String; 5] {
+    [
+        format!("PGDATA={PGDATA}"),
+        format!("POSTGRES_USER={}", l.user),
+        "POSTGRES_PASSWORD".to_owned(),
+        format!("POSTGRES_DB={}", crate::ident::MANAGEMENT_DB),
+        format!("POSTGRES_INITDB_ARGS={}", l.initdb_args.join(" ")),
+    ]
+}
+
+fn docker_with_password(args: &[String], password: &str) -> fast_gate_diag::Result<Output> {
+    Command::new("docker")
+        .args(args)
+        .env("POSTGRES_PASSWORD", password)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| {
+            Box::new(Diagnostic::error(
+                &code::NO_DOCKER,
+                format!("cannot run `docker`: {e}"),
+            ))
+        })
+}
+
+/// Remove the container `id`, only when its labels name this home and `identity`, and prove it is
+/// gone. A container that is already gone is not an error.
+pub fn remove(id: &str, home_label: &str, identity: &str) -> fast_gate_diag::Result<()> {
+    let Some(found) = inspect(id)? else {
+        return Ok(());
+    };
+    if found.home.as_deref() != Some(home_label) || found.identity.as_deref() != Some(identity) {
+        return Err(Box::new(Diagnostic::error(
+            &code::DOCKER_FAILED,
+            format!(
+                "refused to remove container {id}: its labels do not name this home and server {identity}"
+            ),
+        )));
+    }
+    let out = docker(&["rm", "-f", "-v", id])?;
+    if inspect(id)?.is_some() {
+        return Err(failed(&format!("remove {id}"), &out));
+    }
+    Ok(())
+}
+
+/// Whether the Docker daemon answers.
+pub fn available() -> fast_gate_diag::Result<()> {
+    let out = docker(&["version", "--format", "{{.Server.Version}}"])?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(failed("reach the Docker daemon", &out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_docker_argument_holds_the_password() {
+        let settings = vec!["fsync=off".to_owned()];
+        let l = Launch {
+            name: "fastgate-pg-x-y-0",
+            image_id: "sha256:aa",
+            home_label: "x",
+            identity: "y",
+            port: 41_000,
+            user: "fastgate",
+            password: "s3cret-password",
+            initdb_args: &[],
+            settings: &settings,
+            memory: "1g",
+            tmpfs: "1g",
+        };
+        let args = create_args(&l);
+        assert!(
+            args.iter().all(|a| !a.contains("s3cret-password")),
+            "{args:?}"
+        );
+        assert!(args.contains(&"POSTGRES_PASSWORD".to_owned()));
+        assert!(args.contains(&format!("PGDATA={PGDATA}")));
+        assert!(
+            args.iter()
+                .any(|a| a.starts_with(&format!("{DATA_MOUNT}:")))
+        );
+    }
+}

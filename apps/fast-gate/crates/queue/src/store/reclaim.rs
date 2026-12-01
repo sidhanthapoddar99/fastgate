@@ -73,6 +73,8 @@ impl Store {
                 continue;
             };
             self.pend_launch(a, path)?;
+            // Unavailable broker evidence must keep its objects, without stranding queue room.
+            let _ = self.retain_retirement(path);
             let to = self.dir("retired").join(name);
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
             let launch = path.with_extension("run");

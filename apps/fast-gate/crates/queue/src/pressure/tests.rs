@@ -61,6 +61,7 @@ fn a_new_admission_waits_for_pressure_and_can_grant_after_relief() {
         store.clone(),
         Limits::from_config(&Default::default()).unwrap(),
     );
+    queue.limits.disk_floor = fast_gate_config::amount::Amount::Count(0);
     queue.scopes = false;
     let available = (8 << 30) + (128 << 20);
     queue.probe = Probe::Fixed(Machine::fixed(16, 128 << 30, available));

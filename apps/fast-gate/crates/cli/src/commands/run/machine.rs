@@ -603,6 +603,7 @@ fn finish<'a>(
         return Err(fault("the runner supplied no final report"));
     }
     let printed = Printed {
+        signal: None,
         run_document: None,
         stdout,
         stderr: String::new(),
@@ -641,7 +642,9 @@ fn settled_run(
         return Err(fault("the runner's final report contradicts its exit"));
     }
     warnings.extend(crate::runview::cap::note(
-        &packet.document, exit, finished.cap_at_peak,
+        &packet.document,
+        exit,
+        finished.cap_at_peak,
     ));
     for warning in &warnings {
         let diagnostics = packet.document["diagnostics"]
@@ -661,6 +664,7 @@ fn settled_run(
     }
     let printed = if ctx.json {
         Printed {
+            signal: None,
             run_document: None,
             stdout: emit::bounded_json(&packet.document, emit::JOB_REPORT_LIMIT)
                 .map_err(output_fault)?,
@@ -669,6 +673,7 @@ fn settled_run(
         }
     } else {
         Printed {
+            signal: None,
             run_document: Some(packet.document),
             stdout: packet.text,
             stderr: packet.diagnostics,

@@ -21,6 +21,13 @@ impl Check {
             "use an absolute typecheck binary path"
         );
         let home = tempfile::tempdir().expect("private typecheck fixture home");
+        let settings = home.path().join("fast-gate");
+        fs::create_dir(&settings).expect("private fast-gate settings");
+        fs::write(
+            settings.join("config.toml"),
+            "[reserve]\ndisk-floor = '40GiB'\n",
+        )
+        .expect("fixture reserve for the account queue");
         let root = scratch.root();
         let list = home.path().join("files");
         let paths = scratch.files().join("\0");

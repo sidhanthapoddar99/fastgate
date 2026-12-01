@@ -45,7 +45,6 @@ pub fn tree() -> Command {
         .arg(commands::load_args::config_dir_arg())
         .before_help(groups(false))
         .before_long_help(groups(true))
-        .after_help("Run fast-gate <command> -h for one command, --help for its full page.")
         .after_long_help(root_after());
     for spec in commands::ALL {
         root = root.subcommand(decorate((spec.command)(), spec, spec.name));
@@ -95,7 +94,7 @@ fn groups(long: bool) -> String {
 
 fn root_after() -> String {
     format!(
-        "Exit codes:\n{}\nEvery command takes --json. Errors print a code; fast-gate explain <code> says \
+        "Exit codes:\n{}\nPass-through commands keep their child’s own output. Add --json to other commands for a document. Errors print a code; fast-gate explain <code> says \
          what it means and how to fix it.\n\n{AGENT_LINE}",
         exits::text(&exits::pairs())
     )

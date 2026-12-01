@@ -105,7 +105,11 @@ impl Old {
             .unwrap();
         let home = runtime.join("old-home");
         fs::create_dir(&home).unwrap();
-        fs::write(home.join("config.toml"), "[builds]\nram-budget = '4GiB'\n").unwrap();
+        fs::write(
+            home.join("config.toml"),
+            "[reserve]\ndisk-floor = '0KiB'\n[builds]\nram-budget = '4GiB'\n",
+        )
+        .unwrap();
         Self {
             binary,
             runtime: runtime.to_path_buf(),

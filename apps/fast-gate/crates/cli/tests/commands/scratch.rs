@@ -319,6 +319,7 @@ fn a_home_inside_a_scratch_root_keeps_its_history() {
     let inner = Sample::new();
     let secret = "fixture-scratch-token-value";
     let home = scratch_root(&outer).join(format!("another-home-{secret}"));
+    common::fixture::configure_home(&home);
     let inner_env = [
         ("FASTGATE_HOME", home.to_str().expect("home")),
         ("FASTGATE_GUARD", "off"),

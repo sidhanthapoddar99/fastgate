@@ -53,6 +53,11 @@ pub struct ProjectFile {
     #[serde(default)]
     #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
     pub target: BTreeMap<String, Sourced<TargetDef>>,
+    /// Test databases, by name: a shared server, a template per migration set, and a fresh copy
+    /// for each test case.
+    #[serde(default)]
+    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    pub database: BTreeMap<String, Sourced<crate::keys::database::DatabaseDef>>,
     /// Steps several targets share, by name, such as staging a build that their tests read. A
     /// target that `needs` a step runs after it, and a step runs at most once per run.
     #[serde(default)]
@@ -77,6 +82,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "rule",
     "group",
     "target",
+    "database",
     "step",
 ];
 
