@@ -1,4 +1,5 @@
 mod review;
+mod stopped_output;
 
 use crate::common::{self, LIGHT_JOBS, Sample, code, fixture, stdout};
 use serde_json::Value;

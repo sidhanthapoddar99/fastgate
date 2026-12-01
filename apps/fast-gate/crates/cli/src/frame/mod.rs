@@ -90,11 +90,11 @@ pub fn main() -> std::process::ExitCode {
         ),
     };
     crash::late();
-    let printed = match stream.into_inner() {
+    let exit = match stream.into_inner() {
         Some(stream) => stream.finish(printed),
-        None => printed,
+        None => emit::write(&printed),
     };
-    std::process::ExitCode::from(emit::write(&printed))
+    std::process::ExitCode::from(exit)
 }
 
 fn worker_channel(args: &mut Vec<OsString>) -> Option<events::worker::Address> {

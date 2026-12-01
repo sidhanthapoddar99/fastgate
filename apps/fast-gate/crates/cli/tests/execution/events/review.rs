@@ -120,14 +120,14 @@ fn the_unguarded_foreground_inside_an_enclosing_lease_finishes_its_stream() {
     );
 }
 
-fn hold_target(sample: &Sample) {
+pub(super) fn hold_target(sample: &Sample) {
     fs::write(
         sample.dir.path().join("fast-gate.toml"),
         r#"
 [target.t]
 runner = "command"
 timeout = "30s"
-command = ["sh", "-ec", "touch workload-ready; exec sleep 25"]
+command = ["sh", "-ec", "printf '%s\\n' \"$$\" > workload-ready; exec sleep 25"]
 "#,
     )
     .unwrap();
