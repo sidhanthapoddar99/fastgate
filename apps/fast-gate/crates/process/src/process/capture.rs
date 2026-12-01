@@ -82,6 +82,32 @@ pub type WorkCheck<'a> = &'a (
             + Sync
     );
 
+mod compiler;
+use compiler::Compiler;
+pub use compiler::{CompilerCpu, Producer, RetiredProducer};
+
+#[derive(Clone, Copy)]
+enum Gate<'a> {
+    Standard(Option<WorkCheck<'a>>),
+    Compiler(Compiler<'a>),
+}
+
+impl<'a> Gate<'a> {
+    fn check(self) -> Option<WorkCheck<'a>> {
+        match self {
+            Self::Standard(check) => check,
+            Self::Compiler(compiler) => Some(compiler.check),
+        }
+    }
+
+    fn compiler(self) -> Option<Compiler<'a>> {
+        match self {
+            Self::Standard(_) => None,
+            Self::Compiler(compiler) => Some(compiler),
+        }
+    }
+}
+
 type InputWriter = JoinHandle<io::Result<()>>;
 
 static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
@@ -161,7 +187,49 @@ impl Session {
         bytes: impl Into<ByteBudget>,
         check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, isolated, input, limit, bytes.into(), check);
+        self.run_with_gate(
+            command,
+            isolated,
+            input,
+            limit,
+            bytes.into(),
+            Gate::Standard(check),
+        )
+    }
+
+    pub fn run_compiler(
+        &self,
+        command: &Command,
+        limit: Duration,
+        bytes: ByteBudget,
+        check: WorkCheck<'_>,
+        cpu: &dyn CompilerCpu,
+        checker_arg: usize,
+    ) -> Result<Output, Failed> {
+        self.run_with_gate(
+            command,
+            false,
+            Vec::new(),
+            limit,
+            bytes,
+            Gate::Compiler(Compiler {
+                check,
+                cpu,
+                checker_arg,
+            }),
+        )
+    }
+
+    fn run_with_gate(
+        &self,
+        command: &Command,
+        isolated: bool,
+        input: Vec<u8>,
+        limit: Duration,
+        bytes: ByteBudget,
+        gate: Gate<'_>,
+    ) -> Result<Output, Failed> {
+        let run = || self.run_owned(command, isolated, input, limit, bytes, gate);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -176,7 +244,7 @@ impl Session {
         input: Vec<u8>,
         limit: Duration,
         bytes: ByteBudget,
-        check: Option<WorkCheck<'_>>,
+        gate: Gate<'_>,
     ) -> Result<Output, Failed> {
         let limits = drain::Limits {
             cap: Some(limit),
@@ -186,15 +254,25 @@ impl Session {
         let index = self.index.fetch_add(1, Ordering::Relaxed);
         let slice = self.slice.as_ref().map(|scope| scope.target(index));
         let marker = self.scratch.path().join(format!("ready-{index}"));
-        let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
+        let checker_arg = gate.compiler().map(|compiler| compiler.checker_arg);
+        let mut command = wrapped(command, slice.as_ref(), &marker, isolated, checker_arg)?;
         let started = Instant::now();
         let deadline = started + limit;
-        let mut child = self.start(&mut command, slice.as_ref(), check, deadline, limit)?;
+        let (mut child, producer) =
+            self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
         let pid = child.id() as i32;
+        let retired = || match (gate.compiler(), producer) {
+            (Some(compiler), Some(producer)) => compiler
+                .cpu
+                .retired(RetiredProducer(producer), Instant::now() + GRACE)
+                .map_err(Failed::Refused),
+            _ => Ok(()),
+        };
         let writer = match write_input(&mut child, input, deadline) {
             Ok(writer) => writer,
             Err(why) => {
                 self.retire(child, slice, true)?;
+                retired()?;
                 return Err(incomplete(why));
             }
         };
@@ -207,17 +285,17 @@ impl Session {
             }
             observed
         });
-        self.finish(captured, slice, &marker, writer, limit)
+        self.finish(captured, slice, &marker, writer, limit, retired)
     }
 
     fn start(
         &self,
         command: &mut Command,
         slice: Option<&scope::Slice>,
-        check: Option<WorkCheck<'_>>,
+        gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
-    ) -> Result<Child, Failed> {
+    ) -> Result<(Child, Option<Producer>), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
                 &codes::run::CANNOT_START,
@@ -225,12 +303,13 @@ impl Session {
             ))
         };
         let authorize = |phase, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
-            if let Some(check) = check {
+            if let Some(check) = gate.check() {
                 check(phase, Some(deadline), allow)
             } else {
                 allow()
             }
         };
+        let staged = std::cell::Cell::new(None);
         authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
                 if let Some(slice) = slice {
@@ -238,7 +317,7 @@ impl Session {
                         .prepare(Some(deadline))
                         .map_err(|why| fault(&io::Error::other(why)))?;
                 }
-                owned::launch_in(
+                owned::launch_gate(
                     || {
                         if Instant::now() >= deadline {
                             return Err(io::ErrorKind::TimedOut.into());
@@ -247,10 +326,24 @@ impl Session {
                     },
                     Some(self.scratch.path()),
                     Some(deadline),
-                    |_| Ok(()),
-                    |allow| authorize(owned::WorkPhase::Handoff, allow),
+                    |pid| {
+                        if let Some(compiler) = gate.compiler() {
+                            staged.set(Some(compiler.reserve(pid, deadline)?));
+                        }
+                        Ok(())
+                    },
+                    |open| match (gate.compiler(), staged.get()) {
+                        (Some(compiler), Some(producer)) => {
+                            compiler.handoff(producer, deadline, open)
+                        }
+                        (Some(_), None) => {
+                            Err(fault(&io::Error::other("the compiler was not staged")))
+                        }
+                        (None, _) => authorize(owned::WorkPhase::Handoff, &mut || open(b"start\n")),
+                    },
                     fault,
                 )
+                .map(|child| (child, staged.get()))
             })
             .map_err(|error| {
                 if owned::launches_blocked() {
@@ -273,11 +366,13 @@ impl Session {
         marker: &Path,
         writer: Option<InputWriter>,
         limit: Duration,
+        retired: impl FnOnce() -> Result<(), Failed>,
     ) -> Result<Output, Failed> {
         let mut seen = match monitored {
             Ok(seen) => seen,
             Err(failure) => {
                 self.retire(failure.child, slice, true)?;
+                retired()?;
                 return Err(Failed::Incomplete(failure.why));
             }
         };
@@ -298,6 +393,7 @@ impl Session {
         let ready = std::fs::read(marker);
         let _ = std::fs::remove_file(marker);
         let retire = retire?;
+        retired()?;
         if let Some(why) = seen.unread.or(seen.unseen) {
             return Err(Failed::Incomplete(why));
         }
@@ -463,6 +559,7 @@ fn wrapped(
     slice: Option<&scope::Slice>,
     marker: &Path,
     isolated: bool,
+    checker_arg: Option<usize>,
 ) -> Result<Command, Failed> {
     let mut kept = Vec::new();
     let mut removed = Vec::new();
@@ -479,7 +576,7 @@ fn wrapped(
         }
     }
     let names: Vec<_> = kept.iter().map(|(name, _)| *name).collect();
-    let prefix = scope::start_prefix_with(slice, marker, &names, isolated, &removed)
+    let prefix = scope::capture_prefix(slice, marker, &names, isolated, &removed, checker_arg)
         .map_err(Failed::Start)?;
     let mut child = Command::new(&prefix[0]);
     child

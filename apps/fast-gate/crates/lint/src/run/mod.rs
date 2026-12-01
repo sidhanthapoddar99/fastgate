@@ -44,6 +44,7 @@ pub use report_budget::ReportBudget;
 pub struct Control<'a> {
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
+    pub compiler_cpu: Option<&'a dyn fast_gate_process::process::capture::CompilerCpu>,
     pub report_budget: Option<&'a ReportBudget>,
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,

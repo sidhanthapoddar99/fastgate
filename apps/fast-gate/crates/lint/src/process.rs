@@ -18,21 +18,7 @@ pub fn run(
     cores: usize,
     limit: Duration,
     control: Control<'_>,
-) -> Result<Output, Failed> {
-    match control.session {
-        Some(session) => capture(argv, env, cwd, cores, limit, session, control),
-        None => capture(argv, env, cwd, cores, limit, &Session::new()?, control),
-    }
-}
-
-fn capture(
-    argv: &[String],
-    env: &[(String, String)],
-    cwd: &Path,
-    cores: usize,
-    limit: Duration,
-    session: &Session,
-    control: Control<'_>,
+    checker_arg: Option<usize>,
 ) -> Result<Output, Failed> {
     let (program, args) = argv
         .split_first()
@@ -45,13 +31,39 @@ fn capture(
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
+    match control.session {
+        Some(session) => capture(&command, cores, limit, session, control, checker_arg),
+        None => capture(
+            &command,
+            cores,
+            limit,
+            &Session::new()?,
+            control,
+            checker_arg,
+        ),
+    }
+}
+
+fn capture(
+    command: &Command,
+    cores: usize,
+    limit: Duration,
+    session: &Session,
+    control: Control<'_>,
+    checker_arg: Option<usize>,
+) -> Result<Output, Failed> {
     let bytes = control.report_budget.map_or_else(
         || ByteBudget::new(MAX_OUTPUT),
         |budget| budget.capture_budget(),
     );
     let run = || {
+        if let (Some(index), Some(cpu), Some(check)) =
+            (checker_arg, control.compiler_cpu, control.before_child)
+        {
+            return session.run_compiler(command, limit, bytes, check, cpu, index);
+        }
         session.run_checked(
-            &command,
+            command,
             false,
             Vec::new(),
             limit,
@@ -73,7 +85,15 @@ mod tests {
 
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {
         let argv = ["sh", "-c", script].map(str::to_owned);
-        run(&argv, &[], Path::new("."), 1, limit, Control::default())
+        run(
+            &argv,
+            &[],
+            Path::new("."),
+            1,
+            limit,
+            Control::default(),
+            None,
+        )
     }
 
     #[test]
@@ -87,6 +107,7 @@ mod tests {
             1,
             Duration::from_secs(10),
             Control::default(),
+            None,
         )
         .expect("ran");
         assert_eq!(
@@ -105,6 +126,7 @@ mod tests {
             1,
             Duration::from_secs(5),
             Control::default(),
+            None,
         );
         assert!(matches!(missing, Err(Failed::Start(_))));
         // The deadline includes startup, and the stop must reach the pipe-holding grandchild

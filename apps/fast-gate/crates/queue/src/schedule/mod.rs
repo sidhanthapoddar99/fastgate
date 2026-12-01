@@ -35,6 +35,8 @@ use walk::{Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
+    /// Extra lanes charged to the parent while this lease's compiler runs.
+    pub compiler_threads: u32,
     /// The CPU time its cgroup has used so far, in microseconds.
     pub cpu_usec: Option<u64>,
     /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
@@ -47,6 +49,13 @@ pub struct Live {
 }
 
 impl Live {
+    pub(crate) fn charged_threads(&self) -> u32 {
+        self.lease
+            .grant
+            .threads
+            .saturating_add(self.compiler_threads)
+    }
+
     /// What the lease counts for in fast-gate's ledger: its grant, or more if it uses more.
     pub fn charged(&self) -> u64 {
         self.lease.grant.memory.max(self.memory_now.unwrap_or(0))
@@ -419,6 +428,29 @@ pub(crate) fn plan_with_child_rooms(
     }
     entries.append(&mut held);
     Plan { entries }
+}
+
+pub(crate) fn compiler_room(
+    budget: &Budget,
+    machine: &Machine,
+    live: &[Live],
+    output_debits: &[crate::store::OutputDebit],
+    child: &Ticket,
+    extra: u32,
+) -> u32 {
+    if extra == 0 || !child.ask.slots.is_empty() || !child.ask.locks.is_empty() {
+        return 0;
+    }
+    let Some(parent) = child.allocation_parent() else {
+        return 0;
+    };
+    let mut room = Room::new(budget, machine, live);
+    outputs::OutputRoom::charge(&mut room, output_debits);
+    let mut request = child.clone();
+    request.ask.threads_min = 1;
+    request.ask.threads_max = extra;
+    request.ask.memory = 0;
+    room.fit_child(&request, parent, u64::MAX).unwrap_or(0)
 }
 
 /// The most threads and memory a run of `class` under `cap` could ever be granted here, with

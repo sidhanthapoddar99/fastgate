@@ -177,16 +177,36 @@ impl Store {
         let now = now_ms();
         let mut scan = Scan::default();
         for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
-            let slice = match self.launch_record(lease.run()) {
+            let (slice, compiler_threads) = match self.launch_record(lease.run()) {
                 Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
-                    if record.reservation == Some(super::reservation::Reservation::Returned) {
+                    if record.compiler_cpu.is_base()
+                        && record.reservation == Some(super::reservation::Reservation::Returned)
+                    {
                         let registration = lease.ticket.registration();
                         if self.cancelled(&registration).unwrap_or(true) {
                             scan.closed_handoffs.insert(registration.clone());
                         }
                         scan.returned.insert(registration);
                     }
-                    record.slice_dir
+                    let extra = record.compiler_cpu.threads();
+                    if !record.compiler_cpu.is_base()
+                        && (!(1..=3).contains(&extra)
+                            || record.registered != Some(lease.ticket.seq)
+                            || lease.grant.threads.saturating_add(extra) > 4
+                            || lease.ticket.allocation_parent().is_none()
+                            || !lease
+                                .ticket
+                                .needs
+                                .iter()
+                                .any(|need| need == crate::model::COMPILER_CPU))
+                    {
+                        scan.damaged.push(damaged(
+                            &self.lease_path(lease.run()),
+                            true,
+                            "compiler loan lacks its fenced child lease",
+                        ));
+                    }
+                    (record.slice_dir, extra)
                 }
                 result => {
                     let why = match result {
@@ -198,7 +218,7 @@ impl Store {
                     };
                     scan.damaged
                         .push(damaged(&self.lease_path(lease.run()), true, &why));
-                    None
+                    (None, 0)
                 }
             };
             // A claim follows the slice of the run it is part of, whose use that run counts.
@@ -207,6 +227,7 @@ impl Store {
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
                 memory_now: used.as_ref().map(|u| u.memory),
+                compiler_threads,
                 cpu_usec: used.and_then(|u| u.cpu_usec),
                 cpu_threads: None,
                 slice: own.map(Path::to_path_buf),

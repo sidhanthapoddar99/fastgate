@@ -69,6 +69,8 @@ pub struct LaunchRecord {
     /// Only new child grants may return their reservation before exec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reservation: Option<Reservation>,
+    #[serde(default, skip_serializing_if = "super::compiler::Phase::is_base")]
+    pub(crate) compiler_cpu: super::compiler::Phase,
 }
 
 impl LaunchRecord {
@@ -95,6 +97,7 @@ impl LaunchRecord {
             group: None,
             output_reads: Vec::new(),
             reservation: None,
+            compiler_cpu: super::compiler::Phase::Base,
         }
     }
 
@@ -132,6 +135,7 @@ impl LaunchRecord {
             group: None,
             output_reads,
             reservation: _,
+            compiler_cpu: super::compiler::Phase::Base,
         } = self
         else {
             return false;
