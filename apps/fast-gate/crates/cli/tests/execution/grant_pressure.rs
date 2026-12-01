@@ -1,7 +1,8 @@
 //! A real job can outgrow its admission forecast without being throttled or rerun.
 
-use crate::common::{Sample, code};
-use std::fs;
+use crate::common::{LIGHT_JOBS, Sample, code, stdout};
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf};
 
 const MIB: u64 = 1 << 20;
 const COLD: u64 = 384 * MIB;
@@ -88,6 +89,16 @@ fn grants(sample: &Sample) -> Vec<(u64, String)> {
 }
 
 fn measured_work_peaks(sample: &Sample) -> Vec<u64> {
+    let doc: Value = serde_json::from_slice(&fs::read(work_history(sample)).unwrap()).unwrap();
+    doc["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["peak"].as_u64().unwrap())
+        .collect()
+}
+
+fn work_history(sample: &Sample) -> PathBuf {
     let peaks = sample.home.path().join("fastgate/queue/v1/peaks");
     let project = fs::read_dir(peaks).unwrap().next().unwrap().unwrap();
     let history = fs::read_dir(project.path())
@@ -99,14 +110,61 @@ fn measured_work_peaks(sample: &Sample) -> Vec<u64> {
             name.starts_with("run_target_work_") && name.ends_with(".json")
         })
         .expect("workload history");
-    let doc: serde_json::Value =
-        serde_json::from_slice(&fs::read(history.path()).unwrap()).unwrap();
-    doc["runs"]
-        .as_array()
+    history.path()
+}
+
+#[test]
+fn command_memory_follows_only_matching_width_history_and_still_fits_the_cap() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = crate::queue::sample();
+    let reserve = crate::queue::GLOBAL.replace("99%", "0%");
+    fs::write(sample.home.path().join("fastgate/config.toml"), reserve).unwrap();
+    assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
+    let path = work_history(&sample);
+    let mut history: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(history["runs"].as_array().unwrap().len(), 1);
+    // Seed a deterministic peak above the fixture's cold ask. The test need not allocate RAM.
+    history["runs"][0]["peak"] = json!(600 * MIB);
+    fs::write(path, serde_json::to_vec(&history).unwrap()).unwrap();
+
+    assert_eq!(command_grant(&sample, 1, "", 1024), 750 * MIB);
+    assert_eq!(command_grant(&sample, 3, "", 1024), 512 * MIB);
+    assert_eq!(
+        command_grant(&sample, 1, "env.CARGO_BUILD_JOBS = '2'", 1024),
+        512 * MIB
+    );
+    assert_eq!(command_grant(&sample, 1, "", 640), 640 * MIB);
+}
+
+fn command_grant(sample: &Sample, width: u32, tool_override: &str, cap_mib: u64) -> u64 {
+    let root = sample.dir.path();
+    let config = format!(
+        r#"
+[share]
+memory = "{cap_mib}MiB"
+
+[target.work]
+runner = "command"
+threads = {width}
+command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_MEMORY" > granted-memory']
+{tool_override}
+"#
+    );
+    fs::write(root.join("fast-gate.toml"), config).unwrap();
+    let out = sample
+        .command()
+        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+        .args(["run", "work", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    fs::read_to_string(root.join("granted-memory"))
         .unwrap()
-        .iter()
-        .map(|run| run["peak"].as_u64().unwrap())
-        .collect()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 #[test]
