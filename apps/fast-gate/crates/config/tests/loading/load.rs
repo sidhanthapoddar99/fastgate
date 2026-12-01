@@ -150,6 +150,19 @@ fn a_target_cannot_override_its_lease_width() {
 }
 
 #[test]
+fn a_prepare_step_cannot_override_its_lease_width() {
+    let config = format!(
+        "{TARGET_ONLY}needs = ['prepare']\n[step.prepare]\ncommand = ['true']\nenv.FASTGATE_LEASE_THREADS = '9'\n"
+    );
+    let diagnostics = errors(&[("fast-gate.toml", &config)]);
+    assert!(
+        places(&diagnostics)
+            .iter()
+            .any(|(_, _, _, key)| key == "step.prepare.env.FASTGATE_LEASE_THREADS")
+    );
+}
+
+#[test]
 fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
     let c = sample();
     let RunKind::Nextest(rust) = &c.runs["cargo"].kind else {
