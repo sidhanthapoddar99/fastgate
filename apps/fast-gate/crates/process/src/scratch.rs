@@ -19,7 +19,7 @@ use cleanup::{OpenRun, clear_producers, open_run};
 use kept::Kept;
 use lock::{ROOT_LOCK, RootLock, lock, lock_file};
 use recovery::{BootId, Recovered, recover};
-use runtime::{capture_temp, check_private, private, runtime_root, scratch_runtime};
+use runtime::{capture_temp, check_private, private, runtime_root, scratch_runtime, tools_folder};
 
 const CLAIM: &str = ".fastgate-claim";
 const LOCK: &str = ".lock";
@@ -50,10 +50,7 @@ impl Scratch {
     }
 
     pub(crate) fn for_capture(run: &str) -> fast_gate_diag::Result<Self> {
-        let fallback = capture_temp().map_err(cannot)?.join(format!(
-            "fastgate-tools-{}",
-            rustix::process::geteuid().as_raw()
-        ));
+        let fallback = capture_temp().map_err(cannot)?.join(tools_folder());
         private(&fallback).map_err(cannot)?;
         let mut warnings = Vec::new();
         let fallback = fallback.join("scratch");
