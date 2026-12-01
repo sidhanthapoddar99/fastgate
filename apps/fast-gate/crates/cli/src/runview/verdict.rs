@@ -11,6 +11,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 mod counts;
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -198,28 +200,39 @@ fn action<'a>(
         State::Green | State::NoWork => None,
         State::Red if failure.is_some() => failure.map(Action::failure),
         State::Red if diagnostic["code"] != fast_gate_diag::codes::run::NO_TESTS.id => {
-            failed_build_action(doc)
+            failed_build_action(doc).or_else(|| diagnostic_action(diagnostic, reason))
         }
-        _ => diagnostic["next"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| {
-                diagnostic["code"]
-                    .as_str()
-                    .map(|code| format!("fast-gate explain {code}"))
-            })
-            .map(|command| Action::Setup { reason, command }),
+        _ => diagnostic_action(diagnostic, reason),
     }
 }
 
+fn diagnostic_action<'a>(diagnostic: &Value, reason: &'a str) -> Option<Action<'a>> {
+    diagnostic["next"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| {
+            diagnostic["code"]
+                .as_str()
+                .map(|code| format!("fast-gate explain {code}"))
+        })
+        .map(|command| Action::Setup { reason, command })
+}
+
 fn failed_build_action(doc: &Value) -> Option<Action<'_>> {
-    let target = doc["targets"]
+    let location = doc["targets"]
         .as_array()?
         .iter()
-        .find(|target| target["status"] == "failed")?;
-    Some(Action::Fix {
-        location: target["log"].as_str()?,
-    })
+        .filter(|target| target["status"] == "failed")
+        .find_map(failed_build_log)?;
+    Some(Action::Fix { location })
+}
+
+fn failed_build_log(target: &Value) -> Option<&str> {
+    let failed = match target["parts"].as_array() {
+        Some(parts) => parts.iter().find(|part| part["status"] == "failed")?,
+        None => target,
+    };
+    failed["log"].as_str().filter(|log| !log.is_empty())
 }
 
 fn headline(state: &State, reason: &str, c: &Counts, elapsed_ms: u64) -> String {

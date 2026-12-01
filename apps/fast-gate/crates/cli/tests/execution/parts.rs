@@ -112,7 +112,11 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
         "[package]\nname='bad-part'\nversion='0.1.0'\n",
     )
     .unwrap();
-    fs::write(dir.join("src/lib.rs"), "invalid Rust code").unwrap();
+    fs::write(
+        dir.join("src/lib.rs"),
+        "compile_error!(\"compound fixture compiler failure\");\n",
+    )
+    .unwrap();
     fs::write(
         dir.join("Cargo.lock"),
         "version = 4\n\n[[package]]\nname = 'bad-part'\nversion = '0.1.0'\n",
@@ -136,6 +140,22 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
     );
     let doc: Value = serde_json::from_slice(&out.stdout).expect("report");
     assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["verdict"]["state"], "red", "{doc}");
+    assert!(doc["verdict"]["first_failure"].is_null(), "{doc}");
+    let target = &doc["targets"][0];
+    let part = &target["parts"][0];
+    assert_eq!(part["status"], "failed", "{doc}");
+    let part_log = part["log"].as_str().expect("failed part's build log");
+    assert_ne!(part["log"], target["log"], "{doc}");
+    assert_eq!(
+        doc["next_action"],
+        serde_json::json!({"kind": "fix", "location": part_log})
+    );
+    assert!(
+        fs::read_to_string(part_log)
+            .expect("retained part build output")
+            .contains("compound fixture compiler failure")
+    );
     assert_eq!(doc["targets"][0]["parts"][1]["status"], "not_run", "{doc}");
     assert_eq!(doc["targets"][0]["parts"][1]["reason"], "build_failure");
     assert!(!dir.join("order").exists());
