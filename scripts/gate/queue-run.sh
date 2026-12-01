@@ -41,6 +41,9 @@ fg_queue_receipt() {
         fg_queue_unavailable "run $id supplied contradictory start evidence" ;;
     cancelled)
       (( rc == 130 || rc == 3 )) || fg_queue_unavailable "run $id supplied contradictory cancellation evidence" ;;
+    retired)
+      fg_queue_retired_receipt "$receipt" "$rc" ||
+        fg_queue_unavailable "run $id supplied contradictory retirement evidence" ;;
     *)
       fg_queue_unavailable "run $id ended as $ended. Confirm retirement before using legacy" ;;
   esac
@@ -62,6 +65,9 @@ fg_queue_receipt() {
           fg_queue_unavailable "run $id supplied no passing payload verdict"
       fi
     fi
+  elif [[ $ended == retired ]]; then
+    fg_queue_relay_log "$receipt" "$id" || true
+    jq -r '.diagnostics[]?.rendered // empty' "$receipt" >&2
   fi
   exit "$exit_code"
 }

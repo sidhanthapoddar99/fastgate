@@ -14,6 +14,15 @@ fg_queue_unavailable() {
   exit 3
 }
 
+# queue exec returns a retired verdict only after proving tree retirement. Keep its
+# unjudged exit and archive the receipt so a later, explicit legacy run can proceed.
+fg_queue_retired_receipt() {
+  local receipt=$1 rc=$2
+  (( rc == 3 || rc == 130 )) &&
+    jq -e --argjson rc "$rc" '.exit_code == $rc and
+      (.exec | .ended == "retired" and has("exit_code") and .exit_code == null)' "$receipt" >/dev/null
+}
+
 # Read only a real cgroup v2 membership. The path is used below to inspect the kernel limit.
 fg_queue_cgroup() {
   local line

@@ -52,6 +52,20 @@ test("legacy refuses unresolved registrations even after the mode holder has gon
   }
 });
 
+test("a proved retirement settles only with its unjudged or interrupted exit", async () => {
+  const result = await bash(`
+    source scripts/gate/_queue.sh
+    fg_queue_retired_receipt <(printf '%s' '{"exit_code":3,"exec":{"ended":"retired","exit_code":null}}') 3
+    fg_queue_retired_receipt <(printf '%s' '{"exit_code":130,"exec":{"ended":"retired","exit_code":null}}') 130
+    if fg_queue_retired_receipt <(printf '%s' '{"exit_code":0,"exec":{"ended":"retired","exit_code":0}}') 0 ||
+       fg_queue_retired_receipt <(printf '%s' '{"exit_code":3,"exec":{"ended":"retired"}}') 3 ||
+       fg_queue_retired_receipt <(printf '%s' '{"exit_code":3,"exec":{"ended":"unknown","exit_code":null}}') 3; then
+      exit 1
+    fi
+  `);
+  expect(result.code).toBe(0);
+});
+
 test("binary contents must match the immutable pin record before execution", async () => {
   const state = await mkdtemp(join(tmpdir(), "fg-gate-pin-"));
   try {
