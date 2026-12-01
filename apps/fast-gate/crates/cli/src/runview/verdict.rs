@@ -77,10 +77,21 @@ pub fn add(
     let diagnostic = diagnostic(doc);
     let reason = reason(&state, doc, first_failure.as_ref(), diagnostic);
     let action = action(&state, first_failure.as_ref(), doc, diagnostic, &reason);
-    let next_action = action.as_ref().map(|action| json!(action));
-    let next_line = (!mode.json())
-        .then(|| action.map(|action| action.text()))
-        .flatten();
+    let cap_note = match state {
+        State::Red => super::cap::action_note(doc),
+        _ => None,
+    };
+    let action = action.or_else(|| {
+        cap_note.map(|reason| Action::Setup {
+            reason,
+            command: "fast-gate queue exec --help".into(),
+        })
+    });
+    let next_line = action
+        .as_ref()
+        .filter(|_| !mode.json())
+        .map(|action| next_line(action, cap_note));
+    let next_action = action.as_ref().map(|action| action_doc(action, cap_note));
     doc["verdict"] = json!({
         "state": state,
         "reason": reason,
@@ -103,6 +114,22 @@ pub fn add(
                 .stdout
                 .push_str(&super::failures::text(&failures, max_output).0);
         }
+    }
+}
+
+fn action_doc(action: &Action<'_>, note: Option<&str>) -> Value {
+    let mut doc = json!(action);
+    if let Some(note) = note {
+        doc["note"] = json!(note);
+    }
+    doc
+}
+
+fn next_line(action: &Action<'_>, note: Option<&str>) -> String {
+    let text = action.text();
+    match note {
+        Some(note) => format!("{note}. Then {text}"),
+        None => text,
     }
 }
 

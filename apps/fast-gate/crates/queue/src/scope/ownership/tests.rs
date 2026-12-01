@@ -181,7 +181,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
             replacement = Some((new, start_payload(&slice)));
         });
         let (new, mut payload) = replacement.expect("orphan recovery pinned the original");
-        let sampled = slice.final_memory(&old, &pin);
+        let sampled = slice.final_memory(&old, &pin, None);
         let retired = retire::pinned(pin, invocation, deadline, wait);
         let alive = payload.try_wait().expect("payload status").is_none();
         drop(keeper);

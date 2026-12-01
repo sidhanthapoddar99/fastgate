@@ -3,6 +3,7 @@
 //! records, and the run's output.
 
 pub mod cache;
+pub mod cap;
 pub mod explain;
 pub mod failures;
 pub mod output;

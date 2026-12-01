@@ -912,6 +912,7 @@ impl Leaf {
                         exit,
                         self.warnings,
                         receipt.temp.clone(),
+                        receipt.cap_at_peak,
                     )?;
                     let rows = packet.worker.document["targets"][0]["parts"].as_array();
                     let expected = match &self.part {

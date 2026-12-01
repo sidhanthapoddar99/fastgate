@@ -217,7 +217,7 @@ impl Started {
             let outcome = ended(ack.as_ref(), status, |why| self.unknown(why))?;
             // The terminal receipt proves the command did not start. Leave retirement and
             // removal of the receipt to recovery, which has its own budget.
-            return Ok(self.report(ack, outcome, wall_ms, None));
+            return Ok(self.report(ack, outcome, wall_ms, None, None));
         }
         let deadline = match (
             cutoff.and_then(MonotonicDeadline::instant),
@@ -268,7 +268,10 @@ impl Started {
                 cpu_usec: u.cpu_usec,
                 wall_ms,
             });
-        Ok(self.report(ack, ended, wall_ms, measured))
+        let cap_at_peak = memory
+            .and_then(|memory| memory.cap_at_peak)
+            .filter(|_| matches!(ended, Ended::Exited(status) if status.code() == Some(1)));
+        Ok(self.report(ack, ended, wall_ms, measured, cap_at_peak))
     }
 
     fn verdict<'a>(
@@ -301,6 +304,7 @@ impl Started {
         ended: Ended,
         wall_ms: u64,
         measured: Option<Measured>,
+        cap_at_peak: Option<u64>,
     ) -> Finished {
         Finished {
             ended,
@@ -315,6 +319,7 @@ impl Started {
             }
             .filter(|_| measured.is_none()),
             warnings: self.warnings,
+            cap_at_peak,
         }
     }
 
@@ -755,7 +760,7 @@ mod tests {
             .bind_pinned(&monitor.owner)
             .expect("pin the actual slice");
         let evidence = slice
-            .final_memory(&owner, &pin)
+            .final_memory(&owner, &pin, None)
             .expect("verify before collection");
         let ack = terminal_ack(&ack_path, registration.seq, Some(&evidence));
         assert_eq!(ack.memory.as_ref(), Some(&evidence));
@@ -778,7 +783,7 @@ mod tests {
             "the waiter cannot query the old counters"
         );
         assert!(
-            slice.final_memory(&owner, &pin).is_err(),
+            slice.final_memory(&owner, &pin, None).is_err(),
             "the original counters are gone"
         );
         let waiter = fixture_waiter(store, registration, slice.clone(), ack_path);
@@ -833,6 +838,7 @@ mod tests {
             local_max: 0,
             max: 0,
             cpu_usec: None,
+            cap_at_peak: None,
         };
         Replaced {
             store,
@@ -1017,6 +1023,7 @@ mod tests {
             local_max: 0,
             max: 7,
             cpu_usec: None,
+            cap_at_peak: None,
         };
         let ack = terminal_ack(&ack_path, fixture.registration.seq, Some(&evidence));
         let waiter = fixture_waiter(fixture.store, fixture.registration, fixture.slice, ack_path);
