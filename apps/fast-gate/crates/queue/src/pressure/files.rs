@@ -8,7 +8,10 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-pub(super) const HISTORY_BYTES: usize = 1 << 20;
+pub(super) const ARCHIVE_BYTES: usize = 1 << 20;
+pub(super) const COMPACT_ROW_BYTES: usize = 8 << 10;
+pub(super) const OVERVIEW_BYTES: usize = 16 << 20;
+pub(super) const EPISODE_BYTES: usize = 2 << 20;
 pub(super) const MAX_ROW: usize = 64 << 10;
 pub(super) const SIGNAL_BYTES: usize = 1024;
 
@@ -41,16 +44,19 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&next, path)
 }
 
-pub(super) fn append(path: &Path, row: &Sample) -> io::Result<()> {
+pub(super) fn append(path: &Path, row: &Sample, limit: usize) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(row)?;
+    if matches!(limit, ARCHIVE_BYTES | OVERVIEW_BYTES) && bytes.len() >= COMPACT_ROW_BYTES {
+        bytes = serde_json::to_vec(&row.compact())?;
+    }
     bytes.push(b'\n');
     if bytes.len() > MAX_ROW {
         return Err(io::Error::other("pressure sample exceeds its size limit"));
     }
     let mut file = writable(path, true)?;
     let len = file.seek(SeekFrom::End(0))?;
-    if len + bytes.len() as u64 > HISTORY_BYTES as u64 {
-        return compact(path, file, &bytes);
+    if len + bytes.len() as u64 > limit as u64 {
+        return compact(path, file, &bytes, limit / 2);
     }
     trim_partial(&mut file, len)?;
     file.write_all(&bytes)
@@ -80,11 +86,10 @@ fn trim_partial(file: &mut File, end: u64) -> io::Result<()> {
     }
 }
 
-fn compact(path: &Path, mut file: File, bytes: &[u8]) -> io::Result<()> {
+fn compact(path: &Path, mut file: File, bytes: &[u8], window: usize) -> io::Result<()> {
     let len = file.seek(SeekFrom::End(0))?;
-    let window = (HISTORY_BYTES / 2) as u64;
-    file.seek(SeekFrom::Start(len.saturating_sub(window)))?;
-    let tail = regular::read_from(file, HISTORY_BYTES / 2).map_err(read_error)?;
+    file.seek(SeekFrom::Start(len.saturating_sub(window as u64)))?;
+    let tail = regular::read_from(file, window).map_err(read_error)?;
     let mut kept = Vec::with_capacity(tail.len() + bytes.len());
     let complete = complete_prefix(&tail);
     if let Some(first) = complete.iter().position(|byte| *byte == b'\n') {
@@ -99,8 +104,8 @@ fn complete_prefix(bytes: &[u8]) -> &[u8] {
     &bytes[..len]
 }
 
-pub(super) fn history(path: &Path) -> io::Result<Option<Trace>> {
-    let Some(bytes) = regular::read(path, HISTORY_BYTES).map_err(read_error)? else {
+pub(super) fn history(path: &Path, limit: usize) -> io::Result<Option<Trace>> {
+    let Some(bytes) = regular::read(path, limit).map_err(read_error)? else {
         return Ok(None);
     };
     let complete = complete_prefix(&bytes);

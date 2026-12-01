@@ -9,24 +9,48 @@ fn a_live_read_only_tick_records_both_files_in_a_private_home() {
     let home = dir.path().join("home");
     let archive = Area::Queue.path(&home);
     std::fs::create_dir_all(&archive).unwrap();
+    let runtime = dir.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
     let store = Store::at(&dir.path().join("private")).unwrap();
+    let limits = Limits::from_config(&Default::default()).unwrap();
     let boot = boot_id().unwrap();
-    let signal = store.shared_root().join(SIGNAL);
     let history = history_path(&home);
-    sample::Sampler::default().sample(&store, boot, &history, &signal);
+    sample::Sampler::resume(&runtime, boot, boot_ms())
+        .sample(&store, limits, boot, &runtime, &history);
     let trace = read(&home).unwrap().unwrap();
     let row = &trace.samples[0];
-    let latest: Signal = serde_json::from_slice(
-        &regular::read(&signal, files::SIGNAL_BYTES)
+    let latest: sample::Checkpoint = serde_json::from_slice(
+        &regular::read(&runtime.join(CHECKPOINT), files::SIGNAL_BYTES)
             .unwrap()
             .unwrap(),
     )
     .unwrap();
-    assert_eq!((row.boot.as_str(), row.tick_ms), (boot, latest.tick_ms));
-    assert_eq!(row.memory_available, latest.available);
+    assert_eq!(row.boot, boot);
+    assert!(latest.signal.is_none(), "no delta on the cold tick");
+    assert!(runtime.join(OVERVIEW).is_file());
     assert!(row.grants_complete);
     assert!(row.grants.is_empty());
     assert_eq!(row.stall, None);
+}
+
+#[test]
+fn normal_starts_have_no_pressure_hold_path_pending_calibration() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(&dir.path().join("private")).unwrap();
+    test_signal(&store, 8 << 30, Phase::Holding);
+    assert!(store.pressure_signal_path(false).is_none());
+}
+
+#[test]
+fn a_starter_inside_an_owned_slice_cannot_contend() {
+    let group = fast_gate_process::process::scope::name::component('q', "fixture");
+    let path = PathBuf::from(format!(
+        "/sys/fs/cgroup/user.slice/app-{group}.slice/editor.scope"
+    ));
+    assert!(!outside_managed(&path));
+    assert!(outside_managed(Path::new(
+        "/sys/fs/cgroup/user.slice/editor.scope"
+    )));
 }
 
 #[test]

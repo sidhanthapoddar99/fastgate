@@ -178,7 +178,7 @@ fn unit(dir: &Path) -> bool {
     )
 }
 
-fn owned(dir: &Path) -> bool {
+pub(super) fn owned(dir: &Path) -> bool {
     let Some(component) = dir
         .file_stem()
         .and_then(|stem| stem.to_str())

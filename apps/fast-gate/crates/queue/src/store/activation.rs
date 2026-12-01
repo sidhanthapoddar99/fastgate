@@ -89,7 +89,6 @@ impl JobLedger {
             kept: self.legacy.kept.clone(),
             pinned: self.live.job_pins.clone(),
             kept_pin: self.legacy.kept_pin,
-            pressure_recorder: self.legacy.pressure_recorder.clone(),
         })
     }
 

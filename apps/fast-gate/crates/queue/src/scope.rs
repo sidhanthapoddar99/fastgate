@@ -381,7 +381,7 @@ fn manager_dir() -> PathBuf {
 }
 
 /// Where systemd keeps this user's runtime files when `XDG_RUNTIME_DIR` is unset.
-fn runtime_dir() -> PathBuf {
+pub(crate) fn runtime_dir() -> PathBuf {
     PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
 }
 

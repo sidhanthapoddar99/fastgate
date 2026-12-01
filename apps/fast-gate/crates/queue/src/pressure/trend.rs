@@ -14,7 +14,7 @@ pub struct Stall {
     pub full_usec: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(super) struct Reading {
     pub tick_ms: u64,
     pub available: Option<u64>,
@@ -32,7 +32,7 @@ pub enum Phase {
     Recovering,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum TrendState {
     #[default]
     Clear,
@@ -47,7 +47,7 @@ impl TrendState {
             (Self::Clear, true) => Self::Warning,
             (_, true) => Self::Holding,
             (Self::Holding, false) => Self::Recovering(1),
-            (Self::Recovering(n), false) if n + 1 < CLEAR_SAMPLES => Self::Recovering(n + 1),
+            (Self::Recovering(n), false) if n < CLEAR_SAMPLES - 1 => Self::Recovering(n + 1),
             (_, false) => Self::Clear,
         }
     }
@@ -60,6 +60,25 @@ pub(super) struct Trend {
 }
 
 impl Trend {
+    pub(super) fn seed(boot: &str, now: u64, previous: Option<&Signal>) -> Self {
+        let Some(previous) = previous.filter(|signal| signal.fresh(boot, now, MAX_GAP_MS - 1))
+        else {
+            return Self::default();
+        };
+        Self {
+            prior: Some(previous.reading),
+            state: previous.state,
+        }
+    }
+
+    pub(super) fn signal(&self, boot: &str) -> Option<Signal> {
+        Some(Signal {
+            boot: boot.into(),
+            reading: self.prior?,
+            state: self.state,
+        })
+    }
+
     pub(super) fn sample(&mut self, next: Reading) -> (Option<Stall>, Phase) {
         let prior = self.prior.replace(next);
         let stall = prior.and_then(|p| delta(p, next));
@@ -70,13 +89,16 @@ impl Trend {
             ),
             _ => TrendState::Clear,
         };
-        let phase = match self.state {
+        (stall, self.phase())
+    }
+
+    fn phase(&self) -> Phase {
+        match self.state {
             TrendState::Clear => Phase::Clear,
             TrendState::Warning => Phase::Warning,
             TrendState::Holding => Phase::Holding,
             TrendState::Recovering(_) => Phase::Recovering,
-        };
-        (stall, phase)
+        }
     }
 }
 
@@ -97,19 +119,40 @@ fn delta(prior: Reading, next: Reading) -> Option<Stall> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Signal {
     pub boot: String,
-    pub tick_ms: u64,
-    pub available: Option<u64>,
-    pub phase: Phase,
+    pub reading: Reading,
+    state: TrendState,
 }
 
 impl Signal {
-    pub(super) fn hold(&self, boot: &str, now: u64, available: u64, reserve: u64) -> bool {
+    #[cfg(test)]
+    pub(super) fn fixture(boot: &str, reading: Reading, phase: Phase) -> Self {
+        let state = match phase {
+            Phase::Clear => TrendState::Clear,
+            Phase::Warning => TrendState::Warning,
+            Phase::Holding => TrendState::Holding,
+            Phase::Recovering => TrendState::Recovering(1),
+        };
+        Self {
+            boot: boot.into(),
+            reading,
+            state,
+        }
+    }
+
+    fn fresh(&self, boot: &str, now: u64, max_age: u64) -> bool {
         self.boot == boot
             && now
-                .checked_sub(self.tick_ms)
-                .is_some_and(|age| age <= MAX_AGE_MS)
-            && matches!(self.phase, Phase::Holding | Phase::Recovering)
-            && self.available.is_some_and(|n| near_reserve(n, reserve))
+                .checked_sub(self.reading.tick_ms)
+                .is_some_and(|age| age <= max_age)
+    }
+
+    pub(super) fn hold(&self, boot: &str, now: u64, available: u64, reserve: u64) -> bool {
+        self.fresh(boot, now, MAX_AGE_MS)
+            && matches!(self.state, TrendState::Holding | TrendState::Recovering(_))
+            && self
+                .reading
+                .available
+                .is_some_and(|n| near_reserve(n, reserve))
             && near_reserve(available, reserve)
     }
 }

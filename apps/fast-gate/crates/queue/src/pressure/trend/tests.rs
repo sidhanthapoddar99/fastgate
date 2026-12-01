@@ -84,12 +84,7 @@ fn stall_or_falling_headroom_alone_does_not_hold() {
 
 #[test]
 fn a_hold_checks_the_clock_boot_and_both_memory_readings() {
-    let signal = Signal {
-        boot: "boot".into(),
-        tick_ms: 1_000,
-        available: Some(INITIAL),
-        phase: Phase::Holding,
-    };
+    let signal = Signal::fixture("boot", sample(4, INITIAL, 0), Phase::Holding);
     assert!(signal.hold("boot", 1_750, INITIAL, INITIAL));
     assert!(!signal.hold("boot", 1_751, INITIAL, INITIAL));
     assert!(!signal.hold("other", 1_750, INITIAL, INITIAL));

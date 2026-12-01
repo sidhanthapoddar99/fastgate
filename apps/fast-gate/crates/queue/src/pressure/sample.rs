@@ -1,78 +1,227 @@
+use super::cadence::{Cadence, Due, grants_due, near_recording_band};
 use super::trend::{Reading, Signal, Trend};
-use super::{Sample, census, files};
+use super::{CHECKPOINT, EPISODE, OVERVIEW, OutsideMemory, Phase, Sample, Stall, census, files};
+use crate::Limits;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::machine::{MEMINFO, MEMORY_PSI, parse};
 use crate::model::{boot_ms, now_ms};
 use crate::store::Store;
+use fast_gate_home::regular;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct Sampler {
     trend: Trend,
+    checkpoint: Checkpoint,
+    has_delta: bool,
+    grants: GrantCache,
+    outside: Option<Outside>,
 }
 
-impl Sampler {
-    pub(super) fn sample(&mut self, store: &Store, boot: &str, history: &Path, signal: &Path) {
-        let tick = boot_ms();
-        let at_ms = now_ms();
-        let reading = read_host(tick);
-        let (stall, phase) = self.trend.sample(reading);
-        let row = Signal {
-            boot: boot.to_owned(),
-            tick_ms: tick,
-            available: reading.available,
-            phase,
-        };
-        if let Ok(encoded) = serde_json::to_vec(&row) {
-            let _ = files::replace(signal, &encoded);
-        }
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Checkpoint {
+    boot: String,
+    tick_ms: u64,
+    cadence: Cadence,
+    pub(super) signal: Option<Signal>,
+}
 
-        let cutoff = MonotonicDeadline::after(Duration::from_millis(100))
-            .expect("the recorder's grant read window fits");
-        let measured = bounded_io::within_cutoff(Some(cutoff), || store.pressure_grants());
-        let (grants, grants_complete) = measured.unwrap_or_default();
-        // A grant without a verified slice may share a nominally outside cgroup.
-        let outside_attributable =
-            grants_complete && grants.iter().all(|g| g.memory_current.is_some());
-        let (outside, outside_complete) = if outside_attributable {
-            census::read(Instant::now() + Duration::from_millis(100))
-        } else {
-            (Vec::new(), false)
-        };
-        let _ = files::append(
-            history,
-            &Sample {
-                boot: row.boot,
-                at_ms,
-                tick_ms: tick,
-                memory_available: row.available,
-                stall,
-                trend: phase,
-                grants,
-                grants_complete,
-                outside,
-                outside_complete,
-            },
-        );
+impl Checkpoint {
+    #[cfg(test)]
+    pub(super) fn with_signal(signal: Signal) -> Self {
+        Self {
+            boot: signal.boot.clone(),
+            tick_ms: signal.reading.tick_ms,
+            signal: Some(signal),
+            ..Self::default()
+        }
     }
 }
 
-fn read_host(tick_ms: u64) -> Reading {
-    let deadline = MonotonicDeadline::after(Duration::from_millis(25))
-        .expect("the recorder's host read window fits");
-    bounded_io::within_cutoff(Some(deadline), || Reading {
-        tick_ms,
-        available: bounded_io::text(Path::new(MEMINFO))
+struct Outside {
+    at: u64,
+    groups: Vec<OutsideMemory>,
+    complete: bool,
+}
+
+#[derive(Default)]
+struct GrantCache {
+    at: Option<u64>,
+    pins: Vec<super::GrantProbe>,
+    complete: bool,
+}
+
+impl Sampler {
+    pub(super) fn resume(dir: &Path, boot: &str, tick: u64) -> Self {
+        let path = dir.join(CHECKPOINT);
+        let checkpoint = regular::read(&path, files::SIGNAL_BYTES)
             .ok()
-            .and_then(|text| parse::meminfo(&text, "MemAvailable")),
-        totals: bounded_io::text(Path::new(MEMORY_PSI))
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice::<Checkpoint>(&bytes).ok())
+            .filter(|checkpoint| checkpoint.boot == boot && checkpoint.tick_ms <= tick);
+        Self::from_checkpoint(boot, tick, checkpoint.unwrap_or_default())
+    }
+
+    fn from_checkpoint(boot: &str, tick: u64, mut checkpoint: Checkpoint) -> Self {
+        let trend = Trend::seed(boot, tick, checkpoint.signal.as_ref());
+        checkpoint.boot = boot.into();
+        Self {
+            trend,
+            checkpoint,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn sample(
+        &mut self,
+        store: &Store,
+        limits: Limits,
+        boot: &str,
+        dir: &Path,
+        archive: &Path,
+    ) {
+        let at_ms = now_ms();
+        let (reading, total) = read_host(boot_ms());
+        let (stall, phase) = self.observe(boot, reading);
+        let nearby = reading
+            .available
+            .zip(total)
+            .is_some_and(|(available, total)| {
+                let reserve = limits
+                    .reserve_bytes(total)
+                    .max(limits.memory_floor.of(total));
+                near_recording_band(available, reserve)
+            });
+        let due = self
+            .checkpoint
+            .cadence
+            .tick(reading.tick_ms, nearby, phase != Phase::Clear);
+        // Stamp the cadence before optional work. A successor cannot duplicate the walk
+        // or the archive write if this leader exits during either operation.
+        let Ok(bytes) = serde_json::to_vec(&self.checkpoint) else {
+            return;
+        };
+        if files::replace(&dir.join(CHECKPOINT), &bytes).is_err() {
+            return;
+        }
+        if !due.record_sample() {
+            return;
+        }
+        let mut row = Sample {
+            boot: boot.into(),
+            at_ms,
+            tick_ms: reading.tick_ms,
+            memory_available: reading.available,
+            stall,
+            trend: phase,
+            grants: Vec::new(),
+            grants_complete: false,
+            outside: Vec::new(),
+            outside_complete: false,
+            outside_tick_ms: None,
+        };
+        self.capture(store, &mut row, due.census);
+        write_row(dir, archive, &row, due);
+    }
+
+    fn observe(&mut self, boot: &str, reading: Reading) -> (Option<Stall>, Phase) {
+        let (stall, phase) = self.trend.sample(reading);
+        self.has_delta |= stall.is_some();
+        self.checkpoint.tick_ms = reading.tick_ms;
+        // The previous signal stays at its original time until this leader measures a delta.
+        if self.has_delta {
+            self.checkpoint.signal = self.trend.signal(boot);
+        }
+        (stall, phase)
+    }
+
+    fn capture(&mut self, store: &Store, row: &mut Sample, census_now: bool) {
+        self.grants.refresh(store, row.tick_ms);
+        row.grants = self
+            .grants
+            .pins
+            .iter()
+            .map(super::GrantProbe::sample)
+            .collect();
+        row.grants_complete = self.grants.complete;
+        // A grant without a verified slice may share a nominally outside cgroup.
+        if !row.grants_complete
+            || row
+                .grants
+                .iter()
+                .any(|grant| grant.memory_current.is_none())
+        {
+            self.outside = None;
+        } else if census_now {
+            let (groups, complete) = census::read(Instant::now() + Duration::from_millis(100));
+            self.outside = Some(Outside {
+                at: boot_ms(),
+                groups,
+                complete,
+            });
+        }
+        if let Some(outside) = &self.outside {
+            row.outside.clone_from(&outside.groups);
+            row.outside_complete = outside.complete;
+            row.outside_tick_ms = Some(outside.at);
+        }
+    }
+}
+
+impl GrantCache {
+    fn refresh(&mut self, store: &Store, tick: u64) {
+        if grants_due(self.at, tick) {
+            self.at = Some(tick);
+            let cutoff = MonotonicDeadline::after(Duration::from_millis(75))
+                .expect("grant read window fits");
+            (self.pins, self.complete) =
+                bounded_io::within_cutoff(Some(cutoff), || store.pressure_grant_pins())
+                    .unwrap_or_default();
+        }
+    }
+}
+
+fn write_row(dir: &Path, archive: &Path, row: &Sample, due: Due) {
+    if due.overview {
+        let _ = files::append(&dir.join(OVERVIEW), row, files::OVERVIEW_BYTES);
+    }
+    if due.episode {
+        let _ = files::append(&dir.join(EPISODE), row, files::EPISODE_BYTES);
+    }
+    if due.archive {
+        let _ = files::append(archive, row, files::ARCHIVE_BYTES);
+    }
+}
+
+fn read_host(tick_ms: u64) -> (Reading, Option<u64>) {
+    let deadline =
+        MonotonicDeadline::after(Duration::from_millis(25)).expect("host read window fits");
+    bounded_io::within_cutoff(Some(deadline), || {
+        let meminfo = bounded_io::text_now(Path::new(MEMINFO)).ok();
+        let totals = bounded_io::text_now(Path::new(MEMORY_PSI))
             .ok()
             .and_then(|text| {
                 Some((
                     parse::pressure_total(&text, "some")?,
                     parse::pressure_total(&text, "full")?,
                 ))
-            }),
+            });
+        (
+            Reading {
+                tick_ms,
+                available: meminfo
+                    .as_deref()
+                    .and_then(|text| parse::meminfo(text, "MemAvailable")),
+                totals,
+            },
+            meminfo
+                .as_deref()
+                .and_then(|text| parse::meminfo(text, "MemTotal")),
+        )
     })
 }
+
+#[cfg(test)]
+mod tests;

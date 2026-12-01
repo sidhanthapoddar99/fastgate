@@ -79,7 +79,8 @@
             }
           }
         },
-        "outside_complete": {"type": "boolean"}
+        "outside_complete": {"type": "boolean"},
+        "outside_tick_ms": {"$ref": "#/$defs/count"}
       }
     },
     "status": {

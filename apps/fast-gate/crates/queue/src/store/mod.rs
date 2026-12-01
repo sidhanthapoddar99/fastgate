@@ -104,7 +104,6 @@ pub struct Store {
     pinned: Vec<(u64, u64)>,
     /// The same for the kept folder, when the queue made it; `None` for a queue opened to read.
     kept_pin: Option<(u64, u64)>,
-    pressure_recorder: Option<std::sync::Arc<()>>,
 }
 
 #[derive(Debug, Clone)]
@@ -122,11 +121,7 @@ impl Store {
         {
             make_dir(parent)?;
         }
-        let mut store = Self::split(&live, &home.path(Area::Queue))?;
-        if !cfg!(test) && !Self::uses_private_fixture() {
-            store.pressure_recorder = crate::pressure::start(store.clone(), home.root());
-        }
-        store.routed()
+        Self::split(&live, &home.path(Area::Queue))?.routed()
     }
 
     /// A test build selected an isolated queue explicitly.
@@ -156,7 +151,6 @@ impl Store {
             lock: queue.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: None,
-            pressure_recorder: None,
             root,
             kept: kept.join(GENERATION),
         }
@@ -208,7 +202,6 @@ impl Store {
             root: root.to_path_buf(),
             kept: root.to_path_buf(),
             kept_pin: None,
-            pressure_recorder: None,
         })
     }
 
@@ -237,7 +230,6 @@ impl Store {
             lock: live.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: Some(identity(&kept)?),
-            pressure_recorder: None,
             root,
             kept,
         })
