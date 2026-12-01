@@ -54,6 +54,7 @@ fn status_finds_each_targets_latest_result_in_this_checkout() {
         doc["worktree"]["changes_by_commit"][commit]["paths"],
         serde_json::json!(["changed.txt"])
     );
+    assert!(stdout(&sample.run(&["status"])).contains("changed.txt"));
     let (_, output) = sample.json(&["status", "--machine"]);
     assert_eq!(code(&output), 0, "{}", stdout(&output));
 }

@@ -87,7 +87,7 @@ fn text(view: &Worktree<'_>) -> String {
     let mut out = format!("{} ({})\n", view.root.display(), view.project);
     for (target, result) in &view.targets {
         let Some(run) = result else {
-            let _ = writeln!(out, "  {target}  not run yet");
+            let _ = writeln!(out, "  {target}  no recorded run");
             continue;
         };
         let _ = write!(
@@ -127,12 +127,21 @@ fn change_text(run: &WorktreeResult, view: &Worktree<'_>) -> String {
         .as_ref()
         .and_then(|id| view.changes_by_commit.get(id))
     {
-        Some(Part::Read(diff)) => format!(
-            "{} changed path(s) against {}",
-            diff.paths.len() + diff.outside_project.len(),
-            diff.base
-        ),
+        Some(Part::Read(diff)) => summarize_changes(diff),
         Some(Part::Unknown { why } | Part::None { why }) => format!("changes unknown ({why})"),
         None => "changes unknown (no recorded commit)".into(),
     }
+}
+
+fn summarize_changes(diff: &Changes) -> String {
+    const SHOWN: usize = 3;
+    let count = diff.paths.len() + diff.outside_project.len();
+    let mut summary = format!("{count} changed path(s) against {}", diff.base);
+    for path in diff.paths.iter().chain(&diff.outside_project).take(SHOWN) {
+        let _ = write!(summary, " · {path:?}");
+    }
+    if count > SHOWN {
+        let _ = write!(summary, " · {} more", count - SHOWN);
+    }
+    summary
 }
