@@ -69,6 +69,14 @@ pub(crate) fn reason(r: &Reason) -> Value {
             Why::ToolConfig => ("tool-config", None, None, &[], None),
             Why::UnverifiedInput => ("unverified-input", None, None, &[], None),
             Why::TrackedLinkChanged => ("tracked-link-changed", None, None, &[], None),
+            Why::CargoGraph { from, package } => (
+                "cargo-graph",
+                None,
+                from.as_deref(),
+                std::slice::from_ref(package),
+                None,
+            ),
+            Why::CargoGraphUnavailable => ("cargo-graph-unavailable", None, None, &[], None),
             Why::FullRun => ("full-run", None, None, &[], None),
             Why::Follows { name } => ("follows", None, Some(name.as_str()), &[], None),
         };

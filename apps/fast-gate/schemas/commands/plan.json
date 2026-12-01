@@ -201,6 +201,8 @@
             "full-run",
             "unverified-input",
             "tracked-link-changed",
+            "cargo-graph",
+            "cargo-graph-unavailable",
             "follows",
             "tool-config"
           ]
@@ -226,7 +228,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Each reaches step after the owner, ending with the target; empty when the owner is the target."
+          "description": "Each reaches step after the owner, ending with the target. For cargo-graph, this contains the reached Cargo package and owner names the changed package when known."
         },
         "pattern": {
           "oneOf": [

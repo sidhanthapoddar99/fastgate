@@ -1,6 +1,7 @@
 //! What `plan` and `check` share about selection: the config loaded and compiled, the tree check,
 //! and a plan as text and as JSON.
 
+pub(crate) mod cargo;
 pub(crate) mod inputs;
 pub mod json;
 pub mod text;

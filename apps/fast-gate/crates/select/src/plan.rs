@@ -99,6 +99,13 @@ pub enum Why {
     UnverifiedInput,
     /// A tracked symbolic link changed, so every automatic target on the rung is selected.
     TrackedLinkChanged,
+    /// Cargo's workspace graph reaches a package checked by this target.
+    CargoGraph {
+        from: Option<String>,
+        package: String,
+    },
+    /// Cargo's inventory could not be read, so include the automatic Rust target.
+    CargoGraphUnavailable,
     /// No change set was given: the full run is every default target.
     FullRun,
     /// The target is a check unit that follows `name`, which the changes selected or reached.
