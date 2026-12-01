@@ -66,7 +66,15 @@ pub fn last(
         let Some(mut saved) = read(&entry)? else {
             continue;
         };
-        if saved.report["root"].as_str().map(Path::new) == Some(worktree)
+        if saved.report["root"]
+            .as_str()
+            .map(Path::new)
+            .is_some_and(|root| {
+                root == worktree
+                    || root
+                        .canonicalize()
+                        .is_ok_and(|canonical| canonical == worktree)
+            })
             && (!failed || saved.report["exit_code"] == 1)
         {
             saved.log_available = log_available(&saved.log_path)?;

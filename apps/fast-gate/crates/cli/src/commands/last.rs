@@ -2,7 +2,7 @@
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use crate::runview::{project_id, retained};
+use crate::runview::{canonical_worktree, project_id, retained};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, Location, codes::home as code};
 
@@ -29,7 +29,10 @@ pub const SPEC: Spec = Spec {
         }],
         related: &["status", "run"],
         exit_codes: &[
-            (0, "the lookup succeeded; an empty history is reported explicitly"),
+            (
+                0,
+                "the lookup succeeded; an empty history is reported explicitly",
+            ),
             (2, "a usage or config error"),
             (3, "a retained report could not be read"),
         ],
@@ -58,25 +61,30 @@ fn command() -> Command {
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
+    let root = canonical_worktree(&loaded.root)?;
     let project = project_id(&loaded)?;
     let home = fast_gate_home::locate()?;
     let failed = m.get_flag("failed");
     let directory = retained::directory(&home.path, &project);
-    let latest = retained::last(&directory, loaded.config.log.dir.as_deref(), &loaded.root, failed).map_err(|error| {
-        Diagnostic::error(&code::HOME_IO, format!("cannot read retained run history: {error}"))
+    let latest = retained::last(&directory, loaded.config.log.dir.as_deref(), &root, failed)
+        .map_err(|error| {
+            Diagnostic::error(
+                &code::HOME_IO,
+                format!("cannot read retained run history: {error}"),
+            )
             .at(Location::file(&directory))
             .next("fast-gate status")
-    })?;
+        })?;
     let text = latest.as_ref().map_or_else(
         || {
             let kind = if failed { " failed" } else { "" };
-            format!("No retained{kind} run in {}.\n", loaded.root.display())
+            format!("No retained{kind} run in {}.\n", root.display())
         },
         |saved| saved.text(),
     );
     Ok(Outcome::new()
         .text(text)
-        .field("worktree", &loaded.root)
+        .field("worktree", &root)
         .field("failed", failed)
         .field("last", latest)
         .diagnostics(loaded.warnings))

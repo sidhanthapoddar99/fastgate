@@ -28,15 +28,12 @@ struct Changes {
 
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
+    let root = crate::runview::canonical_worktree(&loaded.root)?;
     let (project, reader) = crate::runview::history(&loaded)?;
     let mut latest: BTreeMap<_, _> = match reader {
-        Some(reader) => fast_gate_timings::worktree_results(
-            &reader,
-            project.as_str(),
-            &loaded.root.to_string_lossy(),
-        )?
-        .into_iter()
-        .collect(),
+        Some(reader) => fast_gate_timings::worktree_results(&reader, project.as_str(), &root)?
+            .into_iter()
+            .collect(),
         None => BTreeMap::new(),
     };
     let targets = loaded
@@ -47,7 +44,7 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
         .map(|name| (name.as_str(), latest.remove(name)))
         .collect();
     let view = Worktree {
-        root: &loaded.root,
+        root: &root,
         project: project.as_str(),
         changes_by_commit: changes(&loaded, &targets),
         targets,

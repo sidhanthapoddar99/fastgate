@@ -18,6 +18,8 @@ fn status_finds_each_targets_latest_result_in_this_checkout() {
         .unwrap()
         .unwrap();
     let mut store = Store::open(&home).unwrap();
+    let alias = sample.home.path().join("legacy-checkout");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
     record(
         &mut store,
         &project,
@@ -29,7 +31,7 @@ fn status_finds_each_targets_latest_result_in_this_checkout() {
     record(
         &mut store,
         &project,
-        &root,
+        &alias,
         "newer",
         Some(&commit),
         "passed",
@@ -128,6 +130,34 @@ fn last_does_not_report_a_sibling_worktrees_run() {
     let (doc, output) = sample.json(&["last"]);
     assert_eq!(code(&output), 0, "{}", stdout(&output));
     assert!(doc["last"].is_null());
+}
+
+#[test]
+fn status_and_last_resolve_aliases_to_the_same_worktree() {
+    let sample = Sample::new();
+    let root = sample.dir.path().canonicalize().unwrap();
+    let alias = sample.home.path().join("checkout-link");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    let config = alias.join("fast-gate.toml");
+    let config = config.to_str().unwrap();
+    let run = sample.run(&["run", "t", "--headless"]);
+    assert_eq!(code(&run), 0, "{}", stderr(&run));
+
+    let (status, out) = sample.json(&["status", "--config", config]);
+    assert_eq!(code(&out), 0, "{status:#}");
+    assert_eq!(status["worktree"]["root"], root.to_str().unwrap());
+    assert_eq!(status["worktree"]["targets"]["t"]["status"], "passed");
+
+    let (latest, out) = sample.json(&["last", "--config", config]);
+    assert_eq!(code(&out), 0, "{latest:#}");
+    let mut saved = report(&latest).clone();
+    assert_eq!(saved["root"], root.to_str().unwrap());
+    let path = latest["last"]["report_path"].as_str().unwrap();
+    saved["root"] = serde_json::json!(alias);
+    fs::write(path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let (legacy, out) = sample.json(&["last"]);
+    assert_eq!(code(&out), 0, "{legacy:#}");
+    assert_eq!(report(&legacy)["run_id"], saved["run_id"]);
 }
 
 fn report(doc: &Value) -> &Value {

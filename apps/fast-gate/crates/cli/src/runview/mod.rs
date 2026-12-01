@@ -26,6 +26,7 @@ use fast_gate_run::machine::Seen;
 use fast_gate_run::session::Report;
 use fast_gate_select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// How many of a target's slowest known cases start first.
 pub const SLOW_FIRST: usize = 100;
@@ -112,6 +113,18 @@ pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<Stri
             })
             .collect(),
     }
+}
+
+/// An identity shared by the history writer and readers even if the config was named via an alias.
+pub(crate) fn canonical_worktree(root: &Path) -> fast_gate_diag::Result<PathBuf> {
+    root.canonicalize().map_err(|e| {
+        Diagnostic::error(
+            &fast_gate_diag::codes::config::UNREADABLE,
+            format!("cannot resolve the worktree {}: {e}", root.display()),
+        )
+        .at(fast_gate_diag::Location::file(root))
+        .into()
+    })
 }
 
 /// The project's ID: `project.id`, or else the repository's shared git folder, so every worktree
@@ -235,7 +248,8 @@ pub fn log_place(
             }
             (None, _) => LogPlace::in_folder(&default, run_id),
         };
-        Ok(place.history(&loaded.root, run_id, index))
+        let root = canonical_worktree(&loaded.root).map_err(|d| d.cause)?;
+        Ok(place.history(&root, run_id, index))
     })())
 }
 

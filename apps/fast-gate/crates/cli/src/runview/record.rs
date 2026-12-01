@@ -64,7 +64,7 @@ pub fn save(
         project: project.as_str().to_owned(),
         started_ms,
         commit: run.commit,
-        worktree: path_text(run.root),
+        worktree: path_text(&super::canonical_worktree(run.root)?),
         width: run.width,
         load_max: run.load_max,
         over_full: run.over_full,
@@ -188,7 +188,7 @@ mod tests {
             log: None,
         };
         let run = Details {
-            root: Path::new("/checkout"),
+            root: home.root(),
             commit: None,
             id,
             started,
