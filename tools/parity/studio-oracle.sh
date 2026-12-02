@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One Studio selection case. Rust supervises the process and reads its two bounded pipes.
+# Studio selection through bounded pipes supervised by Rust.
 # stdout starts with a trusted declaration catalog terminated by a double NUL.
 # Tests then print target names, one per line. Checks print declared unit lines.
 # Repository mode adds a NUL after the targets and one NUL-terminated record per changed path.
@@ -13,15 +13,7 @@ shift 2
 CTL_ROOT=$(cd -- "$studio" && pwd -P)
 export CTL_ROOT
 
-# The last empty field proves that each input path arrived with its terminating NUL.
-mapfile -d '' -t ORACLE_PATHS
-last=$((${#ORACLE_PATHS[@]} - 1))
-(( last >= 0 )) && [[ -z ${ORACLE_PATHS[last]} ]] || exit 2
-ORACLE_PATHS=("${ORACLE_PATHS[@]:0:last}")
-for path in "${ORACLE_PATHS[@]}"; do
-  [[ -n $path && $path != *[$'\r\n\t']* ]] || exit 2
-done
-exec </dev/null
+valid_path() { [[ -n $1 && $1 != *[$'\r\n\t']* ]]; }
 
 say() { printf 'say\t%s\n' "$*" >&2; }
 warn() { printf 'warn\t%s\n' "$*" >&2; }
@@ -29,8 +21,17 @@ step() { printf 'step\t%s\n' "$*" >&2; }
 err() { printf 'err\t%s\n' "$*" >&2; }
 die() { printf 'die\t%s\n' "$*" >&2; exit 1; }
 
-# shellcheck source=/dev/null
-source "${targets:-$CTL_ROOT/scripts/common/targets.sh}" >&2
+if [[ $mode != --batch-tests ]]; then
+  # The last empty field proves that each input path arrived with its terminating NUL.
+  mapfile -d '' -t ORACLE_PATHS
+  last=$((${#ORACLE_PATHS[@]} - 1))
+  (( last >= 0 )) && [[ -z ${ORACLE_PATHS[last]} ]] || exit 2
+  ORACLE_PATHS=("${ORACLE_PATHS[@]:0:last}")
+  for path in "${ORACLE_PATHS[@]}"; do valid_path "$path" || exit 2; done
+  exec </dev/null
+  # shellcheck source=/dev/null
+  source "${targets:-$CTL_ROOT/scripts/common/targets.sh}" >&2
+fi
 
 complete() { printf '\0done %s\n' "$1"; }
 
@@ -78,11 +79,15 @@ copy_selection() {
   '
 }
 
-select_tests() {
-  local ref=$1 rc=0 proof count
+test_catalog() {
   printf 'targets\0'
   printf '%s\0' "${DEFAULT_TEST_TARGETS[@]}" "${AFFECTED_TEST_TARGETS[@]}"
   printf '\0'
+}
+
+select_tests() {
+  local ref=$1 rc=0 proof count
+  test_catalog
   # Forward native stdout intact. Count its delimiters and separately prove the function returned.
   {
     proof=$(
@@ -109,17 +114,26 @@ select_tests() {
   exit "$rc"
 }
 
+stub_changes() {
+  git() { echo 0000000; }
+  require_tools() { :; }
+  changed_paths() {
+    CHANGED_BASE=HEAD
+    CHANGED_PATHS=("${ORACLE_PATHS[@]}")
+  }
+}
+
+if [[ $mode == --batch-tests ]]; then
+  # shellcheck source=studio-oracle-batch.sh
+  source "${BASH_SOURCE[0]%/*}/studio-oracle-batch.sh"
+  exit
+fi
+
 if [[ $mode == --repo ]]; then
   cd -- "${1:?}"
   select_tests "${2:?}"
 fi
-
-git() { echo 0000000; }
-require_tools() { :; }
-changed_paths() {
-  CHANGED_BASE=HEAD
-  CHANGED_PATHS=("${ORACLE_PATHS[@]}")
-}
+stub_changes
 
 case "$mode" in
   --checks)
