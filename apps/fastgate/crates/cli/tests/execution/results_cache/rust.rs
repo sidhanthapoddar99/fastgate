@@ -48,6 +48,15 @@ pub(super) fn run(
     flag: &str,
     extra: &[(&str, &str)],
 ) -> (serde_json::Value, std::process::Output) {
+    run_named(fixture, "t", flag, extra)
+}
+
+fn run_named(
+    fixture: &Sample,
+    name: &str,
+    flag: &str,
+    extra: &[(&str, &str)],
+) -> (serde_json::Value, std::process::Output) {
     let user_home = std::env::home_dir().unwrap();
     let rustup = std::env::var_os("RUSTUP_HOME")
         .map(PathBuf::from)
@@ -64,7 +73,7 @@ pub(super) fn run(
         common::LIGHT_JOBS,
     ];
     environment.extend_from_slice(extra);
-    fixture.json_env(&["run", flag, "t"], &environment)
+    fixture.json_env(&["run", flag, name], &environment)
 }
 
 pub(super) fn prepare(fixture: &Sample, runner: &str) {
@@ -123,3 +132,4 @@ fn test_program(dir: PathBuf) -> Option<PathBuf> {
 
 mod review;
 pub(super) use review::{append, assert_failure, assert_hit_after_prime};
+mod eviction;

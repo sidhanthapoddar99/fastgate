@@ -84,6 +84,43 @@ fn dry_run_keeps_each_session_and_apply_keeps_the_newest() {
 }
 
 #[test]
+fn checkout_sweep_counts_each_retained_build_once_and_reclaims_its_idle_state() {
+    let f = Fixture::new();
+    let cargo_tag = fs::read(f.root.join("CACHEDIR.TAG")).unwrap();
+    let staged = f.temp.path().join("staged");
+    fs::rename(&f.root, &staged).unwrap();
+    fs::create_dir(&f.root).unwrap();
+    let retained = f.root.join(format!("fastgate-build-{}", "a".repeat(64)));
+    fs::rename(staged, &retained).unwrap();
+    fs::write(retained.join("CACHEDIR.TAG"), checkout::RETAINED_TAG).unwrap();
+    let profile = retained.join("debug");
+    fs::remove_file(profile.join(".cargo-lock")).unwrap();
+    fs::remove_file(profile.join(".cargo-artifact-lock")).unwrap();
+    let roots = [f.temp.path().to_path_buf()];
+    let preview = Options {
+        all_incremental: true,
+        ..Options::default()
+    };
+    assert_eq!(run_checkouts(&roots, preview).candidates, 1);
+    fs::write(f.root.join("CACHEDIR.TAG"), cargo_tag).unwrap();
+    assert_eq!(run_checkouts(&roots, preview).candidates, 1);
+    let options = Options {
+        apply: true,
+        all_incremental: true,
+    };
+    let lock = File::open(profile.join(".cargo-build-lock")).unwrap();
+    flock(&lock, FlockOperation::NonBlockingLockShared).unwrap();
+    let busy = run_checkouts(&roots, options);
+    assert_eq!(busy.removed, 0, "{busy:?}");
+    assert!(busy.skipped.iter().any(|row| row.path == profile));
+    drop(lock);
+    let report = pressure::sweep(f.temp.path(), &f.goals(), &|_| Ok(0));
+    assert_eq!(report.removed, 1, "{report:?}");
+    assert!(!profile.join("incremental").exists());
+    assert!(profile.join(".fingerprint").is_dir());
+}
+
+#[test]
 fn any_busy_profile_lock_blocks_even_a_full_sweep() {
     let f = Fixture::new();
     for name in CARGO_LOCKS {

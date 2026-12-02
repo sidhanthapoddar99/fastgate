@@ -1,5 +1,8 @@
 //! Reclaim Cargo incremental directories while the profile's locks prove it is idle.
 
+mod checkout;
+use checkout::checkout_targets;
+pub use checkout::retained_build_dir;
 mod files;
 mod owned;
 pub use owned::sweep as sweep_owned;
@@ -101,34 +104,6 @@ impl Report {
     }
 }
 
-/// Conventional output locations inside a checkout. The sweep still requires Cargo layout proof.
-fn checkout_targets(root: &Path, report: &mut Report) -> Vec<PathBuf> {
-    let mut paths = vec![root.join("target"), root.join("tools/parity/target")];
-    let apps = root.join("apps");
-    if let Err(error) = app_targets(&apps, &mut paths, report)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        report.skip(&apps, error);
-    }
-    paths.retain(|path| path.symlink_metadata().is_ok());
-    paths
-}
-
-fn app_targets(apps: &Path, paths: &mut Vec<PathBuf>, report: &mut Report) -> io::Result<()> {
-    let dir = files::root(apps)?;
-    for name in files::directories(&dir)? {
-        let app = apps.join(&name);
-        let target = app.join("target");
-        if target.symlink_metadata().is_ok() {
-            match files::open_dir(&dir, &name) {
-                Ok(_) => paths.push(target),
-                Err(error) => report.skip(&app, error),
-            }
-        }
-    }
-    Ok(())
-}
-
 pub fn run(targets: &BTreeSet<PathBuf>, options: Options) -> Report {
     let mut report = Report::new(options);
     run_on(targets, options, None, &mut report);
@@ -214,8 +189,12 @@ struct Incremental {
 
 const INCREMENTAL: &str = "incremental";
 
-fn incremental(profile: &OwnedFd) -> io::Result<Option<Incremental>> {
-    let locks = CargoLocks::owned_profile(profile)?;
+fn incremental(profile: &OwnedFd, path: &Path) -> io::Result<Option<Incremental>> {
+    let locks = if checkout::retained_profile(profile, path)? {
+        CargoLocks::owned_build_profile(profile)?
+    } else {
+        CargoLocks::owned_profile(profile)?
+    };
     match files::open_dir(profile, OsStr::new(".fingerprint")) {
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -242,7 +221,7 @@ fn sweep_profile(
     options: Options,
     report: &mut Report,
 ) -> io::Result<()> {
-    let Some(incremental) = incremental(dir)? else {
+    let Some(incremental) = incremental(dir, path)? else {
         return Ok(());
     };
     let name = OsStr::new(INCREMENTAL);
