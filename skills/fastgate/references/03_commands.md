@@ -1,0 +1,81 @@
+# The commands that check a change
+
+Every command here reads `fastgate.toml` from the current folder upward, takes `--config <path>` to read another file, and takes `--json` for one document on stdout. `fastgate <command> --help` lists the exact flags and exit codes of the installed version.
+
+## Which changes each command sees
+
+The commands do not share one default, so name the change set every time:
+
+| Command | With no selection flag | Branch work since `main` |
+|---|---|---|
+| `fastgate plan` | the full run: every default target | `--changed main` |
+| `fastgate run` | the full run: every default target | `--changed main` (alias `--delta`) |
+| `fastgate gate` | the uncommitted changes against `HEAD` (`--changed`) | `--delta main` |
+| `fastgate lint` | the changes since `HEAD`, staged and unstaged | `--changed main` |
+| `fastgate typecheck` | the changes since `HEAD`, staged and unstaged | `--changed main` |
+
+`--changed <ref>` on `plan`, `run`, `lint` and `typecheck`, and `--delta <ref>` on `gate`, all mean the changes since the merge base of `<ref>` and `HEAD`, committed or not. Selection counts untracked files as changed too, so `git add` is not needed for a new file to be selected. `fastgate gate --all` checks every default and affected target.
+
+## `fastgate plan`
+
+Shows the targets a run would check, each with its reasons (the changed path, the rule and its line, each `reaches` step), its tier and its last time. It runs nothing. `--rung lint`, `format` or `typecheck` plans the units instead of the test targets. `--explain <path>` shows what one path selects. Exit 0 means the plan was made; the `run_exit` field of `--json` says what a run would exit.
+
+## `fastgate run`
+
+Runs targets through their runners and judges each case against its budget. Cases are reconciled with the list the runner gave, so a case with no result is never a pass.
+
+- Pick targets by name (`fastgate run core cli`, opt-in targets included), by change (`--changed main`), or take every default target (no argument).
+- Narrow to cases with `--filter <text>` (a name that holds the text) or `--case <id>` (one whole case ID). A filter that matches nothing exits 2.
+- By default a failure stops new work, then fastgate runs the unrun cases in the failing case's module. `--no-fail-fast` runs the whole selection.
+- Output: a terminal gets a live view. Through a pipe the default is `--agent`, a short summary with the verdict, each failure in a few lines, the next command and the log path. `--headless` prints nothing and leaves the verdict to the exit code. `--verbose` prints every line. `--quiet` prints the summary. `--json` prints one document. `--events` streams JSON Lines (`08_json-and-exit-codes.md`).
+- Every run writes a log. `--log <path>` puts it somewhere else. `fastgate last` shows the latest run and its log path, and `fastgate last --failed` shows the latest failed one.
+- `--why --verbose` prints each target's result-cache decision. `--cache` turns reuse on for this run, and `--no-cache` (alias `--rerun`) bypasses it (`04_cache.md`).
+
+| Exit | Meaning |
+|---|---|
+| 0 | every selected case passed within its budget, or every changed path is ignored |
+| 1 | a case failed, ran over its budget, or a target's build failed |
+| 2 | a config error, an unknown target or ref, or a `--filter` or `--case` that matches no case |
+| 3 | a selected case has no result, a report is missing, a case is unjudged, or nothing changed |
+
+## `fastgate gate`
+
+Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then test and check in the suite lane.
+
+| Rung | What it runs |
+|---|---|
+| lint | every lint and format unit (`ruff`, `oxlint`, `oxfmt`) that follows a selected target, over the changed files |
+| typecheck | every typecheck unit (`mypy`, `ty`, `tsc`) that follows a selected target, over its whole scope |
+| test | the selected test targets, as `fastgate run` would, with result reuse on |
+| check | the full `fastgate check` |
+
+Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, and a rung after a failure or an interrupt shows `not-run`. A failed rung stops the ladder with exit 1. An interrupt stops it with exit 130. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit or target of that rung, and it passes. What a bare `fastgate gate` checks on a clean tree is in `SKILL.md` § Which command proves a change.
+
+The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--rerun` runs the typecheck and test rungs without reuse.
+
+| Exit | Meaning |
+|---|---|
+| 0 | the ladder passed, including its full config check |
+| 1 | a rung failed and stopped the ladder |
+| 2 | the command line is invalid |
+| 3 | one or more required checks could not run |
+| 130 | the ladder was interrupted |
+
+## `fastgate lint` and `fastgate typecheck`
+
+Each runs one rung of the gate on its own, under its own machine lease. Neither edits a file.
+
+- `fastgate lint [unit]` runs the lint and format units over the files changed since the merge base of `--changed <ref>` (default `HEAD`). A change to a tool's config, or to `fastgate.toml`, checks the unit's whole scope.
+- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. `--no-cache` runs every unit fresh.
+
+Both exit 0 when every selected check passed or no change needed one, 1 for findings, 2 for a config or usage error, 3 when a selected check could not run, and 130 when the user interrupted it.
+
+## Reading results afterwards
+
+| Command | Shows |
+|---|---|
+| `fastgate last` | the latest retained run in this worktree, its failures and its log path; `--failed` finds the latest failed run. It exits 0 even when the run failed |
+| `fastgate status` | each target's last recorded result in this worktree |
+| `fastgate why <target>` | why a target was or was not selected; `--changed <ref>` for a change set, `--run <id>` from a retained run's evidence |
+| `fastgate times` | the slowest test cases and how their time changed |
+| `fastgate lint-tests` | tests that are too long, hold too much logic, wait on the real clock, or share state (`07_flaky-and-slow.md`) |

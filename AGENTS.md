@@ -53,7 +53,9 @@ These bind every agent on every change.
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
-| Test runner | the `test` rung runs `cargo test`, as the template's worker does; `cargo nextest run` gives the same tests by hand |
+| Test runner | The active pin runs tests and doctests. With no compatible pin, explain why and run `cargo test`. |
+| State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move (Sid, D8) |
+| Skill reach | `skills/` reaches only the `check` rung; `skills/fastgate/templates/` also reaches `fastgate`, whose test loads every template |
 
 ## Skeletons
 
@@ -73,7 +75,7 @@ These bind every agent on every change.
 | `lint` | `fastgate-lint` | lint, format and typecheck units: runs each project's own tool at its pinned version over the files the tool itself lists, refuses an input that changed while it ran, reads its report into the findings format. `fastgate lint` runs lint and format checks over Git changes under a queue lease. `fastgate typecheck` uses the same lease and runs each selected typechecker in full. Python projects can opt in to version-pinned `ty`. The parity harness also drives the engine |
 | `testcode` | `fastgate-testcode` | reads test code: finds each test by its language's own marks with tree-sitter, measures its length and complexity against the project's limits, finds fixed sleeps and real-clock waits with the fake clock to use instead, and fixed ports, paths, environment changes and database names that break parallel runs, reports findings in the findings crate's format |
 | `timings` | `fastgate-timings` | each run's target and case times in the home's store: record, prune to the last 50 runs per target, read medians and percentiles |
-| `run` | `fastgate-run` | the runner contract, the Rust, Go and command runners, judging each case against the inventory and its budget, a systemd slice per target, the machine seam a queue fills. Cached Rust tests keep their build directory under the checkout's ignored target/. Go lists top-level cases and uses path-trimmed build artifacts at `cache/<project>/go` in the home unless `GOCACHE` is set. `trimpath = false` opts out, and a trimpath flag in `GOFLAGS` wins. |
+| `run` | `fastgate-run` | the runner contract, the Rust, Go and command runners, judging each case against the inventory and its budget, a systemd slice per target, the machine seam a queue fills. Cached and borrowed Rust runs build under the checkout's ignored target/. Go lists top-level cases and uses path-trimmed build artifacts at `cache/<project>/go` in the home unless `GOCACHE` is set. `trimpath = false` opts out, and a trimpath flag in `GOFLAGS` wins. |
 | `process` | `fastgate-process` | supervises children in systemd scopes, or retires their whole tree with a subreaper and serial captures when no user manager is available. Captures bounded native output, recovers locked scratch and provides the kernel policy for protected launches |
 | `observe` | `fastgate-observe` | records the guarded process tree's input paths with strace, classifies them by kind and origin, and ties the evidence to the run, target and lane. The CLI keeps audit inventories under the project's runs. Only current in-memory evidence can accompany a cache write |
 | `status` | `fastgate-status` | the machine's status document behind `fastgate status --machine`: live leases and waiting tickets read without the queue's lock, the machine and fastgate's share from its cgroups, recent runs and times from the store, per-project analytics, build disk, the masked config and the capabilities. Each part says when it could not be read, so a reader never shows an unread value as zero. A gatherer reads each part on its own clock, so a view that asks every second stays cheap; the case lists, which walk every case row, are read only while a view shows them |
@@ -113,10 +115,11 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 - `template-core scripts/gate/all.sh`: route the selected ladder after its receipt check, then take the legacy lock and lid or borrow the verified queue grant for the rungs.
 - `template-core scripts/gate/_receipt.sh` and `scripts/gate/all.sh` stage queued gate receipts until both the pin and the payload pass, so a refused or failed run cannot supply cached passes.
 - `template-core scripts/gate/lint.sh`, `template-core scripts/gate/typecheck.sh`, `template-core scripts/gate/dead.sh`, `template-core scripts/gate/fuzz.sh` and `template-core scripts/gate/perf.sh`: a named compiling rung enters the same guard as the ladder.
-- `template-core scripts/test/test.sh`: fastgate's fixtures keep the scope and lose the outer lease variables so they use private ledgers. `TEST_RESULTS_CACHE=1` opts branch tests into the verified pin's Cargo runner. Landings and unavailable pins use plain Cargo.
+- `template-core scripts/test/test.sh`: `_queue.sh` runs fastgate's suite with the verified active pin. `TEST_RESULTS_CACHE=1` keeps the pinned Cargo cache adapter for branch runs with a compatible pin and checkout lock.
 - `scripts/test/parity.sh` uses the same worker guard so a direct parity command and a ladder rung agree on the resource boundary. The `ctl` dispatch and help changes register the project-owned `gate-queue` verb.
 - `template-core scripts/gate/_targets.sh`: the test-only `gate-queue` worker runs the CTL wrapper fixtures in the existing test rung.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
+- `skills/fastgate/` is the agent skill for fastgate, beside the program so a changed flag and its skill text land in one merge.
 - The root `.cargo/config.toml` sets `FG_TEST_RUNTIME` to `apps/fastgate/target/fixture-runtime` for every Cargo process in the checkout, and in a slot without its own copy, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-process` turns on for its tests with a dev-dependency, as a test checks. A change to it runs every rung, because no owner rule names it.
 
 ## Stack
@@ -130,8 +133,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 | Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
-| Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
-| Test runner | Rust defaults to bundled nextest 0.9.152, with one cgroup per case under the target scope. An unsupported start can fall back before any case runs. `nextest` selects cargo-nextest 0.9.152 from mise's `github:nextest-rs/nextest` backend. |
+| Test runner | Rust defaults to fastgate's runner, with one cgroup per case under the target scope. See `vendor/nextest/NOTICE`. `nextest` selects external cargo-nextest 0.9.152. |
 | Async runtime | Tokio 1.54.1 for the vendored nextest executor, so the fork retains its scheduler and event loop |
 | Config | `.env` from `.env.template` |
 | Observed inputs | host strace 7.0 on Linux, used by `fastgate audit` and recorded whole-command runs |

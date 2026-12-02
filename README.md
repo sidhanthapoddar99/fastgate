@@ -15,7 +15,7 @@ and typecheck verdict reuse, or `--json` for the result of each rung.
 
 ## Languages and tools
 
-- Rust targets use nextest by default and can also use `cargo test`.
+- Rust targets use fastgate's runner by default and can also use `cargo test`.
 - A command target runs the project's test command and checks its exit code or JUnit report. Go and C/C++ use this route.
 - `fastgate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fastgate typecheck` runs tsc, mypy and ty. Python projects opt in to ty with `runner = "ty"` and an exact `version` (for example, `"1.0.0"`). Use `root` and `paths` for the Python sources, `reads` or `follows` for Git selection, and `ty.toml` or `[tool.ty]` in `pyproject.toml` for native options.
 - This repository's `ctl gate lint` runs rustfmt and Clippy. Its typecheck rung runs `cargo check`.
@@ -65,7 +65,7 @@ and typecheck verdict reuse, or `--json` for the result of each rung.
 
 See the [program README](apps/fastgate/README.md) for the Cargo build and test commands.
 
-Rust targets use bundled nextest by default on native Linux. It retires each test's cgroup before reporting the result. The cases share the enclosing target's resource limits. After the leak grace, a live descendant holding the test's output follows nextest's `leak-timeout.result` setting. A live descendant without an output pipe fails the case. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. The bundled runner falls back to external nextest when it can confirm a startup refusal before any case executes.
+Rust targets use fastgate's runner by default on native Linux. It retires each test's cgroup before reporting the result. The cases share the enclosing target's resource limits. After the leak grace, a live descendant holding the test's output follows the `leak-timeout.result` setting. A live descendant without an output pipe fails the case. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. Fastgate can fall back to external nextest when it confirms a startup refusal before any case executes. See the upstream credits in [NOTICE](vendor/nextest/NOTICE).
 
 Native Rust test runs using Cargo 1.100's host debug layout can seed missing dependency units from an idle Git worktree with the same Cargo lockfile and compiler. Cargo still checks each unit's profile, features and other build inputs. Run with `--why` to see the donor and file counts, or set `FASTGATE_SEED_BUILDS=0` to disable seeding.
 
@@ -81,7 +81,7 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 |---|---|
 | Language | Rust 1.100.1 (clippy, rustfmt) |
 | Argument parser | clap 4.6.10 |
-| Test runner | bundled nextest 0.9.152, with cargo-nextest 0.9.152 for the external route |
+| Test runner | fastgate's runner, with cargo-nextest 0.9.152 for the external route |
 | Dev | mise · jq 1.8.2 |
 
 ## Documentation
@@ -189,7 +189,7 @@ flaky and reports that the count is unknown.
   into the project. Pass `--reporter=./vitest-retries.mjs` to `vitest run`.
   It writes only when `FASTGATE_JUNIT` supplies a path.
 
-Fastgate's two nextest engines run with retries disabled. For command
+Fastgate's runner and external nextest run with retries disabled. For command
 targets without JUnit, fastgate uses the whole command's exit status.
 
 To run the live reporter fixtures, set `FG_RETRY_PYTHON` to the Python
@@ -202,14 +202,15 @@ Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
   -p fastgate --test integration results_cache::retries::native -- --ignored
 ```
 
-CTL accepts the current executable and old staged pins during the rename. Both use the same state, locks and queue ownership records. The old pin runs the renamed test suite through plain Cargo because its trace exclusions use the earlier package and test binary names.
+`./ctl test fastgate` uses the active queue pin's fastgate to run this checkout's tests, including doctests. With no compatible active pin, it prints the reason and runs `cargo test`.
 
 For fastgate's own CTL suite, `TEST_RESULTS_CACHE=1 ./ctl test fastgate`
-opts into reuse with a compatible queue pin. On a cache miss, the runner uses
-recent hit rates and wall times to decide whether to trace each binary.
-After five such bypasses it retries the trace on the next miss. A native run
-prints the binary and the reason. Set `FASTGATE_CTL_CACHE_JSON=1` to also emit
-these decisions as JSON lines on stderr alongside the test output.
+uses the pinned Cargo results cache on branch runs with a compatible queue
+pin. On a cache miss, the adapter uses recent hit rates and wall times to
+decide whether to trace each binary. It retries tracing after five bypasses.
+When it bypasses tracing, it prints the binary and the reason. Set
+`FASTGATE_CTL_CACHE_JSON=1` to also emit these decisions as JSON lines on
+stderr alongside the test output.
 
 ### Declared test inputs
 

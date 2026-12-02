@@ -104,15 +104,26 @@ fg_gate_cache_requested() {
   [[ ${TEST_RESULTS_CACHE:-0} == 1 && ${CTL_MERGE:-} != 1 ]]
 }
 
-fg_gate_cache_binary() {
+fg_gate_request_binary() {
   [[ $FG_GATE_ROUTE == queued ]] || return 1
-  local request="$FG_CTL_QUEUE_SESSION/request" checkout binary enabled git_dir lock
+  local request="$FG_CTL_QUEUE_SESSION/request" checkout binary cache source
   fg_queue_file "$request" || return 1
   {
-    IFS= read -r checkout && IFS= read -r binary && IFS= read -r enabled
+    IFS= read -r checkout && IFS= read -r binary && IFS= read -r cache || return 1
+    IFS= read -r source || source=
   } < "$request" || return 1
-  [[ $checkout == "$CTL_ROOT" && $enabled == 1 && $binary == /* && -x $binary ]] &&
+  [[ $checkout == "$CTL_ROOT" && $binary == /* && -x $binary ]] &&
     fg_queue_file "$binary" || return 1
+  case $1 in
+    cache) [[ $cache == 1 ]] || return 1 ;;
+    active) [[ $source == active ]] || return 1 ;;
+  esac
+  printf '%s\n' "$binary"
+}
+
+fg_gate_cache_binary() {
+  local binary git_dir lock
+  binary=$(fg_gate_request_binary cache) || return 1
   git_dir=$(git rev-parse --absolute-git-dir) || return 1
   lock="$git_dir/ctl-gate.lock"
   # Warm slots can inherit the shared Git directory's group-writable mode.
@@ -121,7 +132,18 @@ fg_gate_cache_binary() {
   printf '%s\n' "$binary"
 }
 
-# Give the plain Cargo suite a private Go cache that lives only as long as this test invocation.
+fg_gate_native_binary() {
+  local binary directory
+  binary=$(fg_gate_request_binary active) || return 1
+  directory=${binary%/binary}
+  [[ ${directory##*/} =~ ^[0-9]+\.[0-9]+\.[0-9]+-([0-9a-f]{40})$ ]] || return 1
+  # This landed pin is the first to build borrowed Rust targets on disk.
+  git -C "$CTL_ROOT" merge-base --is-ancestor bdbe45f17354c09b75c7e51856c931ffb2ef38c4 \
+    "${BASH_REMATCH[1]}" 2>/dev/null || return 1
+  printf '%s\n' "$binary"
+}
+
+# Give an uncached suite a private Go cache for the lifetime of the invocation.
 fg_gate_go_fixture() (
   local runtime="${FG_TEST_RUNTIME:-$PWD/target/fixture-runtime}" cache
   [[ $runtime == /* ]] || die "the fastgate fixture runtime must be an absolute path"
@@ -129,6 +151,30 @@ fg_gate_go_fixture() (
   cache=$(mktemp -d -- "$runtime/go-cache.XXXXXXXX") || return
   trap 'rm -rf -- "$cache"' EXIT
   FG_TEST_GO_CACHE="$cache" "$@"
+)
+
+fg_gate_native_test() (
+  local config
+  [[ $RUST_TEST_THREADS =~ ^[1-9][0-9]*$ && $CARGO_BUILD_JOBS =~ ^[1-9][0-9]*$ ]] ||
+    die "the fastgate test runner needs positive compiler and test worker limits"
+  config=$(mktemp --suffix=.toml "$CTL_ROOT/.fastgate-tests-XXXXXXXX") || return
+  trap 'rm -f -- "$config"' EXIT
+  cat > "$config" <<EOF || return
+[defaults]
+rust-runner = "fastgate"
+
+[target.fastgate]
+runner = "rust"
+manifest = "apps/fastgate/Cargo.toml"
+budget = "2m"
+timeout = "15m"
+threads = $RUST_TEST_THREADS
+
+[target.fastgate.env]
+CARGO_BUILD_JOBS = "$CARGO_BUILD_JOBS"
+RUST_TEST_THREADS = "$RUST_TEST_THREADS"
+EOF
+  fg_gate_go_fixture "$1" run --config "$config" --no-cache --no-fail-fast fastgate
 )
 
 # The product's test binaries create private ledgers. They inherit the kernel envelope and worker
@@ -144,12 +190,16 @@ fg_gate_rust_test() {
     if binary=$(fg_gate_cache_binary) &&
        prefix=$(jq -cn --arg binary "$binary" '[$binary, "__ctl-test-cache", "fastgate", "--"]'); then
       runner=(--config "target.\"cfg(all())\".runner=$prefix")
-    else
-      warn "fastgate results cache unavailable for this run. Running cargo test."
     fi
   fi
   # A fresh path would change the inputs to the verified Cargo results cache.
   if [[ $1 == fastgate && $PWD == "$CTL_ROOT/apps/fastgate" && ${#runner[@]} == 0 ]]; then
+    if binary=$(fg_gate_native_binary); then
+      if fg_gate_cache_requested; then warn "fastgate results cache unavailable. Running fastgate's runner."; fi
+      fg_gate_native_test "$binary"
+      return
+    fi
+    warn "No compatible active fastgate pin for this run. Running cargo test."
     fg_gate_go_fixture "${child[@]}" cargo test
   else
     "${child[@]}" cargo "${runner[@]}" test

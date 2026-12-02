@@ -4,10 +4,15 @@ use crate::common::{self, Sample, fixture};
 use serde_json::Value;
 use std::fs;
 
+mod borrowed;
+
 const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
 
 pub(super) fn project(source: &str) -> Sample {
-    let sample = Sample::new();
+    project_at(Sample::new(), source)
+}
+
+fn project_at(sample: Sample, source: &str) -> Sample {
     let dir = sample.dir.path();
     fs::create_dir(dir.join("src")).expect("source directory");
     fs::write(

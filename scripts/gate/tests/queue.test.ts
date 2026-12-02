@@ -296,11 +296,96 @@ test("borrowed queue text cannot stand in for actual cgroup membership", async (
   expect(result.stdout).toBe("");
 });
 
+for (const [name, route, source, compatible, cache, merge, pinExit, runner] of [
+  ["verified pin", "queued", "active", "1", "0", "0", 0, "pin"],
+  ["failed pinned run", "queued", "active", "1", "0", "0", 19, "pin"],
+  ["older pin", "queued", "active", "0", "0", "0", 0, "cargo"],
+  ["staged trial pin", "queued", "trial", "1", "0", "0", 0, "cargo"],
+  ["no pin", "legacy", "active", "0", "0", "0", 0, "cargo"],
+  ["available Cargo cache", "queued", "active", "1", "1", "0", 0, "cache"],
+  ["a landing", "queued", "active", "1", "1", "1", 0, "pin"],
+] as const) {
+  test(`the fastgate test rung selects the right runner with ${name}`, async () => {
+    const checkout = await mkdtemp(join(tmpdir(), "fg-gate-own-suite-"));
+    try {
+      const result = await bash(`
+        source scripts/gate/_queue.sh
+        source scripts/gate/_queue-pin.sh
+        warn() { printf '%s\\n' "$*" >&2; }
+        die() { printf '%s\\n' "$*" >&2; exit 2; }
+        CTL_ROOT=$1 FG_GATE_ROUTE=$2 TEST_RESULTS_CACHE=$5 CTL_MERGE=$6
+        commit=bdbe45f17354c09b75c7e51856c931ffb2ef38c4
+        git() {
+          if [[ $* == 'rev-parse --absolute-git-dir' ]]; then printf '%s\\n' "$CTL_ROOT/.git"; return; fi
+          [[ $3 == merge-base && $4 == --is-ancestor && $5 == "$commit" && $6 == "$commit" && $compatible == 1 ]]
+        }
+        compatible=$4 pin="$CTL_ROOT/pins/0.1.117-$commit/binary"
+        FG_CTL_QUEUE_SESSION="$CTL_ROOT/session"
+        export CTL_ROOT FASTGATE_LEASE=ctl-fixture FASTGATE_LEASE_THREADS=4 RUST_TEST_THREADS=1 CARGO_BUILD_JOBS=2 PIN_EXIT="$7"
+        export FG_CTL_QUEUE_SESSION FG_TEST_RUNTIME="$CTL_ROOT/runtime"
+        mkdir -p "$(dirname -- "$pin")" "$FG_CTL_QUEUE_SESSION" "$CTL_ROOT/apps/fastgate" "$CTL_ROOT/.git"
+        : > "$CTL_ROOT/.git/ctl-gate.lock"
+        printf '%s\\n%s\\n%s\\n%s\\n' "$CTL_ROOT" "$pin" "$TEST_RESULTS_CACHE" "$3" > "$FG_CTL_QUEUE_SESSION/request"
+        cat > "$pin" <<'SH'
+#!/bin/bash -eu
+[[ $1 == run && $2 == --config && $4 == --no-cache && $5 == --no-fail-fast && $6 == fastgate ]] || exit 21
+[[ $PWD == "$CTL_ROOT/apps/fastgate" && $FASTGATE_LEASE == ctl-fixture && -d $FG_TEST_GO_CACHE ]] || exit 22
+[[ $(dirname "$3") == "$CTL_ROOT" ]] || exit 23
+cp -- "$3" "$CTL_ROOT/config-used"
+printf '%s\\n' "$3" > "$CTL_ROOT/config-path"
+printf 'pin\\n'
+exit "$PIN_EXIT"
+SH
+        chmod 700 "$pin"
+        cat > "$CTL_ROOT/cargo" <<'SH'
+#!/bin/bash -eu
+[[ -z \${FASTGATE_LEASE:-} ]] || exit 25
+if [[ $# == 3 && $1 == --config && $2 == *'__ctl-test-cache'* && $3 == test ]]; then
+  printf 'cache\\n'
+else
+  [[ $# == 1 && $1 == test ]] || exit 25
+  printf 'test\\n'
+fi
+SH
+        chmod 700 "$CTL_ROOT/cargo"
+        export PATH="$CTL_ROOT:$PATH"
+        if [[ $FG_GATE_ROUTE == legacy ]]; then unset FASTGATE_LEASE FG_CTL_QUEUE_SESSION; fi
+        cd "$CTL_ROOT/apps/fastgate"
+        code=0
+        fg_gate_rust_test fastgate || code=$?
+        if [[ -f "$CTL_ROOT/config-path" ]]; then
+          [[ ! -e $(cat "$CTL_ROOT/config-path") ]] || exit 24
+          cat "$CTL_ROOT/config-used"
+        fi
+        exit "$code"
+      `, [checkout, route, source, compatible, cache, merge, String(pinExit)]);
+      expect(result.code, result.stderr).toBe(pinExit);
+      if (runner === "pin") {
+        expect(result.stdout).toStartWith("pin\n");
+        expect(result.stdout).toContain('rust-runner = "fastgate"');
+        expect(result.stdout).toContain("threads = 1");
+        expect(result.stdout).toContain('CARGO_BUILD_JOBS = "2"');
+        expect(result.stdout).toContain('manifest = "apps/fastgate/Cargo.toml"');
+        expect(result.stdout).not.toContain("tests = true");
+      } else if (runner === "cache") {
+        expect(result.stdout).toBe("cache\n");
+      } else {
+        expect(result.stdout).toBe("test\n");
+        expect(result.stderr.trim().split("\n")).toHaveLength(1);
+        expect(result.stderr).toContain("Running cargo test.");
+      }
+    } finally {
+      await rm(checkout, { recursive: true, force: true });
+    }
+  });
+}
+
 test("plain fastgate tests get distinct Go fixture caches that retire on exit", async () => {
   const checkout = await mkdtemp(join(tmpdir(), "fg-gate-go-cache-"));
   try {
     const result = await bash(`
       source scripts/gate/_queue.sh
+      warn() { :; }
       CTL_ROOT=$1
       FG_GATE_ROUTE=legacy
       FG_TEST_RUNTIME="$CTL_ROOT/runtime"
