@@ -465,7 +465,7 @@ fn fixture_message(mut stream: std::os::unix::net::UnixStream, phase: &str) {
 
 fn a_partial_hook_cannot_block_control_close(root: &Path) {
     use fast_gate_db::spec::Hook;
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     let path = root.join("partial-hook.sock");
     let listener = UnixListener::bind(&path).unwrap();
@@ -482,11 +482,12 @@ fn a_partial_hook_cannot_block_control_close(root: &Path) {
         assert!(!line.is_empty());
         stream.write_all(b"{").unwrap();
         ready.send(()).unwrap();
-        assert_eq!(
-            stream.read(&mut [0]).unwrap(),
-            0,
-            "the exchange was cancelled"
-        );
+        match stream.read(&mut [0]) {
+            Ok(0) => {}
+            // Closing with an unread partial reply can reset the peer.
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => {}
+            other => panic!("the exchange was not cancelled: {other:?}"),
+        }
     });
     let mut db = database(root, &home().marks());
     db.after_copy = Some(Hook {

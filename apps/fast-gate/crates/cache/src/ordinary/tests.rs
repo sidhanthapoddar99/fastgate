@@ -114,13 +114,30 @@ fn a_run_that_writes_an_input_cannot_supply_a_pass() {
         return;
     }
     let fixture = Fixture::new();
-    fs::write(fixture.root.path().join("input"), "before").unwrap();
-    let error = fixture
-        .run("/usr/bin/cat input; printf after > input")
-        .unwrap_err();
+    let input = fixture.root.path().join("input");
+    fs::write(&input, "before").unwrap();
+    let input = input.canonicalize().unwrap();
+    let input_key = (input.as_path(), fast_gate_observe::InputKind::Content);
+    let stable = fixture
+        .run("/usr/bin/cat input")
+        .expect("the unchanged input can be fingerprinted");
     assert!(
-        matches!(error, fast_gate_observe::Unkeyable::UnsupportedOperation(ref why)
-        if why.contains("changed")),
+        stable.iter().any(|stamp| stamp.key() == input_key),
+        "the trace omitted the unchanged input"
+    );
+
+    let error = fixture
+        .run("/usr/bin/cat input && printf after > input")
+        .unwrap_err();
+    // A write during fingerprinting can invalidate the sample before it can be compared.
+    assert!(
+        matches!(
+            &error,
+            fast_gate_observe::Unkeyable::UnsupportedOperation(reason)
+                if matches!(reason.as_str(),
+                    "a traced input changed while the command ran"
+                        | "a traced input could not be fingerprinted")
+        ),
         "{error:?}"
     );
 }
