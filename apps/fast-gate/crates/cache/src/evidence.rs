@@ -97,9 +97,9 @@ pub(crate) fn observation(
         }
     };
     let kind = match seen.kind {
-        fast_gate_observe::InputKind::Content | fast_gate_observe::InputKind::NativeContent => {
-            InputKind::Content
-        }
+        fast_gate_observe::InputKind::Content
+        | fast_gate_observe::InputKind::NativeContent
+        | fast_gate_observe::InputKind::FileBytes => InputKind::Content,
         fast_gate_observe::InputKind::Executable => InputKind::Executable,
         fast_gate_observe::InputKind::Metadata if presence == Presence::Present => {
             return Err(Unkeyable(

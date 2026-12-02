@@ -52,10 +52,7 @@ pub fn notes<'a>(
         .targets
         .iter()
         .map(|target| {
-            let reason = match runs.get(target).map(|run| &run.kind) {
-                Some(RunKind::Nextest(_)) => "this runner has no reusable whole-command verdict",
-                _ => "ordinary results caching was unavailable for this run",
-            };
+            let reason = "ordinary results caching was unavailable for this run";
             let (decision, why) = bypass.map_or((Decision::Unkeyable, reason), |why| {
                 (Decision::Bypassed, why)
             });

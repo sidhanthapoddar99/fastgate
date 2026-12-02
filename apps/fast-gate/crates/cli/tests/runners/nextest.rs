@@ -77,9 +77,15 @@ fn every_case_keeps_its_own_binary_and_a_second_run_with_priorities_passes() {
         assert!(!all.contains("FG6034"), "{run}: {all}");
         let doc = json(&out);
         assert_eq!(doc["cache"][0]["decision"], "unkeyable");
-        assert_eq!(
-            doc["cache"][0]["why"],
-            "this runner has no reusable whole-command verdict"
+        assert!(
+            matches!(
+                doc["cache"][0]["why"].as_str(),
+                Some(
+                    "compiled results require declared build and test inputs"
+                        | "ordinary results caching was unavailable for this run"
+                )
+            ),
+            "{doc}"
         );
         let tool = std::path::Path::new(doc["run_dir"].as_str().expect("run_dir"))
             .join("all/nextest-tool.toml");

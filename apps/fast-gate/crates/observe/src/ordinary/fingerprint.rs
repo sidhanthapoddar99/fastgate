@@ -61,6 +61,8 @@ impl Revision {
         hash.update(self.size.to_le_bytes());
         hash.update(self.mtime.0.to_le_bytes());
         hash.update(self.mtime.1.to_le_bytes());
+        hash.update(self.ctime.0.to_le_bytes());
+        hash.update(self.ctime.1.to_le_bytes());
     }
 }
 
@@ -169,7 +171,10 @@ fn memo_for(
     let hashed = meta.is_file()
         && matches!(
             kind,
-            InputKind::Content | InputKind::Executable | InputKind::NativeContent
+            InputKind::Content
+                | InputKind::Executable
+                | InputKind::NativeContent
+                | InputKind::FileBytes
         );
     if !hashed || !revision.quiet_at(now) {
         return None;
@@ -195,6 +200,7 @@ fn hash_present(
     let project = relative.is_some();
     match (kind, meta.is_file(), meta.is_dir()) {
         (InputKind::DirectoryListing, _, true) => listing(&mut hash, real)?,
+        (InputKind::FileBytes, true, _) => content(&mut hash, real, revision)?,
         (InputKind::Executable | InputKind::Content, true, _) if project => {
             content(&mut hash, real, revision)?;
         }

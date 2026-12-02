@@ -327,6 +327,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     };
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
+    let automatic = !audit && ctx.run_worker.is_none() && nothing.is_none();
+    let activity = super::cache::Activity::start(&home, &project, automatic)?;
+    let _ = ctx.cache_activity.set(activity);
     // The run's start, kept from here to its history row, because a queue run's ID does not say it.
     let started = SystemTime::now();
     let mut run_id = new_run_id(started);
@@ -607,6 +610,7 @@ fn worker_evidence(
             cache: job
                 .record_result
                 .then(|| ordinary_evidence(target, report.exit())),
+            artifacts: target.artifacts.clone(),
             cases: match job.part {
                 Some(_) => record::case_rows(report),
                 None => Vec::new(),
@@ -757,6 +761,7 @@ fn targets(
         dir: run.run_dir,
         run_id: run.run_id,
         observation: observations.as_ref(),
+        cache_artifacts: run.job.is_some_and(|job| job.cache_artifacts),
         filter,
         priorities: &priorities,
         machine: run.machine,

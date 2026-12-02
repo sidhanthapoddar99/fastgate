@@ -106,7 +106,6 @@ pub fn list_script(files: &Files, list: &[String]) -> String {
     )
 }
 
-#[cfg(test)]
 pub(super) fn metadata_script(
     cargo: &[String],
     cargo_output: &Path,
@@ -114,7 +113,7 @@ pub(super) fn metadata_script(
     nextest_output: &Path,
 ) -> String {
     format!(
-        "set -eu\n{} > {}\nexec {} > {}\n",
+        "set -eu\nunset RUSTC_BOOTSTRAP RUSTDOC\n{} > {}\nexec {} > {}\n",
         line(cargo),
         to(cargo_output),
         line(nextest),

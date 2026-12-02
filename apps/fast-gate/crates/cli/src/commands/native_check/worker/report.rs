@@ -297,7 +297,7 @@ mod tests {
     fn a_large_new_cache_pass_cannot_displace_hit_or_dissent_evidence() {
         let proof = |unit: &str| {
             serde_json::json!({
-                "unit": unit, "launch": { "paths": [], "trees": [] }, "inputs": [],
+                "unit": unit, "launch": { "paths": [], "trees": [] }, "inputs": [], "reset": null,
             })
         };
         let mut evidence = Evidence {

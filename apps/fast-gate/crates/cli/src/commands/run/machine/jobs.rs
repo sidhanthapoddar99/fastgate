@@ -98,6 +98,10 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
             "serial execution preserves the shared external resources".into(),
         ));
     }
+    if cache::can_prepare_locally(work) {
+        return local_prepares(work)
+            .map_err(|_| Refusal::Serial("the target could not prepare locally".into()));
+    }
     let candidates = staging::Candidate::select(config, &graph).map_err(Refusal::Serial)?;
     for candidate in &candidates {
         if let Some(reason) = shared_step_write(config, &candidate.plan) {
@@ -416,7 +420,7 @@ impl Driver<'_, '_> {
         logs: LogDirectory,
         warnings: Vec<Diagnostic>,
     ) -> Result<LeafOutcome, Failure> {
-        let plan = cache::plan(self, target);
+        let plan = cache::plan(self, target, None);
         let mut assignment = TargetJob {
             selection: self.work.picked.targets.clone(),
             target: target.into(),
@@ -426,18 +430,20 @@ impl Driver<'_, '_> {
             invocation: self.invocation.clone(),
             logs,
             record_result: false,
+            cache_artifacts: false,
         };
-        let cache = match plan {
-            cache::Plan::Hit { origin, declared } => {
+        let mut cache = match plan {
+            cache::Plan::Hit(hit) => {
                 let work = Work {
                     run_id: run.as_str(),
                     ..*self.work
                 };
-                return cache::hit(self, &work, &assignment, origin, declared);
+                return cache::hit(self, &work, &assignment, hit);
             }
             cache::Plan::Run(pending) => pending,
         };
         assignment.record_result = cache.traces();
+        assignment.cache_artifacts = cache.collects_artifacts();
         let (request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         let prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
@@ -449,6 +455,9 @@ impl Driver<'_, '_> {
                     .observe_in(self.queue, &prepared.run, target, verdict);
             })
             .map_err(queue_fault)?;
+        if let Some(hit) = cache.reuse_granted(self, target, &job) {
+            return self.reuse_granted(prepared, job, hit);
+        }
         let Launching::Started(active) = self.start(prepared, job)? else {
             return Err(
                 Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
@@ -459,6 +468,20 @@ impl Driver<'_, '_> {
             cache.settle(self, target, packet)?;
         }
         Ok(outcome)
+    }
+
+    fn reuse_granted(
+        &self,
+        prepared: Prepared,
+        job: fast_gate_queue::jobs::lifecycle::AdmittedJob,
+        hit: cache::Hit,
+    ) -> Result<LeafOutcome, Failure> {
+        job.finish_unstarted("a verified passing result matched this grant".into())?;
+        let work = Work {
+            run_id: prepared.run.as_str(),
+            ..*self.work
+        };
+        cache::hit(self, &work, &prepared.plan, hit)
     }
 
     fn draft(

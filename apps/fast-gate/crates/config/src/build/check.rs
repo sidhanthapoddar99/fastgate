@@ -7,7 +7,7 @@ use super::amount::{self, Unit};
 use super::duration;
 use super::values::{command_fault, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
-use crate::keys::global::{Builds, GLOBAL_KEYS, Reserve};
+use crate::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
     Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection,
     ShareSection, StepDef, TargetDef,
@@ -78,6 +78,9 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     }
     if let Some(node) = tree.at(&["log"]) {
         check_fields::<crate::keys::project::LogSection>(node, "log", &sink);
+    }
+    if let Some(node) = tree.at(&["cache"]) {
+        check_fields::<CacheRetention>(node, "cache", &sink);
     }
     if let Some(node) = tree.at(&["builds"]) {
         check_fields::<Builds>(node, "builds", &sink);

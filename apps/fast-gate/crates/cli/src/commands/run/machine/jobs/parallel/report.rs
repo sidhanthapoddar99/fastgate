@@ -322,6 +322,11 @@ fn render(
     } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
         document["next"] = json!([rerun]);
     }
+    if driver.work.result_reuse
+        && let Some(note) = merged.cache_note(target)
+    {
+        document["cache"] = json!([note]);
+    }
     let text = merged.text(driver, status, target, &document);
     let mut diagnostics = merged
         .packets
@@ -336,6 +341,7 @@ fn render(
             diagnostics,
             evidence: Some(crate::frame::worker::JobEvidence {
                 cache: None,
+                artifacts: Vec::new(),
                 reason: cause,
                 filter_missed,
                 cases: Vec::new(),
@@ -491,6 +497,39 @@ impl Merge {
     }
 
     /// Adds a part's CPU time, which a part that matched no case also spent.
+    fn cache_note(&self, target: &str) -> Option<Value> {
+        let decisions: Vec<_> = self
+            .packets
+            .iter()
+            .filter_map(|packet| {
+                let note = &packet.worker.document["cache"][0];
+                let part = packet.worker.document["targets"][0]["parts"][0]["name"].as_str()?;
+                Some((part, note["decision"].as_str()?, note["why"].as_str()?))
+            })
+            .collect();
+        if decisions.is_empty() {
+            return None;
+        }
+        let decision = if self.rows.len() == decisions.len()
+            && decisions.iter().all(|(_, decision, _)| *decision == "hit")
+        {
+            "hit"
+        } else if decisions
+            .iter()
+            .any(|(_, decision, _)| *decision == "unkeyable")
+        {
+            "unkeyable"
+        } else {
+            "miss"
+        };
+        let why = decisions
+            .iter()
+            .map(|(part, _, why)| format!("{part}: {why}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        Some(json!({"target": target, "decision": decision, "why": why}))
+    }
+
     fn measure(&mut self, packet: &reports::Packet) {
         match packet.worker.document["targets"][0]["cpu_ms"].as_u64() {
             Some(ms) => {
@@ -551,6 +590,9 @@ impl Merge {
 
     fn text(&self, driver: &Driver<'_, '_>, status: &str, target: &str, doc: &Value) -> String {
         let mut text = format!("fast-gate run: {}\n", driver.work.picked.header);
+        if let Some(why) = doc["cache"][0]["why"].as_str() {
+            let _ = writeln!(text, "  cache {target} — {why}");
+        }
         if !driver.work.quiet {
             let _ = writeln!(text, "  {status:<8} {target}");
             text.push_str(&self.lines);
@@ -604,6 +646,7 @@ mod tests {
                 }),
                 evidence: Some(crate::frame::worker::JobEvidence {
                     cache: None,
+                    artifacts: Vec::new(),
                     reason: None,
                     filter_missed: missed,
                     cases: Vec::new(),

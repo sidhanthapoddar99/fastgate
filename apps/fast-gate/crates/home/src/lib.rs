@@ -17,10 +17,10 @@ pub mod tui_file;
 mod version;
 
 pub use case_key::CaseKeys;
-pub use home::{Home, entry_dir};
+pub use home::{Home, PROJECT_ID_FILE, entry_dir};
 pub use layout::{Area, CacheShare, Kind, VERSION_FILE};
 pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, locate_from};
-pub use project::ProjectId;
+pub use project::{MAX_LEN as MAX_PROJECT_ID_LEN, ProjectId};
 pub use status::{Entry, State, Status, StoreInfo, StoreState, VersionState, status};
 pub use store::{Reader, STORE_GENERATION, Schema, Store};
 pub use version::{OLDEST_USABLE, STATE_FORMAT, Version};

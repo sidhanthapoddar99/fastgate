@@ -446,6 +446,7 @@ impl Driver<'_, '_> {
                 invocation: self.invocation.clone(),
                 logs: LogDirectory::Private,
                 record_result: false,
+                cache_artifacts: false,
             };
             let width = match id {
                 JobId::Prepare(_) => 1,
@@ -653,6 +654,18 @@ impl Driver<'_, '_> {
                     if job.grant().registration != batch.registrations[&id] {
                         return Err(fault("the queue granted a different job registration"));
                     }
+                    if let JobId::Target(target) = &id
+                        && let Some(cache) = batch.cache.get_mut(&id)
+                        && let Some(hit) = cache.reuse_granted(self, target, &job)
+                    {
+                        batch.cache.remove(&id);
+                        let result = self.reuse_granted(pending.plan, job, hit)?;
+                        let super::LeafOutcome::Report(packet) = result else {
+                            return Err(fault("the cached pass has no verified report"));
+                        };
+                        self.settle(batch, id, Settled::Judged(Box::new(packet)))?;
+                        continue;
+                    }
                     let writer = if let Some(stage) =
                         batch.stages.values_mut().find(|stage| stage.owns(&id))
                     {
@@ -781,10 +794,14 @@ impl Driver<'_, '_> {
     fn settle(&self, batch: &mut Batch, id: JobId, mut result: Settled) -> Result<(), Failure> {
         self.observe_trigger(batch)?;
         if let Some(pending) = batch.cache.remove(&id)
-            && let JobId::Target(name) = &id
             && let Settled::Judged(packet) = &mut result
         {
-            pending.settle(self, name, packet)?;
+            match &id {
+                JobId::Target(name) | JobId::Part { parent: name, .. } => {
+                    pending.settle(self, name, packet)?;
+                }
+                _ => return Err(fault("a prepare job had a target cache record")),
+            }
         }
         let result = batch.retain_report(result);
         let completed = Observation::Finished(result.completion());

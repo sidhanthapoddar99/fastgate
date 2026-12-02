@@ -32,6 +32,8 @@ pub struct TargetJob {
     pub logs: LogDirectory,
     #[serde(default)]
     pub record_result: bool,
+    #[serde(default)]
+    pub cache_artifacts: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -70,6 +72,7 @@ impl TargetJob {
             &self.staging,
             &self.logs,
             self.record_result,
+            self.cache_artifacts,
         ))
     }
 }
@@ -82,6 +85,8 @@ pub struct JobEvidence {
     pub cases: Vec<fast_gate_timings::CaseRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<Result<Vec<fast_gate_observe::ordinary::InputStamp>, CacheRefusal>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<fast_gate_observe::ordinary::InputStamp>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,6 +161,7 @@ mod tests {
             },
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
+            cache_artifacts: false,
         };
         let current = job.selection.clone();
         assert!(WorkerPlan::Target(job).matches(&current));
@@ -176,6 +182,7 @@ mod tests {
             },
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
+            cache_artifacts: false,
         };
         assert!(!WorkerPlan::Target(job).matches(&current));
         let legacy: WorkerPlan = serde_json::from_str(r#"["first","second"]"#).unwrap();

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod authorization;
 mod clock;
-mod disk;
+pub(crate) mod disk;
 #[cfg(test)]
 pub(crate) mod held;
 

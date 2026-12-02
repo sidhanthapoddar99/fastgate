@@ -3,7 +3,9 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
+mod artifacts;
 pub mod busy;
+pub(crate) use artifacts::executable_stamps;
 mod charges;
 mod launch;
 pub(crate) use launch::WriteProfile;
@@ -71,6 +73,7 @@ pub struct Launcher {
     exited: Mutex<Vec<Child>>,
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
+    artifacts: artifacts::Capture,
     isolated: bool,
     explicit: bool,
     writes: Option<launch::WriteBoundary>,
@@ -153,6 +156,7 @@ impl Launcher {
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
+            artifacts: artifacts::Capture::default(),
             isolated: false,
             explicit: false,
             writes: None,

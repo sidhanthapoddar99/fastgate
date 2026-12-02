@@ -1,11 +1,15 @@
 //! Passes from ordinary guarded execution. A recipe selects one prior observation set.
 
+use crate::maintenance::{
+    ORDINARY, record_disable, reset_generation, target_marker, with_ordinary, write_ordinary,
+};
 use crate::{Unkeyable, engine_digest, key::feed};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 use fast_gate_observe::{
     ordinary::{InputStamp, refresh_inputs_at},
     probe,
 };
+use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,7 +25,8 @@ mod recipe;
 mod stat_memo;
 mod trace_history;
 
-pub use native::NativePass;
+pub use native::{NativeEvidence, NativePass, ResetToken};
+pub(crate) use trace_history::legacy_trace_lock;
 pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
 
 const MAX_ENTRY: usize = 16 << 20;
@@ -43,9 +48,30 @@ struct Receipt {
     selector: String,
     run_id: String,
     saved: SystemTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reset: Option<Vec<u8>>,
     inputs: Vec<InputStamp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    artifacts: Vec<InputStamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counts: Option<PassCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artifact_checkout: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     coverage: Option<Coverage>,
+}
+
+#[derive(Default)]
+struct PassEvidence {
+    artifacts: Vec<InputStamp>,
+    counts: Option<PassCounts>,
+    native: Option<NativeEvidence>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub struct PassCounts {
+    pub passed: std::num::NonZeroUsize,
+    pub skipped: usize,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -61,6 +87,20 @@ pub enum Lookup<T = String> {
     Disabled,
 }
 
+enum Refusal {
+    Miss(&'static str),
+    Disabled,
+}
+
+impl Refusal {
+    fn lookup<T>(self) -> Lookup<T> {
+        match self {
+            Self::Miss(why) => Lookup::Miss(why),
+            Self::Disabled => Lookup::Disabled,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct SampleRate(u16);
 
@@ -73,6 +113,10 @@ impl SampleRate {
 
     pub fn for_declared(self) -> Self {
         Self(self.0.saturating_mul(4).min(10_000))
+    }
+
+    fn choose(self) -> bool {
+        self.sample().unwrap_or(false)
     }
 
     /// Draw an independent sample, or report failure to obtain random bytes.
@@ -95,7 +139,7 @@ impl Results {
         let (directory, _) = home
             .cache_dir(CacheShare::Results, project)
             .map_err(unavailable)?;
-        let folder = directory.join("ordinary-v2");
+        let folder = directory.join(ORDINARY);
         let _ = entry_dir(&folder).map_err(unavailable)?;
         Ok(Self {
             folder,
@@ -143,29 +187,23 @@ impl Results {
 
     pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
         let until = Instant::now() + Duration::from_millis(650);
-        self.lookup_verified(
-            target,
-            sample,
-            || self.receipt(selector),
-            |saved| {
-                let mut inputs = self.with_memo(root, selector, saved.to_vec());
-                let checkout = root.to_owned();
-                let now = self.now();
-                let check = probe::within(until, move || {
-                    refresh_inputs_at(&checkout, &mut inputs, until, now)
-                        .map(|changed| (changed, inputs))
-                });
-                if let Ok(Some((changed, inputs))) = check {
-                    if changed {
-                        self.keep_memo(root, selector, &inputs);
-                    }
-                    true
-                } else {
-                    false
+        self.lookup_verified(root, target, selector, sample, |saved| {
+            let mut inputs = self.with_memo(root, selector, saved);
+            let checkout = root.to_owned();
+            let now = self.now();
+            let check = probe::within(until, move || {
+                refresh_inputs_at(&checkout, &mut inputs, until, now)
+                    .map(|changed| (changed, inputs))
+            });
+            if let Ok(Some((changed, inputs))) = check {
+                if changed {
+                    self.keep_memo(root, selector, &inputs);
                 }
-            },
-            |receipt| Some(receipt.run_id.clone()),
-        )
+                true
+            } else {
+                false
+            }
+        })
     }
 
     pub fn lookup_declared(
@@ -176,61 +214,74 @@ impl Results {
         sample: SampleRate,
         current: &[InputStamp],
     ) -> Lookup {
-        self.lookup_declared_with(root, target, selector, sample, current, |receipt| {
-            Some(receipt.run_id.clone())
+        self.lookup_verified(root, target, selector, sample.for_declared(), |saved| {
+            if saved != current {
+                return false;
+            }
+            let prior = self.with_memo(root, selector, saved);
+            self.refresh_memo(root, selector, &prior, current);
+            true
         })
     }
 
-    fn lookup_declared_with<T>(
+    fn lookup_verified(
         &self,
         root: &Path,
         target: &str,
         selector: &str,
         sample: SampleRate,
-        current: &[InputStamp],
-        credit: impl FnOnce(&Receipt) -> Option<T>,
-    ) -> Lookup<T> {
-        self.lookup_verified(
-            target,
-            sample.for_declared(),
-            || self.receipt(selector),
-            |saved| {
-                if saved != current {
-                    return false;
-                }
-                let prior = self.with_memo(root, selector, saved.to_vec());
-                self.refresh_memo(root, selector, &prior, current);
-                true
-            },
-            credit,
-        )
-    }
-
-    fn lookup_verified<T>(
-        &self,
-        target: &str,
-        sample: SampleRate,
-        receipt: impl FnOnce() -> Option<Receipt>,
-        verify: impl FnOnce(&[InputStamp]) -> bool,
-        credit: impl FnOnce(&Receipt) -> Option<T>,
-    ) -> Lookup<T> {
-        if !self.enabled(target) {
+        verify: impl FnOnce(Vec<InputStamp>) -> bool,
+    ) -> Lookup {
+        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
             return Lookup::Disabled;
         }
-        let Some(receipt) = receipt() else {
+        let Some(receipt) = self.receipt(selector) else {
             return Lookup::Miss("no previous pass for this command, tools and environment");
         };
-        if !verify(&receipt.inputs) {
-            return Lookup::Miss("a recorded input changed or could not be rechecked");
-        }
-        let Some(credit) = credit(&receipt) else {
-            return Lookup::Miss("the previous pass did not record coverage for this check");
+        let receipt = match self.verify_receipt(root, target, receipt, verify) {
+            Ok(receipt) => receipt,
+            Err(why) => return why.lookup(),
         };
-        match sample.sample() {
-            Ok(true) => Lookup::Sample(credit),
-            Ok(false) => Lookup::Hit(credit),
-            Err(_) => Lookup::Miss("the cache sampler could not be read"),
+        if sample.choose() {
+            Lookup::Sample(receipt.run_id)
+        } else {
+            Lookup::Hit(receipt.run_id)
         }
+    }
+
+    fn verify_receipt(
+        &self,
+        root: &Path,
+        target: &str,
+        mut receipt: Receipt,
+        verify: impl FnOnce(Vec<InputStamp>) -> bool,
+    ) -> Result<Receipt, Refusal> {
+        if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
+            root.canonicalize()
+                .ok()
+                .is_none_or(|root| checkout_id(&root) != *producer)
+        }) || !artifact_inputs_match(root, std::mem::take(&mut receipt.artifacts))
+            || !verify(std::mem::take(&mut receipt.inputs))
+        {
+            return Err(Refusal::Miss(
+                "a recorded input changed or could not be rechecked",
+            ));
+        }
+        if self.generation(target)? != receipt.reset {
+            return Err(Refusal::Miss(
+                "the previous pass predates re-enabling this target",
+            ));
+        }
+        Ok(receipt)
+    }
+
+    fn generation(&self, target: &str) -> Result<Option<Vec<u8>>, Refusal> {
+        with_ordinary(
+            &self.disabled(target),
+            FlockOperation::NonBlockingLockShared,
+            enabled_generation,
+        )
+        .map_err(|_| Refusal::Miss("the target's cache state could not be locked"))?
     }
 
     pub fn trace_incomplete(&self, selector: &str) -> bool {
@@ -238,7 +289,7 @@ impl Results {
     }
 
     pub fn remember_trace_gap(&self, selector: &str) -> Result<(), Unkeyable> {
-        let _ = atomic::write(&self.trace_gap(selector), b"the trace was incomplete\n")
+        write_ordinary(&self.trace_gap(selector), b"the trace was incomplete\n")
             .map_err(unavailable)?;
         Ok(())
     }
@@ -262,70 +313,115 @@ impl Results {
         run_id: &str,
         inputs: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
-        self.remember_with(root, target, selector, run_id, inputs, None)
+        self.write_pass(
+            root,
+            target,
+            selector,
+            run_id,
+            inputs,
+            PassEvidence::default(),
+        )
     }
 
-    pub fn remember_native(
+    pub fn remember_run(
         &self,
         root: &Path,
         target: &str,
         selector: &str,
         run_id: &str,
         inputs: Vec<InputStamp>,
-        coverage: Coverage,
+        evidence: (Vec<InputStamp>, PassCounts),
     ) -> Result<(), Unkeyable> {
-        self.remember_with(root, target, selector, run_id, inputs, Some(coverage))
+        let (artifacts, counts) = evidence;
+        self.write_pass(
+            root,
+            target,
+            selector,
+            run_id,
+            inputs,
+            PassEvidence {
+                artifacts,
+                counts: Some(counts),
+                ..PassEvidence::default()
+            },
+        )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn remember_with(
+    pub fn pass_counts(&self, selector: &str, origin: &str) -> Option<PassCounts> {
+        let receipt = self.receipt(selector)?;
+        (receipt.run_id == origin)
+            .then_some(receipt.counts)
+            .flatten()
+    }
+
+    fn write_pass(
         &self,
         root: &Path,
         target: &str,
         selector: &str,
         run_id: &str,
         inputs: Vec<InputStamp>,
-        coverage: Option<Coverage>,
+        evidence: PassEvidence,
     ) -> Result<(), Unkeyable> {
-        if !self.enabled(target) {
-            return Err(Unkeyable("the target's results cache is disabled".into()));
-        }
         if inputs.is_empty() {
             return Err(Unkeyable("the trace contained no inputs".into()));
         }
         let physical = root.canonicalize().map_err(unavailable)?;
-        let inputs = inputs
-            .into_iter()
-            .map(|input| input.relative_to(root).relative_to(&physical))
-            .collect();
-        let data = serde_json::to_vec(&Receipt {
-            selector: selector.into(),
-            run_id: run_id.into(),
-            saved: SystemTime::now().max(UNIX_EPOCH),
-            inputs,
-            coverage,
+        let relative = |inputs: Vec<InputStamp>| -> Vec<InputStamp> {
+            inputs
+                .into_iter()
+                .map(|input| input.relative_to(root).relative_to(&physical))
+                .collect()
+        };
+        let PassEvidence {
+            artifacts,
+            counts,
+            native,
+        } = evidence;
+        let inputs = relative(inputs);
+        let artifacts = relative(artifacts);
+        let artifact_checkout = artifacts
+            .iter()
+            .any(|stamp| {
+                let (path, kind) = stamp.key();
+                kind == fast_gate_observe::InputKind::FileBytes && path.is_absolute()
+            })
+            .then(|| checkout_id(&physical));
+        let marker = self.disabled(target);
+        with_ordinary(&self.entry(selector), FlockOperation::LockShared, |path| {
+            let marker = path.with_file_name(marker.file_name().expect("target marker name"));
+            let reset = enabled_generation(&marker).map_err(|why| match why {
+                Refusal::Disabled => Unkeyable("the target's results cache is disabled".into()),
+                _ => Unkeyable("the target's reset record could not be read".into()),
+            })?;
+            if native
+                .as_ref()
+                .is_some_and(|evidence| evidence.reset.0 != reset)
+            {
+                return Err(Unkeyable(
+                    "the target was re-enabled before the typecheck pass was saved".into(),
+                ));
+            }
+            publish(
+                path,
+                Receipt {
+                    selector: selector.into(),
+                    run_id: run_id.into(),
+                    saved: SystemTime::now().max(UNIX_EPOCH),
+                    reset,
+                    inputs,
+                    artifacts,
+                    counts,
+                    artifact_checkout,
+                    coverage: native.map(|evidence| evidence.coverage),
+                },
+            )
         })
-        .map_err(unavailable)?;
-        if data.len() > MAX_ENTRY {
-            return Err(Unkeyable(
-                "the observed inputs exceeded the entry limit".into(),
-            ));
-        }
-        let _ = atomic::write(&self.entry(selector), &data).map_err(unavailable)?;
-        Ok(())
+        .map_err(unavailable)?
     }
 
-    pub fn disable(&self, target: &str) -> Result<(), Unkeyable> {
-        let written = atomic::write(&self.disabled(target), b"sampled verdict disagreed\n")
-            .map_err(unavailable)?;
-        match written {
-            atomic::Written::Durable => Ok(()),
-            atomic::Written::DurabilityUnknown(why) => Err(unavailable(why)),
-        }
-    }
-
-    pub fn enabled(&self, target: &str) -> bool {
-        matches!(regular::open(&self.disabled(target)), Ok(None))
+    pub fn disable(&self, target: &str, reason: &str) -> Result<(), Unkeyable> {
+        record_disable(&self.disabled(target), Some(target), reason).map_err(unavailable)
     }
 
     fn entry(&self, selector: &str) -> PathBuf {
@@ -337,8 +433,7 @@ impl Results {
     }
 
     fn disabled(&self, target: &str) -> PathBuf {
-        let name = hex(&Sha256::digest(target.as_bytes()));
-        self.folder.join(format!("disabled-{name}"))
+        target_marker(&self.folder, target)
     }
 }
 
@@ -351,11 +446,46 @@ impl Receipt {
     }
 }
 
+fn checkout_id(root: &Path) -> String {
+    hex(&Sha256::digest(root.as_os_str().as_encoded_bytes()))
+}
+
+fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {
+    if artifacts.is_empty() {
+        return true;
+    }
+    let root = root.to_owned();
+    let until = Instant::now() + Duration::from_secs(2);
+    probe::within(until, move || {
+        fast_gate_observe::ordinary::inputs_match(&root, &artifacts, until)
+    })
+    .unwrap_or(false)
+}
+
+fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Refusal> {
+    if !matches!(regular::open(marker), Ok(None)) {
+        return Err(Refusal::Disabled);
+    }
+    reset_generation(marker)
+        .map_err(|_| Refusal::Miss("the target's reset record could not be read"))
+}
+
+fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
+    let data = serde_json::to_vec(&receipt).map_err(unavailable)?;
+    if data.len() > MAX_ENTRY {
+        return Err(Unkeyable(
+            "the observed inputs exceeded the entry limit".into(),
+        ));
+    }
+    let _ = atomic::write(path, &data).map_err(unavailable)?;
+    Ok(())
+}
+
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&regular::read(path, MAX_ENTRY).ok()??).ok()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

@@ -1,5 +1,7 @@
 //! Run the Go tool under the target's guard, then reconcile its results against an independent list.
 
+mod artifacts;
+pub use artifacts::dispatch;
 pub mod cache;
 mod inventory;
 mod protocol;
@@ -158,7 +160,10 @@ impl GoRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<(RunEnd, Vec<Diagnostic>)> {
         let (packages, pattern) = selection;
-        let argv = self.argv(options, &[format!("-run={pattern}")], packages);
+        let capture = artifacts::Capture::start(ctx, expected.len());
+        let mut flags = vec![format!("-run={pattern}")];
+        flags.extend(capture.as_ref().map(|capture| capture.flag().to_owned()));
+        let argv = self.argv(options, &flags, packages);
         let mut results = Results::default();
         let ended = ctx.launcher.run(
             &argv,
@@ -166,6 +171,13 @@ impl GoRunner<'_> {
             ctx.target_cap(),
             &mut |line| results.line(line, sink),
         )?;
+        if let Some(capture) = capture
+            && ended.exit == Some(0)
+            && ctx.launcher.freeze()? == crate::process::Retire::Clean
+            && let Some(paths) = capture.paths(results.packages.passed().count())
+        {
+            ctx.launcher.capture_executables(paths);
+        }
         Ok(report(ctx.target, ended, results, expected))
     }
 }

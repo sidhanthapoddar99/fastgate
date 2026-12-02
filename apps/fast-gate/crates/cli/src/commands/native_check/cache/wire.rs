@@ -14,6 +14,7 @@ impl<I> Pending<I> {
                 unit: proof.unit.clone(),
                 launch: proof.launch.clone(),
                 inputs: proof.inputs.iter().map(map).collect::<Result<_, _>>()?,
+                reset: proof.reset.clone(),
             })
         };
         Ok(match self {
@@ -122,6 +123,8 @@ mod tests {
         assert_eq!(first, later);
         assert!(!first.same_revision(&later));
 
+        let generation: fast_gate_cache::ordinary::ResetToken =
+            serde_json::from_value(serde_json::json!([1, 2, 3])).unwrap();
         let hit = |unit: &str, stamp: InputStamp| {
             Pending::Hit(Proof {
                 unit: unit.to_owned(),
@@ -130,6 +133,7 @@ mod tests {
                     trees: Default::default(),
                 },
                 inputs: vec![stamp],
+                reset: generation.clone(),
             })
         };
         let original = [
@@ -146,6 +150,7 @@ mod tests {
                 panic!("hit expected")
             };
             assert!(proof.inputs[0].same_revision(expected));
+            assert_eq!(proof.reset, generation);
         }
         let (wire, _) = encode(original.iter());
         assert!(decode(wire, &table[..1]).is_err());

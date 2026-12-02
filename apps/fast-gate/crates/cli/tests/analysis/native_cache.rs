@@ -287,4 +287,20 @@ fn a_sampled_not_run_disables_the_old_pass() {
     fs::remove_file(marker).unwrap();
     let retry = run(&sample, root, "0", 0, named);
     assert_eq!(decision(&retry, "app-types"), "unkeyable", "{retry}");
+
+    let enabled = sample.run(&["cache", "enable", "target:native:app-types", "--json"]);
+    assert_eq!(code(&enabled), 0, "{}", stdout(&enabled));
+    let document: Value = serde_json::from_slice(&enabled.stdout).unwrap();
+    assert_eq!(document["enable"]["state"], "cleared", "{document}");
+    let rebuilt = run(&sample, root, "0", 0, named);
+    assert_eq!(decision(&rebuilt, "app-types"), "miss", "{rebuilt}");
+    assert!(
+        rebuilt["cache"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("predates re-enabling"),
+        "{rebuilt}"
+    );
+    let reused = run(&sample, root, "0", 0, named);
+    assert_eq!(decision(&reused, "app-types"), "hit", "{reused}");
 }

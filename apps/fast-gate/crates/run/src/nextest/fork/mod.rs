@@ -1,6 +1,6 @@
 //! Assemble the bundled runner's inputs and supervise the scheduler under the target launcher.
 
-mod build;
+pub(super) mod build;
 pub(super) mod native;
 mod profile;
 mod results;
@@ -91,6 +91,11 @@ fn supervised(
             first_failure,
             warning,
         } => {
+            if ctx.launcher.captures_artifacts()
+                && let Ok(stamps) = wire::read(&producer.folder, wire::EXECUTABLES)
+            {
+                ctx.launcher.keep_executables(stamps);
+            }
             let result = Completed {
                 exit,
                 selected,
@@ -118,6 +123,10 @@ fn stage(
     let ctx = pass.ctx;
     let request = wire::Request {
         cargo: build::Cargo::new(ctx, runner.settings),
+        artifact_root: ctx
+            .launcher
+            .captures_artifacts()
+            .then(|| ctx.root.to_owned()),
         deadline: MonotonicDeadline::from_instant(deadline)
             .ok_or_else(|| failed(ctx, "the native runner deadline could not be shared"))?,
         case_cap: ctx.case_cap().unwrap_or(ctx.run.timeout),

@@ -34,6 +34,7 @@ pub enum InputKind {
     /// A declared native input whose bytes matter even when installed outside the checkout.
     NativeContent,
     Executable,
+    FileBytes,
     Metadata,
     DirectoryListing,
     WorkingDirectory,

@@ -8,6 +8,8 @@ use std::{
 struct Fixture {
     root: tempfile::TempDir,
     _home: tempfile::TempDir,
+    home: Home,
+    project: ProjectId,
     results: Results,
 }
 
@@ -25,6 +27,8 @@ impl Fixture {
         Self {
             root,
             _home: temp,
+            home,
+            project,
             results,
         }
     }
@@ -121,7 +125,10 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
     let key = fixture.selector("tool 1", "before");
     fixture.save(&key, "true");
     assert!(matches!(fixture.lookup(&key, 10_000), Lookup::Sample(id) if id == "first"));
-    fixture.results.disable("t").unwrap();
+    fixture
+        .results
+        .disable("t", "sampled verdict disagreed")
+        .unwrap();
     assert!(matches!(fixture.lookup(&key, 0), Lookup::Disabled));
     assert!(matches!(
         fixture.lookup(&fixture.selector("tool 2", "before"), 0),
@@ -225,4 +232,277 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
         key("web/", &similar),
         key("web/", root.join("bin").as_os_str())
     );
+}
+
+#[test]
+fn a_checkout_cannot_reuse_another_checkouts_external_test_program() {
+    use fast_gate_observe::{InputKind, ordinary::declared_input};
+    let fixture = Fixture::new();
+    let other = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let executable = external.path().join("program");
+    fs::write(&executable, b"green").unwrap();
+    let root = fixture.root.path().canonicalize().unwrap();
+    let key = fixture.selector("compiled", "stable");
+    let source = root.join("source");
+    fs::write(&source, b"unchanged").unwrap();
+    let inputs = vec![
+        declared_input(&root, source, InputKind::Content)
+            .unwrap()
+            .relative_to(&root),
+    ];
+    fixture
+        .results
+        .remember_run(
+            &root,
+            "t",
+            &key,
+            "first",
+            inputs.clone(),
+            (
+                vec![declared_input(&root, executable.clone(), InputKind::FileBytes).unwrap()],
+                PassCounts {
+                    passed: 1.try_into().unwrap(),
+                    skipped: 0,
+                },
+            ),
+        )
+        .unwrap();
+    let lookup = |root: &Path| {
+        fixture
+            .results
+            .lookup_declared(root, "t", &key, SampleRate(0), &inputs)
+    };
+    assert!(matches!(lookup(&root), Lookup::Hit(_)));
+    assert!(matches!(lookup(other.path()), Lookup::Miss(_)));
+
+    let mtime = executable.metadata().unwrap().modified().unwrap();
+    let file = fs::File::options().write(true).open(&executable).unwrap();
+    fs::write(&executable, b"amber").unwrap();
+    file.set_times(fs::FileTimes::new().set_modified(mtime))
+        .unwrap();
+    assert!(matches!(lookup(&root), Lookup::Miss(_)));
+}
+
+#[test]
+fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
+    use crate::maintenance::{Policy, prune};
+    use std::sync::mpsc::sync_channel;
+
+    let f = Fixture::new();
+    let key = f.selector("tool", "value");
+    let entry = f.results.entry(&key);
+    let receipt = Receipt {
+        saved: SystemTime::now(),
+        reset: None,
+        run_id: "verified-pass".into(),
+        selector: key.clone(),
+        inputs: vec![],
+        artifacts: vec![],
+        counts: None,
+        artifact_checkout: None,
+        coverage: None,
+    };
+    fs::write(entry, serde_json::to_vec(&receipt).unwrap()).unwrap();
+
+    std::thread::scope(|thread| {
+        let (opened, wait) = sync_channel(0);
+        let (resume, pruned) = sync_channel(0);
+        let lookup = thread.spawn(|| {
+            f.results
+                .lookup_verified(f.root.path(), "t", &key, SampleRate(0), move |_| {
+                    opened.send(()).unwrap();
+                    pruned.recv().unwrap();
+                    true
+                })
+        });
+        wait.recv().unwrap();
+        let policy = Policy {
+            keep_days: 30,
+            max_pass_bytes: 0,
+            max_trace_bytes: 0,
+        };
+        let removed = prune(&f.home, Some(&f.project), policy, true, SystemTime::now()).unwrap();
+        assert_eq!(removed[f.project.as_str()].passes, 1);
+        resume.send(()).unwrap();
+        assert!(matches!(lookup.join().unwrap(), Lookup::Hit(id) if id == "verified-pass"));
+    });
+    assert!(matches!(f.lookup(&key, 0), Lookup::Miss(_)));
+}
+
+#[test]
+fn enabling_requires_a_new_pass_for_the_target() {
+    let f = Fixture::new();
+    let key = f.selector("tool", "value");
+    let lookup = || {
+        f.results
+            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| true)
+    };
+
+    remember_fixture(&f, &key, "disputed");
+    let legacy: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.results.entry(&key)).unwrap()).unwrap();
+    assert!(legacy.get("reset").is_none());
+    assert!(matches!(lookup(), Lookup::Hit(id) if id == "disputed"));
+
+    reenable(&f);
+    assert!(matches!(lookup(), Lookup::Miss(_)));
+    remember_fixture(&f, &key, "fresh");
+    let generation = reset_generation(&f.results.disabled("t")).unwrap();
+    assert!(generation.is_some());
+    assert_eq!(f.results.receipt(&key).unwrap().reset, generation);
+    assert!(matches!(lookup(), Lookup::Hit(id) if id == "fresh"));
+}
+
+#[test]
+fn enabling_again_invalidates_a_receipt_while_its_inputs_are_being_checked() {
+    let f = Fixture::new();
+    let key = f.selector("tool", "value");
+    reenable(&f);
+    remember_fixture(&f, &key, "first-reset");
+    let raced = f
+        .results
+        .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| {
+            reenable(&f);
+            true
+        });
+    assert!(matches!(raced, Lookup::Miss(_)));
+    assert!(matches!(
+        f.results
+            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| true),
+        Lookup::Miss(_)
+    ));
+}
+
+#[test]
+fn runner_evidence_respects_each_reset_generation() {
+    use fast_gate_observe::{InputKind, ordinary::declared_input};
+
+    let f = Fixture::new();
+    let root = f.root.path();
+    let key = f.selector("runner", "value");
+    let path = root.join("input");
+    fs::write(&path, b"unchanged").unwrap();
+    let inputs = vec![
+        declared_input(root, path, InputKind::Content)
+            .unwrap()
+            .relative_to(root),
+    ];
+    let program = root.join("program");
+    fs::write(&program, b"compiled").unwrap();
+    let artifacts = vec![declared_input(root, program, InputKind::FileBytes).unwrap()];
+    let counts = PassCounts {
+        passed: 2.try_into().unwrap(),
+        skipped: 1,
+    };
+    let save = |id| {
+        f.results.remember_run(
+            root,
+            "t",
+            &key,
+            id,
+            inputs.clone(),
+            (artifacts.clone(), counts),
+        )
+    };
+    let lookup = || {
+        f.results
+            .lookup_declared(root, "t", &key, SampleRate(0), &inputs)
+    };
+
+    save("before-reset").unwrap();
+    assert!(matches!(lookup(), Lookup::Hit(id) if id == "before-reset"));
+    f.results.disable("t", "sampled verdict disagreed").unwrap();
+    assert!(save("disabled").is_err());
+    assert!(matches!(lookup(), Lookup::Disabled));
+
+    for id in ["first-reset", "second-reset"] {
+        reenable(&f);
+        assert!(matches!(lookup(), Lookup::Miss(_)));
+        save(id).unwrap();
+        assert!(matches!(lookup(), Lookup::Hit(origin) if origin == id));
+        let saved = f.results.pass_counts(&key, id).unwrap();
+        assert_eq!(
+            (saved.passed, saved.skipped),
+            (counts.passed, counts.skipped)
+        );
+    }
+}
+
+#[test]
+fn native_evidence_cannot_publish_or_disable_after_its_generation_is_reset() {
+    use fast_gate_observe::{InputKind, ordinary::declared_input};
+
+    let f = Fixture::new();
+    let root = f.root.path();
+    let key = f.selector("native-checker", "value");
+    let path = root.join("input");
+    fs::write(&path, b"unchanged").unwrap();
+    let inputs = vec![
+        declared_input(root, path, InputKind::NativeContent)
+            .unwrap()
+            .relative_to(root),
+    ];
+    let save = |id, reset: &ResetToken| {
+        f.results.remember_native(
+            root,
+            "t",
+            &key,
+            id,
+            inputs.clone(),
+            NativeEvidence {
+                coverage: Coverage {
+                    files: 2,
+                    checked: 2,
+                },
+                reset: reset.clone(),
+            },
+        )
+    };
+    let lookup = |reset| {
+        f.results
+            .native_pass(root, &key)
+            .lookup("t", SampleRate(0), &inputs, reset)
+    };
+
+    let old = f.results.native_generation("t").unwrap();
+    save("disputed", &old).unwrap();
+    assert!(matches!(lookup(&old), Lookup::Hit((id, _)) if id == "disputed"));
+    reenable(&f);
+    let current = f.results.native_generation("t").unwrap();
+    assert!(!f.results.native_enabled_at("t", &old));
+    assert!(matches!(lookup(&current), Lookup::Miss(_)));
+    assert!(save("stale-worker", &old).is_err());
+    assert!(f.results.disable_native("t", &old).is_err());
+    assert!(f.results.native_enabled_at("t", &current));
+
+    save("fresh", &current).unwrap();
+    assert_eq!(f.results.receipt(&key).unwrap().reset, current.0);
+    assert!(
+        matches!(lookup(&current), Lookup::Hit((id, coverage)) if id == "fresh" && coverage.checked == 2)
+    );
+    f.results.disable_native("t", &current).unwrap();
+    assert!(!f.results.native_enabled_at("t", &current));
+}
+
+fn remember_fixture(f: &Fixture, key: &str, id: &str) {
+    let input: InputStamp = serde_json::from_value(serde_json::json!({
+        "path": "fixture",
+        "kind": "content",
+        "digest": vec![0; 32],
+    }))
+    .unwrap();
+    f.results
+        .remember(f.root.path(), "t", key, id, vec![input])
+        .unwrap();
+}
+
+fn reenable(f: &Fixture) {
+    use crate::maintenance::{Enable, enable};
+
+    f.results.disable("t", "sampled verdict disagreed").unwrap();
+    assert!(matches!(
+        enable(&f.home, &f.project, "t").unwrap(),
+        Enable::Cleared { .. }
+    ));
 }

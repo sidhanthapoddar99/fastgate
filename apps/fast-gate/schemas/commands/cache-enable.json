@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate cache enable --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "enable": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "state",
+                "disabled"
+              ],
+              "properties": {
+                "state": {
+                  "const": "cleared"
+                },
+                "disabled": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "name",
+                    "selector",
+                    "disabled_at_unix_ms",
+                    "reason"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "target",
+                        "tool"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "selector": {
+                      "type": "string"
+                    },
+                    "disabled_at_unix_ms": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "state"
+              ],
+              "properties": {
+                "state": {
+                  "enum": [
+                    "absent",
+                    "ambiguous"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "project",
+          "enable"
+        ]
+      }
+    }
+  ]
+}

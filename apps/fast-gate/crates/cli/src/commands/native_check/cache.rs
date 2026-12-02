@@ -9,7 +9,7 @@ use crate::commands::run::ordinary_cache::{ambient_environment, checkout_lock, s
 use crate::runview::cache::Decision;
 use fast_gate_cache::{
     declared::{CheckInputs, CheckStamps},
-    ordinary::{Coverage, Lookup, Results},
+    ordinary::{Coverage, Lookup, ResetToken, Results},
 };
 use fast_gate_config::Loaded;
 use fast_gate_git::Repo;
@@ -45,6 +45,7 @@ pub(super) struct Proof<I = InputStamp> {
     unit: String,
     launch: CacheLaunch,
     inputs: Vec<I>,
+    reset: ResetToken,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -260,6 +261,7 @@ impl<'a> Cache<'a> {
             &watch.configs,
             ctx.control.receipts,
         )?;
+        let reset = prepared.store.native_generation(&target)?;
         let paths = prepared
             .inputs
             .paths(name)
@@ -271,13 +273,14 @@ impl<'a> Cache<'a> {
             .stamps
             .capture(paths, launch.trees.clone(), pass.inputs())
             .map_err(|why| why.0)?;
-        let lookup = pass.lookup(&target, sample_rate()?, &inputs);
+        let lookup = pass.lookup(&target, sample_rate()?, &inputs, &reset);
         Ok((
             Prepared {
                 proof: Proof {
                     unit: name.clone(),
                     launch,
                     inputs,
+                    reset,
                 },
                 selector,
                 sampled: None,

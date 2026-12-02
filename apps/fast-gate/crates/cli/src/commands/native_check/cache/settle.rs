@@ -2,7 +2,10 @@
 
 use super::{Pending, Proof, target};
 use crate::frame::spec::Failure;
-use fast_gate_cache::{declared::CheckStamps, ordinary::Results};
+use fast_gate_cache::{
+    declared::CheckStamps,
+    ordinary::{NativeEvidence, Results},
+};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::home};
 use fast_gate_git::Repo;
@@ -35,7 +38,7 @@ pub(in super::super) fn finish(
             if !verified
                 || !store
                     .as_ref()
-                    .is_ok_and(|store| store.enabled(&target(&proof.unit)))
+                    .is_ok_and(|store| store.native_enabled_at(&target(&proof.unit), &proof.reset))
             {
                 return Err(super::super::probe::drift(
                     "a cached typecheck could no longer be verified at publication",
@@ -75,7 +78,11 @@ fn settle(store: Option<&Results>, loaded: &Loaded, record: Pending) -> Result<(
     match record {
         Pending::Hit(_) => Ok(()),
         Pending::Disable(proof) => store
-            .and_then(|store| store.disable(&target(&proof.unit)).ok())
+            .and_then(|store| {
+                store
+                    .disable_native(&target(&proof.unit), &proof.reset)
+                    .ok()
+            })
             .ok_or_else(|| {
                 format!(
                     "sampled typecheck {} disagreed but reuse could not be disabled",
@@ -100,7 +107,10 @@ fn settle(store: Option<&Results>, loaded: &Loaded, record: Pending) -> Result<(
                 &selector,
                 &origin,
                 proof.inputs,
-                coverage,
+                NativeEvidence {
+                    coverage,
+                    reset: proof.reset,
+                },
             )
             .map_err(|why| format!("typecheck {}: {}", proof.unit, why.0)),
     }

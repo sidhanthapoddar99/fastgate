@@ -1,29 +1,59 @@
 //! Look up an ordinary pass before admission and publish only after the exact job retires.
 
+mod grant;
+mod prepare;
 mod report;
+mod steps;
+pub(super) use prepare::can_prepare_locally;
 
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
 use crate::commands::run::ordinary_cache::declared::Declared;
-use crate::{
-    commands::run::ordinary_cache::{ambient_environment, sample_rate},
-    runview::cache::{self, Decision, Note},
-};
-use fast_gate_cache::ordinary::{Lookup, Results};
-use fast_gate_config::RunKind;
-use fast_gate_run::session::CommandEnvironment;
-use std::{borrow::Cow, ffi::OsString, time::Duration};
+use crate::runview::cache::{self, Decision, Note};
+use fast_gate_cache::ordinary::{Lookup, PassCounts, Results};
+use std::{borrow::Cow, time::Duration};
 
 struct Recording {
     results: Results,
     selector: String,
+    traced: String,
     sampled: Option<String>,
     miss: Option<&'static str>,
     declared: Option<Box<Declared>>,
+    proof: Proof,
+    needs_grant: bool,
+    part: Option<String>,
+    needs: Vec<String>,
+    rate: fast_gate_cache::ordinary::SampleRate,
+}
+
+#[derive(Clone, Copy)]
+enum Proof {
+    Command,
+    Junit,
+    Compiled,
+    Go,
+}
+
+impl Proof {
+    fn needs_grant(self) -> bool {
+        self.needs_artifacts() || matches!(self, Self::Junit)
+    }
+
+    fn needs_artifacts(self) -> bool {
+        matches!(self, Self::Compiled | Self::Go)
+    }
 }
 
 pub(super) enum Plan {
     Run(Pending),
-    Hit { origin: String, declared: bool },
+    Hit(Hit),
+}
+
+pub(super) struct Hit {
+    origin: String,
+    declared: bool,
+    counts: PassCounts,
+    fallthrough: Pending,
 }
 
 #[derive(Default)]
@@ -37,6 +67,21 @@ impl Pending {
         self.record
             .as_ref()
             .is_some_and(|record| record.declared.is_none() && record.sampled.is_none())
+    }
+
+    pub(super) fn collects_artifacts(&self) -> bool {
+        self.record
+            .as_ref()
+            .is_some_and(|record| record.proof.needs_artifacts() && record.sampled.is_none())
+    }
+
+    pub(super) fn reuse_granted(
+        &mut self,
+        driver: &Driver<'_, '_>,
+        target: &str,
+        job: &fast_gate_queue::jobs::lifecycle::AdmittedJob,
+    ) -> Option<Hit> {
+        grant::resolve(self, driver, target, job)
     }
 
     pub(super) fn settle(
@@ -55,16 +100,30 @@ impl Pending {
     }
 }
 
-pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
+pub(super) fn plan(driver: &Driver<'_, '_>, target: &str, part: Option<&str>) -> Plan {
     if !driver.work.result_reuse || !driver.queue.scopes {
         return Plan::Run(Pending::default());
     }
-    match prepare(driver, target) {
+    match prepare::prepare(driver, target, part) {
         Ok((mut record, lookup)) => match lookup {
-            Lookup::Hit(origin) => Plan::Hit {
-                origin,
-                declared: record.declared.is_some(),
-            },
+            Lookup::Hit(origin) => {
+                let Some(counts) = record.results.pass_counts(&record.selector, &origin) else {
+                    return unkeyable(
+                        "the passing result's case counts could not be verified".into(),
+                    );
+                };
+                let declared = record.declared.is_some();
+                record.miss = Some("another part could not be reused");
+                Plan::Hit(Hit {
+                    origin,
+                    declared,
+                    counts,
+                    fallthrough: Pending {
+                        note: None,
+                        record: Some(record),
+                    },
+                })
+            }
             Lookup::Sample(origin) => {
                 record.sampled = Some(origin);
                 Plan::Run(Pending {
@@ -87,95 +146,10 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
     }
 }
 
-fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup), String> {
-    let work = driver.work;
-    let loaded = work.loaded;
-    let run = &loaded.config.runs[target];
-    let RunKind::Command {
-        argv, junit: false, ..
-    } = &run.kind
-    else {
-        return Err("this runner has no reusable whole-command verdict".into());
-    };
-    if !run.needs.is_empty() {
-        return Err("this runner has no reusable whole-command verdict".into());
+impl Hit {
+    pub(super) fn run_with_parts(self) -> Pending {
+        self.fallthrough
     }
-    let environment = environment(loaded, target)?;
-    let rate = sample_rate()?;
-    let results =
-        Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
-    let repo = fast_gate_git::Repo::open(&loaded.root).map_err(|why| why.cause)?;
-    let settings = format!("{run:?}");
-    let traced = results.selector(
-        &loaded.root,
-        &repo.prefix,
-        target,
-        ["traced", &settings],
-        environment.clone(),
-    );
-    let (selector, declared, lookup) =
-        if crate::commands::run::ordinary_cache::declared(loaded, target)
-            || results.trace_incomplete(&traced)
-        {
-            let selector = results.selector(
-                &loaded.root,
-                &repo.prefix,
-                target,
-                ["declared", &settings],
-                environment.clone(),
-            );
-            let prior = results.prior_inputs(&loaded.root, &selector);
-            let tools = argv
-                .first()
-                .into_iter()
-                .chain(run.wrap.first())
-                .cloned()
-                .collect();
-            let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-            let declared = Declared::start(loaded, target, cwd, tools, &environment, prior)
-                .map_err(|why| why.0)?;
-            let lookup =
-                results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
-            (selector, Some(Box::new(declared)), lookup)
-        } else {
-            let lookup = results.lookup(&loaded.root, target, &traced, rate);
-            (traced, None, lookup)
-        };
-    Ok((
-        Recording {
-            results,
-            selector,
-            sampled: None,
-            miss: None,
-            declared,
-        },
-        lookup,
-    ))
-}
-
-fn environment(
-    loaded: &fast_gate_config::Loaded,
-    target: &str,
-) -> Result<Vec<(OsString, OsString)>, &'static str> {
-    if let Some(declared) = CommandEnvironment::for_target(&loaded.config, target, &loaded.root) {
-        return declared
-            .stable()
-            .map(|env| {
-                env.into_iter()
-                    .map(|(name, value)| (name.into(), value.into()))
-                    .collect()
-            })
-            .ok_or("the target has no stable cacheable command environment");
-    }
-    let mut environment: std::collections::BTreeMap<OsString, OsString> =
-        ambient_environment().collect();
-    environment.extend(
-        loaded.config.runs[target]
-            .env
-            .iter()
-            .map(|(name, value)| (OsString::from(name), OsString::from(value))),
-    );
-    Ok(environment.into_iter().collect())
 }
 
 fn unkeyable(why: String) -> Plan {
@@ -189,10 +163,9 @@ pub(super) fn hit(
     driver: &Driver<'_, '_>,
     work: &Work<'_>,
     plan: &TargetJob,
-    origin: String,
-    declared: bool,
+    hit: Hit,
 ) -> Result<LeafOutcome, Failure> {
-    report::deliver(driver, work, plan, &origin, declared)
+    report::deliver(driver, work, plan, hit)
 }
 
 impl Recording {
@@ -212,7 +185,10 @@ impl Recording {
     ) -> (Decision, String) {
         if let Some(origin) = self.sampled.as_ref() {
             if packet.exit == 1 {
-                return match self.results.disable(target) {
+                return match self.results.disable(
+                    target,
+                    &format!("sampled rerun disagreed with run {origin}"),
+                ) {
                     Ok(()) => (
                         Decision::Unkeyable,
                         format!("sampled rerun disagreed with run {origin}. The cache is disabled"),
@@ -256,6 +232,9 @@ impl Recording {
         if packet.exit != 0 {
             return Err("the run did not pass".into());
         }
+        if !self.needs.is_empty() {
+            self.verify_steps(packet)?;
+        }
         let work = driver.work;
         if !work
             .matches
@@ -267,17 +246,87 @@ impl Recording {
             return Err("the run settings changed during the command".into());
         }
         let inputs = if let Some(declared) = &self.declared {
-            declared.finish(work.loaded, target)?
+            declared.finish(work.loaded)?
         } else {
             self.traced_inputs(work, packet)?
         };
         let id = packet.worker.document["run_id"]
             .as_str()
             .unwrap_or(work.run_id);
+        let artifacts = self.artifacts(work, target, packet)?;
+        let cases = &packet.worker.document["cases"];
+        let counts = PassCounts {
+            passed: cases["passed"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .and_then(std::num::NonZeroUsize::new)
+                .ok_or("the worker reported no passing cases")?,
+            skipped: cases["skipped"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("the worker did not report a skipped case count")?,
+        };
         self.results
-            .remember(&work.loaded.root, target, &self.selector, id, inputs)
+            .remember_run(
+                &work.loaded.root,
+                target,
+                &self.selector,
+                id,
+                inputs,
+                (artifacts, counts),
+            )
             .map_err(|why| why.0)
     }
+    fn verify_steps(&self, packet: &reports::Packet) -> Result<(), String> {
+        let steps = packet.worker.document["steps"]
+            .as_array()
+            .ok_or("the target supplied no prepare verdicts")?;
+        if self.needs.iter().all(|name| {
+            steps
+                .iter()
+                .any(|row| row["name"] == *name && row["passed"] == true)
+        }) {
+            Ok(())
+        } else {
+            Err("the target did not prove a pass for every needed step".into())
+        }
+    }
+
+    fn artifacts(
+        &self,
+        work: &Work<'_>,
+        target: &str,
+        packet: &reports::Packet,
+    ) -> Result<Vec<fast_gate_observe::ordinary::InputStamp>, String> {
+        if matches!(self.proof, Proof::Junit) {
+            return report::junit(&work.loaded.root, target, self.part.as_deref(), packet)
+                .map(|stamp| vec![stamp]);
+        }
+        if matches!(self.proof, Proof::Command) {
+            return Ok(Vec::new());
+        }
+        let artifacts = packet
+            .worker
+            .evidence
+            .as_ref()
+            .map(|fields| &fields.artifacts)
+            .filter(|stamps| !stamps.is_empty())
+            .ok_or("the runner did not prove its test executables")?;
+        let root = work.loaded.root.clone();
+        let current = artifacts.clone();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        if !fast_gate_observe::probe::within(deadline, move || {
+            fast_gate_observe::ordinary::inputs_match(&root, &current, deadline)
+        })
+        .unwrap_or(false)
+        {
+            return Err(format!(
+                "a test executable for {target} changed before the job retired"
+            ));
+        }
+        Ok(artifacts.clone())
+    }
+
     fn traced_inputs(
         &self,
         work: &Work<'_>,
@@ -293,7 +342,7 @@ impl Recording {
             Ok(inputs) => inputs,
             Err(why) if why.incomplete => {
                 self.results
-                    .remember_trace_gap(&self.selector)
+                    .remember_trace_gap(&self.traced)
                     .map_err(|why| why.0)?;
                 return Err(format!(
                     "{}. The next run will use declared inputs",

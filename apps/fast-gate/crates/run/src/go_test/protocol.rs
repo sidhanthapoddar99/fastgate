@@ -69,6 +69,13 @@ impl Packages {
         self.states.keys().map(String::as_str)
     }
 
+    pub fn passed(&self) -> impl Iterator<Item = &str> {
+        self.states
+            .iter()
+            .filter(|(_, state)| **state == State::Passed)
+            .map(|(name, _)| name.as_str())
+    }
+
     pub fn failed(&self) -> impl Iterator<Item = &str> {
         self.states
             .iter()

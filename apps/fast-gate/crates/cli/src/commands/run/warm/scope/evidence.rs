@@ -18,7 +18,6 @@ pub(in crate::commands::run::warm) struct Earn<'a> {
 pub(in crate::commands::run::warm) struct Evidence {
     pub(in crate::commands::run::warm) identity: String,
     pub(super) key: String,
-    target: String,
     declared: Declared,
     revisions: String,
 }
@@ -42,11 +41,12 @@ impl Evidence {
         let environment: Vec<_> = execution.environment().into_iter().collect();
         let declared = Declared::start(
             execution.loaded,
-            target,
+            &[target],
             execution.cwd,
             tools,
             &environment,
             Vec::new(),
+            Default::default(),
         )
         .map_err(|why| io::Error::other(why.0))?;
         let revisions = revisions(&execution.loaded.root, declared.inputs())?;
@@ -59,7 +59,6 @@ impl Evidence {
         Ok(Self {
             identity,
             key: key.finish(),
-            target: target.into(),
             declared,
             revisions,
         })
@@ -71,7 +70,7 @@ impl Evidence {
     ) -> io::Result<()> {
         execution.verify_identity(&self.identity)?;
         self.declared
-            .finish(execution.loaded, &self.target)
+            .finish(execution.loaded)
             .map_err(io::Error::other)?;
         if self.revisions != revisions(&execution.loaded.root, self.declared.inputs())? {
             return Err(io::Error::other(

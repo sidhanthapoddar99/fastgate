@@ -76,6 +76,26 @@ impl Counts {
 }
 
 pub fn outcome(s: &Shown<'_>) -> Outcome {
+    render(s, None)
+}
+
+pub(crate) fn cached_outcome(
+    s: &Shown<'_>,
+    summary: fast_gate_cache::ordinary::PassCounts,
+) -> Outcome {
+    let passed = summary.passed.get();
+    render(
+        s,
+        Some(Counts {
+            selected: passed,
+            passed,
+            skipped: summary.skipped,
+            ..Counts::default()
+        }),
+    )
+}
+
+fn render(s: &Shown<'_>, cached: Option<Counts>) -> Outcome {
     let mut fails = failures::collect(&s.report.targets, s.rerun);
     let stop = s.report.stopped.as_ref();
     if let Some((stop, case)) = stop.and_then(|stop| stop.first_case.as_ref().map(|id| (stop, id)))
@@ -93,7 +113,7 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
         body.push_str(&super::stopped::remainder(s, stop));
     }
     for t in &s.report.targets {
-        let c = counts(s.report, t);
+        let c = cached.unwrap_or_else(|| counts(s.report, t));
         total.add(c);
         if s.explain_cache {
             for seed in &t.build_seed {
@@ -114,7 +134,7 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
     }
     body.push_str(&summary(s, total));
     let mut o = Outcome::new().text(body);
-    for (k, v) in fields(s, total, &fails, truncated) {
+    for (k, v) in fields(s, total, &fails, truncated, cached) {
         o = o.field(k, v);
     }
     if let Some(first) = fails.first() {
@@ -211,12 +231,13 @@ fn fields(
     total: Counts,
     fails: &[Failure],
     truncated: bool,
+    cached: Option<Counts>,
 ) -> Vec<(&'static str, Value)> {
     let targets: Vec<Value> = s
         .report
         .targets
         .iter()
-        .map(|target| target_json(s.report, target))
+        .map(|target| target_json(s.report, target, cached))
         .collect();
     let (steps, left_out) = steps_and_left_out(s);
     vec![
@@ -292,7 +313,7 @@ fn omitted<'a>(
         .filter(|id| !target.cases.iter().any(|row| row.result.id == **id))
 }
 
-fn target_json(report: &Report, t: &TargetReport) -> Value {
+fn target_json(report: &Report, t: &TargetReport, cached: Option<Counts>) -> Value {
     let mut doc = json!({
         "name": t.name,
         "status": t.status.name(),
@@ -306,7 +327,7 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "build_placement": t.build_placement.name(),
         "build_placement_reason": t.build_placement.reason(),
         "log": t.log,
-        "cases": counts(report, t),
+        "cases": cached.unwrap_or_else(|| counts(report, t)),
     });
     if !t.build_seed.is_empty() {
         doc["build_seed"] = json!(t.build_seed);
@@ -322,7 +343,7 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         doc["parts"] = json!(
             t.parts
                 .iter()
-                .map(|p| part_json(report, t, p))
+                .map(|p| part_json(report, t, p, cached))
                 .collect::<Vec<_>>()
         );
     }
@@ -352,7 +373,12 @@ fn round_to(x: f64, per: f64) -> f64 {
     (x * per).round() / per
 }
 
-fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
+fn part_json(
+    report: &Report,
+    t: &TargetReport,
+    part: &PartReport,
+    cached: Option<Counts>,
+) -> Value {
     if let PartReport::NotRun { name, reason } = part {
         return json!({"name": name, "status": part.status_name(), "cases": null, "reason": reason});
     }
@@ -372,7 +398,7 @@ fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
         .cases
         .iter()
         .filter(|row| row.result.id.0.starts_with(&prefix));
-    let mut cases = Counts::of_rows(rows, *skipped);
+    let mut cases = cached.unwrap_or_else(|| Counts::of_rows(rows, *skipped));
     let unrun = omitted(report, t)
         .filter(|id| id.0.starts_with(&prefix))
         .count();
@@ -440,5 +466,6 @@ pub(crate) fn whole_pass(
         log,
         parts: Vec::new(),
         observations: Vec::new(),
+        artifacts: Vec::new(),
     }
 }

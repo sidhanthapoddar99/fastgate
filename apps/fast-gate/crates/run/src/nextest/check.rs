@@ -26,6 +26,13 @@ pub fn case_cap(run: &Run) -> Option<Duration> {
     run.budget.map(|b| b.saturating_mul(3).min(run.timeout))
 }
 
+/// The workspace settings a test may read, including the path when there are no settings yet.
+pub fn config_path(root: &Path, manifest: &str) -> Result<PathBuf, Box<Diagnostic>> {
+    workspace::config_path(root, manifest)
+        .map(|(path, _)| path)
+        .map_err(|why| Box::new(discovery_fault(&root.join(manifest), why)))
+}
+
 /// Every fault in the nextest configs the project's nextest targets read. A config shared by
 /// several targets is checked once, against the smallest cap among them, because it must hold for
 /// each.

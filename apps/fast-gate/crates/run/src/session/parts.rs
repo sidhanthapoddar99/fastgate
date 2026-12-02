@@ -250,6 +250,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         log: PathBuf::new(),
         parts: Vec::new(),
         observations: Vec::new(),
+        artifacts: Vec::new(),
     };
     let exit = merge_parts(&mut combined, records);
     combined.status = match exit {
@@ -274,6 +275,7 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
         let part = match record {
             Part::Observed(mut leaf, reason) => {
                 combined.observations.append(&mut leaf.observations);
+                combined.artifacts.append(&mut leaf.artifacts);
                 combined.build_seed.append(&mut leaf.build_seed);
                 if !combined.filter_missed {
                     spare_filter_miss(&mut leaf);

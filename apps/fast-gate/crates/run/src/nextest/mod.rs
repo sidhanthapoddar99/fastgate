@@ -19,6 +19,7 @@
 //! ```
 
 pub mod args;
+mod artifacts;
 pub mod check;
 mod docs;
 pub(crate) use docs::is_doc;
@@ -120,6 +121,7 @@ impl Runner for NextestRunner<'_> {
             match fork::execute(self, &pass, filter, phase, sink) {
                 fork::Attempt::Executed(result) => *result,
                 fork::Attempt::Unavailable(why) => {
+                    ctx.launcher.refuse_artifacts();
                     let mut external = self.judged(&pass, filter, phase, sink);
                     external.warnings.push(Diagnostic::warning(
                         &code::CANNOT_START,
@@ -408,6 +410,18 @@ impl NextestRunner<'_> {
         };
         #[cfg(not(test))]
         let run = ordinary();
+        let run = artifacts::prepare(ctx, self.settings, &configs, &files)?
+            .map(|inputs| {
+                args::run_with_inputs(
+                    self.settings,
+                    &configs,
+                    ctx.width,
+                    filter,
+                    self.schedule,
+                    inputs,
+                )
+            })
+            .unwrap_or(run);
         let text = script::run_script(&files, &run);
         fault::write(&files, &files.run_script, &text)?;
         ctx.launcher.note("nextest-run.sh");

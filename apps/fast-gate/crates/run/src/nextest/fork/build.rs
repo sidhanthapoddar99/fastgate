@@ -68,7 +68,7 @@ impl Cargo {
     }
 }
 
-fn metadata_args(ctx: &RunCtx<'_>, settings: &Nextest) -> Vec<String> {
+pub(in crate::nextest) fn metadata_args(ctx: &RunCtx<'_>, settings: &Nextest) -> Vec<String> {
     let mut argv = vec![
         "cargo".to_owned(),
         "metadata".into(),
