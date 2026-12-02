@@ -1,10 +1,13 @@
 //! Records each project's input metadata before and after a check.
 
 use fastgate_findings::input::{self, Identity};
+use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
+use rustix::io::Errno;
 use std::collections::BTreeMap;
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
 use std::io;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Snapshot(BTreeMap<String, Option<Identity>>);
@@ -25,14 +28,22 @@ impl Snapshot {
         root: &Path,
         paths: impl IntoIterator<Item = String>,
     ) -> Result<(), String> {
+        let reader = MetadataReader::open(root)?;
         for path in paths {
             if let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(path) {
-                let observed = stamp(root, Path::new(slot.key()))
+                let entry = reader
+                    .read(Path::new(slot.key()))
                     .map_err(|e| format!("`{}` could not be inspected: {e}", slot.key()))?;
-                slot.insert(observed);
+                // Directory metadata moves when another run writes an unrelated report.
+                // Git can also list a submodule as one directory entry.
+                let identity = entry
+                    .filter(|meta| !meta.is_dir())
+                    .as_ref()
+                    .map(Identity::from);
+                slot.insert(identity);
             }
         }
-        Ok(())
+        reader.verify()
     }
 
     pub(crate) fn paths(&self) -> impl Iterator<Item = &String> {
@@ -65,39 +76,134 @@ pub(crate) fn check_configs<'a>(
     root: &Path,
     paths: impl IntoIterator<Item = &'a String>,
 ) -> Result<(), String> {
+    let reader = MetadataReader::open(root)?;
     for path in paths {
-        let entry = metadata(root, Path::new(path))
+        let entry = reader
+            .read(Path::new(path))
             .map_err(|e| format!("`{path}` could not be inspected: {e}"))?;
         if entry.is_some_and(|meta| !meta.is_file()) {
             return Err(format!("`{path}` is not a regular config file"));
         }
     }
-    Ok(())
+    reader.verify()
 }
 
-fn metadata(root: &Path, path: &Path) -> io::Result<Option<Metadata>> {
-    let full = root.join(path);
-    match full.strip_prefix(root) {
-        Ok(relative) => input::metadata(root, relative),
-        Err(_) => match std::fs::symlink_metadata(&full) {
+struct MetadataReader<'a> {
+    root: &'a Path,
+    directory: File,
+}
+
+impl<'a> MetadataReader<'a> {
+    fn open(root: &'a Path) -> Result<Self, String> {
+        let directory = open(
+            root,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| format!("the project directory could not be opened: {e}"))?;
+        Ok(Self {
+            root,
+            directory: File::from(directory),
+        })
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Option<Metadata>> {
+        let full = self.root.join(path);
+        if let Ok(relative) = full.strip_prefix(self.root) {
+            return self.read_relative(relative);
+        }
+        match std::fs::symlink_metadata(full) {
             Ok(meta) => Ok(Some(meta)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
-        },
+        }
     }
-}
 
-fn stamp(root: &Path, path: &Path) -> io::Result<Option<Identity>> {
-    // A directory's metadata changes when another run publishes an unrelated report, and
-    // Git can list a submodule as one entry. Check only file entries.
-    let entry = metadata(root, path)?.filter(|meta| !meta.is_dir());
-    Ok(entry.as_ref().map(Identity::from))
+    fn read_relative(&self, path: &Path) -> io::Result<Option<Metadata>> {
+        let mut parts = path
+            .components()
+            .filter(|part| *part != Component::CurDir)
+            .peekable();
+        if parts.peek().is_none() {
+            return Err(io::Error::other("expected a path within the project"));
+        }
+        if !parts.all(|part| matches!(part, Component::Normal(_))) {
+            return Err(io::Error::other("path escapes the project"));
+        }
+        // O_NOFOLLOW retains the leaf's own identity when it is a link. The
+        // resolution policy refuses links in its ancestors in the same lookup.
+        match openat2(
+            &self.directory,
+            path,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        ) {
+            Ok(file) => File::from(file).metadata().map(Some),
+            Err(Errno::NOENT) => Ok(None),
+            Err(Errno::LOOP | Errno::NOTDIR) => Err(io::Error::other(
+                "an ancestor is a link or is not a directory",
+            )),
+            Err(Errno::NOSYS) => input::metadata(self.root, path),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn verify(&self) -> Result<(), String> {
+        let pinned = self.directory.metadata();
+        let current = self.root.metadata();
+        if pinned
+            .into_iter()
+            .zip(current)
+            .any(|(old, new)| (old.dev(), old.ino()) == (new.dev(), new.ino()))
+        {
+            Ok(())
+        } else {
+            Err("the project directory changed while its inputs were inspected".into())
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_snapshot_refuses_a_project_directory_replaced_during_the_walk() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("first.rs"), "old").unwrap();
+        std::fs::write(root.join("second.rs"), "old").unwrap();
+        let files = ["first.rs".to_owned(), "second.rs".to_owned()];
+        let paths = files.iter().inspect(|file| {
+            if file.as_str() == "second.rs" {
+                std::fs::rename(&root, workspace.path().join("previous")).unwrap();
+                std::fs::create_dir(&root).unwrap();
+                std::fs::write(root.join("second.rs"), "new").unwrap();
+            }
+        });
+        assert!(Snapshot::take(&root, paths).is_err());
+    }
+
+    #[test]
+    fn a_snapshot_binds_a_leaf_link_and_refuses_an_ancestor_link() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("x.rs"), "outside").unwrap();
+        symlink(outside.path(), root.path().join("link")).unwrap();
+        let leaf = ["link".to_owned()];
+        let linked = Snapshot::take(root.path(), &leaf).unwrap();
+        assert!(linked.has_file("link"));
+        assert!(Snapshot::take(root.path(), &["link/x.rs".to_owned()]).is_err());
+        std::fs::remove_file(root.path().join("link")).unwrap();
+        let absent = Snapshot::take(root.path(), &leaf).unwrap();
+        assert_eq!(absent.changed_since(&linked), ["link"]);
+        assert!(!absent.has_file("link"));
+    }
 
     #[test]
     fn content_the_executable_bit_and_absence_each_change_a_snapshot() {
