@@ -184,34 +184,18 @@ impl Recording {
         target: &str,
         packet: &reports::Packet,
     ) -> (Decision, String) {
+        let flaky = packet.worker.document["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|d| d["code"] == fastgate_diag::codes::run::FLAKY_CASE.id);
         if let Some(origin) = self.sampled.as_ref() {
-            if packet.exit == 1 {
-                return match self.results.disable(
-                    &self.attempt,
-                    &format!("sampled rerun disagreed with run {origin}"),
-                ) {
-                    Ok(true) => (
-                        Decision::Unkeyable,
-                        format!("sampled rerun disagreed with run {origin}. The cache is disabled"),
-                    ),
-                    Ok(false) => (
-                        Decision::Unkeyable,
-                        "the target's cache was reset during the sampled rerun".into(),
-                    ),
-                    Err(_) => (
-                        Decision::Unkeyable,
-                        "sampled rerun disagreed and disabling reuse failed".into(),
-                    ),
-                };
-            }
-            let reason = if packet.exit == 0 {
-                "passed"
-            } else {
-                "could not run"
-            };
+            return self.finish_sample(origin, packet.exit, flaky);
+        }
+        if flaky {
             return (
-                Decision::Miss,
-                format!("sampled {} rerun of {origin} {reason}", self.label()),
+                Decision::Unkeyable,
+                "a flaky case passed only after a retry".into(),
             );
         }
         let saved = self.publish(driver, target, packet);
@@ -226,6 +210,26 @@ impl Recording {
             ),
             Err(why) => (Decision::Unkeyable, why),
         }
+    }
+
+    fn finish_sample(&self, origin: &str, exit: u8, flaky: bool) -> (Decision, String) {
+        if exit == 1 || flaky {
+            let mut reason = format!("sampled rerun disagreed with run {origin}");
+            if flaky {
+                reason.push_str(" because a case passed only after a retry");
+            }
+            let note = match self.results.disable(&self.attempt, &reason) {
+                Ok(true) => format!("{reason}. The cache is disabled"),
+                Ok(false) => "the target's cache was reset during the sampled rerun".into(),
+                Err(_) => format!("{reason} and disabling reuse failed"),
+            };
+            return (Decision::Unkeyable, note);
+        }
+        let result = if exit == 0 { "passed" } else { "could not run" };
+        (
+            Decision::Miss,
+            format!("sampled {} rerun of {origin} {result}", self.label()),
+        )
     }
 
     fn publish(

@@ -73,6 +73,9 @@ pub struct CaseResult {
     /// runner that retries a failed case reports them, and the history keeps each.
     #[serde(skip)]
     pub earlier: Vec<Option<Duration>>,
+    /// A reported retry count. An absent count means the report cannot prove zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retries: Option<usize>,
     /// The case stands for a whole command with no report: it is the target's own run, which the
     /// target's history already holds, never a test case of its own.
     #[serde(skip)]
@@ -80,6 +83,10 @@ pub struct CaseResult {
 }
 
 impl CaseResult {
+    pub(crate) fn flaky(&self) -> bool {
+        self.reported == Reported::Passed && !self.earlier.is_empty()
+    }
+
     /// The block a failing case gets in its target's log: its ID and outcome, the runner's
     /// message and its whole output, because the failure view shows only the first lines.
     pub fn log_block(&self) -> String {
@@ -128,6 +135,7 @@ impl CaseResult {
             output: String::new(),
             message: None,
             earlier: Vec::new(),
+            retries: None,
             whole: false,
         }
     }

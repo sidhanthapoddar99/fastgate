@@ -166,6 +166,39 @@ pass cannot be reused, and during sealed recording. Generated values such
 as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
 a per-run value cannot reuse a saved pass.
 
+#### Retry-aware JUnit reports
+
+For a command target with `junit = true`, every passing case must report
+zero retries before fastgate can reuse the target's result. A report that
+omits retry counts still supplies the run verdict and the target runs again
+next time. A case that passes after a retry fails the run as flaky.
+
+Use a reporter that writes a `fastgate.retries` property on each testcase.
+Its value is the number of retries that ran, including zero for a
+first-attempt pass. Fastgate also recognizes the `flakyFailure`,
+`flakyError`, `rerunFailure` and `rerunError` elements for retried cases.
+
+- For pytest, put [fastgate_pytest_retries.py](apps/fastgate/reporters/fastgate_pytest_retries.py)
+  where Python can import it. Pass `-p fastgate_pytest_retries --junitxml={junit}`
+  to `python -m pytest` in the target's command. The adapter supports
+  pytest-rerunfailures 16.7.
+- For Vitest 5.1, copy [vitest-retries.mjs](apps/fastgate/reporters/vitest-retries.mjs)
+  into the project. Pass `--reporter=./vitest-retries.mjs` to `vitest run`.
+  It writes to `FASTGATE_JUNIT`.
+
+Fastgate's two nextest engines run with retries disabled. For command
+targets without JUnit, fastgate uses the whole command's exit status.
+
+To run the live reporter fixtures, set `FG_RETRY_PYTHON` to the Python
+environment with pytest 9.2.0, pytest-rerunfailures 16.7 and pytest-xdist
+3.8.0. Set `FG_RETRY_VITEST_MODULES` to the `node_modules` directory of a
+Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
+
+```sh
+./ctl gate-queue run -- cargo test --manifest-path apps/fastgate/Cargo.toml \
+  -p fastgate --test integration results_cache::retries::native -- --ignored
+```
+
 CTL accepts the current executable and old staged pins during the rename. Both use the same state, locks and queue ownership records. The old pin runs the renamed test suite through plain Cargo because its trace exclusions use the earlier package and test binary names.
 
 For fastgate's own CTL suite, `TEST_RESULTS_CACHE=1 ./ctl test fastgate`

@@ -254,6 +254,7 @@ fn part_failure(part: &str) -> crate::runview::failures::Failure {
         status: fastgate_run::verdict::CaseStatus::Failed,
         why: None,
         duration_ms: None,
+        retries: None,
         location: None,
         cause: vec!["fixture failure".into()],
         cause_cut: false,

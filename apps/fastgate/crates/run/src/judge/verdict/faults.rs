@@ -19,6 +19,12 @@ struct Kind {
 const KINDS: &[Kind] = &[
     Kind {
         status: CaseStatus::Failed,
+        whys: &[Why::Flaky],
+        code: &code::FLAKY_CASE,
+        what: "were flaky: passed only after a retry",
+    },
+    Kind {
+        status: CaseStatus::Failed,
         whys: &[Why::Failed, Why::TimedOut],
         code: &code::CASE_FAILED,
         what: "failed",
@@ -113,11 +119,15 @@ pub(super) fn end_faults(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnos
     if end.killed {
         return;
     }
-    let any_failed = super::rows::rows(e).iter().any(failing);
+    let rows = super::rows::rows(e);
+    let any_failed = rows.iter().any(failing);
     if end.exit == Some(0) && any_failed {
         diags.push(disagrees("but it reported a failed case"));
         return;
     }
+    // Some runners can reject a flaky pass themselves. An exit of zero still agrees
+    // with the last attempt, but a nonzero exit can be explained by the retry.
+    let any_failed = any_failed || rows.iter().any(crate::CaseResult::flaky);
     if end.exit.is_some_and(|exit| exit != 0 && exit != 101) && !end.no_cases && !any_failed {
         diags.push(disagrees("but it reported no failed case"));
         return;

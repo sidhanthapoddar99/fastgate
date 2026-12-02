@@ -21,6 +21,7 @@ fn nextest_junit_reads_into_cases() {
     assert_eq!(cases.len(), 4);
     assert_eq!(cases[0].id.0, "probe tests::fast");
     assert_eq!(cases[0].reported, Reported::Passed);
+    assert_eq!(cases[0].retries, None);
     assert_eq!(cases[0].duration, Some(Duration::from_millis(3)));
     assert_eq!(cases[1].reported, Reported::Failed);
     assert_eq!(
@@ -31,6 +32,40 @@ fn nextest_junit_reads_into_cases() {
     assert!(cases[1].output.contains("running 1 test"));
     assert_eq!(cases[2].reported, Reported::TimedOut);
     assert_eq!(cases[3].reported, Reported::Skipped);
+}
+
+#[test]
+fn each_case_must_supply_its_own_retry_count() {
+    let xml = r#"<testsuite>
+      <properties><property name="fastgate.retries" value="0"/></properties>
+      <testcase name="unknown"/>
+      <testcase name="known"><properties><property name="fastgate.retries" value="0"/></properties></testcase>
+      <testcase name="retried"><properties><property name="fastgate.retries" value="2"/></properties></testcase>
+    </testsuite>"#;
+    let cases = parse(xml).expect("parses");
+    assert_eq!(cases[0].retries, None);
+    assert_eq!(cases[1].retries, Some(0));
+    assert_eq!(cases[2].retries, Some(2));
+    assert_eq!(cases[2].earlier, [None, None]);
+}
+
+#[test]
+fn bad_retry_counts_invalidate_a_report() {
+    let property = |value: &str| format!(r#"<property name="fastgate.retries" value="{value}"/>"#);
+    let zero = property("0");
+    for details in [
+        format!("<properties>{zero}{zero}</properties>"),
+        format!("<properties>{zero}</properties><flakyFailure/>"),
+        format!("<properties>{}</properties>", property("-1")),
+        format!("<properties>{}</properties>", property("100001")),
+    ] {
+        let xml = format!(r#"<testsuite><testcase name="one">{details}</testcase></testsuite>"#);
+        let error = parse(&xml).expect_err(&xml);
+        assert!(
+            error.contains("retry") || error.contains("fastgate.retries"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -74,8 +109,10 @@ fn earlier_attempts_of_a_retried_case_are_kept() {
     let cases = parse(xml).expect("parses");
     assert_eq!(cases[0].reported, Reported::Passed);
     assert_eq!(cases[0].earlier, [Some(Duration::from_millis(500)), None]);
+    assert_eq!(cases[0].retries, Some(2));
     assert_eq!(cases[1].reported, Reported::Failed);
     assert_eq!(cases[1].earlier, [Some(Duration::from_millis(300))]);
+    assert_eq!(cases[1].retries, Some(1));
 }
 
 #[test]

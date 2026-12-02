@@ -9,6 +9,8 @@
 //!
 //! A runner that retries writes each earlier failed attempt as a `flakyFailure`, `flakyError`,
 //! `rerunFailure` or `rerunError` inside the case; each is kept as an earlier attempt.
+//! A retry-aware reporter can instead give a per-case `fastgate.retries` property. Only an
+//! explicit count proves that a case passed on its first attempt.
 
 use crate::case::{CaseResult, Reported};
 use attributes::{attr, declared_kind, testcase, time_of, totals, unescape};
@@ -20,6 +22,8 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 #[cfg(test)]
 use std::time::Duration;
+
+const MAX_RETRIES: usize = 100_000;
 
 /// The cases in a JUnit document, or why it could not be read.
 pub fn parse(xml: &str) -> Result<Vec<CaseResult>, String> {
@@ -44,6 +48,8 @@ struct Doc {
     open: Option<CaseResult>,
     case_depth: usize,
     earlier_kind: Option<Earlier>,
+    case_properties: bool,
+    total_retries: usize,
     /// The text of the failure or output element being read, whole.
     part: Option<String>,
     depth: usize,
@@ -256,6 +262,12 @@ impl Doc {
                 }
                 self.earlier_kind = Some(earlier);
             }
+            "properties" if self.open.is_some() && depth == self.case_depth + 1 => {
+                self.case_properties = !empty;
+            }
+            "property" if self.case_properties && depth == self.case_depth + 2 => {
+                self.retry_property(e)?;
+            }
             "passed" | "skipped" | "disabled" | "notrun" | "not-run" | "not_run" => {
                 self.require_case_child(name, depth)?;
                 let kind = match name {
@@ -270,6 +282,38 @@ impl Doc {
                 self.part = (!empty).then(String::new);
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn retry_property(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
+        if attr(e, "name")?.as_deref() != Some("fastgate.retries") {
+            return Ok(());
+        }
+        let count = attr(e, "value")?
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&n| n <= MAX_RETRIES)
+            .ok_or("a testcase has an invalid fastgate.retries count")?;
+        let case = self.open.as_mut().expect("inside testcase properties");
+        if case.retries.replace(count).is_some() {
+            return Err("a testcase has more than one fastgate.retries property".into());
+        }
+        Ok(())
+    }
+
+    fn finish_retries(&mut self, case: &mut CaseResult) -> Result<(), String> {
+        let earlier = case.earlier.len();
+        let count = case.retries.unwrap_or(earlier);
+        if earlier > 0 && count != earlier {
+            return Err("a testcase's retry count differs from its earlier attempts".into());
+        }
+        if count > MAX_RETRIES - self.total_retries {
+            return Err("the report contains too many retry attempts".into());
+        }
+        self.total_retries += count;
+        case.earlier.resize(count, None);
+        if count > 0 {
+            case.retries = Some(count);
         }
         Ok(())
     }
@@ -314,6 +358,7 @@ impl Doc {
                 case.id
             ));
         }
+        self.finish_retries(&mut case)?;
         for s in &mut self.suites {
             s.tests += 1;
             match kind {
@@ -383,6 +428,9 @@ impl Doc {
     /// output already holds that whole text, as when a runner writes the same output twice.
     fn end(&mut self, name: &str) -> Result<(), String> {
         match name {
+            "properties" if self.open.is_some() && self.depth == self.case_depth => {
+                self.case_properties = false;
+            }
             "testcase" => {
                 if let Some(c) = self.open.take() {
                     self.close_case(c)?;

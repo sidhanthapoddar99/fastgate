@@ -448,6 +448,7 @@ pub(crate) fn whole_pass(
                 output: String::new(),
                 message: None,
                 earlier: Vec::new(),
+                retries: None,
                 whole: true,
             },
         }],

@@ -25,6 +25,9 @@ pub struct Failure {
     pub status: CaseStatus,
     pub why: Option<Why>,
     pub duration_ms: Option<f64>,
+    /// The number of earlier failed attempts when the runner supplied it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retries: Option<usize>,
     /// `file:line:column` of the panic or assertion, when the output names one.
     pub location: Option<String>,
     /// The first lines of the cause, each cut to a bounded length.
@@ -53,6 +56,7 @@ pub fn collect(targets: &[TargetReport], run: &str) -> Vec<Failure> {
                     && o.cause == f.cause
                     && o.location == f.location
                     && o.why == f.why
+                    && o.retries == f.retries
             };
             match out.iter_mut().find(same) {
                 Some(first) => {
@@ -95,12 +99,8 @@ impl CaseDisplay<'_> {
         status: CaseStatus,
         why: Option<Why>,
     ) -> Failure {
-        let text = format!(
-            "{}\n{}",
-            result.message.as_deref().unwrap_or_default(),
-            result.output
-        );
-        let (location, cause, cause_cut) = cause(&text, why);
+        let retries = result.retries.filter(|&n| n > 0);
+        let (location, cause, cause_cut) = case_cause(result, why, retries);
         let id = &result.id.0;
         let case = self
             .part
@@ -112,6 +112,7 @@ impl CaseDisplay<'_> {
             status,
             why,
             duration_ms: result.duration.map(|d| d.as_secs_f64() * 1000.0),
+            retries,
             location,
             cause,
             cause_cut,
@@ -133,6 +134,28 @@ impl CaseDisplay<'_> {
             format!("{} {target}", self.run)
         }
     }
+}
+
+fn case_cause(
+    result: &fastgate_run::CaseResult,
+    why: Option<Why>,
+    retries: Option<usize>,
+) -> (Option<String>, Vec<String>, bool) {
+    let text = format!(
+        "{}\n{}",
+        result.message.as_deref().unwrap_or_default(),
+        result.output
+    );
+    let (location, mut lines, mut cut) = cause(&text, why);
+    if let (Some(Why::Flaky), Some(n)) = (why, retries) {
+        let unit = if n == 1 { "retry" } else { "retries" };
+        if lines.len() == CAUSE_LINES {
+            lines.pop();
+            cut = true;
+        }
+        lines.insert(0, format!("flaky: passed after {n} {unit}"));
+    }
+    (location, lines, cut)
 }
 
 pub fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -> Option<Failure> {
@@ -211,7 +234,7 @@ fn cause(text: &str, why: Option<Why>) -> (Option<String>, Vec<String>, bool) {
         cut |= long;
         l
     });
-    if cause.is_empty() {
+    if cause.is_empty() && why != Some(Why::Flaky) {
         cause.push(
             match why {
                 Some(Why::OverBudget) => "it passed, but over its time budget",
@@ -335,6 +358,11 @@ fn block(f: &Failure) -> Vec<String> {
             .replace("noresult", "no result")
             .replace("notime", "no time")
     )];
+    if let Some(retries) = f.retries
+        && f.why != Some(Why::Flaky)
+    {
+        lines.push(format!("  retries: {retries}"));
+    }
     if let Some(at) = &f.location {
         lines.push(format!("  at {at}"));
     }

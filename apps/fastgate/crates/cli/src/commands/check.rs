@@ -101,8 +101,44 @@ fn check_loaded(
         Ok(found) => found,
         Err(Failure(found)) => found,
     });
-    let hints = rust::hints(&loaded.root, tracked);
+    let mut hints = rust::hints(&loaded.root, tracked);
+    hints.extend(retry_hints(&loaded.config.runs));
     report(&summary, diagnostics, &hints)
+}
+
+fn retry_hints(runs: &std::collections::BTreeMap<String, fastgate_config::Run>) -> Vec<String> {
+    runs.iter()
+        .filter_map(|(target, run)| {
+            let fastgate_config::RunKind::Command { argv, junit, .. } = &run.kind else {
+                return None;
+            };
+            let flag = enabled_retry_flag(argv)?;
+            let advice = if *junit {
+                "Use a JUnit reporter that records retries for every passing case."
+            } else {
+                "Use retry-aware JUnit reporting to detect a case that passes on a retry."
+            };
+            Some(format!("target `{target}` enables retries with `{flag}`. {advice}"))
+        })
+        .collect()
+}
+
+fn enabled_retry_flag(argv: &[String]) -> Option<&str> {
+    let mut args = argv.iter().skip(1).peekable();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            return None;
+        }
+        let (flag, value) = arg
+            .split_once('=')
+            .unwrap_or((arg, args.peek().map_or("", |next| next.as_str())));
+        if matches!(flag, "--reruns" | "--retry" | "--retries" | "--force-reruns")
+            && value.parse::<u32>().is_ok_and(|n| n > 0)
+        {
+            return Some(flag);
+        }
+    }
+    None
 }
 
 fn report(summary: &Summary<'_>, diagnostics: Vec<Diagnostic>, hints: &[String]) -> Outcome {

@@ -12,6 +12,31 @@ fn with_config(config: &str) -> Sample {
 
 const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
+#[test]
+fn explicit_command_retry_flags_get_only_an_advisory_hint() {
+    let s = with_config(
+        r#"
+[target.enabled]
+runner = "command"
+command = ["pytest", "--reruns", "2"]
+junit = true
+
+[target.disabled]
+runner = "command"
+command = ["vitest", "run", "--retry=0"]
+"#,
+    );
+    let (doc, out) = s.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let hints = doc["hints"].as_array().unwrap();
+    assert_eq!(hints.len(), 1, "{doc:#}");
+    let hint = hints[0].as_str().unwrap();
+    assert!(
+        hint.contains("`enabled`") && hint.contains("`--reruns`"),
+        "{hint}"
+    );
+}
+
 fn codes(doc: &serde_json::Value) -> Vec<String> {
     doc["diagnostics"]
         .as_array()

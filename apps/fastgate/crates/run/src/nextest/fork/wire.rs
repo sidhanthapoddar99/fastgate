@@ -79,6 +79,7 @@ impl Event {
             output: String::new(),
             message: self.message,
             earlier: Vec::new(),
+            retries: None,
             whole: false,
         }
     }

@@ -21,6 +21,7 @@ fn case_in(target: &str, part: Option<&str>) -> Seen {
             status: fastgate_run::CaseStatus::Failed,
             why: None,
             duration_ms: None,
+            retries: None,
             location: None,
             cause: vec!["a reported failure".into()],
             cause_cut: false,

@@ -34,6 +34,8 @@ pub enum CaseStatus {
 pub enum Why {
     /// The test reported a failure.
     Failed,
+    /// The runner reported a pass after an earlier failed attempt.
+    Flaky,
     /// The runner stopped it at its time cap.
     TimedOut,
     /// It passed, but its own time was over its budget.

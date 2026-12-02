@@ -258,12 +258,21 @@ pub const SERIAL_PARTS: Code = Code {
     next: Some("fastgate config show"),
 };
 
+pub const FLAKY_CASE: Code = Code {
+    id: "FG6016",
+    exit: ExitClass::Failed,
+    title: "a test case passed only after a retry",
+    explain: "The runner reported a failed attempt before the pass. The case fails the run and cannot supply a cached pass.",
+    next: Some("fastgate run --rerun"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
     &FOREIGN_KEY,
     &HEAVY_WITHOUT_BUDGET,
     &CASE_FAILED,
+    &FLAKY_CASE,
     &OVER_BUDGET,
     &TARGET_FAILED,
     &NO_TESTS,

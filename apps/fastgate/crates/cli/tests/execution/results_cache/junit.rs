@@ -2,7 +2,7 @@ use super::run_with_sample_rate;
 use crate::common::{Sample, code};
 use std::{fs, path::Path};
 
-const PASS: &str = r#"<testsuite><testcase name="example" time="0.01"/></testsuite>"#;
+const PASS: &str = r#"<testsuite><testcase name="example" time="0.01"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>"#;
 const FAIL: &str =
     r#"<testsuite><testcase name="example" time="0.01"><failure/></testcase></testsuite>"#;
 

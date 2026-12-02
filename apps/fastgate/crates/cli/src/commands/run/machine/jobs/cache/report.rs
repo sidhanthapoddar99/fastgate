@@ -127,6 +127,14 @@ pub(super) fn junit(
     {
         return Err(bad());
     }
+    if rows.iter().any(|row| row.retries.is_some_and(|n| n > 0)) {
+        return Err("the JUnit report contains a retry".into());
+    }
+    if rows.iter().any(|row| {
+        row.reported == fastgate_run::Reported::Passed && row.retries != Some(0)
+    }) {
+        return Err("the JUnit report does not prove zero retries for every passing case".into());
+    }
     Ok(before)
 }
 
@@ -134,4 +142,5 @@ pub(super) fn junit(
 struct ReportRow {
     id: fastgate_run::CaseId,
     reported: fastgate_run::Reported,
+    retries: Option<usize>,
 }

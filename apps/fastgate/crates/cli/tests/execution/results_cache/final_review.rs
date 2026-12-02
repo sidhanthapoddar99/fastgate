@@ -175,7 +175,7 @@ command = ["/bin/true"]
     fs::write(
         root.join("suite.sh"),
         r#"if [ "$FASTGATE_LEASE_THREADS" -gt 1 ]; then
-  printf '<testsuite><testcase name="wide" time="0.01"/></testsuite>' > "$FASTGATE_JUNIT"
+  printf '<testsuite><testcase name="wide" time="0.01"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>' > "$FASTGATE_JUNIT"
 else
   printf '<testsuite><testcase name="wide" time="0.01"><failure/></testcase></testsuite>' > "$FASTGATE_JUNIT"
   exit 1

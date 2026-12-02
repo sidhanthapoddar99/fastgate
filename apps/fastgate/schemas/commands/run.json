@@ -635,6 +635,7 @@
         "why": {
           "enum": [
             "failed",
+            "flaky",
             "timed_out",
             "over_budget",
             "no_result",
@@ -655,6 +656,11 @@
             "null"
           ],
           "description": "file:line:column of the panic or assertion."
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Earlier failed attempts reported by the runner."
         },
         "cause": {
           "type": "array",
