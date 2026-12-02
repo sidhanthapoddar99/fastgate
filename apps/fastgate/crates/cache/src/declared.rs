@@ -28,7 +28,7 @@ use std::{
 pub struct Request<'a> {
     pub root: &'a Path,
     pub cwd: &'a Path,
-    pub protected_dirs: &'a BTreeMap<&'a str, Vec<PathBuf>>,
+    pub protected_dirs: &'a [PathBuf],
     pub compiled: &'a Compiled,
     pub targets: BTreeSet<&'a str>,
     pub tools: &'a [String],

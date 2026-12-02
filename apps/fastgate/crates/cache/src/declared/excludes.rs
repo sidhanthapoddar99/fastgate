@@ -107,13 +107,9 @@ impl<'a> Exclusions<'a> {
             git_ignored,
             links::StorePurpose::Key,
         );
-        let configured = request.protected_dirs.get(unit).into_iter().flatten();
-        exclusions.protected = request
-            .targets
-            .contains(unit)
-            .then_some(request.cwd)
-            .into_iter()
-            .chain(configured.map(PathBuf::as_path))
+        // A covered run can rely on inputs owned by the suite's walk.
+        exclusions.protected = std::iter::once(request.cwd)
+            .chain(request.protected_dirs.iter().map(PathBuf::as_path))
             .map(|dir| exclusions.protect(request.root, dir))
             .collect::<Result<_, _>>()?;
         Ok(exclusions)

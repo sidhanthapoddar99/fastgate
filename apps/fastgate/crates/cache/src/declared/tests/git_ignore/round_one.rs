@@ -110,6 +110,31 @@ fn round_one_ignored_working_directory_cannot_reuse_a_changed_script() {
 }
 
 #[test]
+fn a_legacy_suite_keeps_the_working_directory_owned_on_behalf_of_a_covered_command() {
+    let config = CONSUMER
+        .replace("owns = ['app/*.js']", "owns = ['app/**']")
+        .replace(
+            "command = ['/bin/true']\nowns = ['packages/**']",
+            "command = ['/bin/sh', 'test.sh']\ncwd = 'app/build/suite'\ncovered-by = ['t']",
+        )
+        + "\n[cache]\ngit-ignore = false\n";
+    let fixture = project(&config, "/app/build/\n");
+    let root = &fixture.project.root;
+    let script = "app/build/suite/test.sh";
+    write(root, script, "exit 0");
+    let working_dirs = [root.join("app/build/suite")];
+    let request = Request {
+        protected_dirs: &working_dirs,
+        ..fixture.request(root, &[])
+    };
+    let snapshot = || collect_run(&request, &[], deadline(), &[], None).unwrap();
+    let before = snapshot();
+    assert!(has(before.stamps(), script));
+    write(root, script, "exit 1");
+    assert_ne!(before.stamps(), snapshot().stamps());
+}
+
+#[test]
 fn round_one_legacy_covered_unit_cannot_cancel_the_suites_include() {
     let fixture = project(
         &CONSUMER

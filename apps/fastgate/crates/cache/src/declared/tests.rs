@@ -74,7 +74,7 @@ command = ["/bin/sh", "test.sh"]
         Request {
             root,
             cwd: self.project.config.runs["t"].cwd.as_deref().unwrap_or(root),
-            protected_dirs: &EMPTY_PROTECTED_DIRS,
+            protected_dirs: &[],
             compiled: &self.project.compiled,
             targets: BTreeSet::from(["t"]),
             tools,
@@ -127,8 +127,6 @@ command = ["/bin/sh", "test.sh"]
             .decision()
     }
 }
-
-static EMPTY_PROTECTED_DIRS: BTreeMap<&str, Vec<PathBuf>> = BTreeMap::new();
 
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(2)
