@@ -9,8 +9,8 @@ use super::values::{command_fault, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
-    Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection,
-    ShareSection, StepDef, TargetDef,
+    CacheSection, Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef,
+    SelectionSection, ShareSection, StepDef, TargetDef,
 };
 use crate::tree::{Node, Value, join_index, join_key};
 use fastgate_diag::Diagnostic;
@@ -34,6 +34,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),
+            "cache" => check_fields::<CacheSection>(node, name, &sink),
             "log" => check_fields::<crate::keys::project::LogSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
             "share" => {

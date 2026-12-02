@@ -4,6 +4,8 @@ use fastgate_config::{Find, LoadOptions, load};
 use fastgate_home::{Home, Located, ProjectId, Source};
 use std::{process::Command, time::Duration};
 
+mod exclusions;
+
 struct Fixture {
     _repo: tempfile::TempDir,
     _home: tempfile::TempDir,
@@ -74,11 +76,25 @@ command = ["/bin/sh", "test.sh"]
             tools,
             configs: std::slice::from_ref(&self.project.file),
             search: OsStr::new("/usr/bin:/bin"),
+            default_excludes: self.project.project.cache.default_excludes.value,
+            exclude: &[],
         }
     }
 
     fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
-        collect_run(&self.request(&self.project.root, &[]), &[], deadline(), &[])
+        let exclude = self
+            .project
+            .project
+            .cache
+            .exclude
+            .iter()
+            .map(|name| name.value.as_str())
+            .collect::<Vec<_>>();
+        let request = Request {
+            exclude: &exclude,
+            ..self.request(&self.project.root, &[])
+        };
+        collect_run(&request, &[], deadline(), &[])
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
@@ -226,7 +242,7 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
 }
 
 fn linked_dependencies(except: &str) -> Fixture {
-    let fixture = owned_tree(except, "", "");
+    let fixture = owned_tree(except, "", "\n[cache]\ndefault-excludes = false\n");
     let root = &fixture.project.root;
     fs::create_dir(root.join("dependency")).unwrap();
     std::os::unix::fs::symlink("../dependency", root.join("app/node_modules")).unwrap();

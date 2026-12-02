@@ -115,6 +115,12 @@ fn collect(
             .chain(extra.required)
             .chain(rust)
             .collect::<Vec<_>>();
+        let cache = &loaded.project.cache;
+        let exclude = cache
+            .exclude
+            .iter()
+            .map(|name| name.value.as_str())
+            .collect::<Vec<_>>();
         declared::collect_run(
             &declared::Request {
                 root: &loaded.root,
@@ -124,6 +130,8 @@ fn collect(
                 tools: &tools,
                 configs: &configs,
                 search: &search,
+                default_excludes: cache.default_excludes.value,
+                exclude: &exclude,
             },
             &prior,
             until,

@@ -1,6 +1,8 @@
 //! `fastgate config show|explain|schema`: every option and where it came from, what a key
 //! means, and the JSON Schemas.
 
+mod cache;
+
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -244,6 +246,7 @@ fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     text.push('\n');
     rows.iter().for_each(|row| text.push_str(&row_text(row)));
+    cache::write_exclusions(&mut text, &loaded.project.cache);
     Ok(Outcome::new()
         .text(text)
         .field("root", &loaded.root)
@@ -269,6 +272,12 @@ fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
     let source = match load(&options) {
         Ok(loaded) => {
             diagnostics.extend(loaded.warnings.iter().cloned());
+            if matches!(
+                e.key.as_str(),
+                "cache" | "cache.exclude" | "cache.default-excludes"
+            ) {
+                cache::write_exclusions(&mut text, &loaded.project.cache);
+            }
             effective(&loaded)
                 .into_iter()
                 .find(|row| row.key == key)

@@ -5,6 +5,7 @@ use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, 
 use crate::CONFIG_DIR;
 use crate::de::Sourced;
 use crate::de::{Sink, read};
+use crate::keys::global::GLOBAL_KEYS;
 use crate::keys::project::PROJECT_KEYS;
 use crate::tree::{Node, Value, json_doc, toml_doc};
 use fastgate_diag::{Diagnostic, Severity, codes};
@@ -59,8 +60,8 @@ pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) ->
         return None;
     }
     let mut tree = read_toml(Path::new(""), file, found)?;
-    let shared = crate::keys::global::SHARED_SECTIONS;
-    for key in PROJECT_KEYS.iter().filter(|key| !shared.contains(key)) {
+    // Project exclusions and global retention use separate [cache] tables.
+    for key in PROJECT_KEYS.iter().filter(|key| !GLOBAL_KEYS.contains(key)) {
         refuse(&mut tree, key, "the machine settings", found);
     }
     if matches!(role, MachineRole::Settings)

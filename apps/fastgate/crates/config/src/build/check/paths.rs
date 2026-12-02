@@ -38,6 +38,9 @@ pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
     if let Some(node) = tree.at(&["project", "include"]) {
         list(node, "project.include", Kind::Include, faults);
     }
+    if let Some(node) = tree.at(&["cache", "exclude"]) {
+        list(node, "cache.exclude", Kind::FolderName, faults);
+    }
 }
 
 fn entries<'a>(
@@ -55,6 +58,7 @@ enum Kind {
     Literal,
     Step,
     Include,
+    FolderName,
 }
 
 fn list(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>) {
@@ -82,6 +86,16 @@ fn check_value(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>)
 }
 
 fn syntax(text: &str, kind: Kind) -> Result<(), String> {
+    if matches!(kind, Kind::FolderName) {
+        return if text.is_empty()
+            || matches!(text, "." | "..")
+            || text.contains(['/', '\\', '*', '?', '[', ']', '{', '}', '\0'])
+        {
+            Err("a cache exclusion must be one literal directory name".into())
+        } else {
+            Ok(())
+        };
+    }
     path::validate(text).map_err(str::to_owned)?;
     match kind {
         Kind::Literal => return Ok(()),

@@ -26,6 +26,7 @@ pub use build::runs::{
 };
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
+pub use keys::project::CacheSection;
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{

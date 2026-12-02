@@ -1,7 +1,12 @@
 //! Enumerate explicitly declared inputs even when Git ignores them.
 
-use super::{Request, refusal};
+use super::{
+    Request,
+    excludes::{Exclusions, NamedDirs},
+    refusal,
+};
 use crate::Unkeyable;
+use fastgate_git::Repo;
 use fastgate_observe::{forbidden, probe};
 use fastgate_select::{Pattern, RuleAction, matcher::PatternSet, reach::reach};
 use std::{
@@ -13,17 +18,23 @@ use std::{
 
 const MAX_VISITS: usize = 100_000;
 
-pub(super) fn paths(
-    request: &Request<'_>,
-    root: &Path,
+pub(super) fn paths<'a>(
+    request: &Request<'a>,
+    root: &'a Path,
     until: Instant,
-    git: Vec<String>,
-) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    repo: &'a Repo,
+    git: &'a [String],
+) -> Result<(BTreeSet<PathBuf>, BTreeSet<PathBuf>), Unkeyable> {
     let model = request.compiled.model();
     let units = covered_units(request);
     let reads = units.iter().flat_map(|name| &model.targets[*name].reads);
-    let mut visits = 0;
-    let reads = walk(reads, root, &[], &mut visits, until)?;
+    let mut walker = Walk {
+        root,
+        until,
+        visits: 0,
+        exclusions: Exclusions::new(request, root, repo, git, until),
+    };
+    let reads = walker.paths(reads, &[], false)?;
     let owners = model.rules.iter().filter(|rule| {
         let RuleAction::Owner(owner) = &rule.action else {
             return false;
@@ -36,13 +47,7 @@ pub(super) fn paths(
     let mut owned = BTreeSet::new();
     for rule in owners {
         let excluded = excluded_trees(&rule.except);
-        owned.extend(walk(
-            rule.paths.iter(),
-            root,
-            &excluded,
-            &mut visits,
-            until,
-        )?);
+        owned.extend(walker.paths(rule.paths.iter(), &excluded, true)?);
     }
     // An excluded path can be unowned. It is still a declared input if a target reads it.
     let owned = owned.into_iter().filter(|path| {
@@ -50,9 +55,11 @@ pub(super) fn paths(
             .and_then(|path| request.compiled.rules().first(path))
             .is_some_and(|hit| matches!(model.rules[hit.rule].action, RuleAction::Owner(_)))
     });
-    let mut found = crate::inventory::map_paths(request.compiled, &units, owned, git)?;
+    let mut found = crate::inventory::map_paths(request.compiled, &units, owned, git.to_vec())?;
+    let (lockfiles, stores) = walker.exclusions.into_inputs();
     found.extend(reads);
-    Ok(found)
+    found.extend(lockfiles);
+    Ok((found, stores))
 }
 
 fn covered_units<'a>(request: &'a Request<'a>) -> BTreeSet<&'a str> {
@@ -101,109 +108,157 @@ fn pruned(path: &Path, excluded: &[&Path]) -> bool {
     excluded.iter().any(|directory| path.starts_with(directory))
 }
 
-fn walk<'a>(
-    patterns: impl Iterator<Item = &'a Pattern>,
-    root: &Path,
-    excluded: &[&Path],
-    visits: &mut usize,
+struct Walk<'a> {
+    root: &'a Path,
     until: Instant,
-) -> Result<BTreeSet<PathBuf>, Unkeyable> {
-    let mut found = BTreeSet::new();
-    for input in patterns {
-        if let Some(index) = input.glob.find(['*', '?', '[', '{']) {
-            let prefix = input.glob[..index]
-                .rsplit_once('/')
-                .map_or("", |(prefix, _)| prefix);
-            let start = root.join(prefix);
-            let matcher = PatternSet::new(
-                std::slice::from_ref(input),
-                "declared input",
-                &mut Vec::new(),
-            )
-            .ok_or_else(|| refusal("a declared input glob could not be compiled"))?;
-            scan(root, start, &matcher, excluded, &mut found, visits, until)?;
-        } else {
-            let path = PathBuf::from(&input.glob);
-            verify_relative(&path)?;
-            if !pruned(&path, excluded) {
-                found.insert(path);
-            }
-        }
-    }
-    Ok(found)
+    visits: usize,
+    exclusions: Exclusions<'a>,
 }
 
-fn scan(
-    root: &Path,
-    start: PathBuf,
-    matcher: &PatternSet,
-    excluded: &[&Path],
-    found: &mut BTreeSet<PathBuf>,
-    visits: &mut usize,
-    until: Instant,
-) -> Result<(), Unkeyable> {
-    let mut directories = vec![start];
-    while let Some(dir) = directories.pop() {
-        check_budget(visits, until)?;
-        let relative = dir
-            .strip_prefix(root)
-            .map_err(|_| refusal("a declared input is outside the project"))?;
-        if pruned(relative, excluded) {
-            continue;
-        }
-        verify_relative(relative)?;
-        match dir.canonicalize() {
-            Ok(path) if path == dir => {}
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => continue,
-            _ => {
-                return Err(refusal(
-                    "an input glob traverses an unresolved or linked directory",
-                ));
-            }
-        }
-        let children = match fs::read_dir(&dir) {
-            Ok(children) => children,
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(refusal("an input glob's directory could not be listed")),
-        };
-        for child in children {
-            check_budget(visits, until)?;
-            let child =
-                child.map_err(|_| refusal("an input glob's directory entry could not be read"))?;
-            let path = child.path();
-            let relative = path.strip_prefix(root).expect("a checked directory child");
-            if child.file_name() == ".git" || forbidden(relative) || pruned(relative, excluded) {
-                continue;
-            }
-            let kind = child
-                .file_type()
-                .map_err(|_| refusal("an input glob's file type could not be read"))?;
-            if kind.is_dir() {
-                directories.push(path);
-                continue;
-            }
-            let text = relative
-                .to_str()
-                .ok_or_else(|| refusal("an input glob encountered a non-UTF-8 path"))?;
-            if kind.is_symlink() && path.metadata().is_ok_and(|meta| meta.is_dir()) {
-                return Err(refusal("an input glob traverses a linked directory"));
-            }
-            if matcher.is_match(text) {
-                found.insert(relative.to_owned());
-            }
-        }
-    }
-    Ok(())
+struct Scan<'a> {
+    matcher: PatternSet,
+    except: &'a [&'a Path],
+    named: Option<NamedDirs>,
 }
 
-fn check_budget(visits: &mut usize, until: Instant) -> Result<(), Unkeyable> {
-    *visits += 1;
-    if *visits > MAX_VISITS || probe::remaining(until).is_err() {
-        return Err(refusal(
-            "the declared input glob inventory exceeded its limit",
-        ));
+impl<'a> Walk<'a> {
+    fn paths(
+        &mut self,
+        patterns: impl Iterator<Item = &'a Pattern>,
+        except: &[&Path],
+        owner: bool,
+    ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+        let mut found = BTreeSet::new();
+        for input in patterns {
+            if let Some(index) = input.glob.find(['*', '?', '[', '{']) {
+                let prefix = input.glob[..index]
+                    .rsplit_once('/')
+                    .map_or("", |(prefix, _)| prefix);
+                let matcher = PatternSet::new(
+                    std::slice::from_ref(input),
+                    "declared input",
+                    &mut Vec::new(),
+                )
+                .ok_or_else(|| refusal("a declared input glob could not be compiled"))?;
+                let named = owner.then(|| self.exclusions.named(input));
+                let scan = Scan {
+                    matcher,
+                    except,
+                    named,
+                };
+                self.scan(self.root.join(prefix), &scan, &mut found)?;
+            } else {
+                let path = PathBuf::from(&input.glob);
+                verify_relative(&path)?;
+                if !pruned(&path, except) {
+                    found.insert(path);
+                }
+            }
+        }
+        Ok(found)
     }
-    Ok(())
+
+    fn scan(
+        &mut self,
+        start: PathBuf,
+        scan: &Scan<'_>,
+        found: &mut BTreeSet<PathBuf>,
+    ) -> Result<(), Unkeyable> {
+        let mut directories = vec![start];
+        while let Some(dir) = directories.pop() {
+            self.check_budget()?;
+            let relative = dir
+                .strip_prefix(self.root)
+                .map_err(|_| refusal("a declared input is outside the project"))?;
+            if pruned(relative, scan.except) {
+                continue;
+            }
+            verify_relative(relative)?;
+            if self.skip_default(relative, scan)? {
+                continue;
+            }
+            let Some(children) = children(&dir)? else {
+                continue;
+            };
+            for child in children {
+                self.check_budget()?;
+                let child = child
+                    .map_err(|_| refusal("an input glob's directory entry could not be read"))?;
+                self.visit(child, scan, &mut directories, found)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit(
+        &mut self,
+        child: fs::DirEntry,
+        scan: &Scan<'_>,
+        directories: &mut Vec<PathBuf>,
+        found: &mut BTreeSet<PathBuf>,
+    ) -> Result<(), Unkeyable> {
+        let path = child.path();
+        let relative = path
+            .strip_prefix(self.root)
+            .expect("a checked directory child");
+        if child.file_name() == ".git" || forbidden(relative) || pruned(relative, scan.except) {
+            return Ok(());
+        }
+        let kind = child
+            .file_type()
+            .map_err(|_| refusal("an input glob's file type could not be read"))?;
+        if kind.is_dir() {
+            directories.push(path);
+            return Ok(());
+        }
+        if kind.is_symlink() && path.metadata().is_ok_and(|meta| meta.is_dir()) {
+            if self.skip_default(relative, scan)? {
+                return Ok(());
+            }
+            return Err(refusal("an input glob traverses a linked directory"));
+        }
+        let text = relative
+            .to_str()
+            .ok_or_else(|| refusal("an input glob encountered a non-UTF-8 path"))?;
+        if scan.matcher.is_match(text) {
+            found.insert(relative.to_owned());
+        }
+        Ok(())
+    }
+
+    fn skip_default(&mut self, relative: &Path, scan: &Scan<'_>) -> Result<bool, Unkeyable> {
+        match &scan.named {
+            Some(named) => self.exclusions.skip(relative, named),
+            None => Ok(false),
+        }
+    }
+
+    fn check_budget(&mut self) -> Result<(), Unkeyable> {
+        self.visits += 1;
+        if self.visits > MAX_VISITS || probe::remaining(self.until).is_err() {
+            return Err(refusal(
+                "the declared input glob inventory exceeded its limit",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn children(dir: &Path) -> Result<Option<fs::ReadDir>, Unkeyable> {
+    match dir.canonicalize() {
+        Ok(path) if path == dir => {}
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => {
+            return Err(refusal(
+                "an input glob traverses an unresolved or linked directory",
+            ));
+        }
+    }
+    match fs::read_dir(dir) {
+        Ok(children) => Ok(Some(children)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(refusal("an input glob's directory could not be listed")),
+    }
 }
 
 fn verify_relative(path: &Path) -> Result<(), Unkeyable> {

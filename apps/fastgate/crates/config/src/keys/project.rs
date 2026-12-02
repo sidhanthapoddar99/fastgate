@@ -29,6 +29,9 @@ pub struct ProjectFile {
     /// Settings for auditing a target's observed inputs.
     #[serde(default)]
     pub audit: Audit,
+    /// Directory exclusions for the declared results cache walk.
+    #[serde(default)]
+    pub cache: CacheSection,
     /// Where each run writes its log, `run.log`, and its report, `report.json`.
     #[serde(default)]
     pub log: LogSection,
@@ -76,6 +79,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "defaults",
     "selection",
     "audit",
+    "cache",
     "log",
     "external",
     "share",
@@ -85,6 +89,32 @@ pub const PROJECT_KEYS: &[&str] = &[
     "database",
     "step",
 ];
+
+/// `[cache]`: directory names to skip when Git ignores them in a declared input walk.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct CacheSection {
+    /// Include fastgate's built-in list of dependency, tool-cache and build directory names.
+    #[serde(default = "default_excludes")]
+    pub default_excludes: Sourced<bool>,
+    /// Extra literal directory names to skip. A tracked path or an explicit input still counts.
+    #[serde(default)]
+    #[schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}}))]
+    pub exclude: Vec<Sourced<String>>,
+}
+
+impl Default for CacheSection {
+    fn default() -> Self {
+        Self {
+            default_excludes: default_excludes(),
+            exclude: Vec::new(),
+        }
+    }
+}
+
+fn default_excludes() -> Sourced<bool> {
+    Sourced::default_value(true)
+}
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

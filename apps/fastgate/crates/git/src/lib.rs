@@ -379,6 +379,14 @@ impl Repo {
         Ok(paths)
     }
 
+    /// Whether Git ignores this literal path under the project root with the current index.
+    pub fn ignores(&self, relative: &str) -> fastgate_diag::Result<bool> {
+        // The leading ./ keeps a name starting with `:` from becoming pathspec magic.
+        let path = format!("./{}{relative}", self.prefix);
+        let ran = self.git(&["check-ignore", "-q", "--", &path], &[1])?;
+        Ok(ran.code == Some(0))
+    }
+
     /// The effective user ignore file, as selected by Git at the checkout root.
     pub fn excludes_file(&self) -> fastgate_diag::Result<Option<PathBuf>> {
         use std::os::unix::ffi::OsStrExt;

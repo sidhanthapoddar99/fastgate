@@ -50,6 +50,14 @@
         "derived": {}
       }
     },
+    "cache": {
+      "$ref": "#/$defs/CacheSection",
+      "description": "Directory exclusions for the declared results cache walk.",
+      "default": {
+        "default-excludes": true,
+        "exclude": []
+      }
+    },
     "log": {
       "$ref": "#/$defs/LogSection",
       "description": "Where each run writes its log, `run.log`, and its report, `report.json`.",
@@ -244,6 +252,33 @@
           "default": []
         }
       }
+    },
+    "CacheSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default-excludes": {
+          "type": "boolean",
+          "description": "Include fastgate's built-in list of dependency, tool-cache and build directory names.",
+          "default": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^/\\\\*?\\[\\]{}\\x00]+$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "description": "Extra literal directory names to skip. A tracked path or an explicit input still counts.",
+          "default": []
+        }
+      },
+      "description": "`[cache]`: directory names to skip when Git ignores them in a declared input walk."
     },
     "LogSection": {
       "type": "object",

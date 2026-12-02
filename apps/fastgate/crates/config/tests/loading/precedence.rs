@@ -59,6 +59,28 @@ fn a_global_value_no_layer_overrides_stands_with_its_source() {
 }
 
 #[test]
+fn project_cache_exclusions_coexist_with_global_retention() {
+    let project = format!("[cache]\ndefault-excludes = false\nexclude = [\".scratch\"]\n{TARGET}");
+    let s = Setup::new(
+        &[("fastgate.toml", &project)],
+        &[("fastgate.toml", "[cache]\nkeep-days = 7\n")],
+    );
+    let loaded = s.load(&[], &[]).expect("both cache tables load");
+    let cache = &loaded.project.cache;
+    assert!(!cache.default_excludes.value);
+    assert_eq!(cache.exclude[0].value, ".scratch");
+    let rows = fastgate_config::show::effective(&loaded);
+    let row = |key| rows.iter().find(|r| r.key == key).expect("row");
+    assert_eq!(row("cache.default-excludes").value, false);
+    let exclude = row("cache.exclude[0]");
+    assert_eq!(exclude.value, ".scratch");
+    assert_eq!(exclude.source.to_string(), "fastgate.toml:3:12");
+    assert!(loaded.tree.at(&["cache", "keep-days"]).is_none());
+    let global = fastgate_config::load_global(s.home.path()).expect("global cache loads");
+    assert_eq!(global.global.cache.keep_days.get(), 7);
+}
+
+#[test]
 fn a_bad_value_from_a_variable_names_the_variable() {
     let s = Setup::new(&[("fastgate.toml", TARGET)], &[]);
     let err = s

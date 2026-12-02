@@ -86,6 +86,28 @@ fn the_project_schema_and_the_loader_agree() {
 }
 
 #[test]
+fn the_project_schema_and_loader_expect_literal_cache_directory_names() {
+    let project = schema::project();
+    for (name, ok) in [
+        (".scratch", true),
+        ("folder with spaces", true),
+        ("", false),
+        (".", false),
+        ("..", false),
+        ("a/b", false),
+        ("a\\b", false),
+        ("a?", false),
+        ("a*", false),
+        ("[ab]", false),
+        ("{a,b}", false),
+    ] {
+        let text = format!("[cache]\nexclude = ['{name}']\n{TARGET}");
+        assert_eq!(valid(&project, &text), ok, "schema on {text}");
+        assert_eq!(loads(&[("fastgate.toml", &text)]), ok, "loader on {text}");
+    }
+}
+
+#[test]
 fn the_fragment_schema_and_the_loader_agree_on_a_part() {
     let fragment = schema::fragment();
     let main = format!("[project]\ninclude = [\"part.toml\"]\n{TARGET}");

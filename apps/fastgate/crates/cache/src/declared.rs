@@ -1,9 +1,11 @@
 //! A declared inventory comes from the changed-path selector and the tools it is run with.
 
 mod checks;
+mod excludes;
 mod explicit;
 
 pub use checks::{CheckInputs, CheckStamps};
+pub use excludes::default_excludes;
 
 use crate::{Unkeyable, inventory};
 use fastgate_observe::{
@@ -29,6 +31,8 @@ pub struct Request<'a> {
     pub tools: &'a [String],
     pub configs: &'a [PathBuf],
     pub search: &'a OsStr,
+    pub default_excludes: bool,
+    pub exclude: &'a [&'a str],
 }
 
 #[derive(Clone)]
@@ -66,15 +70,18 @@ fn collect_inputs(
         .root
         .canonicalize()
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
-    let inventory = inventory::project_paths(&root)?;
-    let mut paths = match prepare_tools {
-        Some(_) => explicit::paths(request, &root, until, inventory.clone())?,
-        None => inventory::map_paths(
-            request.compiled,
-            &request.targets,
-            std::iter::empty(),
-            inventory.clone(),
-        )?,
+    let (repo, inventory) = inventory::project_inventory(&root)?;
+    let (mut paths, stores) = match prepare_tools {
+        Some(_) => explicit::paths(request, &root, until, &repo, &inventory)?,
+        None => (
+            inventory::map_paths(
+                request.compiled,
+                &request.targets,
+                std::iter::empty(),
+                inventory.clone(),
+            )?,
+            BTreeSet::new(),
+        ),
     };
     paths.extend(
         inventory
@@ -91,6 +98,11 @@ fn collect_inputs(
     let inputs = paths
         .into_iter()
         .map(|path| (request.root.join(path), InputKind::Content))
+        .chain(
+            stores
+                .into_iter()
+                .map(|path| (request.root.join(path), InputKind::Metadata)),
+        )
         .chain(
             request
                 .configs

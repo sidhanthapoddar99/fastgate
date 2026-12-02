@@ -18,10 +18,16 @@ pub fn declared_paths(
 }
 
 pub(crate) fn project_paths(root: &Path) -> Result<Vec<String>, Unkeyable> {
+    Ok(project_inventory(root)?.1)
+}
+
+pub(crate) fn project_inventory(root: &Path) -> Result<(Repo, Vec<String>), Unkeyable> {
     let repo = Repo::open(root)
         .map_err(|_| Unkeyable("git could not identify the unit's checkout".into()))?;
-    repo.file_candidates()
-        .map_err(|_| Unkeyable("git could not list the unit's project inputs".into()))
+    let paths = repo
+        .file_candidates()
+        .map_err(|_| Unkeyable("git could not list the unit's project inputs".into()))?;
+    Ok((repo, paths))
 }
 
 pub(crate) fn map_paths(
