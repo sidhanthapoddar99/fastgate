@@ -135,6 +135,8 @@ impl Session {
         }
         let server =
             server::ensure_with_isolation(db_dir, &db.server, isolated.len(), Some(&queue.store))?;
+        #[cfg(feature = "test-fixtures")]
+        crate::test_fixture::startup_stage("admitting the database session to its queue");
         crate::gc::ended_runs(&server, &queue.store);
         let (ask, grant) =
             crate::capacity::claim(&server, request.ask, options.capacity, !isolated.is_empty())?;
@@ -205,9 +207,15 @@ impl Session {
                 "database setup is outside the run's queue scope",
             ));
         }
+        #[cfg(feature = "test-fixtures")]
+        crate::test_fixture::startup_stage(
+            "joining the server and preparing the database template",
+        );
         let server = server::join(file)?;
         let built_ms = prepare_templates(&server, db, &file.template)?;
         let pool = crate::lifecycle::pool::Worker::start(file)?;
+        #[cfg(feature = "test-fixtures")]
+        crate::test_fixture::startup_stage("launching the fixture command");
         Ok(Prepared {
             pool,
             _server: server,

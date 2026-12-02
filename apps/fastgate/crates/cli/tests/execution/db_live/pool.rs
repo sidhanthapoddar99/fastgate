@@ -1,8 +1,9 @@
 use super::*;
 use fastgate_db::RunFile;
+use fastgate_db::test_fixture::WAIT_LIMIT;
 use serde_json::Value;
 use std::path::PathBuf;
-use std::process::{Child, Output};
+use std::process::Output;
 
 mod follow_ups;
 
@@ -11,21 +12,34 @@ set -eu
 printf '%s' "$FASTGATE_DB_RUN_FILE" > run.pending
 mv run.pending run-file
 wait_for() {
-  for n in $(seq 1 1200); do
-    if [ -e "$1" ]; then return; fi
-    if [ -e finish ]; then exit 0; fi
-    sleep .025
-  done
-  exit 4
+  wait_for_marker "$1" finish
 }
 "#;
 
-const SCRIPT: &str = r#"
+const BORROW: &str = r#"
 wait_for begin
 "$1" wrap-db sh -c 'printf "%s" "$FASTGATE_DB_COPY" > case-copy'
-touch case-done
-wait_for finish
 "#;
+
+fn marker_wait_script() -> String {
+    let seconds = WAIT_LIMIT.as_secs();
+    format!(
+        r#"
+wait_for_marker() {{
+  if ! timeout --foreground {seconds}s sh -c '
+    until [ -e "$1" ]; do
+      if [ -n "$2" ] && [ -e "$2" ]; then exit 0; fi
+      sleep .025
+    done
+  ' sh "$1" "${{2:-}}"; then
+    printf 'database fixture did not reach marker %s\n' "$1" >&2
+    exit 4
+  fi
+  if [ ! -e "$1" ]; then exit 0; fi
+}}
+"#
+    )
+}
 
 #[test]
 fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
@@ -33,7 +47,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
     append_hooks(&sample);
     let mut session = Pooled::start(&sample);
     let run = session.run();
-    let name = ready(&run);
+    let name = session.ready(&run);
     assert_eq!(ready_copies(&run), std::slice::from_ref(&name));
     assert_eq!(
         run.management(0)
@@ -46,10 +60,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
         vec![vec![Some("f".into()), Some("f".into())]],
     );
     session.release("begin");
-    until(
-        || "the pooled case did not finish".into(),
-        || session.root.join("case-done").exists(),
-    );
+    session.wait_for("case-done");
     assert_eq!(
         std::fs::read_to_string(session.root.join("case-copy")).unwrap(),
         name
@@ -59,19 +70,11 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
     let record = case_record(&run);
     assert_eq!(record["copy_timings"]["pool_hit"], true, "{record}");
     assert_eq!(record["drop_deferred"], true, "{record}");
-    until(
-        || "the copy did not retire while the session was still running".into(),
-        || !copy_present(&run, &name),
+    session.starter().wait_for_state(
+        "the copy to retire while the session is still running",
+        || (!copy_present(&run, &name)).then_some(()),
     );
-    assert!(
-        session
-            .child
-            .as_mut()
-            .unwrap()
-            .try_wait()
-            .unwrap()
-            .is_none()
-    );
+    assert!(session.starter().running());
     session.release("finish");
     let output = session.finish();
     assert!(
@@ -85,9 +88,9 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
 #[test]
 fn ownership_mismatch_never_reaches_the_case_or_drops_the_copy() {
     let (sample, _fixture) = database_sample();
-    let session = Pooled::start(&sample);
+    let mut session = Pooled::with_script(&sample, "1", "1", &[], BORROW);
     let run = session.run();
-    let name = ready(&run);
+    let name = session.ready(&run);
     run.management(0)
         .unwrap()
         .execute(&format!(
@@ -97,13 +100,16 @@ fn ownership_mismatch_never_reaches_the_case_or_drops_the_copy() {
         .unwrap();
     session.release("begin");
     let output = session.finish();
+    assert!(
+        !sample.dir.path().join("case-copy").exists(),
+        "the unauthorized borrower ran after its ownership marker was removed"
+    );
     assert_eq!(
         output.status.code(),
         Some(3),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!sample.dir.path().join("case-copy").exists());
     assert!(
         copy_present(&run, &name),
         "the changed marker did not authorize a drop"
@@ -125,13 +131,19 @@ before-drop = {{ command = ["touch", "before-drop"] }}"#
 }
 
 struct Pooled {
-    child: Option<Child>,
+    child: Option<Starter>,
     root: PathBuf,
 }
 
 impl Pooled {
     fn start(sample: &Sample) -> Self {
-        Self::with_script(sample, "1", "1", &[], SCRIPT)
+        Self::with_script(
+            sample,
+            "1",
+            "1",
+            &[],
+            &format!("{BORROW}\ntouch case-done\nwait_for finish"),
+        )
     }
 
     fn with_script(
@@ -141,8 +153,9 @@ impl Pooled {
         extra: &[&str],
         script: &str,
     ) -> Self {
-        let child = sample
-            .command()
+        let mut command = sample.command();
+        let script = format!("{}\n{CONTROLS}\n{script}", marker_wait_script());
+        command
             .env("DOCKER_HOST", docker_host())
             .args([
                 "db",
@@ -160,63 +173,47 @@ impl Pooled {
                 "--",
                 "sh",
                 "-c",
-                &format!("{CONTROLS}\n{script}"),
+                &script,
                 "sh",
                 env!("CARGO_BIN_EXE_fastgate"),
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start the pooled test session");
+            ]);
         Self {
-            child: Some(child),
+            child: Some(Starter::spawn(&mut command, sample.dir.path())),
             root: sample.dir.path().to_owned(),
         }
     }
 
-    fn run(&self) -> RunFile {
+    fn run(&mut self) -> RunFile {
         let pointer = self.root.join("run-file");
-        until(|| "the pool did not start".into(), || pointer.exists());
+        self.starter()
+            .wait_for(&pointer, "the pooled session to publish its run file");
         RunFile::read(Path::new(&std::fs::read_to_string(pointer).unwrap())).unwrap()
+    }
+
+    fn starter(&mut self) -> &mut Starter {
+        self.child.as_mut().unwrap()
     }
 
     fn release(&self, mark: &str) {
         std::fs::write(self.root.join(mark), "").unwrap();
     }
 
-    fn wait_for(&self, mark: &str) {
-        until(
-            || format!("the pooled fixture never wrote {mark}"),
-            || self.root.join(mark).is_file(),
-        );
+    fn wait_for(&mut self, mark: &str) {
+        let path = self.root.join(mark);
+        self.starter()
+            .wait_for(&path, &format!("the pooled session to write {mark}"));
+    }
+
+    fn ready(&mut self, run: &RunFile) -> String {
+        self.starter()
+            .wait_for_state("the pool to publish a ready copy", || {
+                ready_copies(run).into_iter().next()
+            })
     }
 
     fn finish(mut self) -> Output {
-        self.child.take().unwrap().wait_with_output().unwrap()
+        self.child.take().unwrap().finish()
     }
-}
-
-impl Drop for Pooled {
-    fn drop(&mut self) {
-        if let Some(child) = self.child.take() {
-            for mark in ["begin", "finish", "drop-release", "case-release"] {
-                self.release(mark);
-            }
-            let _ = child.wait_with_output();
-        }
-    }
-}
-
-fn ready(run: &RunFile) -> String {
-    let mut name = None;
-    until(
-        || "the pool did not refill".into(),
-        || {
-            name = ready_copies(run).into_iter().next();
-            name.is_some()
-        },
-    );
-    name.unwrap()
 }
 
 fn ready_copies(run: &RunFile) -> Vec<String> {

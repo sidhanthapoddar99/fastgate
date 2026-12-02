@@ -4,12 +4,11 @@
 //! own and stops its server at the end.
 
 use crate::common::Sample;
-use fastgate_db::test_fixture::Fixture;
+use fastgate_db::test_fixture::{Fixture, Starter, wait_until};
 use fastgate_queue::{RunId, Store, TreeState};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod pool;
 
@@ -107,7 +106,8 @@ fn a_database_session_clears_ambient_connections_before_each_launch_mode() {
 }
 
 fn database_sample() -> (Sample, Fixture) {
-    let fixture = Fixture::new().expect("own the Docker fixture");
+    let fixture =
+        Fixture::new().unwrap_or_else(|e| panic!("could not run the database fixture: {e}"));
     let s = Sample::with_home(tempfile::tempdir_in(fixture.path()).expect("fixture home"));
     let home = s.home.path().join("fastgate");
     let _ = fastgate_home::atomic::create_dir(&home).unwrap();
@@ -126,14 +126,6 @@ fn store(s: &Sample) -> Store {
     Store::at(&s.runtime().join("fastgate/queue"))
         .and_then(Store::routed)
         .expect("private queue")
-}
-
-fn until(stage: impl Fn() -> String, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready() {
-        assert!(Instant::now() < deadline, "{}", stage());
-        std::thread::sleep(Duration::from_millis(25));
-    }
 }
 
 fn collect(s: &Sample, host: &str) -> serde_json::Value {
@@ -163,22 +155,17 @@ fn a_killed_starter_leaves_template_setup_in_the_admitted_tree() {
         "touch setup.ready; until test -e setup.release; do sleep .05; done\n",
     )
     .unwrap();
-    let mut starter = sample
-        .command()
+    let mut command = sample.command();
+    command
         .env("DOCKER_HOST", &host)
-        .args(["db", "session", "d", "--", "true"])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    until(
-        || "setup did not start".into(),
-        || dir.join("setup.ready").is_file(),
-    );
+        .args(["db", "session", "d", "--", "true"]);
+    let mut starter = Starter::spawn(&mut command, dir);
+    starter.wait_for(&dir.join("setup.ready"), "the template setup to start");
     let queue = store(&sample);
     let scan = queue.scan().unwrap();
     let run = scan.leases[0].lease.run().clone();
-    starter.kill().unwrap();
-    starter.wait().unwrap();
+    starter.child.kill().unwrap();
+    starter.child.wait().unwrap();
     assert_eq!(queue.tree(&run).unwrap(), TreeState::Running);
     assert_eq!(
         collect(&sample, &host)["stopped_servers"],
@@ -213,34 +200,27 @@ fn a_wrappers_live_descendant_keeps_its_copy_until_the_run_retires() {
         touch wrapper.done
         until test -e borrower.done; do sleep .05; done
     "#;
-    let mut starter = sample
-        .command()
-        .env("DOCKER_HOST", &host)
-        .args([
-            "db",
-            "session",
-            "d",
-            "--",
-            "sh",
-            "-c",
-            script,
-            "sh",
-            env!("CARGO_BIN_EXE_fastgate"),
-        ])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    until(
-        || "wrapper did not return".into(),
-        || dir.join("wrapper.done").is_file(),
-    );
+    let mut command = sample.command();
+    command.env("DOCKER_HOST", &host).args([
+        "db",
+        "session",
+        "d",
+        "--",
+        "sh",
+        "-c",
+        script,
+        "sh",
+        env!("CARGO_BIN_EXE_fastgate"),
+    ]);
+    let mut starter = Starter::spawn(&mut command, dir);
+    starter.wait_for(&dir.join("wrapper.done"), "the case wrapper to return");
     let run_path = std::fs::read_to_string(dir.join("run-path")).unwrap();
     let run = fastgate_db::RunFile::read(Path::new(&run_path)).unwrap();
     let copy = std::fs::read_to_string(dir.join("copy-name")).unwrap();
     let lease = fastgate_db::lease::Lease::path(&run.cases_dir, &copy);
     assert!(lease.is_file(), "the live descendant retains its lease");
     std::fs::write(dir.join("borrower.release"), "").unwrap();
-    let _ = starter.wait().unwrap();
+    let _ = starter.finish();
     assert!(!lease.exists(), "the retired session collected the copy");
 }
 
@@ -248,30 +228,11 @@ fn a_wrappers_live_descendant_keeps_its_copy_until_the_run_retires() {
 fn gc_keeps_a_copy_used_by_a_tree_that_cleared_its_environment() {
     let (s, _fixture) = database_sample();
     let host = docker_host();
-    let me = env!("CARGO_BIN_EXE_fastgate");
-    let script = r#"set -eu
-        "$1" db copy > /dev/null
-        cat "$FASTGATE_DB_RUN_FILE" > "$2/run.json.tmp"
-        mv "$2/run.json.tmp" "$2/run.json"
-        exec env -i PATH="$PATH" sh -c 'touch "$1/ready"; until test -e "$1/release"; do sleep .05; done' sh "$2"
-    "#;
-    let mut starter = s
-        .command()
-        .env("DOCKER_HOST", &host)
-        .args(["db", "session", "d", "--", "sh", "-c", script, "sh", me])
-        .arg(s.dir.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("session");
     let dir = s.dir.path();
-    until(
-        || "database copy borrower did not start".into(),
-        || dir.join("ready").is_file(),
-    );
-    let run = fastgate_db::RunFile::read(&dir.join("run.json")).expect("session run");
-    starter.kill().expect("kill the session starter");
-    starter.wait().expect("reap starter");
+    let mut starter = start_copy_borrower(&s, &host);
+    let run = borrower_ready(&mut starter, dir);
+    starter.child.kill().expect("kill the session starter");
+    starter.child.wait().expect("reap starter");
     let queue = store(&s);
     assert_eq!(
         queue.tree(&run.queue_run).expect("tree"),
@@ -289,8 +250,57 @@ fn gc_keeps_a_copy_used_by_a_tree_that_cleared_its_environment() {
     assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Unknown);
 }
 
+fn start_copy_borrower(s: &Sample, host: &str) -> Starter {
+    let me = env!("CARGO_BIN_EXE_fastgate");
+    let script = r#"set -eu
+        "$1" db copy > /dev/null
+        cat "$FASTGATE_DB_RUN_FILE" > "$2/run.json.tmp"
+        mv "$2/run.json.tmp" "$2/run.json"
+        exec env -i PATH="$PATH" sh -c 'touch "$1/ready"; until test -e "$1/release"; do sleep .05; done' sh "$2"
+    "#;
+    Starter::spawn(
+        s.command()
+            .env("DOCKER_HOST", host)
+            .args(["db", "session", "d", "--", "sh", "-c", script, "sh", me])
+            .arg(s.dir.path()),
+        s.dir.path(),
+    )
+}
+
+fn borrower_ready(starter: &mut Starter, dir: &Path) -> fastgate_db::RunFile {
+    starter.wait_for(
+        &dir.join("ready"),
+        "the database copy borrower to signal readiness",
+    );
+    fastgate_db::RunFile::read(&dir.join("run.json")).expect("session run")
+}
+
+#[test]
+fn a_panicking_borrower_fixture_reaps_its_starter_and_retires_its_scope() {
+    use rustix::io::Errno;
+    use rustix::process::{Pid, WaitOptions, waitpid};
+
+    let (s, _fixture) = database_sample();
+    let mut starter = start_copy_borrower(&s, &docker_host());
+    let run = borrower_ready(&mut starter, s.dir.path());
+    let queue = store(&s);
+    assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Running);
+    let pid = Pid::from_child(&starter.child);
+    let result = std::panic::catch_unwind(move || {
+        let _owned_starter = starter;
+        panic!("exercise fixture cleanup during unwinding");
+    });
+    assert!(result.is_err());
+    assert_eq!(
+        waitpid(Some(pid), WaitOptions::NOHANG).unwrap_err(),
+        Errno::CHILD
+    );
+    assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Exited);
+}
+
 fn wait_for_retirement(queue: &Store, run: &RunId) {
-    until(
+    wait_until(
+        || (queue.settle_retained_tree(run).expect("tree") == TreeState::Exited).then_some(()),
         || {
             format!(
                 "run {run} never reached verified retirement: {:?}, {:?}",
@@ -298,7 +308,6 @@ fn wait_for_retirement(queue: &Store, run: &RunId) {
                 queue.launch_record(run)
             )
         },
-        || queue.settle_retained_tree(run).expect("tree") == TreeState::Exited,
     );
 }
 
@@ -318,19 +327,10 @@ fn expire_ordinary_retirement(queue: &Store, run: &RunId) {
     assert!(!retired.exists(), "the normal retirement archive expired");
 }
 
-fn tracked_run(path: &Path, child: &mut std::process::Child) -> RunId {
-    let log = path.with_file_name("parent.stderr");
-    until(
-        || format!("{} did not appear", path.display()),
-        || {
-            if let Some(status) = child.try_wait().expect("parent status") {
-                panic!(
-                    "parent exited with {status}: {}",
-                    std::fs::read_to_string(&log).unwrap_or_default()
-                );
-            }
-            path.exists()
-        },
+fn tracked_run(path: &Path, starter: &mut Starter) -> RunId {
+    starter.wait_for(
+        path,
+        &format!("the tracked database run to publish {}", path.display()),
     );
     let value = std::fs::read_to_string(path).expect("run ID");
     RunId::new(value.trim()).expect("tracked run ID")
@@ -354,8 +354,9 @@ fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one()
     let text = std::fs::read_to_string(&config).expect("configuration");
     std::fs::write(config, text.replace("512MiB", "2GiB")).expect("room for the parent");
     let parent = RunId::new("parent-db").expect("parent id");
-    let mut parent_process = s
-        .command()
+    let dir = s.dir.path();
+    let mut command = s.command();
+    command
         .env("DOCKER_HOST", &host)
         .args([
             "queue",
@@ -373,12 +374,8 @@ fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one()
             "sh",
             me,
         ])
-        .arg(s.dir.path())
-        .stdout(Stdio::null())
-        .stderr(std::fs::File::create(s.dir.path().join("parent.stderr")).expect("parent stderr"))
-        .spawn()
-        .expect("parent");
-    let dir = s.dir.path();
+        .arg(dir);
+    let mut parent_process = Starter::spawn(&mut command, dir);
     let first = tracked_run(&dir.join("run-1"), &mut parent_process);
     let queue = store(&s);
     assert_nested_charge(&queue, &parent, &first);
@@ -392,7 +389,7 @@ fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one()
     );
     assert_nested_charge(&queue, &parent, &second);
     queue.cancel(&parent).expect("cancel parent");
-    assert!(!parent_process.wait().expect("parent ends").success());
+    assert!(!parent_process.finish().status.success());
     assert_eq!(queue.tree(&second).expect("second tree"), TreeState::Exited);
     collect(&s, &host);
 }

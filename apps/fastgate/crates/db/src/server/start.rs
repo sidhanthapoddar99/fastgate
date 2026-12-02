@@ -51,6 +51,10 @@ fn start_with_setup(
     };
     let outcome = (|| {
         start_shards(db_dir, &tag, spec, &password, &mut record)?;
+        #[cfg(feature = "test-fixtures")]
+        crate::test_fixture::startup_stage(
+            "waiting for PostgreSQL to answer and initializing the broker",
+        );
         let deadline = Instant::now() + READY_WAIT;
         for shard in &record.shards {
             wait_ready(shard, &password, deadline)?;
@@ -84,7 +88,11 @@ fn start_shards(
     password: &str,
     record: &mut Record,
 ) -> fastgate_diag::Result<()> {
+    #[cfg(feature = "test-fixtures")]
+    crate::test_fixture::startup_stage("admitting Docker memory");
     let _admission = docker::reserve_memory(&spec.memory, spec.shards)?;
+    #[cfg(feature = "test-fixtures")]
+    crate::test_fixture::startup_stage("starting the Docker containers");
     for index in 0..spec.shards {
         let name = format!(
             "{}{tag}-{}-{index}",

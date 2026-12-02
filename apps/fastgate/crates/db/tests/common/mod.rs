@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use fastgate_db::gc::{self, Stop};
+use fastgate_db::test_fixture::wait_until;
 use fastgate_db::wire::{Conn, Endpoint, Target};
 use fastgate_db::{Database, Session, SessionOptions};
 use fastgate_queue::machine::Machine;
@@ -14,7 +15,7 @@ use fastgate_queue::{
     Ask, Cap, Class, Lease, Limits, Priority, Queue, Request, RunId, Store, Wait,
 };
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The enclosing CTL job owns the test binary, not the private fixture queue.
 /// Enter the same explicit fixture mode as the CLI integration tests before admitting children.
@@ -23,7 +24,8 @@ pub fn in_fixture_queue(case: &str) -> bool {
     if std::env::var(CHILD).as_deref() == Ok(case) {
         return true;
     }
-    let fixture = fastgate_db::test_fixture::Fixture::new().expect("own the Docker fixture");
+    let fixture = fastgate_db::test_fixture::Fixture::new()
+        .unwrap_or_else(|e| panic!("could not run the database fixture: {e}"));
     let runtime = fixture.path().join("runtime");
     std::fs::create_dir(&runtime).expect("fixture runtime");
     let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
@@ -165,11 +167,24 @@ pub fn connect(url: &str) -> Conn {
     .expect("connects")
 }
 
-/// Wait up to a minute for `path` to exist.
+/// Wait for a process on the other side of a fixture barrier to publish its marker.
 pub fn wait_for(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !path.exists() {
-        assert!(Instant::now() < deadline, "{} never came", path.display());
-        std::thread::sleep(Duration::from_millis(50));
+    wait_until(
+        || path.is_file().then_some(()),
+        || {
+            format!(
+                "could not run the database fixture while waiting for {}",
+                path.display()
+            )
+        },
+    );
+}
+
+pub fn hold_case(marks: &Path) {
+    if marks.join("hold").is_file() {
+        let pending = marks.join("running.tmp");
+        std::fs::write(&pending, std::process::id().to_string()).expect("record the child");
+        std::fs::rename(pending, marks.join("running")).expect("publish the running child");
+        wait_for(&marks.join("release"));
     }
 }

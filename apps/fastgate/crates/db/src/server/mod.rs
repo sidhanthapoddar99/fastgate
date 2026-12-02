@@ -221,8 +221,12 @@ pub(crate) fn ensure_with_isolation(
         })?;
     let mut layout = spec.layout();
     layout.push(format!("isolated-shards={isolated}"));
+    #[cfg(feature = "test-fixtures")]
+    crate::test_fixture::startup_stage("resolving the Docker image");
     let image_id = docker::image_id(&spec.image)?;
     let identity = Identity::new(&image_id, &spec.initdb_args, &spec.all_settings(), &layout);
+    #[cfg(feature = "test-fixtures")]
+    crate::test_fixture::startup_stage("finding or locking the test server");
     ensure_running(db_dir, &spec, identity, &image_id, queue)
 }
 
