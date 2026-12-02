@@ -122,8 +122,9 @@ An older target marker may show only its hash.
 
 `fast-gate cache prune` previews what can be removed. Add `--apply` to
 remove those entries. By default it covers every project in the home.
-A completed `fast-gate run` also applies retention to its own project.
-Pruning keeps disable markers and skips active run folders.
+A completed `fast-gate run` with selected work gives retention a 75 ms
+budget for its project, at most once an hour. Run `cache prune --apply`
+for a full sweep. Pruning keeps disable markers and skips active run folders.
 
 Set the limits in `config.toml` in the fast-gate home. These are the defaults.
 

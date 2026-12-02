@@ -244,6 +244,7 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
     let entry = f.results.entry(&key);
     let receipt = Receipt {
         saved: SystemTime::now(),
+        reset: None,
         run_id: "verified-pass".into(),
         selector: key.clone(),
         inputs: vec![],
@@ -277,30 +278,64 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
 
 #[test]
 fn enabling_requires_a_new_pass_for_the_target() {
-    use crate::maintenance::{Enable, enable};
-
     let f = Fixture::new();
     let key = f.selector("tool", "value");
-    let receipt = Receipt {
-        saved: SystemTime::now() - Duration::from_secs(1),
-        run_id: "disputed".into(),
-        selector: key.clone(),
-        inputs: vec![],
-    };
-    fs::write(f.results.entry(&key), serde_json::to_vec(&receipt).unwrap()).unwrap();
-    assert!(matches!(
+    let lookup = || {
         f.results
-            .lookup_verified("t", &key, SampleRate(0), |_| true),
-        Lookup::Hit(_)
-    ));
-    f.results.disable("t", "sampled verdict disagreed").unwrap();
-    assert!(matches!(
-        enable(&f.home, &f.project, "t").unwrap(),
-        Enable::Cleared { .. }
-    ));
+            .lookup_verified("t", &key, SampleRate(0), |_| true)
+    };
+
+    remember_fixture(&f, &key, "disputed");
+    let legacy: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.results.entry(&key)).unwrap()).unwrap();
+    assert!(legacy.get("reset").is_none());
+    assert!(matches!(lookup(), Lookup::Hit(id) if id == "disputed"));
+
+    reenable(&f);
+    assert!(matches!(lookup(), Lookup::Miss(_)));
+    remember_fixture(&f, &key, "fresh");
+    let generation = reset_generation(&f.results.disabled("t")).unwrap();
+    assert!(generation.is_some());
+    assert_eq!(f.results.receipt(&key).unwrap().reset, generation);
+    assert!(matches!(lookup(), Lookup::Hit(id) if id == "fresh"));
+}
+
+#[test]
+fn enabling_again_invalidates_a_receipt_while_its_inputs_are_being_checked() {
+    let f = Fixture::new();
+    let key = f.selector("tool", "value");
+    reenable(&f);
+    remember_fixture(&f, &key, "first-reset");
+    let raced = f.results.lookup_verified("t", &key, SampleRate(0), |_| {
+        reenable(&f);
+        true
+    });
+    assert!(matches!(raced, Lookup::Miss(_)));
     assert!(matches!(
         f.results
             .lookup_verified("t", &key, SampleRate(0), |_| true),
         Lookup::Miss(_)
+    ));
+}
+
+fn remember_fixture(f: &Fixture, key: &str, id: &str) {
+    let input: InputStamp = serde_json::from_value(serde_json::json!({
+        "path": "fixture",
+        "kind": "content",
+        "digest": vec![0; 32],
+    }))
+    .unwrap();
+    f.results
+        .remember(f.root.path(), "t", key, id, vec![input])
+        .unwrap();
+}
+
+fn reenable(f: &Fixture) {
+    use crate::maintenance::{Enable, enable};
+
+    f.results.disable("t", "sampled verdict disagreed").unwrap();
+    assert!(matches!(
+        enable(&f.home, &f.project, "t").unwrap(),
+        Enable::Cleared { .. }
     ));
 }

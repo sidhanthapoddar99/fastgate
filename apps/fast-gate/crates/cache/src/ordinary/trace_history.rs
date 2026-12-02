@@ -58,7 +58,7 @@ impl TraceHistory {
         let _ = with_ordinary(
             &self.path,
             FlockOperation::NonBlockingLockExclusive,
-            |path| {
+            |path| -> io::Result<()> {
                 let _legacy = legacy_trace_lock(path)?;
                 let mut entries = read(path);
                 if entries.len() == WINDOW {

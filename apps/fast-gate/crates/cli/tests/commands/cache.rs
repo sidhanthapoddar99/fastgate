@@ -1,4 +1,4 @@
-use crate::common::{Sample, code, stdout};
+use crate::common::{LIGHT_JOBS, Sample, code, git, stdout};
 use fast_gate_cache::{maintenance, ordinary::Results};
 use fast_gate_home::{Area, CacheShare, Home, Located, ProjectId, Source};
 use std::fs::{self, File};
@@ -160,12 +160,33 @@ fn cache_prune_defaults_to_preview_and_removes_only_eligible_files() {
 }
 
 #[test]
-fn finishing_run_applies_the_projects_retention() {
+fn finishing_run_applies_retention_once_during_the_cooldown() {
     let f = Fixture::new();
     f.limits();
     let old = f.ordinary().join(format!("trace-gap-{}", "a".repeat(64)));
     fs::write(&old, b"incomplete").unwrap();
-    let out = f.sample.run(&["run", "t", "--json"]);
+    let out = f.sample.run_env(&["run", "t", "--json"], &[LIGHT_JOBS]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert!(!old.exists());
+    fs::write(&old, b"incomplete").unwrap();
+    let out = f.sample.run_env(&["run", "t", "--json"], &[LIGHT_JOBS]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert!(old.exists());
+}
+
+#[test]
+fn an_ignored_selection_does_not_prune() {
+    let f = Fixture::new();
+    f.limits();
+    let config = f.sample.dir.path().join("fast-gate.toml");
+    let rules = "\n[[rule]]\npaths = [\"**/*.md\"]\nignore = true\n";
+    fs::write(&config, fs::read_to_string(&config).unwrap() + rules).unwrap();
+    git(f.sample.dir.path(), &["commit", "-qam", "ignore Markdown"]);
+    let old = f.ordinary().join(format!("trace-gap-{}", "a".repeat(64)));
+    fs::write(&old, b"incomplete").unwrap();
+    fs::write(f.sample.dir.path().join("notes.md"), "ignored").unwrap();
+    let (report, out) = f.sample.json(&["run", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert_eq!(report["no_work"], "every_change_ignored");
+    assert!(old.exists());
 }

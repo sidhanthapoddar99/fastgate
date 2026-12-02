@@ -1,12 +1,15 @@
 //! Passes from ordinary guarded execution. A recipe selects one prior observation set.
 
-use crate::maintenance::{ORDINARY, record_disable, reset_time, target_marker, write_ordinary};
+use crate::maintenance::{
+    ORDINARY, record_disable, reset_generation, target_marker, with_ordinary, write_ordinary,
+};
 use crate::{Unkeyable, engine_digest, key::feed};
-use fast_gate_home::{CacheShare, Home, ProjectId, entry_dir, regular};
+use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 use fast_gate_observe::{
     ordinary::{InputStamp, refresh_inputs_at},
     probe,
 };
+use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
@@ -43,6 +46,8 @@ struct Receipt {
     selector: String,
     run_id: String,
     saved: SystemTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reset: Option<Vec<u8>>,
     inputs: Vec<InputStamp>,
 }
 
@@ -198,15 +203,21 @@ impl Results {
         if !verify(receipt.inputs) {
             return Lookup::Miss("a recorded input changed or could not be rechecked");
         }
-        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
-            return Lookup::Disabled;
-        }
-        match reset_time(&self.disabled(target)) {
-            Ok(Some(reset)) if receipt.saved <= reset => {
-                return Lookup::Miss("the previous pass predates re-enabling this target");
-            }
-            Err(_) => return Lookup::Miss("the target's reset record could not be read"),
-            _ => {}
+        let state = with_ordinary(
+            &self.disabled(target),
+            FlockOperation::NonBlockingLockShared,
+            |marker| match enabled_generation(marker) {
+                Ok(reset) if reset == receipt.reset => Ok(()),
+                Ok(_) => Err(Lookup::Miss(
+                    "the previous pass predates re-enabling this target",
+                )),
+                Err(why) => Err(why),
+            },
+        );
+        match state {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => return why,
+            Err(_) => return Lookup::Miss("the target's cache state could not be locked"),
         }
         if sample.choose() {
             Lookup::Sample(receipt.run_id)
@@ -246,9 +257,6 @@ impl Results {
         run_id: &str,
         inputs: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
-        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
-            return Err(Unkeyable("the target's results cache is disabled".into()));
-        }
         if inputs.is_empty() {
             return Err(Unkeyable("the trace contained no inputs".into()));
         }
@@ -257,20 +265,25 @@ impl Results {
             .into_iter()
             .map(|input| input.relative_to(root).relative_to(&physical))
             .collect();
-        let data = serde_json::to_vec(&Receipt {
-            selector: selector.into(),
-            run_id: run_id.into(),
-            saved: SystemTime::now().max(UNIX_EPOCH),
-            inputs,
+        let marker = self.disabled(target);
+        with_ordinary(&self.entry(selector), FlockOperation::LockShared, |path| {
+            let marker = path.with_file_name(marker.file_name().expect("target marker name"));
+            let reset = enabled_generation(&marker).map_err(|why| match why {
+                Lookup::Disabled => Unkeyable("the target's results cache is disabled".into()),
+                _ => Unkeyable("the target's reset record could not be read".into()),
+            })?;
+            publish(
+                path,
+                Receipt {
+                    selector: selector.into(),
+                    run_id: run_id.into(),
+                    saved: SystemTime::now().max(UNIX_EPOCH),
+                    reset,
+                    inputs,
+                },
+            )
         })
-        .map_err(unavailable)?;
-        if data.len() > MAX_ENTRY {
-            return Err(Unkeyable(
-                "the observed inputs exceeded the entry limit".into(),
-            ));
-        }
-        write_ordinary(&self.entry(selector), &data).map_err(unavailable)?;
-        Ok(())
+        .map_err(unavailable)?
     }
 
     pub fn disable(&self, target: &str, reason: &str) -> Result<(), Unkeyable> {
@@ -288,6 +301,25 @@ impl Results {
     fn disabled(&self, target: &str) -> PathBuf {
         target_marker(&self.folder, target)
     }
+}
+
+fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Lookup> {
+    if !matches!(regular::open(marker), Ok(None)) {
+        return Err(Lookup::Disabled);
+    }
+    reset_generation(marker)
+        .map_err(|_| Lookup::Miss("the target's reset record could not be read"))
+}
+
+fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
+    let data = serde_json::to_vec(&receipt).map_err(unavailable)?;
+    if data.len() > MAX_ENTRY {
+        return Err(Unkeyable(
+            "the observed inputs exceeded the entry limit".into(),
+        ));
+    }
+    let _ = atomic::write(path, &data).map_err(unavailable)?;
+    Ok(())
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {

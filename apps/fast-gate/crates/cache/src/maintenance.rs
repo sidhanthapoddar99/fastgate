@@ -1,13 +1,16 @@
 //! Inspect and retire only artifacts whose format and ownership fast-gate knows.
 
+mod automatic;
 mod disabled;
 mod fs;
 mod passes;
 mod runs;
 
+use automatic::Mode;
+pub use automatic::prune_automatically;
+pub(crate) use disabled::target_marker;
 pub use disabled::{Disable, Enable, record_disable, reset_generation};
-pub(crate) use disabled::{reset_time, target_marker};
-pub use runs::RunActivity;
+pub use runs::{PRUNING_RUN_PREFIX, RunActivity};
 
 use fast_gate_home::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId, atomic, regular};
 use fs::Folder;
@@ -18,14 +21,14 @@ pub(crate) fn write_ordinary(path: &Path, bytes: &[u8]) -> io::Result<()> {
     with_ordinary(path, rustix::fs::FlockOperation::LockShared, |path| {
         let _ = atomic::write(path, bytes).map_err(io::Error::other)?;
         Ok(())
-    })
+    })?
 }
 
-pub(crate) fn with_ordinary(
+pub(crate) fn with_ordinary<T>(
     path: &Path,
     mode: rustix::fs::FlockOperation,
-    update: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<()> {
+    update: impl FnOnce(&Path) -> T,
+) -> io::Result<T> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let folder = Folder::open(folder)?.ok_or(io::ErrorKind::NotFound)?;
     if !folder.lock(mode)? {
@@ -34,7 +37,8 @@ pub(crate) fn with_ordinary(
     let path = folder
         .path()
         .join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    update(&path)
+    let _lock = folder.locked();
+    Ok(update(&path))
 }
 
 pub(crate) const ORDINARY: &str = "ordinary-v2";
@@ -101,22 +105,44 @@ pub fn prune(
     now: SystemTime,
 ) -> io::Result<BTreeMap<String, Pruned>> {
     let queue = home.path(Area::Queue);
+    let mode = if apply { Mode::Apply } else { Mode::Preview };
     projects(home, project)?
         .into_iter()
         .map(|(id, dirs)| {
-            let mut pruned = Pruned::default();
-            passes::prune(dirs.cache.as_ref(), policy, apply, &mut pruned)?;
-            runs::prune(
-                dirs.runs.as_ref(),
-                policy.keep_days,
-                apply,
-                now,
-                &mut pruned,
-                || runs::queue_idle(&queue, &id),
-            )?;
+            let pruned = prune_project(&dirs, &queue, &id, policy, mode, now)?;
             Ok((id, pruned))
         })
         .collect()
+}
+
+fn prune_project(
+    dirs: &Dirs,
+    queue: &Path,
+    id: &str,
+    policy: Policy,
+    mode: Mode,
+    now: SystemTime,
+) -> io::Result<Pruned> {
+    let mut pruned = Pruned::default();
+    passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
+    runs::prune(
+        dirs.runs.as_ref(),
+        policy.keep_days,
+        mode,
+        now,
+        &mut pruned,
+        || {
+            if let Mode::Automatic(until) = mode {
+                // Only the read-only queue scan can continue after the caller's deadline.
+                let queue = queue.to_owned();
+                let id = id.to_owned();
+                fast_gate_observe::probe::within(until, move || runs::queue_idle(&queue, &id))
+            } else {
+                Ok(runs::queue_idle(queue, id))
+            }
+        },
+    )?;
+    Ok(pruned)
 }
 
 fn projects(home: &Home, selected: Option<&ProjectId>) -> io::Result<BTreeMap<String, Dirs>> {

@@ -117,7 +117,8 @@ pub fn main() -> std::process::ExitCode {
             code
         }
     };
-    if let Some(activity) = cache_activity.into_inner()
+    if matches!(exit, 0 | 1)
+        && let Some(activity) = cache_activity.into_inner()
         && let Err(error) = activity.finish()
     {
         let warning = Diagnostic::warning(

@@ -76,13 +76,6 @@ pub fn reset_generation(path: &Path) -> io::Result<Option<Vec<u8>>> {
     regular::read(&reset_path(path)?, LIMIT).map_err(read_error)
 }
 
-pub(crate) fn reset_time(path: &Path) -> io::Result<Option<std::time::SystemTime>> {
-    regular::open(&reset_path(path)?)
-        .map_err(read_error)?
-        .map(|file| file.metadata()?.modified())
-        .transpose()
-}
-
 pub(super) fn list(cache: Option<&Folder>) -> io::Result<Vec<Disable>> {
     let Some(cache) = cache else {
         return Ok(Vec::new());

@@ -1,11 +1,13 @@
 //! Pin home directories so enumeration and deletion never traverse a link or a mount.
 
+use fast_gate_home::flock::FileLock;
 use rustix::fd::{AsFd, AsRawFd, OwnedFd};
 use rustix::fs::{
     self, AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, ResolveFlags, Stat,
 };
 use rustix::io::Errno;
 use std::ffi::{CStr, CString};
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -48,12 +50,29 @@ impl Folder {
         }
     }
 
+    pub(super) fn control_file(&self, name: &str) -> io::Result<File> {
+        let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let fd = fs::openat2(self, name, flags, Mode::RUSR | Mode::WUSR, INSIDE)?;
+        let file = File::from(fd);
+        if file.metadata()?.is_file() {
+            Ok(file)
+        } else {
+            Err(io::Error::other(
+                "the maintenance stamp is not a regular file",
+            ))
+        }
+    }
+
     pub(super) fn lock(&self, mode: FlockOperation) -> io::Result<bool> {
         match fs::flock(self, mode) {
             Ok(()) => Ok(true),
             Err(Errno::WOULDBLOCK) => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+
+    pub(super) fn locked(self) -> FileLock {
+        FileLock::from_locked(File::from(self.0))
     }
 
     pub(super) fn path(&self) -> PathBuf {

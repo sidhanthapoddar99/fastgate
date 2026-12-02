@@ -190,16 +190,18 @@ impl Activity {
         Ok(Self { home: home.clone(), project: project.clone(), live, automatic })
     }
 
-    pub(crate) fn finish(self) -> Result<(), String> {
+    pub(crate) fn finish(self) -> io::Result<()> {
         let Self { home, project, live, automatic } = self;
         drop(live);
-        if automatic {
-            let global = fast_gate_config::load_global(home.root()).map_err(|errors| {
-                errors.into_iter().map(|error| error.cause).collect::<Vec<_>>().join(", ")
-            })?;
-            maintenance::prune(&home, Some(&project), policy(&global), true, SystemTime::now())
-                .map_err(|error| error.to_string())?;
+        if !automatic {
+            return Ok(());
         }
-        Ok(())
+        let root = home.root().to_owned();
+        maintenance::prune_automatically(&home, &project, move || {
+            let global = fast_gate_config::load_global(&root).map_err(|errors| {
+                io::Error::other(errors.into_iter().map(|error| error.cause).collect::<Vec<_>>().join(", "))
+            })?;
+            Ok(policy(&global))
+        })
     }
 }

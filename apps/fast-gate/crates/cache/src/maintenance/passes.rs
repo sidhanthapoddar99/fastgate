@@ -1,6 +1,6 @@
 //! Account for reusable passes and advisory trace state without treating refusal markers as entries.
 
-use super::{ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
+use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
 use crate::ordinary::legacy_trace_lock;
 use crate::store::disk;
 use fast_gate_home::CacheShare;
@@ -41,6 +41,7 @@ pub(super) fn sizes(project: Option<&Folder>) -> io::Result<(u64, u64)> {
     Ok(totals(&inventory(
         &results,
         results.child(ORDINARY)?.as_ref(),
+        Mode::Preview,
     )?))
 }
 
@@ -67,20 +68,22 @@ fn totals(entries: &[Entry]) -> (u64, u64) {
 pub(super) fn prune(
     project: Option<&Folder>,
     policy: Policy,
-    apply: bool,
+    mode: Mode,
     pruned: &mut Pruned,
 ) -> io::Result<()> {
+    mode.checkpoint()?;
     let Some(results) = results(project)? else {
         return Ok(());
     };
     let ordinary = results.child(ORDINARY)?;
-    let mut entries = inventory(&results, ordinary.as_ref())?;
+    let mut entries = inventory(&results, ordinary.as_ref(), mode)?;
     entries.sort_unstable_by(|a, b| {
         (fs::modified(&a.stat), &a.lane, &a.name).cmp(&(fs::modified(&b.stat), &b.lane, &b.name))
     });
     let protected = disk::Results::from_pinned(&results)?;
     let (mut passes, mut traces) = totals(&entries);
     for entry in entries {
+        mode.checkpoint()?;
         let (used, limit, count) = if entry.trace() {
             (&mut traces, policy.max_trace_bytes, &mut pruned.traces)
         } else {
@@ -88,7 +91,7 @@ pub(super) fn prune(
         };
         if *used > limit || limit == 0 {
             let bytes = fs::bytes(&entry.stat);
-            match remove(entry, ordinary.as_ref(), &protected, apply)? {
+            match remove(entry, ordinary.as_ref(), &protected, mode.applies())? {
                 true => {
                     *used -= bytes;
                     *count += 1;
@@ -148,19 +151,20 @@ fn remove_ordinary(dir: &Folder, entry: Entry, apply: bool) -> io::Result<bool> 
     entry.remove(dir, apply)
 }
 
-fn inventory(results: &Folder, ordinary: Option<&Folder>) -> io::Result<Vec<Entry>> {
+fn inventory(results: &Folder, ordinary: Option<&Folder>, mode: Mode) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     if let Some(ordinary) = ordinary {
-        collect(&mut entries, ordinary, ordinary_kind)?;
+        collect(&mut entries, ordinary, mode, ordinary_kind)?;
     }
     for key in fs::entries(results)? {
+        mode.checkpoint()?;
         let key = key?;
         if let Ok(key) = key.to_str()
             && (digest(key) || key.strip_prefix("inputs-").is_some_and(digest))
             && fs::stat(results, key)?.is_some_and(|stat| fs::directory(&stat))
             && let Some(leaf) = results.child(key)?
         {
-            collect(&mut entries, &leaf, |name| {
+            collect(&mut entries, &leaf, mode, |name| {
                 disk::valid_name(name).then(|| Lane::Protected {
                     key: key.into(),
                     hint: key.starts_with("inputs-"),
@@ -174,9 +178,11 @@ fn inventory(results: &Folder, ordinary: Option<&Folder>) -> io::Result<Vec<Entr
 fn collect(
     entries: &mut Vec<Entry>,
     dir: &Folder,
+    mode: Mode,
     kind: impl Fn(&str) -> Option<Lane>,
 ) -> io::Result<()> {
     for name in fs::entries(dir)? {
+        mode.checkpoint()?;
         let name = name?;
         if let Some(lane) = name.to_str().ok().and_then(&kind)
             && let Some(stat) = fs::stat(dir, &name)?
