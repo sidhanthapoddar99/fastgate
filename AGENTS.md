@@ -53,7 +53,8 @@ These bind every agent on every change.
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
-| Test runner | the `test` rung runs fastgate's runner and doctests using the active queue pin. Without a compatible pin it reports the fallback and runs `cargo test`. |
+| Test runner | The active pin runs tests and doctests. With no compatible pin, explain why and run `cargo test`. |
+| State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move (Sid, D8) |
 
 ## Skeletons
 
