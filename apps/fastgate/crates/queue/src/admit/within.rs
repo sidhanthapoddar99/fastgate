@@ -129,8 +129,21 @@ impl Lease {
         checkout_cap: Cap,
     ) -> fastgate_diag::Result<()> {
         let enclosing = &self.record().ticket;
-        let reason = if project != enclosing.who.project || checkout != enclosing.who.worktree {
-            "a run cannot inherit a share across a project or checkout boundary"
+        if project != enclosing.who.project {
+            return Err(Diagnostic::error(
+                &code::NESTED_PROJECT_MISMATCH,
+                format!(
+                    "nested project `{project}` differs from project `{}` on enclosing lease {}. \
+                     To align them, use the same project config for both runs, or match their \
+                     `project.id` settings",
+                    enclosing.who.project,
+                    self.run()
+                ),
+            )
+            .into());
+        }
+        let reason = if checkout != enclosing.who.worktree {
+            "a run cannot inherit a share across a checkout boundary"
         } else if enclosing.cap.strictest(cap) != enclosing.cap
             || enclosing.checkout_cap.strictest(checkout_cap) != enclosing.checkout_cap
         {

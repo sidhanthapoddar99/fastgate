@@ -1045,6 +1045,46 @@ fn queue_exec_uses_an_explicit_projects_identity_and_clamps_its_shares_once() {
 }
 
 #[test]
+fn a_nested_run_names_the_project_mismatch_and_says_how_to_fix_it() {
+    let s = sample();
+    let root = s.dir.path();
+    let outer_config = "[project]\nid = 'outer-project'\n";
+    std::fs::write(root.join("fastgate.toml"), outer_config).expect("outer project config");
+    std::fs::write(
+        root.join("inner.toml"),
+        "[project]\nid = 'inner-project'\n[target.job]\nrunner = 'command'\ncommand = ['touch', 'ran']\n",
+    )
+    .expect("inner project config");
+    let output = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        env!("CARGO_BIN_EXE_fastgate"),
+        "run",
+        "--json",
+        "--config",
+        "inner.toml",
+        "job",
+    ]);
+    let outer: Value = serde_json::from_slice(&output.stdout).expect("outer execution JSON");
+    let log = std::fs::read_to_string(outer["exec"]["output"].as_str().expect("log path"))
+        .expect("inner report");
+    let inner: Value = serde_json::from_str(&log).expect("inner execution JSON");
+    assert_eq!(code(&output), 1, "{outer:#}");
+    assert_eq!(outer["exec"]["exit_code"], 2, "{outer:#}");
+    assert_eq!(inner["diagnostics"][0]["code"], "FG8029", "{inner:#}");
+    let cause = inner["diagnostics"][0]["cause"].as_str().unwrap();
+    assert!(cause.contains("nested project `inner-project`"), "{cause}");
+    assert!(cause.contains("project `outer-project`"), "{cause}");
+    assert!(cause.contains("use the same project config"), "{cause}");
+    assert!(!root.join("ran").exists());
+}
+
+#[test]
 fn an_inner_exec_cannot_spend_an_enclosing_lease_in_another_checkout() {
     let s = sample();
     let root = s.dir.path();
