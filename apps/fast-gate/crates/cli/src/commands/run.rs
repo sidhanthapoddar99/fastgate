@@ -326,6 +326,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         m.get_one::<usize>("max-output").copied().unwrap_or(30)
     };
     let (home, project) = runview::home_and_project(&loaded)?;
+    let activity = super::cache::Activity::start(&home, &project, !audit && ctx.run_worker.is_none())?;
+    let _ = ctx.cache_activity.set(activity);
     let nothing = runview::nothing_to_run(&picked);
     // The run's start, kept from here to its history row, because a queue run's ID does not say it.
     let started = SystemTime::now();

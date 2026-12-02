@@ -1,6 +1,6 @@
 //! Each consuming checkout can refresh the stat of the same receipt's verified content.
 
-use super::{InputStamp, MAX_ENTRY, Results, atomic, feed, hex, read};
+use super::{InputStamp, MAX_ENTRY, Results, feed, hex, read, write_ordinary};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ impl Results {
         if let Ok(data) = serde_json::to_vec(inputs)
             && data.len() <= MAX_ENTRY
         {
-            let _ = atomic::write(&self.memo_path(root, selector), &data);
+            let _ = write_ordinary(&self.memo_path(root, selector), &data);
         }
     }
 

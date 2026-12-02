@@ -8,6 +8,8 @@ use std::{
 struct Fixture {
     root: tempfile::TempDir,
     _home: tempfile::TempDir,
+    home: Home,
+    project: ProjectId,
     results: Results,
 }
 
@@ -25,6 +27,8 @@ impl Fixture {
         Self {
             root,
             _home: temp,
+            home,
+            project,
             results,
         }
     }
@@ -121,7 +125,10 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
     let key = fixture.selector("tool 1", "before");
     fixture.save(&key, "true");
     assert!(matches!(fixture.lookup(&key, 10_000), Lookup::Sample(id) if id == "first"));
-    fixture.results.disable("t").unwrap();
+    fixture
+        .results
+        .disable("t", "sampled verdict disagreed")
+        .unwrap();
     assert!(matches!(fixture.lookup(&key, 0), Lookup::Disabled));
     assert!(matches!(
         fixture.lookup(&fixture.selector("tool 2", "before"), 0),
@@ -225,4 +232,75 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
         key("web/", &similar),
         key("web/", root.join("bin").as_os_str())
     );
+}
+
+#[test]
+fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
+    use crate::maintenance::{Policy, prune};
+    use std::sync::mpsc::sync_channel;
+
+    let f = Fixture::new();
+    let key = f.selector("tool", "value");
+    let entry = f.results.entry(&key);
+    let receipt = Receipt {
+        saved: SystemTime::now(),
+        run_id: "verified-pass".into(),
+        selector: key.clone(),
+        inputs: vec![],
+    };
+    fs::write(entry, serde_json::to_vec(&receipt).unwrap()).unwrap();
+
+    std::thread::scope(|thread| {
+        let (opened, wait) = sync_channel(0);
+        let (resume, pruned) = sync_channel(0);
+        let lookup = thread.spawn(|| {
+            f.results
+                .lookup_verified("t", &key, SampleRate(0), move |_| {
+                    opened.send(()).unwrap();
+                    pruned.recv().unwrap();
+                    true
+                })
+        });
+        wait.recv().unwrap();
+        let policy = Policy {
+            keep_days: 30,
+            max_pass_bytes: 0,
+            max_trace_bytes: 0,
+        };
+        let removed = prune(&f.home, Some(&f.project), policy, true, SystemTime::now()).unwrap();
+        assert_eq!(removed[f.project.as_str()].passes, 1);
+        resume.send(()).unwrap();
+        assert!(matches!(lookup.join().unwrap(), Lookup::Hit(id) if id == "verified-pass"));
+    });
+    assert!(matches!(f.lookup(&key, 0), Lookup::Miss(_)));
+}
+
+#[test]
+fn enabling_requires_a_new_pass_for_the_target() {
+    use crate::maintenance::{Enable, enable};
+
+    let f = Fixture::new();
+    let key = f.selector("tool", "value");
+    let receipt = Receipt {
+        saved: SystemTime::now() - Duration::from_secs(1),
+        run_id: "disputed".into(),
+        selector: key.clone(),
+        inputs: vec![],
+    };
+    fs::write(f.results.entry(&key), serde_json::to_vec(&receipt).unwrap()).unwrap();
+    assert!(matches!(
+        f.results
+            .lookup_verified("t", &key, SampleRate(0), |_| true),
+        Lookup::Hit(_)
+    ));
+    f.results.disable("t", "sampled verdict disagreed").unwrap();
+    assert!(matches!(
+        enable(&f.home, &f.project, "t").unwrap(),
+        Enable::Cleared { .. }
+    ));
+    assert!(matches!(
+        f.results
+            .lookup_verified("t", &key, SampleRate(0), |_| true),
+        Lookup::Miss(_)
+    ));
 }

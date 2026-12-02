@@ -1,7 +1,8 @@
 //! Passes from ordinary guarded execution. A recipe selects one prior observation set.
 
+use crate::maintenance::{ORDINARY, record_disable, reset_time, target_marker, write_ordinary};
 use crate::{Unkeyable, engine_digest, key::feed};
-use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
+use fast_gate_home::{CacheShare, Home, ProjectId, entry_dir, regular};
 use fast_gate_observe::{
     ordinary::{InputStamp, refresh_inputs_at},
     probe,
@@ -20,6 +21,7 @@ mod recipe;
 mod stat_memo;
 mod trace_history;
 
+pub(crate) use trace_history::legacy_trace_lock;
 pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
 
 const MAX_ENTRY: usize = 16 << 20;
@@ -89,7 +91,7 @@ impl Results {
         let (directory, _) = home
             .cache_dir(CacheShare::Results, project)
             .map_err(unavailable)?;
-        let folder = directory.join("ordinary-v2");
+        let folder = directory.join(ORDINARY);
         let _ = entry_dir(&folder).map_err(unavailable)?;
         Ok(Self {
             folder,
@@ -196,6 +198,16 @@ impl Results {
         if !verify(receipt.inputs) {
             return Lookup::Miss("a recorded input changed or could not be rechecked");
         }
+        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
+            return Lookup::Disabled;
+        }
+        match reset_time(&self.disabled(target)) {
+            Ok(Some(reset)) if receipt.saved <= reset => {
+                return Lookup::Miss("the previous pass predates re-enabling this target");
+            }
+            Err(_) => return Lookup::Miss("the target's reset record could not be read"),
+            _ => {}
+        }
         if sample.choose() {
             Lookup::Sample(receipt.run_id)
         } else {
@@ -208,7 +220,7 @@ impl Results {
     }
 
     pub fn remember_trace_gap(&self, selector: &str) -> Result<(), Unkeyable> {
-        let _ = atomic::write(&self.trace_gap(selector), b"the trace was incomplete\n")
+        write_ordinary(&self.trace_gap(selector), b"the trace was incomplete\n")
             .map_err(unavailable)?;
         Ok(())
     }
@@ -257,17 +269,12 @@ impl Results {
                 "the observed inputs exceeded the entry limit".into(),
             ));
         }
-        let _ = atomic::write(&self.entry(selector), &data).map_err(unavailable)?;
+        write_ordinary(&self.entry(selector), &data).map_err(unavailable)?;
         Ok(())
     }
 
-    pub fn disable(&self, target: &str) -> Result<(), Unkeyable> {
-        let written = atomic::write(&self.disabled(target), b"sampled verdict disagreed\n")
-            .map_err(unavailable)?;
-        match written {
-            atomic::Written::Durable => Ok(()),
-            atomic::Written::DurabilityUnknown(why) => Err(unavailable(why)),
-        }
+    pub fn disable(&self, target: &str, reason: &str) -> Result<(), Unkeyable> {
+        record_disable(&self.disabled(target), Some(target), reason).map_err(unavailable)
     }
 
     fn entry(&self, selector: &str) -> PathBuf {
@@ -279,8 +286,7 @@ impl Results {
     }
 
     fn disabled(&self, target: &str) -> PathBuf {
-        let name = hex(&Sha256::digest(target.as_bytes()));
-        self.folder.join(format!("disabled-{name}"))
+        target_marker(&self.folder, target)
     }
 }
 
@@ -288,7 +294,7 @@ fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&regular::read(path, MAX_ENTRY).ok()??).ok()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

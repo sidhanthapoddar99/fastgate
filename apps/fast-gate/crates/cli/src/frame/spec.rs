@@ -144,6 +144,7 @@ impl Spec {
 /// What every command may read about this invocation.
 #[derive(Debug, Clone)]
 pub struct Ctx<'a> {
+    pub(crate) cache_activity: &'a std::sync::OnceLock<crate::commands::cache::Activity>,
     pub(crate) admission: &'a super::admission::Waits,
     pub(crate) live: Option<&'a super::events::Live>,
     pub(crate) event_address: Option<&'a super::events::worker::Address>,

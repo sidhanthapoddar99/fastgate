@@ -85,10 +85,17 @@ pub fn main() -> std::process::ExitCode {
     };
     let address = run_worker.as_ref().and_then(|_| worker_channel(&mut args));
     let stream = OnceCell::new();
+    let cache_activity = std::sync::OnceLock::new();
     panic::set_json(wants_json(&args));
     panic::install();
     let (printed, panics) = panic::guard(AssertUnwindSafe(|| {
-        invoke(&args, run_worker, address.as_ref(), &stream)
+        invoke(
+            &args,
+            run_worker,
+            address.as_ref(),
+            &stream,
+            &cache_activity,
+        )
     }));
     let printed = match printed {
         Some(p) if panics.is_empty() => p,
@@ -110,6 +117,15 @@ pub fn main() -> std::process::ExitCode {
             code
         }
     };
+    if let Some(activity) = cache_activity.into_inner()
+        && let Err(error) = activity.finish()
+    {
+        let warning = Diagnostic::warning(
+            &fast_gate_diag::codes::home::HOME_IO,
+            format!("automatic cache prune could not finish: {error}"),
+        );
+        eprint!("{}", fast_gate_diag::render::text(&warning));
+    }
     std::process::ExitCode::from(exit)
 }
 
@@ -139,6 +155,7 @@ fn invoke(
     run_worker: Option<WorkerPlan>,
     address: Option<&events::worker::Address>,
     stream: &OnceCell<Foreground>,
+    cache_activity: &std::sync::OnceLock<crate::commands::cache::Activity>,
 ) -> Printed {
     use crate::commands::queue::output_view;
     if run_worker.is_none() && args.get(1).is_some_and(|arg| arg == output_view::NAME) {
@@ -170,7 +187,15 @@ fn invoke(
                 stream.get_or_init(|| Foreground::start(run_mode(run, json), max));
             }
             panic::set_json(json);
-            dispatch(&root, &m, json, run_worker, address, stream.get())
+            dispatch(
+                &root,
+                &m,
+                json,
+                run_worker,
+                address,
+                stream.get(),
+                cache_activity,
+            )
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
@@ -246,6 +271,7 @@ fn dispatch(
     run_worker: Option<WorkerPlan>,
     address: Option<&events::worker::Address>,
     stream: Option<&Foreground>,
+    cache_activity: &std::sync::OnceLock<crate::commands::cache::Activity>,
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
@@ -265,6 +291,7 @@ fn dispatch(
     };
     let admission = admission::Waits::new(stream.map(|stream| stream.live.clone()));
     let ctx = Ctx {
+        cache_activity,
         json,
         live: stream.map(|stream| &stream.live),
         event_address: address,

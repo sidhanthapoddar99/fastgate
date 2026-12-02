@@ -7,7 +7,9 @@ use fast_gate_home::{Area, Home, ProjectId};
 use fast_gate_queue::model::LockMode;
 use fast_gate_queue::{Ask, Class, Launch, Priority, Queue, Request, RunId, Wait};
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -85,6 +87,7 @@ impl Execution<'_> {
         if disabled(&marker)? {
             return Ok(Attempt::Cold(None));
         }
+        let generation = fast_gate_cache::maintenance::reset_generation(&marker)?;
         let mut client = match self.connect(
             home,
             project,
@@ -101,7 +104,7 @@ impl Execution<'_> {
         let checked = client.result()?;
         let offer = client.offer.take().expect("qualified offer");
         evidence.verify(self)?;
-        if disabled(&marker)? {
+        if disabled(&marker)? || fast_gate_cache::maintenance::reset_generation(&marker)? != generation {
             return Ok(Attempt::Cold(None));
         }
         if !verify_pass(&checked, &offer.proof)? {
@@ -160,7 +163,12 @@ impl Execution<'_> {
         let key = format!(
             "fast-gate-{}-{}",
             self.tool.label(),
-            socket_key(queue.store.root(), project)
+            socket_key(
+                queue.store.root(),
+                project,
+                fast_gate_cache::maintenance::reset_generation(&self.marker(home, project)?)?
+                    .as_deref(),
+            )
         );
         let client = match server::Client::connect(&key, identity, self.timeout, action) {
             Err(error)
@@ -325,9 +333,12 @@ pub(super) enum Attempt {
     Pass(ComparisonResult),
 }
 
-fn socket_key(queue: &Path, project: &ProjectId) -> String {
+fn socket_key(queue: &Path, project: &ProjectId, reset: Option<&[u8]>) -> String {
     let mut inputs = Inputs::default();
     inputs.field(queue);
     inputs.field(project.as_str());
+    if let Some(reset) = reset {
+        inputs.field(OsStr::from_bytes(reset));
+    }
     inputs.finish()
 }

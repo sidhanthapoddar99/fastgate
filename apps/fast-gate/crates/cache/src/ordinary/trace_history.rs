@@ -1,11 +1,13 @@
 //! Advisory CTL timings and lookup outcomes. Only a verified receipt can credit a pass.
 
-use super::{Results, atomic, feed, hex, recipe, regular};
+use super::{Results, feed, hex, recipe, regular};
+use crate::maintenance::with_ordinary;
+use fast_gate_home::atomic;
 use fast_gate_home::flock::FileLock;
-use rustix::fs::{self, CWD, Mode, OFlags};
+use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{ffi::OsString, fs::File, path::Path, path::PathBuf};
+use std::{ffi::OsString, io, path::Path, path::PathBuf};
 
 const WINDOW: usize = 6;
 const SKIPS_BEFORE_PROBE: usize = 5;
@@ -47,46 +49,52 @@ impl Results {
 }
 
 impl TraceHistory {
-    fn read(&self) -> Vec<TraceObservation> {
-        regular::read(&self.path, MAX_HISTORY_BYTES)
-            .ok()
-            .flatten()
-            .and_then(|bytes| serde_json::from_slice::<Vec<_>>(&bytes).ok())
-            .filter(|entries| entries.len() <= WINDOW)
-            .unwrap_or_default()
-    }
-
     pub fn on_miss(&self) -> TraceDecision {
-        decide(&self.read())
+        decide(&read(&self.path))
     }
 
-    /// A competing worktree can hold the lock briefly while publishing its own observation.
     /// Dropping a timing sample on contention keeps history off the verdict's critical path.
     pub fn observe(&self, observation: TraceObservation) {
-        let Ok(file) = fs::openat(
-            CWD,
-            self.path.with_extension("lock"),
-            OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-            Mode::RUSR | Mode::WUSR,
-        ) else {
-            return;
-        };
-        let file = File::from(file);
-        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-            return;
-        }
-        let Ok(_lock) = FileLock::try_exclusive(file) else {
-            return;
-        };
-        let mut entries = self.read();
-        if entries.len() == WINDOW {
-            entries.remove(0);
-        }
-        entries.push(observation);
-        if let Ok(bytes) = serde_json::to_vec(&entries) {
-            let _ = atomic::write(&self.path, &bytes);
-        }
+        let _ = with_ordinary(
+            &self.path,
+            FlockOperation::NonBlockingLockExclusive,
+            |path| {
+                let _legacy = legacy_trace_lock(path)?;
+                let mut entries = read(path);
+                if entries.len() == WINDOW {
+                    entries.remove(0);
+                }
+                entries.push(observation);
+                let bytes = serde_json::to_vec(&entries)?;
+                let _ = atomic::write(path, &bytes).map_err(io::Error::other)?;
+                Ok(())
+            },
+        );
     }
+}
+
+fn read(path: &Path) -> Vec<TraceObservation> {
+    regular::read(path, MAX_HISTORY_BYTES)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Vec<_>>(&bytes).ok())
+        .filter(|entries| entries.len() <= WINDOW)
+        .unwrap_or_default()
+}
+
+/// Older versions still take a sidecar flock for this history entry.
+pub(crate) fn legacy_trace_lock(path: &Path) -> io::Result<Option<FileLock>> {
+    regular::open(&path.with_extension("lock"))
+        .map_err(|error| {
+            io::Error::other(format!("trace history lock could not be read: {error:?}"))
+        })?
+        .map(|file| {
+            FileLock::try_exclusive(file).map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => io::ErrorKind::WouldBlock.into(),
+                std::fs::TryLockError::Error(error) => error,
+            })
+        })
+        .transpose()
 }
 
 fn decide(history: &[TraceObservation]) -> TraceDecision {

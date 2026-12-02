@@ -212,7 +212,7 @@ impl Recording {
     ) -> (Decision, String) {
         if let Some(origin) = self.sampled.as_ref() {
             if packet.exit == 1 {
-                return match self.results.disable(target) {
+                return match self.results.disable(target, &format!("sampled rerun disagreed with run {origin}")) {
                     Ok(()) => (
                         Decision::Unkeyable,
                         format!("sampled rerun disagreed with run {origin}. The cache is disabled"),

@@ -111,6 +111,34 @@ passing runs at the same width and tool-width settings can raise that request
 within the existing admission caps. Shared serial and enclosing leases keep
 their own memory budgets.
 
+### Cache and run retention
+
+`fast-gate cache status` lists stored pass, trace and run bytes by project.
+It gives the reason and time of each target or warm tool disable. Add `--json`
+for a structured report. After investigating a mismatch, run
+`fast-gate cache enable NAME` from the project, or pass `--project ID`.
+Use `target:NAME`, `tool:NAME` or the exact selector from status when needed.
+An older target marker may show only its hash.
+
+`fast-gate cache prune` previews what can be removed. Add `--apply` to
+remove those entries. By default it covers every project in the home.
+A completed `fast-gate run` also applies retention to its own project.
+Pruning keeps disable markers and skips active run folders.
+
+Set the limits in `config.toml` in the fast-gate home. These are the defaults.
+
+```toml
+[cache]
+keep-days = 30
+max-pass-bytes = 536870912
+max-trace-bytes = 67108864
+```
+
+The two byte caps apply per project and remove the oldest entries first.
+A zero-byte cap drops the entries in that category. Run retention covers
+the run folders and logs kept in the home. Logs placed at a custom path
+follow that path's own retention.
+
 ### Command result cache configuration
 
 Result reuse is opt-in for eligible runs of a single command target with a
