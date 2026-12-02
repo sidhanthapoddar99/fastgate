@@ -54,6 +54,7 @@ These bind every agent on every change.
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
 | Test runner | the `test` rung runs `cargo test`, as the template's worker does; `cargo nextest run` gives the same tests by hand |
+| Skill reach | `skills/` reaches only the `check` rung; `skills/fastgate/templates/` also reaches `fastgate`, whose test loads every template |
 
 ## Skeletons
 
@@ -117,6 +118,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 - `scripts/test/parity.sh` uses the same worker guard so a direct parity command and a ladder rung agree on the resource boundary. The `ctl` dispatch and help changes register the project-owned `gate-queue` verb.
 - `template-core scripts/gate/_targets.sh`: the test-only `gate-queue` worker runs the CTL wrapper fixtures in the existing test rung.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
+- `skills/fastgate/` is the agent skill for fastgate, beside the program so a changed flag and its skill text land in one merge.
 - The root `.cargo/config.toml` sets `FG_TEST_RUNTIME` to `apps/fastgate/target/fixture-runtime` for every Cargo process in the checkout, and in a slot without its own copy, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-process` turns on for its tests with a dev-dependency, as a test checks. A change to it runs every rung, because no owner rule names it.
 
 ## Stack
@@ -130,7 +132,6 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 | Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
-| Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
 | Test runner | Rust defaults to bundled nextest 0.9.152, with one cgroup per case under the target scope. An unsupported start can fall back before any case runs. `nextest` selects cargo-nextest 0.9.152 from mise's `github:nextest-rs/nextest` backend. |
 | Async runtime | Tokio 1.54.1 for the vendored nextest executor, so the fork retains its scheduler and event loop |
 | Config | `.env` from `.env.template` |

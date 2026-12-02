@@ -15,10 +15,12 @@
 #   everything   ctl and scripts/, the toolchain file, a shared package under apps/packages/, root
 #                config such as .env.template, and any path no rule names. Every rung runs on every
 #                target.
-#   check        docker/ and documentation no suite reads: AGENTS.md, CLAUDE.md and README.md
-#                anywhere, and any other Markdown outside apps/. Only the check rung reads them.
+#   check        docker/, skills/ apart from skill templates, and documentation no suite reads:
+#                AGENTS.md, CLAUDE.md and README.md anywhere, and any other Markdown outside apps/.
+#                Only the check rung reads them.
 #   a target     a path inside a folder of GATE_TARGETS (_targets.sh), plus the targets that
-#                GATE_REACHES adds for it.
+#                GATE_REACHES adds for it. skills/fastgate/templates/ reaches fastgate, because its
+#                integration test loads every template.
 # A skipped check that looks green is a wrong answer that looks right, so a path with no rule
 # widens the run instead of narrowing it.
 #
@@ -144,6 +146,9 @@ changed_owner() {
   case "$1" in
     AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|LICENSE-*)
                              echo "check|documentation; only the check rung reads it"; return ;;
+    skills/fastgate/templates/*)
+                             echo "fastgate|a skill template; the fastgate test loads every one"; return ;;
+    skills/*)                echo "check|a skill's instructions; only the check rung reads them"; return ;;
   esac
   target=$(gate_target_of "$1")
   [[ -z $target ]] || { echo "$target|"; return; }

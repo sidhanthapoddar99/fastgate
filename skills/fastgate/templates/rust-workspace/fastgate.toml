@@ -1,0 +1,42 @@
+# fastgate.toml for a Cargo workspace whose crates live under crates/.
+#
+# Copy this file to the repository root, next to the workspace Cargo.toml.
+# Then:
+#   1. Rename the two targets and their paths to your crates. Keep one target
+#      per crate whose tests you want selected on their own.
+#   2. Commit Cargo.lock. The Rust runner builds with --locked, so a missing
+#      lockfile stops every Rust target with exit 3.
+#   3. Run `fastgate check` until it prints no warning.
+#
+# fastgate has no native Rust lint or typecheck unit, so `fastgate gate` exits 3
+# on those rungs (FG9014) for this config. Prove a change with `fastgate run`
+# and `fastgate check`, and keep clippy and rustfmt in the project's own gate.
+
+# The Cargo package `core`, in crates/core.
+[target.core]
+runner = "rust"
+packages = ["core"]
+owns = ["crates/core/**"]
+reaches = ["cli"]   # cli depends on core, so a change to core tests cli too
+description = "The core library's unit, integration and doc tests"
+
+# The Cargo package `cli`, in crates/cli.
+[target.cli]
+runner = "rust"
+packages = ["cli"]
+owns = ["crates/cli/**"]
+description = "The command-line crate's tests"
+
+# Files every crate reads. A change to one runs every default target.
+[group.workspace]
+reaches = ["@default"]
+description = "The workspace manifest, lockfile, toolchain and this config"
+
+[[rule]]
+paths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/**", "fastgate.toml", ".gitignore"]
+owner = "workspace"
+
+# Files no test reads. A change to only these runs nothing and passes.
+[[rule]]
+paths = ["**/*.md", "LICENSE*", "docs/**"]
+ignore = true

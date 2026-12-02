@@ -1,0 +1,151 @@
+# Write and adapt fastgate.toml
+
+`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from a template in `templates/`, then change it with the facts below. `fastgate config explain <key>` gives any key's meaning, type and default from the installed program.
+
+## Contents
+
+- Where the config lives
+- Targets
+- Selection: from changed paths to targets
+- Lint, format and typecheck units
+- Budgets and tiers
+- Rust targets
+- `fastgate check`
+- `fastgate init`
+- Other sections
+
+## Where the config lives
+
+`fastgate.toml` sits at the project root. fastgate finds it by walking up from the current folder to the checkout root, and every path in it is relative to that root. Values come in layers, lowest first:
+
+1. built-in defaults;
+2. the global config, `fastgate.toml` in the fastgate home, for one machine;
+3. the project file and the files `project.include` merges into it;
+4. `fastgate.extra.json` beside it, for options a tool writes;
+5. `fastgate.local.toml` beside it, for one person's settings in one checkout. Git must ignore it (FG2026);
+6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
+7. command-line flags, such as `--budget`.
+
+`fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config schema` prints the JSON Schema of `fastgate.toml`.
+
+## Targets
+
+A target is `[target.<name>]`. Its `runner` says how it runs.
+
+| `runner` | Runs | Keys you usually set |
+|---|---|---|
+| `rust` | Cargo tests, with the engine `[defaults] rust-runner` names: `fastgate` (bundled nextest, the default), `nextest` (external cargo-nextest) or `cargo-test` | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (a nextest filterset), `run-ignored` |
+| `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
+| `command` | `command`, judged by its exit code, or by its JUnit report when `junit = true` | `command` (required), `junit`, `cwd`, `env`, `threads` |
+| `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
+| `ruff`, `oxlint`, `oxfmt`, `mypy`, `ty`, `tsc` | a native lint, format or typecheck unit | see the units section below |
+
+With `junit = true`, fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments. Without it, the whole command is one case.
+
+Keys every test target can take:
+
+| Key | Meaning |
+|---|---|
+| `description` | what the target checks |
+| `owns` | globs of paths this target owns; they become a rule after every `[[rule]]` |
+| `reaches` | targets or groups this target's own changes reach too |
+| `reads` | globs that select this target whatever their owner, even an ignored path |
+| `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
+| `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes only), `opt-in` (by name only) |
+| `tier`, `budget`, `timeout` | see Budgets and tiers |
+| `needs` | steps that run before this target, once per run |
+| `env` | variables set for every child of the target |
+| `cache-inputs` | `"declared"`: a promise that the rules name every checkout input. See `04_cache.md` |
+
+`fastgate check` refuses a key the target's runner does not read (FG6002).
+
+## Selection: from changed paths to targets
+
+fastgate takes every path changed since a base, committed, staged, unstaged and untracked, and picks the targets they reach. `fastgate help selection` is the full rule. In short:
+
+1. A target whose `reads` match a path is selected, even when a rule ignores the path.
+2. The path takes the first `[[rule]]` whose `paths` match it and whose `except` does not, like a shell `case`. A rule has `owner = "<target or group>"` or `ignore = true`, never both.
+3. Each target's `owns` adds a rule after all the `[[rule]]` entries. Two targets' `owns` on one path is an error (FG4005).
+4. An owner that is a target is selected, and fastgate follows its `reaches`. A group either `reaches` names, followed the same way, or `selects` targets directly. `@default` means every default target.
+5. A path no rule matches selects every default target, because fastgate cannot tell what reads it.
+6. If every changed path is ignored, nothing runs and that is a pass. If no path changed, `fastgate run --changed` exits 3 (FG6026), because a run that checked nothing cannot pass.
+
+Globs are relative to the project root. `*` stays inside one folder, and `**` is a whole path component, so `**/*.md` matches Markdown at any depth.
+
+`fastgate plan --explain <path>` shows the rule one path takes, the other rules it matches and the targets that read it. `fastgate why <target> --changed <ref>` explains one target.
+
+Order the rules from narrow to broad, because the first match wins. The templates put shared files (the config, lockfiles at the root, the toolchain file) in a group that `reaches = ["@default"]`, and documentation in an `ignore` rule.
+
+## Lint, format and typecheck units
+
+A native unit is a target whose `runner` is a tool:
+
+| `runner` | `rung` |
+|---|---|
+| `ruff`, `oxlint` | `lint` |
+| `oxfmt` | `format` |
+| `mypy`, `ty`, `tsc` | `typecheck` |
+
+- `rung` must match the tool, or `fastgate check` fails with FG9008.
+- `follows` names the test targets or groups whose selection selects the unit. A unit can also be selected by its own `reads`. A rule never owns a unit, and no `reaches` or `selects` names one (FG9009), because the test plan is made without the units. A default unit with neither `follows` nor `reads` is refused, because no change could select it.
+- `version` is the exact version the project accepts. fastgate reads the tool's own version before each run, and a different one stops the unit with FG9003. Read the installed version with `<tool> --version` and copy it.
+- The tool is `executable` (a path that ends in the tool's name, relative to the unit's `root`), or the tool's name on `PATH`. `launcher` puts a wrapper before it, such as `["uv", "run"]` or `["bun", "run"]`.
+- `root` is the unit's working folder, relative to the project root. `paths` limits the files or folders it checks. `project-file` names the TypeScript config for `tsc`.
+- Lint and format check the changed files; a change to `fastgate.toml` or to the tool's own config checks the unit's whole scope. Typecheck runs the whole unit. No unit edits a file.
+
+Format the whole project once with the formatter before the first `fastgate gate`. Adding `fastgate.toml` is a config change, so the first format check covers every file in scope, and files that were never formatted fail it.
+
+A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate gate` and `fastgate lint` count only native units. Run other linters from the project's own gate (`09_wiring.md`).
+
+## Budgets and tiers
+
+Each test case is judged on its own time against its target's `budget`. The default is `[defaults] budget = "30s"` in the `fast` tier. A target in the `heavy` tier sets its own `budget` (FG6003 without one). A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
+
+A command target without `junit` is one case, so its budget covers the whole command. Give such a target a `budget` that fits the whole suite, or turn on `junit` so each case is judged.
+
+## Rust targets
+
+- Commit `Cargo.lock`. The Rust runner builds with `--locked`, and without the lockfile every Rust target stops with exit 3. The messages name nextest and suggest `mise install`; the cause is only in the target's log.
+- `[defaults] rust-runner` picks the engine for every Rust target in the project. The bundled engine needs no installed cargo-nextest. It falls back to external cargo-nextest only when it can confirm a startup refusal before any case ran.
+- `fastgate check` also reads the project's `.config/nextest.toml` for each nextest target. It refuses a config that defines fastgate's own profile, lets a slow case pass, or allows a case more than three times its budget. A wrapper script needs that file's `experimental` line.
+- `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
+
+## `fastgate check`
+
+`fastgate check` reads the config through the same loader every command uses and checks every key, type, value, name and glob. Then it measures the rules against the files Git tracks.
+
+| Exit | Meaning |
+|---|---|
+| 0 | no error; warnings are allowed |
+| 2 | a config error, or a project outside a Git work tree |
+| 3 | a check could not run, such as Git failing |
+
+Errors carry the file, line and column of the bad value. Fix every warning before you trust selection, because each one means a run does more than it needs to, or never fires:
+
+| Code | Warning | Fix |
+|---|---|---|
+| FG4010 | a rule matches no tracked file | fix its globs, or delete it |
+| FG4011 | a rule matches tracked files but never wins | an earlier rule takes them; reorder or narrow |
+| FG4012 | a tracked file matches no rule, so a change to it runs every default target | give it an owner, or an `ignore` rule |
+| FG4013 | an owner reaches no target a change can select | point its `reaches` at a default or affected target |
+| FG4014 | a `reads` glob matches no tracked file | fix the glob |
+
+`fastgate check` only sees tracked files, so `git add` new files before you run it.
+
+## `fastgate init`
+
+`fastgate init` writes a commented `fastgate.toml` in the current folder. It discovers Rust packages listed in `Cargo.toml`, JavaScript packages whose `package.json` declares a test script, with their workspaces, and a pytest target for `pyproject.toml`. It reads the manifests and runs nothing. It refuses to overwrite an existing file (exit 2). Its targets have no rules and no lint units, so a change to any path runs every target until you add them.
+
+## Other sections
+
+| Section | What it does | Learn more |
+|---|---|---|
+| `[project]` | `id`, `include` | `fastgate config explain project.id` |
+| `[defaults]` | `rust-runner`, `tier`, `budget`, `fail_fast` | `fastgate config explain defaults.budget` |
+| `[step.<name>]` | a preparation command several targets `needs`, run once per run | `fastgate config explain step` |
+| `[share]` | the most of the machine this project's runs may hold at once, across its worktrees | `06_queue-and-status.md` |
+| `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
+| `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
+| `[cache]` | directory exclusions for the declared-inputs walk | `04_cache.md` |
+| `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
+| `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |

@@ -1,0 +1,70 @@
+# When a pass is reused, and what invalidates it
+
+fastgate can reuse a stored pass instead of running a check again. It stores passes only: a whole test target that passed, or a whole typecheck unit that passed with zero findings. A failure is never stored. Lint and format units always run fresh.
+
+## When reuse is on
+
+| Command | Reuse |
+|---|---|
+| `fastgate gate` | on for the test rung by default, and for typecheck units with `cache-inputs = "declared"`. `--rerun` turns both off |
+| `fastgate run` | on only with `--cache`, or `[project] deterministic-apart-from-traced-inputs = true`, or a selected target with `cache-inputs = "declared"`. `--no-cache` (alias `--rerun`), `--filter` and `--case` turn it off |
+| `fastgate typecheck` | on for units with `cache-inputs = "declared"`. `--no-cache` turns it off |
+
+Reuse also needs the memory guard (`FASTGATE_GUARD=required`, the default), because a pass is only trusted from a run inside its systemd scope. A run with the guard off always runs fresh.
+
+## How fastgate knows a pass's inputs
+
+A pass is valid only while its inputs are unchanged, so fastgate must know every input. It learns them in one of two ways.
+
+**Traced.** Without `cache-inputs`, fastgate records the files the command read, with strace, and rechecks those files on the next lookup. When the trace cannot prove the inputs, the target is `unkeyable` and runs fresh every time, for example when the command writes to a file it also read. Traced reuse needs strace on the machine.
+
+**Declared.** `cache-inputs = "declared"` on a target is a promise that its selection rules name every checkout file it reads. The inputs are then the paths the rules select for the target, the lockfiles and toolchain files, the config files fastgate read, and the tool programs found on `PATH`. Set it only when the promise holds: a file the target reads but no rule selects for it can change without invalidating the pass. Rust and Go targets are reused only through declared inputs, because a warm build does not reread every source behind an existing binary.
+
+Files inside the checkout are compared by content, mode and owner. Files outside it, such as installed tools, are compared by file identity (device, inode, size and times), not by content.
+
+## What is in the key
+
+A lookup matches a stored pass only when all of these are equal:
+
+- the fastgate program itself, so any upgrade or rebuild starts with no passes;
+- the target's name and its settings in `fastgate.toml`;
+- the project's path inside the repository;
+- the environment: every inherited variable except a few that fastgate drops, plus the target's `env`. A variable that differs between two shells, such as `OLDPWD` or a terminal's session ID, makes a miss. The checkout's own path is replaced by a placeholder first, so the checkout's location does not matter.
+
+The branch and the commit are not in the key. Two commits with the same inputs share one pass.
+
+## What stops a pass from being reused
+
+- Any change to the key above.
+- A changed input file, lockfile or tool program.
+- For Rust, a changed or missing test binary. The pass records each test binary nextest listed, with its content digest.
+- A pass older than 30 days, or one `fastgate cache prune` removed. A JUnit pass also needs its original run's report, so pruning that run's folder ends the pass.
+- A JUnit target stores a pass only when its report proves zero retries for every case. A report without retry counts still gives the verdict, but the target runs again next time. `bun test`'s JUnit report carries no retry counts, so a JUnit bun target is never reused (`07_flaky-and-slow.md` lists the reporters that do write them).
+- A sampled check. A small share of hits run again anyway: `FASTGATE_CACHE_SAMPLE_BPS` sets the share in basis points, and `fastgate run --help` shows the default. When the fresh run fails or is flaky, fastgate writes a disable marker, and the target's cache stays off until someone runs `fastgate cache enable`.
+
+## Reading the decisions
+
+- `fastgate run --why --verbose` prints a `cache <target> — <reason>` line for each target. `fastgate run --json` carries each decision as `decision` and `why`.
+- `fastgate gate --json` lists them in the test rung's `details.cache`: `target`, `decision` (such as `hit`, `miss` or `unkeyable`) and `why`.
+- `fastgate why <target> --run <id>` reads the explanation a past run kept.
+
+## Making a target reusable
+
+A bun suite as one whole command, with declared inputs. The whole command is one case, so its budget must cover the whole suite:
+
+```toml
+[target.test]
+runner = "command"
+command = ["bun", "test"]
+cache-inputs = "declared"
+budget = "2m"
+owns = ["src/**", "test/**", "package.json", "bun.lock", "tsconfig.json"]
+```
+
+The second identical run shows `decision: hit`. Keep `junit = true` instead when per-case judgment matters more than reuse.
+
+## Disabled caches and retention
+
+- `fastgate cache status` lists the stored bytes by project, and each disabled target or warm tool with the reason and time.
+- `fastgate cache enable <name>` clears one disable marker. Run it only after you have found why the sampled run disagreed, because the cause may be a real flaky test, and ask the user first. Passes saved before the marker are not reused after it.
+- `fastgate cache prune` previews what the retention limits would remove, and `--apply` removes it. The limits live in the global `fastgate.toml` in the fastgate home, under `[cache]`: `keep-days`, `max-pass-bytes` and `max-trace-bytes`.
