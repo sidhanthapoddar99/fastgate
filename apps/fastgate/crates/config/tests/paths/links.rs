@@ -8,11 +8,7 @@ use std::os::unix::fs::symlink;
 #[test]
 fn a_dangling_extra_json_or_global_config_is_an_error() {
     let s = Setup::new(&[("fastgate.toml", TARGET)], &[]);
-    symlink(
-        "nowhere.json",
-        s.project.path().join("fastgate.extra.json"),
-    )
-    .expect("link");
+    symlink("nowhere.json", s.project.path().join("fastgate.extra.json")).expect("link");
     let err = s.load(&[], &[]).expect_err("dangling extra");
     assert_eq!(err[0].code.id, "FG2002");
     assert!(err[0].cause.contains("leads nowhere"), "{}", err[0].cause);
@@ -22,7 +18,11 @@ fn a_dangling_extra_json_or_global_config_is_an_error() {
     let err = s.load(&[], &[]).expect_err("dangling global");
     assert_eq!(err[0].code.id, "FG2002");
     let loc = err[0].location.as_ref().expect("placed");
-    assert!(loc.file.ends_with("fastgate.toml"), "{}", loc.file.display());
+    assert!(
+        loc.file.ends_with("fastgate.toml"),
+        "{}",
+        loc.file.display()
+    );
 }
 
 #[test]

@@ -186,7 +186,7 @@ fn unsupported_native_start_uses_external_nextest_before_running_cases() {
     let config = sample.dir.path().join(".cargo");
     fs::create_dir(&config).unwrap();
     fs::write(
-        config.join("fastgate.toml"),
+        config.join("config.toml"),
         format!("[build]\ntarget = '{host}'\n"),
     )
     .unwrap();

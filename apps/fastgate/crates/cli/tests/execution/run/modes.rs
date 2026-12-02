@@ -96,9 +96,7 @@ fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
     );
     assert!(lines.iter().any(|l| l.starts_with("✗ bad bad")), "{text}");
     assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("  rerun: fastgate run")),
+        lines.iter().any(|l| l.starts_with("  rerun: fastgate run")),
         "{text}"
     );
     assert!(lines.iter().any(|l| l.starts_with("next: ")), "{text}");

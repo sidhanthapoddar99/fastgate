@@ -382,8 +382,7 @@ fn append_json_warnings(
             .ok_or_else(|| fault("the native check worker's report has no diagnostics"))?;
         for warning in warnings {
             diagnostics.push(
-                serde_json::to_value(fastgate_diag::render::json(warning))
-                    .map_err(report_fault)?,
+                serde_json::to_value(fastgate_diag::render::json(warning)).map_err(report_fault)?,
             );
         }
         printed.stdout = crate::frame::emit::bounded_json(doc, report::LIMIT)

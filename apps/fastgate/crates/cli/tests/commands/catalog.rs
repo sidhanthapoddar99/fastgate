@@ -31,8 +31,7 @@ fn every_command_has_a_summary_and_two_or_three_examples() {
         for e in c["examples"].as_array().into_iter().flatten() {
             let run = e["run"].as_str().unwrap_or_default();
             assert!(
-                run == format!("fastgate {path}")
-                    || run.starts_with(&format!("fastgate {path} ")),
+                run == format!("fastgate {path}") || run.starts_with(&format!("fastgate {path} ")),
                 "`{path}` has an example for another command: {run}"
             );
             assert!(

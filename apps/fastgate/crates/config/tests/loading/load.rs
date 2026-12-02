@@ -8,6 +8,27 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const TARGET_ONLY: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
+
+#[test]
+fn stale_project_file_names_the_replacement() {
+    let dir = project(&[(LEGACY_PROJECT_FILE, TARGET_ONLY), ("nested/file", "")]);
+    let legacy = dir.path().join(LEGACY_PROJECT_FILE);
+    for find in [
+        Find::Upward(dir.path().join("nested")),
+        Find::File(legacy.clone()),
+    ] {
+        let faults = load(find).expect_err("old config filename is refused");
+        let [fault] = faults.as_slice() else {
+            panic!("expected one diagnostic, found {faults:?}");
+        };
+        assert_eq!(fault.code.id, fastgate_diag::codes::config::NOT_FOUND.id);
+        assert_eq!(fault.location.as_ref().expect("stale path").file, legacy);
+        assert!(fault.cause.contains("Rename it to `fastgate.toml`"));
+    }
+    std::fs::write(dir.path().join("fastgate.toml"), TARGET_ONLY).expect("new file");
+    assert!(load(Find::Upward(dir.path().join("nested"))).is_ok());
+}
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -452,12 +473,7 @@ command = ["x"]
                 22,
                 "target.t.reaches".into()
             ),
-            (
-                "FG2010",
-                "fastgate.toml".into(),
-                26,
-                "target.u.ownz".into()
-            ),
+            ("FG2010", "fastgate.toml".into(), 26, "target.u.ownz".into()),
             (
                 "FG2014",
                 "fastgate.toml".into(),

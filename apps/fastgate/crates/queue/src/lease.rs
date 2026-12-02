@@ -309,8 +309,7 @@ fn verify_capture_scope(
         crate::scope::verify_memory_cap(&dir, memory).map(|_| ())
     };
     verify().map_err(|why| {
-        fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::COMMAND_NOT_RUN, why)
-            .into()
+        fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::COMMAND_NOT_RUN, why).into()
     })
 }
 

@@ -3,6 +3,9 @@ use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;
 use std::process::{Command, Output};
 
+const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
+const LEGACY_GLOBAL_FILE: &str = "config.toml";
+
 #[test]
 fn an_old_owner_marker_is_neither_reused_nor_pruned_by_this_catalogue() {
     let temp = fixture_tmpfs();
@@ -106,7 +109,7 @@ impl Old {
         let home = runtime.join("old-home");
         fs::create_dir(&home).unwrap();
         fs::write(
-            home.join("fastgate.toml"),
+            home.join(LEGACY_GLOBAL_FILE),
             "[reserve]\ndisk-floor = '0KiB'\n[builds]\nram-budget = '4GiB'\n",
         )
         .unwrap();
@@ -169,14 +172,20 @@ fn project(parent: &Path, name: &str) -> PathBuf {
     )
     .unwrap();
     fs::write(
-        root.join("fastgate.toml"),
+        root.join(LEGACY_PROJECT_FILE),
         "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'rust'\n",
     )
     .unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(
         &root,
-        &["add", "Cargo.toml", "Cargo.lock", "fastgate.toml", "src"],
+        &[
+            "add",
+            "Cargo.toml",
+            "Cargo.lock",
+            LEGACY_PROJECT_FILE,
+            "src",
+        ],
     );
     git(&root, &["commit", "-qm", "private Cargo fixture"]);
     root

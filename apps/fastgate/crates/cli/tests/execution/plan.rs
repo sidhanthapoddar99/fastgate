@@ -207,10 +207,7 @@ fn the_follow_up_quotes_a_path_a_shell_would_split() {
     let s = project();
     write(s.dir.path(), "api/two words.py");
     let (doc, _) = s.json(&["plan", "--changed", "main"]);
-    assert_eq!(
-        doc["next"][0],
-        "fastgate plan --explain 'api/two words.py'"
-    );
+    assert_eq!(doc["next"][0], "fastgate plan --explain 'api/two words.py'");
 }
 
 #[test]

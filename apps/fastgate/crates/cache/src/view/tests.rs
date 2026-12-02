@@ -47,8 +47,7 @@ impl ViewPin for Pin<'_> {
 #[test]
 #[ignore = "requires a real read-only fixture mount"]
 fn a_stalled_recheck_cannot_credit_an_existing_pass() {
-    let root =
-        PathBuf::from(std::env::var_os("FASTGATE_TEST_CACHE_VIEWS").unwrap()).join("stable");
+    let root = PathBuf::from(std::env::var_os("FASTGATE_TEST_CACHE_VIEWS").unwrap()).join("stable");
     let dir = tempfile::tempdir().unwrap();
     let home = fastgate_home::Home::open(&fastgate_home::Located {
         source: fastgate_home::Source::Variable,

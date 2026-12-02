@@ -212,9 +212,6 @@ mod tests {
         let d =
             Diagnostic::error(&codes::cli::USAGE, "bad flag")
                 .at(Location::file("fastgate.toml").at(3, 7).key("target.x"));
-        assert_eq!(
-            d.to_string(),
-            "error[FG1001]: bad flag (fastgate.toml:3:7)"
-        );
+        assert_eq!(d.to_string(), "error[FG1001]: bad flag (fastgate.toml:3:7)");
     }
 }

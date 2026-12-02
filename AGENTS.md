@@ -6,7 +6,7 @@ This brief is a contract: audits compare the repo against the tables below, not 
 
 ## Start here
 
-- The work is tracked in `docs/`, an agent-knowledge-system project. The umbrella issue is `docs/data/issues/<date>-fast-gate/`: read its `issue.md`, then `plans/01_build-fastgate/overview.md`. Load the `agent-ks:agent-ks-issues` and `agent-ks:agent-ks-cli` skills before you edit the tracker, and run `agent-ks --config-dir docs/config check issues` after.
+- The work is tracked in `docs/`, an agent-knowledge-system project. The umbrella issue is `docs/data/issues/<date>-fast-gate/`: read its `issue.md`, then `plans/01_build-fast-gate/overview.md`. Load the `agent-ks:agent-ks-issues` and `agent-ks:agent-ks-cli` skills before you edit the tracker, and run `agent-ks --config-dir docs/config check issues` after.
 - `docs/` is not committed yet, at Sid's request, and `.gitignore` keeps it out until he decides otherwise. Edit it only in this main checkout, because a copy in a worktree drifts and nobody sees it.
 - The testbed is Studio's worktree slot 2, `/home/sid/projects/06_04_NeuraSutra/neurasutra-studio/.worktrees/slot-2`, branch `fast-gate-testbed`. It never merges into Studio `main`. Read Studio's `AGENTS.md` and `scripts/AGENTS.md` before you work there.
 

@@ -156,7 +156,8 @@ compiler_argv[{index}]=$compiler_width
     for i in 0..names.len() {
         text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
     }
-    text.push_str(r#"check_name() {
+    text.push_str(
+        r#"check_name() {
   local attrs
   if attrs=$(declare -p "$1" 2>/dev/null); then
     attrs=${attrs#declare -}; attrs=${attrs%% *}
@@ -164,7 +165,8 @@ compiler_argv[{index}]=$compiler_width
   fi
 }
 shopt -s execfail || exit 125
-"#);
+"#,
+    );
     for name in names {
         if !valid_name(name) {
             return Err("the child environment has an invalid variable name".into());

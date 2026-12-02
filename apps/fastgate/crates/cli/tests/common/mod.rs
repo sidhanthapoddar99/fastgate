@@ -160,14 +160,14 @@ impl Sample {
 
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
     pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-        let fastgate = self.home.path().join("fastgate");
+        let settings_home = self.home.path().join("fastgate");
         let mut all = vec![(
             "FASTGATE_HOME",
-            fastgate.to_str().expect("a UTF-8 temp path"),
+            settings_home.to_str().expect("a UTF-8 temp path"),
         )];
         all.push(("FG_TEST_VIEW_RUNTIME", self.views.path().to_str().unwrap()));
         all.extend(env.iter().copied());
-        fast_gate(dir, self.home.path(), args, &all)
+        fastgate(dir, self.home.path(), args, &all)
     }
 
     /// Runs with `--json` added and parses stdout as one document.

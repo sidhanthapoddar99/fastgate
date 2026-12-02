@@ -96,8 +96,7 @@ fn the_every_key_sample_sets_every_key() {
     let schema = fastgate_config::schema::project();
     let mut allowed = Vec::new();
     schema_keys(&schema, &schema["$defs"], "", &mut allowed);
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/every-key/fastgate.toml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/every-key/fastgate.toml");
     let text = std::fs::read_to_string(path).expect("the sample");
     let sample: toml::Value = toml::from_str(&text).expect("TOML");
     let mut set = Vec::new();

@@ -328,10 +328,7 @@ command = ["touch", "later-ran"]
     );
     assert!(!dir.join("later-ran").exists());
     assert_eq!(stopped["next"][0], stopped["stopped"]["rerun"]);
-    assert_eq!(
-        stopped["stopped"]["rerun"],
-        "fastgate run --no-fail-fast b"
-    );
+    assert_eq!(stopped["stopped"]["rerun"], "fastgate run --no-fail-fast b");
 }
 
 #[test]

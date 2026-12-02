@@ -152,6 +152,7 @@ struct LegacyFixture {
 
 impl LegacyFixture {
     fn new() -> Self {
+        const LEGACY_GLOBAL_FILE: &str = "config.toml";
         let old = std::env::var_os("FG_TEST_OLD_QUEUE_BIN").expect("pinned 0.1.13 executable");
         let peer = std::env::var_os("FG_TEST_OLD_QUEUE_PEER")
             .expect("fixture peer compiled with pinned queue");
@@ -181,8 +182,11 @@ impl LegacyFixture {
         make_dir(&folder).expect("private runtime");
         let home = private.path().join("home");
         make_dir(&home).expect("fixture home");
-        fs::write(home.join("fastgate.toml"), "[reserve]\ndisk-floor = '0KiB'\n")
-            .expect("fixture disk reserve");
+        fs::write(
+            home.join(LEGACY_GLOBAL_FILE),
+            "[reserve]\ndisk-floor = '0KiB'\n",
+        )
+        .expect("fixture disk reserve");
         let v1 = Store::at(&folder.join("queue")).expect("shared ledger");
         Self {
             private,

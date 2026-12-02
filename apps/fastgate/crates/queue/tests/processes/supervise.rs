@@ -906,10 +906,7 @@ fn unscoped_healthy(root: &std::path::Path) -> fastgate_queue::Queue {
     queue
 }
 
-fn receipt_for(
-    queue: &fastgate_queue::Queue,
-    lease: &fastgate_queue::Lease,
-) -> std::path::PathBuf {
+fn receipt_for(queue: &fastgate_queue::Queue, lease: &fastgate_queue::Lease) -> std::path::PathBuf {
     let record = queue
         .store
         .launch_record(lease.run())

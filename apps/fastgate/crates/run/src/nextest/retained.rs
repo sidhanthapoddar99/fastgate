@@ -252,11 +252,7 @@ fn cargo_metadata(settings: &Nextest) -> Vec<String> {
     args
 }
 
-fn output(
-    ctx: &RunCtx<'_>,
-    producer: &Producer<'_>,
-    name: &str,
-) -> fastgate_diag::Result<Vec<u8>> {
+fn output(ctx: &RunCtx<'_>, producer: &Producer<'_>, name: &str) -> fastgate_diag::Result<Vec<u8>> {
     producer
         .folder
         .read(name)

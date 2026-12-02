@@ -113,10 +113,7 @@ fn every_crate_that_uses_this_one_turns_the_guard_on_for_its_tests() {
     for manifest in manifests {
         let text = std::fs::read_to_string(&manifest).expect("manifest");
         let doc: toml::Table = toml::from_str(&text).expect("a TOML manifest");
-        let uses = |table: &str| {
-            doc.get(table)
-                .and_then(|deps| deps.get("fastgate-process"))
-        };
+        let uses = |table: &str| doc.get(table).and_then(|deps| deps.get("fastgate-process"));
         if uses("dependencies").is_none() {
             continue;
         }

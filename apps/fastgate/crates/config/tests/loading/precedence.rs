@@ -163,9 +163,9 @@ fn an_override_does_not_hide_a_bad_value_below_it() {
         "{got:?}"
     );
     assert!(
-        got.iter().any(
-            |(c, f)| *c == "FG2014" && f.as_deref().is_some_and(|f| f.ends_with("fastgate.toml"))
-        ),
+        got.iter()
+            .any(|(c, f)| *c == "FG2014"
+                && f.as_deref().is_some_and(|f| f.ends_with("fastgate.toml"))),
         "{got:?}"
     );
 }

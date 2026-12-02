@@ -86,7 +86,9 @@ pub struct Point {
     pub at_ms: u64,
     pub busy_threads: Option<f64>,
     pub memory_available: Option<u64>,
+    #[serde(rename = "fast_gate_cpu")]
     pub fastgate_cpu: Option<f64>,
+    #[serde(rename = "fast_gate_memory")]
     pub fastgate_memory: Option<u64>,
 }
 

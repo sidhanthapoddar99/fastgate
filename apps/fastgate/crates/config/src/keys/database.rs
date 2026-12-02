@@ -140,9 +140,7 @@ impl crate::Loaded {
 /// The global config's `[db]` in the home at `home`, read alone, for commands that load no project
 /// config, such as `fastgate db gc`. No file, or no `[db]`, gives the defaults; a file with any
 /// fault is an error, so a typo never silently falls back to a default.
-pub fn read_global_db(
-    home: &std::path::Path,
-) -> Result<DbSection, Vec<fastgate_diag::Diagnostic>> {
+pub fn read_global_db(home: &std::path::Path) -> Result<DbSection, Vec<fastgate_diag::Diagnostic>> {
     let file = home.join(crate::global::GLOBAL_FILE);
     let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,

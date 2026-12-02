@@ -230,7 +230,8 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
             "cpu = \"0\"",
             &format!("cpu = \"{}\"", machine - u64::from(threads)),
         );
-        std::fs::write(s.home.path().join("fastgate/fastgate.toml"), policy).expect("caller reserve");
+        std::fs::write(s.home.path().join("fastgate/fastgate.toml"), policy)
+            .expect("caller reserve");
     }
     let (queue, _) = s.json(&["queue"]);
     let width = queue["queue"]["budget"]["lane_threads"]

@@ -159,11 +159,7 @@ fn a_lost_shard_waits_for_borrowers_then_recovers(root: &Path, collect_first: bo
     let recovered =
         common::open_with(&dir, &db, &options).expect("the retired shards were repaired");
     assert!(!active_file.exists());
-    assert!(
-        fastgate_db::lease::list(&run.cases_dir)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(fastgate_db::lease::list(&run.cases_dir).unwrap().is_empty());
     let fresh = server::read_record(&folder).unwrap().unwrap();
     assert_eq!(fresh.shards.len(), 2);
     assert_ne!(

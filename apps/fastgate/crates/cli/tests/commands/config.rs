@@ -35,7 +35,7 @@ impl Project {
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
-        common::fast_gate(self.dir.path(), self.home.path(), args, env)
+        common::fastgate(self.dir.path(), self.home.path(), args, env)
     }
 
     fn json(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, Output) {
@@ -160,7 +160,10 @@ fn config_show_names_the_source_of_every_value_in_every_layer() {
     assert_eq!(budget["overrides"][0]["source"]["var"], "FASTGATE_BUDGET");
     assert_eq!(budget["overrides"][1]["source"]["line"], 2);
     let tier = by_key("defaults.tier");
-    assert!(Path::new(tier["source"]["file"].as_str().expect("file")).ends_with("fastgate.toml"));
+    assert_eq!(
+        Path::new(tier["source"]["file"].as_str().expect("file")),
+        p.home.path().join("fastgate.toml")
+    );
     assert_eq!(
         by_key("target.t.description")["source"]["file"],
         "fastgate.extra.json"

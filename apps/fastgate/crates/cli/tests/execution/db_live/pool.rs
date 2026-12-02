@@ -79,11 +79,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        fastgate_db::lease::list(&run.cases_dir)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(fastgate_db::lease::list(&run.cases_dir).unwrap().is_empty());
 }
 
 #[test]

@@ -152,10 +152,7 @@ fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
     }
 }
 
-fn enclosing<'a>(
-    scan: &'a Scan,
-    parent: &Registration,
-) -> fastgate_diag::Result<&'a model::Lease> {
+fn enclosing<'a>(scan: &'a Scan, parent: &Registration) -> fastgate_diag::Result<&'a model::Lease> {
     scan.leases
         .iter()
         .map(|l| &l.lease)

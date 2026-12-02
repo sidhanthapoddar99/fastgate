@@ -17,7 +17,9 @@ fn valid(schema: &serde_json::Value, toml_text: &str) -> bool {
 fn loads(files: &[(&str, &str)]) -> bool {
     let dir = tempfile::tempdir().expect("temp");
     for (name, text) in files {
-        std::fs::write(dir.path().join(name), text).expect("write");
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("fixture folder")).expect("fixture folder");
+        std::fs::write(path, text).expect("write");
     }
     load(&LoadOptions::files_only(Find::File(
         dir.path().join("fastgate.toml"),
@@ -76,7 +78,7 @@ fn the_project_schema_and_the_loader_agree() {
     for (text, ok) in cases {
         assert_eq!(valid(&project, &text), ok, "schema on:\n{text}");
         assert_eq!(
-            loads(&[("fastgate.toml", &text), ("fastgate.toml", "")]),
+            loads(&[("fastgate.toml", &text), ("machine/fastgate.toml", "")]),
             ok,
             "loader on:\n{text}"
         );

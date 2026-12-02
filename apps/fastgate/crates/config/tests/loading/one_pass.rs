@@ -30,10 +30,10 @@ fn every_file_is_read_and_checked_whatever_another_holds() {
         .collect();
     for (code, file) in [
         ("FG2011", "fastgate.toml"),       // project.id is not a string
-        ("FG2003", "parts/a.toml"),         // not TOML
-        ("FG2018", "parts/b.toml"),         // project in an include
-        ("FG2013", "parts/b.toml"),         // a number out of range
-        ("FG2015", "parts/c.toml"),         // a rule with no action
+        ("FG2003", "parts/a.toml"),        // not TOML
+        ("FG2018", "parts/b.toml"),        // project in an include
+        ("FG2013", "parts/b.toml"),        // a number out of range
+        ("FG2015", "parts/c.toml"),        // a rule with no action
         ("FG2013", "fastgate.extra.json"), // tier warm
     ] {
         assert!(
@@ -76,10 +76,7 @@ fn a_rule_fault_in_one_file_does_not_hide_another_files_rule_at_the_same_index()
         &[],
     );
     let got = faults(&s);
-    assert!(
-        got.contains(&("FG2015", "fastgate.toml".into())),
-        "{got:?}"
-    );
+    assert!(got.contains(&("FG2015", "fastgate.toml".into())), "{got:?}");
     assert!(got.contains(&("FG2011", "part.toml".into())), "{got:?}");
 }
 

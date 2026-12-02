@@ -99,7 +99,11 @@ fn a_missing_explicit_settings_file_and_an_alias_to_the_project_are_errors() {
         .expect_err("no file");
     assert!(faults.iter().any(|d| d.code.id == "FG2027"));
     let root = s.project.path();
-    std::fs::hard_link(root.join("fastgate.toml"), root.join("fastgate.toml")).expect("alias");
-    let faults = s.load(&[], &[("config-dir", ".")]).expect_err("two roles");
-    assert!(faults.iter().any(|d| d.code.id == "FG2031"));
+    let machine = root.join("machine");
+    std::fs::create_dir(&machine).expect("machine folder");
+    std::fs::hard_link(root.join("fastgate.toml"), machine.join("fastgate.toml")).expect("alias");
+    for settings in [".", "machine"] {
+        let faults = s.load(&[], &[("config-dir", settings)]).expect_err("two roles");
+        assert!(faults.iter().any(|d| d.code.id == "FG2031"));
+    }
 }

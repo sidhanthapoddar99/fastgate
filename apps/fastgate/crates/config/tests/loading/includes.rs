@@ -197,11 +197,8 @@ fn an_include_may_not_reach_outside_the_root_through_a_link() {
 
     // A link back to the project file is the project file, not a second part.
     std::fs::remove_file(parts.join("a.toml")).expect("rm");
-    std::os::unix::fs::symlink(
-        s.project.path().join("fastgate.toml"),
-        parts.join("a.toml"),
-    )
-    .expect("link");
+    std::os::unix::fs::symlink(s.project.path().join("fastgate.toml"), parts.join("a.toml"))
+        .expect("link");
     let err = s.load(&[], &[]).expect_err("itself");
     assert!(
         err[0].cause.contains("the project file itself"),

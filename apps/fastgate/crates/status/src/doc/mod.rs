@@ -28,6 +28,7 @@ pub struct Status {
     /// When it was gathered, in milliseconds since the Unix epoch.
     pub at_ms: u64,
     /// The fastgate version that gathered it.
+    #[serde(rename = "fast_gate")]
     pub fastgate: String,
     /// The machine's host name, or `None` when it cannot be read.
     pub host: Option<String>,

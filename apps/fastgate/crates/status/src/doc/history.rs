@@ -19,6 +19,7 @@ pub struct RunResult {
     pub commit: Option<String>,
     /// The name filter, when the run kept only some cases.
     pub filter: Option<String>,
+    #[serde(rename = "fast_gate")]
     pub fastgate: String,
     pub targets: Vec<TargetResult>,
     /// The failed attempts, in the order the store keeps them.

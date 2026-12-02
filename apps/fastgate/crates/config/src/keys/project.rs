@@ -174,6 +174,7 @@ fn default_log_enabled() -> Sourced<bool> {
 pub enum RustRunner {
     Nextest,
     #[default]
+    #[serde(rename = "fastgate")]
     FastGate,
     CargoTest,
 }

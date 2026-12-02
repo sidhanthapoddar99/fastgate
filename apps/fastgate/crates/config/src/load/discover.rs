@@ -5,6 +5,8 @@ use super::{Find, PROJECT_FILE};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
+const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
+
 /// The project file and its root.
 pub fn find(how: &Find) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
     find_with(how, |_| {})
@@ -17,6 +19,12 @@ pub(super) fn find_with(
     match how {
         Find::File(file) => {
             let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
+            if file
+                .file_name()
+                .is_some_and(|name| name == LEGACY_PROJECT_FILE)
+            {
+                return Err(stale_project_config(&file));
+            }
             if !file.is_file() {
                 return Err(Diagnostic::error(
                     &codes::config::NOT_FOUND,
@@ -46,6 +54,12 @@ fn upward(
         if present(&file)? {
             return Ok((dir.to_path_buf(), file));
         }
+        let legacy = dir.join(LEGACY_PROJECT_FILE);
+        match std::fs::symlink_metadata(&legacy) {
+            Ok(_) => return Err(stale_project_config(&legacy)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing(&legacy),
+            Err(e) => return Err(unreadable(&legacy, &e).into()),
+        }
         missing(&file);
         if present(&dir.join(".git"))? {
             return Err(Diagnostic::error(
@@ -67,6 +81,18 @@ fn upward(
         ),
     )
     .into())
+}
+
+fn stale_project_config(file: &Path) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &codes::config::NOT_FOUND,
+        format!(
+            "{} uses the old project filename. Rename it to `{PROJECT_FILE}`",
+            file.display()
+        ),
+    )
+    .at(fastgate_diag::Location::file(file.to_path_buf()))
+    .into()
 }
 
 /// Whether an optional file is there. Only a file known to be absent is absent: a lookup that

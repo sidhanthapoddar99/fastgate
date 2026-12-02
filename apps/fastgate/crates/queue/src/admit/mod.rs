@@ -502,10 +502,7 @@ fn cancelled(run: &RunId) -> Box<Diagnostic> {
 }
 
 fn internal(why: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &fastgate_diag::codes::cli::INTERNAL,
-        why,
-    ))
+    Box::new(Diagnostic::error(&fastgate_diag::codes::cli::INTERNAL, why))
 }
 
 #[cfg(test)]

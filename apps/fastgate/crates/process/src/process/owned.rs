@@ -146,9 +146,7 @@ pub fn launch(
     start: impl FnOnce() -> io::Result<Child>,
     deadline: Option<std::time::Instant>,
     prepare: impl FnOnce(u32) -> fastgate_diag::Result<()>,
-    before_work: impl FnOnce(
-        &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>,
+    before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
 ) -> fastgate_diag::Result<Child> {
     let scratch = super::lock(&SCRATCH).clone();
@@ -171,9 +169,7 @@ pub(super) fn launch_in(
     scratch: Option<&std::path::Path>,
     deadline: Option<std::time::Instant>,
     prepare: impl FnOnce(u32) -> fastgate_diag::Result<()>,
-    before_work: impl FnOnce(
-        &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>,
+    before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
 ) -> fastgate_diag::Result<Child> {
     launch_gate(

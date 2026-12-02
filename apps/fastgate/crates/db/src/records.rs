@@ -116,8 +116,7 @@ fn run_row(r: &[Option<String>]) -> Result<RunRow, PgError> {
         run: text(0)?,
         database: text(1)?,
         project_root: text(2)?,
-        queue_run: fastgate_queue::RunId::new(&text(3)?)
-            .map_err(|d| PgError::Protocol(d.cause))?,
+        queue_run: fastgate_queue::RunId::new(&text(3)?).map_err(|d| PgError::Protocol(d.cause))?,
         pid: text(4)?
             .parse()
             .map_err(|_| PgError::Protocol("a run's pid is not a number".into()))?,

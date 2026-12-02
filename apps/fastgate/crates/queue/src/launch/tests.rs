@@ -765,10 +765,14 @@ fn the_old_planner_admits_across_an_uncertain_monitor_creation() {
 }
 
 fn assert_old_admits(old: &std::ffi::OsStr, root: &Path, run: &str) {
+    const LEGACY_GLOBAL_FILE: &str = "config.toml";
     let home = root.join("home");
     std::fs::create_dir_all(&home).expect("fixture home");
-    std::fs::write(home.join("fastgate.toml"), "[reserve]\ndisk-floor = '0KiB'\n")
-        .expect("fixture disk reserve");
+    std::fs::write(
+        home.join(LEGACY_GLOBAL_FILE),
+        "[reserve]\ndisk-floor = '0KiB'\n",
+    )
+    .expect("fixture disk reserve");
     let output = Command::new(old)
         .env("FASTGATE_PRIVATE_QUEUE", root)
         .env("FASTGATE_HOME", home)
