@@ -85,7 +85,7 @@ fn upward(
 
 fn stale_project_config(file: &Path) -> Box<Diagnostic> {
     Diagnostic::error(
-        &codes::config::NOT_FOUND,
+        &codes::config::UNREADABLE,
         format!(
             "{} uses the old project filename. Rename it to `{PROJECT_FILE}`",
             file.display()

@@ -22,7 +22,7 @@ fn stale_project_file_names_the_replacement() {
         let [fault] = faults.as_slice() else {
             panic!("expected one diagnostic, found {faults:?}");
         };
-        assert_eq!(fault.code.id, fastgate_diag::codes::config::NOT_FOUND.id);
+        assert_eq!(fault.code.id, fastgate_diag::codes::config::UNREADABLE.id);
         assert_eq!(fault.location.as_ref().expect("stale path").file, legacy);
         assert!(fault.cause.contains("Rename it to `fastgate.toml`"));
     }

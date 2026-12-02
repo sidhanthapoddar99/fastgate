@@ -18,8 +18,8 @@ pub const UNREADABLE: Code = Code {
     id: "FG2002",
     exit: ExitClass::Usage,
     title: "a config file could not be read",
-    explain: "fastgate found a config file but could not read it, or it is not UTF-8 text. The message \
-names the file and the operating system's reason.",
+    explain: "fastgate found a config file but could not use it. The message names the file and why it \
+could not be read, such as a filesystem error, unsupported filename or invalid UTF-8.",
     next: Some("fastgate help config-files"),
 };
 

@@ -7,6 +7,28 @@ use fastgate_queue::RunId;
 use serde_json::Value;
 use std::time::Duration;
 
+#[test]
+fn queue_exec_refuses_a_stale_project_file_before_admission() {
+    const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
+    let s = sample();
+    let root = s.dir.path();
+    std::fs::rename(root.join("fastgate.toml"), root.join(LEGACY_PROJECT_FILE))
+        .expect("stale filename");
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--no-wait",
+        "--memory",
+        "64MiB",
+        "--",
+        "touch",
+        "payload-ran",
+    ]);
+    assert_eq!(code(&out), 2, "{}", stderr(&out));
+    assert!(stderr(&out).contains("Rename it to `fastgate.toml`"));
+    assert!(!root.join("payload-ran").exists());
+}
+
 fn read_log(doc: &Value, output: &Value) -> String {
     let path = output
         .as_str()
