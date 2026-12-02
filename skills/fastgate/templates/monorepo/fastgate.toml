@@ -14,7 +14,7 @@
 #
 # A changed path selects the targets that own it, plus what they reach. The
 # lint, format and typecheck units run only when the changes reach the target
-# they follow. fastgate has no native Rust lint or typecheck unit, so a change
+# they follow. fastgate has no Rust lint or typecheck unit, so a change
 # that reaches only the engine shows `no-work` on those rungs: lint it in the
 # project's own gate. The ruff unit can stop with FG9004 on a change to the
 # API's Python files, which makes `fastgate gate` exit 3. Prove that change

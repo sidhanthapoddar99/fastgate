@@ -8,7 +8,7 @@ fastgate needs no wrapper. A project that already has a gate command, such as `m
 
 ## An example gate script
 
-This script proves the changes since a base branch. It uses `fastgate gate` where the config has native lint and typecheck units, and `fastgate run` plus the project's own linters where it has none, as for Rust. It exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
+This script proves the changes since a base branch. It uses `fastgate gate` where the config has lint and typecheck units, and `fastgate run` plus the project's own linters where it has none, as for Rust. It exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
 
 ```sh
 #!/usr/bin/env bash
@@ -32,7 +32,7 @@ step() {
 
 step fastgate check
 
-# With native lint and typecheck units (TypeScript, Python):
+# With lint and typecheck units (TypeScript, Python):
 #   step fastgate gate --delta "$base"
 # Without them (Rust, Go): the tests through fastgate, the linters under its queue.
 step fastgate run --changed "$base" --agent
@@ -50,11 +50,11 @@ Use the exit code for the verdict. Use `--json` when the script must say more, a
 
 ## In CI
 
-- A CI container usually has no user systemd manager, so the memory guard cannot start and every run exits 3 with FG6031. Set `FASTGATE_GUARD=off` there; fastgate then runs children with no guard and says so. Results are not reused with the guard off.
+- A CI container usually has no user systemd manager, so the memory guard cannot start and every run exits 3 with FG6031. Set `FASTGATE_GUARD=off` there; fastgate then runs children with no guard and says so. Results are not reused with the guard off (`04_cache.md` § When reuse is on).
 - `FASTGATE_HOME` must be an absolute path when you set it.
 - A fresh CI machine has an empty home, so nothing is reused and every selected target runs.
 - `--headless` prints nothing and leaves the verdict to the exit code; the log is still written.
 
 ## `ctl` as one caller
 
-A repository with a `ctl` command can run fastgate from its gate verb like any other script. This repository's own `ctl gate-queue run -- <command>` is one such caller: it runs each heavy command through a pinned fastgate binary's `queue exec`, and it refuses a binary whose `--version` differs from its pin. Nothing in fastgate needs `ctl`.
+A repository with a `ctl` command can run fastgate from its gate verb like any other script, such as the one above. Nothing in fastgate needs `ctl`.

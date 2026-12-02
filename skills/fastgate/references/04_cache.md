@@ -39,7 +39,7 @@ The branch and the commit are not in the key. Two commits with the same inputs s
 - A changed input file, lockfile or tool program.
 - For Rust, a changed or missing test binary. The pass records each test binary nextest listed, with its content digest.
 - A pass older than 30 days, or one `fastgate cache prune` removed. A JUnit pass also needs its original run's report, so pruning that run's folder ends the pass.
-- A JUnit target stores a pass only when its report proves zero retries for every case. A report without retry counts still gives the verdict, but the target runs again next time. `bun test`'s JUnit report carries no retry counts, so a JUnit bun target is never reused (`07_flaky-and-slow.md` lists the reporters that do write them).
+- A JUnit target stores a pass only when its report proves zero retries for every case. A report without retry counts still gives the verdict, but the target runs again next time. `bun test`'s JUnit report carries no retry counts, so a JUnit bun target is never reused. `07_flaky-and-slow.md` § A case that passed only after a retry lists the reporters that do write them.
 - A sampled check. A small share of hits run again anyway: `FASTGATE_CACHE_SAMPLE_BPS` sets the share in basis points, and `fastgate run --help` shows the default. When the fresh run fails or is flaky, fastgate writes a disable marker, and the target's cache stays off until someone runs `fastgate cache enable`.
 
 ## Reading the decisions
@@ -50,14 +50,14 @@ The branch and the commit are not in the key. Two commits with the same inputs s
 
 ## Making a target reusable
 
-A bun suite as one whole command, with declared inputs. The whole command is one case, so its budget must cover the whole suite:
+A bun suite as one whole command, with declared inputs. The whole command is one case. Its `budget` is optional: without one, only `timeout` limits the command.
 
 ```toml
 [target.test]
 runner = "command"
 command = ["bun", "test"]
 cache-inputs = "declared"
-budget = "2m"
+budget = "2m"     # optional: the whole command must finish within it
 owns = ["src/**", "test/**", "package.json", "bun.lock", "tsconfig.json"]
 ```
 

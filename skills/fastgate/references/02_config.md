@@ -38,7 +38,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
 | `command` | `command`, judged by its exit code, or by its JUnit report when `junit = true` | `command` (required), `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
-| `ruff`, `oxlint`, `oxfmt`, `mypy`, `ty`, `tsc` | a native lint, format or typecheck unit | see the units section below |
+| `ruff`, `oxlint`, `oxfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | see the units section below |
 
 With `junit = true`, fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments. Without it, the whole command is one case.
 
@@ -78,7 +78,7 @@ Order the rules from narrow to broad, because the first match wins. The template
 
 ## Lint, format and typecheck units
 
-A native unit is a target whose `runner` is a tool:
+A unit is a target whose `runner` is a tool:
 
 | `runner` | `rung` |
 |---|---|
@@ -95,13 +95,13 @@ A native unit is a target whose `runner` is a tool:
 
 Format the whole project once before the first `fastgate gate`, as step 6 of `SKILL.md` § Adopt fastgate in a repository says.
 
-A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate gate` and `fastgate lint` count only native units. Run other linters from the project's own gate (`09_wiring.md`).
+A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate gate` and `fastgate lint` count only units. Run other linters from the project's own gate (`09_wiring.md`).
 
 ## Budgets and tiers
 
-Each test case is judged on its own time against its target's `budget`. The default is `[defaults] budget = "30s"` in the `fast` tier. A target in the `heavy` tier sets its own `budget` (FG6003 without one). A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
+Each test case is judged on its own time against its target's `budget`. A target that reports cases (a `rust` or `go` target, or a `command` target with `junit = true`) takes `[defaults] budget`, `30s` unless set, in the `fast` tier. In the `heavy` tier such a target sets its own `budget`, and FG6003 stops it without one. A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
 
-A command target without `junit` is one case, so its budget covers the whole command. Give such a target a `budget` that fits the whole suite, or turn on `junit` so each case is judged.
+A `command` target without `junit`, and a `parts` target, run as one case and get no budget unless they set one, so only `timeout` limits them. Set `budget` to judge the whole command's time, or turn on `junit` so each case is judged.
 
 ## Rust targets
 

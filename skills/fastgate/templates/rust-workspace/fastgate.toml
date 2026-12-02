@@ -10,16 +10,17 @@
 #      missing lockfile stops every Rust target with exit 3.
 #   3. Run `fastgate check` until it prints no warning.
 #
-# fastgate has no native Rust lint or typecheck unit, so `fastgate gate` exits 3
+# fastgate has no Rust lint or typecheck unit, so `fastgate gate` exits 3
 # on those rungs (FG9014) for this config. Prove a change with `fastgate run`
 # and `fastgate check`, and keep clippy and rustfmt in the project's own gate.
 
-# The Cargo package `core`, in crates/core.
+# The Cargo package `core-lib`, in crates/core. `packages` takes the package
+# name, which differs from the folder here.
 [target.core]
 runner = "rust"
-packages = ["core"]
+packages = ["core-lib"]
 owns = ["crates/core/**"]
-reaches = ["cli"]   # cli depends on core, so a change to core tests cli too
+reaches = ["cli"]   # cli depends on core-lib, so a change to it tests cli too
 description = "The core library's unit, integration and doc tests"
 
 # The Cargo package `cli`, in crates/cli.

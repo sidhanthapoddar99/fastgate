@@ -17,7 +17,7 @@ A part of `status --machine` that could not be read says `unknown` and why, neve
 
 ## Lanes
 
-The queue has two classes of run. Edit-loop runs go ahead of whole suites, so a quick check while you edit does not wait behind another project's full gate. These are edit-loop runs: `fastgate run` with `--filter`, the lint and typecheck rungs of `fastgate gate`, `fastgate lint`, `fastgate typecheck`, and `fastgate queue exec --edit`. A `fastgate run` without a filter, and the gate's test and check rungs, run as suites.
+The queue has two lanes. Runs in the edit lane go ahead of whole suites, so a quick check while you edit does not wait behind another project's full gate. These run in the edit lane: `fastgate run` with `--filter`, the lint and typecheck rungs of `fastgate gate`, `fastgate lint`, `fastgate typecheck`, and `fastgate queue exec --edit`. A `fastgate run` without a filter, and the gate's test and check rungs, run in the suite lane.
 
 ## Controlling runs
 
@@ -37,7 +37,7 @@ Hold, release or cancel only the runs you started. Ask the user before you touch
 | Key | Effect |
 |---|---|
 | `[share]` with `cpu` and `memory` | the most of fastgate's machine budget all of this project's worktrees may hold at once; without it, a project may use the whole budget |
-| `threads` on a command target | the exact CPU width the target reserves. The command reads it from `FASTGATE_LEASE_THREADS`, so it can size its own workers, as in `bun test --parallel="$FASTGATE_LEASE_THREADS"` |
+| `threads` on a command target | the exact CPU width the target reserves. The command reads it from `FASTGATE_LEASE_THREADS`. A command is a list of arguments, and fastgate fills in only `{junit}`, so read the variable through a shell: `command = ["sh", "-c", "exec bun test --parallel=\"$FASTGATE_LEASE_THREADS\""]` |
 | `threads` on a Rust or Go target | the most test threads, or the ceiling on package and test parallelism |
 
 The machine reserve, the part of the machine fastgate never takes, lives in the global `fastgate.toml` in the fastgate home. It changes every project's runs, so change it only on the user's word.

@@ -43,7 +43,7 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG6022 | 3 | the runner failed but its report says every case passed | something failed outside the cases, such as a crash after the report or a leaked process; read the log |
 | FG6024 | 3 | a runner's program could not start | install the tool the target needs. For Rust, the hint names `mise install` and nextest even when the cause is a missing `Cargo.lock`, so read the log first. As a warning, FG6024 names scratch folders of other runs the sweep could not retire; it leaves the exit code alone, and the sweep retries them on the next run |
 | FG6026 | 3 | `run --changed` found no change, so nothing was checked | run `fastgate run` for every default target, or name targets |
-| FG6031 | 3 | the memory guard cannot start: no user systemd | on CI only, set `FASTGATE_GUARD=off`; on a workstation, fix user systemd and ask the user |
+| FG6031 | 3 | the memory guard cannot start: no user systemd | on CI, follow `09_wiring.md` § In CI; on a workstation, fix user systemd and ask the user |
 | FG6040 | 2 | `.config/nextest.toml` undoes a fastgate setting | remove the setting the error names |
 | FG8024 | 3 | the run was stopped for memory | `fastgate queue` and `fastgate status --machine` show the pressure; run again when memory is free |
 | FG8027 | 1 | a failed job hit its own memory cap | rerun with a larger grant: `fastgate queue exec --memory <size>` |
@@ -53,5 +53,5 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG9004 | 3 | fastgate could not read the tool's output | the message names the part it could not read. Some real ruff and mypy runs hit this; prove the change with `fastgate run` and `fastgate check` meanwhile |
 | FG9007 | 3 | a unit's paths hold no file its tool checks | fix the unit's `paths` or `root` |
 | FG9008 | 2 | a unit's settings are not valid, such as a `rung` that does not match the tool | the error names the key |
-| FG9009 | 2 | a check unit is placed so selection could take it for a test | select it with `follows` or `reads`, never with a rule, `reaches` or `selects` |
-| FG9014 | 3 | the lint or typecheck rung has no native unit to follow the changes | add a native unit with `follows`; a Rust or Go project has none, so use `fastgate run` and `fastgate check` instead of `fastgate gate` |
+| FG9009 | 2 | a unit is placed so selection could take it for a test | select it with `follows` or `reads`, never with a rule, `reaches` or `selects` |
+| FG9014 | 3 | the lint or typecheck rung has no unit to follow the changes | add a unit with `follows`, or prove the change as `SKILL.md` § Which command proves a change says for a project with none |

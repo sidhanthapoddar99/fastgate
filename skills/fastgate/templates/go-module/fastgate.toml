@@ -6,7 +6,7 @@
 # The go runner lists each package's top-level tests, examples and fuzz
 # targets, and judges each one. A subtest counts toward its parent.
 #
-# fastgate has no native Go lint or typecheck unit, so `fastgate gate` exits 3
+# fastgate has no Go lint or typecheck unit, so `fastgate gate` exits 3
 # on those rungs (FG9014) for this config. Prove a change with `fastgate run`
 # and `fastgate check`, and keep gofmt and go vet in the project's own gate.
 

@@ -7,7 +7,7 @@ use fastgate_config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const RUST_CORE: &str = "[package]\nname = \"core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+const RUST_CORE: &str = "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 const RUST_CLI: &str = "[package]\nname = \"cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 const RUST_ENGINE: &str = "[package]\nname = \"engine\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 

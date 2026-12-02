@@ -44,14 +44,14 @@ Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then te
 
 | Rung | What it runs |
 |---|---|
-| lint | every native lint and format unit (`ruff`, `oxlint`, `oxfmt`) that follows a selected target, over the changed files |
-| typecheck | every native typecheck unit (`mypy`, `ty`, `tsc`) that follows a selected target, over its whole unit |
+| lint | every lint and format unit (`ruff`, `oxlint`, `oxfmt`) that follows a selected target, over the changed files |
+| typecheck | every typecheck unit (`mypy`, `ty`, `tsc`) that follows a selected target, over its whole scope |
 | test | the selected test targets, as `fastgate run` would, with result reuse on |
 | check | the full `fastgate check` |
 
-Each rung ends `passed`, `failed`, `could-not-run` or `no-work`, and a rung after a failure shows `not-run`. A failed rung stops the ladder with exit 1. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit of that rung, and it passes. On a clean tree with no flag, every rung is `no-work` and the gate exits 0 having checked nothing, so prove a whole project with `--all` and a branch with `--delta <base>`. `fastgate run --changed` differs: with no change it exits 3 (FG6026).
+Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, and a rung after a failure or an interrupt shows `not-run`. A failed rung stops the ladder with exit 1. An interrupt stops it with exit 130. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit or target of that rung, and it passes. What a bare `fastgate gate` checks on a clean tree is in `SKILL.md` § Which command proves a change.
 
-The lint and typecheck rungs need at least one native unit each in the config. Without one, the rung is `could-not-run` with FG9014 and the gate exits 3, even when every test passed. Command targets on those rungs do not count. `--rerun` runs the typecheck and test rungs without reuse.
+The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--rerun` runs the typecheck and test rungs without reuse.
 
 | Exit | Meaning |
 |---|---|
@@ -66,9 +66,9 @@ The lint and typecheck rungs need at least one native unit each in the config. W
 Each runs one rung of the gate on its own, under its own machine lease. Neither edits a file.
 
 - `fastgate lint [unit]` runs the lint and format units over the files changed since the merge base of `--changed <ref>` (default `HEAD`). A change to a tool's config, or to `fastgate.toml`, checks the unit's whole scope.
-- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole unit. `--no-cache` runs every unit fresh.
+- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. `--no-cache` runs every unit fresh.
 
-Both exit 0 when every selected check passed or no change needed one, 1 for findings, 2 for a config or usage error, and 3 when a selected check could not run.
+Both exit 0 when every selected check passed or no change needed one, 1 for findings, 2 for a config or usage error, 3 when a selected check could not run, and 130 when the user interrupted it.
 
 ## Reading results afterwards
 
