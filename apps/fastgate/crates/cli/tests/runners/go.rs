@@ -48,7 +48,10 @@ fn run_with_cache(
         .chain(args.iter().copied())
         .collect::<Vec<_>>();
     let (mut fastgate, _runtime) = fixture::command(dir, &sample.home.path().join("fastgate"));
-    fastgate.env_remove("GOCACHE").env_remove("GOFLAGS");
+    fastgate
+        .env_remove("GOCACHE")
+        .env_remove("GOCACHEPROG")
+        .env_remove("GOFLAGS");
     if let Some(cache) = cache {
         fastgate.env("GOCACHE", cache);
     }
@@ -89,7 +92,11 @@ fn seed_stdlib(cache: &Path, flags: &[&str]) {
         .args(["build", "-p=2"])
         .args(flags)
         .arg("testing")
+        .env("HOME", cache)
+        .env("XDG_CONFIG_HOME", cache.join("config"))
+        .env("GOPATH", cache.join("gopath"))
         .env("GOCACHE", cache)
+        .env_remove("GOCACHEPROG")
         .env("GOENV", "off")
         .env("GOFLAGS", "")
         .env("GOTOOLCHAIN", "local")
