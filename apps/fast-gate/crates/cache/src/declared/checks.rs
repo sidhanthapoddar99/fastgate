@@ -67,7 +67,13 @@ pub struct CheckStamps {
 #[derive(Default)]
 struct State {
     stamps: BTreeMap<Key, Result<InputStamp, Unkeyable>>,
-    trees: BTreeMap<PathBuf, Result<BTreeSet<Key>, Unkeyable>>,
+    trees: BTreeMap<PathBuf, Result<Tree, Unkeyable>>,
+}
+
+#[derive(Default)]
+struct Tree {
+    keys: BTreeSet<Key>,
+    aliases: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl CheckStamps {
@@ -133,15 +139,29 @@ fn snapshot(
     prior: Vec<InputStamp>,
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
+    let mut aliases = BTreeMap::new();
     for tree in trees {
+        let physical = tree.canonicalize().map_err(|_| walk_error())?;
+        if forbidden(&tree) || forbidden(&physical) {
+            return Err(walk_error());
+        }
+        // Keep the alias itself while sharing the physical tree's paths and fingerprints.
+        if tree != physical {
+            keys.insert((tree.clone(), InputKind::DirectoryListing));
+            aliases.insert(tree, physical.clone());
+        }
         let paths = state
             .trees
-            .entry(tree.clone())
-            .or_insert_with(|| walk(&tree, until));
-        keys.extend(paths.as_ref().map_err(Clone::clone)?.iter().cloned());
+            .entry(physical.clone())
+            .or_insert_with(|| walk(&physical, until))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        keys.extend(paths.keys.iter().cloned());
+        aliases.extend(paths.aliases.clone());
     }
     let prior: BTreeMap<_, _> = prior.iter().map(|input| (input.key(), input)).collect();
-    keys.into_iter()
+    let stamps = keys
+        .into_iter()
         .map(|(path, kind)| {
             probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
             let path = root.join(path);
@@ -157,23 +177,28 @@ fn snapshot(
                 })
                 .clone()
         })
-        .collect::<Result<BTreeSet<_>, _>>()
-        .map(|values| values.into_iter().collect())
-}
-
-fn walk(root: &Path, until: Instant) -> Result<BTreeSet<Key>, Unkeyable> {
-    let walk_error = || refusal("a native runtime tree could not be verified");
-    let physical = root.canonicalize().map_err(|_| walk_error())?;
-    let mut pending = vec![(root.to_owned(), physical)];
-    let mut visited = BTreeSet::new();
-    let mut paths = BTreeSet::new();
-    while let Some((path, physical)) = pending.pop() {
-        probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
-        if forbidden(&path) || forbidden(&physical) {
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    for (link, target) in aliases {
+        if link.canonicalize().map_err(|_| walk_error())? != target {
             return Err(walk_error());
         }
-        paths.insert((path.clone(), InputKind::DirectoryListing));
-        if !visited.insert(physical.clone()) {
+    }
+    Ok(stamps.into_iter().collect())
+}
+
+fn walk_error() -> Unkeyable {
+    refusal("a native runtime tree could not be verified")
+}
+
+fn walk(root: &Path, until: Instant) -> Result<Tree, Unkeyable> {
+    let mut pending = vec![root.to_owned()];
+    let mut visited = BTreeSet::new();
+    let mut tree = Tree::default();
+    while let Some(path) = pending.pop() {
+        probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
+        tree.keys
+            .insert((path.clone(), InputKind::DirectoryListing));
+        if !visited.insert(path.clone()) {
             continue;
         }
         for entry in path.read_dir().map_err(|_| walk_error())? {
@@ -181,10 +206,13 @@ fn walk(root: &Path, until: Instant) -> Result<BTreeSet<Key>, Unkeyable> {
             if entry.file_name() == ".git" {
                 continue;
             }
-            if paths.len() + pending.len() >= MAX_TREE_INPUTS {
+            if tree.keys.len() + pending.len() >= MAX_TREE_INPUTS {
                 return Err(walk_error());
             }
             let at = entry.path();
+            if forbidden(&at) {
+                return Err(walk_error());
+            }
             let kind = entry.file_type().map_err(|_| walk_error())?;
             let (resolved, kind) = if kind.is_symlink() {
                 let resolved = at.canonicalize().map_err(|_| walk_error())?;
@@ -194,26 +222,28 @@ fn walk(root: &Path, until: Instant) -> Result<BTreeSet<Key>, Unkeyable> {
                 let kind = resolved.metadata().map_err(|_| walk_error())?.file_type();
                 (resolved, kind)
             } else {
-                (physical.join(entry.file_name()), kind)
+                (at.clone(), kind)
             };
-            if forbidden(&at) {
-                return Err(walk_error());
-            }
             if kind.is_dir() {
-                pending.push((at, resolved));
+                if at != resolved {
+                    tree.keys.insert((at.clone(), InputKind::DirectoryListing));
+                    tree.aliases.insert(at, resolved.clone());
+                }
+                pending.push(resolved);
             } else if kind.is_file() {
-                paths.insert((at, InputKind::NativeContent));
+                tree.keys.insert((at, InputKind::NativeContent));
             } else {
                 return Err(walk_error());
             }
         }
     }
-    Ok(paths)
+    Ok(tree)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::symlink;
 
     #[test]
     fn a_shared_stamp_stays_bound_to_its_phase_and_publication_detects_a_change() {
@@ -231,5 +261,38 @@ mod tests {
         assert_eq!(capture(), before);
         let publication = CheckStamps::new(checkout.path()).unwrap();
         assert!(!publication.verify(&before));
+    }
+
+    #[test]
+    fn runtime_aliases_share_file_stamps_and_keep_each_link_binding() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path();
+        let installed = root.join("lib");
+        let alternate = root.join("other-lib");
+        let alias = root.join("lib64");
+        for location in [&installed, &alternate] {
+            std::fs::create_dir(location).unwrap();
+            std::fs::write(location.join("dep.pyi"), "same stub").unwrap();
+        }
+        symlink("lib", &alias).unwrap();
+        let lookup = CheckStamps::new(root).unwrap();
+        let inputs = lookup
+            .capture(
+                Vec::new(),
+                BTreeSet::from([installed, alias.clone()]),
+                Vec::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            inputs.iter().map(InputStamp::key).collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                (Path::new("lib"), InputKind::DirectoryListing),
+                (Path::new("lib/dep.pyi"), InputKind::NativeContent),
+                (Path::new("lib64"), InputKind::DirectoryListing),
+            ])
+        );
+        std::fs::remove_file(&alias).unwrap();
+        symlink("other-lib", alias).unwrap();
+        assert!(!CheckStamps::new(root).unwrap().verify(&inputs));
     }
 }

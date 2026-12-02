@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct CacheLaunch {
     pub paths: BTreeSet<PathBuf>,
     pub trees: BTreeSet<PathBuf>,

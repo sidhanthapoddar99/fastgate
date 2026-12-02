@@ -1,6 +1,10 @@
 //! Bound the report at the worker handoff, including what its file descriptors can hold.
 
-use super::super::{Kind, comparison};
+use super::super::{
+    Kind,
+    cache::{Pending, wire},
+    comparison,
+};
 use super::{fault, report_fault};
 use crate::frame::{
     emit::{self, Printed},
@@ -8,6 +12,7 @@ use crate::frame::{
 };
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_lint::inputs::receipt::FileReceipt;
+use fast_gate_observe::ordinary::InputStamp;
 use fast_gate_process::process::capture::MAX_OUTPUT;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use std::fs::File;
@@ -24,10 +29,24 @@ pub(in super::super) enum Publication<'a> {
     Provisional(&'a Evidence),
 }
 
-#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[derive(Default)]
 pub(in super::super) struct Evidence {
     pub live: FileReceipt,
-    pub cache: Vec<super::super::cache::Pending>,
+    pub cache: Vec<Pending>,
+}
+
+#[derive(serde::Serialize)]
+struct Encoded<'a> {
+    live: &'a FileReceipt,
+    cache: Vec<Pending<usize>>,
+    stamps: Vec<&'a InputStamp>,
+}
+
+#[derive(serde::Deserialize)]
+struct Decoded {
+    live: FileReceipt,
+    cache: Vec<Pending<usize>>,
+    stamps: Vec<InputStamp>,
 }
 
 pub(super) fn open_provisional(
@@ -35,16 +54,24 @@ pub(super) fn open_provisional(
     stdout: String,
     stderr: String,
 ) -> Result<(Printed, Evidence), Failure> {
-    let invalid = || fault("the native check worker supplied no complete provisional report");
     let exit = status
         .checked_sub(EXIT_BASE)
         .filter(|&exit| exit <= 3)
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| {
+            fault(format!(
+                "the native check worker exited {status} without a provisional verdict"
+            ))
+        })?;
     let (receipt, body) = stdout
         .strip_prefix(PREFIX)
         .and_then(|data| data.split_once('\n'))
-        .ok_or_else(invalid)?;
-    let receipt = serde_json::from_str(receipt).map_err(|_| invalid())?;
+        .ok_or_else(|| fault("the native check worker supplied no provisional frame"))?;
+    let decoded: Decoded = serde_json::from_str(receipt)
+        .map_err(|_| fault("the native check worker supplied unreadable input evidence"))?;
+    let receipt = Evidence {
+        live: decoded.live,
+        cache: wire::decode(decoded.cache, &decoded.stamps).map_err(fault)?,
+    };
     Ok((
         Printed {
             signal: None,
@@ -78,10 +105,19 @@ pub(in super::super) fn publish(
     let Publication::Provisional(receipt) = publication else {
         return Outcome::supervised(render(kind, json, reference, base, outcome, LIMIT));
     };
-    let (mut text, outcome) = match serde_json::to_string(receipt) {
-        Ok(text) if text.len() < LIMIT / 2 => (text, outcome),
-        _ => (
-            "{\"live\":{},\"cache\":[]}".into(),
+    let (mut text, outcome) = match fit_evidence(receipt, LIMIT / 2) {
+        Some((text, false)) => (text, outcome),
+        Some((text, true)) => (
+            text,
+            outcome.diagnostic(Diagnostic::warning(
+                &code::REPORT_LIMIT,
+                "a new typecheck pass was too large to save",
+            )),
+        ),
+        None => (
+            fit_evidence(&Evidence::default(), LIMIT / 2)
+                .expect("empty native evidence fits")
+                .0,
             comparison(kind, reference, base, "").diagnostic(too_large()),
         ),
     };
@@ -91,6 +127,32 @@ pub(in super::super) fn publish(
     printed.stdout.insert_str(0, &text);
     printed.exit += EXIT_BASE;
     Outcome::supervised(printed)
+}
+
+fn fit_evidence(evidence: &Evidence, limit: usize) -> Option<(String, bool)> {
+    let mut records: Vec<_> = evidence.cache.iter().collect();
+    loop {
+        let (cache, stamps) = wire::encode(records.iter().copied());
+        let frame = Encoded {
+            live: &evidence.live,
+            cache,
+            stamps,
+        };
+        let mut writer = emit::Bounded::new(limit);
+        if serde_json::to_writer(&mut writer, &frame).is_ok()
+            && let Ok(text) = writer.finish()
+        {
+            return Some((text, records.len() != evidence.cache.len()));
+        }
+        // A fresh pass is useful without saving a cache entry. Hits and dissent must still carry
+        // their proof through publication.
+        let (index, _) = records
+            .iter()
+            .enumerate()
+            .filter_map(|(index, record)| wire::optional_size(record).map(|size| (index, size)))
+            .max_by_key(|(_, size)| *size)?;
+        records.remove(index);
+    }
 }
 
 fn render(
@@ -229,6 +291,37 @@ mod tests {
         assert!(receipt.live.is_empty());
         assert_eq!(decoded.exit, 0);
         assert!(serde_json::from_str::<serde_json::Value>(&decoded.stdout).is_ok());
+    }
+
+    #[test]
+    fn a_large_new_cache_pass_cannot_displace_hit_or_dissent_evidence() {
+        let proof = |unit: &str| {
+            serde_json::json!({
+                "unit": unit, "launch": { "paths": [], "trees": [] }, "inputs": [],
+            })
+        };
+        let mut evidence = Evidence {
+            cache: serde_json::from_value(serde_json::json!([
+                { "Hit": proof("hit") },
+                { "Disable": proof("dissent") },
+                { "Pass": {
+                    "proof": proof(&"a".repeat(4096)),
+                    "selector": "selector", "origin": "origin",
+                    "coverage": { "files": 1, "checked": 1 },
+                } },
+            ]))
+            .unwrap(),
+            ..Evidence::default()
+        };
+        let (frame, skipped) = fit_evidence(&evidence, 512).unwrap();
+        assert!(skipped);
+        let decoded: Decoded = serde_json::from_str(&frame).unwrap();
+        assert!(matches!(
+            decoded.cache.as_slice(),
+            [Pending::Hit(_), Pending::Disable(_)]
+        ));
+        evidence.cache.truncate(2);
+        assert!(fit_evidence(&evidence, frame.len()).is_none());
     }
 
     #[test]

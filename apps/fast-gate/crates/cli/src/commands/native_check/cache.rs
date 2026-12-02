@@ -1,6 +1,7 @@
 //! A declared typecheck receipt shares selection and fingerprinting with the other units.
 
 mod settle;
+pub(super) mod wire;
 pub(super) use settle::finish;
 
 use super::{pick::Pick, probe::Observation};
@@ -40,22 +41,22 @@ pub(super) fn fence(repo: &Repo) -> Option<FileLock> {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct Proof {
+pub(super) struct Proof<I = InputStamp> {
     unit: String,
     launch: CacheLaunch,
-    inputs: Vec<InputStamp>,
+    inputs: Vec<I>,
 }
 
 #[derive(Deserialize, Serialize)]
-pub(super) enum Pending {
-    Hit(Proof),
+pub(super) enum Pending<I = InputStamp> {
+    Hit(Proof<I>),
     Pass {
-        proof: Proof,
+        proof: Proof<I>,
         selector: String,
         origin: String,
         coverage: Coverage,
     },
-    Disable(Proof),
+    Disable(Proof<I>),
 }
 
 #[derive(Default)]

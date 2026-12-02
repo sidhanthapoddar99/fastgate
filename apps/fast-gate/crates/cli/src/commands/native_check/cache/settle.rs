@@ -71,30 +71,37 @@ fn verify(
         })
 }
 
-fn settle(store: Option<&Results>, loaded: &Loaded, record: Pending) -> Result<(), &'static str> {
+fn settle(store: Option<&Results>, loaded: &Loaded, record: Pending) -> Result<(), String> {
     match record {
         Pending::Hit(_) => Ok(()),
         Pending::Disable(proof) => store
             .and_then(|store| store.disable(&target(&proof.unit)).ok())
-            .ok_or("a sampled typecheck disagreed but reuse could not be disabled"),
+            .ok_or_else(|| {
+                format!(
+                    "sampled typecheck {} disagreed but reuse could not be disabled",
+                    proof.unit
+                )
+            }),
         Pending::Pass {
             proof,
             selector,
             origin,
             coverage,
         } => store
-            .and_then(|store| {
-                store
-                    .remember_native(
-                        &loaded.root,
-                        &target(&proof.unit),
-                        &selector,
-                        &origin,
-                        proof.inputs,
-                        coverage,
-                    )
-                    .ok()
-            })
-            .ok_or("the typecheck pass could not be saved"),
+            .ok_or_else(|| {
+                format!(
+                    "typecheck {}: the results cache could not be opened",
+                    proof.unit
+                )
+            })?
+            .remember_native(
+                &loaded.root,
+                &target(&proof.unit),
+                &selector,
+                &origin,
+                proof.inputs,
+                coverage,
+            )
+            .map_err(|why| format!("typecheck {}: {}", proof.unit, why.0)),
     }
 }
