@@ -760,8 +760,11 @@ fn targets(
             }
         }
     };
+    let cache_artifacts = run.job.is_some_and(|job| job.cache_artifacts);
     let cache = if run.audit || run.staging.is_some() {
         Err("this route uses the configured Cargo output paths".to_owned())
+    } else if cache_artifacts {
+        Err("the results cache retains the test executables on disk".to_owned())
     } else if matches!(guard, Guard::Required)
         && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
     {
@@ -787,7 +790,7 @@ fn targets(
         dir: run.run_dir,
         run_id: run.run_id,
         observation: observations.as_ref(),
-        cache_artifacts: run.job.is_some_and(|job| job.cache_artifacts),
+        cache_artifacts,
         filter,
         priorities: &priorities,
         machine: run.machine,

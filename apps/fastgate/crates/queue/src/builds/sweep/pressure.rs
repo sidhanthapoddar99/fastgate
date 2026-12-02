@@ -162,7 +162,7 @@ fn collect(checkout: &Path, goals: &BTreeMap<u64, Goal>, report: &mut Report) ->
                         "the Cargo profile is on another filesystem",
                     ));
                 }
-                if let Some(held) = incremental(profile)?
+                if let Some(held) = incremental(profile, path)?
                     && let Some(last_built) =
                         sessions::last_built(&held.dir, &path.join(INCREMENTAL))?
                 {
@@ -201,7 +201,7 @@ impl Candidate {
         if available(&dir)? >= threshold {
             return Ok(Action::Enough);
         }
-        let Some(held) = incremental(&dir)? else {
+        let Some(held) = incremental(&dir, &self.profile)? else {
             return Ok(Action::Changed);
         };
         if available(&dir)? >= threshold {

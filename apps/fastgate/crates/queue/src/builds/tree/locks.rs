@@ -9,8 +9,9 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+const BUILD_LOCK: &str = ".cargo-build-lock";
 pub(in crate::builds) const CARGO_LOCKS: [&str; 3] =
-    [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"];
+    [".cargo-lock", ".cargo-artifact-lock", BUILD_LOCK];
 
 #[derive(Default)]
 pub(in crate::builds) struct CargoLocks(Vec<(Identity, FileLock)>);
@@ -61,6 +62,19 @@ impl CargoLocks {
 
     pub(in crate::builds) fn owned_profile(dir: &OwnedFd) -> io::Result<Self> {
         Self::with_access(dir, LockAccess::Owned)
+    }
+
+    pub(in crate::builds) fn owned_build_profile(dir: &OwnedFd) -> io::Result<Self> {
+        let mut locks = Self::default();
+        // In a split layout Cargo holds the build lock in the intermediate profile.
+        // The other locks normally live in the final output profile.
+        for name in CARGO_LOCKS {
+            match lock_cargo_file(dir, name, &mut locks, LockAccess::Owned) {
+                Err(error) if name != BUILD_LOCK && error.kind() == io::ErrorKind::NotFound => {}
+                result => result?,
+            }
+        }
+        Ok(locks)
     }
 
     fn with_access(dir: &OwnedFd, access: LockAccess) -> io::Result<Self> {

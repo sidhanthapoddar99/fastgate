@@ -120,6 +120,12 @@ their own memory budgets.
 
 ### Cache and run retention
 
+When fastgate manages Cargo's placement, Rust results reuse keeps the build
+directory under the checkout's ignored `target/`. Inspect its disk use with
+`fastgate status --machine --disk`. The locked Cargo sweep includes its idle
+incremental state. Run `fastgate builds sweep --worktrees` for a preview, and
+add `--apply` to remove the identified state.
+
 `fastgate cache status` lists stored pass, trace and run bytes by project.
 It gives the reason and time of each target or warm tool disable. Add `--json`
 for a structured report. After investigating a mismatch, run

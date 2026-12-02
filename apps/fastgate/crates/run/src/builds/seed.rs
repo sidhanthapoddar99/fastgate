@@ -88,7 +88,9 @@ impl<'a> Inputs<'a> {
     ) -> Option<Self> {
         let absolute = match placement {
             Placement::Disk(_) => disk,
-            Placement::Ram(path) | Placement::RamBuildDir(path) => path,
+            Placement::DiskBuildDir(path) | Placement::Ram(path) | Placement::RamBuildDir(path) => {
+                path
+            }
             Placement::Mixed => return None,
         };
         let output = disk.strip_prefix(&repo.top).ok()?;

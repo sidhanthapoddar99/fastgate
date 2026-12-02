@@ -17,6 +17,7 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placement {
     Disk(String),
+    DiskBuildDir(PathBuf),
     Ram(PathBuf),
     RamBuildDir(PathBuf),
     Mixed,
@@ -25,7 +26,7 @@ pub enum Placement {
 impl Placement {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Disk(_) => "disk",
+            Self::Disk(_) | Self::DiskBuildDir(_) => "disk",
             Self::Ram(_) => "ram",
             Self::RamBuildDir(_) => "ram-build-dir",
             Self::Mixed => "mixed",
@@ -35,6 +36,7 @@ impl Placement {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::Disk(reason) => Some(reason),
+            Self::DiskBuildDir(_) => Some("the results cache retains the test executables on disk"),
             Self::Ram(_) | Self::Mixed => None,
             Self::RamBuildDir(_) => Some("the target explicitly keeps its final output on disk"),
         }
@@ -45,7 +47,7 @@ impl Placement {
         let flags = match self {
             Self::Disk(_) | Self::Mixed => return args,
             Self::Ram(path) => vec!["--target-dir".into(), path.to_string_lossy().into_owned()],
-            Self::RamBuildDir(path) => {
+            Self::RamBuildDir(path) | Self::DiskBuildDir(path) => {
                 let value = toml::Value::String(path.to_string_lossy().into_owned());
                 vec!["--config".into(), format!("build.build-dir={value}")]
             }
@@ -140,6 +142,26 @@ pub(crate) fn placement(root: &Path, run: &Run, cache: Result<&Path, &str>) -> P
     result.unwrap_or_else(Placement::Disk)
 }
 
+pub(crate) fn retained_placement(root: &Path, run: &Run) -> Placement {
+    let Some((manifest, output)) = native_settings(run) else {
+        return Placement::Disk("this runner has no managed native Cargo entry".into());
+    };
+    let result = cargo_output(root, run, manifest, output).and_then(|paths| {
+        let mut repo = fastgate_git::Repo::open(&paths.checkout).map_err(|error| error.cause)?;
+        repo.prefix.clear();
+        if !repo.ignores("target/").map_err(|error| error.cause)? {
+            return Err("Git does not ignore the checkout's target directory".into());
+        }
+        let key = namespace_key(&paths.workspace, &paths.original);
+        fastgate_queue::builds::sweep::retained_build_dir(&repo.top, &key)
+            .map(Placement::DiskBuildDir)
+            .map_err(|error| {
+                format!("the retained Cargo build directory could not be opened: {error}")
+            })
+    });
+    result.unwrap_or_else(Placement::Disk)
+}
+
 fn select(
     root: &Path,
     run: &Run,
@@ -147,6 +169,27 @@ fn select(
     output: Option<&str>,
     cache: &Path,
 ) -> Result<Placement, String> {
+    let paths = cargo_output(root, run, manifest, output)?;
+    let target = namespace(cache, &paths.workspace, &paths.original)?;
+    if output.is_some() {
+        Ok(Placement::RamBuildDir(target))
+    } else {
+        Ok(Placement::Ram(target))
+    }
+}
+
+struct CargoOutput {
+    checkout: PathBuf,
+    workspace: PathBuf,
+    original: PathBuf,
+}
+
+fn cargo_output(
+    root: &Path,
+    run: &Run,
+    manifest: &str,
+    output: Option<&str>,
+) -> Result<CargoOutput, String> {
     if !run.wrap.is_empty() {
         return Err("the configured wrapper controls its own Cargo environment".into());
     }
@@ -165,12 +208,11 @@ fn select(
         .into_iter()
         .next()
         .ok_or("Cargo's target directory could not be resolved")?;
-    let target = namespace(cache, &workspace, &original)?;
-    if output.is_some() {
-        Ok(Placement::RamBuildDir(target))
-    } else {
-        Ok(Placement::Ram(target))
-    }
+    Ok(CargoOutput {
+        checkout,
+        workspace,
+        original,
+    })
 }
 
 /// Namespace by physical workspace and the output it had already selected.
@@ -188,16 +230,19 @@ pub(crate) fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<
 }
 
 fn namespace_path(root: &Path, workspace: &Path, output: &Path) -> PathBuf {
+    root.join(namespace_key(workspace, output))
+}
+
+fn namespace_key(workspace: &Path, output: &Path) -> String {
     let mut digest = Sha256::new();
     digest.update(workspace.as_os_str().as_encoded_bytes());
     digest.update([0]);
     digest.update(output.as_os_str().as_encoded_bytes());
-    let key: String = digest
+    digest
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    root.join(key)
+        .collect()
 }
 
 #[cfg(test)]
