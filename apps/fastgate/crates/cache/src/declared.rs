@@ -178,8 +178,11 @@ fn collect_inputs(
                 .map(|path| (path, InputKind::Content)),
         )
         .chain(executables);
+    let mut stamps = snapshot(inputs, request.root, &root, prior, until)?;
+    stamps.extend(stores.dangling);
+    stamps.sort_unstable();
     Ok(RunInputs {
-        stamps: snapshot(inputs, request.root, &root, prior, until)?,
+        stamps,
         stores: stores.revisions,
     })
 }

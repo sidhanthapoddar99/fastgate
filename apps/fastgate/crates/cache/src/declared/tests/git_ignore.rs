@@ -2,6 +2,8 @@ use super::*;
 use rustix::{fs::inotify, io::Errno};
 use std::mem::MaybeUninit;
 
+mod dangling;
+
 fn fixture(target: &str, cache: &str) -> Fixture {
     let mut fixture = Fixture::new("", "default", Some("app/**/*.json"));
     let file = &fixture.project.file;
@@ -138,7 +140,7 @@ fn git_ignored_dependency_store_links_name_the_store_and_the_fix() {
     fs::write(root.join("bun.lock"), "locked").unwrap();
     let bin = root.join("app/node_modules/.bin");
     fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink("../missing/bin", bin.join("tool")).unwrap();
+    std::os::unix::fs::symlink("../../unkeyed/tool", bin.join("tool")).unwrap();
     let Err(error) = fixture.run_inputs() else {
         panic!("a broken package link supplied cache inputs");
     };

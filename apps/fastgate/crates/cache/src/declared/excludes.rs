@@ -3,6 +3,7 @@
 use super::{Request, refusal};
 use crate::Unkeyable;
 use fastgate_git::Repo;
+use fastgate_observe::ordinary::InputStamp;
 use fastgate_select::{Compiled, Pattern, matcher::PatternSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,6 +26,7 @@ pub(super) use links::StoreRevision;
 pub(super) struct PrunedInputs {
     pub metadata: BTreeSet<PathBuf>,
     pub interpreters: BTreeSet<PathBuf>,
+    pub dangling: Vec<InputStamp>,
     pub revisions: BTreeMap<PathBuf, StoreRevision>,
 }
 
@@ -250,6 +252,7 @@ impl<'a> Exclusions<'a> {
         let scan = links::inspect(self.root, path, store, self.until)?;
         self.links.extend(scan.source_links);
         self.inputs.metadata.extend(scan.links);
+        self.inputs.dangling.extend(scan.dangling);
         self.inputs.metadata.insert(path.to_owned());
         self.inputs.interpreters.extend(scan.interpreters);
         self.inputs.revisions.insert(path.to_owned(), scan.revision);

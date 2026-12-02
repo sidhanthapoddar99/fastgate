@@ -179,6 +179,37 @@ pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result
     recheck_input(root, path, kind, None)
 }
 
+/// Retain the evidence from a declared store scan that pinned each link and proved absence.
+/// A declared lookup compares this stamp with the next scan's evidence.
+pub fn declared_dangling_link(
+    path: PathBuf,
+    links: &[(PathBuf, PathBuf)],
+    first_missing: &Path,
+    target: &Path,
+) -> io::Result<InputStamp> {
+    if !path.is_absolute() || forbidden(&path) || links.is_empty() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"declared dangling link\0");
+    hash.update(links.len().to_le_bytes());
+    for name in links
+        .iter()
+        .flat_map(|(link, text)| [link.as_path(), text.as_path()])
+        .chain([first_missing, target])
+    {
+        let bytes = name.as_os_str().as_encoded_bytes();
+        hash.update(bytes.len().to_le_bytes());
+        hash.update(bytes);
+    }
+    Ok(InputStamp {
+        path,
+        kind: InputKind::Metadata,
+        digest: hash.finalize().into(),
+        memo: None,
+    })
+}
+
 /// Fingerprint a directory whose name and metadata came from a verified directory handle.
 pub fn directory_input(path: PathBuf, metadata: &Metadata) -> io::Result<InputStamp> {
     if !path.is_absolute() || forbidden(&path) || !metadata.is_dir() {

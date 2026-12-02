@@ -11,6 +11,7 @@ use std::{
     time::Instant,
 };
 
+mod dangling;
 mod scan;
 pub(in crate::declared) use scan::StoreRevision;
 pub(super) use scan::inspect;

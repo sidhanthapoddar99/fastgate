@@ -1,8 +1,8 @@
 //! Walk managed dependency directories using the kernel's directory entry types.
 
-use super::{internal, private, refusal, unreadable};
+use super::{dangling, internal, private, refusal, unreadable};
 use crate::{Unkeyable, declared::excludes::Store};
-use fastgate_observe::probe;
+use fastgate_observe::{ordinary::InputStamp, probe};
 use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -71,6 +71,7 @@ impl StoreRevision {
 pub(in super::super) struct StoreScan {
     pub revision: StoreRevision,
     pub links: BTreeSet<PathBuf>,
+    pub dangling: Vec<InputStamp>,
     pub source_links: BTreeMap<PathBuf, PathBuf>,
     pub interpreters: BTreeSet<PathBuf>,
 }
@@ -98,6 +99,7 @@ pub(in super::super) fn inspect(
         result: StoreScan {
             revision,
             links: BTreeSet::new(),
+            dangling: Vec::new(),
             source_links: BTreeMap::new(),
             interpreters: BTreeSet::new(),
         },
@@ -169,11 +171,18 @@ impl Scan<'_> {
     }
 
     fn link(&mut self, link: PathBuf) -> Result<(), Unkeyable> {
-        let resolved = self
-            .root
-            .join(&link)
-            .canonicalize()
-            .map_err(|error| unresolved_link(self.store, &link, self.kind, &error))?;
+        let checkout_path = self.root.join(&link);
+        let resolved = match checkout_path.canonicalize() {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let suffix = link.strip_prefix(self.store).expect("a scanned store link");
+                let stamp = dangling::stamp(self.real, suffix, checkout_path, self.until)
+                    .map_err(|_| unresolved_link(self.store, &link, self.kind, &error))?;
+                self.result.dangling.push(stamp.relative_to(self.root));
+                return Ok(());
+            }
+            Err(_) => return Err(unreadable(&link)),
+        };
         if let Some(target) = internal(self.root, &resolved) {
             // The lockfile and this full scan cover paths inside the same managed store.
             if !resolved.starts_with(self.real) {
