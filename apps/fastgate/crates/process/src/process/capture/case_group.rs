@@ -37,7 +37,7 @@ impl CaseGroups {
             next: AtomicU64::new(0),
         };
         // Check delegation before any test binary is called.
-        groups.create()?.retire()?;
+        groups.create()?.retire(Duration::ZERO)?;
         Ok(groups)
     }
 
@@ -50,7 +50,10 @@ impl CaseGroups {
     ) -> Result<RawOutput, Failed> {
         let group = self.create().map_err(incomplete)?;
         let result = case::capture(command, deadline, grace, bytes, Some(&group));
-        let survivors = group.retire().map_err(incomplete)?;
+        let settle = result.as_ref().map_or(Duration::ZERO, |_| {
+            grace.min(deadline.saturating_duration_since(Instant::now()))
+        });
+        let survivors = group.retire(settle).map_err(incomplete)?;
         result.map(|mut output| {
             output.survivors = survivors;
             output
@@ -102,12 +105,20 @@ impl CaseGroup<'_> {
         self.open("cgroup.kill", OFlags::WRONLY)?.write_all(b"1")
     }
 
-    fn retire(self) -> io::Result<bool> {
+    fn retire(self, grace: Duration) -> io::Result<bool> {
         let mut events = self.open("cgroup.events", OFlags::RDONLY)?;
-        let survivors = populated(&mut events)?;
+        // A case that already retired pays one population read. If teardown is
+        // still running, allow the same grace as for inherited output streams.
+        let survivors =
+            populated(&mut events)? && (grace.is_zero() || !wait_empty(&mut events, grace)?);
         if survivors {
             self.kill()?;
-            wait_empty(events)?;
+            if !wait_empty(&mut events, RETIRE_TIMEOUT)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the case cgroup stayed populated",
+                ));
+            }
         }
         self.remove()?;
         Ok(survivors)
@@ -147,19 +158,16 @@ fn populated(events: &mut File) -> io::Result<bool> {
         .ok_or_else(|| io::Error::other("the case cgroup did not report its population"))
 }
 
-fn wait_empty(mut events: File) -> io::Result<()> {
-    let end = Instant::now() + RETIRE_TIMEOUT;
+fn wait_empty(events: &mut File, limit: Duration) -> io::Result<bool> {
+    let end = Instant::now() + limit;
     loop {
         events.seek(SeekFrom::Start(0))?;
-        if !populated(&mut events)? {
-            return Ok(());
+        if !populated(events)? {
+            return Ok(true);
         }
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "the case cgroup stayed populated",
-            ));
+            return Ok(false);
         }
         let timeout = Timespec::try_from(left).expect("the remaining timeout fits");
         match poll(&mut [PollFd::new(&events, PollFlags::PRI)], Some(&timeout)) {
