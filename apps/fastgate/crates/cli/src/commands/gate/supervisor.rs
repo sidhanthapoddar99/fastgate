@@ -103,7 +103,7 @@ fn start(
     ctx: &Ctx<'_>,
     inputs: &Inputs,
     project: &ProjectId,
-    queue: Queue,
+    mut queue: Queue,
     tests: Option<&Picked>,
     report: &mut Report,
     mut warnings: Vec<Diagnostic>,
@@ -113,7 +113,8 @@ fn start(
     let seal = inputs.seal(tests)?;
     let empty = runview::named(&inputs.loaded, &[])?;
     let interrupt = Interrupt::catch().map_err(io_fault)?;
-    let mut coordinator = Coordinator {
+    queue.disk_paths.push(inputs.loaded.root.clone());
+    let coordinator = Coordinator {
         ctx,
         inputs,
         project,
@@ -145,7 +146,7 @@ struct Coordinator<'a, 'b> {
 
 impl Coordinator<'_, '_> {
     fn run_lane(
-        &mut self,
+        &self,
         lane: Lane,
         picked: &Picked,
         seal: &str,
@@ -153,11 +154,8 @@ impl Coordinator<'_, '_> {
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<(), Failure> {
-        let queue = &mut self.queue;
         let loaded = &self.inputs.loaded;
-        queue
-            .disk_paths
-            .extend(run::disk_outputs(loaded, &picked.targets)?);
+        let queue = &self.queue;
         let id = RunId::generate();
         let request = run::gate_request(queue, loaded, self.project, picked, &id, lane, warnings)?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &picked.targets);
@@ -261,8 +259,13 @@ impl Work<'_, '_> {
         report: &mut Report,
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
-        let reuse = !self.args.get_flag("rerun")
-            && std::env::var_os("CTL_MERGE").as_deref() != Some(std::ffi::OsStr::new("1"));
+        let bypass = if self.args.get_flag("rerun") {
+            Some("reuse was bypassed by request")
+        } else if std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1") {
+            Some("landing checks use the full selection")
+        } else {
+            None
+        };
         let mut tests = Some(tests);
         for index in lane.rungs() {
             let start = Instant::now();
@@ -270,11 +273,11 @@ impl Work<'_, '_> {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
             } else {
                 let (name, outcome) = match index {
-                    0 => ("lint", self.native(Kind::Lint, false)),
-                    1 => ("typecheck", self.native(Kind::Typecheck, reuse)),
+                    0 => ("lint", self.native(Kind::Lint, None)),
+                    1 => ("typecheck", self.native(Kind::Typecheck, bypass)),
                     2 => (
                         "run",
-                        self.test(tests.take().expect("one test rung"), reuse),
+                        self.test(tests.take().expect("one test rung"), bypass.is_none()),
                     ),
                     _ => ("check", self.check()),
                 };
@@ -302,7 +305,7 @@ impl Work<'_, '_> {
         Ok(check::gate(&current, &self.inputs.repo.tracked()?))
     }
 
-    fn native(&self, kind: Kind, reuse: bool) -> Result<Outcome, Failure> {
+    fn native(&self, kind: Kind, bypass: Option<&'static str>) -> Result<Outcome, Failure> {
         let pick = self.inputs.native(kind)?;
         native_check::borrowed(
             self.mode.reference().unwrap_or("all"),
@@ -310,7 +313,7 @@ impl Work<'_, '_> {
             &self.inputs.repo,
             &pick,
             (self.lease, self.home, self.project),
-            reuse,
+            bypass,
             || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;

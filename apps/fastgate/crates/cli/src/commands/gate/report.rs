@@ -95,6 +95,9 @@ impl Row {
         if matches!(status, Status::Passed | Status::NoWork) {
             text.clear();
         }
+        if name == "run" && status == Status::Failed {
+            test_failure(&details, &mut text);
+        }
         text.extend(
             details["diagnostics"]
                 .as_array()
@@ -112,6 +115,30 @@ impl Row {
             details: None,
             text: String::new(),
         }
+    }
+}
+
+fn test_failure(details: &Value, text: &mut String) {
+    use crate::runview::{failures, verdict};
+    use std::fmt::Write as _;
+
+    if let Some(failure) = failures::first_reported(details) {
+        let label = format!("{} / {}", failure.target, failure.case);
+        let _ = writeln!(text, "  failed case {}", verdict::single_line(&label));
+        if !failure.log.is_empty() {
+            let _ = writeln!(text, "  log: {}", verdict::single_line(&failure.log));
+        }
+    } else if let Some(log) = verdict::first_failed_build(details)
+        .map(|(_, log)| log)
+        .or_else(|| {
+            details["steps"].as_array()?.iter().find_map(|step| {
+                (step["passed"] == false)
+                    .then(|| step["log"].as_str())
+                    .flatten()
+            })
+        })
+    {
+        let _ = writeln!(text, "  log: {}", verdict::single_line(log));
     }
 }
 

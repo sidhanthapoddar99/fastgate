@@ -27,6 +27,16 @@ pub(super) enum StartWindow {
 
 pub(super) const OPENING_TIMEOUT: Duration = Duration::from_secs(20);
 
+fn opening_timeout() -> Duration {
+    #[cfg(feature = "test-queue")]
+    if std::env::var_os("FASTGATE_PRIVATE_QUEUE").is_some_and(|value| value == "1")
+        && std::env::var_os("FG_TEST_SHORT_OPENING").is_some_and(|value| value == "1")
+    {
+        return Duration::from_secs(3);
+    }
+    OPENING_TIMEOUT
+}
+
 /// The starter and launcher share one opening watchdog. A memory wait can begin only after
 /// the launcher has prepared its scope and acknowledged that it is waiting for memory.
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +48,7 @@ pub(super) struct StartTimers {
 impl StartTimers {
     pub(super) fn begin(memory: StartWindow) -> Self {
         let opening = memory.lane_cutoff().unwrap_or_else(|| {
-            let limit = MonotonicDeadline::after(OPENING_TIMEOUT).expect("opening watchdog");
+            let limit = MonotonicDeadline::after(opening_timeout()).expect("opening watchdog");
             memory.cutoff().map_or(limit, |end| limit.min(end))
         });
         Self { opening, memory }
@@ -47,6 +57,12 @@ impl StartTimers {
     pub(super) fn opening_deadline(self) -> GateResult<Instant> {
         self.opening.instant().ok_or_else(clock_limit)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_opening_watchdog_default_is_twenty_seconds() {
+    assert_eq!(opening_timeout(), Duration::from_secs(20));
 }
 
 impl StartWait {

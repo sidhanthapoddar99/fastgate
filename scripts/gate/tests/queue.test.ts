@@ -295,3 +295,36 @@ test("borrowed queue text cannot stand in for actual cgroup membership", async (
   expect(result.code).toBe(1);
   expect(result.stdout).toBe("");
 });
+
+test("plain fastgate tests get distinct Go fixture caches that retire on exit", async () => {
+  const checkout = await mkdtemp(join(tmpdir(), "fg-gate-go-cache-"));
+  try {
+    const result = await bash(`
+      source scripts/gate/_queue.sh
+      CTL_ROOT=$1
+      FG_GATE_ROUTE=legacy
+      FG_TEST_RUNTIME="$CTL_ROOT/runtime"
+      TEST_RESULTS_CACHE=0
+      mkdir -p "$CTL_ROOT/apps/fastgate"
+      cd "$CTL_ROOT/apps/fastgate"
+      cargo() {
+        [[ $* == test && $FG_TEST_GO_CACHE == "$FG_TEST_RUNTIME"/go-cache.* &&
+           -d $FG_TEST_GO_CACHE ]]
+        printf '%s\\n' "$FG_TEST_GO_CACHE"
+        return 41
+      }
+      for number in 1 2; do
+        code=0
+        path=$(fg_gate_rust_test fastgate) || code=$?
+        [[ $code == 41 && ! -e $path ]]
+        printf '%s\\n' "$path"
+      done
+    `, [checkout]);
+    expect(result.code, result.stderr).toBe(0);
+    const paths = result.stdout.trimEnd().split("\n");
+    expect(paths).toHaveLength(2);
+    expect(new Set(paths).size).toBe(2);
+  } finally {
+    await rm(checkout, { recursive: true, force: true });
+  }
+});

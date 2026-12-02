@@ -18,6 +18,7 @@ use fastgate_home::{Area, Home, ProjectId};
 use fastgate_run::contract::Filter;
 use fastgate_run::folder::Folder;
 use fastgate_run::guard::{GUARD_ENV, Guard};
+mod disks;
 mod gate;
 mod machine;
 pub(super) use gate::{gate_request, gate_tests};
@@ -350,9 +351,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let mut entered_staging = None;
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(&home)?;
-        queue
-            .disk_paths
-            .extend(disk_outputs(&loaded, &picked.targets)?);
         match queue.enclosing_for_run(ctx.run_worker.is_some())? {
             Some(_) if prepare_audit && target_job.is_none() => {
                 return Err(machine::fault("a prepare audit needs its own queue job"));
@@ -384,6 +382,11 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();
                 }
+                let outputs = target_job.map_or_else(
+                    || disks::selection(&loaded, &picked.targets),
+                    |job| disks::job(&loaded, job),
+                )?;
+                queue.disk_paths.extend(outputs);
                 Some(machine::Reserved::new(
                     queue.retain_outputs(lease, &checkout)?,
                     guard,
@@ -847,37 +850,6 @@ fn targets(
     Ok((report, timing))
 }
 
-pub(super) fn disk_outputs(
-    loaded: &Loaded,
-    names: &[String],
-) -> Result<Vec<std::path::PathBuf>, Failure> {
-    // The project file can be below the checkout whose share the lease charges.
-    let mut paths = vec![loaded.root.clone()];
-    for run in names.iter().filter_map(|name| loaded.config.runs.get(name)) {
-        let outputs = fastgate_run::builds::disk_paths(&loaded.root, run)
-            .map_err(|error| Diagnostic::error(&code::CANNOT_START, error))?;
-        paths.extend(outputs);
-        for step in run
-            .needs
-            .iter()
-            .filter_map(|name| loaded.config.steps.get(name))
-        {
-            paths.extend(
-                step.outputs
-                    .iter()
-                    .map(|output| loaded.root.join(&output.glob)),
-            );
-            paths.extend(fastgate_run::builds::output_env(&loaded.root, |key| {
-                step.env.get(key).map(std::ffi::OsString::from)
-            }));
-        }
-        if let fastgate_config::RunKind::Parts(parts) = &run.kind {
-            paths.extend(disk_outputs(loaded, parts)?);
-        }
-    }
-    Ok(paths)
-}
-
 fn targets_use_cargo(
     root: &std::path::Path,
     config: &fastgate_config::Config,
@@ -1032,7 +1004,7 @@ needs = ["prep"]
         .expect("project input");
         let opts = fastgate_config::LoadOptions::files_only(fastgate_config::Find::File(path));
         let project = fastgate_config::load(&opts).expect("project loaded");
-        let output = disk_outputs(&project, &["main".into()]).expect("disk paths");
+        let output = disks::selection(&project, &["main".into()]).expect("disk paths");
         assert!(output.contains(&volume.path().to_path_buf()));
         assert!(output.contains(&declared));
         assert!(output.contains(&project.root));

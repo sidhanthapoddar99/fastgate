@@ -20,7 +20,7 @@
           "prefixItems": [
             { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "lint" } } }] },
             { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "typecheck" } } }] },
-            { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "test" } } }] },
+            { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "test" }, "details": { "$ref": "#/$defs/testDetails" } } }] },
             { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "check" } } }] }
           ]
         }
@@ -30,6 +30,24 @@
     }
   ],
   "$defs": {
+    "testDetails": {
+      "type": ["object", "null"],
+      "properties": {
+        "cache": {
+          "type": "array",
+          "description": "One decision and reason per selected test target. A target with parts summarizes the parts' decisions.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": { "type": "string" },
+              "decision": { "enum": ["hit", "miss", "unkeyable", "bypassed"] },
+              "why": { "type": "string" }
+            },
+            "required": ["target", "decision", "why"]
+          }
+        }
+      }
+    },
     "rung": {
       "type": "object",
       "properties": {

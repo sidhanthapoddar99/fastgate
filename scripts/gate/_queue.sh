@@ -121,6 +121,16 @@ fg_gate_cache_binary() {
   printf '%s\n' "$binary"
 }
 
+# Give the plain Cargo suite a private Go cache that lives only as long as this test invocation.
+fg_gate_go_fixture() (
+  local runtime="${FG_TEST_RUNTIME:-$PWD/target/fixture-runtime}" cache
+  [[ $runtime == /* ]] || die "the fastgate fixture runtime must be an absolute path"
+  ( umask 077; mkdir -p -- "$runtime" ) || return
+  cache=$(mktemp -d -- "$runtime/go-cache.XXXXXXXX") || return
+  trap 'rm -rf -- "$cache"' EXIT
+  FG_TEST_GO_CACHE="$cache" "$@"
+)
+
 # The product's test binaries create private ledgers. They inherit the kernel envelope and worker
 # caps, while CTL siblings keep the explicit borrowed context for the rest of the ladder.
 fg_gate_rust_test() {
@@ -138,5 +148,10 @@ fg_gate_rust_test() {
       warn "fastgate results cache unavailable for this run. Running cargo test."
     fi
   fi
-  "${child[@]}" cargo "${runner[@]}" test
+  # A fresh path would change the inputs to the verified Cargo results cache.
+  if [[ $1 == fastgate && $PWD == "$CTL_ROOT/apps/fastgate" && ${#runner[@]} == 0 ]]; then
+    fg_gate_go_fixture "${child[@]}" cargo test
+  else
+    "${child[@]}" cargo "${runner[@]}" test
+  fi
 }

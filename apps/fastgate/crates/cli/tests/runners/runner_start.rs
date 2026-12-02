@@ -120,7 +120,7 @@ exec /bin/bash "$@"
     );
     // The fixture's cap covers queue and scope setup as well as the held producer.
     let settings =
-        "[target.t]\nrunner='command'\ncommand=['touch', 'workload-ran']\ntimeout='12s'\n";
+        "[target.t]\nrunner='command'\ncommand=['touch', 'workload-ran']\ntimeout='4s'\n";
     std::fs::write(root.join("fastgate.toml"), settings).expect("config");
     let out = run_to_preflight(&s, &path);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -168,7 +168,13 @@ fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    child.wait_with_output().expect("guard fixture finishes")
+    let entered = Instant::now();
+    let out = child.wait_with_output().expect("guard fixture finishes");
+    assert!(
+        entered.elapsed() < Duration::from_secs(9),
+        "the short fixture cap did not stop the stalled guard"
+    );
+    out
 }
 
 #[test]

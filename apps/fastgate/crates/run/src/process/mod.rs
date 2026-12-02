@@ -524,6 +524,11 @@ mod log_tests {
     use super::*;
 
     #[test]
+    fn the_production_retirement_grace_is_ten_seconds() {
+        assert_eq!(launcher_grace(), Duration::from_secs(10));
+    }
+
+    #[test]
     fn a_log_that_cannot_be_written_is_a_fault_named_once() {
         let launcher = Launcher::with_log(
             Path::new("/"),

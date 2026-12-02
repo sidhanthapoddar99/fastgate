@@ -96,6 +96,7 @@ pub const SPEC: Spec = Spec {
 fn command() -> Command {
     Command::new("gate")
         .about("Run lint and typecheck in the edit lane, then test and check in the suite lane")
+        .after_help("With --json, the test rung's details.cache lists each selected target's cache decision and reason, including targets made of parts.")
         .arg(toggle(
             "changed",
             "Check uncommitted changes against HEAD [default]",

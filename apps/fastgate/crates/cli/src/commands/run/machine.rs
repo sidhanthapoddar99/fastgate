@@ -263,6 +263,11 @@ fn serial(
     if let Some(live) = ctx.live {
         live.serial();
     }
+    let mut scoped = queue.clone();
+    scoped
+        .disk_paths
+        .extend(super::disks::selection(work.loaded, &work.picked.targets)?);
+    let queue = &scoped;
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
     fund_lone_gate_worker(queue, work, &mut request)?;
     reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
