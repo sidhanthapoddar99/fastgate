@@ -17,7 +17,7 @@ wait_for finish
 fn a_ready_copy_on_either_shared_shard_serves_the_next_case() {
     let (sample, _fixture) = database_sample();
     append(&sample, "shards = 2");
-    let session = Pooled::with_script(
+    let mut session = Pooled::with_script(
         &sample,
         "1",
         "1",
@@ -56,7 +56,7 @@ wait_for finish
 #[test]
 fn the_worker_drains_another_copy_after_an_ownership_refusal() {
     let (sample, _fixture) = database_sample();
-    let session = Pooled::with_script(&sample, "2", "2", &[], "wait_for finish");
+    let mut session = Pooled::with_script(&sample, "2", "2", &[], "wait_for finish");
     let run = session.run();
     let ready = two_ready(&run);
     let [refused, removable] = ready.as_slice() else {
@@ -91,7 +91,7 @@ fn the_worker_drains_another_copy_after_an_ownership_refusal() {
 fn a_full_retirement_budget_drops_the_next_copy_synchronously() {
     let (sample, _fixture) = database_sample();
     blocking_drop_hook(&sample);
-    let session = Pooled::with_script(&sample, "2", "1", &[], HOLD_FIRST_DROP);
+    let mut session = Pooled::with_script(&sample, "2", "1", &[], HOLD_FIRST_DROP);
     let run = session.run();
     let first = ready(&run);
     session.release("begin");
@@ -114,7 +114,7 @@ fn a_full_retirement_budget_drops_the_next_copy_synchronously() {
 #[test]
 fn a_createdb_case_bypasses_the_shared_pool() {
     let (sample, _fixture) = database_sample();
-    let session = Pooled::with_script(
+    let mut session = Pooled::with_script(
         &sample,
         "1",
         "1",

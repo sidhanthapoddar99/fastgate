@@ -12,6 +12,9 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 mod pool;
+mod startup;
+
+use startup::Starter;
 
 const DATABASE: &str = r#"
 [share]
@@ -107,7 +110,8 @@ fn a_database_session_clears_ambient_connections_before_each_launch_mode() {
 }
 
 fn database_sample() -> (Sample, Fixture) {
-    let fixture = Fixture::new().expect("own the Docker fixture");
+    let fixture =
+        Fixture::new().unwrap_or_else(|e| panic!("could not run the database fixture: {e}"));
     let s = Sample::with_home(tempfile::tempdir_in(fixture.path()).expect("fixture home"));
     let home = s.home.path().join("fastgate");
     let _ = fastgate_home::atomic::create_dir(&home).unwrap();
@@ -248,30 +252,11 @@ fn a_wrappers_live_descendant_keeps_its_copy_until_the_run_retires() {
 fn gc_keeps_a_copy_used_by_a_tree_that_cleared_its_environment() {
     let (s, _fixture) = database_sample();
     let host = docker_host();
-    let me = env!("CARGO_BIN_EXE_fastgate");
-    let script = r#"set -eu
-        "$1" db copy > /dev/null
-        cat "$FASTGATE_DB_RUN_FILE" > "$2/run.json.tmp"
-        mv "$2/run.json.tmp" "$2/run.json"
-        exec env -i PATH="$PATH" sh -c 'touch "$1/ready"; until test -e "$1/release"; do sleep .05; done' sh "$2"
-    "#;
-    let mut starter = s
-        .command()
-        .env("DOCKER_HOST", &host)
-        .args(["db", "session", "d", "--", "sh", "-c", script, "sh", me])
-        .arg(s.dir.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("session");
     let dir = s.dir.path();
-    until(
-        || "database copy borrower did not start".into(),
-        || dir.join("ready").is_file(),
-    );
-    let run = fastgate_db::RunFile::read(&dir.join("run.json")).expect("session run");
-    starter.kill().expect("kill the session starter");
-    starter.wait().expect("reap starter");
+    let mut starter = start_copy_borrower(&s, &host);
+    let run = borrower_ready(&mut starter, dir);
+    starter.child.kill().expect("kill the session starter");
+    starter.child.wait().expect("reap starter");
     let queue = store(&s);
     assert_eq!(
         queue.tree(&run.queue_run).expect("tree"),
@@ -287,6 +272,54 @@ fn gc_keeps_a_copy_used_by_a_tree_that_cleared_its_environment() {
     let after = collect(&s, &host);
     assert_eq!(after["dropped_copies"].as_array().expect("copies").len(), 1);
     assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Unknown);
+}
+
+fn start_copy_borrower(s: &Sample, host: &str) -> Starter {
+    let me = env!("CARGO_BIN_EXE_fastgate");
+    let script = r#"set -eu
+        "$1" db copy > /dev/null
+        cat "$FASTGATE_DB_RUN_FILE" > "$2/run.json.tmp"
+        mv "$2/run.json.tmp" "$2/run.json"
+        exec env -i PATH="$PATH" sh -c 'touch "$1/ready"; until test -e "$1/release"; do sleep .05; done' sh "$2"
+    "#;
+    Starter::spawn(
+        s.command()
+            .env("DOCKER_HOST", host)
+            .args(["db", "session", "d", "--", "sh", "-c", script, "sh", me])
+            .arg(s.dir.path()),
+        s.dir.path(),
+    )
+}
+
+fn borrower_ready(starter: &mut Starter, dir: &Path) -> fastgate_db::RunFile {
+    starter.wait_for(
+        &dir.join("ready"),
+        "the database copy borrower to signal readiness",
+    );
+    fastgate_db::RunFile::read(&dir.join("run.json")).expect("session run")
+}
+
+#[test]
+fn a_panicking_borrower_fixture_reaps_its_starter_and_retires_its_scope() {
+    use rustix::io::Errno;
+    use rustix::process::{Pid, WaitOptions, waitpid};
+
+    let (s, _fixture) = database_sample();
+    let mut starter = start_copy_borrower(&s, &docker_host());
+    let run = borrower_ready(&mut starter, s.dir.path());
+    let queue = store(&s);
+    assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Running);
+    let pid = Pid::from_child(&starter.child);
+    let result = std::panic::catch_unwind(move || {
+        let _owned_starter = starter;
+        panic!("exercise fixture cleanup during unwinding");
+    });
+    assert!(result.is_err());
+    assert_eq!(
+        waitpid(Some(pid), WaitOptions::NOHANG).unwrap_err(),
+        Errno::CHILD
+    );
+    assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Exited);
 }
 
 fn wait_for_retirement(queue: &Store, run: &RunId) {

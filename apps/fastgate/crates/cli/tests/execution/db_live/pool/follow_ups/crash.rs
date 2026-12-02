@@ -38,8 +38,8 @@ wait_for finish
         .unwrap();
 
     let mut starter = session.child.take().unwrap();
-    starter.kill().unwrap();
-    starter.wait().unwrap();
+    starter.child.kill().unwrap();
+    starter.child.wait().unwrap();
     pidfd_send_signal(payload, Signal::KILL).expect("kill the exact fixture worker");
     wait_for_retirement(&store(&sample), &run.queue_run);
     assert_eq!(read_lease(&run, &retiring)["pool"], "retiring");

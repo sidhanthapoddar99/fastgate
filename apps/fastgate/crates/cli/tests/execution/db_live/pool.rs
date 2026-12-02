@@ -2,7 +2,7 @@ use super::*;
 use fastgate_db::RunFile;
 use serde_json::Value;
 use std::path::PathBuf;
-use std::process::{Child, Output};
+use std::process::Output;
 
 mod follow_ups;
 
@@ -68,6 +68,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
             .child
             .as_mut()
             .unwrap()
+            .child
             .try_wait()
             .unwrap()
             .is_none()
@@ -85,7 +86,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
 #[test]
 fn ownership_mismatch_never_reaches_the_case_or_drops_the_copy() {
     let (sample, _fixture) = database_sample();
-    let session = Pooled::start(&sample);
+    let mut session = Pooled::start(&sample);
     let run = session.run();
     let name = ready(&run);
     run.management(0)
@@ -125,7 +126,7 @@ before-drop = {{ command = ["touch", "before-drop"] }}"#
 }
 
 struct Pooled {
-    child: Option<Child>,
+    child: Option<Starter>,
     root: PathBuf,
 }
 
@@ -141,8 +142,8 @@ impl Pooled {
         extra: &[&str],
         script: &str,
     ) -> Self {
-        let child = sample
-            .command()
+        let mut command = sample.command();
+        command
             .env("DOCKER_HOST", docker_host())
             .args([
                 "db",
@@ -163,20 +164,19 @@ impl Pooled {
                 &format!("{CONTROLS}\n{script}"),
                 "sh",
                 env!("CARGO_BIN_EXE_fastgate"),
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start the pooled test session");
+            ]);
         Self {
-            child: Some(child),
+            child: Some(Starter::spawn(&mut command, sample.dir.path())),
             root: sample.dir.path().to_owned(),
         }
     }
 
-    fn run(&self) -> RunFile {
+    fn run(&mut self) -> RunFile {
         let pointer = self.root.join("run-file");
-        until(|| "the pool did not start".into(), || pointer.exists());
+        self.child
+            .as_mut()
+            .unwrap()
+            .wait_for(&pointer, "the pooled session to publish its run file");
         RunFile::read(Path::new(&std::fs::read_to_string(pointer).unwrap())).unwrap()
     }
 
@@ -192,18 +192,7 @@ impl Pooled {
     }
 
     fn finish(mut self) -> Output {
-        self.child.take().unwrap().wait_with_output().unwrap()
-    }
-}
-
-impl Drop for Pooled {
-    fn drop(&mut self) {
-        if let Some(child) = self.child.take() {
-            for mark in ["begin", "finish", "drop-release", "case-release"] {
-                self.release(mark);
-            }
-            let _ = child.wait_with_output();
-        }
+        self.child.take().unwrap().finish()
     }
 }
 
