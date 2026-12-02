@@ -259,16 +259,30 @@ fn extra(case: &Case, target: &str, oracle: &Answer, plan: &Plan) -> Extra {
 
 /// Runs every case through both tools and reports.
 pub fn compare(name: &str, studio: &Studio, compiled: &Compiled, cases: &[Case]) -> Report {
-    compare_with_workers(name, studio, compiled, cases, 1)
+    compare_using(name, studio, compiled, cases, |paths| {
+        oracle::run_cases(&studio.root, paths)
+    })
 }
 
-/// Runs the independent oracle cases with up to the supplied number of workers.
-pub fn compare_with_workers(
+/// Compares independent oracle requests in supervised batches.
+pub fn compare_batched(
     name: &str,
     studio: &Studio,
     compiled: &Compiled,
     cases: &[Case],
     workers: usize,
+) -> Report {
+    compare_using(name, studio, compiled, cases, |paths| {
+        oracle::run_batched(&studio.root, paths, workers)
+    })
+}
+
+fn compare_using(
+    name: &str,
+    studio: &Studio,
+    compiled: &Compiled,
+    cases: &[Case],
+    ask: impl FnOnce(&[Vec<String>]) -> Vec<Answer>,
 ) -> Report {
     let paths: Vec<Vec<String>> = cases
         .iter()
@@ -281,7 +295,8 @@ pub fn compare_with_workers(
                 .collect()
         })
         .collect();
-    let answers = oracle::run_cases_with_workers(&studio.root, &paths, workers);
+    let answers = ask(&paths);
+    assert_eq!(answers.len(), cases.len(), "one oracle answer per case");
     let mut report = Report::new(name, studio);
     for (case, oracle) in cases.iter().zip(&answers) {
         let (fastgate, plan) = side::answer(compiled, &case.changes);

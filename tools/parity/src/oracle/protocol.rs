@@ -30,28 +30,42 @@ pub(super) fn tests(
     repo: bool,
 ) -> Result<(Answer, Vec<String>), Failure> {
     let (body, count) = terminal(&output.stdout, case)?;
-    let status = status(output, case)?;
-    let (catalog, body) = catalog(body, "targets", case, target_field)?;
+    let status = status(&output.stderr, output.code, case)?;
+    let (catalog, body) = test_catalog(body, case)?;
     let (selected, paths) = if repo {
         body.split_once('\0')
             .ok_or_else(|| malformed(case, "path boundary"))?
     } else {
         (body, "")
     };
+    let answer = test_targets(&catalog, selected, status, case)?;
+    let paths = path_records(paths, case)?;
+    verify_count(count, answer.targets.len() + paths.len(), case)?;
+    Ok((answer, paths))
+}
+
+pub(super) fn test_catalog(data: &str, case: usize) -> Result<(Vec<&str>, &str), String> {
+    catalog(data, "targets", case, target_field)
+}
+
+pub(super) fn test_targets(
+    catalog: &[&str],
+    selected: &str,
+    status: Status,
+    case: usize,
+) -> Result<Answer, String> {
     let targets = records(selected, case, |word| {
         catalog.contains(&word).then(|| word.to_owned())
     })?;
     if targets.is_empty() != matches!(status, Status::Docs | Status::Empty) {
-        return Err(malformed(case, "status and target count").into());
+        return Err(malformed(case, "status and target count"));
     }
-    let paths = path_records(paths, case)?;
-    verify_count(count, targets.len() + paths.len(), case)?;
-    Ok((Answer { status, targets }, paths))
+    Ok(Answer { status, targets })
 }
 
 pub(super) fn checks(output: &Output, case: usize) -> Result<BTreeSet<String>, Failure> {
     let (body, count) = terminal(&output.stdout, case)?;
-    status(output, case)?;
+    status(&output.stderr, output.code, case)?;
     if output.code != Some(0) {
         return Err(native_exit(case, output.code).into());
     }
@@ -75,7 +89,7 @@ fn terminal(body: &str, case: usize) -> Result<(&str, usize), Failure> {
     Ok((body, count))
 }
 
-fn verify_count(reported: usize, observed: usize, case: usize) -> Result<(), Failure> {
+pub(super) fn verify_count(reported: usize, observed: usize, case: usize) -> Result<(), Failure> {
     if reported != observed {
         return Err(Failure::Incomplete(malformed(
             case,
@@ -171,10 +185,10 @@ fn path_records(body: &str, case: usize) -> Result<Vec<String>, String> {
     Ok(fields.into_iter().map(str::to_owned).collect())
 }
 
-fn status(output: &Output, case: usize) -> Result<Status, String> {
+pub(super) fn status(stderr: &str, code: Option<i32>, case: usize) -> Result<Status, String> {
     let mut status = Status::Selected;
     let mut unknown = 0;
-    for line in output.stderr.lines() {
+    for line in stderr.lines() {
         let next = match line.split_once('\t') {
             Some(("die", text)) if text.starts_with("no Studio source differs") => Status::Empty,
             Some(("warn", text)) if text.contains(" has no owner rule") => Status::Unowned,
@@ -196,10 +210,10 @@ fn status(output: &Output, case: usize) -> Result<Status, String> {
     if unknown > 0 {
         return Err(unknown_fields(case, unknown, "diagnostics"));
     }
-    match (output.code, status) {
+    match (code, status) {
         (Some(1), Status::Empty) => Ok(status),
         (Some(0), status) if status != Status::Empty => Ok(status),
-        _ => Err(native_exit(case, output.code)),
+        _ => Err(native_exit(case, code)),
     }
 }
 

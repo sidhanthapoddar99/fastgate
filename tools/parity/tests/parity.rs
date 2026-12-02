@@ -2,7 +2,7 @@
 //! history of main. Each fails on any target Studio selects that fastgate does not, and on any
 //! extra target without an accepted explanation. Each writes its report to target/parity/<check>.md.
 
-use fastgate_parity::compare::{Case, case, compare, compare_with_workers};
+use fastgate_parity::compare::{Case, case, compare, compare_batched};
 use fastgate_parity::studio::Studio;
 use fastgate_parity::{arms, oracle, side};
 use std::fs;
@@ -23,8 +23,7 @@ fn check_1_every_tracked_file_alone() {
     );
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     println!("Studio single-file cases: {workers} oracle workers");
-    compare_with_workers("1-every-tracked-file", &studio, &compiled, &cases, workers)
-        .assert_passes();
+    compare_batched("1-every-tracked-file", &studio, &compiled, &cases, workers).assert_passes();
 }
 
 #[test]

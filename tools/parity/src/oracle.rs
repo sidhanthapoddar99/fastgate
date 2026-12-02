@@ -1,4 +1,4 @@
-//! Studio's own selection. Each case gets fresh pipes and an independently supervised writer.
+//! Studio's own selection, with bounded captures and fresh pipes for each case.
 
 use crate::studio::isolated;
 use fastgate_process::process::capture::{Failed, Output, Session};
@@ -8,6 +8,7 @@ use std::path::{Component, Path};
 use std::process::Command;
 use std::time::Duration;
 
+mod batch;
 mod protocol;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,14 +40,10 @@ impl Oracle {
         )
     }
 
-    fn command(&self, args: &[&OsStr]) -> Command {
+    fn isolated(&self, program: &str) -> Command {
         let home = self.0.path();
-        let mut command = isolated("bash", home);
-        command
-            .arg(ORACLE)
-            .args(args)
-            .current_dir(home)
-            .env("TMPDIR", home);
+        let mut command = isolated(program, home);
+        command.current_dir(home).env("TMPDIR", home);
         command
     }
 
@@ -57,12 +54,24 @@ impl Oracle {
         case: usize,
         limit: Duration,
     ) -> Result<Output, String> {
+        let mut command = self.isolated("bash");
+        command.arg(ORACLE).args(args);
+        self.capture(&command, case_input(paths), case, limit)
+    }
+
+    fn capture(
+        &self,
+        command: &Command,
+        input: Vec<u8>,
+        case: usize,
+        limit: Duration,
+    ) -> Result<Output, String> {
         let session = self
             .1
             .as_ref()
             .map_err(|_| format!("Studio oracle case {case} could not start its supervisor"))?;
         session
-            .run(&self.command(args), true, case_input(paths), limit, LIMIT)
+            .run(command, true, input, limit, LIMIT)
             .map_err(|error| {
                 let reason = match error {
                     Failed::Start(_) | Failed::Refused(_) => "could not start",
@@ -117,7 +126,7 @@ fn invoke_cases<T>(
         .map(|(index, paths)| {
             let case = offset + index + 1;
             assert!(
-                paths.iter().all(|p| path_field(p) && !p.contains('\0')),
+                valid_paths(paths),
                 "Studio oracle case {case} has an invalid input path"
             );
             let output = or_stop(oracle.run(leading, paths, case, DEADLINE));
@@ -136,12 +145,18 @@ pub fn run_cases_with(studio: &Path, targets: Option<&Path>, cases: &[Vec<String
     run_tests(studio, targets, cases, 1)
 }
 
-pub(crate) fn run_cases_with_workers(
-    studio: &Path,
-    cases: &[Vec<String>],
-    workers: usize,
-) -> Vec<Answer> {
-    run_tests(studio, None, cases, workers)
+pub(crate) fn run_batched(studio: &Path, cases: &[Vec<String>], workers: usize) -> Vec<Answer> {
+    parallel_cases(cases, workers, |chunk, offset| {
+        let oracle = Oracle::new();
+        chunk
+            .chunks(batch::SIZE)
+            .enumerate()
+            .flat_map(|(i, paths)| {
+                let first = offset + i * batch::SIZE + 1;
+                require_selection(batch::run(&oracle, studio, paths, first))
+            })
+            .collect()
+    })
 }
 
 fn run_tests(
@@ -157,8 +172,21 @@ fn run_tests(
     args.extend(["--tests".as_ref(), studio.as_os_str()]);
     let parse =
         |output: Output, case| protocol::tests(&output, case, false).map(|(answer, _)| answer);
-    if workers <= 1 || cases.len() <= 1 {
-        return invoke_cases(&args, cases, 0, parse);
+    parallel_cases(cases, workers, |chunk, offset| {
+        invoke_cases(&args, chunk, offset, parse)
+    })
+}
+
+fn parallel_cases<T: Send>(
+    cases: &[Vec<String>],
+    workers: usize,
+    run: impl Fn(&[Vec<String>], usize) -> Vec<T> + Sync,
+) -> Vec<T> {
+    if cases.is_empty() {
+        return Vec::new();
+    }
+    if workers <= 1 || cases.len() == 1 {
+        return run(cases, 0);
     }
 
     let chunk_size = cases.len().div_ceil(workers);
@@ -167,8 +195,8 @@ fn run_tests(
             .chunks(chunk_size)
             .enumerate()
             .map(|(index, chunk)| {
-                let args = &args;
-                scope.spawn(move || invoke_cases(args, chunk, index * chunk_size, parse))
+                let run = &run;
+                scope.spawn(move || run(chunk, index * chunk_size))
             })
             .collect();
         threads
@@ -205,6 +233,12 @@ pub fn run_repo(studio: &Path, repo: &Path, reference: &str) -> (Answer, Vec<Str
         DEADLINE,
     ));
     require_selection(protocol::tests(&out, 1, true))
+}
+
+fn valid_paths(paths: &[String]) -> bool {
+    paths
+        .iter()
+        .all(|path| path_field(path) && !path.contains('\0'))
 }
 
 fn path_field(path: &str) -> bool {
