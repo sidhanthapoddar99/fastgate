@@ -251,4 +251,13 @@ pub const ALL: &[&Code] = &[
     &MOVED_RESERVE,
     &UNKNOWN_OPTION,
     &MULTIPLE_FILE_ROLES,
+    &IGNORED_CACHE_EXCLUDES,
 ];
+
+pub const IGNORED_CACHE_EXCLUDES: Code = Code {
+    id: "FG2032",
+    exit: ExitClass::Usage,
+    title: "the built-in directory list has no effect when git-ignore is on",
+    explain: "Git's ignore rules determine which paths a declared input glob skips when +`git-ignore` is on. The `cache.default-excludes` setting only controls the built-in list +for targets with `git-ignore` turned off.",
+    next: Some("fastgate config explain cache.default-excludes"),
+};

@@ -77,8 +77,7 @@ command = ["/bin/sh", "test.sh"]
             tools,
             configs: std::slice::from_ref(&self.project.file),
             search: OsStr::new("/usr/bin:/bin"),
-            default_excludes: self.project.project.cache.default_excludes.value,
-            exclude: &[],
+            project: &self.project.project,
         }
     }
 
@@ -87,18 +86,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn run_input_snapshot(&self) -> Result<RunInputs, Unkeyable> {
-        let exclude = self
-            .project
-            .project
-            .cache
-            .exclude
-            .iter()
-            .map(|name| name.value.as_str())
-            .collect::<Vec<_>>();
-        let request = Request {
-            exclude: &exclude,
-            ..self.request(&self.project.root, &[])
-        };
+        let request = self.request(&self.project.root, &[]);
         collect_run(&request, &[], deadline(), &[], None)
     }
 
@@ -238,6 +226,11 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
         "{}\nreads = [{reads}]\n\n[[rule]]\npaths = [\"app/**\"]\nexcept = [{except}]\nowner = \"t\"\n{later}",
         fs::read_to_string(&fixture.project.file).unwrap()
     );
+    let config = if config.contains("[cache]") {
+        config.replacen("[cache]", "[cache]\ngit-ignore = false", 1)
+    } else {
+        format!("{config}\n[cache]\ngit-ignore = false\n")
+    };
     fs::write(&fixture.project.file, config).unwrap();
     fs::write(root.join(".git/info/exclude"), "/app/\n/dependency/\n").unwrap();
     fs::create_dir_all(root.join("app/node_modules-copy")).unwrap();
@@ -325,3 +318,5 @@ fn independent_reads_and_owners_still_stamp_files_in_an_excluded_tree() {
     assert!(has("owned.txt"));
     assert!(!has("excluded.txt"));
 }
+
+mod git_ignore;

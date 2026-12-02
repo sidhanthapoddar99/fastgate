@@ -1,6 +1,6 @@
 //! Inspect dependency-store links before letting a lockfile stand in for installed bytes.
 
-use super::refusal;
+use super::{GitIgnored, refusal};
 use crate::Unkeyable;
 use fastgate_observe::{forbidden, probe};
 use fastgate_select::{Compiled, RuleAction};
@@ -44,12 +44,15 @@ pub(super) fn prove(
     links: &BTreeMap<PathBuf, PathBuf>,
     found: &BTreeSet<PathBuf>,
     pruned: &BTreeSet<PathBuf>,
+    git_ignored: Option<&GitIgnored>,
     compiled: &Compiled,
     until: Instant,
 ) -> Result<(), Unkeyable> {
     let mut proven = BTreeSet::new();
     for (link, target) in links {
-        if proven.insert(target) && !covered(root, target, found, pruned, compiled, until)? {
+        if proven.insert(target)
+            && !covered(root, target, found, pruned, git_ignored, compiled, until)?
+        {
             return Err(refusal(&format!(
                 "dependency link {link:?} points to {target:?}, which is not fully keyed"
             )));
@@ -63,6 +66,7 @@ fn covered(
     target: &Path,
     found: &BTreeSet<PathBuf>,
     pruned: &BTreeSet<PathBuf>,
+    git_ignored: Option<&GitIgnored>,
     compiled: &Compiled,
     until: Instant,
 ) -> Result<bool, Unkeyable> {
@@ -78,6 +82,9 @@ fn covered(
         probe::remaining(until).map_err(|_| unreadable(target))?;
         if path != target && pruned.contains(&path) {
             continue;
+        }
+        if !found.contains(&path) && git_ignored.is_some_and(|git| git.skip(&path, true)) {
+            return Ok(false);
         }
         let kind = root
             .join(&path)

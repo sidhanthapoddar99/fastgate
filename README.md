@@ -211,6 +211,20 @@ After five such bypasses it retries the trace on the next miss. A native run
 prints the binary and the reason. Set `FASTGATE_CTL_CACHE_JSON=1` to also emit
 these decisions as JSON lines on stderr alongside the test output.
 
+### Declared test inputs
+
+For targets with `cache-inputs = "declared"`, fastgate uses Git's ignore rules
+when walking `reads` and owner globs. Tracked files and literal inputs still
+count. List ignored fixture paths or globs in `[cache] include-ignored` to bring
+them back for the project. A target's `include-ignored` adds to that list.
+Use `git-ignore = false` under `[cache]` or on a target to turn off Git-wide
+pruning. The older `cache.default-excludes` list applies only with Git-wide
+pruning off. `cache.exclude` adds your own ignored directory names to skip.
+
+`fastgate check` lists skipped files and directory boundaries that reach a
+declared glob. Managed dependency stores use their lockfiles and verified
+links. Traced results record what a test actually read.
+
 ### Typecheck results
 
 Set `cache-inputs = "declared"` on a native typecheck unit once

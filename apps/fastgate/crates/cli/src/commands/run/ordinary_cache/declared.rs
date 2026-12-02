@@ -114,12 +114,6 @@ fn collect(
             .chain(extra.required)
             .chain(rust)
             .collect::<Vec<_>>();
-        let cache = &loaded.project.cache;
-        let exclude = cache
-            .exclude
-            .iter()
-            .map(|name| name.value.as_str())
-            .collect::<Vec<_>>();
         let targets = targets.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let protected_dirs = protected_directories(&loaded, &targets);
         declared::collect_run(
@@ -132,8 +126,7 @@ fn collect(
                 tools: &tools,
                 configs: &configs,
                 search: &search,
-                default_excludes: cache.default_excludes.value,
-                exclude: &exclude,
+                project: &loaded.project,
             },
             &prior,
             until,

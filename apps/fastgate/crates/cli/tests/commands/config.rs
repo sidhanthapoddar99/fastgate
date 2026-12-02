@@ -126,6 +126,40 @@ fn check_reports_warnings_and_still_passes() {
 }
 
 #[test]
+fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
+    let p = Project::new(&[
+        (
+            "fastgate.toml",
+            &format!(
+                "[cache]\ndefault-excludes = false\ninclude-ignored = ['app/fixtures']\n{TARGET}cache-inputs = 'declared'\nreads = ['app/**/*.rs']\n"
+            ),
+        ),
+        (
+            ".gitignore",
+            "/app/generated/\n/app/fixtures/\n/app/node_modules/\n/unrelated/\n",
+        ),
+        ("app/generated/stale.rs", "ignored"),
+        ("app/fixtures/download.rs", "included"),
+        ("app/node_modules/native.rs", "managed"),
+        ("unrelated/stale.rs", "outside the read glob"),
+    ]);
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{doc}");
+    assert_eq!(
+        doc["hints"],
+        serde_json::json!(["declared input globs skip Git-ignored \"app/generated/\""])
+    );
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note["code"] == "FG2032"),
+        "{doc}"
+    );
+}
+
+#[test]
 fn config_show_names_the_source_of_every_value_in_every_layer() {
     let p = Project::new(&[
         (

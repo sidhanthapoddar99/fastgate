@@ -2,6 +2,7 @@
 //! the nextest config each nextest target runs under, and reports every diagnostic. Exit 0 when there are no errors (warnings allowed), 2 on any config
 //! error, 3 when a check could not run.
 
+mod cache;
 mod rust;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
@@ -91,6 +92,9 @@ fn check_loaded(
         groups: model.groups.len(),
         rules: model.rules.len(),
     };
+    let git_ok = tree
+        .iter()
+        .all(|note| note.severity != fastgate_diag::Severity::Error);
     diagnostics.extend(loaded.warnings.iter().cloned());
     diagnostics.extend(tree);
     diagnostics.extend(fastgate_run::nextest::check::targets(
@@ -103,6 +107,7 @@ fn check_loaded(
     });
     let mut hints = rust::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
+    cache::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     report(&summary, diagnostics, &hints)
 }
 
@@ -118,7 +123,9 @@ fn retry_hints(runs: &std::collections::BTreeMap<String, fastgate_config::Run>) 
             } else {
                 "Use retry-aware JUnit reporting to detect a case that passes on a retry."
             };
-            Some(format!("target `{target}` enables retries with `{flag}`. {advice}"))
+            Some(format!(
+                "target `{target}` enables retries with `{flag}`. {advice}"
+            ))
         })
         .collect()
 }
@@ -132,8 +139,10 @@ fn enabled_retry_flag(argv: &[String]) -> Option<&str> {
         let (flag, value) = arg
             .split_once('=')
             .unwrap_or((arg, args.peek().map_or("", |next| next.as_str())));
-        if matches!(flag, "--reruns" | "--retry" | "--retries" | "--force-reruns")
-            && value.parse::<u32>().is_ok_and(|n| n > 0)
+        if matches!(
+            flag,
+            "--reruns" | "--retry" | "--retries" | "--force-reruns"
+        ) && value.parse::<u32>().is_ok_and(|n| n > 0)
         {
             return Some(flag);
         }

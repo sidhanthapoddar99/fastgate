@@ -90,11 +90,17 @@ pub const PROJECT_KEYS: &[&str] = &[
     "step",
 ];
 
-/// `[cache]`: directory names to skip when Git ignores them in a declared input walk.
+/// `[cache]`: which Git-ignored files a declared input walk skips.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CacheSection {
-    /// Include fastgate's built-in list of dependency, tool-cache and build directory names.
+    /// Skip Git-ignored entries in declared input globs. Literal inputs still count.
+    #[serde(default = "default_excludes")]
+    pub git_ignore: Sourced<bool>,
+    /// Checkout-relative folders or globs to read even if Git ignores them.
+    #[serde(default)]
+    pub include_ignored: Vec<Sourced<String>>,
+    /// With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.
     #[serde(default = "default_excludes")]
     pub default_excludes: Sourced<bool>,
     /// Extra literal directory names to skip. A tracked path or an explicit input still counts.
@@ -106,6 +112,8 @@ pub struct CacheSection {
 impl Default for CacheSection {
     fn default() -> Self {
         Self {
+            git_ignore: default_excludes(),
+            include_ignored: Vec::new(),
             default_excludes: default_excludes(),
             exclude: Vec::new(),
         }

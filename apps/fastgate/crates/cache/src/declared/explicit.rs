@@ -1,14 +1,14 @@
-//! Enumerate explicitly declared inputs even when Git ignores them.
+//! Enumerate declared globs and literal inputs before fingerprinting.
 
 use super::{
     Request, SelectionMemo, covered_units,
-    excludes::{Exclusions, NamedDirs, PrunedInputs},
+    excludes::{Exclusions, GlobScope, NamedDirs, PrunedInputs, glob_start},
     refusal,
 };
 use crate::Unkeyable;
 use fastgate_git::Repo;
 use fastgate_observe::{forbidden, probe};
-use fastgate_select::{Pattern, RuleAction, matcher::PatternSet, reach::reach};
+use fastgate_select::{Pattern, RuleAction, reach::reach};
 use std::{
     collections::BTreeSet,
     fs,
@@ -33,20 +33,11 @@ pub(super) fn paths<'a>(
         root,
         until,
         visits: 0,
-        exclusions: Exclusions::new(request, root, repo, git, until),
+        exclusions: Exclusions::new(request, root, repo, git, until, &units)?,
     };
     let reads = walker.paths(reads, &[], false)?;
-    let owners = model.rules.iter().filter(|rule| {
-        let RuleAction::Owner(owner) = &rule.action else {
-            return false;
-        };
-        let reach = reach(model, owner);
-        units
-            .iter()
-            .any(|name| reach.followed.contains_key(*name) || reach.direct.contains_key(*name))
-    });
     let mut owned = BTreeSet::new();
-    for rule in owners {
+    for rule in owner_rules(model, &units) {
         let excluded = excluded_trees(&rule.except);
         owned.extend(walker.paths(rule.paths.iter(), &excluded, true)?);
     }
@@ -64,9 +55,24 @@ pub(super) fn paths<'a>(
     Ok((found, stores))
 }
 
+pub(super) fn owner_rules<'a>(
+    model: &'a fastgate_select::Model,
+    units: &'a BTreeSet<&str>,
+) -> impl Iterator<Item = &'a fastgate_select::Rule> {
+    model.rules.iter().filter(|rule| {
+        let RuleAction::Owner(owner) = &rule.action else {
+            return false;
+        };
+        let reach = reach(model, owner);
+        units
+            .iter()
+            .any(|name| reach.followed.contains_key(*name) || reach.direct.contains_key(*name))
+    })
+}
+
 // A literal entry and its recursive glob together cover the whole tree, including a link at
 // its root. Leave all other glob relationships to the ownership matcher.
-fn excluded_trees(except: &[Pattern]) -> Vec<&Path> {
+pub(super) fn excluded_trees(except: &[Pattern]) -> Vec<&Path> {
     let patterns: BTreeSet<_> = except.iter().map(|pattern| pattern.glob.as_str()).collect();
     patterns
         .iter()
@@ -94,7 +100,7 @@ struct Walk<'a> {
 }
 
 struct Scan<'a> {
-    matcher: PatternSet,
+    matcher: GlobScope,
     except: &'a [&'a Path],
     named: Option<NamedDirs>,
 }
@@ -108,16 +114,9 @@ impl<'a> Walk<'a> {
     ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
         let mut found = BTreeSet::new();
         for input in patterns {
-            if let Some(index) = input.glob.find(['*', '?', '[', '{']) {
-                let prefix = input.glob[..index]
-                    .rsplit_once('/')
-                    .map_or("", |(prefix, _)| prefix);
-                let matcher = PatternSet::new(
-                    std::slice::from_ref(input),
-                    "declared input",
-                    &mut Vec::new(),
-                )
-                .ok_or_else(|| refusal("a declared input glob could not be compiled"))?;
+            if input.glob.contains(['*', '?', '[', '{', '\\']) {
+                let prefix = glob_start(&input.glob);
+                let matcher = GlobScope::new(std::slice::from_ref(input))?;
                 let named = owner.then(|| self.exclusions.named(input));
                 let scan = Scan {
                     matcher,
@@ -152,7 +151,10 @@ impl<'a> Walk<'a> {
                 continue;
             }
             verify_relative(relative)?;
-            if self.skip_default(relative, scan)? {
+            if self.exclusions.skip_git(relative, true)?
+                || self.exclusions.excludes_directory(relative)
+                || self.skip_default(relative, scan)?
+            {
                 continue;
             }
             let Some(children) = children(&dir)? else {
@@ -182,11 +184,26 @@ impl<'a> Walk<'a> {
         if child.file_name() == ".git" || forbidden(relative) || pruned(relative, scan.except) {
             return Ok(());
         }
+        if relative.to_str().is_none() {
+            return Err(refusal("an input glob encountered a non-UTF-8 path"));
+        }
+        let may_contain_input = scan.matcher.can_contain(relative);
+        if !may_contain_input && !scan.matcher.matches(relative) {
+            return Ok(());
+        }
+        if self.exclusions.skip_git(relative, may_contain_input)? {
+            return Ok(());
+        }
         let kind = child
             .file_type()
             .map_err(|_| refusal("an input glob's file type could not be read"))?;
         if kind.is_dir() {
-            directories.push(path);
+            if may_contain_input {
+                directories.push(path);
+            }
+            return Ok(());
+        }
+        if self.exclusions.skip_git(relative, false)? {
             return Ok(());
         }
         if kind.is_symlink() {
@@ -200,10 +217,7 @@ impl<'a> Walk<'a> {
                 return Err(refusal("an input glob traverses a linked directory"));
             }
         }
-        let text = relative
-            .to_str()
-            .ok_or_else(|| refusal("an input glob encountered a non-UTF-8 path"))?;
-        if scan.matcher.is_match(text) {
+        if scan.matcher.matches(relative) {
             found.insert(relative.to_owned());
         }
         Ok(())

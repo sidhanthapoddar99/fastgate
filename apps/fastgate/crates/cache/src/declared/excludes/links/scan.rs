@@ -46,13 +46,14 @@ impl From<&Metadata> for Revision {
 }
 
 impl StoreRevision {
-    fn read(root: &Path, store: &Path) -> Result<Self, Unkeyable> {
+    fn read(root: &Path, store: &Path, kind: Store) -> Result<Self, Unkeyable> {
         let path = root.join(store);
         let entry = path.symlink_metadata().map_err(|_| unreadable(store))?;
         let (alias, meta) = if entry.is_symlink() {
             (
                 Some(Revision::from(&entry)),
-                path.metadata().map_err(|_| unreadable(store))?,
+                path.metadata()
+                    .map_err(|error| unresolved_link(store, store, kind, &error))?,
             )
         } else {
             (None, entry)
@@ -80,7 +81,7 @@ pub(in super::super) fn inspect(
     kind: Store,
     until: Instant,
 ) -> Result<StoreScan, Unkeyable> {
-    let revision = StoreRevision::read(root, store)?;
+    let revision = StoreRevision::read(root, store, kind)?;
     let real = root
         .join(store)
         .canonicalize()
@@ -110,7 +111,7 @@ pub(in super::super) fn inspect(
     while let Some(subdir) = scan.pending.pop() {
         scan.directory(&subdir, &mut buffer)?;
     }
-    if StoreRevision::read(root, store)? != scan.result.revision {
+    if StoreRevision::read(root, store, kind)? != scan.result.revision {
         return Err(refusal(&format!(
             "dependency store {store:?} changed while it was scanned"
         )));
@@ -172,7 +173,7 @@ impl Scan<'_> {
             .root
             .join(&link)
             .canonicalize()
-            .map_err(|_| unreadable(&link))?;
+            .map_err(|error| unresolved_link(self.store, &link, self.kind, &error))?;
         if let Some(target) = internal(self.root, &resolved) {
             // The lockfile and this full scan cover paths inside the same managed store.
             if !resolved.starts_with(self.real) {
@@ -197,6 +198,19 @@ impl Scan<'_> {
                 .metadata()
                 .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
     }
+}
+
+fn unresolved_link(store: &Path, link: &Path, kind: Store, error: &std::io::Error) -> Unkeyable {
+    if error.kind() != std::io::ErrorKind::NotFound {
+        return unreadable(link);
+    }
+    let install = match kind {
+        Store::JavaScript => "Rerun the package manager's frozen install.",
+        Store::Python => "Recreate the environment from its lockfile.",
+    };
+    refusal(&format!(
+        "dependency store {store:?} has a broken link at {link:?}. {install}"
+    ))
 }
 
 fn python_bin(path: &Path) -> bool {

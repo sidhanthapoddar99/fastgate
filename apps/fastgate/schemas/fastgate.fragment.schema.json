@@ -54,6 +54,8 @@
       "$ref": "#/$defs/CacheSection",
       "description": "Directory exclusions for the declared results cache walk.",
       "default": {
+        "git-ignore": true,
+        "include-ignored": [],
         "default-excludes": true,
         "exclude": []
       }
@@ -257,9 +259,22 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "git-ignore": {
+          "type": "boolean",
+          "description": "Skip Git-ignored entries in declared input globs. Literal inputs still count.",
+          "default": true
+        },
+        "include-ignored": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Checkout-relative folders or globs to read even if Git ignores them.",
+          "default": []
+        },
         "default-excludes": {
           "type": "boolean",
-          "description": "Include fastgate's built-in list of dependency, tool-cache and build directory names.",
+          "description": "With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.",
           "default": true
         },
         "exclude": {
@@ -278,7 +293,7 @@
           "default": []
         }
       },
-      "description": "`[cache]`: directory names to skip when Git ignores them in a declared input walk."
+      "description": "`[cache]`: which Git-ignored files a declared input walk skips."
     },
     "LogSection": {
       "type": "object",
@@ -424,6 +439,18 @@
         "cache-inputs": {
           "description": "Declare that changed-path selection accounts for the target's complete checkout inputs.",
           "$ref": "#/$defs/CacheInputs"
+        },
+        "git-ignore": {
+          "type": "boolean",
+          "description": "Override the project's Git-ignore policy for this target's declared inputs."
+        },
+        "include-ignored": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
+          "default": []
         },
         "rung": {
           "$ref": "#/$defs/Rung",
