@@ -66,6 +66,17 @@ fn a_workspace_link_honors_include_ignored_and_the_disable_flag() {
 }
 
 #[test]
+fn an_include_prefix_does_not_include_a_direct_link_to_a_file() {
+    let fixture =
+        linked("[cache]\ninclude-ignored = ['packages/workspace/generated/build.js/child']");
+    let link = fixture.project.root.join("consumer/node_modules/workspace");
+    fs::remove_file(&link).unwrap();
+    symlink("../../packages/workspace/generated/build.js", link).unwrap();
+    let inputs = fixture.run_inputs().unwrap();
+    assert!(!has(&inputs, OUTPUT));
+}
+
+#[test]
 fn check_lists_ignored_output_reachable_only_through_a_workspace_link() {
     let fixture = linked("");
     let hints = super::super::super::ignored_hints(&fixture.project).unwrap();

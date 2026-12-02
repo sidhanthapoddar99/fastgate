@@ -172,7 +172,11 @@ impl<'a> Walk<'a> {
             except: &[],
             named: Some(NamedDirs::None),
         };
-        if self.skip_directory(target, &scan)? {
+        if self.exclusions.skip_git(target, true)?
+            || target
+                .parent()
+                .is_some_and(|parent| self.exclusions.excludes_directory(parent))
+        {
             return Ok(());
         }
         let path = self.root.join(target);
@@ -183,7 +187,9 @@ impl<'a> Walk<'a> {
         if kind.is_dir() {
             self.scan(path, &scan, found)?;
         } else if kind.is_file() {
-            found.insert(target.to_owned());
+            if !self.exclusions.skip_git(target, false)? {
+                found.insert(target.to_owned());
+            }
         } else {
             return Err(refusal(
                 "the linked workspace destination changed or is unsupported",
