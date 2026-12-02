@@ -64,10 +64,10 @@ pub(super) fn prune(
     let Some(project) = project else {
         return Ok(());
     };
-    if !project.lock(FlockOperation::NonBlockingLockExclusive)? {
+    let Some(_lock) = project.lock_guard(FlockOperation::NonBlockingLockExclusive)? else {
         pruned.busy = true;
         return Ok(());
-    }
+    };
     let age = Duration::from_secs(u64::from(days) * 86_400);
     let seconds = now
         .duration_since(UNIX_EPOCH)

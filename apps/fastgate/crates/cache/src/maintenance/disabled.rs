@@ -1,6 +1,6 @@
 //! A mismatch survives until an operator clears its exact marker.
 
-use super::{ORDINARY, digest, fs, fs::Folder};
+use super::{ORDINARY, digest, fs, fs::Folder, with_ordinary};
 use fastgate_home::{CacheShare, atomic, regular};
 use rustix::fs::{AtFlags, FlockOperation};
 use serde::{Deserialize, Serialize};
@@ -43,13 +43,9 @@ pub(crate) fn target_marker(folder: &Path, target: &str) -> PathBuf {
 }
 
 pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Result<()> {
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let folder = Folder::open(folder)?.ok_or(io::ErrorKind::NotFound)?;
-    folder.lock(FlockOperation::LockExclusive)?;
-    let path = folder
-        .path()
-        .join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    record_disable_locked(&path, name, reason)
+    with_ordinary(path, FlockOperation::LockExclusive, |path| {
+        record_disable_locked(path, name, reason)
+    })?
 }
 
 /// The caller owns the cache directory's exclusive lock.
@@ -169,10 +165,8 @@ pub(super) fn enable(cache: Option<&Folder>, request: &str) -> io::Result<Enable
     };
     let ordinary = ordinary(cache)?;
     // Lock both namespaces when a bare name may resolve to either one.
-    cache.lock(FlockOperation::LockExclusive)?;
-    if let Some(dir) = &ordinary {
-        dir.lock(FlockOperation::LockExclusive)?;
-    }
+    let _cache_lock = cache.exclusive()?;
+    let _ordinary_lock = ordinary.as_ref().map(Folder::exclusive).transpose()?;
     let (target, tool) = candidates(request);
     let target = match (ordinary.as_ref(), target) {
         (Some(dir), Some(name)) => read(dir, &name, true)?.map(|entry| (dir, name, entry)),
