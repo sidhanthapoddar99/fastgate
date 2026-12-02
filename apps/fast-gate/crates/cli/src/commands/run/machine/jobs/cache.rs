@@ -29,6 +29,13 @@ enum Proof {
     Command,
     Junit,
     Compiled,
+    Go,
+}
+
+impl Proof {
+    fn needs_artifacts(self) -> bool {
+        matches!(self, Self::Compiled | Self::Go)
+    }
 }
 
 pub(super) enum Plan {
@@ -57,9 +64,9 @@ impl Pending {
     }
 
     pub(super) fn collects_artifacts(&self) -> bool {
-        self.record.as_ref().is_some_and(|record| {
-            matches!(record.proof, Proof::Compiled) && record.sampled.is_none()
-        })
+        self.record
+            .as_ref()
+            .is_some_and(|record| record.proof.needs_artifacts() && record.sampled.is_none())
     }
 
     pub(super) fn reuse_granted(

@@ -24,6 +24,7 @@ pub(super) fn prepare(
             (proof, argv.first().map(String::as_str))
         }
         RunKind::Nextest(_) | RunKind::CargoTest(_) => (Proof::Compiled, Some("cargo")),
+        RunKind::Go(_) => (Proof::Go, Some("go")),
         _ => return Err("this runner has no reusable whole-command verdict".into()),
     };
     let preparation = steps::inputs(loaded, parent, run)?;
@@ -31,19 +32,24 @@ pub(super) fn prepare(
     if !preparation.needs.is_empty() && !uses_declared {
         return Err("targets with needed prepare steps require declared inputs".into());
     }
-    if matches!(proof, Proof::Compiled) && !run.wrap.is_empty() {
+    if proof.needs_artifacts() && !run.wrap.is_empty() {
         return Err("a custom wrapper controls the effective compiler environment".into());
     }
-    if matches!(proof, Proof::Compiled) && part.is_some() {
+    if proof.needs_artifacts() && part.is_some() {
         return Err(
             "a compiled part requires a grant before its passing result can be verified".into(),
         );
     }
-    if matches!(proof, Proof::Compiled) && !uses_declared {
+    if proof.needs_artifacts() && !uses_declared {
         // A warm Cargo build does not reread every source that produced its existing binary.
         return Err("compiled results require declared build and test inputs".into());
     }
     let environment = environment(loaded, leaf, part.is_none())?;
+    if matches!(proof, Proof::Go) && !go_environment(&environment) {
+        return Err(
+            "Go reuse requires GOENV=off, GOTOOLCHAIN=local and no GOFLAGS executor".into(),
+        );
+    }
     let rate = sample_rate()?;
     let results =
         Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
@@ -89,7 +95,7 @@ pub(super) fn prepare(
             },
         )
         .map_err(|why| why.0)?;
-        let lookup = if matches!(proof, Proof::Compiled) {
+        let lookup = if proof.needs_artifacts() {
             Lookup::Miss("compiled results are checked under the effective queue grant")
         } else {
             results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs())
@@ -133,6 +139,25 @@ pub(in crate::commands::run::machine::jobs) fn can_prepare_in_leaf(work: &Work<'
 fn external_runner(run: &fast_gate_config::Run) -> Option<String> {
     matches!(&run.kind, RunKind::Nextest(settings) if !settings.embedded)
         .then(|| "cargo-nextest".into())
+}
+
+fn go_environment(environment: &[(OsString, OsString)]) -> bool {
+    let get = |name| {
+        environment
+            .iter()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.to_str())
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => return false,
+    };
+    get("GOENV") == Some("off")
+        && get("GOTOOLCHAIN") == Some("local")
+        && get("GOFLAGS").is_none_or(|flags| !flags.contains("-exec"))
+        && get("GOOS").is_none_or(|os| os.is_empty() || os == std::env::consts::OS)
+        && get("GOARCH").is_none_or(|target| target.is_empty() || target == arch)
 }
 
 fn environment(

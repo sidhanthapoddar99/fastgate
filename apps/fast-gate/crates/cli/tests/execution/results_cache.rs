@@ -243,3 +243,5 @@ mod junit;
 mod parts;
 
 mod needs;
+
+mod go;

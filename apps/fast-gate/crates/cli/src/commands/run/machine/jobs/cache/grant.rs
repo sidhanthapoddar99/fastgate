@@ -1,6 +1,6 @@
 //! A compiled pass can be reused only under the environment of the admitted job.
 
-use super::{Driver, Hit, Pending, Proof};
+use super::{Driver, Hit, Pending};
 use fast_gate_cache::ordinary::Lookup;
 use fast_gate_queue::jobs::lifecycle::AdmittedJob;
 
@@ -14,7 +14,7 @@ pub(super) fn resolve(
         return None;
     }
     let record = pending.record.as_mut()?;
-    if !matches!(record.proof, Proof::Compiled) {
+    if !record.proof.needs_artifacts() {
         return None;
     }
     let root = &driver.work.loaded.root;
