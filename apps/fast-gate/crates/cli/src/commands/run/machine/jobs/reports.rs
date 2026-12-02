@@ -16,6 +16,7 @@ pub(super) struct Packet {
     pub(super) exit: u8,
     pub(super) bytes: usize,
     pub(super) temp: Option<TempUsage>,
+    pub(super) timing: Option<(crate::runview::record::Pending, usize)>,
 }
 
 impl Packet {
@@ -65,7 +66,19 @@ impl Packet {
                 "the leaf cannot certify a pass for {target}"
             )));
         }
+        let timing = worker.timings.take();
+        let had_timing = timing.is_some();
+        let timing = timing.filter(|row| expected && row.matches(doc));
         warnings.extend(crate::runview::cap::note(doc, exit, cap_at_peak));
+        let report_bytes = if had_timing {
+            emit::bounded_json(&worker, JOB_REPORT_LIMIT)
+                .map_err(output_fault)?
+                .len()
+        } else {
+            bytes.len()
+        };
+        let timing = timing.map(|row| (row, bytes.len().saturating_sub(report_bytes)));
+        let doc = &mut worker.document;
         append_warnings(doc, &mut worker.diagnostics, warnings)?;
         if let Some(temp) = &temp {
             let usage = json!(temp);
@@ -77,8 +90,9 @@ impl Packet {
         Ok(Self {
             worker,
             exit,
-            bytes: bytes.len(),
+            bytes: report_bytes,
             temp,
+            timing,
         })
     }
 
@@ -281,6 +295,14 @@ impl<'a> Reports<'a> {
         self.packets.push(leaf);
     }
 
+    pub(super) fn take_timings(
+        &mut self,
+    ) -> impl Iterator<Item = crate::runview::record::Pending> + '_ {
+        self.packets
+            .iter_mut()
+            .filter_map(|packet| packet.timing.take().map(|(row, _)| row))
+    }
+
     pub(super) fn cache_notes(&self) -> Vec<Value> {
         let decisions: std::collections::BTreeMap<_, _> = self
             .packets
@@ -327,10 +349,12 @@ impl<'a> Reports<'a> {
                     diagnostics: String::new(),
                     text: String::new(),
                     evidence: None,
+                    timings: None,
                 },
                 exit: 0,
                 bytes: 0,
                 temp: None,
+                timing: None,
             }
             .with_absence(target, absence),
         );

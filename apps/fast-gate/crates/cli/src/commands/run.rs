@@ -402,6 +402,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 let cache_notes = cache_args
                     .map(|args| cache::notes(args, &picked, &loaded.config.runs))
                     .unwrap_or_default();
+                let commit = head_of(&loaded.root);
                 let work = machine::Work {
                     loaded: &loaded,
                     project: &project,
@@ -409,6 +410,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                     filter: filter.as_ref(),
                     run_id: &run_id,
                     started,
+                    commit: commit.as_deref(),
                     rerun: &rerun,
                     result_reuse: reuse && exclusive && verify_warm.is_none(),
                     matches: (!audit).then_some(m),
@@ -447,10 +449,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fast_gate_run::folder::Scratch;
-    let report = match (nothing, machine.as_ref()) {
+    let (report, timing) = match (nothing, machine.as_ref()) {
         (Some(why), _) => {
             Scratch::sweep_only(home.root(), &mut scratch_warnings);
-            runview::early(&picked, why, &mut diags)
+            (runview::early(&picked, why, &mut diags), None)
         }
         (None, Some(machine)) => {
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
@@ -526,12 +528,32 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report));
-    Ok(worker_evidence(
+    let outcome = worker_evidence(outcome, target_job, &report, producer_started);
+    Ok(with_timings(
+        ctx,
+        &home,
+        &project,
+        &loaded.root,
         outcome,
-        target_job,
-        &report,
-        producer_started,
+        timing,
     ))
+}
+
+fn with_timings(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    project: &ProjectId,
+    root: &std::path::Path,
+    outcome: Outcome,
+    timing: Option<record::Pending>,
+) -> Outcome {
+    if let Some(timing) = timing {
+        if ctx.run_worker.is_some() {
+            return outcome.job_timings(timing);
+        }
+        record::defer(ctx.live, home, project, root, vec![timing]);
+    }
+    outcome
 }
 
 /// `--log`, which `audit` does not take.
@@ -611,9 +633,10 @@ fn worker_evidence(
                 .record_result
                 .then(|| ordinary_evidence(target, report.exit())),
             artifacts: target.artifacts.clone(),
-            cases: match job.part {
-                Some(_) => record::case_rows(report),
-                None => Vec::new(),
+            cases: if job.part.is_some() {
+                record::case_rows(report)
+            } else {
+                Vec::new()
             },
         });
     }
@@ -701,7 +724,7 @@ fn targets(
     guard: Guard,
     progress: &mut Progress,
     diags: &mut Vec<Diagnostic>,
-) -> Result<Report, Failure> {
+) -> Result<(Report, Option<record::Pending>), Failure> {
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fast_gate_diag::Severity::Warning,
         ..*d
@@ -801,21 +824,31 @@ fn targets(
         ));
     }
 
-    let at = (run.loaded.root.as_path(), run.commit.map(str::to_owned));
-    if part.is_none()
-        && !matches!(run.staging, Some(session::Staging::Produce { .. }))
-        && keys.is_some()
-        && let Err(d) = record::record(
+    let timing = if part.is_some()
+        || matches!(run.staging, Some(session::Staging::Produce { .. }))
+        || keys.is_none()
+    {
+        None
+    } else if !run.audit {
+        Some(record::Pending::from_report(
+            run.run_id,
+            run.commit,
+            run.started,
+            &report,
+        ))
+    } else {
+        if let Err(d) = record::record(
             run.home,
             run.project,
-            at,
+            (run.loaded.root.as_path(), run.commit.map(str::to_owned)),
             (run.run_id, run.started),
             &report,
-        )
-    {
-        diags.push(warn(d));
-    }
-    Ok(report)
+        ) {
+            diags.push(warn(d));
+        }
+        None
+    };
+    Ok((report, timing))
 }
 
 fn disk_outputs(loaded: &Loaded, names: &[String]) -> Result<Vec<std::path::PathBuf>, Failure> {

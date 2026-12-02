@@ -14,28 +14,7 @@ pub fn record(
     (run_id, started): (&str, SystemTime),
     report: &Report,
 ) -> fast_gate_diag::Result<()> {
-    let targets: Vec<_> = report
-        .targets
-        .iter()
-        .map(|t| target_row(t, report.stopped.as_ref()))
-        .collect();
-    let cases = case_rows(report);
-    save(
-        home,
-        project,
-        Details {
-            root,
-            commit,
-            id: run_id,
-            started,
-            width: report.width,
-            load_max: report.seen.load_max,
-            over_full: report.seen.over_full,
-            filter: report.filter.clone(),
-        },
-        &targets,
-        &cases,
-    )
+    Pending::from_report(run_id, commit.as_deref(), started, report).save(home, project, root)
 }
 
 pub struct Details<'a> {
@@ -48,6 +27,137 @@ pub struct Details<'a> {
     pub load_max: Option<f64>,
     pub over_full: bool,
     pub filter: Option<String>,
+}
+
+/// The timing data carried through the private worker packet until the coordinator settles it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Timing {
+    pub commit: Option<String>,
+    pub started: SystemTime,
+    pub width: u32,
+    pub load_max: Option<f64>,
+    pub over_full: bool,
+    pub filter: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Pending {
+    pub id: String,
+    pub timing: Timing,
+    pub targets: Vec<TargetRow>,
+    pub cases: Vec<CaseRow>,
+}
+
+#[derive(Debug)]
+pub struct History {
+    pub home: Home,
+    pub project: ProjectId,
+    pub root: std::path::PathBuf,
+    pub rows: Vec<Pending>,
+}
+
+pub fn defer(
+    live: Option<&crate::frame::events::Live>,
+    home: &Home,
+    project: &ProjectId,
+    root: &Path,
+    rows: Vec<Pending>,
+) {
+    if !rows.is_empty()
+        && let Some(live) = live
+    {
+        live.keep_timings(History {
+            home: home.clone(),
+            project: project.clone(),
+            root: root.to_owned(),
+            rows,
+        });
+    }
+}
+
+impl History {
+    pub fn settle(self, exit: u8) {
+        if exit == 130 {
+            return;
+        }
+        for mut row in self.rows {
+            if exit >= 3 {
+                row.targets.retain(|target| target.status != "passed");
+                row.cases.retain(|case| {
+                    row.targets
+                        .iter()
+                        .any(|target| target.target == case.target)
+                });
+            }
+            if !row.targets.is_empty()
+                && let Err(fault) = row.save(&self.home, &self.project, &self.root)
+            {
+                crate::frame::emit::write_diagnostic(&fast_gate_diag::Diagnostic {
+                    severity: fast_gate_diag::Severity::Warning,
+                    ..*fault
+                });
+            }
+        }
+    }
+}
+
+impl Pending {
+    pub fn from_report(
+        id: &str,
+        commit: Option<&str>,
+        started: SystemTime,
+        report: &Report,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            timing: Timing {
+                commit: commit.map(str::to_owned),
+                started,
+                width: report.width,
+                load_max: report.seen.load_max,
+                over_full: report.seen.over_full,
+                filter: report.filter.clone(),
+            },
+            targets: report
+                .targets
+                .iter()
+                .map(|target| target_row(target, report.stopped.as_ref()))
+                .collect(),
+            cases: case_rows(report),
+        }
+    }
+
+    pub fn matches(&self, doc: &serde_json::Value) -> bool {
+        doc["run_id"] == self.id
+            && doc["targets"].as_array().is_some_and(|targets| {
+                targets.len() == self.targets.len()
+                    && targets.iter().zip(&self.targets).all(|(reported, row)| {
+                        reported["name"] == row.target && reported["status"] == row.status
+                    })
+            })
+    }
+
+    fn save(self, home: &Home, project: &ProjectId, root: &Path) -> fast_gate_diag::Result<()> {
+        let Timing {
+            commit,
+            started,
+            width,
+            load_max,
+            over_full,
+            filter,
+        } = self.timing;
+        let details = Details {
+            root,
+            id: &self.id,
+            commit,
+            started,
+            width,
+            load_max,
+            over_full,
+            filter,
+        };
+        save(home, project, details, &self.targets, &self.cases)
+    }
 }
 
 pub fn save(

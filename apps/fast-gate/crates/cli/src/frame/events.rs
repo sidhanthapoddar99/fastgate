@@ -85,6 +85,7 @@ struct State {
     early_lines: usize,
     waits: usize,
     retention: Option<crate::runview::explain::Retention>,
+    timings: Option<crate::runview::record::History>,
     progress: observe::Progress,
 }
 
@@ -131,7 +132,7 @@ impl Stream {
     fn finish_with(
         mut self,
         mut printed: Printed,
-        deliver: impl FnOnce(&Printed) -> Result<(), Diagnostic>,
+        deliver: impl FnOnce(&Printed) -> fast_gate_diag::Result<()>,
     ) -> u8 {
         let mut doc = run_document(self.live.mode, &mut printed);
         if let Some(failure) = failures::first_reported(&doc) {
@@ -140,7 +141,8 @@ impl Stream {
         let elapsed_ms = self.live.elapsed_ms();
         let written = self.close_writer();
         self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
-        finish_report(printed, doc, written.log, elapsed_ms, deliver)
+        let timings = self.live.lock().timings.take();
+        finish_report(printed, doc, written.log, elapsed_ms, timings, deliver)
     }
 
     fn prepare_report(
@@ -224,6 +226,10 @@ impl Live {
 
     pub fn remember(&self, retention: crate::runview::explain::Retention) {
         self.lock().retention = Some(retention);
+    }
+
+    pub fn keep_timings(&self, timings: crate::runview::record::History) {
+        self.lock().timings = Some(timings);
     }
 
     pub fn run_id(&self, run_id: &str) {
@@ -318,7 +324,8 @@ fn finish_report(
     mut doc: Value,
     mut log: Option<log::LogFile>,
     elapsed_ms: u64,
-    deliver: impl FnOnce(&Printed) -> Result<(), Diagnostic>,
+    timings: Option<crate::runview::record::History>,
+    deliver: impl FnOnce(&Printed) -> fast_gate_diag::Result<()>,
 ) -> u8 {
     // Its exit is fixed, so keep the interrupt report even if the output blocks.
     if printed.exit == INTERRUPTED {
@@ -327,6 +334,9 @@ fn finish_report(
     if let Err(fault) = deliver(&printed) {
         refuse(&mut printed, &mut doc, elapsed_ms, &fault);
         emit::write_diagnostic(&fault);
+    }
+    if let Some(timings) = timings {
+        timings.settle(printed.exit);
     }
     log::keep(log, &doc);
     printed.exit
@@ -372,6 +382,11 @@ fn refuse(printed: &mut Printed, doc: &mut Value, elapsed_ms: u64, fault: &Diagn
 
 fn unreadable(printed: &mut Printed) -> Value {
     use fast_gate_diag::{Diagnostic, codes::cli as code};
+    let exit = if printed.exit == INTERRUPTED {
+        INTERRUPTED
+    } else {
+        3
+    };
     let failed = emit::failed(
         true,
         "run",
@@ -379,7 +394,7 @@ fn unreadable(printed: &mut Printed) -> Value {
             &code::INTERNAL,
             "the run has no final report",
         )],
-        3,
+        exit,
     );
     printed.exit = failed.exit;
     serde_json::from_str(&failed.stdout).expect("the diagnostic envelope serializes")

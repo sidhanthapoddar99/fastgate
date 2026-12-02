@@ -52,6 +52,7 @@ pub struct Outcome {
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
     pub(super) evidence: Option<super::worker::JobEvidence>,
+    pub(super) timings: Option<crate::runview::record::Pending>,
 }
 
 #[derive(Debug)]
@@ -115,6 +116,11 @@ impl Outcome {
 
     pub fn job_evidence(mut self, evidence: super::worker::JobEvidence) -> Self {
         self.evidence = Some(evidence);
+        self
+    }
+
+    pub fn job_timings(mut self, timings: crate::runview::record::Pending) -> Self {
+        self.timings = Some(timings);
         self
     }
 

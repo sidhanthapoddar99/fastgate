@@ -5,7 +5,6 @@ use super::{
     scope::{Attempt, ComparisonResult, Earn, Evidence},
 };
 use crate::commands::run::{
-    head_of,
     machine::{self, Work},
     report_directory,
 };
@@ -259,12 +258,14 @@ fn publish(
         quiet: work.quiet,
         rerun: work.rerun,
     };
-    let record = runview::record::record(
+    let timing =
+        runview::record::Pending::from_report(work.run_id, work.commit, work.started, &report);
+    runview::record::defer(
+        ctx.live,
         home,
         work.project,
-        (&work.loaded.root, head_of(&work.loaded.root)),
-        (work.run_id, work.started),
-        &report,
+        &work.loaded.root,
+        vec![timing],
     );
     let mut outcome = output::outcome(&shown);
     if !ctx.json && !ctx.live.is_some_and(|live| live.headless()) {
@@ -279,8 +280,7 @@ fn publish(
     Ok(outcome
         .field("root", &work.loaded.root)
         .field("warm_tool", comparison.report(None, &result))
-        .diagnostics(warnings)
-        .diagnostics(record.err().into_iter().map(|diagnostic| *diagnostic)))
+        .diagnostics(warnings))
 }
 
 fn passing_report(

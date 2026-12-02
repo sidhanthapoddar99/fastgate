@@ -36,6 +36,7 @@ fn assert_refused(document: Value, json: bool) {
     let mut file = tempfile::tempfile().unwrap();
     let worker = JobPacket {
         evidence: None,
+        timings: None,
         document,
         text: "summary: passed\n".into(),
         diagnostics: String::new(),
@@ -107,6 +108,7 @@ fn cap_failure_packet(target: &str, part: Option<&str>, cause: &str, cap: Option
     document["diagnostics"] = json!([{"severity": "error", "cause": cause}]);
     let worker = JobPacket {
         evidence: None,
+        timings: None,
         document,
         text: "summary: failed\n".into(),
         diagnostics: String::new(),
@@ -281,6 +283,7 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
         Packet {
             worker: JobPacket {
                 evidence: None,
+                timings: None,
                 document,
                 text: String::new(),
                 diagnostics: printed,
@@ -288,6 +291,7 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
             exit: 0,
             bytes: 0,
             temp: None,
+            timing: None,
         }
     };
     let mut packets = [packet(&[&swept]), packet(&[&swept, &own])];
@@ -318,6 +322,7 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
         Packet {
             worker: JobPacket {
                 evidence: None,
+                timings: None,
                 document,
                 text: String::new(),
                 diagnostics: printed,
@@ -325,6 +330,7 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
             exit: 0,
             bytes: 0,
             temp: None,
+            timing: None,
         }
     };
     let mut packets = [
@@ -347,12 +353,18 @@ fn a_passed_run_that_ends_unsettled_says_so_in_its_document_in_every_mode() {
         let doc = if json {
             serde_json::from_str(&printed.stdout).unwrap()
         } else {
-            printed.run_document.clone().expect("a text run keeps its document")
+            printed
+                .run_document
+                .clone()
+                .expect("a text run keeps its document")
         };
         assert_eq!(printed.exit, 3);
         assert_eq!(doc["ok"], false, "json {json}: {doc}");
         assert_eq!(doc["exit_code"], 3, "json {json}: {doc}");
         let kept = doc["diagnostics"].to_string();
-        assert!(kept.contains("could not verify retirement"), "json {json}: {doc}");
+        assert!(
+            kept.contains("could not verify retirement"),
+            "json {json}: {doc}"
+        );
     }
 }

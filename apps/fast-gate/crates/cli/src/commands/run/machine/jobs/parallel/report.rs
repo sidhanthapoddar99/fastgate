@@ -85,6 +85,7 @@ pub(super) fn render_selection(
     if !batch.results.is_empty() {
         return Err(fault("the receipts do not cover the exact selection"));
     }
+    driver.keep_timings(reports.take_timings());
     warnings.extend(crate::runview::cache::retain(dir, &reports.cache_notes()));
     reports
         .finish(driver.ctx, dir.path(), warnings, steps, stop, publication)
@@ -289,10 +290,8 @@ fn render(
     } else {
         aggregate_id.as_str()
     };
-    let history = record::Details {
-        root: &driver.work.loaded.root,
-        commit: crate::commands::run::head_of(&driver.work.loaded.root),
-        id: history_id,
+    let timing = record::Timing {
+        commit: driver.work.commit.map(str::to_owned),
         started: driver.work.started,
         width: document["width"]
             .as_u64()
@@ -305,18 +304,12 @@ fn render(
                 .apply(filter.text())
         }),
     };
-    if let Err(fault) = record::save(
-        driver.home,
-        driver.work.project,
-        history,
-        &[target_row],
-        &merged.cases,
-    ) {
-        warnings.push(Diagnostic {
-            severity: Severity::Warning,
-            ..*fault
-        });
-    }
+    driver.keep_timings([record::Pending {
+        id: history_id.to_owned(),
+        timing,
+        targets: vec![target_row],
+        cases: std::mem::take(&mut merged.cases),
+    }]);
     if let Some(rerun) = document["stopped"]["rerun"].as_str().map(str::to_owned) {
         document["next"] = json!([rerun]);
     } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
@@ -346,10 +339,12 @@ fn render(
                 filter_missed,
                 cases: Vec::new(),
             }),
+            timings: None,
         },
         exit: merged.exit,
         bytes: merged.bytes,
         temp: None,
+        timing: None,
     })
 }
 
@@ -631,6 +626,7 @@ mod tests {
             exit,
             bytes: 1,
             temp: None,
+            timing: None,
             worker: JobPacket {
                 text: String::new(),
                 diagnostics: String::new(),
@@ -651,6 +647,7 @@ mod tests {
                     filter_missed: missed,
                     cases: Vec::new(),
                 }),
+                timings: None,
             },
         }
     }
@@ -679,6 +676,7 @@ mod tests {
             results: Default::default(),
             cache: Default::default(),
             report_bytes: 0,
+            timing_bytes: 0,
             publication: Publication::Complete,
             spans: BTreeMap::new(),
         };

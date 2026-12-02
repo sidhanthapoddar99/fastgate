@@ -97,6 +97,7 @@ struct Batch {
     results: BTreeMap<JobId, Settled>,
     cache: BTreeMap<JobId, super::cache::Pending>,
     report_bytes: usize,
+    timing_bytes: usize,
     publication: Publication,
     /// When each job was granted and when it settled, for a split target's own wall time.
     spans: BTreeMap<JobId, (Instant, Option<Instant>)>,
@@ -345,6 +346,7 @@ impl Driver<'_, '_> {
             results: BTreeMap::new(),
             cache: cached.pending,
             report_bytes: 0,
+            timing_bytes: 0,
             publication: Publication::Complete,
             spans: BTreeMap::new(),
         };
@@ -884,8 +886,8 @@ impl Batch {
         )))
     }
 
-    fn retain_report(&mut self, result: Settled) -> Settled {
-        if let Settled::Judged(packet) = &result {
+    fn retain_report(&mut self, mut result: Settled) -> Settled {
+        if let Settled::Judged(packet) = &mut result {
             let Some(bytes) = self
                 .report_bytes
                 .checked_add(packet.bytes)
@@ -896,6 +898,14 @@ impl Batch {
                 ));
             };
             self.report_bytes = bytes;
+            if let Some((_, bytes)) = &packet.timing {
+                let total = self.timing_bytes.saturating_add(*bytes);
+                if total <= crate::frame::emit::JOB_REPORT_LIMIT {
+                    self.timing_bytes = total;
+                } else {
+                    packet.timing = None;
+                }
+            }
             if let Some(steps) = packet.worker.document["steps"].as_array() {
                 self.steps.extend(steps.iter().cloned());
             }

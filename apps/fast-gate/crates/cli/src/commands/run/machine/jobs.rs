@@ -11,6 +11,7 @@ use super::{
 };
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
+use crate::runview::record;
 use fast_gate_config::{JobId, RunKind};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::TOOL_WIDTH_ENV_NAMES;
@@ -261,6 +262,7 @@ pub(super) fn dispatch(
         .close_invocation_on_signal(ledger.clone(), invocation.clone())
         .map_err(output_fault)?;
     let handoff_waits = Mutex::default();
+    let pending_timings = Mutex::default();
     let driver = Driver {
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
@@ -271,7 +273,9 @@ pub(super) fn dispatch(
         interrupt: &interrupt,
         work,
         handoff_waits: &handoff_waits,
+        timings: &pending_timings,
     };
+    let mut timings = Vec::new();
     let outcome = driver.run(selection, warnings);
     let settled = match outcome {
         Ok(Delivery::RetryPrepare(warnings)) if interrupt.requested() => Ok(Outcome::supervised(
@@ -281,8 +285,15 @@ pub(super) fn dispatch(
         Ok(Delivery::Complete(outcome)) => {
             let exit = if interrupt.requested() { 130 } else { 3 };
             match ledger.drain_invocation(&invocation) {
-                Ok(()) if exit == 130 => record_status(ctx, outcome, exit, None),
-                Ok(()) => Ok(outcome),
+                Ok(()) if interrupt.requested() => record_status(ctx, outcome, 130, None),
+                Ok(()) => {
+                    timings = std::mem::take(
+                        &mut *pending_timings
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
+                    Ok(outcome)
+                }
                 Err(diag) => {
                     driver.close("the queue could not verify invocation retirement");
                     record_status(ctx, outcome, exit, Some(*diag))
@@ -330,8 +341,9 @@ pub(super) fn dispatch(
     let waits = handoff_waits
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    super::with_handoff_waits(ctx, settled, waits)
-        .map(|outcome| Dispatch::Finished(Box::new(outcome)))
+    let settled = super::with_handoff_waits(ctx, settled, waits)?;
+    record::defer(ctx.live, home, work.project, &work.loaded.root, timings);
+    Ok(Dispatch::Finished(Box::new(settled)))
 }
 
 pub(super) enum Dispatch {
@@ -360,6 +372,7 @@ struct Driver<'a, 'run> {
     interrupt: &'a Interrupt,
     work: &'a Work<'run>,
     handoff_waits: &'a Mutex<BTreeMap<RunId, HandoffWait>>,
+    timings: &'a Mutex<Vec<record::Pending>>,
 }
 
 enum Delivery {
@@ -392,11 +405,21 @@ impl Driver<'_, '_> {
                 warnings,
             )?;
             return match leaf {
-                LeafOutcome::Report(packet) => packet.render(self.ctx.json).map(Delivery::Complete),
+                LeafOutcome::Report(mut packet) => {
+                    self.keep_timings(packet.timing.take().map(|(row, _)| row));
+                    packet.render(self.ctx.json).map(Delivery::Complete)
+                }
                 LeafOutcome::Abort(outcome) => Ok(Delivery::Incomplete(outcome)),
             };
         }
         self.parallel(selection, warnings)
+    }
+
+    fn keep_timings(&self, rows: impl IntoIterator<Item = record::Pending>) {
+        self.timings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(rows);
     }
 
     fn parts(&self, target: &str) -> Option<&[String]> {
@@ -793,7 +816,7 @@ impl Leaf {
         );
         self.retired
             .finish(Verdict::Unjudged("no matching judged worker report".into()))?;
-        outcome
+        outcome.map(|(outcome, _)| outcome)
     }
 
     fn packet(self, ctx: &Ctx<'_>, target: &str) -> Result<LeafOutcome, Failure> {

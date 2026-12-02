@@ -71,6 +71,46 @@ fn status_reports_an_unrun_target_without_creating_a_home() {
 }
 
 #[test]
+fn a_run_refused_by_the_coordinator_cannot_add_a_pass_to_status() {
+    let sample = crate::queue::sample();
+    let settings = [crate::common::LIGHT_JOBS];
+    fs::write(
+        sample.dir.path().join("fast-gate.toml"),
+        r#"
+[target.t]
+runner = "command"
+command = ["true"]
+
+[target.missing]
+runner = "command"
+junit = true
+command = ["true"]
+"#,
+    )
+    .unwrap();
+    let (run, output) = sample.json_env(&["run", "t", "missing", "--no-fail-fast"], &settings);
+    assert_eq!(code(&output), 3, "{run}");
+    assert!(
+        run["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|target| { target["name"] == "t" && target["status"] == "passed" }),
+        "{run}"
+    );
+
+    let (status, output) = sample.json(&["status"]);
+    assert_eq!(code(&output), 0, "{status}");
+    assert!(status["worktree"]["targets"]["t"].is_null(), "{status}");
+
+    let (_, output) = sample.json_env(&["run", "t"], &settings);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let (status, output) = sample.json(&["status"]);
+    assert_eq!(code(&output), 0, "{status}");
+    assert_eq!(status["worktree"]["targets"]["t"]["status"], "passed");
+}
+
+#[test]
 fn stdout_failure_retains_the_refused_verdict_in_last() {
     let sample = Sample::new();
     let (mut command, _runtime) =
@@ -92,6 +132,9 @@ fn stdout_failure_retains_the_refused_verdict_in_last() {
     assert_eq!(retained["exit_code"], 3);
     assert_eq!(retained["ok"], false);
     assert_eq!(retained["verdict"]["state"], "could_not_run");
+    let (status, output) = sample.json(&["status"]);
+    assert_eq!(code(&output), 0, "{status}");
+    assert!(status["worktree"]["targets"]["t"].is_null(), "{status}");
 }
 
 #[test]

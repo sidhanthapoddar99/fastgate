@@ -24,6 +24,8 @@ pub struct JobPacket {
     pub diagnostics: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<super::worker::JobEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timings: Option<crate::runview::record::Pending>,
 }
 
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
@@ -34,6 +36,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
                     render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
                     render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
                     outcome.evidence.as_ref(),
+                    outcome.timings.as_ref(),
                 )
             },
             |_| {
@@ -48,6 +51,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
             pack_job(
                 failed(false, command, &diags, exit),
                 failed(true, command, &diags, exit),
+                None,
                 None,
             )
         }
@@ -69,23 +73,31 @@ fn pack_job(
     text: Printed,
     json: Printed,
     evidence: Option<&super::worker::JobEvidence>,
+    timings: Option<&crate::runview::record::Pending>,
 ) -> io::Result<Printed> {
     if text.exit != json.exit {
         return Err(io::Error::other(
             "the text and structured leaf reports disagree",
         ));
     }
-    let packet = JobPacket {
+    let mut packet = JobPacket {
         document: serde_json::from_str(&json.stdout).map_err(io::Error::other)?,
         text: text.stdout,
         diagnostics: text.stderr,
         evidence: evidence.cloned(),
+        timings: timings.cloned(),
     };
-    let value = serde_json::to_value(packet).map_err(io::Error::other)?;
+    let stdout = match bounded_json(&packet, JOB_REPORT_LIMIT) {
+        Err(_) if packet.timings.take().is_some() => {
+            // Timing history is advisory. It must never crowd out the worker's verdict.
+            bounded_json(&packet, JOB_REPORT_LIMIT)?
+        }
+        result => result?,
+    };
     Ok(Printed {
         signal: None,
         run_document: None,
-        stdout: bounded_json(&value, JOB_REPORT_LIMIT)?,
+        stdout,
         stderr: String::new(),
         exit: json.exit,
     })
@@ -174,7 +186,7 @@ fn envelope(
 }
 
 /// Serializes a report directly into a writer with a fixed capacity.
-pub fn bounded_json(doc: &Value, limit: usize) -> io::Result<String> {
+pub fn bounded_json(doc: &impl serde::Serialize, limit: usize) -> io::Result<String> {
     let mut writer = Bounded::new(limit);
     serde_json::to_writer_pretty(&mut writer, doc).map_err(io::Error::other)?;
     writer.write_all(b"\n")?;
@@ -274,20 +286,19 @@ pub fn write(printed: &Printed) -> u8 {
     }
 }
 
-pub(super) fn deliver(printed: &Printed) -> Result<(), Diagnostic> {
+pub(super) fn deliver(printed: &Printed) -> fast_gate_diag::Result<()> {
     let out = write_all(&mut io::stdout().lock(), &printed.stdout);
     let err = write_all(&mut io::stderr().lock(), &printed.stderr);
     match out.and(err) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(e) => Err(Diagnostic::error(
-            &code::OUTPUT,
-            format!("writing the output failed: {e}"),
-        )),
+        Err(e) => {
+            Err(Diagnostic::error(&code::OUTPUT, format!("writing the output failed: {e}")).into())
+        }
     }
 }
 
-pub(super) fn write_diagnostic(diagnostic: &Diagnostic) {
+pub(crate) fn write_diagnostic(diagnostic: &Diagnostic) {
     let _ = io::stderr().write_all(render::text(diagnostic).as_bytes());
 }
 

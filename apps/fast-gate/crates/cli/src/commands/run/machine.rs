@@ -168,6 +168,7 @@ pub(super) struct Work<'a> {
     pub run_id: &'a str,
     /// When the command started; the history row keeps it, because the ID does not say it.
     pub started: std::time::SystemTime,
+    pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub result_reuse: bool,
     pub matches: Option<&'a clap::ArgMatches>,
@@ -292,7 +293,7 @@ fn serial(
     if matches!(finished.0.ended, Ended::Retired(_)) {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let outcome = finish(
+    let (outcome, timings) = finish(
         ctx,
         output,
         (&finished.0, finished.1),
@@ -309,7 +310,17 @@ fn serial(
             (lease.run().clone(), wait)
         })
         .collect();
-    with_handoff_waits(ctx, outcome, waits)
+    let outcome = with_handoff_waits(ctx, outcome, waits)?;
+    if let Some(timings) = timings {
+        crate::runview::record::defer(
+            ctx.live,
+            home,
+            work.project,
+            &work.loaded.root,
+            vec![timings],
+        );
+    }
+    Ok(outcome)
 }
 
 fn reserve_prepare_cache(
@@ -558,7 +569,7 @@ fn finish<'a>(
     (finished, interrupted): (&fast_gate_queue::Finished, bool),
     warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
-) -> Result<Outcome, Failure> {
+) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
     let exit = match &finished.ended {
         Ended::Retired(why) => {
             let mut d = Diagnostic::error(&code::FLOOR_BROKEN, why);
@@ -569,10 +580,13 @@ fn finish<'a>(
             if let Some(usage) = &finished.temp {
                 d.notes.push(usage.summary());
             }
-            return Ok(Outcome::new()
-                .field("tmpfs", &finished.temp)
-                .diagnostics(warnings)
-                .diagnostic(d));
+            return Ok((
+                Outcome::new()
+                    .field("tmpfs", &finished.temp)
+                    .diagnostics(warnings)
+                    .diagnostic(d),
+                None,
+            ));
         }
         Ended::NotRun(why) => return Err(fault(why.as_str())),
         Ended::Cancelled(_) if interrupted => 130,
@@ -586,12 +600,10 @@ fn finish<'a>(
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
     if exit == 130 || interrupted {
-        return Ok(Outcome::supervised(emit::failed(
-            ctx.json,
-            &ctx.path[0],
-            &[],
-            130,
-        )));
+        return Ok((
+            Outcome::supervised(emit::failed(ctx.json, &ctx.path[0], &[], 130)),
+            None,
+        ));
     }
     if ctx.path.as_slice() == ["run"] {
         return settled_run(ctx, file, exit, warnings, finished);
@@ -617,7 +629,7 @@ fn finish<'a>(
         warnings,
         finished.temp.as_ref(),
     )
-    .map(Outcome::supervised)
+    .map(|printed| (Outcome::supervised(printed), None))
 }
 
 fn settled_run(
@@ -626,7 +638,7 @@ fn settled_run(
     exit: u8,
     mut warnings: Vec<Diagnostic>,
     finished: &fast_gate_queue::Finished,
-) -> Result<Outcome, Failure> {
+) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
     file.rewind().map_err(output_fault)?;
     let mut bytes = Vec::new();
     file.take((emit::JOB_REPORT_LIMIT + 1) as u64)
@@ -642,6 +654,10 @@ fn settled_run(
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
+    let timings = packet
+        .timings
+        .take()
+        .filter(|row| row.matches(&packet.document));
     warnings.extend(crate::runview::cap::note(
         &packet.document,
         exit,
@@ -681,7 +697,7 @@ fn settled_run(
             exit,
         }
     };
-    Ok(Outcome::supervised(printed))
+    Ok((Outcome::supervised(printed), timings))
 }
 
 fn relay(

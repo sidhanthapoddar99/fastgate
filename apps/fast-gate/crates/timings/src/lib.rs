@@ -55,7 +55,7 @@ pub struct RunRow {
 }
 
 /// One target in a run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TargetRow {
     pub target: String,
     /// `passed`, `failed`, `not_run` or `no_tests`.
@@ -74,7 +74,7 @@ pub struct TargetRow {
 }
 
 /// Whether fail fast cut this target's selection short.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Completion {
     Complete,
     Stopped,
