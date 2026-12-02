@@ -124,6 +124,13 @@ pass cannot be reused, and during sealed recording. Generated values such
 as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
 a per-run value cannot reuse a saved pass.
 
+For fast-gate's own CTL suite, `TEST_RESULTS_CACHE=1 ./ctl test fast-gate`
+opts into reuse with a compatible queue pin. On a cache miss, the runner uses
+recent hit rates and wall times to decide whether to trace each binary.
+After five such bypasses it retries the trace on the next miss. A native run
+prints the binary and the reason. Set `FASTGATE_CTL_CACHE_JSON=1` to also emit
+these decisions as JSON lines on stderr alongside the test output.
+
 ### Warm tool comparisons
 
 `fast-gate run --verify-warm-tools TARGET` compares a direct Gradle command or a

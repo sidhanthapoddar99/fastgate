@@ -18,6 +18,9 @@ use std::{
 
 mod recipe;
 mod stat_memo;
+mod trace_history;
+
+pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);

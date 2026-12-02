@@ -75,3 +75,64 @@ fn only_the_fixture_packages_bypass_the_outer_tracer() {
     ));
     assert!(!uses_own_tracer(Some("fast-gate-select"), "integration"));
 }
+
+#[test]
+fn trace_policy_native_miss_preserves_verdict_and_stores_no_pass() {
+    let source = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let home = Home::open(&Located {
+        path: storage.path().into(),
+        source: Source::Default,
+    })
+    .unwrap();
+    let project = ProjectId::explicit("ctl-native-policy").unwrap();
+    let results = Results::open(&home, &project).unwrap();
+    let command = [
+        OsString::from("/bin/sh"),
+        OsString::from("-ec"),
+        OsString::from(
+            r#"tracer() {
+                while read -r field value; do
+                    if [ "$field" = TracerPid: ]; then printf '%s\n' "$value"; return; fi
+                done <"$1"
+                return 1
+            }
+            child=$(tracer /proc/self/status)
+            parent=$(tracer "/proc/$1/status")
+            test "$child" = "$parent""#,
+        ),
+        OsString::from("assert-same-tracer"),
+        OsString::from(std::process::id().to_string()),
+    ];
+    let test = Binary {
+        root: source.path(),
+        cwd: source.path(),
+        target: "fast-gate/package/unit",
+        command: &command,
+    };
+    let history = results.trace_history(test.root, test.target, &command[1..]);
+    history.observe(TraceObservation::Traced {
+        millis: 1000,
+        stored: false,
+    });
+    let TraceDecision::Native(reason) = history.on_miss() else {
+        panic!("expected a native run")
+    };
+    let (text, json) = native_note(test.target, reason);
+    assert!(text.contains("running natively without a trace"));
+    assert_eq!(json["binary"], test.target);
+    assert_eq!(json["reason"], reason);
+    let status = test
+        .miss(&results, "unused-selector", None, &history, "lookup missed")
+        .unwrap();
+    assert!(status.success());
+    assert!(matches!(
+        results.lookup(
+            test.root,
+            test.target,
+            "unused-selector",
+            SampleRate::DEFAULT
+        ),
+        Lookup::Miss(_)
+    ));
+}

@@ -1,7 +1,9 @@
 //! Runs the existing CTL test command inside the envelope CTL already holds.
 
 use super::{checkout_lock, environment_with_guarded_temp, observation_fault, sample_rate};
-use fast_gate_cache::ordinary::{Lookup, Results};
+use fast_gate_cache::ordinary::{
+    Lookup, Results, SampleRate, TraceDecision, TraceHistory, TraceObservation,
+};
 use fast_gate_home::{Home, ProjectId};
 use fast_gate_observe::Trace;
 use std::{
@@ -74,92 +76,45 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
     let cwd = std::env::current_dir()?;
     let repo = fast_gate_git::Repo::open(&cwd).map_err(|why| io::Error::other(why.cause))?;
     let name = format!("{suite}/{}{unit}", repo.prefix);
-    let target = name.as_str();
     if !matches!(checkout_lock(&repo.git_dir, false), Err(why) if why.kind() == io::ErrorKind::WouldBlock)
     {
         return Err(io::Error::other(
             "CTL must hold the checkout's exclusive lock",
         ));
     }
+    let test = Binary {
+        root: &repo.top,
+        cwd: &cwd,
+        target: &name,
+        command,
+    };
     // These fixtures start their own tracer. An outer strace changes what
     // the kernel lets that tracer attach to.
     if suite == "fast-gate"
         && uses_own_tracer(std::env::var("CARGO_PKG_NAME").ok().as_deref(), unit)
     {
-        explain(target, "this test binary starts its own tracer");
-        return plain(command);
+        return test.native("this test binary starts its own tracer");
     }
+    with_cache(&test, &repo)
+}
+
+fn with_cache(test: &Binary<'_>, repo: &fast_gate_git::Repo) -> io::Result<ExitStatus> {
     let rooted = repo
         .common_dir()
         .map_err(|why| io::Error::other(why.cause))?;
     let project = ProjectId::from_git_common_dir(&rooted);
     let Ok(home) = fast_gate_home::locate().and_then(|located| Home::open(&located)) else {
-        explain(target, "the results cache is unavailable");
-        return plain(command);
+        return test.native("the results cache is unavailable");
     };
     let results = match Results::open(&home, &project) {
         Ok(results) => results,
-        Err(why) => {
-            explain(target, &why.0);
-            return plain(command);
-        }
+        Err(why) => return test.native(&why.0),
     };
     let rate = match sample_rate() {
         Ok(rate) => rate,
-        Err(why) => {
-            explain(target, why);
-            return plain(command);
-        }
+        Err(why) => return test.native(why),
     };
-    let temp = CacheTemp::current().ok();
-    let marker = CacheTemp::recipe_marker(temp.as_ref());
-    let selector = results.selector(
-        &repo.top,
-        "",
-        target,
-        [marker.as_os_str(), cwd.as_os_str()]
-            .into_iter()
-            .chain(command.iter().map(OsString::as_os_str)),
-        environment_with_guarded_temp(temp.is_some()),
-    );
-    match results.lookup(&repo.top, target, &selector, rate) {
-        Lookup::Hit(_) | Lookup::Sample(_)
-            if temp.as_ref().is_some_and(|dirs| !dirs.still_current()) =>
-        {
-            explain(
-                target,
-                "the queue's temporary directories changed during lookup",
-            );
-            plain(command)
-        }
-        Lookup::Hit(origin) => {
-            explain(
-                target,
-                &format!("reused a verified passing result from run {origin}"),
-            );
-            Ok(ExitStatus::from_raw(0))
-        }
-        Lookup::Sample(origin) => sample(results, target, command, &origin),
-        Lookup::Disabled => {
-            explain(
-                target,
-                "a sampled verdict disagreed, so the target's cache is disabled",
-            );
-            plain(command)
-        }
-        Lookup::Miss(why) => {
-            explain(target, why);
-            record(
-                results,
-                &repo.top,
-                &cwd,
-                target,
-                &selector,
-                command,
-                temp.as_ref(),
-            )
-        }
-    }
+    test.cached(results, rate)
 }
 
 fn guard() -> io::Result<()> {
@@ -177,30 +132,121 @@ fn guard() -> io::Result<()> {
     ))
 }
 
-fn record(
-    results: Results,
-    root: &Path,
-    cwd: &Path,
-    target: &str,
-    selector: &str,
-    command: &[OsString],
-    temp: Option<&CacheTemp>,
-) -> io::Result<ExitStatus> {
-    let Ok(trace) = Trace::ordinary(
-        root.to_owned(),
-        cwd.to_owned(),
-        std::env::var_os("FG_TEST_RUNTIME").map(std::path::PathBuf::from),
-    ) else {
-        explain(target, "the supported strace recorder is unavailable");
-        return plain(command);
-    };
-    let argv = trace.prefix();
-    let status = Command::new(&argv[0])
-        .args(&argv[1..])
-        .args(command)
-        .stdin(Stdio::null())
-        .status()?;
-    if status.success() {
+struct Binary<'a> {
+    root: &'a Path,
+    cwd: &'a Path,
+    target: &'a str,
+    command: &'a [OsString],
+}
+
+impl Binary<'_> {
+    fn cached(&self, results: Results, rate: SampleRate) -> io::Result<ExitStatus> {
+        let temp = CacheTemp::current().ok();
+        let marker = CacheTemp::recipe_marker(temp.as_ref());
+        let selector = results.selector(
+            self.root,
+            "",
+            self.target,
+            [marker.as_os_str(), self.cwd.as_os_str()]
+                .into_iter()
+                .chain(self.command.iter().map(OsString::as_os_str)),
+            environment_with_guarded_temp(temp.is_some()),
+        );
+        let history = results.trace_history(self.root, self.target, &self.command[1..]);
+        match results.lookup(self.root, self.target, &selector, rate) {
+            Lookup::Hit(_) | Lookup::Sample(_)
+                if temp.as_ref().is_some_and(|dirs| !dirs.still_current()) =>
+            {
+                self.native("the queue's temporary directories changed during lookup")
+            }
+            Lookup::Hit(origin) => {
+                explain(
+                    self.target,
+                    &format!("reused a verified passing result from run {origin}"),
+                );
+                history.observe(TraceObservation::Hit);
+                Ok(ExitStatus::from_raw(0))
+            }
+            Lookup::Sample(origin) => {
+                let began = Instant::now();
+                let status = sample(results, self.target, self.command, &origin)?;
+                if status.success() {
+                    history.observe(TraceObservation::Sampled {
+                        millis: elapsed_ms(began),
+                    });
+                }
+                Ok(status)
+            }
+            Lookup::Disabled => {
+                self.native("a sampled verdict disagreed, so the target's cache is disabled")
+            }
+            Lookup::Miss(why) => self.miss(&results, &selector, temp.as_ref(), &history, why),
+        }
+    }
+
+    fn miss(
+        &self,
+        results: &Results,
+        selector: &str,
+        temp: Option<&CacheTemp>,
+        history: &TraceHistory,
+        why: &str,
+    ) -> io::Result<ExitStatus> {
+        explain(self.target, why);
+        let began = Instant::now();
+        match history.on_miss() {
+            TraceDecision::Native(reason) => {
+                let status = self.native(reason)?;
+                history.observe(TraceObservation::Native {
+                    millis: elapsed_ms(began),
+                });
+                return Ok(status);
+            }
+            TraceDecision::Probe => explain(self.target, "retrying the trace after native runs"),
+            TraceDecision::Trace => {}
+        }
+        self.record(results, selector, temp, history, began)
+    }
+
+    fn record(
+        &self,
+        results: &Results,
+        selector: &str,
+        temp: Option<&CacheTemp>,
+        history: &TraceHistory,
+        began: Instant,
+    ) -> io::Result<ExitStatus> {
+        let Ok(trace) = Trace::ordinary(
+            self.root.to_owned(),
+            self.cwd.to_owned(),
+            std::env::var_os("FG_TEST_RUNTIME").map(std::path::PathBuf::from),
+        ) else {
+            return self.native("the supported strace recorder is unavailable");
+        };
+        let argv = trace.prefix();
+        let status = Command::new(&argv[0])
+            .args(&argv[1..])
+            .args(self.command)
+            .stdin(Stdio::null())
+            .status()?;
+        if status.success() {
+            let stored = self.save(results, selector, temp, trace, status);
+            history.observe(TraceObservation::Traced {
+                millis: elapsed_ms(began),
+                stored,
+            });
+        }
+        Ok(status)
+    }
+
+    fn save(
+        &self,
+        results: &Results,
+        selector: &str,
+        temp: Option<&CacheTemp>,
+        trace: Trace,
+        status: ExitStatus,
+    ) -> bool {
         let run = fast_gate_queue::RunId::generate();
         let deadline = Instant::now() + Duration::from_secs(2);
         let saved = trace
@@ -211,15 +257,40 @@ fn record(
                     temp.keep_remaining(&mut inputs)?;
                 }
                 results
-                    .remember(root, target, selector, run.as_str(), inputs)
+                    .remember(self.root, self.target, selector, run.as_str(), inputs)
                     .map_err(|why| why.0)
             });
         match saved {
-            Ok(()) => explain(target, &format!("saved pass from run {run}")),
-            Err(why) => explain(target, &why),
+            Ok(()) => explain(self.target, &format!("saved pass from run {run}")),
+            Err(ref why) => explain(self.target, why),
         }
+        saved.is_ok()
     }
-    Ok(status)
+
+    fn native(&self, why: &str) -> io::Result<ExitStatus> {
+        let (message, event) = native_note(self.target, why);
+        explain(self.target, &message);
+        if std::env::var_os("FASTGATE_CTL_CACHE_JSON").is_some_and(|value| value == "1") {
+            let _ = writeln!(io::stderr().lock(), "{event}");
+        }
+        plain(self.command)
+    }
+}
+
+fn elapsed_ms(began: Instant) -> u64 {
+    u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn native_note(target: &str, why: &str) -> (String, serde_json::Value) {
+    (
+        format!("running natively without a trace: {why}"),
+        serde_json::json!({
+            "event": "ctl-test-cache",
+            "binary": target,
+            "decision": "native",
+            "reason": why,
+        }),
+    )
 }
 
 fn sample(
