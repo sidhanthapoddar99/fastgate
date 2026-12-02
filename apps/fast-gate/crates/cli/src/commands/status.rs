@@ -184,6 +184,20 @@ fn text(s: &Status) -> String {
     for (label, body) in rows {
         let _ = writeln!(out, "{label:<10}{body}");
     }
+    if let Some(sweep) = s
+        .queue
+        .read()
+        .and_then(|queue| queue.incremental_sweep.as_ref())
+    {
+        let summary = part(sweep, |r| {
+            format!(
+                "{} estimated reclaimed by run {}",
+                bytes(r.reclaimed_bytes),
+                r.run
+            )
+        });
+        let _ = writeln!(out, "disk sweep  {summary}");
+    }
     if let Some(trace) = &s.pressure {
         let summary = part(trace, pressure_summary);
         let _ = writeln!(out, "pressure  {summary}");
@@ -207,7 +221,11 @@ fn pressure_summary(trace: &fast_gate_queue::pressure::Trace) -> String {
         let _ = write!(summary, ", newest {age} ms ago");
     }
     if let Some(error) = &freshness.last_write_error {
-        let _ = write!(summary, ", last write error ({}): {}", error.file, error.cause);
+        let _ = write!(
+            summary,
+            ", last write error ({}): {}",
+            error.file, error.cause
+        );
     }
     summary
 }

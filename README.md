@@ -124,7 +124,7 @@ pass cannot be reused, and during sealed recording. Generated values such
 as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
 a per-run value cannot reuse a saved pass.
 
-### Warm tool comparisons
+### Warm tools
 
 `fast-gate run --verify-warm-tools TARGET` compares a direct Gradle command or a
 single-file `python -I -m pytest` command with a warm execution.
@@ -133,13 +133,26 @@ unit with dmypy from the same Python installation.
 Pytest preloads itself. A target can also set `FASTGATE_PYTEST_PRELOAD` to a
 space-separated list of installed modules it uses.
 
-Each request first runs the ordinary check and uses that verdict. The comparison
-runs the same workload a second time, so use it with repeatable commands. The
-queue funds a separate systemd scope for each active tool and project. Idle
-scopes expire after 45 seconds and appear as `warm-gradle`, `warm-pytest` or
-`warm-dmypy` in machine status and the live view. A disagreement disables that
-tool for the project. The comparison reports its own time and cannot supply a
-fast-gate cache entry.
+Comparison mode runs the ordinary check first and uses its verdict. The queue
+funds a separate systemd scope for each active tool and project. Idle scopes
+expire after 45 seconds and appear as `warm-gradle`, `warm-pytest` or
+`warm-dmypy` in machine status and the live view.
+
+Use `--use-warm-tools` in place of `--verify-warm-tools` to let a passing
+warm check supply the verdict. The target needs `cache-inputs = "declared"`
+with complete input selection rules. After three cold and warm passes on the
+same input evidence in one live scope, later runs can take the warm pass.
+Warm passes apply to whole commands without a case budget and to eligible
+mypy units outside an enclosing queue lease. For mypy, fast-gate also verifies
+the native input receipt from the cold check and declines units with plugins
+it cannot track.
+
+One percent of qualified runs repeat the cold check and use its verdict.
+`FASTGATE_CACHE_SAMPLE_BPS` can raise that rate, including to `10000` to
+sample every run. Scope expiry, changed inputs, failed warm checks and missing
+evidence use the cold path. A completed disagreement disables the warm tool
+for that project. The JSON `warm_tool` field reports comparison counts and
+warm verdicts. Warm verdicts are excluded from the ordinary results cache.
 
 ## Lock files
 

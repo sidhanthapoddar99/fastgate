@@ -401,3 +401,44 @@ fn bytes(b: u64) -> String {
 fn ms(d: std::time::Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
+
+pub(crate) fn whole_pass(
+    name: &str,
+    log: std::path::PathBuf,
+    wall: std::time::Duration,
+) -> TargetReport {
+    use fast_gate_run::{CaseId, CaseResult, Reported, builds::Placement, verdict::Judged};
+    TargetReport {
+        name: name.to_owned(),
+        status: TargetStatus::Passed,
+        cases: vec![Judged {
+            case_key: None,
+            status: CaseStatus::Passed,
+            why: None,
+            result: CaseResult {
+                id: CaseId(name.into()),
+                reported: Reported::Passed,
+                duration: (!wall.is_zero()).then_some(wall),
+                output: String::new(),
+                message: None,
+                earlier: Vec::new(),
+                whole: true,
+            },
+        }],
+        skipped: 0,
+        diagnostics: Vec::new(),
+        filter_missed: false,
+        tool: None,
+        filterable: false,
+        wall,
+        peak_bytes: None,
+        peak_scope: "none",
+        busy: None,
+        build_placement: Placement::Disk("a command has no build placement".into()),
+        build_seed: Vec::new(),
+        writes: Err("not sampled"),
+        log,
+        parts: Vec::new(),
+        observations: Vec::new(),
+    }
+}

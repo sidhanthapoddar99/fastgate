@@ -390,6 +390,40 @@ impl crate::Queue {
         Ok(lease.run() == run)
     }
 
+    /// Verify a warm server's peer belongs to the exact live queue grant.
+    pub fn owns_tool_peer(
+        &self,
+        run: &crate::RunId,
+        pid: u32,
+        project: &str,
+        tool: &str,
+        lock: &str,
+    ) -> fast_gate_diag::Result<bool> {
+        let _admission = self.store.admission()?;
+        let path = self.store.lease_path(run);
+        let Some(record) = self.store.read_lease(&path)? else {
+            return Ok(false);
+        };
+        if record.ticket.who.project != project
+            || record.ticket.who.target != tool
+            || record.ticket.ask.locks.get(lock) != Some(&model::LockMode::Exclusive)
+            || !matches!(self.store.lease_liveness(&path), Liveness::Alive)
+        {
+            return Ok(false);
+        }
+        let launch = self
+            .store
+            .registered_launch(&record.ticket.registration())?;
+        let Some(slice) = &launch.slice_dir else {
+            return Ok(false);
+        };
+        let _pinned = launch.slice_ownership.pin(slice).map_err(|why| {
+            fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::UNREADABLE_ENTRY, why)
+        })?;
+        let peer = crate::machine::cgroup::process(pid)?;
+        Ok(peer.starts_with(slice))
+    }
+
     /// Identify a peer inside the caller's verified enclosing scope.
     pub fn inherited_peer(&self, pid: u32) -> fast_gate_diag::Result<Option<crate::RunId>> {
         let Some(parent) = self.enclosing()? else {

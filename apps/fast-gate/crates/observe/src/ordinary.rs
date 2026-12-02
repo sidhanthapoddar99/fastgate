@@ -31,6 +31,11 @@ impl InputStamp {
         (&self.path, self.kind)
     }
 
+    /// The input fingerprint, independent of the optional stat memo used to compute it.
+    pub fn digest(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
     pub fn same_revision(&self, other: &Self) -> bool {
         self.memo == other.memo
     }

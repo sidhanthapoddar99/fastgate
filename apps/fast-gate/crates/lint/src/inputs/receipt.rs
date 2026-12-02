@@ -91,6 +91,13 @@ impl FileReceipt {
         Ok(())
     }
 
+    /// Stable across checks of the same files. The observation window is verified separately.
+    pub fn input_identity(&self) -> io::Result<[u8; 32]> {
+        let files = serde_json::to_vec(&(&self.files, &self.roots, &self.ancestors))
+            .map_err(io::Error::other)?;
+        Ok(Sha256::digest(files).into())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.files.is_empty() && self.window.is_none()
     }

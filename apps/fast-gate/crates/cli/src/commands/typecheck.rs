@@ -14,7 +14,7 @@ pub const SPEC: Spec = Spec {
         path: "typecheck",
         examples: &[
             Example {
-                run: "fast-gate typecheck",
+                run: "fast-gate typecheck --use-warm-tools --json",
                 does: "Typecheck the units reached by working tree changes since HEAD",
             },
             Example {
