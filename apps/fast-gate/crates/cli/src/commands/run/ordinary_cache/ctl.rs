@@ -2,7 +2,7 @@
 
 use super::{checkout_lock, environment_with_guarded_temp, observation_fault, sample_rate};
 use fast_gate_cache::ordinary::{
-    Lookup, Results, SampleRate, TraceDecision, TraceHistory, TraceObservation,
+    Attempt, Lookup, Results, SampleRate, TraceDecision, TraceHistory, TraceObservation,
 };
 use fast_gate_home::{Home, ProjectId};
 use fast_gate_observe::Trace;
@@ -153,6 +153,10 @@ impl Binary<'_> {
             environment_with_guarded_temp(temp.is_some()),
         );
         let history = results.trace_history(self.root, self.target, &self.command[1..]);
+        let attempt = match results.begin(self.target) {
+            Ok(attempt) => attempt,
+            Err(why) => return self.native(&why.0),
+        };
         match results.lookup(self.root, self.target, &selector, rate) {
             Lookup::Hit(_) | Lookup::Sample(_)
                 if temp.as_ref().is_some_and(|dirs| !dirs.still_current()) =>
@@ -169,7 +173,7 @@ impl Binary<'_> {
             }
             Lookup::Sample(origin) => {
                 let began = Instant::now();
-                let status = sample(results, self.target, self.command, &origin)?;
+                let status = sample(&results, &attempt, self.target, self.command, &origin)?;
                 if status.success() {
                     history.observe(TraceObservation::Sampled {
                         millis: elapsed_ms(began),
@@ -180,13 +184,16 @@ impl Binary<'_> {
             Lookup::Disabled => {
                 self.native("a sampled verdict disagreed, so the target's cache is disabled")
             }
-            Lookup::Miss(why) => self.miss(&results, &selector, temp.as_ref(), &history, why),
+            Lookup::Miss(why) => {
+                self.miss(&results, &attempt, &selector, temp.as_ref(), &history, why)
+            }
         }
     }
 
     fn miss(
         &self,
         results: &Results,
+        attempt: &Attempt,
         selector: &str,
         temp: Option<&CacheTemp>,
         history: &TraceHistory,
@@ -205,12 +212,13 @@ impl Binary<'_> {
             TraceDecision::Probe => explain(self.target, "retrying the trace after native runs"),
             TraceDecision::Trace => {}
         }
-        self.record(results, selector, temp, history, began)
+        self.record(results, attempt, selector, temp, history, began)
     }
 
     fn record(
         &self,
         results: &Results,
+        attempt: &Attempt,
         selector: &str,
         temp: Option<&CacheTemp>,
         history: &TraceHistory,
@@ -230,7 +238,7 @@ impl Binary<'_> {
             .stdin(Stdio::null())
             .status()?;
         if status.success() {
-            let stored = self.save(results, selector, temp, trace, status);
+            let stored = self.save(results, attempt, selector, temp, trace, status);
             history.observe(TraceObservation::Traced {
                 millis: elapsed_ms(began),
                 stored,
@@ -242,6 +250,7 @@ impl Binary<'_> {
     fn save(
         &self,
         results: &Results,
+        attempt: &Attempt,
         selector: &str,
         temp: Option<&CacheTemp>,
         trace: Trace,
@@ -257,7 +266,7 @@ impl Binary<'_> {
                     temp.keep_remaining(&mut inputs)?;
                 }
                 results
-                    .remember(self.root, self.target, selector, run.as_str(), inputs)
+                    .remember(self.root, attempt, selector, run.as_str(), inputs)
                     .map_err(|why| why.0)
             });
         match saved {
@@ -294,19 +303,28 @@ fn native_note(target: &str, why: &str) -> (String, serde_json::Value) {
 }
 
 fn sample(
-    results: Results,
+    results: &Results,
+    attempt: &Attempt,
     target: &str,
     command: &[OsString],
     origin: &str,
 ) -> io::Result<ExitStatus> {
     let status = plain(command)?;
     if !status.success() {
-        results
-            .disable(target, &format!("sampled rerun disagreed with run {origin}"))
+        let disabled = results
+            .disable(
+                attempt,
+                &format!("sampled rerun disagreed with run {origin}"),
+            )
             .map_err(|why| io::Error::other(why.0))?;
+        let verdict = if disabled {
+            "The cache is disabled"
+        } else {
+            "The cache was reset during the sampled rerun"
+        };
         explain(
             target,
-            &format!("sampled rerun disagreed with run {origin}. The cache is disabled"),
+            &format!("sampled rerun disagreed with run {origin}. {verdict}"),
         );
     } else {
         explain(

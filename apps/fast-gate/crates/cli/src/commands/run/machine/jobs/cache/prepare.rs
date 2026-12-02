@@ -118,6 +118,7 @@ pub(super) fn prepare(
     } else {
         (traced.clone(), None)
     };
+    let attempt = results.begin(target).map_err(|why| why.0)?;
     let lookup = if needs_grant {
         Lookup::Miss("the passing result is checked under the effective queue grant")
     } else if let Some(declared) = &declared {
@@ -128,6 +129,7 @@ pub(super) fn prepare(
     Ok((
         Recording {
             results,
+            attempt,
             selector,
             traced,
             sampled: None,

@@ -83,7 +83,7 @@ command = ["/bin/sh", "test.sh"]
         self.results
             .remember(
                 &self.project.root,
-                "t",
+                &self.results.begin("t").unwrap(),
                 "declared",
                 "previous",
                 self.collect(),
@@ -173,7 +173,7 @@ fn a_declared_pass_compares_the_consuming_checkout_inventory() {
         .results
         .remember(
             &first.project.root,
-            "t",
+            &first.results.begin("t").unwrap(),
             "declared",
             "first",
             first.collect(),

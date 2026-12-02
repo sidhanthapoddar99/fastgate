@@ -29,8 +29,9 @@ fn disagrees(script: &str, check_status: impl FnOnce(ExitStatus)) {
     let path = source.path().join("input");
     std::fs::write(&path, "stable").unwrap();
     let input = declared_input(source.path(), path, InputKind::Content).unwrap();
+    let attempt = results.begin("test").unwrap();
     results
-        .remember(source.path(), "test", "selector", "previous", vec![input])
+        .remember(source.path(), &attempt, "selector", "previous", vec![input])
         .unwrap();
     let lookup = |results: &Results, rate| {
         results.lookup(
@@ -43,7 +44,7 @@ fn disagrees(script: &str, check_status: impl FnOnce(ExitStatus)) {
     assert!(matches!(lookup(&results, 10_000), Lookup::Sample(_)));
 
     let command = ["/bin/sh", "-c", script].map(OsString::from);
-    check_status(sample(results, "test", &command, "previous").unwrap());
+    check_status(sample(&results, &attempt, "test", &command, "previous").unwrap());
 
     let reopened = Results::open(&home, &project).unwrap();
     assert!(
@@ -123,7 +124,14 @@ fn trace_policy_native_miss_preserves_verdict_and_stores_no_pass() {
     assert_eq!(json["binary"], test.target);
     assert_eq!(json["reason"], reason);
     let status = test
-        .miss(&results, "unused-selector", None, &history, "lookup missed")
+        .miss(
+            &results,
+            &results.begin(test.target).unwrap(),
+            "unused-selector",
+            None,
+            &history,
+            "lookup missed",
+        )
         .unwrap();
     assert!(status.success());
     assert!(matches!(

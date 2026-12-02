@@ -1,7 +1,7 @@
 //! Passes from ordinary guarded execution. A recipe selects one prior observation set.
 
 use crate::maintenance::{
-    ORDINARY, record_disable, reset_generation, target_marker, with_ordinary, write_ordinary,
+    ORDINARY, record_disable_locked, reset_generation, target_marker, with_ordinary, write_ordinary,
 };
 use crate::{Unkeyable, engine_digest, key::feed};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
@@ -38,6 +38,25 @@ pub struct Results {
     // instead of waiting for its files to age.
     #[cfg(test)]
     clock: fn() -> SystemTime,
+}
+
+/// The target and reset generation under which one native attempt began.
+pub struct Attempt {
+    target: String,
+    marker: PathBuf,
+    reset: Option<Vec<u8>>,
+}
+
+impl Attempt {
+    fn check_store(&self, results: &Results) -> Result<(), Unkeyable> {
+        if self.marker.parent() == Some(results.folder.as_path()) {
+            Ok(())
+        } else {
+            Err(Unkeyable(
+                "the attempt belongs to a different results cache".into(),
+            ))
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -268,21 +287,32 @@ impl Results {
         (age <= MAX_AGE && receipt.selector == selector).then_some(receipt)
     }
 
+    pub fn begin(&self, target: &str) -> Result<Attempt, Unkeyable> {
+        let marker = self.disabled(target);
+        let reset = with_ordinary(&marker, FlockOperation::NonBlockingLockShared, generation)
+            .map_err(unavailable)??;
+        Ok(Attempt {
+            target: target.into(),
+            marker,
+            reset,
+        })
+    }
+
     pub fn remember(
         &self,
         root: &Path,
-        target: &str,
+        attempt: &Attempt,
         selector: &str,
         run_id: &str,
         inputs: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
-        self.write_pass(root, target, selector, run_id, inputs, (Vec::new(), None))
+        self.write_pass(root, attempt, selector, run_id, inputs, (Vec::new(), None))
     }
 
     pub fn remember_run(
         &self,
         root: &Path,
-        target: &str,
+        attempt: &Attempt,
         selector: &str,
         run_id: &str,
         inputs: Vec<InputStamp>,
@@ -291,7 +321,7 @@ impl Results {
         let (artifacts, counts) = evidence;
         self.write_pass(
             root,
-            target,
+            attempt,
             selector,
             run_id,
             inputs,
@@ -309,12 +339,13 @@ impl Results {
     fn write_pass(
         &self,
         root: &Path,
-        target: &str,
+        attempt: &Attempt,
         selector: &str,
         run_id: &str,
         inputs: Vec<InputStamp>,
         evidence: (Vec<InputStamp>, Option<PassCounts>),
     ) -> Result<(), Unkeyable> {
+        attempt.check_store(self)?;
         if inputs.is_empty() {
             return Err(Unkeyable("the trace contained no inputs".into()));
         }
@@ -335,20 +366,21 @@ impl Results {
                 kind == fast_gate_observe::InputKind::FileBytes && path.is_absolute()
             })
             .then(|| checkout_id(&physical));
-        let marker = self.disabled(target);
         with_ordinary(&self.entry(selector), FlockOperation::LockShared, |path| {
-            let marker = path.with_file_name(marker.file_name().expect("target marker name"));
-            let reset = enabled_generation(&marker).map_err(|why| match why {
-                Lookup::Disabled => Unkeyable("the target's results cache is disabled".into()),
-                _ => Unkeyable("the target's reset record could not be read".into()),
-            })?;
+            let marker =
+                path.with_file_name(attempt.marker.file_name().expect("target marker name"));
+            if generation(&marker)? != attempt.reset {
+                return Err(Unkeyable(
+                    "the target's cache was reset during the attempt".into(),
+                ));
+            }
             publish(
                 path,
                 Receipt {
                     selector: selector.into(),
                     run_id: run_id.into(),
                     saved: SystemTime::now().max(UNIX_EPOCH),
-                    reset,
+                    reset: attempt.reset.clone(),
                     inputs,
                     artifacts,
                     counts,
@@ -359,8 +391,18 @@ impl Results {
         .map_err(unavailable)?
     }
 
-    pub fn disable(&self, target: &str, reason: &str) -> Result<(), Unkeyable> {
-        record_disable(&self.disabled(target), Some(target), reason).map_err(unavailable)
+    /// Returns false when a reset superseded the sample.
+    pub fn disable(&self, attempt: &Attempt, reason: &str) -> Result<bool, Unkeyable> {
+        attempt.check_store(self)?;
+        with_ordinary(&attempt.marker, FlockOperation::LockExclusive, |marker| {
+            if reset_generation(marker)? != attempt.reset {
+                return Ok(false);
+            }
+            record_disable_locked(marker, Some(&attempt.target), reason)?;
+            Ok(true)
+        })
+        .and_then(|result| result)
+        .map_err(unavailable)
     }
 
     fn entry(&self, selector: &str) -> PathBuf {
@@ -398,6 +440,13 @@ fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Lookup> {
     }
     reset_generation(marker)
         .map_err(|_| Lookup::Miss("the target's reset record could not be read"))
+}
+
+fn generation(marker: &Path) -> Result<Option<Vec<u8>>, Unkeyable> {
+    enabled_generation(marker).map_err(|why| match why {
+        Lookup::Disabled => Unkeyable("the target's results cache is disabled".into()),
+        _ => Unkeyable("the target's reset record could not be read".into()),
+    })
 }
 
 fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {

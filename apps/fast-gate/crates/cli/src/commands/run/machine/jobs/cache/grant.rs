@@ -1,7 +1,7 @@
 //! Match the exact admitted environment when the runner or a needed step depends on it.
 
 use super::{Driver, Hit, Pending};
-use fast_gate_cache::ordinary::Lookup;
+use fast_gate_cache::ordinary::{Attempt, Lookup};
 use fast_gate_queue::jobs::lifecycle::AdmittedJob;
 
 pub(super) fn resolve(
@@ -30,14 +30,15 @@ pub(super) fn resolve(
         ["admission", &record.selector],
         environment,
     );
-    let lookup = match record.lookup_after_admission(driver.work.loaded, target) {
-        Ok(lookup) => lookup,
+    let (attempt, lookup) = match record.lookup_after_admission(driver.work.loaded, target) {
+        Ok(bound) => bound,
         Err(why) => {
             pending.note = Some(why);
             pending.record = None;
             return None;
         }
     };
+    record.attempt = attempt;
     match lookup {
         Lookup::Hit(origin) => {
             let counts = record.results.pass_counts(&record.selector, &origin)?;
@@ -70,16 +71,19 @@ impl super::Recording {
         &self,
         loaded: &fast_gate_config::Loaded,
         target: &str,
-    ) -> Result<Lookup, String> {
+    ) -> Result<(Attempt, Lookup), String> {
+        let attempt = self.results.begin(target).map_err(|why| why.0)?;
         let Some(declared) = &self.declared else {
-            return Ok(self
+            let lookup = self
                 .results
-                .lookup(&loaded.root, target, &self.selector, self.rate));
+                .lookup(&loaded.root, target, &self.selector, self.rate);
+            return Ok((attempt, lookup));
         };
         // The job may have waited for admission. Check the inventory at the point of reuse.
         let current = declared.finish(loaded)?;
-        Ok(self
-            .results
-            .lookup_declared(&loaded.root, target, &self.selector, self.rate, &current))
+        let lookup =
+            self.results
+                .lookup_declared(&loaded.root, target, &self.selector, self.rate, &current);
+        Ok((attempt, lookup))
     }
 }

@@ -9,11 +9,12 @@ pub(super) use prepare::can_prepare_locally;
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
 use crate::commands::run::ordinary_cache::declared::Declared;
 use crate::runview::cache::{self, Decision, Note};
-use fast_gate_cache::ordinary::{Lookup, PassCounts, Results};
+use fast_gate_cache::ordinary::{Attempt, Lookup, PassCounts, Results};
 use std::{borrow::Cow, time::Duration};
 
 struct Recording {
     results: Results,
+    attempt: Attempt,
     selector: String,
     traced: String,
     sampled: Option<String>,
@@ -186,12 +187,16 @@ impl Recording {
         if let Some(origin) = self.sampled.as_ref() {
             if packet.exit == 1 {
                 return match self.results.disable(
-                    target,
+                    &self.attempt,
                     &format!("sampled rerun disagreed with run {origin}"),
                 ) {
-                    Ok(()) => (
+                    Ok(true) => (
                         Decision::Unkeyable,
                         format!("sampled rerun disagreed with run {origin}. The cache is disabled"),
+                    ),
+                    Ok(false) => (
+                        Decision::Unkeyable,
+                        "the target's cache was reset during the sampled rerun".into(),
                     ),
                     Err(_) => (
                         Decision::Unkeyable,
@@ -269,7 +274,7 @@ impl Recording {
         self.results
             .remember_run(
                 &work.loaded.root,
-                target,
+                &self.attempt,
                 &self.selector,
                 id,
                 inputs,

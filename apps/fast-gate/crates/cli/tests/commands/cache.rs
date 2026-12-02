@@ -75,8 +75,9 @@ fn make_old(path: &Path) {
 fn cache_status_and_enable_report_only_the_cleared_marker() {
     let f = Fixture::new();
     let results = Results::open(&f.home, &f.project).unwrap();
+    let attempt = results.begin("pytest").unwrap();
     results
-        .disable("pytest", "sampled rerun disagreed with first-run")
+        .disable(&attempt, "sampled rerun disagreed with first-run")
         .unwrap();
     let marker = f.dir(Area::Cache).join("warm-pytest-disabled");
     fs::write(&marker, "").unwrap(); // Legacy warm disables were empty.

@@ -8,8 +8,8 @@ mod runs;
 
 use automatic::Mode;
 pub use automatic::prune_automatically;
-pub(crate) use disabled::target_marker;
 pub use disabled::{Disable, Enable, record_disable, reset_generation};
+pub(crate) use disabled::{record_disable_locked, target_marker};
 pub use runs::{PRUNING_RUN_PREFIX, RunActivity};
 
 use fast_gate_home::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId, atomic, regular};

@@ -49,7 +49,16 @@ pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Resu
     let path = folder
         .path()
         .join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    if regular::open(&path).map_err(read_error)?.is_some() {
+    record_disable_locked(&path, name, reason)
+}
+
+/// The caller owns the cache directory's exclusive lock.
+pub(crate) fn record_disable_locked(
+    path: &Path,
+    name: Option<&str>,
+    reason: &str,
+) -> io::Result<()> {
+    if regular::open(path).map_err(read_error)?.is_some() {
         return Ok(());
     }
     let bytes = serde_json::to_vec(&Reason {
@@ -57,7 +66,7 @@ pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Resu
         reason: reason.into(),
     })?;
     require_durable(
-        atomic::create_new(&path, &bytes)
+        atomic::create_new(path, &bytes)
             .map_err(io::Error::other)?
             .1,
     )

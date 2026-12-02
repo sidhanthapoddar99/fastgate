@@ -1,4 +1,6 @@
 use super::*;
+
+mod reset;
 use fast_gate_observe::Trace;
 use std::{
     fs,
@@ -60,10 +62,15 @@ impl Fixture {
     }
 
     fn save(&self, selector: &str, script: &str) {
+        let attempt = self.attempt();
         let trace = self.run(script).unwrap();
         self.results
-            .remember(self.root.path(), "t", selector, "first", trace)
+            .remember(self.root.path(), &attempt, selector, "first", trace)
             .unwrap();
+    }
+
+    fn attempt(&self) -> Attempt {
+        self.results.begin("t").unwrap()
     }
 
     fn lookup(&self, key: &str, sample: u16) -> Lookup {
@@ -127,7 +134,7 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
     assert!(matches!(fixture.lookup(&key, 10_000), Lookup::Sample(id) if id == "first"));
     fixture
         .results
-        .disable("t", "sampled verdict disagreed")
+        .disable(&fixture.attempt(), "sampled verdict disagreed")
         .unwrap();
     assert!(matches!(fixture.lookup(&key, 0), Lookup::Disabled));
     assert!(matches!(
@@ -255,7 +262,7 @@ fn a_checkout_cannot_reuse_another_checkouts_external_test_program() {
         .results
         .remember_run(
             &root,
-            "t",
+            &fixture.attempt(),
             &key,
             "first",
             inputs.clone(),
@@ -395,9 +402,10 @@ fn runner_evidence_respects_each_reset_generation() {
         skipped: 1,
     };
     let save = |id| {
+        let attempt = f.results.begin("t")?;
         f.results.remember_run(
             root,
-            "t",
+            &attempt,
             &key,
             id,
             inputs.clone(),
@@ -411,7 +419,9 @@ fn runner_evidence_respects_each_reset_generation() {
 
     save("before-reset").unwrap();
     assert!(matches!(lookup(), Lookup::Hit(id) if id == "before-reset"));
-    f.results.disable("t", "sampled verdict disagreed").unwrap();
+    f.results
+        .disable(&f.attempt(), "sampled verdict disagreed")
+        .unwrap();
     assert!(save("disabled").is_err());
     assert!(matches!(lookup(), Lookup::Disabled));
 
@@ -436,14 +446,19 @@ fn remember_fixture(f: &Fixture, key: &str, id: &str) {
     }))
     .unwrap();
     f.results
-        .remember(f.root.path(), "t", key, id, vec![input])
+        .remember(f.root.path(), &f.attempt(), key, id, vec![input])
         .unwrap();
 }
 
 fn reenable(f: &Fixture) {
-    use crate::maintenance::{Enable, enable};
+    use crate::maintenance::{Enable, enable, record_disable};
 
-    f.results.disable("t", "sampled verdict disagreed").unwrap();
+    record_disable(
+        &f.results.disabled("t"),
+        Some("t"),
+        "sampled verdict disagreed",
+    )
+    .unwrap();
     assert!(matches!(
         enable(&f.home, &f.project, "t").unwrap(),
         Enable::Cleared { .. }
