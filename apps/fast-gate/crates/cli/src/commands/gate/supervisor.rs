@@ -1,8 +1,9 @@
 //! Admit, supervise, and settle one ladder worker.
 
 use super::{
+    capture::{self, Captured},
     plan::{Inputs, Mode},
-    report::{REPORT_LIMIT, Report, Row, Status},
+    report::{Report, Row, Status},
 };
 use crate::commands::{
     check,
@@ -20,7 +21,6 @@ use fast_gate_queue::{
 };
 use std::{
     fs::File,
-    io::{Read, Seek},
     time::{Duration, Instant},
 };
 
@@ -153,52 +153,40 @@ fn settle(
     launched: fast_gate_diag::Result<Option<fast_gate_queue::Finished>>,
     interrupt: &Interrupt,
 ) -> Result<(), Failure> {
-    match launched {
-        Ok(Some(finished)) if finished.left == 0 => {
-            if let Ended::Exited(status) = finished.ended {
-                let exit = status.code().and_then(|code| u8::try_from(code).ok());
-                if let Some(exit @ (0 | 1 | 3 | 130)) = exit {
-                    let worker = read(capture)?;
-                    if !worker.matches(report, exit) {
-                        return Err(fault(
-                            "the gate worker's report contradicts its launch or exit",
-                        ));
-                    }
-                    *report = worker;
-                    if interrupt.requested() && exit != 130 {
-                        report.interrupted();
-                    }
-                    return Ok(());
-                }
-            }
-            if !interrupt.requested() {
-                return Err(fault(format!(
-                    "the gate worker did not settle ({:?})",
-                    finished.ended
-                )));
-            }
+    if interrupt.requested() {
+        if let Ok(captured) = Captured::read(capture) {
+            captured.recover(report);
         }
-        Err(error) if !interrupt.requested() => return Err(error.into()),
-        _ if !interrupt.requested() => {
-            return Err(fault("the gate worker's retirement could not be proved"));
+        report.interrupt_worker();
+        if let Err(error) = launched {
+            report.add([(*error).note("the interrupted gate worker's retirement was not proved")]);
         }
-        _ => {}
+        return Ok(());
     }
-    report.interrupted();
+    let finished = launched?
+        .filter(|finished| finished.left == 0)
+        .ok_or_else(|| fault("the gate worker's retirement could not be proved"))?;
+    let Ended::Exited(status) = finished.ended else {
+        return Err(fault(format!(
+            "the gate worker did not settle ({:?})",
+            finished.ended
+        )));
+    };
+    let exit = status.code().and_then(|code| u8::try_from(code).ok());
+    let Some(exit @ (0 | 1 | 3 | 130)) = exit else {
+        return Err(fault(format!("the gate worker did not settle ({status})")));
+    };
+    let worker = Captured::read(capture)?.final_report()?;
+    if !worker.matches(report, exit) {
+        return Err(fault(
+            "the gate worker's report contradicts its launch or exit",
+        ));
+    }
+    *report = worker;
+    if interrupt.requested() && exit != 130 {
+        report.interrupt_worker();
+    }
     Ok(())
-}
-
-fn read(mut capture: File) -> Result<Report, Failure> {
-    capture.rewind().map_err(io_fault)?;
-    let mut bytes = Vec::new();
-    capture
-        .take((REPORT_LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(io_fault)?;
-    if bytes.len() > REPORT_LIMIT {
-        return Err(fault("the gate worker's report exceeded its limit"));
-    }
-    serde_json::from_slice(&bytes).map_err(io_fault)
 }
 
 struct Work<'a, 'b> {
@@ -245,6 +233,7 @@ impl Work<'_, '_> {
             };
             let stop = row.status.stops();
             report.rungs[index] = row;
+            capture::checkpoint(report, index)?;
             if stop {
                 return Ok(());
             }
@@ -301,6 +290,6 @@ pub(super) fn fault(why: impl Into<String>) -> Failure {
     Diagnostic::error(&codes::queue::COMMAND_NOT_RUN, why).into()
 }
 
-fn io_fault(why: impl std::fmt::Display) -> Failure {
+pub(super) fn io_fault(why: impl std::fmt::Display) -> Failure {
     fault(format!("the gate worker report could not settle ({why})"))
 }

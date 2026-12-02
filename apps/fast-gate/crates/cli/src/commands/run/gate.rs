@@ -21,10 +21,20 @@ pub(in crate::commands) fn gate_request(
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, Some("gate".into()), None, warnings)?;
     machine::serial_width(&work, &mut request.ask);
-    request.ask.threads_max = u32::MAX;
-    if !picked.targets.is_empty() {
+    if picked.targets.is_empty() {
+        request.class = fast_gate_queue::Class::Edit;
+        request.ask.threads_max = 1;
+    } else {
+        if machine::selected_leaves(&loaded.config, &picked.targets)
+            .take(2)
+            .count()
+            > 1
+        {
+            request.ask.threads_max = u32::MAX;
+        }
         // The worker stays resident while a test target uses its share.
-        request.ask.memory = request.ask.memory.saturating_add(256 << 20);
+        let ceiling = machine::memory_ceiling(queue, request.cap, request.checkout_cap)?;
+        request.ask.memory = request.ask.memory.saturating_add(256 << 20).min(ceiling);
     }
     warnings.extend(queue.fit_default_memory(&mut request)?);
     Ok(request)

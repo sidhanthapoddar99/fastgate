@@ -1,5 +1,6 @@
 //! Run the project's ladder under one machine-wide grant.
 
+mod capture;
 mod plan;
 mod report;
 mod supervisor;

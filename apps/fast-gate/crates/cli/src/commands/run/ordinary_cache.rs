@@ -26,12 +26,14 @@ fn environment_with_guarded_temp(
     guarded_temp: bool,
 ) -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
     std::env::vars_os().filter(move |(name, _)| {
-        !matches!(
-            name.to_str(),
-            Some(
-                "FG_CTL_QUEUE_SESSION" | "FASTGATE_LEASE" | "INVOCATION_ID" | "SHLVL" | "_" | RATE
+        let name = name.to_str();
+        // Grant-sensitive runners bind the actual child grant after admission.
+        !name.is_some_and(|name| fast_gate_queue::LEASE_ENV_NAMES.contains(&name))
+            && !matches!(
+                name,
+                Some("FG_CTL_QUEUE_SESSION" | "INVOCATION_ID" | "SHLVL" | "_" | RATE)
             )
-        ) && !(guarded_temp && matches!(name.to_str(), Some("FG_TEMP_CONTROL" | "TMPDIR")))
+            && !(guarded_temp && matches!(name, Some("FG_TEMP_CONTROL" | "TMPDIR")))
     })
 }
 

@@ -263,6 +263,7 @@ fn serial(
         live.serial();
     }
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
+    fund_lone_gate_worker(queue, work, &mut request)?;
     reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
     serial_width(work, &mut request.ask);
     warnings.extend(
@@ -355,7 +356,7 @@ fn reserve_prepare_cache(
     Ok(())
 }
 
-fn selected_leaves<'a>(
+pub(super) fn selected_leaves<'a>(
     config: &'a fast_gate_config::Config,
     names: &'a [String],
 ) -> impl Iterator<Item = (&'a str, &'a fast_gate_config::RunKind)> {
@@ -440,14 +441,9 @@ pub(super) fn request(
             queue.store.workload_history(&project, &target, class)
         })
         .transpose()?;
-    let budget = queue
-        .limits
-        .budget(&queue.machine()?)
-        .map_err(queue_fault)?;
-    let limit = cap.strictest(checkout_cap).resolved(&budget);
-    let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
+    let ceiling = memory_ceiling(queue, cap, checkout_cap)?;
     let memory = queue.cold_memory_for_run(cold_memory(queue).min(ceiling))?;
-    let mut request = Request {
+    let request = Request {
         run: RunId::new(work.run_id)?,
         project,
         target,
@@ -466,10 +462,32 @@ pub(super) fn request(
         cap,
         checkout_cap,
     };
-    if work.worker_command.is_some() {
-        queue.raise_memory_from_history(&mut request, cold_memory(queue).min(ceiling))?;
-    }
     Ok((request, history))
+}
+
+pub(super) fn memory_ceiling(
+    queue: &Queue,
+    cap: fast_gate_queue::Cap,
+    checkout_cap: fast_gate_queue::Cap,
+) -> Result<u64, Failure> {
+    let budget = queue
+        .limits
+        .budget(&queue.machine()?)
+        .map_err(queue_fault)?;
+    let limit = cap.strictest(checkout_cap).resolved(&budget);
+    Ok(limit.memory.filter(|room| *room != 0).unwrap_or(u64::MAX))
+}
+
+fn fund_lone_gate_worker(
+    queue: &Queue,
+    work: &Work<'_>,
+    request: &mut Request,
+) -> Result<(), Failure> {
+    if work.worker_command.is_some() {
+        let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
+        queue.raise_memory_from_history(request, cold_memory(queue).min(ceiling))?;
+    }
+    Ok(())
 }
 
 /// Lightweight fixtures can exercise concurrent grants under a real cgroup cap.

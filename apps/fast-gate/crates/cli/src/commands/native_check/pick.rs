@@ -160,6 +160,20 @@ pub(in crate::commands) fn full(
     })
 }
 
+pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
+    if loaded.config.checks.keys().any(|name| {
+        on_rung(kind, loaded, name)
+            && loaded.config.model.targets[name].selection != fast_gate_select::SelectionKind::OptIn
+    }) {
+        Ok(())
+    } else {
+        Err(failure(format!(
+            "the config declares no default or affected {} unit",
+            kind.label()
+        )))
+    }
+}
+
 impl Pick {
     pub(in crate::commands) fn no_work(&self, loaded: &Loaded) -> bool {
         self.units.is_empty()

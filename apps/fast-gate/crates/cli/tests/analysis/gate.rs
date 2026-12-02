@@ -2,6 +2,8 @@ use crate::common::{LIGHT_JOBS, Sample, code, git, guard_off};
 use serde_json::Value;
 use std::fs;
 
+mod review;
+
 const CONFIG: &str = r#"
 [share]
 memory = "1GiB"
@@ -248,6 +250,11 @@ fn the_test_target_borrows_the_only_machine_admission_and_interrupt_retires_it()
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 130, "{doc}");
     assert_eq!(doc["ok"], false);
+    assert_eq!(
+        statuses(&doc),
+        ["passed", "passed", "interrupted", "not-run"],
+        "{doc}"
+    );
     let store = crate::common::interrupt::active_store(&store_path);
     assert!(store.scan().unwrap().leases.is_empty());
 }

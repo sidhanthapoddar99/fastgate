@@ -444,7 +444,8 @@ impl Driver<'_, '_> {
         };
         assignment.record_result = cache.traces();
         assignment.cache_artifacts = cache.collects_artifacts();
-        let (request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
+        let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
+        super::fund_lone_gate_worker(self.queue, self.work, &mut request)?;
         let prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let job = self

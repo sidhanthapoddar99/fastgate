@@ -91,6 +91,7 @@ impl Inputs {
     }
 
     pub(super) fn native(&self, kind: Kind) -> Result<pick::Pick, Failure> {
+        pick::require_automatic(kind, &self.loaded)?;
         match &self.scope {
             Scope::Changed(changed, inventory) => {
                 pick::pick(kind, &self.loaded, &self.repo, changed, inventory, None)
@@ -101,23 +102,25 @@ impl Inputs {
 
     pub(super) fn tests(&self, mode: &Mode<'_>) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
+        let mut names = loaded
+            .config
+            .model
+            .targets
+            .iter()
+            .filter(|(name, target)| {
+                target.rung == Rung::Test
+                    && target.selection != SelectionKind::OptIn
+                    && loaded.config.runs.contains_key(*name)
+            })
+            .map(|(name, _)| name.clone())
+            .peekable();
+        if names.peek().is_none() {
+            return Err(super::supervisor::fault(
+                "the config declares no default or affected test target",
+            ));
+        }
         let Scope::Changed(changed, inventory) = &self.scope else {
-            let names: Vec<_> = loaded
-                .config
-                .model
-                .targets
-                .iter()
-                .filter(|(_, target)| {
-                    target.rung == Rung::Test && target.selection != SelectionKind::OptIn
-                })
-                .map(|(name, _)| name.clone())
-                .collect();
-            if names.is_empty() {
-                return Err(super::supervisor::fault(
-                    "the config declares no default or affected test target",
-                ));
-            }
-            return runview::named(loaded, &names);
+            return runview::named(loaded, &names.collect::<Vec<_>>());
         };
         let made = plan::changed_from(
             loaded,

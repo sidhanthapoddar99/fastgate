@@ -164,6 +164,19 @@ impl Report {
         )]);
     }
 
+    pub(super) fn interrupt_worker(&mut self) {
+        self.interrupted();
+        for row in &mut self.rungs {
+            if row.status.stops() {
+                break;
+            }
+            if row.status == Status::NotRun {
+                *row = Row::new(Status::Interrupted, Duration::ZERO, None, String::new());
+                break;
+            }
+        }
+    }
+
     pub(super) fn exit(&self) -> u8 {
         if let Some(exit) = self.failure {
             return exit;
