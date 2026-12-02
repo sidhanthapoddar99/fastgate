@@ -106,7 +106,6 @@ pub fn list_script(files: &Files, list: &[String]) -> String {
     )
 }
 
-#[cfg(test)]
 pub(super) fn metadata_script(
     cargo: &[String],
     cargo_output: &Path,

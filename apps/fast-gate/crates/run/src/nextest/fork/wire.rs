@@ -11,6 +11,7 @@ use std::time::Duration;
 pub(super) const COMMAND: &str = "__fastgate-native-nextest";
 pub(super) const REQUEST: &str = "fork.request.json";
 pub(super) const ORDER: &str = "fork.order.json";
+pub(super) const EXECUTABLES: &str = "fork.executables.json";
 pub(super) const REPLY: &str = "fork.reply.json";
 pub(super) const CASE_LINE: &str = "fast-gate-native-case ";
 pub(super) const MAX_RECORD: usize = 32 * 1024 * 1024;
@@ -19,6 +20,7 @@ pub(super) const MAX_RECORD: usize = 32 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     pub cargo: super::build::Cargo,
+    pub artifact_root: Option<std::path::PathBuf>,
     pub deadline: MonotonicDeadline,
     pub case_cap: Duration,
     pub width: usize,

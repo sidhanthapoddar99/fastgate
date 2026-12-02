@@ -607,6 +607,7 @@ fn worker_evidence(
             cache: job
                 .record_result
                 .then(|| ordinary_evidence(target, report.exit())),
+            artifacts: target.artifacts.clone(),
             cases: match job.part {
                 Some(_) => record::case_rows(report),
                 None => Vec::new(),
@@ -757,6 +758,7 @@ fn targets(
         dir: run.run_dir,
         run_id: run.run_id,
         observation: observations.as_ref(),
+        cache_artifacts: run.job.is_some_and(|job| job.cache_artifacts),
         filter,
         priorities: &priorities,
         machine: run.machine,

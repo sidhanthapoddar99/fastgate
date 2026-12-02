@@ -108,9 +108,20 @@ fn prepared(folder: &Folder, request: &wire::Request) -> Result<wire::Reply, Str
         Ok(binaries) => binaries,
         Err(reply) => return Ok(reply),
     };
+    let binaries = BinaryList::from_messages(Cursor::new(binaries), &graph, platforms)
+        .map_err(|why| why.to_string())?;
     let mut cases = list(
-        binaries, &graph, platforms, &profile, &launch, &filter, &cargo, request, &managed,
+        binaries, &graph, &profile, &launch, &filter, &cargo, request, &managed,
     )?;
+    if let Some(root) = &request.artifact_root {
+        let paths = cases
+            .iter()
+            .map(|suite| suite.binary_path.as_std_path().to_owned())
+            .collect();
+        if let Some(stamps) = crate::process::executable_stamps(root, paths, deadline) {
+            let _ = wire::write(folder, wire::EXECUTABLES, &stamps);
+        }
+    }
     let selected = cases
         .iter_tests()
         .filter(|test| test.test_info.filter_match.is_match())
@@ -150,9 +161,8 @@ fn case_order(folder: &Folder) -> HistoryOrder {
 
 #[allow(clippy::too_many_arguments)]
 fn list<'a>(
-    binaries: Vec<u8>,
+    binaries: BinaryList,
     graph: &'a PackageGraph,
-    platforms: BuildPlatforms,
     profile: &EvaluatableProfile<'_>,
     launch: &TestExecuteContext<'_>,
     filter: &TestFilter,
@@ -160,8 +170,6 @@ fn list<'a>(
     request: &wire::Request,
     managed: &Managed,
 ) -> Result<TestList<'a>, String> {
-    let binaries = BinaryList::from_messages(Cursor::new(binaries), graph, platforms)
-        .map_err(|why| why.to_string())?;
     let binaries = Arc::new(binaries);
     let map = PathMapper::noop();
     let meta = binaries.rust_build_meta.map_paths(&map);

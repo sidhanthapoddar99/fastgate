@@ -34,6 +34,7 @@ pub(super) fn plan(
         match cache::plan(driver, &draft.plan.target) {
             cache::Plan::Run(pending) => {
                 draft.plan.record_result = pending.traces();
+                draft.plan.cache_artifacts = pending.collects_artifacts();
                 planned.pending.insert(id, pending);
             }
             cache::Plan::Hit { origin, declared } => {

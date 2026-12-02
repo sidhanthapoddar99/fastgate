@@ -446,6 +446,7 @@ impl Driver<'_, '_> {
                 invocation: self.invocation.clone(),
                 logs: LogDirectory::Private,
                 record_result: false,
+                cache_artifacts: false,
             };
             let width = match id {
                 JobId::Prepare(_) => 1,

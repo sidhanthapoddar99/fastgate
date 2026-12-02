@@ -19,6 +19,7 @@ struct Recording {
     sampled: Option<String>,
     miss: Option<&'static str>,
     declared: Option<Box<Declared>>,
+    compiled: bool,
 }
 
 pub(super) enum Plan {
@@ -37,6 +38,12 @@ impl Pending {
         self.record
             .as_ref()
             .is_some_and(|record| record.declared.is_none() && record.sampled.is_none())
+    }
+
+    pub(super) fn collects_artifacts(&self) -> bool {
+        self.record
+            .as_ref()
+            .is_some_and(|record| record.compiled && record.sampled.is_none())
     }
 
     pub(super) fn settle(
@@ -91,14 +98,20 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
     let work = driver.work;
     let loaded = work.loaded;
     let run = &loaded.config.runs[target];
-    let RunKind::Command {
-        argv, junit: false, ..
-    } = &run.kind
-    else {
-        return Err("this runner has no reusable whole-command verdict".into());
+    let (compiled, program) = match &run.kind {
+        RunKind::Command {
+            argv, junit: false, ..
+        } => (false, argv.first().map(String::as_str)),
+        RunKind::Nextest(_) | RunKind::CargoTest(_) => (true, Some("cargo")),
+        _ => return Err("this runner has no reusable whole-command verdict".into()),
     };
     if !run.needs.is_empty() {
-        return Err("this runner has no reusable whole-command verdict".into());
+        return Err("this target needs preparation with no reusable input evidence".into());
+    }
+    let uses_declared = crate::commands::run::ordinary_cache::declared(loaded, target);
+    if compiled && !uses_declared {
+        // A warm Cargo build does not reread every source that produced its existing binary.
+        return Err("compiled results require declared build and test inputs".into());
     }
     let environment = environment(loaded, target)?;
     let rate = sample_rate()?;
@@ -113,34 +126,31 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
         ["traced", &settings],
         environment.clone(),
     );
-    let (selector, declared, lookup) =
-        if crate::commands::run::ordinary_cache::declared(loaded, target)
-            || results.trace_incomplete(&traced)
-        {
-            let selector = results.selector(
-                &loaded.root,
-                &repo.prefix,
-                target,
-                ["declared", &settings],
-                environment.clone(),
-            );
-            let prior = results.prior_inputs(&loaded.root, &selector);
-            let tools = argv
-                .first()
-                .into_iter()
-                .chain(run.wrap.first())
-                .cloned()
-                .collect();
-            let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-            let declared = Declared::start(loaded, target, cwd, tools, &environment, prior)
-                .map_err(|why| why.0)?;
-            let lookup =
-                results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
-            (selector, Some(Box::new(declared)), lookup)
-        } else {
-            let lookup = results.lookup(&loaded.root, target, &traced, rate);
-            (traced, None, lookup)
-        };
+    let (selector, declared, lookup) = if uses_declared || results.trace_incomplete(&traced) {
+        let selector = results.selector(
+            &loaded.root,
+            &repo.prefix,
+            target,
+            ["declared", &settings],
+            environment.clone(),
+        );
+        let prior = results.prior_inputs(&loaded.root, &selector);
+        let tools = program
+            .map(str::to_owned)
+            .into_iter()
+            .chain(run.wrap.first().cloned())
+            .chain(external_runner(run))
+            .collect();
+        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+        let declared = Declared::start(loaded, target, cwd, tools, &environment, prior)
+            .map_err(|why| why.0)?;
+        let lookup =
+            results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
+        (selector, Some(Box::new(declared)), lookup)
+    } else {
+        let lookup = results.lookup(&loaded.root, target, &traced, rate);
+        (traced, None, lookup)
+    };
     Ok((
         Recording {
             results,
@@ -148,9 +158,15 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             sampled: None,
             miss: None,
             declared,
+            compiled,
         },
         lookup,
     ))
+}
+
+fn external_runner(run: &fast_gate_config::Run) -> Option<String> {
+    matches!(&run.kind, RunKind::Nextest(settings) if !settings.embedded)
+        .then(|| "cargo-nextest".into())
 }
 
 fn environment(
@@ -274,10 +290,49 @@ impl Recording {
         let id = packet.worker.document["run_id"]
             .as_str()
             .unwrap_or(work.run_id);
+        let artifacts = self.artifacts(work, target, packet)?;
         self.results
-            .remember(&work.loaded.root, target, &self.selector, id, inputs)
+            .remember_with_artifacts(
+                &work.loaded.root,
+                target,
+                &self.selector,
+                id,
+                inputs,
+                artifacts,
+            )
             .map_err(|why| why.0)
     }
+    fn artifacts(
+        &self,
+        work: &Work<'_>,
+        target: &str,
+        packet: &reports::Packet,
+    ) -> Result<Vec<fast_gate_observe::ordinary::InputStamp>, String> {
+        if !self.compiled {
+            return Ok(Vec::new());
+        }
+        let artifacts = packet
+            .worker
+            .evidence
+            .as_ref()
+            .map(|fields| &fields.artifacts)
+            .filter(|stamps| !stamps.is_empty())
+            .ok_or("the runner did not prove its test executables")?;
+        let root = work.loaded.root.clone();
+        let current = artifacts.clone();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        if !fast_gate_observe::probe::within(deadline, move || {
+            fast_gate_observe::ordinary::inputs_match(&root, &current, deadline)
+        })
+        .unwrap_or(false)
+        {
+            return Err(format!(
+                "a test executable for {target} changed before the job retired"
+            ));
+        }
+        Ok(artifacts.clone())
+    }
+
     fn traced_inputs(
         &self,
         work: &Work<'_>,

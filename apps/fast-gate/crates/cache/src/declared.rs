@@ -87,26 +87,29 @@ fn snapshot(
 }
 
 fn settings(path: &Path) -> bool {
-    matches!(
-        path.file_name().and_then(OsStr::to_str),
-        Some(
-            "Cargo.lock"
-                | "bun.lock"
-                | "bun.lockb"
-                | "package-lock.json"
-                | "pnpm-lock.yaml"
-                | "yarn.lock"
-                | "uv.lock"
-                | "poetry.lock"
-                | "Pipfile.lock"
-                | "go.sum"
-                | ".mise.toml"
-                | "mise.toml"
-                | ".tool-versions"
-                | "rust-toolchain.toml"
-                | "rust-toolchain"
+    path.ends_with(".cargo/config")
+        || path.ends_with(".cargo/config.toml")
+        || path.ends_with(".config/nextest.toml")
+        || matches!(
+            path.file_name().and_then(OsStr::to_str),
+            Some(
+                "Cargo.lock"
+                    | "bun.lock"
+                    | "bun.lockb"
+                    | "package-lock.json"
+                    | "pnpm-lock.yaml"
+                    | "yarn.lock"
+                    | "uv.lock"
+                    | "poetry.lock"
+                    | "Pipfile.lock"
+                    | "go.sum"
+                    | ".mise.toml"
+                    | "mise.toml"
+                    | ".tool-versions"
+                    | "rust-toolchain.toml"
+                    | "rust-toolchain"
+            )
         )
-    )
 }
 
 fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {

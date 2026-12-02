@@ -440,5 +440,6 @@ pub(crate) fn whole_pass(
         log,
         parts: Vec::new(),
         observations: Vec::new(),
+        artifacts: Vec::new(),
     }
 }

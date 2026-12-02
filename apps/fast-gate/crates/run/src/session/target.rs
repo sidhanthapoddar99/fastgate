@@ -196,6 +196,10 @@ pub(super) fn run(
     let outcome = outcome(&pass);
     let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
+    let has_doctests = verdict.cases.iter().any(|case| {
+        let id = &case.result.id.0;
+        id.starts_with(crate::cargo_test::AUTOMATIC_DOCTEST_PREFIX) || id.contains("::doctest ")
+    });
     let report = TargetReport {
         name: t.name.to_owned(),
         status: verdict.status,
@@ -219,6 +223,11 @@ pub(super) fn run(
         log,
         parts: Vec::new(),
         observations: launcher.observation().into_iter().collect(),
+        artifacts: if has_doctests {
+            Vec::new()
+        } else {
+            launcher.artifacts()
+        },
     };
     Leaf { report, outcome }
 }
@@ -441,7 +450,8 @@ fn launcher(
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
-        .with_unit_evidence(t.share.hold_unit());
+        .with_unit_evidence(t.share.hold_unit())
+        .with_artifact_capture(req.root, req.cache_artifacts);
     let launcher = match watched {
         Some(watched) if uses_explicit_environment => launcher
             .with_recorder(watched.recorder, true)

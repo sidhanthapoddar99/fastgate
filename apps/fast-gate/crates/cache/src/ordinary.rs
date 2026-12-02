@@ -42,6 +42,8 @@ struct Receipt {
     run_id: String,
     saved: SystemTime,
     inputs: Vec<InputStamp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    artifacts: Vec<InputStamp>,
 }
 
 pub enum Lookup {
@@ -137,7 +139,7 @@ impl Results {
 
     pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
         let until = Instant::now() + Duration::from_millis(650);
-        self.lookup_verified(target, selector, sample, |saved| {
+        self.lookup_verified(root, target, selector, sample, |saved| {
             let mut inputs = self.with_memo(root, selector, saved);
             let checkout = root.to_owned();
             let now = self.now();
@@ -164,7 +166,7 @@ impl Results {
         sample: SampleRate,
         current: &[InputStamp],
     ) -> Lookup {
-        self.lookup_verified(target, selector, sample.for_declared(), |saved| {
+        self.lookup_verified(root, target, selector, sample.for_declared(), |saved| {
             if saved != current {
                 return false;
             }
@@ -182,6 +184,7 @@ impl Results {
 
     fn lookup_verified(
         &self,
+        root: &Path,
         target: &str,
         selector: &str,
         sample: SampleRate,
@@ -193,7 +196,7 @@ impl Results {
         let Some(receipt) = self.receipt(selector) else {
             return Lookup::Miss("no previous pass for this command, tools and environment");
         };
-        if !verify(receipt.inputs) {
+        if !artifact_inputs_match(root, receipt.artifacts) || !verify(receipt.inputs) {
             return Lookup::Miss("a recorded input changed or could not be rechecked");
         }
         if sample.choose() {
@@ -234,6 +237,18 @@ impl Results {
         run_id: &str,
         inputs: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
+        self.remember_with_artifacts(root, target, selector, run_id, inputs, Vec::new())
+    }
+
+    pub fn remember_with_artifacts(
+        &self,
+        root: &Path,
+        target: &str,
+        selector: &str,
+        run_id: &str,
+        inputs: Vec<InputStamp>,
+        artifacts: Vec<InputStamp>,
+    ) -> Result<(), Unkeyable> {
         if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
             return Err(Unkeyable("the target's results cache is disabled".into()));
         }
@@ -241,15 +256,18 @@ impl Results {
             return Err(Unkeyable("the trace contained no inputs".into()));
         }
         let physical = root.canonicalize().map_err(unavailable)?;
-        let inputs = inputs
-            .into_iter()
-            .map(|input| input.relative_to(root).relative_to(&physical))
-            .collect();
+        let relative = |inputs: Vec<InputStamp>| {
+            inputs
+                .into_iter()
+                .map(|input| input.relative_to(root).relative_to(&physical))
+                .collect()
+        };
         let data = serde_json::to_vec(&Receipt {
             selector: selector.into(),
             run_id: run_id.into(),
             saved: SystemTime::now().max(UNIX_EPOCH),
-            inputs,
+            inputs: relative(inputs),
+            artifacts: relative(artifacts),
         })
         .map_err(unavailable)?;
         if data.len() > MAX_ENTRY {
@@ -282,6 +300,18 @@ impl Results {
         let name = hex(&Sha256::digest(target.as_bytes()));
         self.folder.join(format!("disabled-{name}"))
     }
+}
+
+fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {
+    if artifacts.is_empty() {
+        return true;
+    }
+    let root = root.to_owned();
+    let until = Instant::now() + Duration::from_secs(2);
+    probe::within(until, move || {
+        fast_gate_observe::ordinary::inputs_match(&root, &artifacts, until)
+    })
+    .unwrap_or(false)
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {

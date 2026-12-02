@@ -51,6 +51,7 @@ pub struct Request<'a> {
     pub dir: &'a Folder,
     pub run_id: &'a str,
     pub observation: Option<&'a Observations>,
+    pub cache_artifacts: bool,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
@@ -101,6 +102,7 @@ pub struct TargetReport {
     pub parts: Vec<PartReport>,
     /// In-memory evidence from this exact workload, including failed executions.
     pub observations: Vec<fast_gate_observe::Evidence>,
+    pub artifacts: Vec<fast_gate_observe::ordinary::InputStamp>,
 }
 
 impl TargetReport {
@@ -596,6 +598,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         log,
         parts: Vec::new(),
         observations: Vec::new(),
+        artifacts: Vec::new(),
     }
 }
 

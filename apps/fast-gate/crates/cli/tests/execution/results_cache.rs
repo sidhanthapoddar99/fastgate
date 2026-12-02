@@ -235,3 +235,5 @@ fn graph_run(fixture: &Sample, root: &Path) -> (Value, i32) {
     );
     (serde_json::from_slice(&out.stdout).unwrap(), code(&out))
 }
+
+mod rust;

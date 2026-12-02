@@ -426,6 +426,7 @@ impl Driver<'_, '_> {
             invocation: self.invocation.clone(),
             logs,
             record_result: false,
+            cache_artifacts: false,
         };
         let cache = match plan {
             cache::Plan::Hit { origin, declared } => {
@@ -438,6 +439,7 @@ impl Driver<'_, '_> {
             cache::Plan::Run(pending) => pending,
         };
         assignment.record_result = cache.traces();
+        assignment.cache_artifacts = cache.collects_artifacts();
         let (request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         let prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;

@@ -250,6 +250,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         log: PathBuf::new(),
         parts: Vec::new(),
         observations: Vec::new(),
+        artifacts: Vec::new(),
     };
     let exit = merge_parts(&mut combined, records);
     combined.status = match exit {

@@ -328,6 +328,10 @@ impl Trace {
         CaseId(format!("{group} {name}"))
     }
 
+    pub fn executable_paths(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
+        self.binaries.keys().map(std::path::PathBuf::from).collect()
+    }
+
     fn artifact(&mut self, v: &Value) -> Result<(), String> {
         if v.pointer("/profile/test").and_then(Value::as_bool) != Some(true) {
             return Ok(());

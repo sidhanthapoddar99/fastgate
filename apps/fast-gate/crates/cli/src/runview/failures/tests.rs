@@ -150,6 +150,7 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
         log: "/l".into(),
         parts: Vec::new(),
         observations: Vec::new(),
+        artifacts: Vec::new(),
     };
     let f = failure(&t, &c, "fast-gate run");
     assert_eq!(f.rerun, "fast-gate run all", "{}", f.rerun);
