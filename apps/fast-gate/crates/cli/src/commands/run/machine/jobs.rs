@@ -429,12 +429,12 @@ impl Driver<'_, '_> {
             cache_artifacts: false,
         };
         let cache = match plan {
-            cache::Plan::Hit { origin, declared } => {
+            cache::Plan::Hit(hit) => {
                 let work = Work {
                     run_id: run.as_str(),
                     ..*self.work
                 };
-                return cache::hit(self, &work, &assignment, origin, declared);
+                return cache::hit(self, &work, &assignment, hit);
             }
             cache::Plan::Run(pending) => pending,
         };

@@ -237,3 +237,5 @@ fn graph_run(fixture: &Sample, root: &Path) -> (Value, i32) {
 }
 
 mod rust;
+
+mod junit;

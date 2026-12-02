@@ -37,9 +37,9 @@ pub(super) fn plan(
                 draft.plan.cache_artifacts = pending.collects_artifacts();
                 planned.pending.insert(id, pending);
             }
-            cache::Plan::Hit { origin, declared } => {
+            cache::Plan::Hit(hit) => {
                 draft.plan.logs = logs;
-                let packet = report_hit(driver, draft, origin, declared)?;
+                let packet = report_hit(driver, draft, hit)?;
                 graph
                     .reuse_ready(&id)
                     .map_err(|_| fault("the cached target was not ready"))?;
@@ -54,14 +54,13 @@ pub(super) fn plan(
 fn report_hit(
     driver: &Driver<'_, '_>,
     draft: &Draft,
-    origin: String,
-    declared: bool,
+    hit: cache::Hit,
 ) -> Result<reports::Packet, Failure> {
     let work = Work {
         run_id: draft.run.as_str(),
         ..*driver.work
     };
-    match cache::hit(driver, &work, &draft.plan, origin, declared)? {
+    match cache::hit(driver, &work, &draft.plan, hit)? {
         LeafOutcome::Report(packet) => Ok(packet),
         LeafOutcome::Abort(_) => Err(fault("the cached pass has no verified report")),
     }

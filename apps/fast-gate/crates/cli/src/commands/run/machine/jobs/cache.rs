@@ -8,7 +8,7 @@ use crate::{
     commands::run::ordinary_cache::{ambient_environment, sample_rate},
     runview::cache::{self, Decision, Note},
 };
-use fast_gate_cache::ordinary::{Lookup, Results};
+use fast_gate_cache::ordinary::{Lookup, PassCounts, Results};
 use fast_gate_config::RunKind;
 use fast_gate_run::session::CommandEnvironment;
 use std::{borrow::Cow, ffi::OsString, time::Duration};
@@ -19,12 +19,25 @@ struct Recording {
     sampled: Option<String>,
     miss: Option<&'static str>,
     declared: Option<Box<Declared>>,
-    compiled: bool,
+    proof: Proof,
+}
+
+#[derive(Clone, Copy)]
+enum Proof {
+    Command,
+    Junit,
+    Compiled,
 }
 
 pub(super) enum Plan {
     Run(Pending),
-    Hit { origin: String, declared: bool },
+    Hit(Hit),
+}
+
+pub(super) struct Hit {
+    origin: String,
+    declared: bool,
+    counts: PassCounts,
 }
 
 #[derive(Default)]
@@ -41,9 +54,9 @@ impl Pending {
     }
 
     pub(super) fn collects_artifacts(&self) -> bool {
-        self.record
-            .as_ref()
-            .is_some_and(|record| record.compiled && record.sampled.is_none())
+        self.record.as_ref().is_some_and(|record| {
+            matches!(record.proof, Proof::Compiled) && record.sampled.is_none()
+        })
     }
 
     pub(super) fn settle(
@@ -68,10 +81,18 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
     }
     match prepare(driver, target) {
         Ok((mut record, lookup)) => match lookup {
-            Lookup::Hit(origin) => Plan::Hit {
-                origin,
-                declared: record.declared.is_some(),
-            },
+            Lookup::Hit(origin) => {
+                let Some(counts) = record.results.pass_counts(&record.selector, &origin) else {
+                    return unkeyable(
+                        "the passing result's case counts could not be verified".into(),
+                    );
+                };
+                Plan::Hit(Hit {
+                    origin,
+                    declared: record.declared.is_some(),
+                    counts,
+                })
+            }
             Lookup::Sample(origin) => {
                 record.sampled = Some(origin);
                 Plan::Run(Pending {
@@ -98,18 +119,19 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
     let work = driver.work;
     let loaded = work.loaded;
     let run = &loaded.config.runs[target];
-    let (compiled, program) = match &run.kind {
-        RunKind::Command {
-            argv, junit: false, ..
-        } => (false, argv.first().map(String::as_str)),
-        RunKind::Nextest(_) | RunKind::CargoTest(_) => (true, Some("cargo")),
+    let (proof, program) = match &run.kind {
+        RunKind::Command { argv, junit, .. } => {
+            let proof = if *junit { Proof::Junit } else { Proof::Command };
+            (proof, argv.first().map(String::as_str))
+        }
+        RunKind::Nextest(_) | RunKind::CargoTest(_) => (Proof::Compiled, Some("cargo")),
         _ => return Err("this runner has no reusable whole-command verdict".into()),
     };
     if !run.needs.is_empty() {
         return Err("this target needs preparation with no reusable input evidence".into());
     }
     let uses_declared = crate::commands::run::ordinary_cache::declared(loaded, target);
-    if compiled && !uses_declared {
+    if matches!(proof, Proof::Compiled) && !uses_declared {
         // A warm Cargo build does not reread every source that produced its existing binary.
         return Err("compiled results require declared build and test inputs".into());
     }
@@ -158,7 +180,7 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             sampled: None,
             miss: None,
             declared,
-            compiled,
+            proof,
         },
         lookup,
     ))
@@ -205,10 +227,9 @@ pub(super) fn hit(
     driver: &Driver<'_, '_>,
     work: &Work<'_>,
     plan: &TargetJob,
-    origin: String,
-    declared: bool,
+    hit: Hit,
 ) -> Result<LeafOutcome, Failure> {
-    report::deliver(driver, work, plan, &origin, declared)
+    report::deliver(driver, work, plan, hit)
 }
 
 impl Recording {
@@ -291,14 +312,26 @@ impl Recording {
             .as_str()
             .unwrap_or(work.run_id);
         let artifacts = self.artifacts(work, target, packet)?;
+        let cases = &packet.worker.document["cases"];
+        let counts = PassCounts {
+            passed: cases["passed"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .and_then(std::num::NonZeroUsize::new)
+                .ok_or("the worker reported no passing cases")?,
+            skipped: cases["skipped"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("the worker did not report a skipped case count")?,
+        };
         self.results
-            .remember_with_artifacts(
+            .remember_run(
                 &work.loaded.root,
                 target,
                 &self.selector,
                 id,
                 inputs,
-                artifacts,
+                (artifacts, counts),
             )
             .map_err(|why| why.0)
     }
@@ -308,7 +341,10 @@ impl Recording {
         target: &str,
         packet: &reports::Packet,
     ) -> Result<Vec<fast_gate_observe::ordinary::InputStamp>, String> {
-        if !self.compiled {
+        if matches!(self.proof, Proof::Junit) {
+            return report::junit(&work.loaded.root, target, packet).map(|stamp| vec![stamp]);
+        }
+        if matches!(self.proof, Proof::Command) {
             return Ok(Vec::new());
         }
         let artifacts = packet

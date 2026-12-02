@@ -44,6 +44,14 @@ struct Receipt {
     inputs: Vec<InputStamp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     artifacts: Vec<InputStamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counts: Option<PassCounts>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub struct PassCounts {
+    pub passed: std::num::NonZeroUsize,
+    pub skipped: usize,
 }
 
 pub enum Lookup {
@@ -237,18 +245,46 @@ impl Results {
         run_id: &str,
         inputs: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
-        self.remember_with_artifacts(root, target, selector, run_id, inputs, Vec::new())
+        self.write_pass(root, target, selector, run_id, inputs, (Vec::new(), None))
     }
 
-    pub fn remember_with_artifacts(
+    pub fn remember_run(
         &self,
         root: &Path,
         target: &str,
         selector: &str,
         run_id: &str,
         inputs: Vec<InputStamp>,
-        artifacts: Vec<InputStamp>,
+        evidence: (Vec<InputStamp>, PassCounts),
     ) -> Result<(), Unkeyable> {
+        let (artifacts, counts) = evidence;
+        self.write_pass(
+            root,
+            target,
+            selector,
+            run_id,
+            inputs,
+            (artifacts, Some(counts)),
+        )
+    }
+
+    pub fn pass_counts(&self, selector: &str, origin: &str) -> Option<PassCounts> {
+        let receipt = self.receipt(selector)?;
+        (receipt.run_id == origin)
+            .then_some(receipt.counts)
+            .flatten()
+    }
+
+    fn write_pass(
+        &self,
+        root: &Path,
+        target: &str,
+        selector: &str,
+        run_id: &str,
+        inputs: Vec<InputStamp>,
+        evidence: (Vec<InputStamp>, Option<PassCounts>),
+    ) -> Result<(), Unkeyable> {
+        let (artifacts, counts) = evidence;
         if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
             return Err(Unkeyable("the target's results cache is disabled".into()));
         }
@@ -268,6 +304,7 @@ impl Results {
             saved: SystemTime::now().max(UNIX_EPOCH),
             inputs: relative(inputs),
             artifacts: relative(artifacts),
+            counts,
         })
         .map_err(unavailable)?;
         if data.len() > MAX_ENTRY {
