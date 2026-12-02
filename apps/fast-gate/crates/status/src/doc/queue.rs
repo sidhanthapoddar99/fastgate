@@ -19,6 +19,8 @@ pub struct QueueView {
     pub damaged: Vec<Damaged>,
     /// Why running runs cannot start new work under the current memory reading.
     pub memory_start_block: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incremental_sweep: Option<super::Part<fast_gate_queue::builds::sweep::Receipt>>,
 }
 
 impl QueueView {

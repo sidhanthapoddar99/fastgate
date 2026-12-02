@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -66,15 +66,19 @@ impl SampleRate {
     }
 
     fn choose(self) -> bool {
+        self.sample().unwrap_or(false)
+    }
+
+    /// Draw an independent sample, or report failure to obtain random bytes.
+    pub fn sample(self) -> io::Result<bool> {
         match self.0 {
-            0 => false,
-            10_000 => true,
+            0 => Ok(false),
+            10_000 => Ok(true),
             rate => {
                 // u64 avoids meaningful modulo bias at the precision of this setting.
                 let mut seed = [0; 8];
-                File::open("/dev/urandom")
-                    .and_then(|mut file| file.read_exact(&mut seed))
-                    .is_ok_and(|()| u64::from_ne_bytes(seed) % 10_000 < u64::from(rate))
+                File::open("/dev/urandom")?.read_exact(&mut seed)?;
+                Ok(u64::from_ne_bytes(seed) % 10_000 < u64::from(rate))
             }
         }
     }

@@ -16,6 +16,7 @@ pub struct Limits {
     pub reserve_memory: Option<Amount>,
     pub memory_floor: Amount,
     pub disk_floor: Amount,
+    pub sweep_all_incremental: bool,
     /// A percentage of fast-gate's budget.
     pub edit_lane: u8,
     pub starve_after: Duration,
@@ -40,6 +41,7 @@ impl Limits {
                 .transpose()?,
             memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
             disk_floor: parse(&r.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
+            sweep_all_incremental: r.sweep_all_incremental.value,
             edit_lane: lane,
             starve_after: fast_gate_config::build::duration::parse(starve)
                 .map_err(|why| bad("reserve.starve-after", starve, &why))?,
@@ -249,6 +251,7 @@ mod tests {
             reserve_memory: Some(Amount::Count(0)),
             memory_floor: Amount::Count(0),
             disk_floor: Amount::Count(0),
+            sweep_all_incremental: false,
             edit_lane: 15,
             starve_after: std::time::Duration::from_secs(600),
         };

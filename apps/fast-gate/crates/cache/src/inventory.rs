@@ -1,6 +1,6 @@
 use crate::Unkeyable;
 use fast_gate_git::Repo;
-use fast_gate_select::{Changes, Compiled, Fate, Plan};
+use fast_gate_select::{Changes, Compiled, Fate, Plan, Rung};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -37,13 +37,23 @@ pub(crate) fn map_paths(
         };
         paths.insert(path);
     }
-    let plan = fast_gate_select::select(
-        compiled,
-        &Changes {
-            paths: paths.into_iter().collect(),
-            outside: Vec::new(),
-        },
-    )
+    let changes = Changes {
+        paths: paths.into_iter().collect(),
+        outside: Vec::new(),
+    };
+    let checks = !units.is_empty()
+        && units.iter().all(|name| {
+            compiled
+                .model()
+                .targets
+                .get(*name)
+                .is_some_and(|unit| unit.rung != Rung::Test)
+        });
+    let plan = if checks {
+        fast_gate_select::select_checks(compiled, &changes)
+    } else {
+        fast_gate_select::select(compiled, &changes)
+    }
     .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
     Ok(paths_for(&plan, units))
 }
@@ -127,6 +137,36 @@ mod tests {
             .into_iter()
             .map(PathBuf::from)
             .collect()
+        );
+    }
+
+    #[test]
+    fn a_declared_native_check_needs_no_default_test_runner() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path();
+        fs::write(
+            root.join("fast-gate.toml"),
+            r#"
+[target.python]
+rung = "typecheck"
+runner = "mypy"
+version = "1.15"
+paths = ["app.py"]
+reads = ["app.py"]
+"#,
+        )
+        .unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).unwrap();
+        let paths = map_paths(
+            &loaded.compiled,
+            &BTreeSet::from(["python"]),
+            std::iter::empty(),
+            vec!["app.py".into(), "otherwise-unowned".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            paths,
+            ["app.py", "otherwise-unowned"].map(PathBuf::from).into()
         );
     }
 

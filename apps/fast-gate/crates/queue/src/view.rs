@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub damaged: Vec<Damaged>,
     #[serde(skip)]
     pressure_start_block: Option<Reason>,
+    #[serde(skip)]
+    pub incremental_sweep: Result<Option<crate::builds::sweep::Receipt>, String>,
 }
 
 /// The mode a new run would use on this host.
@@ -132,6 +134,7 @@ impl Snapshot {
             holds: Holds::default(),
             damaged: Vec::new(),
             pressure_start_block: None,
+            incremental_sweep: Ok(None),
         })
     }
 }
@@ -231,6 +234,7 @@ impl Queue {
             holds: scan.holds,
             damaged: scan.damaged,
             pressure_start_block,
+            incremental_sweep: crate::builds::sweep::Receipt::read(&self.store),
         })
     }
 

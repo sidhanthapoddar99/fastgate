@@ -1,14 +1,13 @@
 //! Look up an ordinary pass before admission and publish only after the exact job retires.
 
-mod declared;
 mod report;
 
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
+use crate::commands::run::ordinary_cache::declared::Declared;
 use crate::{
     commands::run::ordinary_cache::{ambient_environment, sample_rate},
     runview::cache::{self, Decision, Note},
 };
-use declared::Declared;
 use fast_gate_cache::ordinary::{Lookup, Results};
 use fast_gate_config::RunKind;
 use fast_gate_run::session::CommandEnvironment;
@@ -19,7 +18,7 @@ struct Recording {
     selector: String,
     sampled: Option<String>,
     miss: Option<&'static str>,
-    declared: Option<Declared>,
+    declared: Option<Box<Declared>>,
 }
 
 pub(super) enum Plan {
@@ -92,7 +91,13 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
     let work = driver.work;
     let loaded = work.loaded;
     let run = &loaded.config.runs[target];
-    if !matches!(run.kind, RunKind::Command { junit: false, .. }) || !run.needs.is_empty() {
+    let RunKind::Command {
+        argv, junit: false, ..
+    } = &run.kind
+    else {
+        return Err("this runner has no reusable whole-command verdict".into());
+    };
+    if !run.needs.is_empty() {
         return Err("this runner has no reusable whole-command verdict".into());
     }
     let environment = environment(loaded, target)?;
@@ -120,11 +125,18 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
                 environment.clone(),
             );
             let prior = results.prior_inputs(&loaded.root, &selector);
-            let declared =
-                Declared::start(loaded, target, &environment, prior).map_err(|why| why.0)?;
+            let tools = argv
+                .first()
+                .into_iter()
+                .chain(run.wrap.first())
+                .cloned()
+                .collect();
+            let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+            let declared = Declared::start(loaded, target, cwd, tools, &environment, prior)
+                .map_err(|why| why.0)?;
             let lookup =
                 results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
-            (selector, Some(declared), lookup)
+            (selector, Some(Box::new(declared)), lookup)
         } else {
             let lookup = results.lookup(&loaded.root, target, &traced, rate);
             (traced, None, lookup)

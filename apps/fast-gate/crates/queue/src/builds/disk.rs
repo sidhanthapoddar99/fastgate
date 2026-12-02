@@ -120,13 +120,16 @@ pub(super) fn verify_pin(bucket: &tree::Bucket, pin: &CachePin) -> io::Result<()
 
 fn marker(bucket: &tree::Bucket, name: &str, mode: OFlags) -> io::Result<File> {
     let flags = mode | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = File::from(tree::open_at(&bucket.dir, Path::new(name), flags)?);
-    if !file.metadata()?.is_file() {
+    let path = Path::new(name);
+    let file = tree::open_at(&bucket.dir, path, flags)?;
+    let stat = rx::fstat(&file)?;
+    tree::ensure_owner(&stat, path)?;
+    if tree::kind(&stat) != rx::FileType::RegularFile {
         return Err(io::Error::other(
             "a RAM build ownership file is not regular",
         ));
     }
-    Ok(file)
+    Ok(File::from(file))
 }
 
 pub(super) fn entry(path: &Path, boot: &str) -> io::Result<Entry> {

@@ -66,10 +66,9 @@ pub(crate) fn open_with_stop(
     stop: Option<&AtomicBool>,
 ) -> fast_gate_diag::Result<Opened> {
     refuse_unknown_case(rf, case)?;
-    let shard = pick_shard(rf, case)?;
     let started = Instant::now();
     let mut copy_timings = CopyTimings::default();
-    let mut lease = lease_and_create(rf, shard, case, by, owner_pid, &mut copy_timings)?;
+    let mut lease = lease_and_create(rf, case, by, owner_pid, &mut copy_timings)?;
     let copy_ms = started.elapsed().as_millis() as u64;
     let urls = urls(rf, &lease);
     let bound = match bound_for(rf, &urls, &lease) {
@@ -117,16 +116,26 @@ fn refuse_unknown_case(rf: &RunFile, case: Option<&str>) -> fast_gate_diag::Resu
 /// Write a lease, then create its copy; a taken name loses its lease and a new one is drawn.
 fn lease_and_create(
     rf: &RunFile,
-    shard: usize,
     case: Option<&str>,
     by: By,
     owner_pid: u32,
     timings: &mut CopyTimings,
 ) -> fast_gate_diag::Result<Lease> {
+    let shared = shared_shards(rf)?;
+    let isolated = rf
+        .createdb_cases
+        .iter()
+        .position(|id| Some(id.as_str()) == case);
     let _admitted = elapsed(&mut timings.admission_us, || admitted(rf))?;
-    if let Some(lease) = pool::borrow(rf, shard, case, by, owner_pid, timings)? {
+    if isolated.is_none()
+        && let Some(lease) = pool::borrow(rf, shared, case, by, owner_pid, timings)?
+    {
         return Ok(lease);
     }
+    let shard = match isolated {
+        Some(index) => shared + index,
+        None => pick_shared_shard(shared)?,
+    };
     for _ in 0..copy::DRAWS {
         let planned =
             copy::plan_with(&rf.run, rf.schemas.len(), |name| Ok(rf.copy_password(name)))?;
@@ -136,8 +145,7 @@ fn lease_and_create(
         }
         let options = copy::Options {
             limit: Some(rf.connection_limit),
-            createdb: case
-                .is_some_and(|name| rf.createdb_cases.iter().any(|allowed| allowed == name)),
+            createdb: isolated.is_some(),
             standby: false,
         };
         if create_reserved(rf, &lease, &planned, options, timings)? {
@@ -613,24 +621,18 @@ fn management(rf: &RunFile, shard: usize) -> fast_gate_diag::Result<Conn> {
         .map_err(|e| crate::server::sql_error("reach the test server", &e))
 }
 
-fn pick_shard(rf: &RunFile, case: Option<&str>) -> fast_gate_diag::Result<usize> {
-    let shards = match rf.shared_shards {
-        Some(shared) => shared,
-        None if rf.createdb_cases.is_empty() => rf.ports.len(),
-        None => {
-            return Err(Box::new(Diagnostic::error(
-                &code::BAD_RUN_FILE,
-                "this older run has no isolated CREATEDB shards and can only be cleaned up",
-            )));
-        }
-    };
-    if let Some(index) = rf
-        .createdb_cases
-        .iter()
-        .position(|id| Some(id.as_str()) == case)
-    {
-        return Ok(shards + index);
+fn shared_shards(rf: &RunFile) -> fast_gate_diag::Result<usize> {
+    match rf.shared_shards {
+        Some(shared) => Ok(shared),
+        None if rf.createdb_cases.is_empty() => Ok(rf.ports.len()),
+        None => Err(Box::new(Diagnostic::error(
+            &code::BAD_RUN_FILE,
+            "this older run has no isolated CREATEDB shards and can only be cleaned up",
+        ))),
     }
+}
+
+fn pick_shared_shard(shards: usize) -> fast_gate_diag::Result<usize> {
     if shards == 1 {
         return Ok(0);
     }

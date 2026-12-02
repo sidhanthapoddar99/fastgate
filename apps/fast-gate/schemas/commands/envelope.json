@@ -166,8 +166,11 @@
           "type": "object",
           "required": ["state"],
           "properties": {
-            "state": { "enum": ["agreed", "disagreed", "disabled", "unavailable"] },
+            "state": { "enum": ["agreed", "compared", "used", "disagreed", "disabled", "unavailable"] },
             "warm_ms": { "type": "integer", "minimum": 0 },
+            "scope": { "type": "string" },
+            "agreements": { "type": "integer", "minimum": 1, "maximum": 3 },
+            "sampled": { "type": "boolean" },
             "why": { "type": "string" }
           }
         }

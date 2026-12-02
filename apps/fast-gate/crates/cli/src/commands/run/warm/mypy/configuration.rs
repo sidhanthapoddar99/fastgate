@@ -30,9 +30,8 @@ fn has_plugins(path: &Path, config: &str) -> io::Result<bool> {
             .is_some_and(|mypy| mypy.get("plugins").is_some()));
     }
     Ok(config.lines().any(|line| {
-        line.split_once(['=', ':']).is_some_and(|(key, value)| {
-            key.trim().eq_ignore_ascii_case("plugins") && !value.trim().is_empty()
-        })
+        line.split_once(['=', ':'])
+            .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("plugins"))
     }))
 }
 
@@ -43,6 +42,7 @@ mod tests {
     #[test]
     fn warm_mypy_refuses_configured_plugins() {
         assert!(has_plugins(Path::new("mypy.ini"), "[mypy]\nplugins = local.py").unwrap());
+        assert!(has_plugins(Path::new("mypy.ini"), "[mypy]\nplugins =\n    local.py").unwrap());
         assert!(
             has_plugins(
                 Path::new("pyproject.toml"),

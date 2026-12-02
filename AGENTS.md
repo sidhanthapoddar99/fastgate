@@ -38,7 +38,7 @@ These bind every agent on every change.
 
 | Axis | Choice |
 |---|---|
-| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. Queue scopes can keep tools warm. Cold runs decide. |
+| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. Queue scopes keep tools warm. Cold runs qualify passing warm verdicts. |
 | App shape | the `<cli>` surface: a Cargo workspace at `apps/fast-gate/`, crates under `apps/fast-gate/crates/`, gate target `fast-gate` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fast-gate-home` |
@@ -109,11 +109,11 @@ No web frontend. The terminal view's palettes live in `apps/fast-gate/crates/tui
 - `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. It is the `parity` row of `scripts/gate/_targets.sh`. The oracle uses Bash and Perl to relay native byte streams. The row is marked `worker`, so its test rung runs `scripts/test/parity.sh`, the worker `ctl parity` runs. `FASTGATE_PARITY_STUDIO` in `.env` names the checkout; with none, the worker says "skipped: no Studio checkout" and exits 3. `scripts/release/versions.sh` refreshes the harness's separate `Cargo.lock` with every raised version. The harness uses only library crates, whose fixed version leaves that lock unchanged; the refresh stays for a crate that takes the workspace version again.
 - Exit 3 means "could not run" in the copied gate scripts, so a skipped check is never read as a pass. `scripts/test/test.sh` runs a `worker` row through its own worker and exits 3 when one could not run. `scripts/gate/all.sh` runs the rest of the ladder after a rung exits 3, keeps no receipt, and ends with exit 3. `scripts/release/merge.sh` lands nothing on exit 3 and says why.
 - `template-core scripts/common/_test-settings.sh`: the local queue gate applies compiler and test-worker caps after resolving CTL settings so an inner worker stays within its verified grant.
-- `template-core scripts/gate/_lock.sh`: the queued wait is visible to worktree commands through the checkout-lock helper. With `FG_CTL_CACHE_BIN`, it takes the checkout lock exclusively for the cached suite. The legacy lid probe and launch both use `--expand-environment=no` so systemd leaves the payload's arguments intact.
+- `template-core scripts/gate/_lock.sh`: the checkout lock makes queued waits visible to worktree commands. The queue takes it exclusively for cached tests so input verification can trust the checkout. The legacy lid uses `--expand-environment=no` to preserve arguments.
 - `template-core scripts/gate/all.sh`: route the selected ladder after its receipt check, then take the legacy lock and lid or borrow the verified queue grant for the rungs.
 - `template-core scripts/gate/_receipt.sh` and `scripts/gate/all.sh` stage queued gate receipts until both the pin and the payload pass, so a refused or failed run cannot supply cached passes.
 - `template-core scripts/gate/lint.sh`, `template-core scripts/gate/typecheck.sh`, `template-core scripts/gate/dead.sh`, `template-core scripts/gate/fuzz.sh` and `template-core scripts/gate/perf.sh`: a named compiling rung enters the same guard as the ladder.
-- `template-core scripts/test/test.sh`: the test worker uses the same guard. Fast-gate's fixtures keep the kernel scope and lose the outer lease variables so they use private ledgers. `FG_CTL_CACHE_BIN` names the cache-enabled binary that wraps the existing Cargo test command.
+- `template-core scripts/test/test.sh`: fast-gate's fixtures keep the scope and lose the outer lease variables so they use private ledgers. `TEST_RESULTS_CACHE=1` opts branch tests into the verified pin's Cargo runner. Landings and unavailable pins use plain Cargo.
 - `scripts/test/parity.sh` uses the same worker guard so a direct parity command and a ladder rung agree on the resource boundary. The `ctl` dispatch and help changes register the project-owned `gate-queue` verb.
 - `template-core scripts/gate/_targets.sh`: the test-only `gate-queue` worker runs the CTL wrapper fixtures in the existing test rung.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.

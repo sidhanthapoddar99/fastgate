@@ -213,6 +213,61 @@ test("binary contents must match the immutable pin record before execution", asy
   }
 });
 
+for (const [name, setting, merge, route, record, jqWorks, code, cached] of [
+  ["default", "", "0", "queued", "1", "1", 0, false],
+  ["enabled", "1", "0", "queued", "1", "1", 0, true],
+  ["landing", "1", "1", "queued", "1", "1", 0, false],
+  ["legacy", "1", "0", "legacy", "1", "1", 0, false],
+  ["incompatible pin", "1", "0", "queued", "0", "1", 0, false],
+  ["unavailable runner configuration", "1", "0", "queued", "1", "0", 0, false],
+  ["failed test", "1", "0", "queued", "1", "1", 101, true],
+] as const) {
+  test(`the results cache preserves Cargo's test route and verdict when ${name}`, async () => {
+    const checkout = await mkdtemp(join(tmpdir(), "fg-gate-cache-"));
+    try {
+      await writeFile(join(checkout, "cargo"), '#!/bin/sh\nprintf "%s\\n" "$@"\nexit "$CACHE_FIXTURE_EXIT"\n', {
+        mode: 0o500,
+      });
+      const result = await bash(
+        `
+        source scripts/gate/_queue.sh
+        source scripts/gate/_queue-pin.sh
+        warn() { printf '%s\\n' "$*" >&2; }
+        CTL_ROOT=$1
+        FG_GATE_ROUTE=$2
+        TEST_RESULTS_CACHE=$3
+        CTL_MERGE=$4
+        FG_CTL_QUEUE_SESSION="$CTL_ROOT/queued"
+        export PATH="$CTL_ROOT:$PATH" CACHE_FIXTURE_EXIT="$7" FG_CTL_CACHE_BIN=/unverified
+        git init --quiet "$CTL_ROOT"
+        mkdir "$FG_CTL_QUEUE_SESSION"
+        : > "$CTL_ROOT/.git/ctl-gate.lock"
+        chmod 0664 "$CTL_ROOT/.git/ctl-gate.lock"
+        printf '%s\\n%s\\n%s\\n' "$CTL_ROOT" "$CTL_ROOT/cargo" "$5" > "$FG_CTL_QUEUE_SESSION/request"
+        if [[ $6 == 0 ]]; then jq() { return 1; }; fi
+        cd "$CTL_ROOT"
+        fg_gate_rust_test fast-gate
+        `,
+        [checkout, route, setting, merge, record, jqWorks, String(code)],
+      );
+      expect(result.code, result.stderr).toBe(code);
+      if (cached) {
+        const args = result.stdout.trimEnd().split("\n");
+        expect(args).toHaveLength(3);
+        const [flag, config, verb] = args;
+        expect([flag, verb]).toEqual(["--config", "test"]);
+        expect(JSON.parse(config.split(".runner=")[1])).toEqual([
+          join(checkout, "cargo"), "__ctl-test-cache", "fast-gate", "--",
+        ]);
+      } else {
+        expect(result.stdout).toBe("test\n");
+      }
+    } finally {
+      await rm(checkout, { recursive: true, force: true });
+    }
+  });
+}
+
 test("borrowed queue text cannot stand in for actual cgroup membership", async () => {
   const result = await bash(`
     source scripts/gate/_queue.sh

@@ -2,6 +2,7 @@ import errno
 import importlib
 import importlib.util
 import os
+import site
 import stat
 import struct
 import sys
@@ -28,13 +29,34 @@ def module_paths():
     return paths
 
 
+def startup_paths():
+    paths = {os.path.abspath(path) for path in sys.path if path}
+    for prefix in (sys.prefix, os.path.dirname(sys.executable)):
+        paths.add(os.path.join(prefix, "pyvenv.cfg"))
+    for directory in site.getsitepackages():
+        paths.add(directory)
+        try:
+            with os.scandir(directory) as entries:
+                paths.update(entry.path for entry in entries if entry.name.endswith(".pth"))
+        except FileNotFoundError:
+            pass
+    return paths
+
+
+def stamp(path):
+    info = os.stat(path)
+    return (
+        info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    )
+
+
 def module_inputs():
-    inputs = {}
-    for path in module_paths():
-        info = os.stat(path)
-        inputs[path] = (
-            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-        )
+    inputs = {path: stamp(path) for path in module_paths()}
+    for path in startup_paths() - inputs.keys():
+        try:
+            inputs[path] = stamp(path)
+        except FileNotFoundError:
+            inputs[path] = None
     return inputs
 
 

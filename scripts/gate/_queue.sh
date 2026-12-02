@@ -100,19 +100,43 @@ fg_gate_worker() {
   test_settings_line
 }
 
+fg_gate_cache_requested() {
+  [[ ${TEST_RESULTS_CACHE:-0} == 1 && ${CTL_MERGE:-} != 1 ]]
+}
+
+fg_gate_cache_binary() {
+  [[ $FG_GATE_ROUTE == queued ]] || return 1
+  local request="$FG_CTL_QUEUE_SESSION/request" checkout binary enabled git_dir lock
+  fg_queue_file "$request" || return 1
+  {
+    IFS= read -r checkout && IFS= read -r binary && IFS= read -r enabled
+  } < "$request" || return 1
+  [[ $checkout == "$CTL_ROOT" && $enabled == 1 && $binary == /* && -x $binary ]] &&
+    fg_queue_file "$binary" || return 1
+  git_dir=$(git rev-parse --absolute-git-dir) || return 1
+  lock="$git_dir/ctl-gate.lock"
+  # Warm slots can inherit the shared Git directory's group-writable mode.
+  # The adapter checks that this regular file actually carries the exclusive lock.
+  [[ -f $lock && ! -L $lock && -O $lock && -r $lock && -w $lock ]] || return 1
+  printf '%s\n' "$binary"
+}
+
 # The product's test binaries create private ledgers. They inherit the kernel envelope and worker
 # caps, while CTL siblings keep the explicit borrowed context for the rest of the ladder.
 fg_gate_rust_test() {
-  local -a child=()
+  local -a child=() runner=()
+  local binary prefix
   if [[ $1 == fast-gate && $FG_GATE_ROUTE == queued ]]; then
     child=(env -u FASTGATE_LEASE -u FASTGATE_LEASE_THREADS -u FASTGATE_LEASE_MEMORY
       -u FASTGATE_LEASE_SLOTS -u FG_CTL_QUEUE_SESSION)
   fi
-  local -a runner=()
-  if [[ $1 == fast-gate && -n ${FG_CTL_CACHE_BIN:-} && ${CTL_MERGE:-} != 1 ]]; then
-    local prefix
-    prefix=$(jq -cn --arg binary "$FG_CTL_CACHE_BIN" --arg name "$1" '[$binary, "__ctl-test-cache", $name, "--"]') || return 3
-    runner=(--config "target.\"cfg(all())\".runner=$prefix")
+  if [[ $1 == fast-gate ]] && fg_gate_cache_requested; then
+    if binary=$(fg_gate_cache_binary) &&
+       prefix=$(jq -cn --arg binary "$binary" '[$binary, "__ctl-test-cache", "fast-gate", "--"]'); then
+      runner=(--config "target.\"cfg(all())\".runner=$prefix")
+    else
+      warn "fast-gate results cache unavailable for this run. Running cargo test."
+    fi
   fi
   "${child[@]}" cargo "${runner[@]}" test
 }

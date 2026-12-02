@@ -691,6 +691,7 @@
             "$ref": "#/$defs/damaged"
           }
         },
+        "incremental_sweep": { "$ref": "#/$defs/incremental_sweep" },
         "memory_start_block": {
           "oneOf": [
             {
@@ -703,6 +704,23 @@
         }
       },
       "description": "The queue as a view shows it. read_at_ms is when it was read, and every_ms how often a live view reads it now: a second for each 6 entries running, waiting and damaged, at least 1 s and at most 5 s, because each entry costs a little at every read."
+    },
+    "incremental_sweep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "run", "at_ms", "all_incremental", "removed", "reclaimed_bytes"],
+          "properties": {
+            "state": { "const": "read" },
+            "run": { "type": "string" },
+            "at_ms": { "type": "integer", "minimum": 0 },
+            "all_incremental": { "type": "boolean" },
+            "removed": { "type": "integer", "minimum": 1 },
+            "reclaimed_bytes": { "type": "integer", "minimum": 0 }
+          }
+        },
+        { "$ref": "#/$defs/not_read" }
+      ]
     },
     "share_row": {
       "type": "object",
@@ -1698,6 +1716,7 @@
                 "$ref": "#/$defs/damaged"
               }
             },
+            "incremental_sweep": { "$ref": "#/$defs/incremental_sweep" },
             "memory_start_block": {
               "oneOf": [
                 {

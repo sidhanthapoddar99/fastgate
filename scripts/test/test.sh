@@ -6,6 +6,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
+source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 
 usage() { print_help "test" "Run test suites across the apps." \
   "test [$(gate_target_names test)]… [-h]" \
@@ -29,8 +30,9 @@ TEST_DATABASE_URLS lists them in worker order. TEST_DB_WORKERS=1 runs the suite 
 Options
   -h, --help      show this help
 
-The TESTING section of .env sets the cores, the compiler jobs, the memory budget and the db test
-workers; a value in the shell wins over .env. ctl gate --help lists the first three."; }
+The TESTING section of .env sets the cores, compiler jobs, memory budget and db test workers.
+TEST_RESULTS_CACHE=1 opts branch tests into results reuse with a compatible pinned fast-gate.
+A value in the shell wins over .env. ctl gate --help lists the resource settings."; }
 
 FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
