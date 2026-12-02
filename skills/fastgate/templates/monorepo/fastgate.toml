@@ -1,0 +1,115 @@
+# fastgate.toml for a repository that holds several projects in several
+# languages:
+#   apps/web/        TypeScript, tested with bun, with oxlint, oxfmt and tsc
+#   services/api/    Python managed with uv, tested with pytest
+#   crates/engine/   one Rust package with its own Cargo.lock
+#   schema/          data files that both web and api read
+#
+# Copy this file to the repository root. Then:
+#   1. Rename the targets and folders to your projects, and delete the ones
+#      you do not have. Each language's single-project template explains its
+#      own targets in more detail.
+#   2. Set each `version` to the exact version installed in that project.
+#   3. Run `fastgate check` until it prints no warning.
+#
+# A changed path selects the targets that own it, plus what they reach. The
+# lint, format and typecheck units run only when the changes reach the target
+# they follow. fastgate has no Rust lint or typecheck unit, so a change
+# that reaches only the engine shows `no-work` on those rungs: lint it in the
+# project's own gate. The ruff unit can stop with FG9004 on a change to the
+# API's Python files, which makes `fastgate gate` exit 3. Prove that change
+# with `fastgate run` and `fastgate check`.
+
+# --- apps/web: TypeScript with bun -------------------------------------------
+
+[target.web]
+runner = "command"
+cwd = "apps/web"
+command = ["bun", "test", "--reporter=junit", "--reporter-outfile={junit}"]
+junit = true
+owns = ["apps/web/**"]
+description = "The web app's bun tests"
+
+# `root` is the unit's working folder. `executable` is relative to it.
+[target.web-oxlint]
+runner = "oxlint"
+rung = "lint"
+root = "apps/web"
+executable = "node_modules/.bin/oxlint"
+version = "1.96.0"
+follows = ["web"]
+
+[target.web-oxfmt]
+runner = "oxfmt"
+rung = "format"
+root = "apps/web"
+executable = "node_modules/.bin/oxfmt"
+version = "0.81.0"
+follows = ["web"]
+
+[target.web-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/web"
+executable = "node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["web"]
+
+# --- services/api: Python with uv and pytest -----------------------------------
+
+[target.api]
+runner = "command"
+cwd = "services/api"
+command = ["uv", "run", "--frozen", "python", "-m", "pytest", "--junitxml={junit}"]
+junit = true
+owns = ["services/api/**"]
+description = "The API's pytest cases"
+
+[target.api-ruff]
+runner = "ruff"
+rung = "lint"
+root = "services/api"
+executable = ".venv/bin/ruff"
+version = "0.17.6"
+follows = ["api"]
+
+[target.api-mypy]
+runner = "mypy"
+rung = "typecheck"
+root = "services/api"
+executable = ".venv/bin/mypy"
+version = "2.4.1"
+follows = ["api"]
+
+# --- crates/engine: one Rust package --------------------------------------------
+
+[target.engine]
+runner = "rust"
+manifest = "crates/engine/Cargo.toml"
+owns = ["crates/engine/**"]
+description = "The engine's unit, integration and doc tests"
+
+# --- shared paths -----------------------------------------------------------------
+
+# Both web and api read schema/, so a change there tests both.
+[group.schema]
+reaches = ["web", "api"]
+description = "The data files web and api share"
+
+# Files every project reads. A change to one runs every default target.
+[group.repo]
+reaches = ["@default"]
+description = "This config, the tool versions and the ignore file"
+
+[[rule]]
+paths = ["schema/**"]
+owner = "schema"
+
+[[rule]]
+paths = ["fastgate.toml", ".mise.toml", ".gitignore"]
+owner = "repo"
+
+# Files no test reads. A change to only these runs nothing and passes.
+[[rule]]
+paths = ["**/*.md", "LICENSE*", "docs/**"]
+ignore = true

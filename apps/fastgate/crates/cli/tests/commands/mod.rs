@@ -8,4 +8,5 @@ mod home;
 mod init;
 mod schemas;
 mod scratch;
+mod templates;
 mod worktree_history;

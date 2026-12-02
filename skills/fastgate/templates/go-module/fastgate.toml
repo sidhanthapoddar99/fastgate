@@ -1,0 +1,32 @@
+# fastgate.toml for one Go module at the repository root.
+#
+# Copy this file to the repository root, next to go.mod. Then run
+# `fastgate check` until it prints no warning.
+#
+# The go runner lists each package's top-level tests, examples and fuzz
+# targets, and judges each one. A subtest counts toward its parent.
+#
+# fastgate has no Go lint or typecheck unit, so `fastgate gate` exits 3
+# on those rungs (FG9014) for this config. Prove a change with `fastgate run`
+# and `fastgate check`, and keep gofmt and go vet in the project's own gate.
+
+# Every package in the module. To test part of it on its own, add a target
+# with `packages = ["./<dir>/..."]` and its own `owns`.
+[target.go]
+runner = "go"
+owns = ["**/*.go", "**/testdata/**", "go.mod", "go.sum"]
+description = "Every Go package's tests"
+
+# Files every check reads. A change to one runs every default target.
+[group.repo]
+reaches = ["@default"]
+description = "This config, the workspace file and the ignore file"
+
+[[rule]]
+paths = ["fastgate.toml", "go.work", ".gitignore"]
+owner = "repo"
+
+# Files no test reads. A change to only these runs nothing and passes.
+[[rule]]
+paths = ["**/*.md", "LICENSE*", "docs/**"]
+ignore = true
