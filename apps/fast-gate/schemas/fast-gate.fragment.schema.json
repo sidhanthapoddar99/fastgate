@@ -696,6 +696,7 @@
             "oxlint",
             "oxfmt",
             "mypy",
+            "ty",
             "tsc"
           ]
         },

@@ -16,7 +16,7 @@
   "$defs": {
     "unit": {
       "$ref": "envelope.json#/$defs/native-unit",
-      "properties": { "tool": { "enum": ["mypy", "tsc"] } }
+      "properties": { "tool": { "enum": ["mypy", "tsc", "ty"] } }
     },
     "finding": { "$ref": "envelope.json#/$defs/native-finding" }
   }

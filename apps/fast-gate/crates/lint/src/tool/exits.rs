@@ -25,7 +25,7 @@ pub enum Exit {
 pub const fn meaning(tool: Tool, mode: Mode, code: i32) -> Exit {
     match (tool, mode, code) {
         (_, _, 0) => Exit::Clean,
-        (Tool::Ruff | Tool::Oxlint, Mode::Check, 1) => Exit::Findings,
+        (Tool::Ruff | Tool::Oxlint | Tool::Ty, Mode::Check, 1) => Exit::Findings,
         (Tool::Mypy | Tool::Tsc, Mode::Check, 1 | 2) => Exit::Findings,
         (Tool::Oxfmt, Mode::Check, 1 | 2) => Exit::Findings,
         // Fixing reports what is left, and exits 1 when something is.

@@ -24,7 +24,7 @@ pub(super) fn resolve(
     let rung = match tool {
         Tool::Ruff | Tool::Oxlint => Rung::Lint,
         Tool::Oxfmt => Rung::Format,
-        Tool::Mypy | Tool::Tsc => Rung::Typecheck,
+        Tool::Mypy | Tool::Ty | Tool::Tsc => Rung::Typecheck,
     };
     if target.rung != rung {
         faults.push(at.diagnostic(

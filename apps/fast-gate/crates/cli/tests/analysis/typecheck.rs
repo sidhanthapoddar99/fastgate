@@ -1,5 +1,6 @@
 //! Whole-unit typechecks through Git selection, the queue worker and native evidence.
 
+mod ty;
 mod width;
 
 use crate::common::{Sample, code, git, stdout};

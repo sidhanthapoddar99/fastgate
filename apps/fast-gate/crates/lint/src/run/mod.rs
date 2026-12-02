@@ -6,6 +6,7 @@ mod launch;
 mod mypy;
 mod report_budget;
 mod tsc;
+mod ty;
 mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
@@ -355,7 +356,7 @@ impl Watch {
     fn scope<'a>(&self, tool: Tool, scope: Scope<'a>) -> Scope<'a> {
         match scope {
             Scope::Changed(paths)
-                if matches!(tool, Tool::Mypy | Tool::Tsc)
+                if matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
                     || self.configs.iter().any(|file| paths.contains(file)) =>
             {
                 Scope::Full

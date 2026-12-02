@@ -10,7 +10,7 @@ Use `fast-gate plan` to see which targets would run.
 
 - Rust targets use nextest by default and can also use `cargo test`.
 - A command target runs the project's test command and checks its exit code or JUnit report. Go and C/C++ use this route.
-- `fast-gate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fast-gate typecheck` runs tsc and mypy.
+- `fast-gate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fast-gate typecheck` runs tsc, mypy and ty. Python projects opt in to ty with `runner = "ty"` and an exact `version` (for example, `"1.0.0"`). Use `root` and `paths` for the Python sources, `reads` or `follows` for Git selection, and `ty.toml` or `[tool.ty]` in `pyproject.toml` for native options.
 - This repository's `ctl gate lint` runs rustfmt and Clippy. Its typecheck rung runs `cargo check`.
 - `fast-gate lint-tests` checks test code in Rust, Python, TypeScript and JavaScript.
 

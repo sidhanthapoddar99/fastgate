@@ -24,6 +24,8 @@ pub enum Tool {
     Ruff,
     /// `mypy`: Python types over the whole unit, one JSON object per line.
     Mypy,
+    /// `ty check`: Python types over the whole unit, a SARIF report.
+    Ty,
     /// `oxlint`: JavaScript and TypeScript lint, a JSON report.
     Oxlint,
     /// `oxfmt`: formatting of every kind it supports; `--check` names each file it would change.
@@ -59,13 +61,21 @@ pub enum Discovery {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [Self::Ruff, Self::Mypy, Self::Oxlint, Self::Oxfmt, Self::Tsc];
+    pub const ALL: [Tool; 6] = [
+        Self::Ruff,
+        Self::Mypy,
+        Self::Ty,
+        Self::Oxlint,
+        Self::Oxfmt,
+        Self::Tsc,
+    ];
 
     /// The name a unit's `runner` uses.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Ruff => "ruff",
             Self::Mypy => "mypy",
+            Self::Ty => "ty",
             Self::Oxlint => "oxlint",
             Self::Oxfmt => "oxfmt",
             Self::Tsc => "tsc",
@@ -83,7 +93,7 @@ impl Tool {
             }
             Self::Oxlint => Discovery::Lists(&["--debug=files"]),
             Self::Oxfmt => Discovery::GivenFiles,
-            Self::Mypy => Discovery::Walks,
+            Self::Mypy | Self::Ty => Discovery::Walks,
             Self::Tsc => Discovery::ProjectFile,
         }
     }
@@ -93,7 +103,10 @@ impl Tool {
     pub const fn applies(self, mode: Mode) -> bool {
         !matches!(
             (self, mode),
-            (Self::Mypy | Self::Tsc, Mode::Fix | Mode::FixUnsafe)
+            (
+                Self::Mypy | Self::Ty | Self::Tsc,
+                Mode::Fix | Mode::FixUnsafe
+            )
         )
     }
 

@@ -20,6 +20,7 @@ mod oxlint;
 mod ruff;
 mod ruff_progress;
 mod tsc;
+mod ty;
 
 use crate::finding::{Finding, Level, Place};
 use crate::tool::{Exit, Mode, Tool, meaning};
@@ -45,6 +46,9 @@ pub struct Warnings {
 
 impl Warnings {
     pub fn of(tool: Tool, args: &[String]) -> Self {
+        if tool == Tool::Ty {
+            return Self { limit: Some(0) }; // The command always uses --error-on-warning.
+        }
         if tool != Tool::Oxlint {
             return Self::default();
         }
@@ -165,7 +169,7 @@ pub(crate) fn read_native(
             "it exited {code}, which it does not use for findings"
         ));
     }
-    if !matches!(tool, Tool::Oxfmt | Tool::Mypy | Tool::Ruff) && !out.stderr.is_empty() {
+    if !matches!(tool, Tool::Oxfmt | Tool::Mypy | Tool::Ruff | Tool::Ty) && !out.stderr.is_empty() {
         return Err(format!(
             "it wrote unexpected output on stderr and exited {code}"
         ));
@@ -186,6 +190,7 @@ pub(crate) fn read_native(
                 ..Report::default()
             })
         }
+        Tool::Ty => ty::read(out, place),
         Tool::Oxlint => oxlint::read(&out.stdout, place),
         Tool::Oxfmt => oxfmt::read(mode, exit, code, out, place),
         Tool::Tsc => tsc::read(&out.stdout, place),

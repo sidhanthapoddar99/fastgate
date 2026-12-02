@@ -31,6 +31,14 @@ pub fn run(
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
+    if env.iter().any(|(key, _)| key == "TY_MAX_PARALLELISM") {
+        command
+            .env_remove("TY_LOG")
+            .env_remove("TY_LOG_PROFILE")
+            .env_remove("TY_CONFIG_FILE")
+            .env_remove("RAYON_NUM_THREADS")
+            .env("TY_UV", "off");
+    }
     match control.session {
         Some(session) => capture(&command, cores, limit, session, control, checker_arg),
         None => capture(

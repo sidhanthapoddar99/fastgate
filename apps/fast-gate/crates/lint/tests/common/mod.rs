@@ -19,6 +19,7 @@ pub fn fake(tool: Tool) -> &'static str {
         Tool::Ruff => include_str!("../fakes/ruff.sh"),
         Tool::Oxlint => include_str!("../fakes/oxlint.sh"),
         Tool::Oxfmt => include_str!("../fakes/oxfmt.sh"),
+        Tool::Ty => include_str!("../fakes/ty.sh"),
         Tool::Mypy => include_str!("../fakes/mypy.sh"),
         Tool::Tsc => include_str!("../fakes/tsc.sh"),
     }
@@ -77,6 +78,7 @@ impl Project {
         let version = match tool {
             Tool::Ruff => "0.17.6",
             Tool::Mypy => "2.4.1",
+            Tool::Ty => "1.0.0",
             Tool::Oxlint => "1.95.0",
             Tool::Oxfmt => "0.80.0",
             Tool::Tsc => "7.0.2",

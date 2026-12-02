@@ -41,6 +41,7 @@ impl Argv {
             // Ruff has no thread flag; its thread pool reads this variable.
             Tool::Ruff => (Vec::new(), vec![("RAYON_NUM_THREADS".to_owned(), n)]),
             Tool::Mypy => (Vec::new(), Vec::new()),
+            Tool::Ty => (Vec::new(), vec![("TY_MAX_PARALLELISM".to_owned(), n)]),
         };
         Some(Self {
             head: owned(head),
@@ -86,6 +87,18 @@ fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'stat
                 "--force-exclude",
                 "--no-cache",
             ],
+        ),
+        (Tool::Ty, _) => (
+            &[
+                "check",
+                "--output-format",
+                "sarif",
+                "--no-progress",
+                "--color",
+                "never",
+                "-vv",
+            ],
+            &["--error-on-warning"],
         ),
         (Tool::Mypy, _) => (
             &["-O", "json", "-v"],
@@ -220,6 +233,25 @@ const TSC_LONG: &[&str] = &[
     "--version",
     "--help",
 ];
+const TY_LONG: &[&str] = &[
+    "--fix",
+    "--add-ignore",
+    "--baseline",
+    "--update-baseline",
+    "--watch",
+    "--config",
+    "--config-file",
+    "--project",
+    "--exit-zero",
+    "--exit-zero-on-warning",
+    "--error-on-warning",
+    "--verbose",
+    "--quiet",
+    "--help",
+    "--version",
+];
+const TY_SHORT: &[char] = &['c', 'W', 'v', 'q', 'h', 'V'];
+
 const TSC_SHORT: &[char] = &['b', 'w', 'v', 'h', 'p'];
 
 /// The long flags each tool keeps for fast-gate, and its short ones as single letters.
@@ -227,6 +259,7 @@ fn reserved(tool: Tool) -> (&'static [&'static str], &'static [char]) {
     match tool {
         Tool::Ruff => (RUFF_LONG, RUFF_SHORT),
         Tool::Mypy => (MYPY_LONG, MYPY_SHORT),
+        Tool::Ty => (TY_LONG, TY_SHORT),
         Tool::Oxlint => (OXLINT_LONG, OXLINT_SHORT),
         Tool::Oxfmt => (OXFMT_LONG, OXFMT_SHORT),
         Tool::Tsc => (TSC_LONG, TSC_SHORT),
@@ -276,14 +309,14 @@ pub(crate) fn refused_launcher(tool: Tool, launcher: &[String]) -> Option<String
         return None;
     }
     refused(tool, words).or_else(|| {
-        matches!(tool, Tool::Mypy | Tool::Tsc)
+        matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
             .then(|| "launcher has arguments that are not known wrapper options".into())
     })
 }
 
 /// Checks the unit's option list separately from its launcher and generated operands.
 pub fn refused_unit_args(tool: Tool, args: &[String]) -> Option<String> {
-    if matches!(tool, Tool::Mypy | Tool::Tsc) && !args.is_empty() {
+    if matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc) && !args.is_empty() {
         return Some(format!(
             "{} takes no args; use its config file",
             tool.name()
@@ -346,7 +379,7 @@ fn takes_separate_value(tool: Tool, flag: &str) -> bool {
                 | "--warn"
         ),
         Tool::Oxfmt => matches!(flag, "-c" | "--config" | "--ignore-path"),
-        Tool::Mypy | Tool::Tsc => false,
+        Tool::Mypy | Tool::Ty | Tool::Tsc => false,
     }
 }
 

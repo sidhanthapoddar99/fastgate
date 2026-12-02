@@ -14,6 +14,7 @@ pub fn version_in(tool: Tool, output: &str) -> Result<String, String> {
     };
     let rest = match tool {
         Tool::Ruff => line.strip_prefix("ruff "),
+        Tool::Ty => line.strip_prefix("ty "),
         Tool::Mypy => line.strip_prefix("mypy ").map(|r| {
             r.strip_suffix(" (compiled: yes)")
                 .or_else(|| r.strip_suffix(" (compiled: no)"))

@@ -16,6 +16,7 @@ fn names(tool: Tool) -> &'static [&'static str] {
             ".gitignore",
             ".ignore",
         ],
+        Tool::Ty => &["ty.toml", "pyproject.toml", ".gitignore", ".ignore"],
         Tool::Mypy => &["mypy.ini", ".mypy.ini", "pyproject.toml", "setup.cfg"],
         Tool::Oxlint => &[
             ".oxlintrc.json",
@@ -51,7 +52,10 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
         .map(|file| unit.cwd(root).join(file));
     let suppressions =
         (unit.tool == Tool::Oxlint).then(|| unit.cwd(root).join("oxlint-suppressions.json"));
+    let git_exclude = (unit.tool == Tool::Ty && root.join(".git").is_dir())
+        .then(|| root.join(".git/info/exclude"));
     let candidates = defaults
+        .chain(git_exclude)
         .chain(suppressions)
         .chain(user_configs(unit.tool))
         .chain(named_files(unit, root, &dirs))
@@ -164,6 +168,11 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
                     .collect()
             })
             .unwrap_or_default(),
+        Tool::Ty => xdg
+            .or_else(|| home.map(|p| p.join(".config")))
+            .into_iter()
+            .map(|p| p.join("ty/ty.toml"))
+            .collect(),
         Tool::Mypy => {
             let xdg = xdg.map(|p| p.join("mypy/config"));
             let home = home
@@ -208,7 +217,7 @@ fn named_files(unit: &Unit, root: &Path, dirs: &BTreeSet<PathBuf>) -> Vec<PathBu
 fn file_option(tool: Tool, flag: &str) -> bool {
     match tool {
         Tool::Ruff => flag == "--config",
-        Tool::Mypy | Tool::Tsc => false,
+        Tool::Mypy | Tool::Ty | Tool::Tsc => false,
         Tool::Oxlint | Tool::Oxfmt => {
             matches!(flag, "-c" | "--config" | "--ignore-path" | "--tsconfig")
         }

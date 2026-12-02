@@ -20,6 +20,7 @@ pub(super) fn run(
 ) -> invoke::Result<Option<Evidence>> {
     match unit.tool {
         Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result).map(Some),
+        Tool::Ty => return super::ty::run(unit, ctx, argv, paths, watch, result).map(Some),
         Tool::Tsc => return super::tsc::run(unit, ctx, argv, watch, result).map(Some),
         _ => {}
     }
