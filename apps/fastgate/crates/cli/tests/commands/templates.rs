@@ -106,8 +106,10 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
         git(root, &["add", "-A"]);
         git(root, &["commit", "-q", "-m", name]);
 
-        let loaded = load(&LoadOptions::files_only(Find::File(root.join(PROJECT_FILE))))
-            .unwrap_or_else(|e| panic!("{name}: the loader refused the template: {e:?}"));
+        let loaded = load(&LoadOptions::files_only(Find::File(
+            root.join(PROJECT_FILE),
+        )))
+        .unwrap_or_else(|e| panic!("{name}: the loader refused the template: {e:?}"));
         assert!(
             !loaded.project.target.is_empty(),
             "{name}: the template names no target"
