@@ -2,9 +2,9 @@ use crate::common::{Sample, code, git, stderr, stdout};
 use fast_gate_home::{Home, Located, ProjectId, Source, Store};
 use fast_gate_timings::{Completion, RunRow, TargetRow};
 use serde_json::Value;
-use std::fs;
 use std::path::Path;
 use std::time::Duration;
+use std::{fs, process::Stdio};
 
 #[test]
 fn status_finds_each_targets_latest_result_in_this_checkout() {
@@ -68,6 +68,30 @@ fn status_reports_an_unrun_target_without_creating_a_home() {
     assert_eq!(code(&output), 0, "{}", stdout(&output));
     assert!(doc["worktree"]["targets"].get("t").unwrap().is_null());
     assert!(!sample.home.path().join("fastgate").exists());
+}
+
+#[test]
+fn stdout_failure_retains_the_refused_verdict_in_last() {
+    let sample = Sample::new();
+    let (mut command, _runtime) =
+        crate::common::fixture::command(sample.dir.path(), &sample.home.path().join("fastgate"));
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let output = command
+        .args(["run", "t", "--json"])
+        .stdout(Stdio::from(full))
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 3, "{}", stderr(&output));
+    assert!(stderr(&output).contains("writing the output failed"));
+    let (last, output) = sample.json(&["last"]);
+    assert_eq!(code(&output), 0, "{last}");
+    let retained = report(&last);
+    assert_eq!(retained["exit_code"], 3);
+    assert_eq!(retained["ok"], false);
+    assert_eq!(retained["verdict"]["state"], "could_not_run");
 }
 
 #[test]

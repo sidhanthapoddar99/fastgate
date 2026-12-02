@@ -1,7 +1,6 @@
 //! Serialize event records and keep public writes off the execution and admission paths.
 
-use super::{Line, Mode, emit, verdict};
-use crate::frame::emit::Printed;
+use super::{Line, Mode, emit};
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
@@ -19,28 +18,23 @@ pub(super) fn base(event: &str, elapsed_ms: u64, run_id: Option<&str>) -> Value 
     })
 }
 
-pub(super) fn print_summary(printed: &mut Printed, seq: u64, elapsed_ms: u64, doc: Value) {
-    let mut record = base("summary", elapsed_ms, doc["run_id"].as_str());
-    record["seq"] = json!(seq);
-    record["report"] = doc;
-    printed.stdout = bounded_line(&record).unwrap_or_else(|_| {
-        use fast_gate_diag::{Diagnostic, codes::cli as code};
-        let diagnostic =
-            Diagnostic::error(&code::OUTPUT, "the final event exceeds its report limit");
-        *printed = emit::failed(true, "run", &[diagnostic], 3);
-        let mut refusal: Value =
-            serde_json::from_str(&printed.stdout).expect("a diagnostic envelope");
-        verdict::add(printed, &mut refusal, elapsed_ms, None, 0, Mode::Events);
-        record["report"] = refusal;
-        json_line(&record)
-    });
-    printed.stderr.clear();
-}
-
-fn bounded_line(doc: &Value) -> io::Result<String> {
+pub(super) fn summary(
+    seq: u64,
+    elapsed_ms: u64,
+    run_id: Option<&str>,
+    doc: &Value,
+) -> io::Result<String> {
+    #[derive(serde::Serialize)]
+    struct Summary<'a> {
+        #[serde(flatten)]
+        event: Value,
+        report: &'a Value,
+    }
+    let mut event = base("summary", elapsed_ms, run_id);
+    event["seq"] = json!(seq);
     const LIMIT: usize = emit::JOB_REPORT_LIMIT + 64 * 1024;
     let mut out = emit::Bounded::new(LIMIT);
-    serde_json::to_writer(&mut out, doc).map_err(io::Error::other)?;
+    serde_json::to_writer(&mut out, &Summary { event, report: doc }).map_err(io::Error::other)?;
     out.write_all(b"\n")?;
     out.finish()
 }

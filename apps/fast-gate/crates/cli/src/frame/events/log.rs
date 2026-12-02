@@ -104,7 +104,7 @@ impl LogFile {
     }
 
     /// Publish the report after the final log line so a reader sees a settled result.
-    fn finish(mut self, doc: &Value) -> Result<(String, Option<String>), String> {
+    fn finish(mut self, doc: &Value) -> Result<Option<String>, String> {
         let text = format!(
             "{}report: {}\n",
             report_text(doc),
@@ -116,8 +116,7 @@ impl LogFile {
             serde_json::to_writer_pretty(file, doc).map_err(std::io::Error::other)
         })
         .map_err(|d| d.cause)?;
-        let warning = self.index(doc).err();
-        Ok((self.place.log.display().to_string(), warning))
+        Ok(self.index(doc).err())
     }
 
     fn index(&self, doc: &Value) -> Result<(), String> {
@@ -220,17 +219,15 @@ fn target_text(t: &Value) -> String {
     )
 }
 
-/// Finishes the log with the settled document and names it in the document. Returns the log's
-/// path when it holds the whole result. A log that could not be kept is a warning, because the
-/// run's verdict does not depend on it; a text mode prints it on stderr.
-pub(super) fn keep(
-    log: Option<LogFile>,
+/// Names the open log and its report before rendering the final output.
+pub(super) fn describe(
+    log: Option<&LogFile>,
     fault: Option<&str>,
     doc: &mut Value,
     printed: &mut Printed,
     json: bool,
 ) -> Option<String> {
-    doc["log"] = log.as_ref().map_or(
+    doc["log"] = log.map_or(
         Value::Null,
         |log| json!({"path": log.place.log, "report": log.place.report}),
     );
@@ -244,29 +241,7 @@ pub(super) fn keep(
                     doc["run_id"] = json!(history.id);
                 }
             }
-            match log.finish(doc) {
-                Ok((path, fault)) => {
-                    if let Some(why) = fault {
-                        warn(
-                            doc,
-                            printed,
-                            json,
-                            format!("the run could not be added to history: {why}"),
-                        );
-                    }
-                    Some(path)
-                }
-                Err(why) => {
-                    doc["log"] = Value::Null;
-                    warn(
-                        doc,
-                        printed,
-                        json,
-                        format!("the run's log could not be kept: {why}"),
-                    );
-                    None
-                }
-            }
+            Some(log.place.log.display().to_string())
         }
         (None, Some(why)) => {
             warn(
@@ -279,6 +254,17 @@ pub(super) fn keep(
         }
         (None, None) => None,
     }
+}
+
+/// Only index a report after its final output has been attempted and its exit is settled.
+pub(super) fn keep(log: Option<LogFile>, doc: &Value) {
+    let Some(log) = log else { return };
+    let cause = match log.finish(doc) {
+        Ok(None) => return,
+        Ok(Some(why)) => format!("the run could not be added to history: {why}"),
+        Err(why) => format!("the run's log could not be kept: {why}"),
+    };
+    crate::frame::emit::write_diagnostic(&Diagnostic::warning(&code::HOME_IO, cause));
 }
 
 fn warn(doc: &mut Value, printed: &mut Printed, json: bool, cause: String) {

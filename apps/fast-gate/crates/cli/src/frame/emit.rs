@@ -265,17 +265,30 @@ pub fn version(json: bool) -> Printed {
 /// panic. Any other write error exits 3 with a diagnostic on stderr. Nothing in the frame prints
 /// with `print!`, which panics on a closed pipe.
 pub fn write(printed: &Printed) -> u8 {
-    let out = write_all(&mut io::stdout().lock(), &printed.stdout);
-    let err = write_all(&mut io::stderr().lock(), &printed.stderr);
-    match out.and(err) {
+    match deliver(printed) {
         Ok(()) => printed.exit,
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => printed.exit,
-        Err(e) => {
-            let d = Diagnostic::error(&code::OUTPUT, format!("writing the output failed: {e}"));
-            let _ = io::stderr().write_all(render::text(&d).as_bytes());
+        Err(d) => {
+            write_diagnostic(&d);
             d.exit_code()
         }
     }
+}
+
+pub(super) fn deliver(printed: &Printed) -> Result<(), Diagnostic> {
+    let out = write_all(&mut io::stdout().lock(), &printed.stdout);
+    let err = write_all(&mut io::stderr().lock(), &printed.stderr);
+    match out.and(err) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(Diagnostic::error(
+            &code::OUTPUT,
+            format!("writing the output failed: {e}"),
+        )),
+    }
+}
+
+pub(super) fn write_diagnostic(diagnostic: &Diagnostic) {
+    let _ = io::stderr().write_all(render::text(diagnostic).as_bytes());
 }
 
 fn write_all(w: &mut impl Write, text: &str) -> io::Result<()> {

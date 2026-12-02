@@ -1,6 +1,6 @@
 //! The foreground frame and its signal watcher share one terminal result.
 
-use super::{Live, Mode, Stream};
+use super::{INTERRUPTED, Live, Mode, Stream};
 use crate::frame::emit::{self, Printed};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_process::process::owned::{self, StopReport};
@@ -10,7 +10,6 @@ use std::{
 };
 
 const INTERRUPT_OUTPUT_BUDGET: Duration = Duration::from_millis(500);
-const INTERRUPTED: u8 = 130;
 
 pub(in crate::frame) struct Foreground {
     pub live: Live,
@@ -49,7 +48,7 @@ impl Foreground {
             write_until(stream, printed, Instant::now() + INTERRUPT_OUTPUT_BUDGET);
             INTERRUPTED
         } else {
-            emit::write(&stream.finish(printed))
+            stream.finish(printed)
         };
         let _ = self.reported.send(());
         exit
@@ -100,10 +99,13 @@ fn write_until(stream: Stream, printed: Printed, deadline: Instant) {
     if writer
         .spawn(move || {
             if Instant::now() < deadline {
-                let printed = stream.finish(printed);
-                if Instant::now() < deadline {
-                    emit::write(&printed);
-                }
+                stream.finish_with(printed, |printed| {
+                    if Instant::now() < deadline {
+                        emit::deliver(printed)
+                    } else {
+                        Ok(())
+                    }
+                });
             }
             let _ = reported.send(());
         })

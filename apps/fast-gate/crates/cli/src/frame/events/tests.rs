@@ -8,6 +8,41 @@ fn says_green() -> Value {
     })
 }
 
+#[test]
+fn oversized_event_retains_the_refused_verdict() {
+    let dir = tempfile::tempdir().expect("a log folder");
+    let log = dir.path().join("run.log");
+    let stream = Stream::start(Mode::Events, 30);
+    stream.live.plan(Plan {
+        targets: Vec::new(),
+        header: "nothing".into(),
+        log: Some(Ok(LogPlace::named(&log))),
+        theme: None,
+    });
+    let mut doc = says_green();
+    doc["no_work"] = json!("every_change_ignored");
+    doc["oversized"] = json!("x".repeat(emit::JOB_REPORT_LIMIT + 64 * 1024));
+    let mut summary = Value::Null;
+    let exit = stream.finish_with(
+        Printed {
+            signal: None,
+            run_document: None,
+            stdout: doc.to_string(),
+            stderr: String::new(),
+            exit: 0,
+        },
+        |printed| {
+            summary = serde_json::from_str(&printed.stdout).expect("summary");
+            Ok(())
+        },
+    );
+    assert_eq!(exit, 3);
+    let bytes = std::fs::read(log.with_extension("report.json")).expect("saved report");
+    let report: Value = serde_json::from_slice(&bytes).expect("report JSON");
+    assert_eq!(report["exit_code"], summary["report"]["exit_code"]);
+    assert_eq!(report["verdict"]["state"], "could_not_run");
+}
+
 /// A run in `mode` whose document says green but whose process returns 3: the report the log
 /// keeps, and the printed document, say what the process returns.
 #[test]
@@ -29,18 +64,29 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
             theme: None,
         });
         let json = mode.json();
-        let printed = stream.finish(Printed {
-            signal: None,
-            run_document: (!json).then(says_green),
-            stdout: if json {
-                says_green().to_string()
-            } else {
-                String::new()
+        let exit = stream.finish_with(
+            Printed {
+                signal: None,
+                run_document: (!json).then(says_green),
+                stdout: if json {
+                    says_green().to_string()
+                } else {
+                    String::new()
+                },
+                stderr: String::new(),
+                exit: 3,
             },
-            stderr: String::new(),
-            exit: 3,
-        });
-        assert_eq!(printed.exit, 3, "{mode:?}");
+            |printed| {
+                if json {
+                    let doc: Value =
+                        serde_json::from_str(&printed.stdout).expect("a JSON document");
+                    assert_eq!(doc["ok"], false, "{mode:?}");
+                    assert_eq!(doc["exit_code"], 3, "{mode:?}");
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(exit, 3, "{mode:?}");
         let report = std::fs::read(dir.path().join("run.report.json")).expect("the report");
         let report: Value = serde_json::from_slice(&report).expect("JSON");
         let said = |doc: &Value| (doc["ok"].clone(), doc["exit_code"].clone());
@@ -49,10 +95,6 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
             (json!(false), json!(3)),
             "{mode:?}: {report}"
         );
-        if json {
-            let doc: Value = serde_json::from_str(&printed.stdout).expect("a JSON document");
-            assert_eq!(said(&doc), (json!(false), json!(3)), "{mode:?}: {doc}");
-        }
     }
 }
 

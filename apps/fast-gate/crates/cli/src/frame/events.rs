@@ -20,15 +20,17 @@ use crate::runview::{
     failures::{self, Failure},
     verdict::{self, Action},
 };
+use fast_gate_diag::{Diagnostic, codes::cli as code, render};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread::JoinHandle,
     time::Instant,
 };
-use wire::{base, json_document, print_summary, write_live};
+use wire::{base, json_document, write_live};
 
 const MAX_WAITS: usize = 64;
+const INTERRUPTED: u8 = 130;
 /// The lines waiting for the writer: every case of a busy run goes to the log, and a line that
 /// does not fit is dropped rather than holding the run.
 const QUEUED_LINES: usize = 1 << 16;
@@ -122,68 +124,77 @@ impl Stream {
         }
     }
 
-    pub fn finish(self, mut printed: Printed) -> Printed {
-        let mut doc = if self.live.mode.json() {
-            match serde_json::from_str(&printed.stdout) {
-                Ok(doc) => doc,
-                Err(_) => unreadable(&mut printed),
-            }
-        } else {
-            printed
-                .run_document
-                .take()
-                .unwrap_or_else(|| unreadable(&mut printed))
-        };
+    pub fn finish(self, printed: Printed) -> u8 {
+        self.finish_with(printed, emit::deliver)
+    }
+
+    fn finish_with(
+        mut self,
+        mut printed: Printed,
+        deliver: impl FnOnce(&Printed) -> Result<(), Diagnostic>,
+    ) -> u8 {
+        let mut doc = run_document(self.live.mode, &mut printed);
         if let Some(failure) = failures::first_reported(&doc) {
             self.live.failure(doc["run_id"].as_str(), None, failure);
         }
         let elapsed_ms = self.live.elapsed_ms();
-        self.live.announce_late();
-        // The end waits for room, because a dropped end would leave the writer waiting forever;
-        // the writer drains the queue even when its outputs stopped taking lines.
-        if let Some(output) = &self.live.output {
-            let _ = output.send(Line::End);
-        }
-        let written = self
-            .writer
-            .and_then(|writer| writer.join().ok())
-            .unwrap_or_default();
-        let mut state = self
-            .live
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let written = self.close_writer();
+        self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
+        finish_report(printed, doc, written.log, elapsed_ms, deliver)
+    }
+
+    fn prepare_report(
+        &self,
+        printed: &mut Printed,
+        doc: &mut Value,
+        written: &wire::Written,
+        elapsed_ms: u64,
+    ) {
+        let mut state = self.live.lock();
         verdict::add(
-            &mut printed,
-            &mut doc,
+            printed,
+            doc,
             elapsed_ms,
             state.first.as_ref(),
             self.live.max_output.saturating_sub(state.early_lines),
             self.live.mode,
         );
         if let Some(retention) = state.retention.take() {
-            retain(retention, &mut doc, &mut printed, self.live.mode);
+            retain(retention, doc, printed, self.live.mode);
         }
-        state.progress.describe(&mut doc, elapsed_ms);
-        agree_with_exit(&mut doc, printed.exit);
+        state.progress.describe(doc, elapsed_ms);
+        agree_with_exit(doc, printed.exit);
         let fault = written.log_fault.as_deref().or(state.progress.log_fault());
-        let kept = log::keep(
-            written.log,
-            fault.map(str::to_owned).as_deref(),
-            &mut doc,
-            &mut printed,
+        let log_path = log::describe(
+            written.log.as_ref(),
+            fault,
+            doc,
+            printed,
             self.live.mode.json(),
         );
+        let scheme = state.progress.scheme();
+        drop(state);
         match self.live.mode {
-            Mode::Events => print_summary(&mut printed, written.seq, elapsed_ms, doc),
-            Mode::Json => printed.stdout = json_document(&doc),
+            Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
+            Mode::Json => printed.stdout = json_document(doc),
             Mode::Quiet => {}
-            Mode::Text => log::name_in_text(&mut printed, &doc),
-            Mode::Live => live::end(&mut printed, &doc, state.progress.scheme(), kept.as_deref()),
-            Mode::Agent => agent::end(&mut printed, &doc, self.live.max_output, kept.as_deref()),
-            Mode::Headless => agent::silent(&mut printed, kept.as_deref()),
+            Mode::Text => log::name_in_text(printed, doc),
+            Mode::Live => live::end(printed, doc, scheme, log_path.as_deref()),
+            Mode::Agent => agent::end(printed, doc, self.live.max_output, log_path.as_deref()),
+            Mode::Headless => agent::silent(printed, log_path.as_deref()),
         }
-        printed
+    }
+
+    fn close_writer(&mut self) -> wire::Written {
+        self.live.announce_late();
+        // Wait for room to send the end even if the writer has stopped taking output.
+        if let Some(output) = &self.live.output {
+            let _ = output.send(Line::End);
+        }
+        self.writer
+            .take()
+            .and_then(|writer| writer.join().ok())
+            .unwrap_or_default()
     }
 }
 
@@ -293,6 +304,34 @@ impl Live {
     }
 }
 
+fn run_document(mode: Mode, printed: &mut Printed) -> Value {
+    let doc = if mode.json() {
+        serde_json::from_str(&printed.stdout).ok()
+    } else {
+        printed.run_document.take()
+    };
+    doc.unwrap_or_else(|| unreadable(printed))
+}
+
+fn finish_report(
+    mut printed: Printed,
+    mut doc: Value,
+    mut log: Option<log::LogFile>,
+    elapsed_ms: u64,
+    deliver: impl FnOnce(&Printed) -> Result<(), Diagnostic>,
+) -> u8 {
+    // Its exit is fixed, so keep the interrupt report even if the output blocks.
+    if printed.exit == INTERRUPTED {
+        log::keep(log.take(), &doc);
+    }
+    if let Err(fault) = deliver(&printed) {
+        refuse(&mut printed, &mut doc, elapsed_ms, &fault);
+        emit::write_diagnostic(&fault);
+    }
+    log::keep(log, &doc);
+    printed.exit
+}
+
 /// The document says what the process returns, whatever path built it, because it becomes the
 /// printed report, `report.json` and the log, and none may say green for a run that was not.
 fn agree_with_exit(doc: &mut Value, exit: u8) {
@@ -300,6 +339,35 @@ fn agree_with_exit(doc: &mut Value, exit: u8) {
         doc["ok"] = json!(exit == 0);
         doc["exit_code"] = json!(exit);
     }
+}
+
+fn event_summary(printed: &mut Printed, doc: &mut Value, seq: u64, elapsed_ms: u64) {
+    printed.stdout = match wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), doc) {
+        Ok(summary) => summary,
+        Err(_) => {
+            let fault =
+                Diagnostic::error(&code::OUTPUT, "the final event exceeds its report limit");
+            refuse(printed, doc, elapsed_ms, &fault);
+            let fallback = emit::failed(true, "run", &[fault], printed.exit);
+            let mut report = serde_json::from_str(&fallback.stdout).expect("a diagnostic envelope");
+            verdict::add(printed, &mut report, elapsed_ms, None, 0, Mode::Events);
+            wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), &report)
+                .expect("the refusal fits the event limit")
+        }
+    };
+    printed.stderr.clear();
+}
+
+fn refuse(printed: &mut Printed, doc: &mut Value, elapsed_ms: u64, fault: &Diagnostic) {
+    // An interruption owns its exit even when output cannot be delivered.
+    if printed.exit != INTERRUPTED {
+        printed.exit = fault.exit_code();
+    }
+    if let Some(diagnostics) = doc["diagnostics"].as_array_mut() {
+        diagnostics.push(json!(render::json(fault)));
+    }
+    verdict::add(printed, doc, elapsed_ms, None, 0, Mode::Json);
+    agree_with_exit(doc, printed.exit);
 }
 
 fn unreadable(printed: &mut Printed) -> Value {
