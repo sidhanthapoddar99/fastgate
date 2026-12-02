@@ -23,6 +23,56 @@ printf '%s %s\n' "$before" "$after" > shmem
 
 #[test]
 fn a_run_borrowing_a_lease_builds_on_disk_without_charging_build_shmem() {
+    let sample = disk_project();
+    let root = sample.dir.path();
+    let home = sample.home.path().join("fastgate");
+    let (mut cmd, _runtime) = fixture::command(root, &home);
+    let binary = env!("CARGO_BIN_EXE_fastgate");
+    let output = queue_exec(&mut cmd)
+        .args(["sh", "-ec", MEASURE, "nested", binary])
+        .output()
+        .expect("enclosing queue exec");
+    let log = queue_output(&output);
+    let inner = fs::read_to_string(root.join("nested.json")).unwrap_or_default();
+    assert_eq!(code(&output), 0, "{}\n{log}\n{inner}", stdout(&output));
+    assert_build_used_disk(root);
+}
+
+#[test]
+fn an_explicit_share_worker_builds_on_disk() {
+    let sample = disk_project();
+    let root = sample.dir.path();
+    let home = sample.home.path().join("fastgate");
+    let (mut cmd, _runtime) = fixture::command(root, &home);
+    let output = queue_exec(&mut cmd)
+        .args([
+            env!("CARGO_BIN_EXE_fastgate"),
+            "__run",
+            r#"["rust"]"#,
+            "run",
+            "rust",
+            "--no-cache",
+            "--json",
+        ])
+        .output()
+        .expect("explicit-share worker");
+    let log = queue_output(&output);
+    assert_eq!(code(&output), 0, "{}\n{log}", stdout(&output));
+    let packet: Value = serde_json::from_str(&log).expect("worker packet");
+    let target = &packet["document"]["targets"][0];
+    assert_eq!(target["tool"], "fastgate nextest 0.9.152", "{packet}");
+    assert_eq!(
+        target["build_placement_reason"], "checkout builds preserve memory in the enclosing grant",
+        "{target}"
+    );
+    assert!(
+        fs::read_to_string(root.join("built-at"))
+            .unwrap()
+            .contains("/target/fastgate-build-")
+    );
+}
+
+fn disk_project() -> Sample {
     let sample = project_at(Sample::on_disk(), "#[test] fn passes() {}\n");
     let root = sample.dir.path();
     fs::write(root.join("build.rs"), BUILD).expect("build script");
@@ -40,24 +90,19 @@ fn a_run_borrowing_a_lease_builds_on_disk_without_charging_build_shmem() {
         "[reserve]\ndisk-floor = '0KiB'\n[builds]\nram-budget = '1GiB'\n",
     )
     .expect("enable the RAM build cache");
+    sample
+}
 
-    let (mut cmd, _runtime) = fixture::command(root, &home);
-    let binary = env!("CARGO_BIN_EXE_fastgate");
-    let output = cmd
-        .env_remove("CARGO_TARGET_DIR")
+fn queue_exec(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    cmd.env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
         .env_remove("CARGO_BUILD_BUILD_DIR")
-        .args([
-            "queue", "exec", "--json", "--memory", "512MiB", "--", "sh", "-ec", MEASURE, "nested",
-            binary,
-        ])
-        .output()
-        .expect("enclosing queue exec");
+        .args(["queue", "exec", "--json", "--memory", "512MiB", "--"])
+}
+
+fn queue_output(output: &std::process::Output) -> String {
     let outer: Value = serde_json::from_slice(&output.stdout).expect("enclosing receipt");
-    let log = fs::read_to_string(outer["exec"]["output"].as_str().unwrap()).unwrap();
-    let inner = fs::read_to_string(root.join("nested.json")).unwrap_or_default();
-    assert_eq!(code(&output), 0, "{}\n{log}\n{inner}", stdout(&output));
-    assert_build_used_disk(root);
+    fs::read_to_string(outer["exec"]["output"].as_str().unwrap()).unwrap()
 }
 
 fn assert_build_used_disk(root: &Path) {

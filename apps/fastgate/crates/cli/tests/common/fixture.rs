@@ -175,6 +175,14 @@ fn write(base: &Path) -> PathBuf {
     if std::fs::read(&ready).is_ok_and(|bytes| bytes == b"ready\n") && initialized(&dir) {
         return dir;
     }
+    if let Err(error) = std::fs::remove_file(&ready)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        panic!(
+            "cannot remove the fixture readiness marker {}: {error}",
+            ready.display()
+        );
+    }
     write_and_commit(&dir);
     std::fs::write(ready, b"ready\n").expect("publish the committed fixture");
     dir
@@ -198,9 +206,7 @@ fn write_and_commit(dir: &Path) {
     if !dir.join(".git/HEAD").is_file() {
         super::git(dir, &["init", "-q", "-b", "main"]);
     }
-    let status = Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(dir)
+    let status = super::git_command(dir, &["status", "--porcelain"])
         .output()
         .expect("git runs");
     assert!(

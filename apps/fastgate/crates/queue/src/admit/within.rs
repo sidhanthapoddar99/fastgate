@@ -129,6 +129,12 @@ impl Lease {
         checkout_cap: Cap,
     ) -> fastgate_diag::Result<()> {
         let enclosing = &self.record().ticket;
+        let refusal = |reason| {
+            Diagnostic::error(&code::ASKS_MORE, format!("{reason} (lease {})", self.run()))
+        };
+        if checkout != enclosing.who.worktree {
+            return Err(refusal("a run cannot inherit a share across a checkout boundary").into());
+        }
         if project != enclosing.who.project {
             return Err(Diagnostic::error(
                 &code::NESTED_PROJECT_MISMATCH,
@@ -142,16 +148,14 @@ impl Lease {
             )
             .into());
         }
-        let reason = if checkout != enclosing.who.worktree {
-            "a run cannot inherit a share across a checkout boundary"
-        } else if enclosing.cap.strictest(cap) != enclosing.cap
+        if enclosing.cap.strictest(cap) != enclosing.cap
             || enclosing.checkout_cap.strictest(checkout_cap) != enclosing.checkout_cap
         {
-            "a run cannot inherit a lease that omits its configured share"
-        } else {
-            return Ok(());
-        };
-        Err(Diagnostic::error(&code::ASKS_MORE, format!("{reason} (lease {})", self.run())).into())
+            return Err(
+                refusal("a run cannot inherit a lease that omits its configured share").into(),
+            );
+        }
+        Ok(())
     }
 }
 

@@ -1086,6 +1086,15 @@ fn a_nested_run_names_the_project_mismatch_and_says_how_to_fix_it() {
 
 #[test]
 fn an_inner_exec_cannot_spend_an_enclosing_lease_in_another_checkout() {
+    assert_checkout_boundary("shared-name");
+}
+
+#[test]
+fn the_checkout_boundary_takes_priority_over_a_nested_project_mismatch() {
+    assert_checkout_boundary("different-name");
+}
+
+fn assert_checkout_boundary(inner_project: &str) {
     let s = sample();
     let root = s.dir.path();
     std::fs::create_dir(root.join("other")).expect("other checkout");
@@ -1097,7 +1106,7 @@ fn an_inner_exec_cannot_spend_an_enclosing_lease_in_another_checkout() {
     .expect("outer config");
     std::fs::write(
         root.join("other/fastgate.toml"),
-        "[project]\nid = \"shared-name\"\n[share]\ncpu = \"1\"\n",
+        format!("[project]\nid = '{inner_project}'\n[share]\ncpu = '1'\n"),
     )
     .expect("inner config");
     let output = s.run(&[
@@ -1126,6 +1135,8 @@ fn an_inner_exec_cannot_spend_an_enclosing_lease_in_another_checkout() {
         .expect("inner report");
     assert_eq!(code(&output), 1, "{doc:#}\n{log}");
     assert_eq!(doc["exec"]["exit_code"], 2, "{doc:#}\n{log}");
+    let inner: Value = serde_json::from_str(&log).expect("inner execution JSON");
+    assert_eq!(inner["diagnostics"][0]["code"], "FG8019", "{log}");
     assert!(log.contains("checkout boundary"), "{log}");
     assert!(!root.join("ran").exists());
 }

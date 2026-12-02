@@ -64,7 +64,7 @@ impl Reserved {
             .into());
         }
         // A supervisor can receive its own grant through the same inheritance handshake.
-        let borrowed = !worker || lease.is_child_allocation();
+        let borrowed = !worker || lease.is_child_allocation() || lease.is_explicit_share();
         Ok(Self { lease, slice, borrowed })
     }
 
