@@ -400,46 +400,20 @@ fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
 fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     let s = Sample::new();
     let bin = s.dir.path().join(".slow-git");
-    std::fs::create_dir(&bin).expect("mkdir");
-    let real = String::from_utf8(
-        Command::new("sh")
-            .args(["-c", "command -v git"])
-            .output()
-            .expect("sh")
-            .stdout,
-    )
-    .expect("UTF-8");
-    let stand_in = bin.join("git");
+    write_commit_probe(&bin);
     let entered = bin.join("commit-probe-entered");
     let work = s.dir.path().join("target-started");
     let overlap = bin.join("commit-probe-overlap");
-    // Give concurrent work longer than the fixture retirement grace to enter.
-    std::fs::write(
-        &stand_in,
-        format!(
-            r#"#!/bin/sh
-case "$*" in
-  *"rev-parse --verify --quiet HEAD"*)
-    : > "$FIXTURE_GIT_ENTERED"
-    if [ ! -e "$FIXTURE_GIT_WORK" ] &&
-       timeout 1s sh -c 'until [ -e "$FIXTURE_GIT_WORK" ]; do sleep 0.02; done'; then
-      : > "$FIXTURE_GIT_OVERLAP"
-    fi
-    ;;
-esac
-exec {} "$@"
-"#,
-            real.trim()
-        ),
-    )
-    .expect("write");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
     let config = s.dir.path().join("quick.toml");
     std::fs::write(
         &config,
-        "[target.e]\nrunner = \"command\"\ncommand = [\"touch\", \"target-started\"]\nbudget = \"1m\"\n",
+        r#"
+[target.e]
+runner = "command"
+command = ["sh", "-ec", ": > target-started; sleep 0.1"]
+budget = "1m"
+"#,
     )
     .expect("write");
     let out = s.run_env(
@@ -458,4 +432,41 @@ exec {} "$@"
     assert!(work.is_file(), "the target must run: {doc}");
     assert!(!overlap.is_file(), "Git ran beside the target: {doc}");
     assert_eq!(code(&out), 0, "fastgate's own git is no leftover: {doc}");
+}
+
+fn write_commit_probe(bin: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::create_dir(bin).expect("mkdir");
+    let real = String::from_utf8(
+        Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .expect("sh")
+            .stdout,
+    )
+    .expect("UTF-8");
+    let stand_in = bin.join("git");
+    // The probe must stay alive longer than the fixture's 500 ms retirement grace,
+    // even if the target already started before Git reached this invocation.
+    std::fs::write(
+        &stand_in,
+        format!(
+            r#"#!/bin/sh
+set -e
+case "$*" in
+  *"rev-parse --verify --quiet HEAD"*)
+    : > "$FIXTURE_GIT_ENTERED"
+    [ ! -e "$FIXTURE_GIT_WORK" ] || : > "$FIXTURE_GIT_OVERLAP"
+    sleep 1
+    [ ! -e "$FIXTURE_GIT_WORK" ] || : > "$FIXTURE_GIT_OVERLAP"
+    ;;
+esac
+exec {} "$@"
+"#,
+            real.trim()
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 }
