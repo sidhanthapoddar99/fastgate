@@ -10,14 +10,16 @@
 
 use crate::common;
 
-use crate::common::{Home, connect, wait_for};
+use crate::common::{Home, connect};
 use fastgate_db::server::Spec;
+use fastgate_db::test_fixture::{Starter, wait_until};
 use fastgate_db::wire::Conn;
 use fastgate_db::{Database, Hook, handout, ident, wrap};
+use fastgate_queue::machine::procs;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const IMAGE: &str = "postgres:19.0-alpine";
 
@@ -187,17 +189,19 @@ fn planned_names_do_not_authorize_cleanup(root: &Path) {
 fn a_running_test_holds_no_broker_connection(root: &Path) {
     let (marks, db) = scenario(root);
     let session = common::open(&db_dir(), &db).expect("opens");
-    std::fs::write(marks.join("hold"), "").expect("hold");
-    let run_file = session.opened.run_file.clone();
-    let case = std::thread::spawn(move || wrap::wrap(&run_file, &me().into(), &helper_args()));
-    wait_for(&marks.join("running"));
+    let wrapper = start_held_wrapper(&marks, &session.opened.run_file);
     let mut mgmt = Conn::connect(&session.file.target(0, ident::MANAGEMENT_DB)).expect("signs in");
     let rows = mgmt
         .query("SELECT count(*) FROM pg_stat_activity WHERE datname = 'fastgate' AND pid <> pg_backend_pid()")
         .expect("counted");
     std::fs::write(marks.join("release"), "").expect("release");
-    let ended = case.join().expect("joined").expect("the case ran");
-    assert_eq!(ended.status.code(), Some(0));
+    let ended = wrapper.finish();
+    assert_eq!(
+        ended.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ended.stderr)
+    );
     assert_eq!(
         rows[0][0].as_deref(),
         Some("0"),
@@ -356,23 +360,23 @@ fn closing_survives_an_unlink_failure_and_lost_reservation(root: &Path) {
 fn a_killed_wrapper_reads_as_could_not_run_and_its_copy_is_cleaned(root: &Path) {
     let (marks, db) = scenario(root);
     let session = common::open(&db_dir(), &db).expect("opens");
-    std::fs::write(marks.join("hold"), "").expect("hold");
-    let mut wrapper = std::process::Command::new(me())
-        .args(helper_args())
-        .env("FG_HELPER", "wrapper")
-        .env("FG_RUN_FILE", &session.opened.run_file)
-        .spawn()
-        .expect("a wrapper");
-    wait_for(&marks.join("running"));
-    wrapper.kill().expect("killed");
-    wrapper.wait().expect("reaped");
-    let test_pid = std::fs::read_to_string(marks.join("running")).expect("pid");
+    let mut wrapper = start_held_wrapper(&marks, &session.opened.run_file);
+    let test_pid = std::fs::read_to_string(marks.join("running"))
+        .expect("pid")
+        .parse()
+        .expect("numeric pid");
+    let test = procs::pin(test_pid).expect("pin the held test");
+    wrapper.child.kill().expect("killed");
+    wrapper.child.wait().expect("reaped");
     std::fs::write(marks.join("release"), "").expect("release");
-    let proc = PathBuf::from(format!("/proc/{}", test_pid.trim()));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while proc.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_until(
+        || {
+            procs::exited_within(&test, Duration::ZERO)
+                .unwrap()
+                .then_some(())
+        },
+        || format!("the held test {test_pid} did not exit after release"),
+    );
     let cases = session.file.cases_dir.clone();
     let failures = wrap::broker_failures(&cases);
     assert_eq!(failures.len(), 1, "{failures:?}");
@@ -388,6 +392,18 @@ fn a_killed_wrapper_reads_as_could_not_run_and_its_copy_is_cleaned(root: &Path) 
         "live_lifecycle::helper",
         "with the case from the lease"
     );
+}
+
+fn start_held_wrapper(marks: &Path, run_file: &Path) -> Starter {
+    std::fs::write(marks.join("hold"), "").expect("hold");
+    let mut command = std::process::Command::new(me());
+    command
+        .args(helper_args())
+        .env("FG_HELPER", "wrapper")
+        .env("FG_RUN_FILE", run_file);
+    let mut wrapper = Starter::spawn(&mut command, marks);
+    wrapper.wait_for(&marks.join("running"), "the wrapped case to register");
+    wrapper
 }
 
 fn a_filtered_hook_needs_the_case_name(root: &Path) {
@@ -477,8 +493,5 @@ fn build() {
 
 fn case() {
     let marks = PathBuf::from(std::env::var_os("FG_MARKS").expect("marks"));
-    if marks.join("hold").exists() {
-        std::fs::write(marks.join("running"), std::process::id().to_string()).expect("running");
-        wait_for(&marks.join("release"));
-    }
+    common::hold_case(&marks);
 }

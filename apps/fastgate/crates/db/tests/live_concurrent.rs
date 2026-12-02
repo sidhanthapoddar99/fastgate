@@ -13,6 +13,7 @@ use crate::common::{Home, connect, wait_for};
 use fastgate_db::control::Control;
 use fastgate_db::gc::Stop;
 use fastgate_db::server::Spec;
+use fastgate_db::test_fixture::{Starter, wait_until};
 use fastgate_db::{Capacity, Database, Session, SessionOptions, handout, ident, records, wrap};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -253,20 +254,17 @@ fn disconnect(client: &mut std::os::unix::net::UnixStream, path: &Path) {
     client
         .set_read_timeout(Some(Duration::from_millis(25)))
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(6);
-    loop {
-        let _wake_accept = UnixStream::connect(path).unwrap();
-        match client.read(&mut [0]) {
-            Ok(0) => return,
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                assert!(
-                    Instant::now() < deadline,
-                    "control did not retire the closed peer"
-                );
+    wait_until(
+        || {
+            let _wake_accept = UnixStream::connect(path).unwrap();
+            match client.read(&mut [0]) {
+                Ok(0) => Some(()),
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => None,
+                other => panic!("unexpected control reply after closing: {other:?}"),
             }
-            other => panic!("unexpected control reply after closing: {other:?}"),
-        }
-    }
+        },
+        || "control did not retire the closed peer".into(),
+    );
 }
 
 fn parked_worker_copy_yields_its_active_slot(root: &Path) {
@@ -498,7 +496,14 @@ fn a_partial_hook_cannot_block_control_close(root: &Path) {
     let control = fastgate_db::control::Control::start(&session.file).unwrap();
     let mut client = UnixStream::connect(control.path()).unwrap();
     writeln!(client, "{{\"operation\":\"copy\",\"case\":null}}").unwrap();
-    partial.recv_timeout(Duration::from_secs(10)).unwrap();
+    wait_until(
+        || match partial.try_recv() {
+            Ok(()) => Some(()),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(e) => panic!("could not run the hook fixture: {e}"),
+        },
+        || "the hook fixture did not send its partial reply".into(),
+    );
     let closing = Instant::now();
     control.close().unwrap();
     assert!(closing.elapsed() < Duration::from_secs(6));
@@ -804,7 +809,7 @@ fn unsized_copies_reserve_capacity_before_opening_connections(root: &Path) {
 fn two_runs_at_once_build_the_template_once(root: &Path) {
     let marks = home().marks();
     let db = database(root, &marks);
-    std::fs::write(marks.join("slow-build"), "").expect("slow");
+    std::fs::write(marks.join("hold-build"), "").expect("hold the template build");
     let open = || {
         let db = db.clone();
         std::thread::spawn(move || {
@@ -818,7 +823,30 @@ fn two_runs_at_once_build_the_template_once(root: &Path) {
             common::open_with(&home().db_dir(), &db, &options).expect("opens")
         })
     };
-    let (a, b) = (open(), open());
+    let a = open();
+    wait_until(
+        || {
+            assert!(
+                !a.is_finished(),
+                "the first template caller exited during setup"
+            );
+            marks.join("building").is_file().then_some(())
+        },
+        || "the first caller did not reach the template build".into(),
+    );
+    let b = open();
+    let store = common::queue_store(&home().db_dir());
+    wait_until(
+        || {
+            assert!(
+                !b.is_finished(),
+                "the second template caller exited during setup"
+            );
+            (store.scan().expect("scan the fixture queue").leases.len() == 2).then_some(())
+        },
+        || "the second caller did not reserve its database run".into(),
+    );
+    std::fs::write(marks.join("release-build"), "").expect("release the template build");
     let (a, b) = (a.join(), b.join());
     let (a, b) = (a.expect("first borrower"), b.expect("second borrower"));
     assert_eq!(a.opened.template, b.opened.template);
@@ -864,17 +892,17 @@ fn cases_at_once_each_get_a_copy_of_their_own(root: &Path) {
 fn a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root: &Path) {
     let marks = home().marks();
     std::fs::write(marks.join("hold"), "").expect("hold");
-    let mut session = std::process::Command::new(me())
+    let mut command = std::process::Command::new(me());
+    command
         .args(helper_args())
         .env("FG_HELPER", "session")
         .env("FG_ROOT", root)
         .env("FG_MARKS", &marks)
-        .env("FG_DB_DIR", home().db_dir())
-        .spawn()
-        .expect("a session");
-    wait_for(&marks.join("running"));
-    session.kill().expect("killed");
-    session.wait().expect("reaped");
+        .env("FG_DB_DIR", home().db_dir());
+    let mut session = Starter::spawn(&mut command, &marks);
+    session.wait_for(&marks.join("running"), "the wrapped case to start");
+    session.child.kill().expect("killed");
+    session.child.wait().expect("reaped");
     let run = std::fs::read_to_string(marks.join("run")).expect("the run");
     let day = Stop::IdleFor(Duration::from_secs(86_400));
     let report = common::collect(&home().db_dir(), day).expect("gc runs");
@@ -883,17 +911,15 @@ fn a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root: &Path) {
         "a run whose case still runs is kept: {report:?}"
     );
     std::fs::write(marks.join("release"), "").expect("release");
-    let deadline = Instant::now() + Duration::from_secs(60);
     let mut dropped = Vec::new();
-    loop {
-        let report = common::collect(&home().db_dir(), day).expect("gc runs");
-        dropped.extend(report.dropped_copies);
-        if report.forgotten_runs.contains(&run) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the run was never retired");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    wait_until(
+        || {
+            let report = common::collect(&home().db_dir(), day).expect("gc runs");
+            dropped.extend(report.dropped_copies);
+            report.forgotten_runs.contains(&run).then_some(())
+        },
+        || format!("the orphaned database run {run} did not retire"),
+    );
     assert!(
         dropped.is_empty(),
         "the wrapper dropped its own copy: {dropped:?}"
@@ -944,14 +970,14 @@ fn helper() {
     }
 }
 
-/// Builds the template; with `slow-build` in the marks folder it takes a second, so a second run
-/// arrives while it builds. Each build adds a line to `builds`.
+/// Builds the template, waiting for the other caller when the fixture asks to hold it.
 fn build() {
     let marks = PathBuf::from(var("FG_MARKS_BUILD"));
     let mut c = connect(&var("FASTGATE_DB_BASE_URL"));
     let schema = var("FASTGATE_DB_SCHEMAS");
-    if marks.join("slow-build").exists() {
-        std::thread::sleep(Duration::from_secs(1));
+    if marks.join("hold-build").is_file() {
+        std::fs::write(marks.join("building"), "").expect("signal template build");
+        wait_for(&marks.join("release-build"));
     }
     c.execute(&format!("CREATE TABLE {schema}.items (id int)"))
         .expect("built");
@@ -964,10 +990,7 @@ fn build() {
 /// folder, it says it runs and waits for `release`.
 fn case() {
     let marks = PathBuf::from(var("FG_MARKS"));
-    if marks.join("hold").exists() {
-        std::fs::write(marks.join("running"), std::process::id().to_string()).expect("running");
-        wait_for(&marks.join("release"));
-    }
+    common::hold_case(&marks);
     let schema = var("TEST_SCHEMA");
     let mut c = connect(&var("DATABASE_URL"));
     let rows = c
@@ -1008,18 +1031,24 @@ fn session() {
     std::fs::write(marks.join("cases"), cases).expect("cases");
     let env = s.env();
     let file = s.opened.run_file.clone();
+    let interrupt = fastgate_queue::launch::Interrupt::catch().expect("watch fixture interrupts");
     let fastgate_queue::Launch::Started(started) = s
         .lease()
-        .launch(&argv, |cmd| {
-            cmd.envs(env)
-                .env("FG_HELPER", "wrapper")
-                .env("FG_RUN_FILE", file);
-        })
+        .launch_observed(
+            &argv,
+            fastgate_queue::launch::StartWait::No,
+            &interrupt,
+            |cmd| {
+                cmd.envs(env)
+                    .env("FG_HELPER", "wrapper")
+                    .env("FG_RUN_FILE", file);
+            },
+        )
         .expect("queue starts the case")
     else {
         panic!("not started");
     };
-    let finished = started.wait().expect("ran");
+    let finished = started.wait_observed(&interrupt, |_| {}).expect("ran");
     let _ = s.close();
     let fastgate_queue::Ended::Exited(status) = finished.ended else {
         panic!("did not run");

@@ -22,12 +22,12 @@ wait_for finish
 "#,
     );
     let run = session.run();
-    let payload = pin_worker(&session);
-    let retiring = two_ready(&run).remove(0);
+    let payload = pin_worker(&mut session);
+    let retiring = two_ready(&mut session, &run).remove(0);
     session.release("begin");
     session.wait_for("drop-entered");
     assert_eq!(read_lease(&run, &retiring)["pool"], "retiring");
-    let ready = two_ready(&run);
+    let ready = two_ready(&mut session, &run);
     let lookalike = format!("fgc_{}_{:032x}", run.run, 0);
     run.management(0)
         .unwrap()
@@ -69,7 +69,7 @@ wait_for finish
     );
 }
 
-fn pin_worker(session: &Pooled) -> rustix::fd::OwnedFd {
+fn pin_worker(session: &mut Pooled) -> rustix::fd::OwnedFd {
     session.wait_for("worker-pid");
     let marker = std::fs::read_to_string(session.root.join("worker-pid")).unwrap();
     let (pid, birth) = marker.trim().split_once('\n').unwrap();

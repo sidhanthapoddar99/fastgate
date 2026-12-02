@@ -35,7 +35,7 @@ wait_for finish
     assert_eq!(run.ports.len(), 2);
     let mut used = Vec::new();
     for turn in 1..=8 {
-        let name = ready(&run);
+        let name = session.ready(&run);
         assert!(!used.contains(&name), "a used copy returned to the pool");
         let lease = read_lease(&run, &name);
         session.release(&format!("begin-{turn}"));
@@ -58,7 +58,7 @@ fn the_worker_drains_another_copy_after_an_ownership_refusal() {
     let (sample, _fixture) = database_sample();
     let mut session = Pooled::with_script(&sample, "2", "2", &[], "wait_for finish");
     let run = session.run();
-    let ready = two_ready(&run);
+    let ready = two_ready(&mut session, &run);
     let [refused, removable] = ready.as_slice() else {
         unreachable!("two ready copies")
     };
@@ -71,9 +71,9 @@ fn the_worker_drains_another_copy_after_an_ownership_refusal() {
         .unwrap();
     // Present a fenced retirement lease whose next real SQL proof must fail.
     set_pool_state(&run, refused, "retiring");
-    until(
-        || "the worker left the independent copy after the refusal".into(),
-        || !fastgate_db::lease::Lease::path(&run.cases_dir, removable).exists(),
+    session.starter().wait_for_state(
+        "the worker to remove the independent copy after the refusal",
+        || (!fastgate_db::lease::Lease::path(&run.cases_dir, removable).exists()).then_some(()),
     );
     assert!(!copy_present(&run, removable));
     assert!(!role_present(&run, removable));
@@ -93,7 +93,7 @@ fn a_full_retirement_budget_drops_the_next_copy_synchronously() {
     blocking_drop_hook(&sample);
     let mut session = Pooled::with_script(&sample, "2", "1", &[], HOLD_FIRST_DROP);
     let run = session.run();
-    let first = ready(&run);
+    let first = session.ready(&run);
     session.release("begin");
     session.wait_for("second-done");
     assert_eq!(read_lease(&run, &first)["pool"], "retiring");
@@ -127,7 +127,7 @@ wait_for finish
 "#,
     );
     let run = session.run();
-    let shared = ready(&run);
+    let shared = session.ready(&run);
     session.release("begin");
     session.wait_for("case-entered");
     let lease = pool_leases(&run)
@@ -159,16 +159,13 @@ wait_for finish
     expect_exit(session.finish(), 0);
 }
 
-fn two_ready(run: &RunFile) -> Vec<String> {
-    let mut names = Vec::new();
-    until(
-        || "the pool never published both ready copies".into(),
-        || {
-            names = ready_copies(run);
-            names.len() == 2
-        },
-    );
-    names
+fn two_ready(session: &mut Pooled, run: &RunFile) -> Vec<String> {
+    session
+        .starter()
+        .wait_for_state("the pool to publish both ready copies", || {
+            let names = ready_copies(run);
+            (names.len() == 2).then_some(names)
+        })
 }
 
 fn read_lease(run: &RunFile, name: &str) -> Value {
@@ -214,11 +211,7 @@ fn blocking_drop_hook(sample: &Sample) {
 set -eu
 test ! -e drop-entered || exit 0
 touch drop-entered
-for attempt in $(seq 1 1200); do
-    if test -e drop-release; then exit 0; fi
-    sleep .025
-done
-exit 4
+until test -e drop-release; do sleep .025; done
 "#,
     )
     .unwrap();

@@ -11,12 +11,10 @@ set -eu
 printf '%s' "$FASTGATE_DB_RUN_FILE" > run.pending
 mv run.pending run-file
 wait_for() {
-  for n in $(seq 1 1200); do
-    if [ -e "$1" ]; then return; fi
+  until [ -e "$1" ]; do
     if [ -e finish ]; then exit 0; fi
     sleep .025
   done
-  exit 4
 }
 "#;
 
@@ -33,7 +31,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
     append_hooks(&sample);
     let mut session = Pooled::start(&sample);
     let run = session.run();
-    let name = ready(&run);
+    let name = session.ready(&run);
     assert_eq!(ready_copies(&run), std::slice::from_ref(&name));
     assert_eq!(
         run.management(0)
@@ -46,10 +44,7 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
         vec![vec![Some("f".into()), Some("f".into())]],
     );
     session.release("begin");
-    until(
-        || "the pooled case did not finish".into(),
-        || session.root.join("case-done").exists(),
-    );
+    session.wait_for("case-done");
     assert_eq!(
         std::fs::read_to_string(session.root.join("case-copy")).unwrap(),
         name
@@ -59,20 +54,11 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
     let record = case_record(&run);
     assert_eq!(record["copy_timings"]["pool_hit"], true, "{record}");
     assert_eq!(record["drop_deferred"], true, "{record}");
-    until(
-        || "the copy did not retire while the session was still running".into(),
-        || !copy_present(&run, &name),
+    session.starter().wait_for_state(
+        "the copy to retire while the session is still running",
+        || (!copy_present(&run, &name)).then_some(()),
     );
-    assert!(
-        session
-            .child
-            .as_mut()
-            .unwrap()
-            .child
-            .try_wait()
-            .unwrap()
-            .is_none()
-    );
+    assert!(session.starter().child.try_wait().unwrap().is_none());
     session.release("finish");
     let output = session.finish();
     assert!(
@@ -88,7 +74,7 @@ fn ownership_mismatch_never_reaches_the_case_or_drops_the_copy() {
     let (sample, _fixture) = database_sample();
     let mut session = Pooled::start(&sample);
     let run = session.run();
-    let name = ready(&run);
+    let name = session.ready(&run);
     run.management(0)
         .unwrap()
         .execute(&format!(
@@ -173,39 +159,35 @@ impl Pooled {
 
     fn run(&mut self) -> RunFile {
         let pointer = self.root.join("run-file");
-        self.child
-            .as_mut()
-            .unwrap()
+        self.starter()
             .wait_for(&pointer, "the pooled session to publish its run file");
         RunFile::read(Path::new(&std::fs::read_to_string(pointer).unwrap())).unwrap()
+    }
+
+    fn starter(&mut self) -> &mut Starter {
+        self.child.as_mut().unwrap()
     }
 
     fn release(&self, mark: &str) {
         std::fs::write(self.root.join(mark), "").unwrap();
     }
 
-    fn wait_for(&self, mark: &str) {
-        until(
-            || format!("the pooled fixture never wrote {mark}"),
-            || self.root.join(mark).is_file(),
-        );
+    fn wait_for(&mut self, mark: &str) {
+        let path = self.root.join(mark);
+        self.starter()
+            .wait_for(&path, &format!("the pooled session to write {mark}"));
+    }
+
+    fn ready(&mut self, run: &RunFile) -> String {
+        self.starter()
+            .wait_for_state("the pool to publish a ready copy", || {
+                ready_copies(run).into_iter().next()
+            })
     }
 
     fn finish(mut self) -> Output {
         self.child.take().unwrap().finish()
     }
-}
-
-fn ready(run: &RunFile) -> String {
-    let mut name = None;
-    until(
-        || "the pool did not refill".into(),
-        || {
-            name = ready_copies(run).into_iter().next();
-            name.is_some()
-        },
-    );
-    name.unwrap()
 }
 
 fn ready_copies(run: &RunFile) -> Vec<String> {

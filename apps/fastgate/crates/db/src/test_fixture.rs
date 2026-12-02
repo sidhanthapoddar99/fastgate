@@ -10,12 +10,15 @@ use fastgate_diag::Result;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+mod starter;
 #[cfg(test)]
 mod tests;
 
+pub use starter::{Starter, wait_until};
+
 pub(crate) const LABEL: &str = "fastgate.db.fixture";
-pub const STARTUP_REPORT_ENV: &str = "FG_DB_FIXTURE_STARTUP_REPORT";
-pub const STARTUP_PREFIX: &str = "database fixture startup: ";
+const STARTUP_REPORT_ENV: &str = "FG_DB_FIXTURE_STARTUP_REPORT";
+const STARTUP_PREFIX: &str = "database fixture startup: ";
 const OWNER: &str = "owner.lock";
 const LAUNCH: &str = "launch.lock";
 const REGISTRY: &str = "registry.lock";

@@ -4,17 +4,13 @@
 //! own and stops its server at the end.
 
 use crate::common::Sample;
-use fastgate_db::test_fixture::Fixture;
+use fastgate_db::test_fixture::{Fixture, Starter, wait_until};
 use fastgate_queue::{RunId, Store, TreeState};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod pool;
-mod startup;
-
-use startup::Starter;
 
 const DATABASE: &str = r#"
 [share]
@@ -132,14 +128,6 @@ fn store(s: &Sample) -> Store {
         .expect("private queue")
 }
 
-fn until(stage: impl Fn() -> String, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready() {
-        assert!(Instant::now() < deadline, "{}", stage());
-        std::thread::sleep(Duration::from_millis(25));
-    }
-}
-
 fn collect(s: &Sample, host: &str) -> serde_json::Value {
     let out = s.run_env(&["db", "gc", "--stop", "--json"], &[("DOCKER_HOST", host)]);
     assert!(
@@ -167,22 +155,17 @@ fn a_killed_starter_leaves_template_setup_in_the_admitted_tree() {
         "touch setup.ready; until test -e setup.release; do sleep .05; done\n",
     )
     .unwrap();
-    let mut starter = sample
-        .command()
+    let mut command = sample.command();
+    command
         .env("DOCKER_HOST", &host)
-        .args(["db", "session", "d", "--", "true"])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    until(
-        || "setup did not start".into(),
-        || dir.join("setup.ready").is_file(),
-    );
+        .args(["db", "session", "d", "--", "true"]);
+    let mut starter = Starter::spawn(&mut command, dir);
+    starter.wait_for(&dir.join("setup.ready"), "the template setup to start");
     let queue = store(&sample);
     let scan = queue.scan().unwrap();
     let run = scan.leases[0].lease.run().clone();
-    starter.kill().unwrap();
-    starter.wait().unwrap();
+    starter.child.kill().unwrap();
+    starter.child.wait().unwrap();
     assert_eq!(queue.tree(&run).unwrap(), TreeState::Running);
     assert_eq!(
         collect(&sample, &host)["stopped_servers"],
@@ -217,34 +200,27 @@ fn a_wrappers_live_descendant_keeps_its_copy_until_the_run_retires() {
         touch wrapper.done
         until test -e borrower.done; do sleep .05; done
     "#;
-    let mut starter = sample
-        .command()
-        .env("DOCKER_HOST", &host)
-        .args([
-            "db",
-            "session",
-            "d",
-            "--",
-            "sh",
-            "-c",
-            script,
-            "sh",
-            env!("CARGO_BIN_EXE_fastgate"),
-        ])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    until(
-        || "wrapper did not return".into(),
-        || dir.join("wrapper.done").is_file(),
-    );
+    let mut command = sample.command();
+    command.env("DOCKER_HOST", &host).args([
+        "db",
+        "session",
+        "d",
+        "--",
+        "sh",
+        "-c",
+        script,
+        "sh",
+        env!("CARGO_BIN_EXE_fastgate"),
+    ]);
+    let mut starter = Starter::spawn(&mut command, dir);
+    starter.wait_for(&dir.join("wrapper.done"), "the case wrapper to return");
     let run_path = std::fs::read_to_string(dir.join("run-path")).unwrap();
     let run = fastgate_db::RunFile::read(Path::new(&run_path)).unwrap();
     let copy = std::fs::read_to_string(dir.join("copy-name")).unwrap();
     let lease = fastgate_db::lease::Lease::path(&run.cases_dir, &copy);
     assert!(lease.is_file(), "the live descendant retains its lease");
     std::fs::write(dir.join("borrower.release"), "").unwrap();
-    let _ = starter.wait().unwrap();
+    let _ = starter.finish();
     assert!(!lease.exists(), "the retired session collected the copy");
 }
 
@@ -323,7 +299,8 @@ fn a_panicking_borrower_fixture_reaps_its_starter_and_retires_its_scope() {
 }
 
 fn wait_for_retirement(queue: &Store, run: &RunId) {
-    until(
+    wait_until(
+        || (queue.settle_retained_tree(run).expect("tree") == TreeState::Exited).then_some(()),
         || {
             format!(
                 "run {run} never reached verified retirement: {:?}, {:?}",
@@ -331,7 +308,6 @@ fn wait_for_retirement(queue: &Store, run: &RunId) {
                 queue.launch_record(run)
             )
         },
-        || queue.settle_retained_tree(run).expect("tree") == TreeState::Exited,
     );
 }
 
@@ -351,19 +327,10 @@ fn expire_ordinary_retirement(queue: &Store, run: &RunId) {
     assert!(!retired.exists(), "the normal retirement archive expired");
 }
 
-fn tracked_run(path: &Path, child: &mut std::process::Child) -> RunId {
-    let log = path.with_file_name("parent.stderr");
-    until(
-        || format!("{} did not appear", path.display()),
-        || {
-            if let Some(status) = child.try_wait().expect("parent status") {
-                panic!(
-                    "parent exited with {status}: {}",
-                    std::fs::read_to_string(&log).unwrap_or_default()
-                );
-            }
-            path.exists()
-        },
+fn tracked_run(path: &Path, starter: &mut Starter) -> RunId {
+    starter.wait_for(
+        path,
+        &format!("the tracked database run to publish {}", path.display()),
     );
     let value = std::fs::read_to_string(path).expect("run ID");
     RunId::new(value.trim()).expect("tracked run ID")
@@ -387,8 +354,9 @@ fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one()
     let text = std::fs::read_to_string(&config).expect("configuration");
     std::fs::write(config, text.replace("512MiB", "2GiB")).expect("room for the parent");
     let parent = RunId::new("parent-db").expect("parent id");
-    let mut parent_process = s
-        .command()
+    let dir = s.dir.path();
+    let mut command = s.command();
+    command
         .env("DOCKER_HOST", &host)
         .args([
             "queue",
@@ -406,12 +374,8 @@ fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one()
             "sh",
             me,
         ])
-        .arg(s.dir.path())
-        .stdout(Stdio::null())
-        .stderr(std::fs::File::create(s.dir.path().join("parent.stderr")).expect("parent stderr"))
-        .spawn()
-        .expect("parent");
-    let dir = s.dir.path();
+        .arg(dir);
+    let mut parent_process = Starter::spawn(&mut command, dir);
     let first = tracked_run(&dir.join("run-1"), &mut parent_process);
     let queue = store(&s);
     assert_nested_charge(&queue, &parent, &first);
@@ -425,7 +389,7 @@ fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one()
     );
     assert_nested_charge(&queue, &parent, &second);
     queue.cancel(&parent).expect("cancel parent");
-    assert!(!parent_process.wait().expect("parent ends").success());
+    assert!(!parent_process.finish().status.success());
     assert_eq!(queue.tree(&second).expect("second tree"), TreeState::Exited);
     collect(&s, &host);
 }
