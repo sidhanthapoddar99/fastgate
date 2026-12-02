@@ -13,25 +13,25 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub enum Lookup {
+pub enum Lookup<T = String> {
     Miss(&'static str),
-    Hit(String),
-    Sample(String),
+    Hit(T),
+    Sample(T),
     Disabled,
 }
 
 /// The reuse decision and the generation observed while judging it.
-pub struct BoundLookup {
-    decision: Lookup,
+pub struct BoundLookup<T = String> {
+    decision: Lookup<T>,
     attempt: Option<Attempt>,
 }
 
-impl BoundLookup {
-    pub fn decision(self) -> Lookup {
+impl<T> BoundLookup<T> {
+    pub fn decision(self) -> Lookup<T> {
         self.decision
     }
 
-    pub fn into_attempt(self) -> Result<(Attempt, Lookup), &'static str> {
+    pub fn into_attempt(self) -> Result<(Attempt, Lookup<T>), &'static str> {
         match (self.attempt, self.decision) {
             (Some(attempt), decision) => Ok((attempt, decision)),
             (None, Lookup::Miss(why)) => Err(why),
@@ -81,13 +81,7 @@ impl Results {
                 return false;
             }
             let prior = self.with_memo(root, selector, saved);
-            if prior
-                .iter()
-                .zip(current)
-                .any(|(left, right)| !left.same_revision(right))
-            {
-                self.keep_memo(root, selector, current);
-            }
+            self.refresh_memo(root, selector, &prior, current);
             true
         })
     }
@@ -100,23 +94,37 @@ impl Results {
         sample: SampleRate,
         verify: impl FnOnce(Vec<InputStamp>) -> bool,
     ) -> BoundLookup {
-        let marker = self.disabled(target);
-        let candidate = if matches!(regular::open(&marker), Ok(None)) {
+        let candidate = if matches!(regular::open(&self.disabled(target)), Ok(None)) {
             verified_receipt(self.receipt(selector), root, verify)
         } else {
             Err("no previous pass for this command, tools and environment")
         };
+        self.bind_lookup(target, candidate, |receipt| {
+            if sample.choose() {
+                Lookup::Sample(receipt.run_id)
+            } else {
+                Lookup::Hit(receipt.run_id)
+            }
+        })
+    }
+
+    pub(super) fn bind_lookup<T>(
+        &self,
+        target: &str,
+        candidate: Result<Receipt, &'static str>,
+        decide: impl FnOnce(Receipt) -> Lookup<T>,
+    ) -> BoundLookup<T> {
+        let marker = self.disabled(target);
         let state = with_ordinary(
             &marker,
             FlockOperation::NonBlockingLockShared,
-            |locked_marker| {
+            |locked_marker| -> Result<_, Refusal> {
                 let reset = enabled_generation(locked_marker)?;
                 let decision = match candidate {
-                    Ok((_, saved)) if reset != saved => {
+                    Ok(receipt) if reset != receipt.reset => {
                         Lookup::Miss("the previous pass predates re-enabling this target")
                     }
-                    Ok((id, _)) if sample.choose() => Lookup::Sample(id),
-                    Ok((id, _)) => Lookup::Hit(id),
+                    Ok(receipt) => decide(receipt),
                     Err(why) => Lookup::Miss(why),
                 };
                 let attempt = Attempt {
@@ -132,8 +140,8 @@ impl Results {
         );
         match state {
             Ok(Ok(bound)) => bound,
-            Ok(Err(decision)) => BoundLookup {
-                decision,
+            Ok(Err(why)) => BoundLookup {
+                decision: why.lookup(),
                 attempt: None,
             },
             Err(_) => BoundLookup {
@@ -144,22 +152,22 @@ impl Results {
     }
 }
 
-fn verified_receipt(
+pub(super) fn verified_receipt(
     receipt: Option<Receipt>,
     root: &Path,
     verify: impl FnOnce(Vec<InputStamp>) -> bool,
-) -> Result<(String, Option<Vec<u8>>), &'static str> {
-    let receipt = receipt.ok_or("no previous pass for this command, tools and environment")?;
+) -> Result<Receipt, &'static str> {
+    let mut receipt = receipt.ok_or("no previous pass for this command, tools and environment")?;
     if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
         root.canonicalize()
             .ok()
             .is_none_or(|root| checkout_id(&root) != *producer)
-    }) || !artifact_inputs_match(root, receipt.artifacts)
-        || !verify(receipt.inputs)
+    }) || !artifact_inputs_match(root, std::mem::take(&mut receipt.artifacts))
+        || !verify(std::mem::take(&mut receipt.inputs))
     {
         return Err("a recorded input changed or could not be rechecked");
     }
-    Ok((receipt.run_id, receipt.reset))
+    Ok(receipt)
 }
 
 fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {
@@ -174,10 +182,24 @@ fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {
     .unwrap_or(false)
 }
 
-pub(super) fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Lookup> {
+pub(super) enum Refusal {
+    Miss(&'static str),
+    Disabled,
+}
+
+impl Refusal {
+    fn lookup<T>(self) -> Lookup<T> {
+        match self {
+            Self::Miss(why) => Lookup::Miss(why),
+            Self::Disabled => Lookup::Disabled,
+        }
+    }
+}
+
+pub(super) fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Refusal> {
     if !matches!(regular::open(marker), Ok(None)) {
-        return Err(Lookup::Disabled);
+        return Err(Refusal::Disabled);
     }
     reset_generation(marker)
-        .map_err(|_| Lookup::Miss("the target's reset record could not be read"))
+        .map_err(|_| Refusal::Miss("the target's reset record could not be read"))
 }

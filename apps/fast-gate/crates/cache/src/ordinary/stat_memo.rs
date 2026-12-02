@@ -31,6 +31,22 @@ impl Results {
         }
     }
 
+    pub(super) fn refresh_memo(
+        &self,
+        root: &Path,
+        selector: &str,
+        prior: &[InputStamp],
+        current: &[InputStamp],
+    ) {
+        if prior
+            .iter()
+            .zip(current)
+            .any(|(left, right)| !left.same_revision(right))
+        {
+            self.keep_memo(root, selector, current);
+        }
+    }
+
     pub(super) fn memo_path(&self, root: &Path, selector: &str) -> PathBuf {
         let mut hash = Sha256::new();
         feed(&mut hash, b"selector", selector.as_bytes());

@@ -22,8 +22,8 @@ pub const SPEC: Spec = Spec {
                 does: "Compare one whole mypy unit with its scoped daemon",
             },
             Example {
-                run: "fast-gate typecheck --changed main python-types --config fast-gate.toml --tier fast --budget 1m",
-                does: "Check one unit in full when there are changes since the merge base with main",
+                run: "fast-gate typecheck --no-cache --changed main python-types --config fast-gate.toml --tier fast --budget 1m",
+                does: "Run one unit fresh for changes since the merge base with main",
             },
         ],
         failing: &[Example {

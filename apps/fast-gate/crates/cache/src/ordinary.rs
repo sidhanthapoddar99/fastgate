@@ -18,12 +18,14 @@ use std::{
 };
 
 mod lookup;
+mod native;
 mod recipe;
 mod stat_memo;
 mod trace_history;
 
-use lookup::enabled_generation;
 pub use lookup::{BoundLookup, Lookup};
+use lookup::{Refusal, enabled_generation};
+pub use native::{NativeEvidence, NativePass, ResetToken};
 pub(crate) use trace_history::legacy_trace_lock;
 pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
 
@@ -74,12 +76,27 @@ struct Receipt {
     counts: Option<PassCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     artifact_checkout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coverage: Option<Coverage>,
+}
+
+#[derive(Default)]
+struct PassEvidence {
+    artifacts: Vec<InputStamp>,
+    counts: Option<PassCounts>,
+    coverage: Option<Coverage>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub struct PassCounts {
     pub passed: std::num::NonZeroUsize,
     pub skipped: usize,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub struct Coverage {
+    pub files: usize,
+    pub checked: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -184,9 +201,7 @@ impl Results {
     }
 
     fn receipt(&self, selector: &str) -> Option<Receipt> {
-        let receipt: Receipt = read(&self.entry(selector))?;
-        let age = SystemTime::now().duration_since(receipt.saved).ok()?;
-        (age <= MAX_AGE && receipt.selector == selector).then_some(receipt)
+        read::<Receipt>(&self.entry(selector)).filter(|receipt| receipt.fresh_for(selector))
     }
 
     pub fn begin(&self, target: &str) -> Result<Attempt, Unkeyable> {
@@ -208,7 +223,14 @@ impl Results {
         run_id: &str,
         inputs: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
-        self.write_pass(root, attempt, selector, run_id, inputs, (Vec::new(), None))
+        self.write_pass(
+            root,
+            attempt,
+            selector,
+            run_id,
+            inputs,
+            PassEvidence::default(),
+        )
     }
 
     pub fn remember_run(
@@ -227,7 +249,11 @@ impl Results {
             selector,
             run_id,
             inputs,
-            (artifacts, Some(counts)),
+            PassEvidence {
+                artifacts,
+                counts: Some(counts),
+                ..PassEvidence::default()
+            },
         )
     }
 
@@ -245,7 +271,7 @@ impl Results {
         selector: &str,
         run_id: &str,
         inputs: Vec<InputStamp>,
-        evidence: (Vec<InputStamp>, Option<PassCounts>),
+        evidence: PassEvidence,
     ) -> Result<(), Unkeyable> {
         attempt.check_store(self)?;
         if inputs.is_empty() {
@@ -258,7 +284,11 @@ impl Results {
                 .map(|input| input.relative_to(root).relative_to(&physical))
                 .collect()
         };
-        let (artifacts, counts) = evidence;
+        let PassEvidence {
+            artifacts,
+            counts,
+            coverage,
+        } = evidence;
         let inputs = relative(inputs);
         let artifacts = relative(artifacts);
         let artifact_checkout = artifacts
@@ -287,6 +317,7 @@ impl Results {
                     artifacts,
                     counts,
                     artifact_checkout,
+                    coverage,
                 },
             )
         })
@@ -320,14 +351,23 @@ impl Results {
     }
 }
 
+impl Receipt {
+    fn fresh_for(&self, selector: &str) -> bool {
+        self.selector == selector
+            && SystemTime::now()
+                .duration_since(self.saved)
+                .is_ok_and(|age| age <= MAX_AGE)
+    }
+}
+
 fn checkout_id(root: &Path) -> String {
     hex(&Sha256::digest(root.as_os_str().as_encoded_bytes()))
 }
 
 fn generation(marker: &Path) -> Result<Option<Vec<u8>>, Unkeyable> {
     enabled_generation(marker).map_err(|why| match why {
-        Lookup::Disabled => Unkeyable("the target's results cache is disabled".into()),
-        _ => Unkeyable("the target's reset record could not be read".into()),
+        Refusal::Disabled => Unkeyable("the target's results cache is disabled".into()),
+        Refusal::Miss(why) => Unkeyable(why.into()),
     })
 }
 

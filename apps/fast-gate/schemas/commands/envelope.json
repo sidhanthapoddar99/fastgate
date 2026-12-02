@@ -264,6 +264,18 @@
         "summary": { "$ref": "#/$defs/check-summary" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
+        "cache": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "decision", "why"],
+            "properties": {
+              "target": { "type": "string" },
+              "decision": { "enum": ["bypassed", "unkeyable", "hit", "miss"] },
+              "why": { "type": "string" }
+            }
+          }
+        },
         "lease": { "type": "string" },
         "threads": { "type": "integer", "minimum": 1 },
         "memory_bytes": { "type": "integer", "minimum": 0 }

@@ -49,13 +49,37 @@ pub(crate) fn map_paths(
                 .get(*name)
                 .is_some_and(|unit| unit.rung != Rung::Test)
         });
-    let plan = if checks {
-        fast_gate_select::select_checks(compiled, &changes)
-    } else {
-        fast_gate_select::select(compiled, &changes)
+    if checks {
+        let (paths, fallback) = check_paths(compiled, &changes)?;
+        return Ok(units
+            .iter()
+            .filter_map(|name| paths.get(*name))
+            .flatten()
+            .chain(&fallback)
+            .map(PathBuf::from)
+            .collect());
     }
-    .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
+    let plan = fast_gate_select::select(compiled, &changes)
+        .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
     Ok(paths_for(&plan, units))
+}
+
+pub(crate) type CheckPaths = (
+    std::collections::BTreeMap<String, BTreeSet<String>>,
+    BTreeSet<String>,
+);
+
+pub(crate) fn check_paths(compiled: &Compiled, changes: &Changes) -> Result<CheckPaths, Unkeyable> {
+    let mut plan = fast_gate_select::select_checks(compiled, changes)
+        .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
+    let inputs = fast_gate_select::check_input_paths(compiled, &mut plan);
+    let unowned = plan
+        .paths
+        .into_iter()
+        .filter(|path| path.fate == Fate::Unowned)
+        .map(|path| path.path)
+        .collect();
+    Ok((inputs, unowned))
 }
 
 fn paths_for(plan: &Plan, units: &BTreeSet<&str>) -> BTreeSet<PathBuf> {

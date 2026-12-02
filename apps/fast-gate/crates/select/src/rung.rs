@@ -16,6 +16,14 @@ use crate::select::split_covered;
 use fast_gate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Resolve declared reads and follows for every check, including units run only by name.
+pub fn check_input_paths(
+    compiled: &Compiled,
+    plan: &mut Plan,
+) -> BTreeMap<String, BTreeSet<String>> {
+    check_triggers(compiled, plan, Rung::Typecheck, &BTreeMap::new())
+}
+
 /// The plan of `rung` alone.
 pub fn for_rung(compiled: &Compiled, plan: Plan, rung: Rung) -> fast_gate_diag::Result<Plan> {
     for_rung_with_inputs(compiled, plan, rung, &[])

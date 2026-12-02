@@ -55,10 +55,30 @@ pub(super) fn run(
         .namespaces
         .imports(unit, &report.report.dependencies, place)?;
     watch.require(unit, ctx, &imports)?;
+    bind_cache_imports(ctx, place, &imports, &report.report.dependencies);
     let deps =
         inputs::diagnostic_paths(&report.report.dependencies, &report.report.findings, place)
             .map_err(|why| invoke::unreadable(unit, why))?;
     verified(unit, result, files, report, &deps)
+}
+
+fn bind_cache_imports(ctx: &Ctx<'_>, place: Place<'_>, files: &[String], reported: &[String]) {
+    let Some(runtime) = ctx.control.cache_runtime else {
+        return;
+    };
+    // Namespaces::imports has already verified local source-less namespaces. They
+    // are directories, so bind the actual local file imports and all external paths.
+    let external = reported
+        .iter()
+        .map(|path| crate::finding::lexical(&place.cwd.join(path)))
+        .filter(|path| !path.starts_with(place.root));
+    for path in files
+        .iter()
+        .map(|path| place.root.join(path))
+        .chain(external)
+    {
+        runtime.bind_mypy(place.root, &path);
+    }
 }
 
 /// The directories mypy may report as source-less namespace packages.

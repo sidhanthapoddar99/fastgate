@@ -11,6 +11,7 @@ pub(super) fn observe(
     inputs: &InputPaths,
     executable: &Path,
     cwd: &Path,
+    declared_cache: bool,
 ) -> io::Result<()> {
     let mut sites = BTreeSet::new();
     if let Some(environment) = executable
@@ -34,7 +35,7 @@ pub(super) fn observe(
         }
     }
     for site in sites {
-        observe_site(roots, &site)?;
+        observe_site(roots, &site, declared_cache)?;
     }
     Ok(())
 }
@@ -93,7 +94,7 @@ fn virtualenv(roots: &mut Roots, sites: &mut BTreeSet<PathBuf>, prefix: &Path) -
     Ok(())
 }
 
-fn observe_site(roots: &mut Roots, site: &Path) -> io::Result<()> {
+fn observe_site(roots: &mut Roots, site: &Path, declared_cache: bool) -> io::Result<()> {
     let Some(entries) = read_dir(site)? else {
         // Remember the missing name so a site directory added during startup cannot go unseen.
         return roots.import_path(site.to_owned());
@@ -106,13 +107,18 @@ fn observe_site(roots: &mut Roots, site: &Path) -> io::Result<()> {
                 .file_name()
                 .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
         {
-            observe_pth(roots, site, &path)?;
+            observe_pth(roots, site, &path, declared_cache)?;
         }
     }
     Ok(())
 }
 
-fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
+fn observe_pth(
+    roots: &mut Roots,
+    site: &Path,
+    path: &Path,
+    declared_cache: bool,
+) -> io::Result<()> {
     let physical = path.canonicalize()?;
     if fast_gate_observe::forbidden(&physical) {
         return Err(invalid());
@@ -132,11 +138,15 @@ fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
     }
     roots.entry(path.to_owned());
     for line in text.split(['\r', '\n']) {
-        if line.trim().is_empty()
-            || line.starts_with('#')
-            || line.starts_with("import ")
-            || line.starts_with("import\t")
-        {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with("import ") || line.starts_with("import\t") {
+            if declared_cache {
+                return Err(io::Error::other(
+                    "an executable Python .pth entry has unbound inputs",
+                ));
+            }
             continue;
         }
         roots.import_path(site.join(line.trim_end()))?;

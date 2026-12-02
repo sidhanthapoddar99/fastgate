@@ -6,6 +6,7 @@
 //! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
 
 mod count;
+mod native;
 mod read;
 mod recent;
 mod stats;
@@ -13,6 +14,7 @@ mod worktree;
 mod write;
 
 pub use count::last_case_count;
+pub use native::{native_p95, record_native};
 pub use read::{
     all_case_stats, case_history, case_stats, open_reader, open_reader_at, target_stats,
 };

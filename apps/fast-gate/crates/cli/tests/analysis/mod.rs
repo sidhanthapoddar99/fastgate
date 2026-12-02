@@ -3,6 +3,7 @@ mod check_tree;
 mod evidence;
 mod lint;
 mod lint_tests;
+mod native_cache;
 mod tracked_links;
 mod typecheck;
 mod unverified_inputs;

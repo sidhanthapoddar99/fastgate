@@ -1,16 +1,17 @@
 //! Run the selected checks inside the queue's owned process tree.
 
 pub(super) mod report;
+mod schedule;
 
 use super::super::queue;
 use super::probe::Observation;
-use super::{Kind, header, pick::Pick};
+use super::{Kind, cache, header, pick::Pick};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_git::Repo;
-use fast_gate_lint::{Control, Mode, ReportBudget, Tool, Unit, run_jobs};
+use fast_gate_lint::{Control, Mode, ReportBudget, Tool, Unit};
 use fast_gate_process::process::capture::{CompilerCpu, Session};
 use fast_gate_process::process::owned::WorkPhase;
 use fast_gate_queue::launch::{Interrupt, StartWait};
@@ -22,6 +23,7 @@ pub(super) use report::publish;
 const NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const NATIVE_FINDINGS: usize = 20_000;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     ctx: &Ctx<'_>,
     reference: &str,
@@ -30,6 +32,7 @@ pub(super) fn run(
     pick: &Pick,
     observed: &Observation,
     seal: &str,
+    cache_enabled: bool,
 ) -> Result<Outcome, Failure> {
     let home = fast_gate_home::Home::open(&fast_gate_home::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
@@ -39,9 +42,19 @@ pub(super) fn run(
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
-            Ok(check(ctx.json, reference, loaded, pick, observed, &lease)?
-                .diagnostics(loaded.warnings.iter().cloned())
-                .diagnostics(warnings))
+            let cache = cache::Cache::new(
+                loaded,
+                observed,
+                repo,
+                pick,
+                cache::open(&home, &project, cache_enabled),
+                lease.run().to_string(),
+            );
+            Ok(check(
+                ctx.json, reference, loaded, pick, observed, &lease, &home, &project, cache,
+            )?
+            .diagnostics(loaded.warnings.iter().cloned())
+            .diagnostics(warnings))
         }
         None if ctx.run_worker.is_some() => Err(fault(format!(
             "the {} worker has no verified lease",
@@ -86,11 +99,16 @@ pub(super) fn run(
                 .map(|job| job.limit)
                 .min()
                 .unwrap_or(fast_gate_config::DEFAULT_TIMEOUT);
-            let (report, receipt) = start(ctx, reference, pick, &queue, request, wait, seal)?;
+            let plan = [seal]
+                .into_iter()
+                .chain(cache_enabled.then_some(cache::ENABLED))
+                .collect::<Vec<_>>();
+            let (report, receipt) = start(ctx, reference, pick, &queue, request, wait, &plan)?;
             observed
                 .receipts
-                .add(receipt)
+                .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
+            observed.cache_records.replace(receipt.cache);
             Ok(report)
         }
     }
@@ -107,11 +125,12 @@ fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32)
             // These tools can use additional threads for file work.
             Tool::Oxlint | Tool::Oxfmt | Tool::Ruff => return u32::MAX,
         };
-        lanes = lanes.saturating_add(width);
+        lanes = lanes.max(width);
     }
     lanes.max(1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check(
     json: bool,
     reference: &str,
@@ -119,6 +138,9 @@ fn check(
     pick: &Pick,
     observed: &Observation,
     lease: &Lease,
+    home: &fast_gate_home::Home,
+    project: &fast_gate_home::ProjectId,
+    mut cache: cache::Cache<'_>,
 ) -> Result<Outcome, Failure> {
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
     let serial = pick.short_capture_batch();
@@ -157,26 +179,27 @@ fn check(
             inherit_affinity: lease.is_child_allocation(),
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
+            cache_runtime: None,
         },
     };
     observed
         .receipts
         .start_scan(&loaded.root, threads)
         .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
-    let mut results = Vec::new();
-    let mut skipped = Vec::new();
-    for (picked, result) in pick
-        .units
-        .iter()
-        .zip(run_jobs(&pick.jobs(loaded), ctx, threads))
-    {
-        match result {
-            Some(result) => results.push(result),
-            None => skipped.push(picked.name.clone()),
-        }
-    }
-    let report = super::outcome(json, reference, loaded, pick, &results, &skipped)
-        .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
+    let (results, skipped, warnings) =
+        schedule::run(&pick.jobs(loaded), ctx, home, project, &mut cache);
+    observed.cache_records.replace(cache.batch.records);
+    let report = super::outcome(
+        json,
+        reference,
+        loaded,
+        pick,
+        &results,
+        &skipped,
+        &cache.batch.notes,
+    )
+    .diagnostics(warnings)
+    .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
     let report = report
         .field("lease", lease.run().to_string())
         .field("threads", lease.threads())
@@ -191,8 +214,8 @@ fn start(
     queue: &Queue,
     mut request: Request,
     wait: std::time::Duration,
-    seal: &str,
-) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
+    plan: &[&str],
+) -> Result<(Outcome, report::Evidence), Failure> {
     let warnings = queue
         .fit_default_memory(&mut request)
         .map_err(queue_fault)?;
@@ -210,7 +233,7 @@ fn start(
     let mut stderr = report::Capture::new(report::LIMIT)?;
     let out = stdout.writer()?;
     let err = stderr.writer()?;
-    let args = crate::frame::worker_args(&[seal.to_owned()]).map_err(report_fault)?;
+    let args = crate::frame::worker_args(plan).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let finished = lease
         .launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {
@@ -297,13 +320,7 @@ fn relay(
                 kind.name()
             )));
         }
-        for warning in warnings {
-            let text = fast_gate_diag::render::text(warning);
-            if printed.stderr.len().saturating_add(text.len()) >= report::LIMIT {
-                return Err(report::too_large().into());
-            }
-            printed.stderr.push_str(&text);
-        }
+        append_text_warnings(&mut printed, warnings)?;
         return Ok(printed);
     }
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
@@ -319,23 +336,60 @@ fn relay(
             kind.name()
         )));
     }
+    append_json_warnings(&mut doc, &mut printed, warnings)?;
+    Ok(printed)
+}
+
+pub(super) fn warnings(
+    mut outcome: Outcome,
+    json: bool,
+    warnings: Vec<Diagnostic>,
+) -> Result<Outcome, Failure> {
+    if warnings.is_empty() {
+        return Ok(outcome);
+    }
+    let Some(printed) = outcome.supervised_output() else {
+        return Ok(outcome.diagnostics(warnings));
+    };
+    if json {
+        let mut doc = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
+        append_json_warnings(&mut doc, printed, &warnings)?;
+    } else {
+        append_text_warnings(printed, &warnings)?;
+    }
+    Ok(outcome)
+}
+
+fn append_text_warnings(printed: &mut Printed, warnings: &[Diagnostic]) -> Result<(), Failure> {
+    for warning in warnings {
+        let text = fast_gate_diag::render::text(warning);
+        if printed.stderr.len().saturating_add(text.len()) >= report::LIMIT {
+            return Err(report::too_large().into());
+        }
+        printed.stderr.push_str(&text);
+    }
+    Ok(())
+}
+
+fn append_json_warnings(
+    doc: &mut serde_json::Value,
+    printed: &mut Printed,
+    warnings: &[Diagnostic],
+) -> Result<(), Failure> {
     if !warnings.is_empty() {
-        let diagnostics = doc["diagnostics"].as_array_mut().ok_or_else(|| {
-            fault(format!(
-                "the {} worker's report has no diagnostics",
-                kind.name()
-            ))
-        })?;
+        let diagnostics = doc["diagnostics"]
+            .as_array_mut()
+            .ok_or_else(|| fault("the native check worker's report has no diagnostics"))?;
         for warning in warnings {
             diagnostics.push(
                 serde_json::to_value(fast_gate_diag::render::json(warning))
                     .map_err(report_fault)?,
             );
         }
-        printed.stdout = crate::frame::emit::bounded_json(&doc, report::LIMIT)
+        printed.stdout = crate::frame::emit::bounded_json(doc, report::LIMIT)
             .map_err(|_| report::too_large())?;
     }
-    Ok(printed)
+    Ok(())
 }
 
 fn queue_fault(d: Box<Diagnostic>) -> Failure {
@@ -383,7 +437,7 @@ mod width_tests {
             assert_eq!(nested_threads_max([&typescript], share), checkers);
             assert_eq!(
                 nested_threads_max([&typescript, &another, &python], share),
-                2 * checkers + 1
+                checkers
             );
         }
     }

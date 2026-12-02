@@ -313,6 +313,7 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
         artifacts: vec![],
         counts: None,
         artifact_checkout: None,
+        coverage: None,
     };
     fs::write(entry, serde_json::to_vec(&receipt).unwrap()).unwrap();
 

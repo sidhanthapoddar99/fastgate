@@ -53,6 +53,8 @@ pub struct Control<'a> {
     pub publication_baseline: Option<&'a CommandBaseline>,
     /// Native-only files discovered after the command baseline, held through publication.
     pub receipts: Option<&'a inputs::receipt::FileReceipts>,
+    /// A declared cache pass also accounts for runtime roots reported during the check.
+    pub cache_runtime: Option<&'a RuntimeCheck<'a>>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.
@@ -408,9 +410,74 @@ pub fn publication_inputs(
     root: &Path,
     files: &[String],
 ) -> invoke::Result<BTreeSet<String>> {
+    publication_watch(unit, root, files).map(|watch| watch.names)
+}
+
+/// Files the native checker can see beyond its declared Git inputs.
+#[derive(PartialEq, Eq)]
+pub struct CacheWatch {
+    pub paths: BTreeSet<String>,
+    pub configs: BTreeSet<String>,
+}
+
+/// The command's stability watch and the unit-local files to add to its declared cache receipt.
+pub fn cache_watch(
+    unit: &Unit,
+    root: &Path,
+    files: &[String],
+) -> invoke::Result<(BTreeSet<String>, CacheWatch)> {
+    let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
+    let watch = publication_watch(&unit, root, files)?;
+    let local = if unit.tool == Tool::Tsc {
+        watch
+            .configs
+            .iter()
+            .cloned()
+            .chain(
+                watch
+                    .candidates
+                    .into_iter()
+                    .filter(|name| unit.from_root(name).is_some()),
+            )
+            .collect()
+    } else {
+        watch.names.clone()
+    };
+    Ok((
+        watch.names,
+        CacheWatch {
+            paths: local,
+            configs: watch.configs,
+        },
+    ))
+}
+
+fn publication_watch(unit: &Unit, root: &Path, files: &[String]) -> invoke::Result<WatchPaths> {
     let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
     let paths = inputs::paths(&unit, root, files).map_err(|why| invoke::unreadable(&unit, &why))?;
-    Ok(WatchPaths::of(&unit, root, &paths)?.names)
+    WatchPaths::of(&unit, root, &paths)
+}
+
+pub use launch::{CacheLaunch, RuntimeCheck, cache_launch};
+
+/// Check the installed version under the same lease and launch guard used by a full check.
+pub fn cache_version(unit: &Unit, ctx: Ctx<'_>) -> invoke::Result<String> {
+    let unit = normalized(unit, ctx.root).map_err(|why| invoke::unreadable(unit, &why))?;
+    let launch = launch::Inputs::take(&unit, &ctx)?;
+    let watch = Watch::default();
+    let guard = launch::guard(&launch, &unit, &ctx, &watch);
+    let version = invoke::version(
+        &unit,
+        &Ctx {
+            control: Control {
+                before_child: Some(&guard),
+                ..ctx.control
+            },
+            ..ctx
+        },
+    );
+    drop(guard);
+    launch.finish(&unit, &ctx).and(version)
 }
 
 /// `Err` when a check's inputs changed while the tool ran. A fix changes them on purpose.

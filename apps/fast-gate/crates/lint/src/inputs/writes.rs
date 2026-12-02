@@ -16,6 +16,23 @@ pub(crate) fn check_mypy(
     cwd: &Path,
     configs: &BTreeSet<String>,
 ) -> Result<BTreeSet<PathBuf>, MypyFault> {
+    mypy_paths(root, cwd, configs, false)
+}
+
+pub(crate) fn cache_mypy(
+    root: &Path,
+    cwd: &Path,
+    configs: &BTreeSet<String>,
+) -> Result<BTreeSet<PathBuf>, MypyFault> {
+    mypy_paths(root, cwd, configs, true)
+}
+
+fn mypy_paths(
+    root: &Path,
+    cwd: &Path,
+    configs: &BTreeSet<String>,
+    cache: bool,
+) -> Result<BTreeSet<PathBuf>, MypyFault> {
     let mut paths = BTreeSet::new();
     for config in configs {
         let path = root.join(config);
@@ -26,9 +43,9 @@ pub(crate) fn check_mypy(
         let text = std::str::from_utf8(&bytes).map_err(|_| unreadable())?;
         let values = if path.extension().is_some_and(|ext| ext == "toml") {
             let table = toml::from_str::<toml::Table>(text).map_err(|_| unreadable())?;
-            toml_paths(config, &table)?
+            toml_paths(config, &table, cache)?
         } else {
-            inspect(config, ini_keys(text))?;
+            inspect(config, ini_keys(text), cache)?;
             ini_paths(text)
         };
         for value in values {
@@ -38,7 +55,7 @@ pub(crate) fn check_mypy(
     Ok(paths)
 }
 
-fn toml_paths(config: &str, table: &toml::Table) -> Result<Vec<String>, MypyFault> {
+fn toml_paths(config: &str, table: &toml::Table, cache: bool) -> Result<Vec<String>, MypyFault> {
     let Some(mypy) = table
         .get("tool")
         .and_then(|t| t.get("mypy"))
@@ -46,7 +63,7 @@ fn toml_paths(config: &str, table: &toml::Table) -> Result<Vec<String>, MypyFaul
     else {
         return Ok(Vec::new());
     };
-    inspect(config, mypy.keys().map(String::as_str))?;
+    inspect(config, mypy.keys().map(String::as_str), cache)?;
     let Some(value) = mypy.get("mypy_path") else {
         return Ok(Vec::new());
     };
@@ -64,8 +81,21 @@ fn toml_paths(config: &str, table: &toml::Table) -> Result<Vec<String>, MypyFaul
         .ok_or_else(|| MypyFault::Unverified(format!("`{config}` has an unreadable mypy_path")))
 }
 
-fn inspect<'a>(config: &str, keys: impl IntoIterator<Item = &'a str>) -> Result<(), MypyFault> {
+fn inspect<'a>(
+    config: &str,
+    keys: impl IntoIterator<Item = &'a str>,
+    cache: bool,
+) -> Result<(), MypyFault> {
     for key in keys {
+        if cache
+            && ["python_executable", "custom_typeshed_dir"]
+                .iter()
+                .any(|known| key.eq_ignore_ascii_case(known))
+        {
+            return Err(MypyFault::Unverified(
+                "a custom mypy interpreter or typeshed needs a fresh check".into(),
+            ));
+        }
         if key.eq_ignore_ascii_case("plugins") {
             return Err(MypyFault::Unverified(format!(
                 "`{config}` configures mypy plugins whose runtime inputs cannot be verified"

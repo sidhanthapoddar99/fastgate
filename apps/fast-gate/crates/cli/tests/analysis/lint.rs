@@ -67,6 +67,27 @@ reads = ["app/*.py"]
 }
 
 #[test]
+fn lint_runs_again_even_with_a_declared_cache_setting() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let config = root.join("fast-gate.toml");
+    let text = fs::read_to_string(&config).unwrap() + "cache-inputs = \"declared\"\n";
+    fs::write(config, text).unwrap();
+    fs::write(root.join("app/b.py"), "clean\n").unwrap();
+    let run = || {
+        let (doc, output) = sample.json(&["lint", "python"]);
+        assert_eq!(code(&output), 0, "{doc}");
+        assert_eq!(doc["cache"], serde_json::json!([]));
+        fs::read_to_string(root.join(".git/calls.log"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let first = run();
+    assert!(run() > first);
+}
+
+#[test]
 fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
     use common::interrupt::{RefusedStop, interrupt_when_ready};
 

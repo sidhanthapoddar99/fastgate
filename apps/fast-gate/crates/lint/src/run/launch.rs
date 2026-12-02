@@ -1,7 +1,9 @@
 //! Observe executable resolution for the fresh version probe and for each native invocation.
 
+mod cache;
 mod package;
 mod python;
+pub use cache::{CacheLaunch, RuntimeCheck, cache_launch};
 
 use super::{Ctx, Watch, invoke};
 use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
@@ -21,7 +23,7 @@ pub(super) struct Inputs {
 
 impl Inputs {
     pub(super) fn take(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Self> {
-        let entries = Entries::resolve(unit, ctx).map_err(|_| {
+        let entries = Entries::resolve(unit, ctx.root).map_err(|_| {
             invoke::error(
                 &code::TOOL_MISSING,
                 format!(
@@ -56,7 +58,7 @@ impl Inputs {
     }
 
     fn verify(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
-        if self.entries != Entries::resolve(unit, ctx).map_err(|_| changed(unit))?
+        if self.entries != Entries::resolve(unit, ctx.root).map_err(|_| changed(unit))?
             || self.receipt.verify().is_err()
         {
             return Err(changed(unit));
@@ -181,7 +183,7 @@ impl InputPaths {
             roots.anchor(PathBuf::from(file));
         }
         if unit.tool == crate::Tool::Mypy {
-            python::observe(&mut roots, self, &entries.tool, cwd)?;
+            python::observe(&mut roots, self, &entries.tool, cwd, false)?;
         }
         Ok(roots)
     }
@@ -194,8 +196,8 @@ struct Entries {
 }
 
 impl Entries {
-    fn resolve(unit: &Unit, ctx: &Ctx<'_>) -> io::Result<Self> {
-        let cwd = unit.cwd(ctx.root);
+    fn resolve(unit: &Unit, root: &Path) -> io::Result<Self> {
+        let cwd = unit.cwd(root);
         let launcher = unit
             .launcher
             .first()
@@ -216,7 +218,7 @@ impl Entries {
             };
             directory.and_then(|dir| {
                 cwd.ancestors()
-                    .take_while(|p| p.starts_with(ctx.root))
+                    .take_while(|p| p.starts_with(root))
                     .map(|at| at.join(dir).join(name))
                     .find(|p| p.is_file())
             })
