@@ -32,7 +32,7 @@ impl Queue {
             req.class,
             req.cap.strictest(req.checkout_cap),
         );
-        let threads = threads.min(self.own_threads(&machine)?);
+        let mut threads = threads.min(self.own_threads(&machine)?);
         let slice = self.choose_slice(&req.run)?;
         let mut tightest = None;
         for dir in self.bounds(slice.as_ref())? {
@@ -42,6 +42,10 @@ impl Queue {
                 maximum = ancestor_job_budget(max);
                 tightest = Some(dir);
             }
+        }
+        if let Some(parent) = &self.parent {
+            threads = threads.min(parent.grant.threads);
+            maximum = maximum.min(parent.grant.memory);
         }
         Ok((threads, maximum, tightest))
     }
@@ -138,6 +142,32 @@ mod tests {
             checkout_cap: Cap::default(),
         };
         (q, req)
+    }
+
+    #[test]
+    fn stable_capacity_cannot_exceed_the_delegated_grant() {
+        use super::super::child::Parent;
+        use crate::model::{Grant, Registration};
+
+        let dir = tempfile::tempdir().expect("temp");
+        let (mut queue, request) = fixture(dir.path(), GIB);
+        let (threads, memory) = queue.stable_capacity(&request).unwrap();
+        assert!(threads > 1 && memory > GIB);
+        queue.parent = Some(Parent {
+            registration: Registration {
+                run: RunId::new("parent").unwrap(),
+                seq: 1,
+                ledger_root: None,
+            },
+            grant: Grant {
+                threads: 1,
+                memory: GIB,
+                at_ms: 0,
+                order: None,
+            },
+            dir: dir.path().to_path_buf(),
+        });
+        assert_eq!(queue.stable_capacity(&request).unwrap(), (1, GIB));
     }
 
     #[test]

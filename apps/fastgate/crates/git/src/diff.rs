@@ -4,6 +4,26 @@ use crate::run::{fail, path_string};
 use fastgate_diag::{Diagnostic, Result, codes::git};
 use std::collections::BTreeSet;
 
+impl crate::Repo {
+    /// Index entries with their modes, object IDs, stages and visibility flags.
+    /// Git's stat cache may be refreshed without changing any of these fields.
+    pub fn index_entries(&self) -> Result<Vec<u8>> {
+        Ok(self
+            .git(
+                &[
+                    "-c",
+                    "core.sparseCheckout=false",
+                    "ls-files",
+                    "--stage",
+                    "-v",
+                    "-z",
+                ],
+                &[],
+            )?
+            .stdout)
+    }
+}
+
 pub struct Change {
     pub path: String,
     pub symlink: bool,

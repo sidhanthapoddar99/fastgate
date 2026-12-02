@@ -42,16 +42,17 @@ pub(super) fn run(
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
-            let cache = cache::Cache::new(
+            Ok(check(
+                ctx.json,
+                reference,
                 loaded,
-                observed,
                 repo,
                 pick,
-                cache::open(&home, &project, cache_enabled),
-                lease.run().to_string(),
-            );
-            Ok(check(
-                ctx.json, reference, loaded, pick, observed, &lease, &home, &project, cache,
+                observed,
+                &lease,
+                &home,
+                &project,
+                cache_enabled,
             )?
             .diagnostics(loaded.warnings.iter().cloned())
             .diagnostics(warnings))
@@ -131,17 +132,26 @@ fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check(
+pub(super) fn check(
     json: bool,
     reference: &str,
     loaded: &Loaded,
+    repo: &Repo,
     pick: &Pick,
     observed: &Observation,
     lease: &Lease,
     home: &fastgate_home::Home,
     project: &fastgate_home::ProjectId,
-    mut cache: cache::Cache<'_>,
+    cache_enabled: bool,
 ) -> Result<Outcome, Failure> {
+    let mut cache = cache::Cache::new(
+        loaded,
+        observed,
+        repo,
+        pick,
+        cache::open(home, project, cache_enabled),
+        lease.run().to_string(),
+    );
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
     let serial = pick.short_capture_batch();
     let session = if serial {

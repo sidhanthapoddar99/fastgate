@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(PartialEq, Eq, Serialize)]
-pub(super) struct Pick {
+pub(in crate::commands) struct Pick {
     pub kind: Kind,
     pub base: String,
     pub paths: BTreeSet<String>,
@@ -24,7 +24,7 @@ pub(super) struct Pick {
     pub tracked: Vec<String>,
     pub configuration: BTreeSet<String>,
     outside: Vec<String>,
-    pub units: Vec<UnitPick>,
+    pub(super) units: Vec<UnitPick>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -50,12 +50,12 @@ impl UnitPick {
     }
 }
 
-pub(super) fn pick(
+pub(in crate::commands) fn pick(
     kind: Kind,
     loaded: &Loaded,
     repo: &Repo,
-    changed: Changed,
-    inventory: Inventory,
+    changed: &Changed,
+    inventory: &Inventory,
     target: Option<&str>,
 ) -> Result<Pick, Failure> {
     let mut project_files = if changed.paths.is_empty() && changed.outside.is_empty() {
@@ -63,7 +63,7 @@ pub(super) fn pick(
     } else {
         inventory.present(repo)?
     };
-    let configs = changed_configs(kind, loaded, repo, &changed, &project_files)?;
+    let configs = changed_configs(kind, loaded, repo, changed, &project_files)?;
     let changes = Changes {
         paths: changed.paths.clone(),
         outside: changed.outside.clone(),
@@ -102,21 +102,88 @@ pub(super) fn pick(
     let tracked = if units.is_empty() {
         Vec::new()
     } else {
-        inventory.tracked
+        inventory.tracked.clone()
     };
     Ok(Pick {
         kind,
-        base: changed.base,
-        paths: changed.paths.into_iter().collect(),
+        base: changed.base.clone(),
+        paths: changed.paths.iter().cloned().collect(),
         files: project_files,
         tracked,
         configuration: configs.watched,
-        outside: changed.outside,
+        outside: changed.outside.clone(),
         units,
     })
 }
 
+pub(in crate::commands) fn full(
+    kind: Kind,
+    loaded: &Loaded,
+    files: &[String],
+    tracked: &[String],
+) -> Result<Pick, Failure> {
+    let units = loaded
+        .config
+        .model
+        .targets
+        .iter()
+        .filter(|(_, target)| {
+            kind.rungs().contains(&target.rung)
+                && target.selection != fastgate_select::SelectionKind::OptIn
+        })
+        .map(|(name, _)| {
+            if loaded.config.checks.contains_key(name) {
+                Ok(UnitPick::new(name.clone(), true))
+            } else {
+                Err(failure(format!(
+                    "selected target `{name}` has no native {} runner",
+                    kind.label()
+                )))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if units.is_empty() {
+        return Err(failure(format!(
+            "the config declares no native {} unit for the gate",
+            kind.label()
+        )));
+    }
+    Ok(Pick {
+        kind,
+        base: String::new(),
+        paths: BTreeSet::new(),
+        files: files.to_vec(),
+        tracked: tracked.to_vec(),
+        configuration: watched_configs(loaded),
+        outside: Vec::new(),
+        units,
+    })
+}
+
+pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
+    if loaded.config.checks.keys().any(|name| {
+        on_rung(kind, loaded, name)
+            && loaded.config.model.targets[name].selection != fastgate_select::SelectionKind::OptIn
+    }) {
+        Ok(())
+    } else {
+        Err(failure(format!(
+            "the config declares no default or affected {} unit",
+            kind.label()
+        )))
+    }
+}
+
 impl Pick {
+    pub(in crate::commands) fn no_work(&self, loaded: &Loaded) -> bool {
+        self.units.is_empty()
+            || (self.paths.is_empty()
+                && self
+                    .jobs(loaded)
+                    .iter()
+                    .all(|job| matches!(job.scope, Scope::Changed(_))))
+    }
+
     pub(super) fn short_capture_batch(&self) -> bool {
         self.paths.len() == 1
             && self.outside.is_empty()
@@ -346,13 +413,8 @@ fn changed_configs(
                 .map(|path| repo.top.join(path).display().to_string()),
         )
         .collect();
-    let extra = loaded.file.with_file_name(EXTRA_FILE);
     let mut inputs = ConfigInputs {
-        watched: [&loaded.file, &extra]
-            .into_iter()
-            .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
-            .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
-            .collect(),
+        watched: watched_configs(loaded),
         ..ConfigInputs::default()
     };
     if paths.is_empty() {
@@ -384,6 +446,15 @@ fn changed_configs(
         }
     }
     Ok(inputs)
+}
+
+fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
+    let extra = loaded.file.with_file_name(EXTRA_FILE);
+    [&loaded.file, &extra]
+        .into_iter()
+        .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
+        .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
+        .collect()
 }
 
 fn native_configs(

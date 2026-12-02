@@ -129,14 +129,15 @@ fn examples(c: &Value, key: &str) -> Vec<(String, String)> {
 fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
     let sample = Sample::new();
     let checks = native_check_sample();
+    let gate = crate::analysis::gate::fixture();
     let catalog = common::catalog();
     let help = validator(&bundled("help.json"));
     for c in catalog["commands"].as_array().expect("commands") {
         let path = c["path"].as_str().expect("path");
-        let sample = if matches!(path, "lint" | "typecheck") {
-            &checks
-        } else {
-            &sample
+        let sample = match path {
+            "lint" | "typecheck" => &checks,
+            "gate" => &gate,
+            _ => &sample,
         };
         let schema = if c["has_schema"].as_bool().unwrap_or(false) {
             let words: Vec<&str> = path.split(' ').collect();
@@ -169,6 +170,9 @@ fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
         }
         let all = examples(c, "examples").into_iter().map(|e| (e, false));
         for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
+            if path == "gate" && !fails && common::guard_off() {
+                continue;
+            }
             let exit = promised(&does, fails);
             let write_sample = (path == "init" && !fails).then(init_sample);
             let text_sample = write_sample.as_ref().unwrap_or(sample);

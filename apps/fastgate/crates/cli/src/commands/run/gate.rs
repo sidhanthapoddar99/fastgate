@@ -1,0 +1,145 @@
+//! Use the ordinary test coordinator inside the ladder's machine grant.
+
+use super::{cache, machine};
+use crate::commands::gate::Lane;
+use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::runview::Picked;
+use clap::ArgMatches;
+use fastgate_config::Loaded;
+use fastgate_home::{Home, ProjectId};
+use fastgate_queue::{Lease, Queue, Request, RunId};
+use std::ffi::OsString;
+use std::time::SystemTime;
+
+pub(in crate::commands) fn gate_request(
+    queue: &Queue,
+    loaded: &Loaded,
+    project: &ProjectId,
+    picked: &Picked,
+    run: &RunId,
+    lane: Lane,
+    warnings: &mut Vec<fastgate_diag::Diagnostic>,
+) -> Result<Request, Failure> {
+    let work = work(loaded, project, picked, run);
+    let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
+    request.class = lane.class();
+    request.target = lane.target().into();
+    if lane == Lane::Suite {
+        size_suite(queue, &work, &mut request)?;
+    }
+    warnings.extend(queue.fit_default_memory(&mut request)?);
+    Ok(request)
+}
+
+fn size_suite(
+    queue: &Queue,
+    work: &machine::Work<'_>,
+    request: &mut Request,
+) -> Result<(), Failure> {
+    if work.picked.targets.is_empty() {
+        request.ask.threads_max = 1;
+        return Ok(());
+    }
+    machine::serial_width(work, &mut request.ask);
+    if machine::selected_leaves(&work.loaded.config, &work.picked.targets)
+        .take(2)
+        .count()
+        > 1
+    {
+        request.ask.threads_max = u32::MAX;
+    }
+    // The coordinator stays resident while a test target uses its share.
+    let ceiling = machine::memory_ceiling(queue, request.cap, request.checkout_cap)?;
+    request.ask.memory = request.ask.memory.saturating_add(256 << 20).min(ceiling);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::commands) fn gate_tests(
+    ctx: &Ctx<'_>,
+    args: &ArgMatches,
+    loaded: &Loaded,
+    picked: &Picked,
+    home: &Home,
+    project: &ProjectId,
+    mut queue: Queue,
+    lease: &Lease,
+    reuse: bool,
+) -> Result<Outcome, Failure> {
+    queue.gate_jobs(lease)?;
+    let command = test_command(args, picked, reuse);
+    let m = ctx
+        .root
+        .clone()
+        .try_get_matches_from(
+            std::iter::once(OsString::from("fastgate")).chain(command.iter().cloned()),
+        )
+        .map_err(machine::output_fault)?;
+    let run_args = m
+        .subcommand_matches("run")
+        .expect("the test rung runs `run`");
+    let run = RunId::generate();
+    let guard = fastgate_run::guard::Guard::from_env()?;
+    let commit = super::head_of(&loaded.root);
+    let work = machine::Work {
+        commit: commit.as_deref(),
+        matches: Some(run_args),
+        result_reuse: reuse
+            && matches!(guard, fastgate_run::guard::Guard::Required)
+            && cache::bypass(run_args).is_none(),
+        worker_command: Some(&command),
+        ..work(loaded, project, picked, &run)
+    };
+    let coordinator = Ctx {
+        run_worker: None,
+        path: vec!["run".into()],
+        json: true,
+        ..ctx.clone()
+    };
+    machine::launch(&coordinator, home, &queue, Vec::new(), work)
+}
+
+fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool) -> Vec<OsString> {
+    let mut words = vec![OsString::from("run"), OsString::from("--json")];
+    if !reuse {
+        words.push("--no-cache".into());
+    }
+    let config = args.get_one::<std::path::PathBuf>("config");
+    if let Some(config) = config {
+        words.extend([OsString::from("--config"), config.as_os_str().to_owned()]);
+    }
+    for option in fastgate_config::OPTIONS {
+        if let Some(value) = args.get_one::<String>(option.key) {
+            words.extend([OsString::from(option.flag), OsString::from(value)]);
+        }
+    }
+    words.push("--".into());
+    words.extend(picked.targets.iter().map(OsString::from));
+    words
+}
+
+fn work<'a>(
+    loaded: &'a Loaded,
+    project: &'a ProjectId,
+    picked: &'a Picked,
+    run: &'a RunId,
+) -> machine::Work<'a> {
+    machine::Work {
+        loaded,
+        project,
+        picked,
+        filter: None,
+        run_id: run.as_str(),
+        commit: None,
+        started: SystemTime::now(),
+        rerun: "fastgate gate",
+        result_reuse: false,
+        matches: None,
+        fail_fast: loaded.config.fail_fast,
+        quiet: false,
+        prepare_audit: false,
+        cache_notes: &[],
+        explain_cache: false,
+        worker_command: None,
+    }
+}

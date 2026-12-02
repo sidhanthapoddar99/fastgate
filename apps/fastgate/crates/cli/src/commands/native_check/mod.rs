@@ -1,9 +1,12 @@
 //! Shared selection and supervised execution for native Git-based checks.
 
 mod cache;
-mod pick;
+mod gate;
+pub(super) mod pick;
 mod probe;
 mod worker;
+
+pub(super) use gate::borrowed;
 
 use super::load_args::load_args;
 use super::run::warm::{self, mypy};
@@ -146,12 +149,7 @@ fn execute(
     base: &mut Option<String>,
 ) -> Result<(Outcome, worker::report::Evidence), Failure> {
     let (loaded, repo, pick) = load_pick(kind, m, reference, base)?;
-    let no_work = pick.units.is_empty()
-        || (pick.paths.is_empty()
-            && pick
-                .jobs(&loaded)
-                .iter()
-                .all(|job| matches!(job.scope, fastgate_lint::Scope::Changed(_))));
+    let no_work = pick.no_work(&loaded);
     let mut observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let seal = observed.seal(&loaded, &pick, reference)?;
     let eligible = kind == Kind::Typecheck
@@ -217,18 +215,11 @@ fn execute(
     let cache_paths = std::mem::take(&mut observed.cache_paths);
     let mut receipt = observed.finish()?;
     if ctx.run_worker.is_none() {
-        receipt.live.verify_publication().map_err(|why| {
-            probe::drift(format!(
-                "the native inputs could not be verified at publication. {why}"
-            ))
-        })?;
-        let warnings = cache::finish(
-            std::mem::take(&mut receipt.cache),
-            &loaded,
-            &repo,
-            &cache_paths,
+        report = worker::warnings(
+            report,
+            ctx.json,
+            settle(&mut receipt, &loaded, &repo, &cache_paths)?,
         )?;
-        report = worker::warnings(report, ctx.json, warnings)?;
         if let Some(qualified) = qualified {
             qualified.compare(&receipt.live, &mut report);
         } else if let Some((why, job)) = unavailable.zip(job.as_ref()) {
@@ -240,6 +231,25 @@ fn execute(
         }
     }
     Ok((report, receipt))
+}
+
+fn settle(
+    receipt: &mut worker::report::Evidence,
+    loaded: &Loaded,
+    repo: &Repo,
+    cache_paths: &std::collections::BTreeMap<String, fastgate_lint::run::CacheWatch>,
+) -> Result<Vec<Diagnostic>, Failure> {
+    receipt.live.verify_publication().map_err(|why| {
+        probe::drift(format!(
+            "the native inputs could not be verified at publication. {why}"
+        ))
+    })?;
+    cache::finish(
+        std::mem::take(&mut receipt.cache),
+        loaded,
+        repo,
+        cache_paths,
+    )
 }
 
 fn cache_mode(
@@ -295,7 +305,7 @@ fn load_pick(
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
-    let pick = pick::pick(kind, &loaded, &repo, changed, inventory, target)?;
+    let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
     Ok((loaded, repo, pick))
 }
 

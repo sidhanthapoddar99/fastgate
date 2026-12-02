@@ -39,19 +39,7 @@ pub fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
 pub fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<String>) {
     let tracked = fastgate_git::Repo::open(&loaded.root).and_then(|r| r.tracked());
     match tracked {
-        Ok(files) => {
-            let mut diagnostics = check_tree(compiled, &files);
-            if files.iter().any(|path| path == LOCAL_FILE) {
-                diagnostics.push(
-                    Diagnostic::warning(
-                        &codes::config::TRACKED_LOCAL,
-                        format!("Git tracks {LOCAL_FILE}; keep it out of the index"),
-                    )
-                    .at(Location::file(loaded.root.join(LOCAL_FILE))),
-                );
-            }
-            (diagnostics, files)
-        }
+        Ok(files) => (tree_with_tracked(loaded, compiled, &files), files),
         Err(d) => (
             vec![(*d).note(
                 "the tree checks need the files git tracks: a rule that matches none, a rule that \
@@ -60,4 +48,22 @@ pub fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<Strin
             Vec::new(),
         ),
     }
+}
+
+pub(crate) fn tree_with_tracked(
+    loaded: &Loaded,
+    compiled: &Compiled,
+    files: &[String],
+) -> Vec<Diagnostic> {
+    let mut diagnostics = check_tree(compiled, files);
+    if files.iter().any(|path| path == LOCAL_FILE) {
+        diagnostics.push(
+            Diagnostic::warning(
+                &codes::config::TRACKED_LOCAL,
+                format!("Git tracks {LOCAL_FILE}; keep it out of the index"),
+            )
+            .at(Location::file(loaded.root.join(LOCAL_FILE))),
+        );
+    }
+    diagnostics
 }

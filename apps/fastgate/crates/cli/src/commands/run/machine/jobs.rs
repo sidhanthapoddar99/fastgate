@@ -467,7 +467,8 @@ impl Driver<'_, '_> {
         };
         assignment.record_result = cache.traces();
         assignment.cache_artifacts = cache.collects_artifacts();
-        let (request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
+        let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
+        super::fund_lone_gate_worker(self.queue, self.work, &mut request)?;
         let prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let job = self
@@ -662,13 +663,15 @@ impl Driver<'_, '_> {
             vec![prepared.plan.target.clone()],
             prepared.plan.part.clone(),
         );
-        let args = crate::frame::worker_args_with(
-            &WorkerPlan::Target(prepared.plan.clone()),
-            channel
-                .as_ref()
-                .map(crate::frame::events::worker::Channel::address),
-        )
-        .map_err(output_fault)?;
+        let args = self
+            .work
+            .worker_args(
+                &WorkerPlan::Target(prepared.plan.clone()),
+                channel
+                    .as_ref()
+                    .map(crate::frame::events::worker::Channel::address),
+            )
+            .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);

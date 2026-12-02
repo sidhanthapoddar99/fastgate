@@ -78,7 +78,12 @@ impl Queue {
         let wanted = uncovered(&[], &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let request = claim_request(&outer, req.target, wanted);
-        let lease = self.take(request, Some(parent.clone()), WaitFor::Run(wait), waiting)?;
+        let lease = self.take(
+            request,
+            Some(parent.clone()),
+            WaitFor::Run(wait, None),
+            waiting,
+        )?;
         let (_, file) = lease
             .into_parts()
             .ok_or_else(|| super::internal("a claim's lease came back without its file"))?;
@@ -94,7 +99,7 @@ impl Queue {
         wait: Wait,
     ) -> fastgate_diag::Result<Vec<Ask>> {
         crate::bounded_io::within(wait.deadline(), || {
-            let _a = WaitFor::Run(wait).admission(&self.store, run)?;
+            let _a = WaitFor::Run(wait, None).admission(&self.store, run)?;
             let scan = self.store.scan()?;
             enclosing(&scan, parent)?;
             self.store.verify_inherited(&scan, parent)?;
