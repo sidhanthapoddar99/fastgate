@@ -44,6 +44,10 @@ impl Active {
         Ok(())
     }
 
+    pub(super) fn refuse(&self) {
+        self.lock().closed = true;
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()

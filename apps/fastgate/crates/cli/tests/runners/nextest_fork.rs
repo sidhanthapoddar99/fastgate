@@ -133,7 +133,7 @@ fn embedded_nextest_and_external_nextest_reject_a_signalled_case() {
 }
 
 #[test]
-fn embedded_nextest_cases_share_one_scope_and_nested_runs_keep_its_lease() {
+fn embedded_nextest_cases_share_the_target_scope_and_keep_its_lease() {
     let sample = project(
         r#"
         #[test]
@@ -163,10 +163,19 @@ command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
     let gate = env!("CARGO_BIN_EXE_fastgate");
     let result = run_with(&sample, 0, &[("FIXTURE_GATE", gate)]);
     assert_eq!(result["targets"][0]["tool"], "fastgate nextest 0.9.152");
+    let membership = |name| {
+        let text = fs::read_to_string(sample.dir.path().join(name)).unwrap();
+        std::path::PathBuf::from(text.trim().strip_prefix("0::").unwrap())
+    };
+    let a = membership("case-a");
+    let b = membership("case-b");
+    assert_ne!(a, b);
+    let scope = a.parent().expect("a case has an enclosing scope");
     assert_eq!(
-        fs::read(sample.dir.path().join("case-a")).unwrap(),
-        fs::read(sample.dir.path().join("case-b")).unwrap()
+        scope.extension().and_then(|ext| ext.to_str()),
+        Some("scope")
     );
+    assert_eq!(Some(scope), b.parent());
 }
 
 #[test]
@@ -268,4 +277,52 @@ fn embedded_nextest_keeps_a_leak_note_and_honors_the_projects_policy() {
     let failed = run(&sample, 1);
     assert_eq!(failed["targets"][0]["cases"]["failed"], 1);
     assert_eq!(failed["targets"][0]["cases"]["unjudged"], 0);
+}
+
+#[test]
+fn embedded_nextest_attributes_a_detached_descendant_to_its_own_case() {
+    let sample = project(
+        r#"
+        use std::{fs, process::{Command, Stdio}, thread, time::{Duration, Instant}};
+
+        fn lock_available() -> bool {
+            Command::new("/usr/bin/flock")
+                .args(["-n", "case.lock", "/bin/true"])
+                .status().unwrap().success()
+        }
+
+        #[test]
+        fn a_leaves_the_lock_held() {
+            Command::new("/usr/bin/setsid")
+                .args(["/usr/bin/flock", "case.lock", "/bin/sh", "-c",
+                    "printf ready > ready; until [ -e release ]; do /bin/sleep 0.01; done"])
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .spawn().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !fs::exists("ready").unwrap() {
+                assert!(Instant::now() < deadline, "background lock was not ready");
+                thread::yield_now();
+            }
+            assert!(!lock_available());
+        }
+
+        #[test]
+        fn b_can_take_the_lock() {
+            let available = lock_available();
+            fs::write("release", b"stop").unwrap();
+            assert!(available, "the preceding case still owns the lock");
+        }
+        "#,
+    );
+    let config = sample.dir.path().join("fastgate.toml");
+    fs::write(&config, format!("{TARGET}threads = 1\n")).unwrap();
+
+    let result = run(&sample, 1);
+    assert_eq!(result["targets"][0]["tool"], "fastgate nextest 0.9.152");
+    assert_eq!(result["targets"][0]["cases"]["failed"], 1);
+    assert_eq!(result["targets"][0]["cases"]["passed"], 1);
+    assert_eq!(
+        result["failures"][0]["case"],
+        "fork-fixture a_leaves_the_lock_held"
+    );
 }

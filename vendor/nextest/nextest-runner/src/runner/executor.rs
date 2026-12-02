@@ -432,11 +432,16 @@ impl<'a> ExecutorContext<'a> {
             .await;
         let (result, output) = match captured {
             Ok(output) => {
+                let leak_result = if output.survivors {
+                    LeakTimeoutResult::Fail
+                } else {
+                    leak.result
+                };
                 let result = create_execution_result(
                     Some(output.status),
                     &[],
-                    output.leaked,
-                    leak.result,
+                    output.leaked || output.survivors,
+                    leak_result,
                 );
                 let output = ChildOutput::Split(ChildSplitOutput {
                     stdout: Some(bytes::Bytes::from(output.stdout).into()),

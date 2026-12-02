@@ -294,6 +294,7 @@ impl Launcher {
         mut env: Vec<(String, String)>,
         trace: Option<&Trace>,
         deadline: Option<Instant>,
+        delegated: bool,
     ) -> fastgate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self.log_path.with_extension(format!("guard{n}"));
@@ -334,6 +335,13 @@ impl Launcher {
                 Box::new(Diagnostic::error(&code::CANNOT_START, why))
             }
         })?;
+        if delegated {
+            let end = full
+                .iter()
+                .position(|arg| arg == "--")
+                .ok_or_else(|| crate::guard::unavailable("delegation requires a target scope"))?;
+            full.insert(end, "--property=Delegate=memory".into());
+        }
         if let Some(trace) = trace {
             full.extend(trace.prefix());
         }

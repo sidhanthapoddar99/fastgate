@@ -76,7 +76,8 @@ Leak handling
 
 Current target launch
 - Run the scheduler within one fast-gate target scope, with direct children
-  in individual process groups. The target launcher verifies final retirement.
+  in individual cgroups below one delegated target scope. Each case is retired
+  before it reports. The target launcher still verifies final retirement.
 - Take the case environment from the scheduler's guarded wrapper. A nested
   fast-gate invocation can borrow the live grant after queue verification.
 - Use the witnessed process exit status including signals. Keep the bounded

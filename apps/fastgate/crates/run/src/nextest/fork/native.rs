@@ -4,7 +4,7 @@ use super::super::args;
 use super::{profile, results, wire};
 use crate::{contract::CasePriority, folder::Folder};
 use fastgate_config::project::RunIgnored;
-use fastgate_process::process::capture::MAX_OUTPUT;
+use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT};
 use nextest_runner::cargo_config::{CargoConfigs, EnvironmentMap, TargetTriple};
 use nextest_runner::config::core::EvaluatableProfile;
 use nextest_runner::config::elements::{FlakyResult, MaxFail, RetryPolicy, TestThreads};
@@ -51,8 +51,13 @@ fn launch(path: &Path) -> Result<i32, String> {
     let folder = Folder::open_private(path)?;
     let request = wire::read(&folder, wire::REQUEST)?;
     fastgate_process::process::tree::become_subreaper()?;
-    let mut reply =
-        prepared(&folder, &request).unwrap_or_else(|reason| wire::Reply::Unavailable { reason });
+    let mut reply = match CaseGroups::open() {
+        Ok(groups) => prepared(&folder, &request, groups)
+            .unwrap_or_else(|reason| wire::Reply::Unavailable { reason }),
+        Err(why) => wire::Reply::Incomplete {
+            reason: format!("the target scope cannot host separate case cgroups: {why}"),
+        },
+    };
     use fastgate_process::process::{Retire, retire, tree};
     if tree::no_children() != Ok(true) {
         let (end, detail) = retire::tree(std::time::Duration::from_secs(2), || {});
@@ -67,7 +72,11 @@ fn launch(path: &Path) -> Result<i32, String> {
     Ok(reply.exit())
 }
 
-fn prepared(folder: &Folder, request: &wire::Request) -> Result<wire::Reply, String> {
+fn prepared(
+    folder: &Folder,
+    request: &wire::Request,
+    groups: CaseGroups,
+) -> Result<wire::Reply, String> {
     let deadline = request
         .deadline
         .instant()
@@ -103,6 +112,7 @@ fn prepared(folder: &Folder, request: &wire::Request) -> Result<wire::Reply, Str
         request.case_cap,
         MAX_OUTPUT,
         std::env::var(fastgate_queue::LEASE_ENV).ok(),
+        groups,
     );
     let binaries = match request.cargo.binaries(deadline) {
         Ok(binaries) => binaries,

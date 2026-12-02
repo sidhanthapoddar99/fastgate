@@ -65,7 +65,7 @@ and typecheck verdict reuse, or `--json` for the result of each rung.
 
 See the [program README](apps/fastgate/README.md) for the Cargo build and test commands.
 
-Rust targets use bundled nextest by default on native Linux. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. The bundled runner falls back to external nextest when it can confirm a startup refusal before any case executes.
+Rust targets use bundled nextest by default on native Linux. It retires each test's cgroup before reporting the result. The cases share the enclosing target's resource limits. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. The bundled runner falls back to external nextest when it can confirm a startup refusal before any case executes.
 
 Native Rust test runs using Cargo 1.100's host debug layout can seed missing dependency units from an idle Git worktree with the same Cargo lockfile and compiler. Cargo still checks each unit's profile, features and other build inputs. Run with `--why` to see the donor and file counts, or set `FASTGATE_SEED_BUILDS=0` to disable seeding.
 

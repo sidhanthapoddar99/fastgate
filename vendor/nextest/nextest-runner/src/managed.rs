@@ -3,7 +3,9 @@
 mod active;
 
 use active::Active;
-use fastgate_process::process::capture::{ByteBudget, CASE_LEASE_ENV, Failed, RawOutput, capture_case};
+use fastgate_process::process::capture::{
+    ByteBudget, CASE_LEASE_ENV, CaseGroups, Failed, RawOutput, capture_case,
+};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,16 +18,24 @@ pub struct Managed {
     bytes: ByteBudget,
     active: Arc<Active>,
     lease: Option<Arc<str>>,
+    groups: Arc<CaseGroups>,
 }
 
 impl Managed {
-    pub fn new(deadline: Instant, case_cap: Duration, bytes: usize, lease: Option<String>) -> Self {
+    pub fn new(
+        deadline: Instant,
+        case_cap: Duration,
+        bytes: usize,
+        lease: Option<String>,
+        groups: CaseGroups,
+    ) -> Self {
         Self {
             deadline,
             case_cap,
             bytes: ByteBudget::new(bytes),
             active: Arc::default(),
             lease: lease.map(Arc::from),
+            groups: Arc::new(groups),
         }
     }
 
@@ -49,15 +59,23 @@ impl Managed {
             .checked_add(limit)
             .unwrap_or(self.deadline)
             .min(self.deadline);
-        let grace = leak_grace.unwrap_or(Duration::from_secs(2));
         if let Some(lease) = &self.lease {
             command.env(CASE_LEASE_ENV, lease.as_ref());
         }
         let bytes = self.bytes.clone();
         let active = Arc::clone(&self.active);
+        let groups = Arc::clone(&self.groups);
         tokio::task::spawn_blocking(move || {
             let _claim = active.enter()?;
-            capture_case(command, deadline, grace, bytes)
+            let Some(grace) = leak_grace else {
+                // Discovery runs in the guarded target before any test is scheduled.
+                return capture_case(command, deadline, Duration::from_secs(2), bytes);
+            };
+            let result = groups.capture(command, deadline, grace, bytes);
+            if matches!(result, Err(Failed::Incomplete(_))) {
+                active.refuse();
+            }
+            result
         })
         .await
         .map_err(|err| Failed::Incomplete(format!("the capture worker stopped: {err}")))?

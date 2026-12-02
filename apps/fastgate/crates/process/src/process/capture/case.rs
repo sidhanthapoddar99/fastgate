@@ -1,6 +1,6 @@
-//! A case within an already supervised target. One private process group owns its pipes and cap.
+//! A command within a supervised target, with bounded capture and retirement.
 
-use super::{ByteBudget, Failed, drain};
+use super::{ByteBudget, Failed, case_exec, case_group::CaseGroup, drain};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use std::os::unix::process::CommandExt;
@@ -15,15 +15,27 @@ pub struct RawOutput {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub leaked: bool,
+    /// Processes still present after the case finished and its streams settled.
+    pub survivors: bool,
 }
 
 /// Start and wait for one owned group inside the caller's target scope.
 /// The caller must verify the whole target has no escaped descendants before using its results.
 pub fn capture_case(
+    command: Command,
+    deadline: Instant,
+    grace: Duration,
+    bytes: ByteBudget,
+) -> Result<RawOutput, Failed> {
+    capture(command, deadline, grace, bytes, None)
+}
+
+pub(super) fn capture(
     mut command: Command,
     deadline: Instant,
     grace: Duration,
     bytes: ByteBudget,
+    placement: Option<&CaseGroup<'_>>,
 ) -> Result<RawOutput, Failed> {
     let started = Instant::now();
     let cap = deadline.saturating_duration_since(started);
@@ -37,29 +49,45 @@ pub fn capture_case(
         grace,
     };
     limits.check().map_err(Failed::Start)?;
+    let child = spawn(&mut command, deadline, placement)?;
+    let group = Pid::from_raw(child.id() as i32);
+    // The wait keeps the group leader unreaped until after its last signal.
+    let observed = drain::capture(child, &limits, started, bytes, &mut || {
+        kill(placement, group)
+    })
+    .map_err(|error| {
+        reap_failed_monitor(error.child);
+        Failed::Incomplete(error.why)
+    })?;
+    finish(observed, cap)
+}
+
+fn kill(placement: Option<&CaseGroup<'_>>, group: Pid) -> bool {
+    match placement {
+        Some(placement) => placement.kill().is_ok(),
+        None => matches!(
+            killpg(group, Signal::SIGKILL),
+            Ok(()) | Err(nix::errno::Errno::ESRCH)
+        ),
+    }
+}
+
+fn spawn(
+    command: &mut Command,
+    deadline: Instant,
+    placement: Option<&CaseGroup<'_>>,
+) -> Result<Child, Failed> {
+    if let Some(group) = placement {
+        return case_exec::spawn(command, group, deadline).map_err(|why| {
+            Failed::Incomplete(format!("the case could not start in its cgroup: {why}"))
+        });
+    }
     command
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = super::super::reaper::spawn(&mut command)
-        .map_err(|error| Failed::Start(error.to_string()))?;
-    let group = Pid::from_raw(child.id() as i32);
-    // The wait keeps the group leader unreaped until after its last signal.
-    let observed = drain::capture(child, &limits, started, bytes, &mut || {
-        matches!(
-            killpg(group, Signal::SIGKILL),
-            Ok(()) | Err(nix::errno::Errno::ESRCH)
-        )
-    });
-    let observed = match observed {
-        Ok(observed) => observed,
-        Err(error) => {
-            reap_failed_monitor(error.child);
-            return Err(Failed::Incomplete(error.why));
-        }
-    };
-    finish(observed, cap)
+    super::super::reaper::spawn(command).map_err(|error| Failed::Start(error.to_string()))
 }
 
 fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Failed> {
@@ -93,6 +121,7 @@ fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Fail
         stdout: stdout.unwrap_or_default(),
         stderr: stderr.unwrap_or_default(),
         leaked: matches!(observed.termination, drain::Termination::PipeGrace),
+        survivors: false,
     })
 }
 

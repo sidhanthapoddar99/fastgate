@@ -162,10 +162,10 @@ fn observe(
 ) -> Result<wire::Reply> {
     let mut saw_case = false;
     let mut invalid = false;
-    let ended = ctx.launcher.run(
+    let ended = ctx.launcher.run_delegated(
         argv,
         &crate::rust_runner_env(),
-        Some(remaining(ctx, deadline)?),
+        remaining(ctx, deadline)?,
         &mut |line| {
             let Some(text) = line.strip_prefix(wire::CASE_LINE) else {
                 return true;

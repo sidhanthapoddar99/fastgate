@@ -246,6 +246,28 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
+        self.run_producer(argv, extra_env, cap, on_line, on_err, false)
+    }
+
+    pub(crate) fn run_delegated(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: Duration,
+        on_line: &mut dyn FnMut(&str) -> bool,
+    ) -> fastgate_diag::Result<Ended> {
+        self.run_producer(argv, extra_env, Some(cap), on_line, &mut |_| {}, true)
+    }
+
+    fn run_producer(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: Option<Duration>,
+        on_line: &mut dyn FnMut(&str) -> bool,
+        on_err: &mut dyn FnMut(&str),
+        delegated: bool,
+    ) -> fastgate_diag::Result<Ended> {
         let Some(program) = argv.first() else {
             return Err(Box::new(Diagnostic::error(
                 &code::CANNOT_START,
@@ -264,7 +286,8 @@ impl Launcher {
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         let env = self.child_env(extra_env);
         let trace = self.begin_trace(&env, deadline)?;
-        let (full, marker, env) = self.command_line(argv, env, trace.as_ref(), deadline)?;
+        let (full, marker, env) =
+            self.command_line(argv, env, trace.as_ref(), deadline, delegated)?;
         self.note(&format!("$ {program}"));
         let child = match self.spawn(&full, &env, deadline) {
             Ok(child) => child,

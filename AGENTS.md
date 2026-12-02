@@ -131,7 +131,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
 | Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
-| Test runner | Rust targets default to the bundled nextest 0.9.152 engine. A confirmed failure to start it falls back before any case starts. The `nextest` setting explicitly uses cargo-nextest 0.9.152 from the `github:nextest-rs/nextest` mise backend. |
+| Test runner | Rust defaults to bundled nextest 0.9.152, with one cgroup per case under the target scope. An unsupported start can fall back before any case runs. `nextest` selects cargo-nextest 0.9.152 from mise's `github:nextest-rs/nextest` backend. |
 | Async runtime | Tokio 1.54.1 for the vendored nextest executor, so the fork retains its scheduler and event loop |
 | Config | `.env` from `.env.template` |
 | Observed inputs | host strace 7.0 on Linux, used by `fastgate audit` and recorded whole-command runs |

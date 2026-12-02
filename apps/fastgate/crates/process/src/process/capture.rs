@@ -15,8 +15,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod case;
+mod case_exec;
+mod case_group;
 mod pipe;
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
+pub use case_exec::dispatch_case;
+pub use case_group::CaseGroups;
 pub use pipe::OutputPipes;
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
