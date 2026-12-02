@@ -1,17 +1,24 @@
 //! Fund one independently retiring tool scope and compare its result.
 
-use super::{Tool, gradle, identity::Inputs, mypy, server};
+use super::super::ordinary_cache;
+use super::{Tool, credit::Action, gradle, identity::Inputs, mypy, server};
 use fast_gate_config::Loaded;
 use fast_gate_home::{Area, Home, ProjectId};
 use fast_gate_queue::model::LockMode;
 use fast_gate_queue::{Ask, Class, Launch, Priority, Queue, Request, RunId, Wait};
-use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+
+mod evidence;
+mod result;
+
+pub(super) use evidence::{Earn, Evidence};
+pub(super) use result::ComparisonResult;
+use result::{comparison, disabled, finish_comparison, record_agreement};
 
 pub(super) struct Execution<'a> {
     pub(super) loaded: &'a Loaded,
@@ -28,56 +35,175 @@ impl Execution<'_> {
     pub(super) fn compare(
         &self,
         home: &Home,
-        queue: &Queue,
         project: &ProjectId,
         started: io::Result<String>,
         verify: impl FnOnce(&server::Checked) -> io::Result<bool>,
     ) -> ComparisonResult {
-        let result = (|| {
-            let (root, _) = home
-                .project_dir(Area::Cache, project)
-                .map_err(io::Error::other)?;
-            let marker = root.join(format!("{}-disabled", self.tool.label()));
+        self.compare_with(home, project, started, None, verify)
+    }
+
+    pub(super) fn compare_with(
+        &self,
+        home: &Home,
+        project: &ProjectId,
+        started: io::Result<String>,
+        credit: Option<Earn<'_>>,
+        verify: impl FnOnce(&server::Checked) -> io::Result<bool>,
+    ) -> ComparisonResult {
+        comparison((|| {
+            let marker = self.marker(home, project)?;
             if disabled(&marker)? {
                 return Ok(ComparisonResult::Disabled);
             }
-            let key = format!(
-                "fast-gate-{}-{}",
-                self.tool.label(),
-                socket_key(queue.store.root(), project)
-            );
             let identity = started?;
-            self.verify_identity(&identity)?;
-            let mut client = match server::Client::connect(&key, &identity, self.timeout) {
-                Ok(client) => client,
-                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
-                    self.start(queue, project, &key, &identity)?;
-                    server::Client::await_ready(&key, &identity, self.timeout)?
-                }
-                Err(error) => return Err(error),
+            let action = if let Some(Earn { evidence, .. }) = credit {
+                evidence.verify(self)?;
+                Action::Compare(&evidence.key)
+            } else {
+                self.verify_identity(&identity)?;
+                Action::Shadow
             };
+            let mut client = self.connect(home, project, &identity, action)?;
             let checked = client.result()?;
-            self.verify_identity(&identity)?;
-            finish_comparison(&marker, client, checked, verify)
-        })();
-        result.unwrap_or_else(|error: io::Error| ComparisonResult::Unavailable {
-            why: error.to_string(),
-        })
+            if let Some(Earn { evidence, .. }) = credit {
+                evidence.verify(self)?;
+            } else {
+                self.verify_identity(&identity)?;
+            }
+            finish_comparison(&marker, client, checked, credit, verify)
+        })())
     }
 
-    pub(super) fn identity(&self) -> io::Result<String> {
-        let mut environment: BTreeMap<_, _> =
-            super::super::ordinary_cache::ambient_environment().collect();
+    pub(super) fn try_credited(
+        &self,
+        home: &Home,
+        project: &ProjectId,
+        evidence: &Evidence,
+        verify_pass: impl FnOnce(&server::Checked, &[u8]) -> io::Result<bool>,
+    ) -> io::Result<Attempt> {
+        let marker = self.marker(home, project)?;
+        if disabled(&marker)? {
+            return Ok(Attempt::Cold(None));
+        }
+        let mut client = match self.connect(
+            home,
+            project,
+            &evidence.identity,
+            Action::Use(&evidence.key),
+        ) {
+            Ok(client) if client.offer.is_some() => client,
+            Ok(_) => return Ok(Attempt::Cold(None)),
+            Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+                return Ok(Attempt::Cold(None));
+            }
+            Err(error) => return Err(error),
+        };
+        let checked = client.result()?;
+        let offer = client.offer.take().expect("qualified offer");
+        evidence.verify(self)?;
+        if disabled(&marker)? {
+            return Ok(Attempt::Cold(None));
+        }
+        if !verify_pass(&checked, &offer.proof)? {
+            let _ = client.finish(false);
+            return Ok(Attempt::Cold(Some(checked)));
+        }
+        client.finish(true)?;
+        Ok(Attempt::Pass(ComparisonResult::Used {
+            warm_ms: checked.wall_ms,
+            scope: offer.generation,
+            agreements: offer.count,
+        }))
+    }
+
+    pub(super) fn after_fallback(
+        &self,
+        home: &Home,
+        project: &ProjectId,
+        evidence: &Evidence,
+        checked: &server::Checked,
+        verify: impl FnOnce(&server::Checked) -> io::Result<bool>,
+    ) -> ComparisonResult {
+        comparison((|| {
+            evidence.verify(self)?;
+            let agreed = verify(checked)?;
+            record_agreement(&self.marker(home, project)?, agreed)?;
+            Ok(if agreed {
+                ComparisonResult::Agreed {
+                    warm_ms: checked.wall_ms,
+                }
+            } else {
+                ComparisonResult::Disagreed {
+                    warm_ms: checked.wall_ms,
+                }
+            })
+        })())
+    }
+
+    fn marker(&self, home: &Home, project: &ProjectId) -> io::Result<PathBuf> {
+        let (root, _) = home
+            .project_dir(Area::Cache, project)
+            .map_err(io::Error::other)?;
+        Ok(root.join(format!("{}-disabled", self.tool.label())))
+    }
+
+    fn connect(
+        &self,
+        home: &Home,
+        project: &ProjectId,
+        identity: &str,
+        action: Action<'_>,
+    ) -> io::Result<server::Client> {
+        // The first cold application can upgrade the ledger between preparing and comparing.
+        let (queue, _) = crate::commands::queue::open_for(home)
+            .map_err(|_| io::Error::other("the warm scope could not verify its queue"))?;
+        let key = format!(
+            "fast-gate-{}-{}",
+            self.tool.label(),
+            socket_key(queue.store.root(), project)
+        );
+        let client = match server::Client::connect(&key, identity, self.timeout, action) {
+            Err(error)
+                if error.kind() == io::ErrorKind::ConnectionRefused
+                    && !matches!(action, Action::Use(_)) =>
+            {
+                self.start(&queue, project, &key, identity)?;
+                server::Client::await_ready(&key, identity, self.timeout, action)?
+            }
+            result => result?,
+        };
+        if let Some(offer) = &client.offer {
+            let run = RunId::new(&offer.generation).map_err(io::Error::other)?;
+            if !queue
+                .owns_tool_peer(&run, client.pid, project.as_str(), &self.tool.label(), &key)
+                .map_err(io::Error::other)?
+            {
+                return Err(io::Error::other(
+                    "the warm server's scope could not be verified",
+                ));
+            }
+        }
+        Ok(client)
+    }
+
+    fn environment(&self) -> BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+        let mut environment: BTreeMap<_, _> = ordinary_cache::ambient_environment().collect();
         environment.extend(
             self.env
                 .into_iter()
                 .flatten()
                 .map(|(key, value)| (key.into(), value.into())),
         );
+        environment
+    }
+
+    pub(super) fn identity(&self) -> io::Result<String> {
+        let environment = self.environment();
         let env = |key: &str| environment.get(std::ffi::OsStr::new(key)).cloned();
         let mut inputs = Inputs::default();
         inputs.field(self.cwd);
         inputs.field(env!("CARGO_PKG_VERSION"));
+        inputs.field("warm-credit-v1");
         inputs.field(self.width.to_string());
         inputs.field(self.timeout.as_nanos().to_string());
         inputs.field(self.argv.len().to_string());
@@ -194,83 +320,14 @@ impl Execution<'_> {
     }
 }
 
+pub(super) enum Attempt {
+    Cold(Option<server::Checked>),
+    Pass(ComparisonResult),
+}
+
 fn socket_key(queue: &Path, project: &ProjectId) -> String {
     let mut inputs = Inputs::default();
     inputs.field(queue);
     inputs.field(project.as_str());
     inputs.finish()
-}
-
-fn finish_comparison(
-    marker: &Path,
-    client: server::Client,
-    checked: server::Checked,
-    verify: impl FnOnce(&server::Checked) -> io::Result<bool>,
-) -> io::Result<ComparisonResult> {
-    let agreed = verify(&checked)?;
-    let warm_ms = checked.wall_ms;
-    record_agreement(marker, agreed)?;
-    if agreed {
-        client.finish(true)?;
-        Ok(ComparisonResult::Agreed { warm_ms })
-    } else {
-        let _ = client.finish(false);
-        Ok(ComparisonResult::Disagreed { warm_ms })
-    }
-}
-
-fn disabled(marker: &Path) -> io::Result<bool> {
-    match marker.symlink_metadata() {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
-fn record_agreement(marker: &Path, agreed: bool) -> io::Result<()> {
-    if !agreed {
-        let result = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(marker);
-        if let Err(error) = result
-            && error.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(error);
-        }
-    }
-    Ok(())
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case", tag = "state")]
-pub(super) enum ComparisonResult {
-    Agreed { warm_ms: u64 },
-    Disagreed { warm_ms: u64 },
-    Disabled,
-    Unavailable { why: String },
-}
-
-impl ComparisonResult {
-    pub(super) fn summary(&self) -> String {
-        match self {
-            Self::Agreed { warm_ms } => format!("agreed with cold in {warm_ms} ms"),
-            Self::Disagreed { warm_ms } => format!("disabled after disagreement in {warm_ms} ms"),
-            Self::Disabled => "disabled after an earlier disagreement".into(),
-            Self::Unavailable { why } => why.clone(),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_disagreement_disables_the_tool_across_invocations() {
-        let folder = tempfile::tempdir().unwrap();
-        let marker = folder.path().join("disabled");
-        super::record_agreement(&marker, true).unwrap();
-        assert!(!super::disabled(&marker).unwrap());
-        super::record_agreement(&marker, false).unwrap();
-        assert!(super::disabled(&marker).unwrap());
-    }
 }

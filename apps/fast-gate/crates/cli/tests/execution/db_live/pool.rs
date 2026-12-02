@@ -4,17 +4,23 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::{Child, Output};
 
-const SCRIPT: &str = r#"
+mod follow_ups;
+
+const CONTROLS: &str = r#"
 set -eu
 printf '%s' "$FASTGATE_DB_RUN_FILE" > run.pending
 mv run.pending run-file
 wait_for() {
   for n in $(seq 1 1200); do
     if [ -e "$1" ]; then return; fi
+    if [ -e finish ]; then exit 0; fi
     sleep .025
   done
   exit 4
 }
+"#;
+
+const SCRIPT: &str = r#"
 wait_for begin
 "$1" wrap-db sh -c 'printf "%s" "$FASTGATE_DB_COPY" > case-copy'
 touch case-done
@@ -129,6 +135,16 @@ struct Pooled {
 
 impl Pooled {
     fn start(sample: &Sample) -> Self {
+        Self::with_script(sample, "1", "1", &[], SCRIPT)
+    }
+
+    fn with_script(
+        sample: &Sample,
+        width: &str,
+        depth: &str,
+        extra: &[&str],
+        script: &str,
+    ) -> Self {
         let child = sample
             .command()
             .env("DOCKER_HOST", docker_host())
@@ -137,15 +153,18 @@ impl Pooled {
                 "session",
                 "d",
                 "--test-threads",
-                "1",
+                width,
                 "--connections-per-case",
                 "2",
                 "--pool-copies",
-                "1",
+                depth,
+            ])
+            .args(extra)
+            .args([
                 "--",
                 "sh",
                 "-c",
-                SCRIPT,
+                &format!("{CONTROLS}\n{script}"),
                 "sh",
                 env!("CARGO_BIN_EXE_fast-gate"),
             ])
@@ -169,6 +188,13 @@ impl Pooled {
         std::fs::write(self.root.join(mark), "").unwrap();
     }
 
+    fn wait_for(&self, mark: &str) {
+        until(
+            || format!("the pooled fixture never wrote {mark}"),
+            || self.root.join(mark).is_file(),
+        );
+    }
+
     fn finish(mut self) -> Output {
         self.child.take().unwrap().wait_with_output().unwrap()
     }
@@ -177,8 +203,9 @@ impl Pooled {
 impl Drop for Pooled {
     fn drop(&mut self) {
         if let Some(child) = self.child.take() {
-            self.release("begin");
-            self.release("finish");
+            for mark in ["begin", "finish", "drop-release", "case-release"] {
+                self.release(mark);
+            }
             let _ = child.wait_with_output();
         }
     }
@@ -197,16 +224,28 @@ fn ready(run: &RunFile) -> String {
 }
 
 fn ready_copies(run: &RunFile) -> Vec<String> {
-    fast_gate_db::lease::list(&run.cases_dir)
-        .unwrap()
+    pool_leases(run)
         .into_iter()
-        .filter_map(|path| serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok())
         .filter(|doc| doc["pool"] == "ready")
         .map(|doc| doc["name"].as_str().unwrap().to_owned())
         .collect()
 }
 
+fn pool_leases(run: &RunFile) -> Vec<Value> {
+    fast_gate_db::lease::list(&run.cases_dir)
+        .unwrap()
+        .into_iter()
+        .filter_map(|path| serde_json::from_slice(&std::fs::read(path).ok()?).ok())
+        .collect()
+}
+
 fn case_record(run: &RunFile) -> Value {
+    case_records(run)
+        .next()
+        .expect("the case recorded its result")
+}
+
+fn case_records(run: &RunFile) -> impl Iterator<Item = Value> {
     std::fs::read_dir(&run.cases_dir)
         .unwrap()
         .flatten()
@@ -216,12 +255,15 @@ fn case_record(run: &RunFile) -> Value {
                 .to_str()
                 .is_some_and(|name| name.len() == 21 && name.ends_with(".json"))
         })
-        .find_map(|entry| serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok())
-        .expect("the case recorded its result")
+        .filter_map(|entry| serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok())
 }
 
 fn copy_present(run: &RunFile, name: &str) -> bool {
-    !run.management(0)
+    copy_on_shard(run, 0, name)
+}
+
+fn copy_on_shard(run: &RunFile, shard: usize, name: &str) -> bool {
+    !run.management(shard)
         .unwrap()
         .query(&format!(
             "SELECT datname FROM pg_database WHERE datname = {}",

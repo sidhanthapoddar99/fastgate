@@ -84,6 +84,9 @@ pub struct Reserve {
     #[serde(default = "default_disk_floor")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
     pub disk_floor: Sourced<String>,
+    /// Clear incremental state in idle Cargo profiles when the disk floor would block admission.
+    #[serde(default = "default_sweep_all_incremental")]
+    pub sweep_all_incremental: Sourced<bool>,
     /// The share of fast-gate's budget that only edit-loop runs, a single test or a name
     /// filter, may use, so a machine full of suites still starts one test at once: a percentage.
     #[serde(default = "default_edit_lane")]
@@ -103,6 +106,7 @@ impl Default for Reserve {
             memory: None,
             memory_floor: default_memory_floor(),
             disk_floor: default_disk_floor(),
+            sweep_all_incremental: default_sweep_all_incremental(),
             edit_lane: default_edit_lane(),
             starve_after: default_starve_after(),
         }
@@ -119,6 +123,10 @@ fn default_memory_floor() -> Sourced<String> {
 
 fn default_disk_floor() -> Sourced<String> {
     Sourced::default_value("5%".to_owned())
+}
+
+fn default_sweep_all_incremental() -> Sourced<bool> {
+    Sourced::default_value(true)
 }
 
 fn default_edit_lane() -> Sourced<String> {

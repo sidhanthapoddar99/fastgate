@@ -7,6 +7,8 @@ use fast_gate_home::Area;
 use fast_gate_queue::{Store, builds::prune};
 use std::fmt::Write;
 
+mod sweep;
+
 pub const SPEC: Spec = Spec {
     name: "builds",
     group: Group::Setup,
@@ -50,6 +52,7 @@ pub const SPEC: Spec = Spec {
             )),
             ..Doc::EMPTY
         },
+        sweep::DOC,
     ],
     env: &[],
 };
@@ -59,12 +62,18 @@ fn command() -> Command {
         .about("Maintain fast-gate's owned build caches")
         .subcommand_required(true)
         .subcommand(Command::new("prune").about("Remove verified retired build artifacts"))
+        .subcommand(sweep::command())
 }
 
 fn run(_ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
-    if args.subcommand_name() != Some("prune") {
-        return Err(Diagnostic::error(&code::MISSING_COMMAND, "builds needs a subcommand").into());
+    match args.subcommand() {
+        Some(("sweep", sub)) => sweep::run(sub),
+        Some(("prune", _)) => prune_retired(),
+        _ => Err(Diagnostic::error(&code::MISSING_COMMAND, "builds needs a subcommand").into()),
     }
+}
+
+fn prune_retired() -> Result<Outcome, Failure> {
     let home = fast_gate_home::locate()?;
     let store = Store::existing(&Area::Queue.path(&home.path))?;
     let report = prune::run(store.as_ref())

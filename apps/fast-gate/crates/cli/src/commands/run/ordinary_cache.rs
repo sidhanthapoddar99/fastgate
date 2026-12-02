@@ -1,6 +1,7 @@
 //! The checkout fence and configuration shared by the runner and CTL's test worker.
 
 pub(crate) mod ctl;
+pub(super) mod declared;
 use fast_gate_cache::ordinary::SampleRate;
 use fast_gate_home::flock::FileLock;
 use rustix::fs::{self, CWD, Mode, OFlags};

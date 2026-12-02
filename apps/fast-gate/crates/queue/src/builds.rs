@@ -10,6 +10,7 @@ mod journal;
 pub mod prune;
 mod reclaim;
 pub mod seed;
+pub mod sweep;
 mod tree;
 
 pub use budget::Budget;

@@ -64,10 +64,18 @@ impl Drop for Worker {
 }
 
 fn work(run: &RunFile, stop: &AtomicBool) -> fast_gate_diag::Result<()> {
+    let result = fill_and_retire(run, stop);
+    keep_errors(result, drain(run))
+}
+
+fn fill_and_retire(run: &RunFile, stop: &AtomicBool) -> fast_gate_diag::Result<()> {
     while !stop.load(Ordering::Acquire) {
         let _admitted = admitted(run)?;
         let current = snapshot(run)?;
         if let Some(lease) = current.iter().find(|lease| retired(lease)) {
+            if !enabled(run, lease.shard) {
+                return Err(fault("the pool lease is outside the shared shards"));
+            }
             cleanup(run, lease).result?;
         } else if filling_or_ready(&current) < depth(run) {
             refill(run)?;
@@ -76,31 +84,63 @@ fn work(run: &RunFile, stop: &AtomicBool) -> fast_gate_diag::Result<()> {
             thread::park_timeout(POLL);
         }
     }
-    drain(run)
+    Ok(())
 }
 
 /// Return the pool's offline copies under the same scope and server pin that made them.
 fn drain(run: &RunFile) -> fast_gate_diag::Result<()> {
     let _admitted = admitted(run)?;
-    for lease in snapshot(run)?.into_iter().filter(owned_and_offline) {
-        let _copy = copy_lock(run, &lease.name)?;
-        let path = Lease::path(&run.cases_dir, &lease.name);
-        if !path
-            .try_exists()
-            .map_err(|e| crate::server::state_error(&path, "read", &e))?
-        {
-            continue;
-        }
-        let lease = Lease::read(&path)?;
-        if owned_and_offline(&lease) {
-            clean_locked(run, lease, None, None).result?;
-        }
+    crate::lease::list(&run.cases_dir)?
+        .iter()
+        .map(|path| drain_copy(run, path))
+        .fold(Ok(()), keep_errors)
+}
+
+fn drain_copy(run: &RunFile, path: &Path) -> fast_gate_diag::Result<()> {
+    let Some(lease) = read_for_drain(run, path)? else {
+        return Ok(());
+    };
+    let _copy = copy_lock(run, &lease.name)?;
+    match read_for_drain(run, path)? {
+        Some(current) => clean_locked(run, current, None, None).result,
+        None => Ok(()),
     }
-    Ok(())
+}
+
+fn read_for_drain(run: &RunFile, path: &Path) -> fast_gate_diag::Result<Option<Lease>> {
+    if !path
+        .try_exists()
+        .map_err(|e| crate::server::state_error(path, "read", &e))?
+    {
+        return Ok(None);
+    }
+    let lease = Lease::read(path)?;
+    if Lease::path(&run.cases_dir, &lease.name) != path {
+        return Err(fault("the pool lease did not match its recorded name"));
+    }
+    if lease.pool.is_some() && !enabled(run, lease.shard) {
+        return Err(fault("the pool lease is outside the shared shards"));
+    }
+    Ok(owned_and_offline(&lease).then_some(lease))
+}
+
+fn keep_errors(
+    first: fast_gate_diag::Result<()>,
+    next: fast_gate_diag::Result<()>,
+) -> fast_gate_diag::Result<()> {
+    match (first, next) {
+        (Err(first), Err(next)) => {
+            let joined = (*first).note(format!("pool cleanup also failed: {}", next.cause));
+            Err(Box::new(
+                next.notes.into_iter().fold(joined, Diagnostic::note),
+            ))
+        }
+        (first, next) => first.and(next),
+    }
 }
 
 fn refill(run: &RunFile) -> fast_gate_diag::Result<()> {
-    let shard = pick_shard(run, None)?;
+    let shard = pick_shared_shard(shared_shards(run)?)?;
     for _ in 0..copy::DRAWS {
         let planned = copy::plan_with(&run.run, run.schemas.len(), |name| {
             Ok(run.copy_password(name))
@@ -129,18 +169,18 @@ fn refill(run: &RunFile) -> fast_gate_diag::Result<()> {
 /// locks before SQL enables its new owner. An uncertain transfer never returns to the pool.
 pub(super) fn borrow(
     run: &RunFile,
-    shard: usize,
+    shared: usize,
     case: Option<&str>,
     by: By,
     owner: u32,
     timings: &mut CopyTimings,
 ) -> fast_gate_diag::Result<Option<Lease>> {
-    if !enabled(run, shard) {
+    if depth(run) == 0 {
         return Ok(None);
     }
     for ready in snapshot(run)?
         .into_iter()
-        .filter(|lease| is_ready(lease, shard))
+        .filter(|lease| is_ready(lease, shared))
     {
         let _copy = copy_lock(run, &ready.name)?;
         let _width = case_width(run)?;
@@ -152,14 +192,17 @@ pub(super) fn borrow(
             continue;
         }
         let current = Lease::read(&path)?;
-        if !is_ready(&current, shard) {
+        if current.name != ready.name {
+            return Err(fault("the pool lease did not match its recorded name"));
+        }
+        if !is_ready(&current, shared) {
             continue;
         }
         check_width(run, false)?;
         return transfer(
             run,
             &current,
-            Lease::new(&current.copy(run), shard, case, by, owner),
+            Lease::new(&current.copy(run), current.shard, case, by, owner),
             timings,
         )
         .map(Some);
@@ -201,8 +244,8 @@ fn depth(run: &RunFile) -> usize {
     run.pool_copies.unwrap_or(0) as usize
 }
 
-fn is_ready(lease: &Lease, shard: usize) -> bool {
-    lease.pool == Some(PoolState::Ready) && lease.shard == shard && offline(lease)
+fn is_ready(lease: &Lease, shared: usize) -> bool {
+    lease.pool == Some(PoolState::Ready) && lease.shard < shared && offline(lease)
 }
 
 fn retired(lease: &Lease) -> bool {

@@ -37,7 +37,7 @@ pub const SPEC: Spec = Spec {
                 does: "Stream JSON Lines with ordinary results caching enabled",
             },
             Example {
-                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t --verbose --headless --log logs/run.log",
+                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t --verbose --headless --use-warm-tools --log logs/run.log",
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
             },
             Example {
@@ -104,7 +104,7 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
     },
     EnvVar {
         name: ordinary_cache::RATE,
-        meaning: "fraction of valid cache hits rerun for verification, in basis points",
+        meaning: "basis points of cache hits sampled, with a 100 basis-point minimum for warm verdicts",
         default: Some("25"),
     },
     EnvVar {
@@ -163,6 +163,13 @@ fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .conflicts_with("cache")
                 .help("Compare an eligible command with its warm tool in a separate queue scope"),
+        )
+        .arg(
+            Arg::new("use-warm-tools")
+                .long("use-warm-tools")
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all(["verify-warm-tools", "cache", "events"])
+                .help("Use a passing warm verdict after three agreements on the same declared inputs"),
         )
         .args(load_args())
 }
@@ -387,7 +394,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                             .any(|target| ordinary_cache::declared(&loaded, target)));
                 let verify_warm = warm::requested(m, guard, audit);
                 let (_checkout, exclusive) =
-                    ordinary_cache::checkout(&loaded.root, reuse || verify_warm)?;
+                    ordinary_cache::checkout(&loaded.root, reuse || verify_warm.is_some())?;
                 let _pressure = fast_gate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| cache::notes(args, &picked, &loaded.config.runs))
@@ -400,7 +407,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                     run_id: &run_id,
                     started,
                     rerun: &rerun,
-                    result_reuse: reuse && exclusive && !verify_warm,
+                    result_reuse: reuse && exclusive && verify_warm.is_none(),
                     matches: (!audit).then_some(m),
                     fail_fast,
                     quiet,
@@ -408,7 +415,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                     cache_notes: &cache_notes,
                     explain_cache: !audit && m.get_flag("why"),
                 };
-                return warm::launch(ctx, &home, &queue, warnings, work, verify_warm && exclusive);
+                return warm::launch(
+                    ctx,
+                    &home,
+                    &queue,
+                    warnings,
+                    work,
+                    verify_warm.filter(|_| exclusive),
+                );
             }
         }
     } else {

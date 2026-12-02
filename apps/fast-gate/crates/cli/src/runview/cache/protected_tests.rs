@@ -106,6 +106,7 @@ impl Fixture {
             reserve_memory: Some(Amount::Count(0)),
             memory_floor: Amount::Count(GIB),
             disk_floor: Amount::Count(0),
+            sweep_all_incremental: false,
             edit_lane: 25,
             starve_after: Duration::from_secs(600),
         };

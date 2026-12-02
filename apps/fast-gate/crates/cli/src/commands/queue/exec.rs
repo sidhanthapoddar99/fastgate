@@ -502,6 +502,7 @@ mod tests {
                 reserve_memory: Some(Amount::Count(0)),
                 memory_floor: Amount::Count(1),
                 disk_floor: Amount::Count(0),
+                sweep_all_incremental: false,
                 edit_lane: 0,
                 starve_after: std::time::Duration::from_secs(600),
             },
