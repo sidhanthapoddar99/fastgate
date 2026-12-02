@@ -364,8 +364,8 @@ impl Route {
 }
 
 fn route(req: &Request<'_>, t: &In<'_>) -> Route {
-    if req.cache_artifacts && req.staging.is_none() {
-        return Route::Native(builds::retained_placement(req.root, t.run));
+    if let Some(reason) = req.checkout_builds {
+        return Route::Native(builds::retained_placement(req.root, t.run, reason));
     }
     if !studio::applies(req.root, t.run) {
         return Route::Native(builds::placement(req.root, t.run, req.build_cache));

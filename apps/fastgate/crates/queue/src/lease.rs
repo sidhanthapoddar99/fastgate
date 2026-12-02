@@ -142,6 +142,11 @@ impl Lease {
         self.record.ticket.allocation_parent().is_some()
     }
 
+    /// This grant was allocated for an explicit queue command and is available to its children.
+    pub fn is_explicit_share(&self) -> bool {
+        self.record.ticket.explicit_share()
+    }
+
     /// The slice of the verified enclosing registration, when it has one.
     pub fn enclosing_slice(&self) -> fastgate_diag::Result<Option<std::path::PathBuf>> {
         if !self.is_inherited() {

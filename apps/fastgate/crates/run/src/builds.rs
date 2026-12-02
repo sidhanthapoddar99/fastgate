@@ -17,7 +17,7 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placement {
     Disk(String),
-    DiskBuildDir(PathBuf),
+    DiskBuildDir(PathBuf, &'static str),
     Ram(PathBuf),
     RamBuildDir(PathBuf),
     Mixed,
@@ -26,7 +26,7 @@ pub enum Placement {
 impl Placement {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Disk(_) | Self::DiskBuildDir(_) => "disk",
+            Self::Disk(_) | Self::DiskBuildDir(_, _) => "disk",
             Self::Ram(_) => "ram",
             Self::RamBuildDir(_) => "ram-build-dir",
             Self::Mixed => "mixed",
@@ -36,7 +36,7 @@ impl Placement {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::Disk(reason) => Some(reason),
-            Self::DiskBuildDir(_) => Some("the results cache retains the test executables on disk"),
+            Self::DiskBuildDir(_, reason) => Some(reason),
             Self::Ram(_) | Self::Mixed => None,
             Self::RamBuildDir(_) => Some("the target explicitly keeps its final output on disk"),
         }
@@ -47,7 +47,7 @@ impl Placement {
         let flags = match self {
             Self::Disk(_) | Self::Mixed => return args,
             Self::Ram(path) => vec!["--target-dir".into(), path.to_string_lossy().into_owned()],
-            Self::RamBuildDir(path) | Self::DiskBuildDir(path) => {
+            Self::RamBuildDir(path) | Self::DiskBuildDir(path, _) => {
                 let value = toml::Value::String(path.to_string_lossy().into_owned());
                 vec!["--config".into(), format!("build.build-dir={value}")]
             }
@@ -142,7 +142,7 @@ pub(crate) fn placement(root: &Path, run: &Run, cache: Result<&Path, &str>) -> P
     result.unwrap_or_else(Placement::Disk)
 }
 
-pub(crate) fn retained_placement(root: &Path, run: &Run) -> Placement {
+pub(crate) fn retained_placement(root: &Path, run: &Run, reason: &'static str) -> Placement {
     let Some((manifest, output)) = native_settings(run) else {
         return Placement::Disk("this runner has no managed native Cargo entry".into());
     };
@@ -154,7 +154,7 @@ pub(crate) fn retained_placement(root: &Path, run: &Run) -> Placement {
         }
         let key = namespace_key(&paths.workspace, &paths.original);
         fastgate_queue::builds::sweep::retained_build_dir(&repo.top, &key)
-            .map(Placement::DiskBuildDir)
+            .map(|path| Placement::DiskBuildDir(path, reason))
             .map_err(|error| {
                 format!("the retained Cargo build directory could not be opened: {error}")
             })

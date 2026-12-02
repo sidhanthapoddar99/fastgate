@@ -47,10 +47,15 @@ pub(super) fn unleased() -> Failure {
 pub(super) struct Reserved {
     lease: Lease,
     slice: Option<PathBuf>,
+    borrowed: bool,
 }
 
 impl Reserved {
-    pub(super) fn new(lease: Lease, guard: fastgate_run::guard::Guard) -> Result<Self, Failure> {
+    pub(super) fn new(
+        lease: Lease,
+        guard: fastgate_run::guard::Guard,
+        worker: bool,
+    ) -> Result<Self, Failure> {
         let slice = lease.enclosing_slice()?;
         if guard == fastgate_run::guard::Guard::Required && slice.is_none() {
             return Err(fastgate_run::guard::unavailable(
@@ -58,7 +63,13 @@ impl Reserved {
             )
             .into());
         }
-        Ok(Self { lease, slice })
+        // A supervisor can receive its own grant through the same inheritance handshake.
+        let borrowed = !worker || lease.is_child_allocation() || lease.is_explicit_share();
+        Ok(Self { lease, slice, borrowed })
+    }
+
+    pub(super) fn borrows_enclosing_grant(&self) -> bool {
+        self.borrowed
     }
 
     pub(super) fn build_cache(

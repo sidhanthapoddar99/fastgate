@@ -390,6 +390,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 Some(machine::Reserved::new(
                     queue.retain_outputs(lease, &checkout)?,
                     guard,
+                    ctx.run_worker.is_some(),
                 )?)
             }
             None => {
@@ -720,6 +721,20 @@ struct Started<'a> {
     commit: Option<&'a str>,
 }
 
+impl Started<'_> {
+    fn checkout_builds(&self, cache_artifacts: bool) -> Option<&'static str> {
+        if self.staging.is_some() || self.audit {
+            None
+        } else if self.machine.borrows_enclosing_grant() {
+            Some("checkout builds preserve memory in the enclosing grant")
+        } else if cache_artifacts {
+            Some("the results cache retains the test executables on disk")
+        } else {
+            None
+        }
+    }
+}
+
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
 /// and the store only serves later runs, so a history that cannot be read or written is a
 /// warning, and the run goes on.
@@ -764,10 +779,11 @@ fn targets(
         }
     };
     let cache_artifacts = run.job.is_some_and(|job| job.cache_artifacts);
+    let checkout_builds = run.checkout_builds(cache_artifacts);
     let cache = if run.audit || run.staging.is_some() {
         Err("this route uses the configured Cargo output paths".to_owned())
-    } else if cache_artifacts {
-        Err("the results cache retains the test executables on disk".to_owned())
+    } else if let Some(reason) = checkout_builds {
+        Err(reason.to_owned())
     } else if matches!(guard, Guard::Required)
         && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
     {
@@ -794,6 +810,7 @@ fn targets(
         run_id: run.run_id,
         observation: observations.as_ref(),
         cache_artifacts,
+        checkout_builds,
         filter,
         priorities: &priorities,
         machine: run.machine,
