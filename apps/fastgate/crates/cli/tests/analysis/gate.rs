@@ -1,7 +1,8 @@
 use crate::common::{LIGHT_JOBS, Sample, code, git, guard_off};
 use serde_json::Value;
-use std::fs;
+use std::{fs, path::Path, process::Command};
 
+mod lanes;
 mod prepared;
 mod review;
 
@@ -82,8 +83,16 @@ fn statuses(doc: &Value) -> Vec<&str> {
         .collect()
 }
 
+fn fifo(path: &Path) {
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+}
+
+fn with_test_command(command: &str) -> String {
+    CONFIG.replace("test \\\"$(cat verdict.txt)\\\" = pass", command)
+}
+
 #[test]
-fn the_full_ladder_reuses_both_caches_under_one_machine_grant() {
+fn the_full_ladder_reuses_both_caches_across_two_machine_grants() {
     if guard_off() {
         return;
     }
@@ -91,8 +100,9 @@ fn the_full_ladder_reuses_both_caches_under_one_machine_grant() {
     let root = sample.dir.path();
     let first = gate(&sample, &["--all"], 0);
     assert_eq!(statuses(&first), ["passed"; 4]);
-    assert_eq!(first["rungs"][0]["details"]["lease"], first["lease"]);
-    assert_eq!(first["rungs"][1]["details"]["lease"], first["lease"]);
+    let edit = &first["rungs"][0]["details"]["lease"];
+    assert_ne!(edit, &first["lease"]);
+    assert_eq!(edit, &first["rungs"][1]["details"]["lease"]);
     let next = gate(&sample, &["--all"], 0);
     for index in [1, 2] {
         assert_eq!(
@@ -197,68 +207,4 @@ fn delta_reaches_a_committed_failure_outside_the_working_diff() {
     assert_ne!(delta["base"], changed["base"]);
     assert_eq!(delta["base_ref"], "HEAD~1");
     assert_eq!(delta["rungs"][2]["status"], "failed");
-}
-
-#[test]
-fn the_test_target_borrows_the_only_machine_admission_and_interrupt_retires_it() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let root = sample.dir.path();
-    let path = root.join("fastgate.toml");
-    let config = fs::read_to_string(&path).unwrap().replace(
-        "test \\\"$(cat verdict.txt)\\\" = pass",
-        "touch .git/gate.ready; cat .git/gate.release",
-    );
-    fs::write(path, config).unwrap();
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(root.join(".git/gate.release"))
-            .status()
-            .unwrap()
-            .success()
-    );
-    let store_path = sample.runtime().join("fastgate/queue");
-    let mut command = sample.command();
-    command
-        .args(["gate", "--all", "--rerun", "--json"])
-        .env(LIGHT_JOBS.0, LIGHT_JOBS.1);
-    let out = crate::common::interrupt::interrupt_after_inspecting_barrier(
-        &mut command,
-        &root.join(".git/gate.ready"),
-        || {
-            let store = crate::common::interrupt::active_store(&store_path);
-            let scan = store.scan().unwrap();
-            let mut roots = scan
-                .leases
-                .iter()
-                .filter(|entry| entry.lease.ticket.parent.is_none());
-            let grant = &roots
-                .next()
-                .expect("the ladder holds a machine grant")
-                .lease
-                .ticket;
-            assert_eq!(grant.who.target, "gate");
-            assert!(
-                roots.next().is_none(),
-                "only one lease can charge the machine"
-            );
-            assert!(
-                scan.leases
-                    .iter()
-                    .any(|entry| entry.lease.ticket.parent.as_ref() == Some(&grant.registration()))
-            );
-        },
-    );
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(code(&out), 130, "{doc}");
-    assert_eq!(doc["ok"], false);
-    assert_eq!(
-        statuses(&doc),
-        ["passed", "passed", "interrupted", "not-run"],
-        "{doc}"
-    );
-    let store = crate::common::interrupt::active_store(&store_path);
-    assert!(store.scan().unwrap().leases.is_empty());
 }

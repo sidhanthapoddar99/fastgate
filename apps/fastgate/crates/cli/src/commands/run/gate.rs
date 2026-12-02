@@ -1,6 +1,7 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
 use super::{cache, machine};
+use crate::commands::gate::Lane;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -16,23 +17,41 @@ pub(in crate::commands) fn gate_request(
     project: &ProjectId,
     picked: &Picked,
     run: &RunId,
+    lane: Lane,
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
 ) -> Result<Request, Failure> {
     let work = work(loaded, project, picked, run);
-    let (mut request, _) = machine::request(queue, &work, Some("gate".into()), None, warnings)?;
-    machine::serial_width(&work, &mut request.ask);
-    if picked.targets.is_empty() {
-        request.class = fastgate_queue::Class::Edit;
-        request.ask.threads_max = 1;
-    } else {
-        // Test leaves keep their own widths. Native checks use the full ladder grant.
-        request.ask.threads_max = u32::MAX;
-        // The worker stays resident while a test target uses its share.
-        let ceiling = machine::memory_ceiling(queue, request.cap, request.checkout_cap)?;
-        request.ask.memory = request.ask.memory.saturating_add(256 << 20).min(ceiling);
+    let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
+    request.class = lane.class();
+    request.target = lane.target().into();
+    if lane == Lane::Suite {
+        size_suite(queue, &work, &mut request)?;
     }
     warnings.extend(queue.fit_default_memory(&mut request)?);
     Ok(request)
+}
+
+fn size_suite(
+    queue: &Queue,
+    work: &machine::Work<'_>,
+    request: &mut Request,
+) -> Result<(), Failure> {
+    if work.picked.targets.is_empty() {
+        request.ask.threads_max = 1;
+        return Ok(());
+    }
+    machine::serial_width(work, &mut request.ask);
+    if machine::selected_leaves(&work.loaded.config, &work.picked.targets)
+        .take(2)
+        .count()
+        > 1
+    {
+        request.ask.threads_max = u32::MAX;
+    }
+    // The coordinator stays resident while a test target uses its share.
+    let ceiling = machine::memory_ceiling(queue, request.cap, request.checkout_cap)?;
+    request.ask.memory = request.ask.memory.saturating_add(256 << 20).min(ceiling);
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -61,7 +80,9 @@ pub(in crate::commands) fn gate_tests(
         .expect("the test rung runs `run`");
     let run = RunId::generate();
     let guard = fastgate_run::guard::Guard::from_env()?;
+    let commit = super::head_of(&loaded.root);
     let work = machine::Work {
+        commit: commit.as_deref(),
         matches: Some(run_args),
         result_reuse: reuse
             && matches!(guard, fastgate_run::guard::Guard::Required)
@@ -109,6 +130,7 @@ fn work<'a>(
         picked,
         filter: None,
         run_id: run.as_str(),
+        commit: None,
         started: SystemTime::now(),
         rerun: "fastgate gate",
         result_reuse: false,

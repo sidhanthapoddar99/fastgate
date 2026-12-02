@@ -1,4 +1,4 @@
-//! Run the project's ladder under one machine-wide grant.
+//! Run the project's native checks and test suite in their queue lanes.
 
 mod capture;
 mod plan;
@@ -8,7 +8,51 @@ mod supervisor;
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
+use fastgate_queue::Class;
 use report::Report;
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Lane {
+    Edit,
+    Suite,
+}
+
+impl Lane {
+    const ALL: [Self; 2] = [Self::Edit, Self::Suite];
+
+    pub(super) fn class(self) -> Class {
+        match self {
+            Self::Edit => Class::Edit,
+            Self::Suite => Class::Suite,
+        }
+    }
+
+    pub(super) fn target(self) -> &'static str {
+        match self {
+            Self::Edit => "gate-edit",
+            Self::Suite => "gate-suite",
+        }
+    }
+
+    fn rungs(self) -> Range<usize> {
+        match self {
+            Self::Edit => 0..2,
+            Self::Suite => 2..4,
+        }
+    }
+
+    fn from_worker(worker: &crate::frame::WorkerPlan) -> Result<Self, Failure> {
+        if let crate::frame::WorkerPlan::Whole(plan) = worker
+            && let [target, _] = plan.as_slice()
+            && let Some(lane) = Self::ALL.into_iter().find(|lane| lane.target() == target)
+        {
+            return Ok(lane);
+        }
+        Err(supervisor::fault("the gate worker has no valid lane"))
+    }
+}
 
 pub const SPEC: Spec = Spec {
     name: "gate",
@@ -20,7 +64,7 @@ pub const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate gate --changed",
-                does: "Check the uncommitted changes under one machine grant",
+                does: "Check the uncommitted changes using the edit and suite lanes",
             },
             Example {
                 run: "fastgate gate --all --rerun --config fastgate.toml --tier heavy --budget 1m",
@@ -51,7 +95,7 @@ pub const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("gate")
-        .about("Run lint, typecheck, test and check under one machine grant")
+        .about("Run lint and typecheck in the edit lane, then test and check in the suite lane")
         .arg(toggle(
             "changed",
             "Check uncommitted changes against HEAD [default]",

@@ -1,7 +1,9 @@
-use super::{CONFIG, Sample, code, fixture, gate, git, guard_off, statuses};
+use super::{
+    CONFIG, Sample, code, fifo, fixture, gate, git, guard_off, statuses, with_test_command,
+};
 use crate::common::{LIGHT_JOBS, interrupt};
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::fs;
 
 fn prime(sample: &Sample, args: &[&str]) -> Value {
     let (doc, out) = sample.json_env(args, &[LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")]);
@@ -88,14 +90,6 @@ fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
             ["could-not-run", "passed", "passed", "passed"]
         );
     }
-}
-
-fn fifo(path: &Path) {
-    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
-}
-
-fn with_test_command(command: &str) -> String {
-    CONFIG.replace("test \\\"$(cat verdict.txt)\\\" = pass", command)
 }
 
 #[test]

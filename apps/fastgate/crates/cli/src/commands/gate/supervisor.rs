@@ -1,6 +1,7 @@
-//! Admit, supervise, and settle one ladder worker.
+//! Hold the checkout while one worker in each lane runs and retires.
 
 use super::{
+    Lane,
     capture::{self, Captured},
     plan::{Inputs, Mode},
     report::{Report, Row, Status},
@@ -40,13 +41,15 @@ pub(super) fn run(
     if !queue.scopes || !fastgate_queue::scope::available() {
         return Err(fault("the ladder needs a user systemd scope"));
     }
-    let seal = inputs.seal(tests.as_ref().ok())?;
     if let Some(worker) = &ctx.run_worker {
+        let lane = Lane::from_worker(worker)?;
+        report.lane = Some(lane);
         let lease = queue
             .enclosing_for_run(true)?
             .ok_or_else(|| fault("the gate worker has no verified lease"))?;
-        verify_worker(&inputs, &project, &queue, &lease, worker, &seal)?;
         report.lease = Some(lease.run().to_string());
+        let seal = inputs.seal(tests.as_ref().ok())?;
+        verify_worker(&inputs, &project, &queue, &lease, lane, worker, seal)?;
         let work = Work {
             ctx,
             args,
@@ -57,7 +60,7 @@ pub(super) fn run(
             queue,
             lease: &lease,
         };
-        work.ladder(tests, report)?;
+        work.run_lane(lane, tests, report)?;
         return Ok(warnings);
     }
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
@@ -69,7 +72,6 @@ pub(super) fn run(
         &project,
         queue,
         tests.as_ref().ok(),
-        seal,
         report,
         warnings,
     )
@@ -80,14 +82,16 @@ fn verify_worker(
     project: &ProjectId,
     queue: &Queue,
     lease: &Lease,
+    lane: Lane,
     worker: &crate::frame::WorkerPlan,
-    seal: &str,
+    seal: String,
 ) -> Result<(), Failure> {
     let (cap, checkout) = queue::project::caps(queue, &inputs.loaded, &mut Vec::new())?;
     lease.verify_share(project.as_str(), &inputs.repo.top, cap, checkout)?;
-    if lease.record().ticket.who.target != "gate"
-        || !worker.matches(&[seal.to_owned()])
-        || worker.target().is_some()
+    let who = &lease.record().ticket.who;
+    if who.target != lane.target()
+        || who.class != lane.class()
+        || !worker.matches(&[lane.target().to_owned(), seal])
     {
         return Err(fault("the gate plan changed while waiting for its lease"));
     }
@@ -99,63 +103,118 @@ fn start(
     ctx: &Ctx<'_>,
     inputs: &Inputs,
     project: &ProjectId,
-    mut queue: Queue,
+    queue: Queue,
     tests: Option<&Picked>,
-    seal: String,
     report: &mut Report,
     mut warnings: Vec<Diagnostic>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let _lock = run::ordinary_cache::checkout_lock(&inputs.repo.git_dir, true)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
+    let seal = inputs.seal(tests)?;
     let empty = runview::named(&inputs.loaded, &[])?;
-    let picked = tests.unwrap_or(&empty);
-    queue
-        .disk_paths
-        .extend(run::disk_outputs(&inputs.loaded, &picked.targets)?);
-    let id = RunId::generate();
-    let request = run::gate_request(&queue, &inputs.loaded, project, picked, &id, &mut warnings)?;
-    let timeout = fastgate_run::session::start_budget(&inputs.loaded.config, &picked.targets);
     let interrupt = Interrupt::catch().map_err(io_fault)?;
-    let admitted = queue.admit_observed(
-        request,
-        Wait::Until(StartWait::deadline_after(timeout)?),
-        &interrupt,
-        &mut |verdict| {
-            ctx.admission.observe_in(&queue, &id, "gate", verdict);
-        },
-    );
-    if interrupt.requested() {
-        report.interrupted();
-        return Ok(warnings);
+    let mut coordinator = Coordinator {
+        ctx,
+        inputs,
+        project,
+        queue,
+    };
+    for lane in Lane::ALL {
+        if interrupt.requested() {
+            report.interrupt_worker();
+            break;
+        }
+        let picked = match lane {
+            Lane::Edit => &empty,
+            Lane::Suite => tests.unwrap_or(&empty),
+        };
+        coordinator.run_lane(lane, picked, &seal, &interrupt, report, &mut warnings)?;
+        if report.stops() {
+            break;
+        }
     }
-    let mut lease = admitted?;
-    report.lease = Some(id.to_string());
+    Ok(warnings)
+}
+
+struct Coordinator<'a, 'b> {
+    ctx: &'a Ctx<'b>,
+    inputs: &'a Inputs,
+    project: &'a ProjectId,
+    queue: Queue,
+}
+
+impl Coordinator<'_, '_> {
+    fn run_lane(
+        &mut self,
+        lane: Lane,
+        picked: &Picked,
+        seal: &str,
+        interrupt: &Interrupt,
+        report: &mut Report,
+        warnings: &mut Vec<Diagnostic>,
+    ) -> Result<(), Failure> {
+        let queue = &mut self.queue;
+        let loaded = &self.inputs.loaded;
+        queue
+            .disk_paths
+            .extend(run::disk_outputs(loaded, &picked.targets)?);
+        let id = RunId::generate();
+        let request = run::gate_request(queue, loaded, self.project, picked, &id, lane, warnings)?;
+        let timeout = fastgate_run::session::start_budget(&loaded.config, &picked.targets);
+        let admitted = queue.admit_observed(
+            request,
+            Wait::Until(StartWait::deadline_after(timeout)?),
+            interrupt,
+            &mut |verdict| {
+                self.ctx
+                    .admission
+                    .observe_in(queue, &id, lane.target(), verdict)
+            },
+        );
+        if interrupt.requested() {
+            report.interrupt_worker();
+            return Ok(());
+        }
+        let mut lease = admitted?;
+        report.lease = Some(id.to_string());
+        launch_lane(&mut lease, lane, seal, timeout, interrupt, report)
+    }
+}
+
+fn launch_lane(
+    lease: &mut Lease,
+    lane: Lane,
+    seal: &str,
+    timeout: Duration,
+    interrupt: &Interrupt,
+    report: &mut Report,
+) -> Result<(), Failure> {
     let capture = rustix::fs::memfd_create(c"fastgate-ladder", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
         .map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let argv = crate::frame::worker_args(&[seal]).map_err(io_fault)?;
+    let argv = crate::frame::worker_args(&[lane.target(), seal]).map_err(io_fault)?;
     let launched = lease
-        .launch_observed(&argv, StartWait::For(timeout), &interrupt, |command| {
+        .launch_observed(&argv, StartWait::For(timeout), interrupt, |command| {
             command.stdout(writer).stderr(std::process::Stdio::null());
         })
         .and_then(|launch| match launch {
-            Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
+            Launch::Started(started) => started.wait_observed(interrupt, |_| {}).map(Some),
             Launch::Cancelled => Ok(None),
         });
-    settle(report, capture, launched, &interrupt)?;
-    Ok(warnings)
+    settle(report, lane, capture, launched, interrupt)
 }
 
 fn settle(
     report: &mut Report,
+    lane: Lane,
     capture: File,
     launched: fastgate_diag::Result<Option<fastgate_queue::Finished>>,
     interrupt: &Interrupt,
 ) -> Result<(), Failure> {
     if interrupt.requested() {
         if let Ok(captured) = Captured::read(capture) {
-            captured.recover(report);
+            captured.recover(report, lane);
         }
         report.interrupt_worker();
         if let Err(error) = launched {
@@ -176,13 +235,7 @@ fn settle(
     let Some(exit @ (0 | 1 | 3 | 130)) = exit else {
         return Err(fault(format!("the gate worker did not settle ({status})")));
     };
-    let worker = Captured::read(capture)?.final_report()?;
-    if !worker.matches(report, exit) {
-        return Err(fault(
-            "the gate worker's report contradicts its launch or exit",
-        ));
-    }
-    *report = worker;
+    report.complete_lane(Captured::read(capture)?.final_report()?, lane, exit)?;
     if interrupt.requested() && exit != 130 {
         report.interrupt_worker();
     }
@@ -201,30 +254,31 @@ struct Work<'a, 'b> {
 }
 
 impl Work<'_, '_> {
-    fn ladder(&self, tests: Result<Picked, Failure>, report: &mut Report) -> Result<(), Failure> {
+    fn run_lane(
+        &self,
+        lane: Lane,
+        tests: Result<Picked, Failure>,
+        report: &mut Report,
+    ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
         let reuse = !self.args.get_flag("rerun")
             && std::env::var_os("CTL_MERGE").as_deref() != Some(std::ffi::OsStr::new("1"));
         let mut tests = Some(tests);
-        for (index, name) in ["lint", "typecheck", "test", "check"]
-            .into_iter()
-            .enumerate()
-        {
+        for index in lane.rungs() {
             let start = Instant::now();
             let row = if interrupt.requested() {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
             } else {
-                let outcome = match name {
-                    "lint" => self.native(Kind::Lint, false),
-                    "typecheck" => self.native(Kind::Typecheck, reuse),
-                    "test" => self.test(tests.take().expect("one test rung"), reuse),
-                    _ => self.check(),
+                let (name, outcome) = match index {
+                    0 => ("lint", self.native(Kind::Lint, false)),
+                    1 => ("typecheck", self.native(Kind::Typecheck, reuse)),
+                    2 => (
+                        "run",
+                        self.test(tests.take().expect("one test rung"), reuse),
+                    ),
+                    _ => ("check", self.check()),
                 };
-                Row::outcome(
-                    if name == "test" { "run" } else { name },
-                    outcome,
-                    start.elapsed(),
-                )
+                Row::outcome(name, outcome, start.elapsed())
             };
             let stop = row.status.stops();
             report.rungs[index] = row;

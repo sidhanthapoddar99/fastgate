@@ -1,6 +1,7 @@
 //! Checkpoint each settled rung on the private worker stream before the next starts.
 
 use super::{
+    Lane,
     report::{REPORT_LIMIT, Report, Row, Status},
     supervisor::io_fault,
 };
@@ -71,17 +72,14 @@ impl Captured {
         serde_json::from_slice(&self.bytes[self.checkpoints..]).map_err(io_fault)
     }
 
-    pub(super) fn recover(&self, report: &mut Report) {
-        for (index, line) in self.bytes[..self.checkpoints]
-            .split_inclusive(|byte| *byte == b'\n')
-            .enumerate()
-        {
+    pub(super) fn recover(&self, report: &mut Report, lane: Lane) {
+        let checkpoints = self.bytes[..self.checkpoints].split_inclusive(|byte| *byte == b'\n');
+        for (index, line) in lane.rungs().zip(checkpoints) {
             let Ok(checkpoint) = serde_json::from_slice::<Checkpoint<Row>>(&line[RUNG.len()..])
             else {
                 break;
             };
-            if index >= report.rungs.len()
-                || checkpoint.index != index
+            if checkpoint.index != index
                 || report.lease.as_deref() != Some(checkpoint.lease.as_str())
                 || checkpoint.row.status == Status::NotRun
             {

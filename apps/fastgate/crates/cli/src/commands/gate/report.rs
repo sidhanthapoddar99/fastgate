@@ -1,6 +1,6 @@
 //! The public ladder verdict and the private report verified by the supervisor.
 
-use super::{plan::Mode, supervisor::fault};
+use super::{Lane, plan::Mode, supervisor::fault};
 use crate::frame::{
     emit::{self, Printed},
     spec::{Failure, Outcome},
@@ -48,6 +48,7 @@ pub(super) struct Report {
     pub(super) root: Option<PathBuf>,
     pub(super) lease: Option<String>,
     pub(super) rungs: [Row; 4],
+    pub(super) lane: Option<Lane>,
     failure: Option<u8>,
     diagnostics: Vec<Value>,
 }
@@ -145,6 +146,7 @@ impl Report {
             root: None,
             lease: None,
             rungs: std::array::from_fn(|_| Row::skipped()),
+            lane: None,
             failure: None,
             diagnostics: Vec::new(),
         }
@@ -182,7 +184,8 @@ impl Report {
             return exit;
         }
         let mut exit = 0;
-        for rung in &self.rungs {
+        let rungs = self.lane.map_or(0..RUNGS.len(), Lane::rungs);
+        for rung in &self.rungs[rungs] {
             if rung.status.stops() {
                 return rung.status.exit().expect("a stopping rung has an exit");
             }
@@ -193,25 +196,56 @@ impl Report {
         exit
     }
 
-    pub(super) fn matches(&self, expected: &Self, exit: u8) -> bool {
-        self.mode == expected.mode
-            && self.base_ref == expected.base_ref
-            && self.root == expected.root
-            && self.base == expected.base
-            && self.lease == expected.lease
-            && self.exit() == exit
-            && self.valid_order()
+    pub(super) fn complete_lane(
+        &mut self,
+        worker: Self,
+        lane: Lane,
+        exit: u8,
+    ) -> Result<(), Failure> {
+        if worker.mode != self.mode
+            || worker.base_ref != self.base_ref
+            || worker.root != self.root
+            || worker.base != self.base
+            || worker.lease != self.lease
+            || worker.lane != Some(lane)
+            || worker.exit() != exit
+            || !worker.valid_order(lane)
+        {
+            return Err(fault(
+                "the gate worker's report contradicts its launch or exit",
+            ));
+        }
+        for (index, row) in worker.rungs.into_iter().enumerate() {
+            if lane.rungs().contains(&index) {
+                self.rungs[index] = row;
+            }
+        }
+        self.diagnostics.extend(worker.diagnostics);
+        self.failure = worker.failure;
+        Ok(())
     }
 
-    fn valid_order(&self) -> bool {
+    pub(super) fn stops(&self) -> bool {
+        self.failure.is_some() || self.rungs.iter().any(|rung| rung.status.stops())
+    }
+
+    fn valid_order(&self, lane: Lane) -> bool {
         let mut stopped = false;
-        for row in &self.rungs {
-            if stopped && row.status != Status::NotRun {
+        let mut skipped = false;
+        for (index, row) in self.rungs.iter().enumerate() {
+            if !lane.rungs().contains(&index) {
+                if row.status != Status::NotRun {
+                    return false;
+                }
+                continue;
+            }
+            if (stopped || skipped) && row.status != Status::NotRun {
                 return false;
             }
-            stopped |= row.status.stops() || row.status == Status::NotRun;
+            skipped |= row.status == Status::NotRun;
+            stopped |= row.status.stops();
         }
-        true
+        !skipped || stopped || self.failure.is_some()
     }
 
     pub(super) fn add(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {

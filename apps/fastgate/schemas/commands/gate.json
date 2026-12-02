@@ -12,7 +12,7 @@
         "base_ref": { "type": ["string", "null"] },
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },
-        "lease": { "type": ["string", "null"] },
+        "lease": { "type": ["string", "null"], "description": "The most recently admitted gate lane's lease." },
         "rungs": {
           "type": "array",
           "minItems": 4,
