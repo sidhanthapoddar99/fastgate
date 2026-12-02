@@ -2,9 +2,10 @@
 
 use super::{Request, refusal};
 use crate::Unkeyable;
+use fastgate_config::CacheSection;
 use fastgate_git::Repo;
 use fastgate_observe::ordinary::InputStamp;
-use fastgate_select::{Compiled, Pattern, matcher::PatternSet};
+use fastgate_select::{Pattern, matcher::PatternSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -21,6 +22,7 @@ use git::GitIgnored;
 pub(super) use git::{GlobScope, start as glob_start};
 pub use hints::ignored_hints;
 pub(super) use links::StoreRevision;
+pub(super) use links::verify_workspace_file;
 
 #[derive(Default)]
 pub(super) struct PrunedInputs {
@@ -78,14 +80,13 @@ pub(super) struct Exclusions<'a> {
     repo: &'a Repo,
     visible: &'a [String],
     names: BTreeMap<&'a str, Option<Store>>,
-    compiled: &'a Compiled,
     protected: BTreeSet<PathBuf>,
     ignored: BTreeMap<PathBuf, bool>,
     git_ignored: Option<GitIgnored>,
     lockfiles: BTreeSet<PathBuf>,
     inputs: PrunedInputs,
     links: BTreeMap<PathBuf, PathBuf>,
-    pruned: BTreeSet<PathBuf>,
+    purpose: links::StorePurpose,
     until: Instant,
 }
 
@@ -98,10 +99,57 @@ impl<'a> Exclusions<'a> {
         until: Instant,
         units: &BTreeSet<&str>,
     ) -> Result<Self, Unkeyable> {
-        let cache = &request.project.cache;
         let git_ignored = git::enabled_for(request.project, units)
             .then(|| GitIgnored::load(repo, request.project, units))
             .transpose()?;
+        let mut exclusions = Self::build(
+            &request.project.cache,
+            root,
+            repo,
+            visible,
+            until,
+            git_ignored,
+            links::StorePurpose::Key,
+        );
+        exclusions.protected = std::iter::once(request.cwd)
+            .chain(request.protected_dirs.iter().map(PathBuf::as_path))
+            .filter_map(|dir| {
+                dir.strip_prefix(request.root)
+                    .or_else(|_| dir.strip_prefix(root))
+                    .ok()
+            })
+            .map(Path::to_owned)
+            .collect();
+        Ok(exclusions)
+    }
+
+    pub(super) fn for_hints(
+        cache: &'a CacheSection,
+        root: &'a Path,
+        repo: &'a Repo,
+        until: Instant,
+        ignored: GitIgnored,
+    ) -> Self {
+        Self::build(
+            cache,
+            root,
+            repo,
+            &[],
+            until,
+            Some(ignored),
+            links::StorePurpose::Discover,
+        )
+    }
+
+    fn build(
+        cache: &'a CacheSection,
+        root: &'a Path,
+        repo: &'a Repo,
+        visible: &'a [String],
+        until: Instant,
+        git_ignored: Option<GitIgnored>,
+        purpose: links::StorePurpose,
+    ) -> Self {
         let mut names = BTreeMap::new();
         if git_ignored.is_some() || cache.default_excludes.value {
             names.extend(STORES.iter().map(|&(name, store)| (name, Some(store))));
@@ -112,29 +160,20 @@ impl<'a> Exclusions<'a> {
         for name in &cache.exclude {
             names.insert(name.value.as_str(), store_kind(Path::new(&name.value)));
         }
-        Ok(Self {
+        Self {
             root,
             repo,
             visible,
             names,
-            compiled: request.compiled,
-            protected: std::iter::once(request.cwd)
-                .chain(request.protected_dirs.iter().map(PathBuf::as_path))
-                .filter_map(|dir| {
-                    dir.strip_prefix(request.root)
-                        .or_else(|_| dir.strip_prefix(root))
-                        .ok()
-                })
-                .map(Path::to_owned)
-                .collect(),
+            protected: BTreeSet::new(),
             ignored: BTreeMap::new(),
             git_ignored,
             lockfiles: BTreeSet::new(),
             inputs: PrunedInputs::default(),
             links: BTreeMap::new(),
-            pruned: BTreeSet::new(),
+            purpose,
             until,
-        })
+        }
     }
 
     pub(super) fn skip_git(
@@ -241,7 +280,6 @@ impl<'a> Exclusions<'a> {
         if let Some(store) = store {
             self.record_store(path, store)?;
         }
-        self.pruned.insert(path.to_owned());
         Ok(true)
     }
 
@@ -249,16 +287,18 @@ impl<'a> Exclusions<'a> {
         if self.inputs.revisions.contains_key(path) {
             return Ok(());
         }
-        let scan = links::inspect(self.root, path, store, self.until)?;
+        let scan = links::inspect(self.root, path, store, self.until, self.purpose)?;
         self.links.extend(scan.source_links);
+        self.inputs.revisions.insert(path.to_owned(), scan.revision);
+        if self.purpose == links::StorePurpose::Discover {
+            return Ok(());
+        }
         self.inputs.metadata.extend(scan.links);
         self.inputs.dangling.extend(scan.dangling);
         self.inputs.metadata.insert(path.to_owned());
         self.inputs.interpreters.extend(scan.interpreters);
-        self.inputs.revisions.insert(path.to_owned(), scan.revision);
         self.lockfiles
             .extend(locks::nearest(self.root, path, store, self.until)?);
-        self.pruned.insert(path.to_owned());
         Ok(())
     }
 
@@ -286,20 +326,12 @@ impl<'a> Exclusions<'a> {
                 .is_some_and(|path| path.starts_with(&prefix))
     }
 
-    pub(super) fn into_inputs(
-        self,
-        found: &BTreeSet<PathBuf>,
-    ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
-        links::prove(
-            self.root,
-            &self.links,
-            found,
-            &self.pruned,
-            self.git_ignored.as_ref(),
-            self.compiled,
-            self.until,
-        )?;
-        Ok((self.lockfiles, self.inputs))
+    pub(super) fn next_link(&mut self) -> Option<(PathBuf, PathBuf)> {
+        self.links.pop_first()
+    }
+
+    pub(super) fn into_inputs(self) -> (BTreeSet<PathBuf>, PrunedInputs) {
+        (self.lockfiles, self.inputs)
     }
 }
 

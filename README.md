@@ -223,7 +223,9 @@ pruning off. `cache.exclude` adds your own ignored directory names to skip.
 
 `fastgate check` lists skipped files and directory boundaries that reach a
 declared glob. Managed dependency stores use their lockfiles and verified
-links. A dangling link can count as an input when its whole chain stays in
+links. A link to a workspace package adds that package's files under the
+same Git-ignore policy. `fastgate check` also lists skipped paths there.
+A dangling link can count as an input when its whole chain stays in
 the store. The cache records each link's text and the missing destination.
 Traced results record what a test actually read.
 

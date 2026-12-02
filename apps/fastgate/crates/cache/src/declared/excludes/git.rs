@@ -13,7 +13,8 @@ use std::{
 
 type Entries = Arc<BTreeMap<PathBuf, bool>>;
 
-pub(super) struct GitIgnored {
+#[derive(Clone)]
+pub(in crate::declared) struct GitIgnored {
     pub(super) entries: Entries,
     include: GlobScope,
     exclude: BTreeSet<String>,
@@ -29,7 +30,7 @@ impl GitIgnored {
     }
 
     pub(super) fn entries(repo: &Repo) -> Result<Entries, Unkeyable> {
-        let entries = repo
+        let mut entries: BTreeMap<_, _> = repo
             .ignored_candidates()
             .map_err(|_| refusal("Git could not enumerate ignored inputs"))?
             .into_iter()
@@ -40,6 +41,23 @@ impl GitIgnored {
                 )
             })
             .collect();
+        // Git can also print an untracked parent of an ignored entry when `--directory`
+        // collapses its listing. Only the actual ignore boundary may hide that child.
+        let mut aggregates = Vec::new();
+        for (path, next) in entries.keys().zip(entries.keys().skip(1)) {
+            if entries[path] && !path.as_os_str().is_empty() && next.starts_with(path) {
+                let text = path.to_str().expect("Git paths were decoded as UTF-8");
+                if !repo
+                    .ignores(text)
+                    .map_err(|_| refusal("Git could not verify a collapsed ignore boundary"))?
+                {
+                    aggregates.push(path.clone());
+                }
+            }
+        }
+        for path in aggregates {
+            entries.remove(&path);
+        }
         Ok(Arc::new(entries))
     }
 
@@ -124,6 +142,7 @@ pub(super) fn enabled_for(project: &ProjectFile, units: &BTreeSet<&str>) -> bool
 }
 
 /// A matcher plus prefixes a directory walk has to reach to discover its matches.
+#[derive(Clone)]
 pub(in crate::declared) struct GlobScope {
     exact: PatternSet,
     prefixes: PatternSet,

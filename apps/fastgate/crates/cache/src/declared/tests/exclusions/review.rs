@@ -198,7 +198,7 @@ fn neon_a_skipped_store_refuses_external_links_at_its_root_and_package_levels() 
 }
 
 #[test]
-fn neon_an_internal_link_requires_a_keyed_destination() {
+fn an_internal_link_keys_its_destination_without_a_read_glob() {
     let fixture = owned_tree("", "", "");
     write(&fixture, "bun.lock", "locked");
     write(&fixture, "dependency/source.js", "installed");
@@ -207,10 +207,7 @@ fn neon_an_internal_link_requires_a_keyed_destination() {
         fixture.project.root.join("app/node_modules"),
     )
     .unwrap();
-    assert!(
-        matches!(fixture.run_inputs(), Err(error) if error.0.contains("app/node_modules")),
-        "an unkeyed destination escaped the key"
-    );
+    assert_edit_misses(&fixture, "dependency/source.js", "changed");
 }
 
 #[test]

@@ -3,6 +3,7 @@ use rustix::{fs::inotify, io::Errno};
 use std::mem::MaybeUninit;
 
 mod dangling;
+mod workspace;
 
 fn fixture(target: &str, cache: &str) -> Fixture {
     let mut fixture = Fixture::new("", "default", Some("app/**/*.json"));

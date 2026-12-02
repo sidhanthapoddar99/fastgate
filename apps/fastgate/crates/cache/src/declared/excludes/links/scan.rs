@@ -20,6 +20,12 @@ const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC)
     .union(OFlags::NOFOLLOW);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::declared) enum StorePurpose {
+    Key,
+    Discover,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::declared) struct StoreRevision {
     directory: Revision,
@@ -81,6 +87,7 @@ pub(in super::super) fn inspect(
     store: &Path,
     kind: Store,
     until: Instant,
+    purpose: StorePurpose,
 ) -> Result<StoreScan, Unkeyable> {
     let revision = StoreRevision::read(root, store, kind)?;
     let real = root
@@ -94,6 +101,7 @@ pub(in super::super) fn inspect(
         real: &real,
         kind,
         until,
+        purpose,
         pending: vec![PathBuf::new()],
         entries_left: MAX_ENTRIES,
         result: StoreScan {
@@ -127,6 +135,7 @@ struct Scan<'a> {
     real: &'a Path,
     kind: Store,
     until: Instant,
+    purpose: StorePurpose,
     pending: Vec<PathBuf>,
     entries_left: usize,
     result: StoreScan,
@@ -172,7 +181,14 @@ impl Scan<'_> {
 
     fn link(&mut self, link: PathBuf) -> Result<(), Unkeyable> {
         let checkout_path = self.root.join(&link);
-        let resolved = match checkout_path.canonicalize() {
+        let resolution = checkout_path.canonicalize();
+        if self.purpose == StorePurpose::Discover {
+            if let Ok(resolved) = resolution {
+                self.source(&link, &resolved);
+            }
+            return Ok(());
+        }
+        let resolved = match resolution {
             Ok(resolved) => resolved,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let suffix = link.strip_prefix(self.store).expect("a scanned store link");
@@ -183,20 +199,27 @@ impl Scan<'_> {
             }
             Err(_) => return Err(unreadable(&link)),
         };
-        if let Some(target) = internal(self.root, &resolved) {
+        if !self.source(&link, &resolved) {
+            if !self.interpreter(&link, &resolved) {
+                return Err(outside(&link));
+            }
+            self.result.interpreters.insert(resolved);
+        }
+        self.result.links.insert(link);
+        Ok(())
+    }
+
+    fn source(&mut self, link: &Path, resolved: &Path) -> bool {
+        if let Some(target) = internal(self.root, resolved) {
             // The lockfile and this full scan cover paths inside the same managed store.
             if !resolved.starts_with(self.real) {
                 self.result
                     .source_links
-                    .insert(link.clone(), target.to_owned());
+                    .insert(link.to_owned(), target.to_owned());
             }
-        } else if self.interpreter(&link, &resolved) {
-            self.result.interpreters.insert(resolved);
-        } else {
-            return Err(outside(&link));
+            return true;
         }
-        self.result.links.insert(link);
-        Ok(())
+        false
     }
 
     fn interpreter(&self, link: &Path, resolved: &Path) -> bool {

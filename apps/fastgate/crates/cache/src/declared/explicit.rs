@@ -2,13 +2,13 @@
 
 use super::{
     Request, SelectionMemo, covered_units,
-    excludes::{Exclusions, GlobScope, NamedDirs, PrunedInputs, glob_start},
+    excludes::{Exclusions, GlobScope, NamedDirs, PrunedInputs, glob_start, verify_workspace_file},
     refusal,
 };
 use crate::Unkeyable;
 use fastgate_git::Repo;
 use fastgate_observe::{forbidden, probe};
-use fastgate_select::{Pattern, RuleAction, reach::reach};
+use fastgate_select::{Compiled, Pattern, RuleAction, reach::reach};
 use std::{
     collections::BTreeSet,
     fs,
@@ -26,33 +26,40 @@ pub(super) fn paths<'a>(
     git: &'a [String],
     memo: Option<&SelectionMemo>,
 ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
-    let model = request.compiled.model();
     let units = covered_units(request.compiled, &request.targets);
-    let reads = units.iter().flat_map(|name| &model.targets[*name].reads);
-    let mut walker = Walk {
-        root,
-        until,
-        visits: 0,
-        exclusions: Exclusions::new(request, root, repo, git, until, &units)?,
-    };
-    let reads = walker.paths(reads, &[], false)?;
-    let mut owned = BTreeSet::new();
-    for rule in owner_rules(model, &units) {
-        let excluded = excluded_trees(&rule.except);
-        owned.extend(walker.paths(rule.paths.iter(), &excluded, true)?);
-    }
+    let exclusions = Exclusions::new(request, root, repo, git, until, &units)?;
+    let mut walker = Walk::new(root, until, exclusions);
+    let (reads, owned) = walker.declared(request.compiled, &units)?;
     // An excluded path can be unowned. It is still a declared input if a target reads it.
     let owned = owned.into_iter().filter(|path| {
         path.to_str()
             .and_then(|path| request.compiled.rules().first(path))
-            .is_some_and(|hit| matches!(model.rules[hit.rule].action, RuleAction::Owner(_)))
+            .is_some_and(|hit| {
+                matches!(
+                    request.compiled.model().rules[hit.rule].action,
+                    RuleAction::Owner(_)
+                )
+            })
     });
     let mut found =
         crate::inventory::map_paths(request.compiled, &units, owned, git.to_vec(), memo)?;
     found.extend(reads);
-    let (lockfiles, stores) = walker.exclusions.into_inputs(&found)?;
+    walker.linked(&mut found)?;
+    let (lockfiles, stores) = walker.exclusions.into_inputs();
     found.extend(lockfiles);
     Ok((found, stores))
+}
+
+pub(super) fn linked_roots<'a>(
+    compiled: &'a Compiled,
+    units: &BTreeSet<&str>,
+    root: &'a Path,
+    until: Instant,
+    exclusions: Exclusions<'a>,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let mut walker = Walk::new(root, until, exclusions);
+    walker.declared(compiled, units)?;
+    walker.linked(&mut BTreeSet::new())
 }
 
 pub(super) fn owner_rules<'a>(
@@ -100,15 +107,94 @@ struct Walk<'a> {
 }
 
 struct Scan<'a> {
-    matcher: GlobScope,
+    matcher: Option<&'a GlobScope>,
     except: &'a [&'a Path],
     named: Option<NamedDirs>,
 }
 
+impl Scan<'_> {
+    fn can_contain(&self, directory: &Path) -> bool {
+        self.matcher
+            .is_none_or(|matcher| matcher.can_contain(directory))
+    }
+
+    fn matches(&self, path: &Path) -> bool {
+        self.matcher.is_none_or(|matcher| matcher.matches(path))
+    }
+}
+
+type Paths = BTreeSet<PathBuf>;
+
 impl<'a> Walk<'a> {
-    fn paths(
+    fn new(root: &'a Path, until: Instant, exclusions: Exclusions<'a>) -> Self {
+        Self {
+            root,
+            until,
+            visits: 0,
+            exclusions,
+        }
+    }
+
+    fn declared(
         &mut self,
-        patterns: impl Iterator<Item = &'a Pattern>,
+        compiled: &Compiled,
+        units: &BTreeSet<&str>,
+    ) -> Result<(Paths, Paths), Unkeyable> {
+        let model = compiled.model();
+        let reads = units.iter().flat_map(|name| &model.targets[*name].reads);
+        let reads = self.paths(reads, &[], false)?;
+        let mut owned = BTreeSet::new();
+        for rule in owner_rules(model, units) {
+            let excluded = excluded_trees(&rule.except);
+            owned.extend(self.paths(rule.paths.iter(), &excluded, true)?);
+        }
+        Ok((reads, owned))
+    }
+
+    fn linked(&mut self, found: &mut Paths) -> Result<Paths, Unkeyable> {
+        let mut roots = BTreeSet::new();
+        while let Some((link, target)) = self.exclusions.next_link() {
+            if roots.insert(target.clone()) {
+                self.workspace(&target, found).map_err(|why| refusal(&format!(
+                    "dependency link {link:?} points to {target:?}, which could not be keyed. {}",
+                    why.0
+                )))?;
+            }
+        }
+        Ok(roots)
+    }
+
+    fn workspace(&mut self, target: &Path, found: &mut Paths) -> Result<(), Unkeyable> {
+        self.check_budget()?;
+        verify_relative(target)?;
+        let scan = Scan {
+            matcher: None,
+            except: &[],
+            named: Some(NamedDirs::None),
+        };
+        if self.skip_directory(target, &scan)? {
+            return Ok(());
+        }
+        let path = self.root.join(target);
+        let kind = path
+            .symlink_metadata()
+            .map_err(|_| refusal("the linked workspace destination could not be read"))?
+            .file_type();
+        if kind.is_dir() {
+            self.scan(path, &scan, found)?;
+        } else if kind.is_file() {
+            found.insert(target.to_owned());
+        } else {
+            return Err(refusal(
+                "the linked workspace destination changed or is unsupported",
+            ));
+        }
+        Ok(())
+    }
+
+    fn paths<'pattern>(
+        &mut self,
+        patterns: impl Iterator<Item = &'pattern Pattern>,
         except: &[&Path],
         owner: bool,
     ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
@@ -119,7 +205,7 @@ impl<'a> Walk<'a> {
                 let matcher = GlobScope::new(std::slice::from_ref(input))?;
                 let named = owner.then(|| self.exclusions.named(input));
                 let scan = Scan {
-                    matcher,
+                    matcher: Some(&matcher),
                     except,
                     named,
                 };
@@ -151,10 +237,7 @@ impl<'a> Walk<'a> {
                 continue;
             }
             verify_relative(relative)?;
-            if self.exclusions.skip_git(relative, true)?
-                || self.exclusions.excludes_directory(relative)
-                || self.skip_default(relative, scan)?
-            {
+            if self.skip_directory(relative, scan)? {
                 continue;
             }
             let Some(children) = children(&dir)? else {
@@ -187,8 +270,8 @@ impl<'a> Walk<'a> {
         if relative.to_str().is_none() {
             return Err(refusal("an input glob encountered a non-UTF-8 path"));
         }
-        let may_contain_input = scan.matcher.can_contain(relative);
-        if !may_contain_input && !scan.matcher.matches(relative) {
+        let may_contain_input = scan.can_contain(relative);
+        if !may_contain_input && !scan.matches(relative) {
             return Ok(());
         }
         if self.exclusions.skip_git(relative, may_contain_input)? {
@@ -216,11 +299,20 @@ impl<'a> Walk<'a> {
             if linked_dir {
                 return Err(refusal("an input glob traverses a linked directory"));
             }
+            if scan.matcher.is_none() {
+                verify_workspace_file(self.root, relative)?;
+            }
         }
-        if scan.matcher.matches(relative) {
+        if scan.matches(relative) {
             found.insert(relative.to_owned());
         }
         Ok(())
+    }
+
+    fn skip_directory(&mut self, relative: &Path, scan: &Scan<'_>) -> Result<bool, Unkeyable> {
+        Ok(self.exclusions.skip_git(relative, true)?
+            || self.exclusions.excludes_directory(relative)
+            || self.skip_default(relative, scan)?)
     }
 
     fn skip_default(&mut self, relative: &Path, scan: &Scan<'_>) -> Result<bool, Unkeyable> {
