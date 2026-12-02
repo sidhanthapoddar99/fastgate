@@ -16,15 +16,31 @@ pub const SPEC: Spec = Spec {
     docs: &[
         Doc {
             path: "cache",
+            examples: &[
+                Example {
+                    run: "fast-gate cache status",
+                    does: "Show cache sizes and disabled caches",
+                },
+                Example {
+                    run: "fast-gate cache --help",
+                    does: "List the cache subcommands",
+                },
+            ],
             related: &["home status"],
             ..Doc::EMPTY
         },
         Doc {
             path: "cache status",
-            examples: &[Example {
-                run: "fast-gate cache status",
-                does: "Show sizes and disabled caches by project",
-            }],
+            examples: &[
+                Example {
+                    run: "fast-gate cache status",
+                    does: "Show sizes and disabled caches by project",
+                },
+                Example {
+                    run: "fast-gate cache status --project example --json",
+                    does: "Show one project's cache status as JSON",
+                },
+            ],
             failing: &[no_home("FASTGATE_HOME= fast-gate cache status")],
             schema: Some(include_str!("../../../../schemas/commands/cache-status.json")),
             env: Some(&[HOME_VAR]),
@@ -32,20 +48,32 @@ pub const SPEC: Spec = Spec {
         },
         Doc {
             path: "cache enable",
-            examples: &[Example {
-                run: "fast-gate cache enable --project example target:tests",
-                does: "Clear the tests target's disable marker if present",
-            }],
+            examples: &[
+                Example {
+                    run: "fast-gate cache enable --project example target:tests",
+                    does: "Clear the tests target's disable marker in the named project",
+                },
+                Example {
+                    run: "fast-gate cache enable --config fast-gate.toml tool:pytest",
+                    does: "Clear the pytest disable marker for the project in the given config",
+                },
+            ],
             failing: &[no_home("FASTGATE_HOME= fast-gate cache enable --project example tests")],
             schema: Some(include_str!("../../../../schemas/commands/cache-enable.json")),
             ..Doc::EMPTY
         },
         Doc {
             path: "cache prune",
-            examples: &[Example {
-                run: "fast-gate cache prune",
-                does: "Show what exceeds the home's retention limits",
-            }],
+            examples: &[
+                Example {
+                    run: "fast-gate cache prune",
+                    does: "Show what exceeds the home's retention limits",
+                },
+                Example {
+                    run: "fast-gate cache prune --project example --apply",
+                    does: "Remove entries that exceed the retention limits for one project",
+                },
+            ],
             failing: &[no_home("FASTGATE_HOME= fast-gate cache prune")],
             schema: Some(include_str!("../../../../schemas/commands/cache-prune.json")),
             env: Some(&[HOME_VAR]),
