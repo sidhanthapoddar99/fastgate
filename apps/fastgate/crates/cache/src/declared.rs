@@ -66,12 +66,45 @@ pub struct ToolSearch {
     pub programs: Vec<String>,
 }
 
+/// The directory revisions are local to this execution. Cache receipts use only the stamps.
+pub struct RunInputs {
+    stamps: Vec<InputStamp>,
+    stores: BTreeMap<PathBuf, excludes::StoreRevision>,
+}
+
+impl RunInputs {
+    pub fn stamps(&self) -> &[InputStamp] {
+        &self.stamps
+    }
+
+    pub fn into_stamps(self) -> Vec<InputStamp> {
+        self.stamps
+    }
+
+    pub fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
+        let changed_store = self
+            .stores
+            .keys()
+            .chain(after.stores.keys())
+            .find(|path| self.stores.get(*path) != after.stores.get(*path));
+        if let Some(path) = changed_store {
+            return Err(refusal(&format!(
+                "dependency store {path:?} changed during the command"
+            )));
+        }
+        if self.stamps != after.stamps {
+            return Err(refusal("the declared inputs changed during the command"));
+        }
+        Ok(())
+    }
+}
+
 pub fn collect(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
-    collect_inputs(request, prior, until, None)
+    collect_inputs(request, prior, until, None).map(RunInputs::into_stamps)
 }
 
 /// Test declarations name files directly, including generated files ignored by Git.
@@ -80,7 +113,7 @@ pub fn collect_run(
     prior: &[InputStamp],
     until: Instant,
     prepare_tools: &[ToolSearch],
-) -> Result<Vec<InputStamp>, Unkeyable> {
+) -> Result<RunInputs, Unkeyable> {
     collect_inputs(request, prior, until, Some(prepare_tools))
 }
 
@@ -89,7 +122,7 @@ fn collect_inputs(
     prior: &[InputStamp],
     until: Instant,
     prepare_tools: Option<&[ToolSearch]>,
-) -> Result<Vec<InputStamp>, Unkeyable> {
+) -> Result<RunInputs, Unkeyable> {
     let root = request
         .root
         .canonicalize()
@@ -104,7 +137,7 @@ fn collect_inputs(
                 std::iter::empty(),
                 inventory.clone(),
             )?,
-            BTreeSet::new(),
+            excludes::PrunedInputs::default(),
         ),
     };
     paths.extend(
@@ -124,8 +157,15 @@ fn collect_inputs(
         .map(|path| (request.root.join(path), InputKind::Content))
         .chain(
             stores
+                .metadata
                 .into_iter()
                 .map(|path| (request.root.join(path), InputKind::Metadata)),
+        )
+        .chain(
+            stores
+                .interpreters
+                .into_iter()
+                .map(|path| (path, InputKind::NativeContent)),
         )
         .chain(
             request
@@ -135,7 +175,10 @@ fn collect_inputs(
                 .map(|path| (path, InputKind::Content)),
         )
         .chain(executables);
-    snapshot(inputs, request.root, &root, prior, until)
+    Ok(RunInputs {
+        stamps: snapshot(inputs, request.root, &root, prior, until)?,
+        stores: stores.revisions,
+    })
 }
 
 fn snapshot(

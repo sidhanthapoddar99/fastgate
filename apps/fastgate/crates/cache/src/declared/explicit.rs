@@ -2,7 +2,7 @@
 
 use super::{
     Request, covered_units,
-    excludes::{Exclusions, NamedDirs},
+    excludes::{Exclusions, NamedDirs, PrunedInputs},
     refusal,
 };
 use crate::Unkeyable;
@@ -24,7 +24,7 @@ pub(super) fn paths<'a>(
     until: Instant,
     repo: &'a Repo,
     git: &'a [String],
-) -> Result<(BTreeSet<PathBuf>, BTreeSet<PathBuf>), Unkeyable> {
+) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
     let model = request.compiled.model();
     let units = covered_units(request.compiled, &request.targets);
     let reads = units.iter().flat_map(|name| &model.targets[*name].reads);

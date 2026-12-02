@@ -14,6 +14,15 @@ use std::{
 mod links;
 mod locks;
 
+pub(super) use links::StoreRevision;
+
+#[derive(Default)]
+pub(super) struct PrunedInputs {
+    pub metadata: BTreeSet<PathBuf>,
+    pub interpreters: BTreeSet<PathBuf>,
+    pub revisions: BTreeMap<PathBuf, StoreRevision>,
+}
+
 #[derive(Clone, Copy)]
 enum Store {
     JavaScript,
@@ -33,12 +42,8 @@ const DEFAULTS: &[(&str, Option<Store>)] = &[
     (".vite", None),
     (".gradle", None),
     (".cache", None),
-    (".yarn", None),
     (".nx", None),
     (".angular", None),
-    (".pixi", None),
-    (".dart_tool", None),
-    (".terraform", None),
     ("target", None),
     ("dist", None),
     ("build", None),
@@ -64,7 +69,7 @@ pub(super) struct Exclusions<'a> {
     protected: BTreeSet<PathBuf>,
     ignored: BTreeMap<PathBuf, bool>,
     lockfiles: BTreeSet<PathBuf>,
-    stores: BTreeSet<PathBuf>,
+    inputs: PrunedInputs,
     links: BTreeMap<PathBuf, PathBuf>,
     pruned: BTreeSet<PathBuf>,
     until: Instant,
@@ -103,7 +108,7 @@ impl<'a> Exclusions<'a> {
                 .collect(),
             ignored: BTreeMap::new(),
             lockfiles: BTreeSet::new(),
-            stores: BTreeSet::new(),
+            inputs: PrunedInputs::default(),
             links: BTreeMap::new(),
             pruned: BTreeSet::new(),
             until,
@@ -178,13 +183,16 @@ impl<'a> Exclusions<'a> {
             return Ok(false);
         }
         if let Some(store) = store
-            && !self.stores.contains(path)
+            && !self.inputs.revisions.contains_key(path)
         {
-            self.links
-                .extend(links::inspect(self.root, path, store, self.until)?);
+            let scan = links::inspect(self.root, path, store, self.until)?;
+            self.links.extend(scan.source_links);
+            self.inputs.metadata.extend(scan.links);
+            self.inputs.metadata.insert(path.to_owned());
+            self.inputs.interpreters.extend(scan.interpreters);
+            self.inputs.revisions.insert(path.to_owned(), scan.revision);
             self.lockfiles
                 .extend(locks::nearest(self.root, path, store, self.until)?);
-            self.stores.insert(path.to_owned());
         }
         self.pruned.insert(path.to_owned());
         Ok(true)
@@ -215,9 +223,9 @@ impl<'a> Exclusions<'a> {
     }
 
     pub(super) fn into_inputs(
-        mut self,
+        self,
         found: &BTreeSet<PathBuf>,
-    ) -> Result<(BTreeSet<PathBuf>, BTreeSet<PathBuf>), Unkeyable> {
+    ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
         links::prove(
             self.root,
             &self.links,
@@ -226,8 +234,7 @@ impl<'a> Exclusions<'a> {
             self.compiled,
             self.until,
         )?;
-        self.stores.extend(self.links.into_keys());
-        Ok((self.lockfiles, self.stores))
+        Ok((self.lockfiles, self.inputs))
     }
 }
 

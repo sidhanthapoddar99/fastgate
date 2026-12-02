@@ -14,7 +14,7 @@ use std::{
 const CHECK_BUDGET: Duration = Duration::from_secs(2);
 
 pub(in crate::commands::run) struct Declared {
-    before: Vec<InputStamp>,
+    before: declared::RunInputs,
     search: OsString,
     cwd: PathBuf,
     tools: Vec<String>,
@@ -53,7 +53,7 @@ impl Declared {
     }
 
     pub(in crate::commands::run) fn inputs(&self) -> &[InputStamp] {
-        &self.before
+        self.before.stamps()
     }
 
     pub(in crate::commands::run) fn finish(
@@ -66,14 +66,12 @@ impl Declared {
             &self.cwd,
             &self.tools,
             &self.search,
-            self.before.clone(),
+            self.before.stamps().to_vec(),
             &self.extra,
         )
         .map_err(|why| why.0)?;
-        if self.before != after {
-            return Err("the declared inputs changed during the command".into());
-        }
-        Ok(after)
+        self.before.verify_unchanged(&after).map_err(|why| why.0)?;
+        Ok(after.into_stamps())
     }
 }
 
@@ -85,7 +83,7 @@ fn collect(
     search: &std::ffi::OsStr,
     prior: Vec<InputStamp>,
     extra: &ExtraInputs,
-) -> Result<Vec<InputStamp>, Unkeyable> {
+) -> Result<declared::RunInputs, Unkeyable> {
     let until = Instant::now() + CHECK_BUDGET;
     let loaded = loaded.clone();
     let targets = targets.to_owned();

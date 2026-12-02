@@ -83,6 +83,10 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
+        self.run_input_snapshot().map(RunInputs::into_stamps)
+    }
+
+    fn run_input_snapshot(&self) -> Result<RunInputs, Unkeyable> {
         let exclude = self
             .project
             .project

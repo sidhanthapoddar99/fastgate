@@ -1,0 +1,220 @@
+//! Walk managed dependency directories using the kernel's directory entry types.
+
+use super::{internal, private, refusal, unreadable};
+use crate::{Unkeyable, declared::excludes::Store};
+use fastgate_observe::probe;
+use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
+    fs::Metadata,
+    mem::MaybeUninit,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+const MAX_ENTRIES: usize = 100_000;
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NOFOLLOW);
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::declared) struct StoreRevision {
+    directory: Revision,
+    alias: Option<Revision>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct Revision {
+    device: u64,
+    inode: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl From<&Metadata> for Revision {
+    fn from(meta: &Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
+impl StoreRevision {
+    fn read(root: &Path, store: &Path) -> Result<Self, Unkeyable> {
+        let path = root.join(store);
+        let entry = path.symlink_metadata().map_err(|_| unreadable(store))?;
+        let (alias, meta) = if entry.is_symlink() {
+            (
+                Some(Revision::from(&entry)),
+                path.metadata().map_err(|_| unreadable(store))?,
+            )
+        } else {
+            (None, entry)
+        };
+        if !meta.is_dir() {
+            return Err(unreadable(store));
+        }
+        Ok(Self {
+            directory: Revision::from(&meta),
+            alias,
+        })
+    }
+}
+
+pub(in super::super) struct StoreScan {
+    pub revision: StoreRevision,
+    pub links: BTreeSet<PathBuf>,
+    pub source_links: BTreeMap<PathBuf, PathBuf>,
+    pub interpreters: BTreeSet<PathBuf>,
+}
+
+pub(in super::super) fn inspect(
+    root: &Path,
+    store: &Path,
+    kind: Store,
+    until: Instant,
+) -> Result<StoreScan, Unkeyable> {
+    let revision = StoreRevision::read(root, store)?;
+    let real = root
+        .join(store)
+        .canonicalize()
+        .map_err(|_| unreadable(store))?;
+    let resolved = internal(root, &real).ok_or_else(|| outside(store))?;
+    let mut scan = Scan {
+        root,
+        store,
+        real: &real,
+        kind,
+        until,
+        pending: vec![PathBuf::new()],
+        entries_left: MAX_ENTRIES,
+        result: StoreScan {
+            revision,
+            links: BTreeSet::new(),
+            source_links: BTreeMap::new(),
+            interpreters: BTreeSet::new(),
+        },
+    };
+    if scan.result.revision.alias.is_some() {
+        scan.result
+            .source_links
+            .insert(store.to_owned(), resolved.to_owned());
+    }
+    let mut buffer = [MaybeUninit::uninit(); 16 * 1024];
+    while let Some(subdir) = scan.pending.pop() {
+        scan.directory(&subdir, &mut buffer)?;
+    }
+    if StoreRevision::read(root, store)? != scan.result.revision {
+        return Err(refusal(&format!(
+            "dependency store {store:?} changed while it was scanned"
+        )));
+    }
+    Ok(scan.result)
+}
+
+struct Scan<'a> {
+    root: &'a Path,
+    store: &'a Path,
+    real: &'a Path,
+    kind: Store,
+    until: Instant,
+    pending: Vec<PathBuf>,
+    entries_left: usize,
+    result: StoreScan,
+}
+
+impl Scan<'_> {
+    fn directory(
+        &mut self,
+        subdir: &Path,
+        buffer: &mut [MaybeUninit<u8>],
+    ) -> Result<(), Unkeyable> {
+        let dir = self.store.join(subdir);
+        probe::remaining(self.until).map_err(|_| unreadable(&dir))?;
+        let fd = open(self.real.join(subdir), DIRECTORY_FLAGS, Mode::empty())
+            .map_err(|_| unreadable(&dir))?;
+        let mut entries = RawDir::new(fd, buffer);
+        while let Some(entry) = entries.next() {
+            let entry = entry.map_err(|_| unreadable(&dir))?;
+            let name = entry.file_name().to_bytes();
+            if matches!(name, b"." | b"..") {
+                continue;
+            }
+            self.entries_left = self.entries_left.checked_sub(1).ok_or_else(|| {
+                refusal(&format!(
+                    "dependency store {:?} exceeded its scan limit",
+                    self.store
+                ))
+            })?;
+            probe::remaining(self.until).map_err(|_| unreadable(&dir))?;
+            match entry.file_type() {
+                FileType::Directory => self.pending.push(subdir.join(OsStr::from_bytes(name))),
+                FileType::Symlink => self.link(dir.join(OsStr::from_bytes(name)))?,
+                FileType::Unknown => {
+                    return Err(refusal(&format!(
+                        "dependency store {dir:?} did not supply directory entry types"
+                    )));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn link(&mut self, link: PathBuf) -> Result<(), Unkeyable> {
+        let resolved = self
+            .root
+            .join(&link)
+            .canonicalize()
+            .map_err(|_| unreadable(&link))?;
+        if let Some(target) = internal(self.root, &resolved) {
+            // The lockfile and this full scan cover paths inside the same managed store.
+            if !resolved.starts_with(self.real) {
+                self.result
+                    .source_links
+                    .insert(link.clone(), target.to_owned());
+            }
+        } else if self.interpreter(&link, &resolved) {
+            self.result.interpreters.insert(resolved);
+        } else {
+            return Err(outside(&link));
+        }
+        self.result.links.insert(link);
+        Ok(())
+    }
+
+    fn interpreter(&self, link: &Path, resolved: &Path) -> bool {
+        matches!(self.kind, Store::Python)
+            && link.strip_prefix(self.store).ok().is_some_and(python_bin)
+            && !private(resolved)
+            && resolved
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
+    }
+}
+
+fn python_bin(path: &Path) -> bool {
+    path.parent() == Some(Path::new("bin"))
+        && path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .and_then(|name| name.strip_prefix("python"))
+            .is_some_and(|version| {
+                version.is_empty()
+                    || version.split('.').all(|part| {
+                        !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+}
+
+fn outside(link: &Path) -> Unkeyable {
+    refusal(&format!(
+        "dependency link {link:?} resolves outside the declared project or to a private path"
+    ))
+}

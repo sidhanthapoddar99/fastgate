@@ -1,4 +1,5 @@
 use super::*;
+mod final_review;
 mod review;
 
 fn write(fixture: &Fixture, relative: &str, content: &str) {

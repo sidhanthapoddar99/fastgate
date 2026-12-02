@@ -59,11 +59,11 @@ fn javascript(root: &Path, parent: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 fn python(root: &Path, parent: &Path, until: Instant) -> io::Result<Vec<PathBuf>> {
-    let locked = existing(root, parent, &["uv.lock", "poetry.lock", "Pipfile.lock"])?;
-    if !locked.is_empty() {
-        return Ok(locked);
-    }
-    let mut inputs = existing(root, parent, &["pyproject.toml"])?;
+    let mut inputs = existing(
+        root,
+        parent,
+        &["uv.lock", "poetry.lock", "Pipfile.lock", "pyproject.toml"],
+    )?;
     if let Some(path) = existing(root, parent, &["requirements.txt"])?.pop() {
         inputs.extend(requirements::closure(root, path, until)?);
     }

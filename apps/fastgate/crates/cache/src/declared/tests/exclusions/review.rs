@@ -236,16 +236,7 @@ fn an_internal_link_retarget_misses_even_when_both_packages_are_keyed() {
 fn the_new_defaults_require_git_ignore_and_the_removed_names_stay_walked() {
     let fixture = owned_tree("", "", "");
     write(&fixture, ".git/info/exclude", "/app/ignored/\n");
-    let names = [
-        ".yarn",
-        ".nx",
-        ".angular",
-        ".output",
-        ".pixi",
-        ".dart_tool",
-        ".terraform",
-        "_build",
-    ];
+    let names = [".nx", ".angular", ".output", "_build"];
     for name in names {
         write(
             &fixture,
