@@ -76,6 +76,9 @@ pub struct CaseResult {
     /// A reported retry count. An absent count means the report cannot prove zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retries: Option<usize>,
+    /// The producer reported invalid retry metadata for the case.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retry_count_unknown: bool,
     /// The case stands for a whole command with no report: it is the target's own run, which the
     /// target's history already holds, never a test case of its own.
     #[serde(skip)]
@@ -84,7 +87,11 @@ pub struct CaseResult {
 
 impl CaseResult {
     pub(crate) fn flaky(&self) -> bool {
-        self.reported == Reported::Passed && !self.earlier.is_empty()
+        self.reported == Reported::Passed && self.retried()
+    }
+
+    pub(crate) fn retried(&self) -> bool {
+        self.retry_count_unknown || !self.earlier.is_empty()
     }
 
     /// The block a failing case gets in its target's log: its ID and outcome, the runner's
@@ -136,6 +143,7 @@ impl CaseResult {
             message: None,
             earlier: Vec::new(),
             retries: None,
+            retry_count_unknown: false,
             whole: false,
         }
     }

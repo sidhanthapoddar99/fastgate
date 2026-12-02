@@ -175,7 +175,7 @@ impl Attempt {
             faults.push(d.clone());
         }
         if let Report::Read(rows) = &self.report {
-            if let Some(row) = rows.iter().find(|row| !row.earlier.is_empty()) {
+            if let Some(row) = rows.iter().find(|row| row.retried()) {
                 faults.push(Diagnostic::error(
                     &code::REPORT_DISAGREES,
                     format!(

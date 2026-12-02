@@ -69,6 +69,25 @@ fn bad_retry_counts_invalidate_a_report() {
 }
 
 #[test]
+fn an_unknown_retry_count_marks_a_flaky_pass_without_giving_it_a_number() {
+    let marker = r#"<property name="fastgate.retry-count-unknown" value="true"/>"#;
+    let report = |details: &str| {
+        format!(
+            r#"<testsuite><testcase name="one"><properties>{details}</properties></testcase></testsuite>"#
+        )
+    };
+    let cases = parse(&report(marker)).expect("accepts unknown retry counts");
+    assert!(cases[0].flaky());
+    assert_eq!(cases[0].retries, None);
+
+    let zero = r#"<property name="fastgate.retries" value="0"/>"#;
+    for details in [format!("{marker}{marker}"), format!("{marker}{zero}")] {
+        assert!(parse(&report(&details)).is_err(), "{details}");
+    }
+    assert!(parse(&report(&marker.replace("true", "false"))).is_err());
+}
+
+#[test]
 fn repeated_text_inside_one_failure_is_kept() {
     let xml = r#"<testsuite><testcase name="a"><failure>left: &quot;abc&quot; but expected &lt;foo&gt; got &lt;foo&gt;</failure></testcase></testsuite>"#;
     let cases = parse(xml).expect("parses");

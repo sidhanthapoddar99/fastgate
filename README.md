@@ -177,6 +177,8 @@ Use a reporter that writes a `fastgate.retries` property on each testcase.
 Its value is the number of retries that ran, including zero for a
 first-attempt pass. Fastgate also recognizes the `flakyFailure`,
 `flakyError`, `rerunFailure` and `rerunError` elements for retried cases.
+If pytest supplies invalid retry metadata, fastgate fails the case as
+flaky and reports that the count is unknown.
 
 - For pytest, put [fastgate_pytest_retries.py](apps/fastgate/reporters/fastgate_pytest_retries.py)
   where Python can import it. Pass `-p fastgate_pytest_retries --junitxml={junit}`

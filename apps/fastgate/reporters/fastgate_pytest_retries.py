@@ -10,6 +10,7 @@ from _pytest import assertion, faulthandler, runner, unittest, warnings
 from _pytest.junitxml import xml_key
 
 PROPERTY = "fastgate.retries"
+UNKNOWN_PROPERTY = "fastgate.retry-count-unknown"
 PHASES = {"setup", "call", "teardown"}
 MISSING = object()
 BUILTIN_PROTOCOL = (runner, assertion, faulthandler, unittest, warnings)
@@ -73,6 +74,10 @@ def valid_index(index):
     return type(index) is int and index >= 0
 
 
+def worker_key(report):
+    return getattr(report, "node", None) or getattr(report, "worker_id", None)
+
+
 class RetryCounts:
     def __init__(self):
         self.observed = {}
@@ -82,26 +87,19 @@ class RetryCounts:
         if not valid_index(index):
             self.observed[scope] = None
         elif (indices := self.observed.setdefault(scope, set())) is not None:
-            indices.add((getattr(report, "worker_id", None), index))
+            indices.add((worker_key(report), index))
 
     def reconcile(self, scopes, phases):
-        indices = [getattr(phase, "rerun", MISSING) for phase in phases]
-        if any(index is not MISSING and not valid_index(index) for index in indices):
-            return None
-        if any(index != indices[0] for index in indices):
+        indices = [getattr(phase, "rerun", 0) for phase in phases]
+        if any(not valid_index(index) for index in indices):
             return None
         groups = [self.observed.get(scope, set()) for scope in scopes]
         if any(group is None for group in groups):
             return None
         observed = sum(len(group) for group in groups)
-        if any(index >= observed for group in groups for _, index in group):
-            return None
-        reported = indices[0]
-        if reported is MISSING:
-            return observed
-        if observed and reported != observed:
-            return None
-        return reported
+        # A replacement can report a worker-local index. Controller and phase
+        # events cover retries that the last worker's index may leave out.
+        return max(observed, *indices)
 
 
 class FinalAttempts:
@@ -124,7 +122,7 @@ class FinalAttempts:
             else:
                 self.write(report)
             return
-        worker = getattr(report, "worker_id", None)
+        worker = worker_key(report)
         item = getattr(report, "item_index", None)
         key = (report.nodeid, item, worker)
         phase_scope = (report.nodeid, item, worker if self.dist_each else None)
@@ -144,16 +142,19 @@ class FinalAttempts:
         self.write_phases(phases, (crash_scope, phase_scope))
 
     def write_phases(self, phases, scopes):
-        count = None
+        evidence = None
         if self.proof.verified() and all(
             getattr(phase, "fastgate_verified_protocol", None) is True for phase in phases
         ):
             count = self.retries.reconcile(scopes, phases)
+            evidence = (UNKNOWN_PROPERTY, "true") if count is None else (PROPERTY, count)
         for phase in phases:
             row = copy(phase)
-            row.user_properties = [entry for entry in phase.user_properties if entry[0] != PROPERTY]
-            if count is not None:
-                row.user_properties.append((PROPERTY, count))
+            row.user_properties = [
+                entry for entry in phase.user_properties if entry[0] not in (PROPERTY, UNKNOWN_PROPERTY)
+            ]
+            if evidence is not None:
+                row.user_properties.append(evidence)
             self.write(row)
 
     @pytest.hookimpl(tryfirst=True)

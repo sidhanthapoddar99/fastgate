@@ -127,6 +127,9 @@ pub(super) fn junit(
     {
         return Err(bad());
     }
+    if rows.iter().any(|row| row.retry_count_unknown) {
+        return Err("the JUnit report contains invalid retry metadata".into());
+    }
     if rows.iter().any(|row| row.retries.is_some_and(|n| n > 0)) {
         return Err("the JUnit report contains a retry".into());
     }
@@ -143,4 +146,6 @@ struct ReportRow {
     id: fastgate_run::CaseId,
     reported: fastgate_run::Reported,
     retries: Option<usize>,
+    #[serde(default)]
+    retry_count_unknown: bool,
 }

@@ -80,6 +80,7 @@ impl Event {
             message: self.message,
             earlier: Vec::new(),
             retries: None,
+            retry_count_unknown: false,
             whole: false,
         }
     }

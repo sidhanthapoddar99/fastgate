@@ -1,6 +1,7 @@
 import { JUnitReporter } from "vitest/node";
 
 const PROPERTY = "fastgate.retries";
+const RESERVED_PROPERTIES = new Set([PROPERTY, "fastgate.retry-count-unknown"]);
 
 // Vitest 5.1 exposes each execution and distinguishes retries from repeats.
 export default class FastgateJUnitReporter extends JUnitReporter {
@@ -48,7 +49,7 @@ function projectTask(task, retryCounts) {
   }
   if (task.type !== "test") return task;
   const annotations = Array.isArray(task.annotations)
-    ? task.annotations.filter((annotation) => annotation && annotation.type !== PROPERTY)
+    ? task.annotations.filter((annotation) => annotation && !RESERVED_PROPERTIES.has(annotation.type))
     : [];
   const count = retryCounts.get(task);
   if (count !== undefined) {

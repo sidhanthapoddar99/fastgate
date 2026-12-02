@@ -147,13 +147,17 @@ fn case_cause(
         result.output
     );
     let (location, mut lines, mut cut) = cause(&text, why);
-    if let (Some(Why::Flaky), Some(n)) = (why, retries) {
-        let unit = if n == 1 { "retry" } else { "retries" };
+    if why == Some(Why::Flaky) {
+        let summary = match retries {
+            Some(1) => "flaky: passed after 1 retry".into(),
+            Some(n) => format!("flaky: passed after {n} retries"),
+            None => "flaky: retry count unknown".into(),
+        };
         if lines.len() == CAUSE_LINES {
             lines.pop();
             cut = true;
         }
-        lines.insert(0, format!("flaky: passed after {n} {unit}"));
+        lines.insert(0, summary);
     }
     (location, lines, cut)
 }

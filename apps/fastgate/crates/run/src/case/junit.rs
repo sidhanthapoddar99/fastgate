@@ -11,6 +11,7 @@
 //! `rerunFailure` or `rerunError` inside the case; each is kept as an earlier attempt.
 //! A retry-aware reporter can instead give a per-case `fastgate.retries` property. Only an
 //! explicit count proves that a case passed on its first attempt.
+//! `fastgate.retry-count-unknown` marks invalid retry metadata without inventing a count.
 
 use crate::case::{CaseResult, Reported};
 use attributes::{attr, declared_kind, testcase, time_of, totals, unescape};
@@ -287,22 +288,35 @@ impl Doc {
     }
 
     fn retry_property(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
-        if attr(e, "name")?.as_deref() != Some("fastgate.retries") {
-            return Ok(());
-        }
-        let count = attr(e, "value")?
-            .and_then(|n| n.parse::<usize>().ok())
-            .filter(|&n| n <= MAX_RETRIES)
-            .ok_or("a testcase has an invalid fastgate.retries count")?;
         let case = self.open.as_mut().expect("inside testcase properties");
-        if case.retries.replace(count).is_some() {
-            return Err("a testcase has more than one fastgate.retries property".into());
+        match attr(e, "name")?.as_deref() {
+            Some("fastgate.retries") => {
+                let count = attr(e, "value")?
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|&n| n <= MAX_RETRIES)
+                    .ok_or("a testcase has an invalid fastgate.retries count")?;
+                if case.retries.replace(count).is_some() {
+                    return Err("a testcase has more than one fastgate.retries property".into());
+                }
+            }
+            Some("fastgate.retry-count-unknown") => {
+                if case.retry_count_unknown || attr(e, "value")?.as_deref() != Some("true") {
+                    return Err(
+                        "a testcase has an invalid fastgate.retry-count-unknown marker".into(),
+                    );
+                }
+                case.retry_count_unknown = true;
+            }
+            _ => {}
         }
         Ok(())
     }
 
     fn finish_retries(&mut self, case: &mut CaseResult) -> Result<(), String> {
         let earlier = case.earlier.len();
+        if case.retry_count_unknown && (earlier > 0 || case.retries.is_some()) {
+            return Err("a testcase reports its retry count as both known and unknown".into());
+        }
         let count = case.retries.unwrap_or(earlier);
         if earlier > 0 && count != earlier {
             return Err("a testcase's retry count differs from its earlier attempts".into());
