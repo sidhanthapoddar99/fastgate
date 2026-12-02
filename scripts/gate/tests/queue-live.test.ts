@@ -5,6 +5,8 @@ import { fixtureCheckout, fixtureEnv } from "./fixture-env";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
+const OLD_PIN_NAME = "fast-gate";
+const LEGACY_PROJECT_FILE = "fast-gate.toml";
 const key = process.env.FG_GATE_TEST_PIN;
 const staged = process.env.FG_GATE_TEST_BINARY;
 const live = key && staged ? test : test.skip;
@@ -172,8 +174,11 @@ async function runOverlap(cpu: number, memory: number, bothFit: boolean) {
   try {
     await mkdir(a);
     await git(a, "init", "-q", "-b", "main");
-    await writeFile(join(a, "fastgate.toml"), `[share]\ncpu = "${cpu}"\nmemory = "${memory}MiB"\n`);
-    await git(a, "add", "--", "fastgate.toml");
+    const version = await launch([binary, "--version"], a);
+    expect(version.code, version.err).toBe(0);
+    const projectFile = version.out.startsWith(`${OLD_PIN_NAME} `) ? LEGACY_PROJECT_FILE : "fastgate.toml";
+    await writeFile(join(a, projectFile), `[share]\ncpu = "${cpu}"\nmemory = "${memory}MiB"\n`);
+    await git(a, "add", "--", projectFile);
     await git(a, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
     await git(a, "worktree", "add", "--detach", b);
     const hold = (cwd: string, ready: string) => trial(
