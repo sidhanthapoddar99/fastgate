@@ -101,6 +101,7 @@ pub(super) fn prepare(
             &environment,
             prior,
             ExtraInputs {
+                selection_memo: Some(driver.selection_memo.clone()),
                 required: preparation.paths,
                 prepare_tools: preparation.tools,
                 rust: matches!(proof, Proof::Compiled).then(|| RustInputs {

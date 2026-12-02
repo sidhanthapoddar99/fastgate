@@ -27,6 +27,7 @@ pub(in crate::commands::run) struct ExtraInputs {
     pub required: Vec<PathBuf>,
     pub prepare_tools: Vec<declared::ToolSearch>,
     pub rust: Option<RustInputs>,
+    pub selection_memo: Option<declared::SelectionMemo>,
 }
 
 impl Declared {
@@ -137,6 +138,7 @@ fn collect(
             &prior,
             until,
             &extra.prepare_tools,
+            extra.selection_memo.as_ref(),
         )
     })
     .map_err(|_| Unkeyable("the declared input check timed out".into()))?

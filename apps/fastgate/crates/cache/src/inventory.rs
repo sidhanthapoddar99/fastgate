@@ -4,6 +4,9 @@ use fastgate_select::{Changes, Compiled, Fate, Plan, Rung};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod selection;
+pub use selection::SelectionMemo;
+
 /// The test selector's inputs for this unit, including units it covers in the execution plan.
 /// The audit's observed paths can add candidates, such as absence checks, that git cannot list.
 /// Membership in this set is still decided by the same rules as changed-path selection.
@@ -14,7 +17,7 @@ pub fn declared_paths(
     observed: impl Iterator<Item = PathBuf>,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let git = project_paths(root)?;
-    map_paths(compiled, units, observed, git)
+    map_paths(compiled, units, observed, git, None)
 }
 
 pub(crate) fn project_paths(root: &Path) -> Result<Vec<String>, Unkeyable> {
@@ -35,6 +38,7 @@ pub(crate) fn map_paths(
     units: &BTreeSet<&str>,
     observed: impl Iterator<Item = PathBuf>,
     git: Vec<String>,
+    memo: Option<&SelectionMemo>,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut paths: BTreeSet<String> = git.into_iter().collect();
     for path in observed {
@@ -65,9 +69,13 @@ pub(crate) fn map_paths(
             .map(PathBuf::from)
             .collect());
     }
-    let plan = fastgate_select::select(compiled, &changes)
-        .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
-    Ok(paths_for(&plan, units))
+    match memo {
+        Some(memo) => memo
+            .select(compiled, changes)
+            .map(|plan| paths_for(&plan, units)),
+        None => fastgate_select::select(compiled, &changes).map(|plan| paths_for(&plan, units)),
+    }
+    .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))
 }
 
 pub(crate) type CheckPaths = (
@@ -192,6 +200,7 @@ reads = ["app.py"]
             &BTreeSet::from(["python"]),
             std::iter::empty(),
             vec!["app.py".into(), "otherwise-unowned".into()],
+            None,
         )
         .unwrap();
         assert_eq!(

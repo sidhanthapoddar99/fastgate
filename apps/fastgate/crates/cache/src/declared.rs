@@ -4,6 +4,7 @@ mod checks;
 mod excludes;
 mod explicit;
 
+pub use crate::inventory::SelectionMemo;
 pub use checks::{CheckInputs, CheckStamps};
 pub use excludes::default_excludes;
 
@@ -104,7 +105,7 @@ pub fn collect(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
-    collect_inputs(request, prior, until, None).map(RunInputs::into_stamps)
+    collect_inputs(request, prior, until, None, None).map(RunInputs::into_stamps)
 }
 
 /// Test declarations name files directly, including generated files ignored by Git.
@@ -113,8 +114,9 @@ pub fn collect_run(
     prior: &[InputStamp],
     until: Instant,
     prepare_tools: &[ToolSearch],
+    memo: Option<&SelectionMemo>,
 ) -> Result<RunInputs, Unkeyable> {
-    collect_inputs(request, prior, until, Some(prepare_tools))
+    collect_inputs(request, prior, until, Some(prepare_tools), memo)
 }
 
 fn collect_inputs(
@@ -122,6 +124,7 @@ fn collect_inputs(
     prior: &[InputStamp],
     until: Instant,
     prepare_tools: Option<&[ToolSearch]>,
+    memo: Option<&SelectionMemo>,
 ) -> Result<RunInputs, Unkeyable> {
     let root = request
         .root
@@ -129,13 +132,14 @@ fn collect_inputs(
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let (repo, inventory) = inventory::project_inventory(&root)?;
     let (mut paths, stores) = match prepare_tools {
-        Some(_) => explicit::paths(request, &root, until, &repo, &inventory)?,
+        Some(_) => explicit::paths(request, &root, until, &repo, &inventory, memo)?,
         None => (
             inventory::map_paths(
                 request.compiled,
                 &request.targets,
                 std::iter::empty(),
                 inventory.clone(),
+                None,
             )?,
             excludes::PrunedInputs::default(),
         ),

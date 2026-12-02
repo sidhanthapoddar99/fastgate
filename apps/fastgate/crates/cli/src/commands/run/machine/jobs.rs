@@ -12,15 +12,16 @@ use super::{
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use crate::runview::record;
+use fastgate_cache::declared::SelectionMemo;
 use fastgate_config::{JobId, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::{Request, TOOL_WIDTH_ENV_NAMES};
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::jobs::invocation::Close;
 use fastgate_queue::jobs::lifecycle::Verdict;
 use fastgate_queue::launch::{HandoffWait, Interrupt, RetiredJob, StartWait};
 use fastgate_queue::model::Registration;
 use fastgate_queue::store::JobLedger;
+use fastgate_queue::{Request, TOOL_WIDTH_ENV_NAMES};
 use fastgate_run::session::graph::Graph;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::File, sync::Mutex};
@@ -263,6 +264,7 @@ pub(super) fn dispatch(
         .map_err(output_fault)?;
     let handoff_waits = Mutex::default();
     let pending_timings = Mutex::default();
+    let selection_memo = SelectionMemo::default();
     let driver = Driver {
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
@@ -274,6 +276,7 @@ pub(super) fn dispatch(
         work,
         handoff_waits: &handoff_waits,
         timings: &pending_timings,
+        selection_memo: &selection_memo,
     };
     let mut timings = Vec::new();
     let outcome = driver.run(selection, warnings);
@@ -373,6 +376,7 @@ struct Driver<'a, 'run> {
     work: &'a Work<'run>,
     handoff_waits: &'a Mutex<BTreeMap<RunId, HandoffWait>>,
     timings: &'a Mutex<Vec<record::Pending>>,
+    selection_memo: &'a SelectionMemo,
 }
 
 enum Delivery {

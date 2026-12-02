@@ -1,7 +1,7 @@
 //! Enumerate explicitly declared inputs even when Git ignores them.
 
 use super::{
-    Request, covered_units,
+    Request, SelectionMemo, covered_units,
     excludes::{Exclusions, NamedDirs, PrunedInputs},
     refusal,
 };
@@ -24,6 +24,7 @@ pub(super) fn paths<'a>(
     until: Instant,
     repo: &'a Repo,
     git: &'a [String],
+    memo: Option<&SelectionMemo>,
 ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
     let model = request.compiled.model();
     let units = covered_units(request.compiled, &request.targets);
@@ -55,7 +56,8 @@ pub(super) fn paths<'a>(
             .and_then(|path| request.compiled.rules().first(path))
             .is_some_and(|hit| matches!(model.rules[hit.rule].action, RuleAction::Owner(_)))
     });
-    let mut found = crate::inventory::map_paths(request.compiled, &units, owned, git.to_vec())?;
+    let mut found =
+        crate::inventory::map_paths(request.compiled, &units, owned, git.to_vec(), memo)?;
     found.extend(reads);
     let (lockfiles, stores) = walker.exclusions.into_inputs(&found)?;
     found.extend(lockfiles);

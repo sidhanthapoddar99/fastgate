@@ -99,7 +99,7 @@ command = ["/bin/sh", "test.sh"]
             exclude: &exclude,
             ..self.request(&self.project.root, &[])
         };
-        collect_run(&request, &[], deadline(), &[])
+        collect_run(&request, &[], deadline(), &[], None)
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
