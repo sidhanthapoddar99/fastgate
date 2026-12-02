@@ -95,6 +95,17 @@ impl Row {
         if matches!(status, Status::Passed | Status::NoWork) {
             text.clear();
         }
+        if name == "typecheck" && status == Status::Passed {
+            for note in details["cache"].as_array().into_iter().flatten() {
+                if let Some(why) = note["why"]
+                    .as_str()
+                    .filter(|why| why.starts_with("reused Clippy pass from "))
+                {
+                    let target = note["target"].as_str().unwrap_or_default();
+                    text.push_str(&format!("  {target}: {why}\n"));
+                }
+            }
+        }
         if name == "run" && status == Status::Failed {
             test_failure(&details, &mut text);
         }

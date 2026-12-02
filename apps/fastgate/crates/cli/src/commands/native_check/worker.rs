@@ -64,12 +64,17 @@ pub(super) fn run(
         None => {
             let budget = queue.limits.budget(&queue.machine()?)?;
             let limit = cap.strictest(checkout_cap).resolved(&budget);
-            let cold = pick
-                .kind
+            let jobs = pick.jobs(loaded);
+            let has_clippy = jobs.iter().any(|job| job.unit.tool == Tool::Clippy);
+            let planned = if has_clippy {
+                Kind::Typecheck
+            } else {
+                pick.kind
+            };
+            let cold = planned
                 .initial_memory()
                 .min(limit.memory.unwrap_or(u64::MAX));
             let memory = queue.cold_memory_for_run(cold)?;
-            let jobs = pick.jobs(loaded);
             let threads_max = queue.child_thread_share().map_or(u32::MAX, |share| {
                 nested_threads_max(jobs.iter().map(|job| job.unit), share)
             });
@@ -124,7 +129,8 @@ fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32)
             Tool::Tsc | Tool::Ty => share.clamp(1, 4),
             Tool::Mypy => 1,
             // These tools can use additional threads for file work.
-            Tool::Oxlint | Tool::Oxfmt | Tool::Ruff => return u32::MAX,
+            Tool::Oxlint | Tool::Oxfmt | Tool::Ruff | Tool::Clippy => return u32::MAX,
+            Tool::Rustfmt => 1,
         };
         lanes = lanes.max(width);
     }

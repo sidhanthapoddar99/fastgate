@@ -15,7 +15,7 @@ use fastgate_config::Loaded;
 use fastgate_git::Repo;
 use fastgate_home::{Home, ProjectId, flock::FileLock};
 use fastgate_lint::{
-    Ctx, Job, Scope, Status, Unit, UnitResult,
+    Ctx, Job, Scope, Status, Tool, Unit, UnitResult,
     run::{CacheLaunch, RuntimeCheck},
     run_jobs,
 };
@@ -31,7 +31,29 @@ type NativeLookup = Lookup<(String, Coverage)>;
 
 pub(super) fn declared(loaded: &Loaded, unit: &str) -> bool {
     loaded.project.target[unit].value.cache_inputs.is_some()
-        && loaded.compiled.model().targets[unit].rung == fastgate_select::Rung::Typecheck
+        && (loaded.compiled.model().targets[unit].rung == fastgate_select::Rung::Typecheck
+            || matches!(
+                loaded.config.checks[unit].unit.tool,
+                Tool::Clippy | Tool::Rustfmt
+            ))
+}
+
+fn matching_clippy<'a>(loaded: &'a Loaded, name: &str) -> impl Iterator<Item = &'a str> {
+    let unit = &loaded.config.checks[name].unit;
+    loaded
+        .config
+        .checks
+        .iter()
+        .filter(move |(name, check)| {
+            unit.tool == Tool::Clippy && declared(loaded, name) && unit.same_invocation(&check.unit)
+        })
+        .map(|(name, _)| name.as_str())
+}
+
+fn cache_name<'a>(loaded: &'a Loaded, name: &'a str) -> &'a str {
+    matching_clippy(loaded, name)
+        .find(|alias| loaded.compiled.model().targets[*alias].rung == fastgate_select::Rung::Lint)
+        .unwrap_or(name)
 }
 
 pub(super) fn fence(repo: &Repo) -> Option<FileLock> {
@@ -91,9 +113,11 @@ impl From<bool> for Reuse {
 }
 
 pub(super) struct Cache<'a> {
+    loaded: &'a Loaded,
     observed: &'a Observation,
     prefix: &'a str,
     origin: String,
+    kind: super::Kind,
     prepared: Result<Preparation, String>,
     reuse: Reuse,
     redactor: Redactor,
@@ -109,7 +133,7 @@ struct Preparation {
 
 impl<'a> Cache<'a> {
     pub(super) fn new(
-        loaded: &Loaded,
+        loaded: &'a Loaded,
         observed: &'a Observation,
         repo: &'a Repo,
         pick: &Pick,
@@ -135,9 +159,11 @@ impl<'a> Cache<'a> {
                 })
             });
         Self {
+            loaded,
             observed,
             prefix: &repo.prefix,
             origin,
+            kind: pick.kind,
             prepared,
             reuse,
             redactor: fastgate_run::session::run_redactor(&loaded.config, None),
@@ -226,7 +252,11 @@ impl<'a> Cache<'a> {
                 self.note(
                     unit,
                     Decision::Hit,
-                    format!("reused declared pass from {origin}"),
+                    if unit.tool == Tool::Clippy {
+                        format!("reused Clippy pass from {origin}")
+                    } else {
+                        format!("reused declared pass from {origin}")
+                    },
                 );
                 (
                     UnitResult::from_verified_pass(
@@ -267,18 +297,17 @@ impl<'a> Cache<'a> {
             .observed
             .cache_paths
             .get(name)
-            .ok_or("the unit has no declared typecheck cache")?;
-        if !matches!(job.scope, Scope::Full) {
-            return Err("only whole typechecks can reuse a pass".into());
-        }
+            .ok_or("the unit has no declared results cache")?;
         let prepared = self.prepared.as_ref().map_err(Clone::clone)?;
         let ignore = self
             .observed
             .ignores
             .as_ref()
             .ok_or("Git's ignore settings could not be verified")?;
-        let target = target(name);
-        let recipe = format!("{:?} {:?}", job.unit, job.limit);
+        let cache_name = cache_name(self.loaded, name);
+        let target = target(cache_name);
+        let canonical = &self.loaded.config.checks[cache_name];
+        let recipe = recipe(job, canonical)?;
         let selector = prepared.store.selector(
             ctx.root,
             self.prefix,
@@ -294,7 +323,10 @@ impl<'a> Cache<'a> {
         )?;
         let paths = prepared
             .inputs
-            .paths(name)
+            .paths(cache_name)
+            .chain(
+                matching_clippy(self.loaded, name).flat_map(|alias| prepared.inputs.paths(alias)),
+            )
             .chain(watch.paths.iter().map(std::path::PathBuf::from))
             .chain(launch.paths.iter().cloned())
             .collect();
@@ -327,13 +359,34 @@ impl<'a> Cache<'a> {
             self.batch.records.push(Pending::Disable(prepared.proof));
         } else if let Some(coverage) = coverage {
             self.batch.records.push(Pending::Pass {
-                proof: prepared.proof,
                 selector: prepared.selector,
-                origin: self.origin.clone(),
+                origin: if self.loaded.config.checks[&prepared.proof.unit].unit.tool == Tool::Clippy
+                {
+                    format!("{} run {}", self.kind.name(), self.origin)
+                } else {
+                    self.origin.clone()
+                },
+                proof: prepared.proof,
                 coverage,
             });
         }
     }
+}
+
+fn recipe(job: &Job<'_>, canonical: &fastgate_config::Check) -> Result<String, String> {
+    let mut recipe = format!("{:?} {:?}", canonical.unit, canonical.timeout);
+    if let Scope::Changed(paths) = job.scope {
+        if job.unit.tool != Tool::Rustfmt {
+            return Err("only whole typechecks can reuse a pass".into());
+        }
+        let paths =
+            serde_json::to_vec(paths).map_err(|_| "the formatter operands could not be sealed")?;
+        recipe.push_str(&format!(
+            " changed paths {:02x?}",
+            Sha256::digest(paths).as_slice()
+        ));
+    }
+    Ok(recipe)
 }
 
 fn fresh(job: &Job<'_>, ctx: Ctx<'_>) -> Option<UnitResult> {

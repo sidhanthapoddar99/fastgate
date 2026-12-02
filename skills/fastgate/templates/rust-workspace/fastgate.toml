@@ -8,11 +8,9 @@
 #   2. Commit Cargo.lock; create it first with `cargo generate-lockfile` when
 #      the workspace has none. The Rust runner builds with --locked, so a
 #      missing lockfile stops every Rust target with exit 3.
-#   3. Run `fastgate check` until it prints no warning.
-#
-# fastgate has no Rust lint or typecheck unit, so `fastgate gate` exits 3
-# on those rungs (FG9014) for this config. Prove a change with `fastgate run`
-# and `fastgate check`, and keep clippy and rustfmt in the project's own gate.
+#   3. Pin an exact Rust release (1.97 or later) in rust-toolchain.toml.
+#      Install its clippy and rustfmt components and update the versions below.
+#   4. Run `fastgate check`, then `fastgate gate --all`.
 
 # The Cargo package `core-lib`, in crates/core. `packages` takes the package
 # name, which differs from the folder here.
@@ -29,6 +27,48 @@ runner = "rust"
 packages = ["cli"]
 owns = ["crates/cli/**"]
 description = "The command-line crate's tests"
+
+# The paired units run the same command. Declare cache inputs when all
+# build-script and macro inputs are covered by the checkout and its config.
+[target.core-clippy]
+runner = "clippy"
+rung = "lint"
+version = "0.1.100"
+args = ["--package=core-lib"]
+follows = ["core"]
+cache-inputs = "declared"
+
+[target.core-types]
+runner = "clippy"
+rung = "typecheck"
+version = "0.1.100"
+args = ["--package=core-lib"]
+follows = ["core"]
+cache-inputs = "declared"
+
+[target.cli-clippy]
+runner = "clippy"
+rung = "lint"
+version = "0.1.100"
+args = ["--package=cli"]
+follows = ["cli"]
+cache-inputs = "declared"
+
+[target.cli-types]
+runner = "clippy"
+rung = "typecheck"
+version = "0.1.100"
+args = ["--package=cli"]
+follows = ["cli"]
+cache-inputs = "declared"
+
+[target.rust-format]
+runner = "rustfmt"
+rung = "format"
+version = "1.11.0-stable"
+paths = ["crates/**/*.rs"]
+follows = ["core", "cli"]
+cache-inputs = "declared"
 
 # Files every crate reads. A change to one runs every default target.
 [group.workspace]

@@ -753,7 +753,9 @@
                   "oxfmt",
                   "mypy",
                   "ty",
-                  "tsc"
+                  "tsc",
+                  "clippy",
+                  "rustfmt"
                 ]
               }
             }
@@ -812,7 +814,9 @@
             "oxfmt",
             "mypy",
             "ty",
-            "tsc"
+            "tsc",
+            "clippy",
+            "rustfmt"
           ]
         },
         {

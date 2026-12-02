@@ -11,6 +11,9 @@ pub(crate) fn candidates(
     root: &Path,
     paths: &Paths,
 ) -> Result<BTreeSet<String>, String> {
+    if unit.tool == crate::Tool::Clippy {
+        return Ok(BTreeSet::new());
+    }
     let discovery = unit.tool.discovery();
     let mut files = BTreeSet::new();
     let mut pending = match discovery {

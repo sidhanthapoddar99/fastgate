@@ -28,6 +28,7 @@ pub const fn meaning(tool: Tool, mode: Mode, code: i32) -> Exit {
         (Tool::Ruff | Tool::Oxlint | Tool::Ty, Mode::Check, 1) => Exit::Findings,
         (Tool::Mypy | Tool::Tsc, Mode::Check, 1 | 2) => Exit::Findings,
         (Tool::Oxfmt, Mode::Check, 1 | 2) => Exit::Findings,
+        (Tool::Rustfmt, Mode::Check, 1) | (Tool::Clippy, Mode::Check, 101) => Exit::Findings,
         // Fixing reports what is left, and exits 1 when something is.
         (Tool::Ruff | Tool::Oxlint, Mode::Fix | Mode::FixUnsafe, 1) => Exit::Findings,
         (Tool::Oxfmt, Mode::Fix | Mode::FixUnsafe, 2) => Exit::Findings,
@@ -60,7 +61,9 @@ mod tests {
         assert_eq!(meaning(Tool::Oxlint, Mode::Check, 2), Exit::Other);
         for t in Tool::ALL {
             assert_eq!(meaning(t, Mode::Check, 0), Exit::Clean);
-            assert_eq!(meaning(t, Mode::Check, 101), Exit::Other, "{t:?}");
+            if t != Tool::Clippy {
+                assert_eq!(meaning(t, Mode::Check, 101), Exit::Other, "{t:?}");
+            }
         }
     }
 }

@@ -66,7 +66,8 @@ The lint and typecheck rungs each need a unit in the config, or the rung is `cou
 Each runs one rung of the gate on its own, under its own machine lease. Neither edits a file.
 
 - `fastgate lint [unit]` runs the lint and format units over the files changed since the merge base of `--changed <ref>` (default `HEAD`). A change to a tool's config, or to `fastgate.toml`, checks the unit's whole scope.
-- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. `--no-cache` runs every unit fresh.
+- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy or reuses an eligible Clippy verdict. The gate names the run that supplied a reused Rust pass.
+- `--no-cache` on either command runs the selected units without verdict reuse.
 
 Both exit 0 when every selected check passed or no change needed one, 1 for findings, 2 for a config or usage error, 3 when a selected check could not run, and 130 when the user interrupted it.
 

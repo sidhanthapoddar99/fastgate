@@ -255,7 +255,8 @@ fn named(
         )
         .into());
     }
-    let full = !changes.outside.is_empty()
+    let full = loaded.config.checks[target].unit.tool == fastgate_lint::Tool::Clippy
+        || !changes.outside.is_empty()
         || tracked_link
         || configs.changed.contains_key(target)
         || unverified
@@ -361,6 +362,7 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, outside: bool) -> Result<
         )));
     }
     let full = kind.whole_unit()
+        || loaded.config.checks[&unit.name].unit.tool == fastgate_lint::Tool::Clippy
         || outside
         || unit.reasons.iter().any(|r| match r.why {
             Why::Unowned

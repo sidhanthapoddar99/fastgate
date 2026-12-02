@@ -5,6 +5,7 @@ mod invoke;
 mod launch;
 mod mypy;
 mod report_budget;
+mod rust;
 mod tsc;
 mod ty;
 mod whole;
@@ -167,7 +168,11 @@ fn checked(
             Err(d) => Err(d),
             Ok(version) => {
                 result.version = Some(version);
-                if unit.tool.formats() {
+                if unit.tool == Tool::Clippy {
+                    rust::clippy(unit, &guarded, &watched, &result).map(Some)
+                } else if unit.tool == Tool::Rustfmt {
+                    rust::format(unit, &guarded, &paths, &watched, scope, &result)
+                } else if unit.tool.formats() {
                     by_file::run(unit, &guarded, &argv, &paths, scope, &result)
                 } else {
                     whole::run(unit, &guarded, &argv, &paths, &watched, scope, &result)

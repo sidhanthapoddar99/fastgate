@@ -23,7 +23,7 @@ pub enum CacheInputs {
     "allOf" = [
         {"if": {"properties": {"runner": {"const": "command"}}}, "then": {"required": ["command"]}},
         {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
-        {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc"]}}}, "then": {"required": ["version"]}},
+        {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt"]}}}, "then": {"required": ["version"]}},
     ]
 ))]
 pub struct TargetDef {
@@ -260,6 +260,8 @@ pub enum Runner {
     Mypy,
     Ty,
     Tsc,
+    Clippy,
+    Rustfmt,
 }
 
 impl Runner {
@@ -272,6 +274,8 @@ impl Runner {
             Self::Mypy => Some(Tool::Mypy),
             Self::Ty => Some(Tool::Ty),
             Self::Tsc => Some(Tool::Tsc),
+            Self::Clippy => Some(Tool::Clippy),
+            Self::Rustfmt => Some(Tool::Rustfmt),
             Self::Rust | Self::Go | Self::Command | Self::Parts => None,
         }
     }
@@ -281,6 +285,7 @@ impl<'de> Deserialize<'de> for Runner {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         const NAMES: &[&str] = &[
             "command", "rust", "go", "parts", "ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc",
+            "clippy", "rustfmt",
         ];
         struct Choice;
         impl<'de> Visitor<'de> for Choice {
@@ -304,6 +309,8 @@ impl<'de> Deserialize<'de> for Runner {
                     "mypy" => Ok(Runner::Mypy),
                     "ty" => Ok(Runner::Ty),
                     "tsc" => Ok(Runner::Tsc),
+                    "clippy" => Ok(Runner::Clippy),
+                    "rustfmt" => Ok(Runner::Rustfmt),
                     "nextest" | "cargo-test" => Err(A::Error::custom(format!(
                         "`{value}` is no longer a target runner; use `runner = \"rust\"` here and set `[defaults] rust-runner` for the project or globally"
                     ))),

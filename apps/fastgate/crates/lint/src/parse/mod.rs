@@ -19,6 +19,10 @@ mod oxfmt;
 mod oxlint;
 mod ruff;
 mod ruff_progress;
+mod rust {
+    pub(super) mod clippy;
+    pub(super) mod rustfmt;
+}
 mod tsc;
 mod ty;
 
@@ -26,6 +30,13 @@ use crate::finding::{Finding, Level, Place};
 use crate::tool::{Exit, Mode, Tool, meaning};
 
 pub use fastgate_process::process::capture::Output;
+
+pub(crate) fn clippy_report(
+    stdout: &str,
+    place: Place<'_>,
+) -> Result<rust::clippy::Clippy, String> {
+    rust::clippy::read(stdout, place)
+}
 
 /// A report read whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -200,6 +211,11 @@ pub(crate) fn read_native(
         Tool::Oxlint => oxlint::read(&out.stdout, place),
         Tool::Oxfmt => oxfmt::read(mode, exit, code, out, place),
         Tool::Tsc => tsc::read(&out.stdout, place),
+        Tool::Clippy => Err("Cargo evidence requires its workspace inventory".into()),
+        Tool::Rustfmt => Ok(Report {
+            findings: rust::rustfmt::read(&out.stdout, place)?,
+            ..Report::default()
+        }),
     }
     .map_err(|e| format!("its report could not be read ({e}), exit code {code}"))?;
     Ok(NativeReport {

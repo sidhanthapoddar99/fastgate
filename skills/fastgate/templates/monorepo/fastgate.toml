@@ -14,9 +14,9 @@
 #
 # A changed path selects the targets that own it, plus what they reach. The
 # lint, format and typecheck units run only when the changes reach the target
-# they follow. fastgate has no Rust lint or typecheck unit, so a change
-# that reaches only the engine shows `no-work` on those rungs: lint it in the
-# project's own gate. The ruff unit can stop with FG9004 on a change to the
+# they follow. Pin the engine's exact Rust release (1.97 or later) in
+# rust-toolchain.toml and install its clippy and rustfmt components.
+# The ruff unit can stop with FG9004 on a change to the
 # API's Python files, which makes `fastgate gate` exit 3. Prove that change
 # with `fastgate run` and `fastgate check`.
 
@@ -88,6 +88,31 @@ runner = "rust"
 manifest = "crates/engine/Cargo.toml"
 owns = ["crates/engine/**"]
 description = "The engine's unit, integration and doc tests"
+
+# These two Clippy units intentionally use the same invocation.
+[target.engine-clippy]
+runner = "clippy"
+rung = "lint"
+root = "crates/engine"
+version = "0.1.100"
+follows = ["engine"]
+cache-inputs = "declared"
+
+[target.engine-types]
+runner = "clippy"
+rung = "typecheck"
+root = "crates/engine"
+version = "0.1.100"
+follows = ["engine"]
+cache-inputs = "declared"
+
+[target.engine-format]
+runner = "rustfmt"
+rung = "format"
+root = "crates/engine"
+version = "1.11.0-stable"
+follows = ["engine"]
+cache-inputs = "declared"
 
 # --- shared paths -----------------------------------------------------------------
 

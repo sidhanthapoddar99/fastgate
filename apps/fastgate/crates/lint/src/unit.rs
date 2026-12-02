@@ -61,7 +61,7 @@ impl Unit {
 
     /// Validate the invocation words before any tool can start.
     pub fn validate(&self) -> Vec<Invalid> {
-        use crate::tool::{Discovery, is_version, refused_launcher, refused_unit_args};
+        use crate::tool::{is_version, refused_launcher, refused_unit_args};
         use std::path::Path;
 
         let mut invalid = Vec::new();
@@ -87,11 +87,7 @@ impl Unit {
             record(
                 "project-file",
                 match file {
-                    Ok(file)
-                        if self.tool.discovery() == Discovery::ProjectFile && !file.is_empty() =>
-                    {
-                        Ok(())
-                    }
+                    Ok(file) if self.tool == Tool::Tsc && !file.is_empty() => Ok(()),
                     _ => Err(
                         "project-file must name a TypeScript config file relative to the unit root"
                             .into(),
@@ -99,7 +95,23 @@ impl Unit {
                 },
             );
         }
-        if let Some(path) = &self.executable {
+        if self.tool.rust() {
+            record(
+                "launcher",
+                fail(
+                    (!self.launcher.is_empty())
+                        .then(|| "the pinned Rust toolchain supplies the launcher".into()),
+                ),
+            );
+            record(
+                "executable",
+                fail(
+                    self.executable
+                        .as_ref()
+                        .map(|_| "the pinned Rust toolchain supplies the executable".into()),
+                ),
+            );
+        } else if let Some(path) = &self.executable {
             record(
                 "executable",
                 fail(

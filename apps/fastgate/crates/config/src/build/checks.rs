@@ -22,11 +22,11 @@ pub(super) fn resolve(
     let before = faults.len();
     let target = &at.value;
     let rung = match tool {
-        Tool::Ruff | Tool::Oxlint => Rung::Lint,
-        Tool::Oxfmt => Rung::Format,
+        Tool::Ruff | Tool::Oxlint | Tool::Clippy => Rung::Lint,
+        Tool::Oxfmt | Tool::Rustfmt => Rung::Format,
         Tool::Mypy | Tool::Ty | Tool::Tsc => Rung::Typecheck,
     };
-    if target.rung != rung {
+    if target.rung != rung && !(tool == Tool::Clippy && target.rung == Rung::Typecheck) {
         faults.push(at.diagnostic(
             &codes::lint::BAD_UNIT,
             format!(

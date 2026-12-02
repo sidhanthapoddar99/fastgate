@@ -142,6 +142,7 @@ enum EvidenceKind {
     NativeSources,
     TestScan,
     ConfigurationError,
+    NativeFailure,
 }
 
 impl Evidence {
@@ -176,6 +177,16 @@ impl Evidence {
             return Err("a configuration failure needs findings on verified config files");
         }
         let mut evidence = Self::new(unit, &[], EvidenceKind::ConfigurationError);
+        evidence.findings = findings;
+        Ok(evidence)
+    }
+
+    /// A native command failed with diagnostics before it could certify full coverage.
+    pub fn native_failure(unit: UnitResult, findings: Vec<Finding>) -> Result<Self, &'static str> {
+        if !findings.iter().any(|finding| finding.level == Level::Error) {
+            return Err("a failed native command needs an error diagnostic");
+        }
+        let mut evidence = Self::new(unit, &[], EvidenceKind::NativeFailure);
         evidence.findings = findings;
         Ok(evidence)
     }

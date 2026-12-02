@@ -22,6 +22,7 @@ pub fn fake(tool: Tool) -> &'static str {
         Tool::Ty => include_str!("../fakes/ty.sh"),
         Tool::Mypy => include_str!("../fakes/mypy.sh"),
         Tool::Tsc => include_str!("../fakes/tsc.sh"),
+        Tool::Clippy | Tool::Rustfmt => panic!("Rust tools use a pinned toolchain fixture"),
     }
 }
 
@@ -82,6 +83,7 @@ impl Project {
             Tool::Oxlint => "1.95.0",
             Tool::Oxfmt => "0.80.0",
             Tool::Tsc => "7.0.2",
+            Tool::Clippy | Tool::Rustfmt => panic!("Rust tools use a pinned toolchain fixture"),
         };
         Unit {
             name: format!("app-{}", tool.name()),

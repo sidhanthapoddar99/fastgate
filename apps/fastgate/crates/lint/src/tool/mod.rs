@@ -32,6 +32,10 @@ pub enum Tool {
     Oxfmt,
     /// `tsc --noEmit`: TypeScript types over the whole project its `tsconfig.json` names.
     Tsc,
+    /// Cargo Clippy diagnostics and build evidence.
+    Clippy,
+    /// Rust formatting for selected source files.
+    Rustfmt,
 }
 
 /// What a tool is asked to do.
@@ -61,13 +65,15 @@ pub enum Discovery {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 8] = [
         Self::Ruff,
         Self::Mypy,
         Self::Ty,
         Self::Oxlint,
         Self::Oxfmt,
         Self::Tsc,
+        Self::Clippy,
+        Self::Rustfmt,
     ];
 
     /// The name a unit's `runner` uses.
@@ -79,7 +85,20 @@ impl Tool {
             Self::Oxlint => "oxlint",
             Self::Oxfmt => "oxfmt",
             Self::Tsc => "tsc",
+            Self::Clippy => "clippy",
+            Self::Rustfmt => "rustfmt",
         }
+    }
+
+    pub(crate) const fn executable(self) -> &'static str {
+        match self {
+            Self::Clippy => "cargo",
+            other => other.name(),
+        }
+    }
+
+    pub(crate) const fn rust(self) -> bool {
+        matches!(self, Self::Clippy | Self::Rustfmt)
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -92,9 +111,9 @@ impl Tool {
                 Discovery::Lists(&["check", "--show-files", "--no-cache", "--force-exclude"])
             }
             Self::Oxlint => Discovery::Lists(&["--debug=files"]),
-            Self::Oxfmt => Discovery::GivenFiles,
+            Self::Oxfmt | Self::Rustfmt => Discovery::GivenFiles,
             Self::Mypy | Self::Ty => Discovery::Walks,
-            Self::Tsc => Discovery::ProjectFile,
+            Self::Tsc | Self::Clippy => Discovery::ProjectFile,
         }
     }
 
@@ -104,7 +123,7 @@ impl Tool {
         !matches!(
             (self, mode),
             (
-                Self::Mypy | Self::Ty | Self::Tsc,
+                Self::Mypy | Self::Ty | Self::Tsc | Self::Clippy | Self::Rustfmt,
                 Mode::Fix | Mode::FixUnsafe
             )
         )
@@ -112,7 +131,7 @@ impl Tool {
 
     /// Whether the tool formats rather than lints: its finding is "this file would change".
     pub const fn formats(self) -> bool {
-        matches!(self, Self::Oxfmt)
+        matches!(self, Self::Oxfmt | Self::Rustfmt)
     }
 }
 

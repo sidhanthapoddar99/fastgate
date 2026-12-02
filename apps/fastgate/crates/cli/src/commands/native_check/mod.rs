@@ -87,15 +87,15 @@ pub(super) fn command(kind: Kind) -> Command {
             "Limit the check to this native {} unit",
             kind.label()
         )))
-        .args(load_args());
+        .args(load_args())
+        .arg(
+            Arg::new("no-cache")
+                .long("no-cache")
+                .action(clap::ArgAction::SetTrue)
+                .help("Run every selected unit without reading or writing stored verdicts"),
+        );
     if kind == Kind::Typecheck {
         command
-            .arg(
-                Arg::new("no-cache")
-                    .long("no-cache")
-                    .action(clap::ArgAction::SetTrue)
-                    .help("Run every selected unit without reading or writing stored verdicts"),
-            )
             .arg(
                 Arg::new("verify-warm-tools")
                     .long("verify-warm-tools")
@@ -152,9 +152,8 @@ fn execute(
     let no_work = pick.no_work(&loaded);
     let mut observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let seal = observed.seal(&loaded, &pick, reference)?;
-    let eligible = kind == Kind::Typecheck
-        && !m.get_flag("no-cache")
-        && warm::mode(m).is_none()
+    let eligible = !m.get_flag("no-cache")
+        && (kind != Kind::Typecheck || warm::mode(m).is_none())
         && pick
             .units
             .iter()

@@ -22,6 +22,21 @@ pub fn version_in(tool: Tool, output: &str) -> Result<String, String> {
         }),
         Tool::Oxlint | Tool::Oxfmt => line.strip_prefix("Version: "),
         Tool::Tsc => line.strip_prefix("Version "),
+        Tool::Clippy | Tool::Rustfmt => {
+            let record = line
+                .strip_prefix(tool.name())
+                .and_then(|line| line.strip_prefix(' '));
+            record.and_then(|record| {
+                let (version, build) = record.split_once(" (")?;
+                let build = build.strip_suffix(')')?;
+                let (hash, date) = build.split_once(' ')?;
+                (hash.len() >= 7
+                    && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                    && date.len() == 10
+                    && date.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+                .then_some(version)
+            })
+        }
     };
     match rest.filter(|v| is_version(v)) {
         Some(v) => Ok(v.to_owned()),

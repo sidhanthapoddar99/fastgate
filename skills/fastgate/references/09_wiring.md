@@ -8,7 +8,7 @@ fastgate needs no wrapper. A project that already has a gate command, such as `m
 
 ## An example gate script
 
-This script proves the changes since a base branch. It uses `fastgate gate` where the config has lint and typecheck units, and `fastgate run` plus the project's own linters where it has none, as for Rust. It exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
+This script proves the changes since a base branch. It uses `fastgate gate` where the config has lint and typecheck units, and `fastgate run` plus the project's own linters where it has none, as for Go. It exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
 
 ```sh
 #!/usr/bin/env bash
@@ -32,12 +32,10 @@ step() {
 
 step fastgate check
 
-# With lint and typecheck units (TypeScript, Python):
-#   step fastgate gate --delta "$base"
-# Without them (Rust, Go): the tests through fastgate, the linters under its queue.
-step fastgate run --changed "$base" --agent
-step fastgate queue exec --threads 1-4 -- cargo clippy --workspace --all-targets --locked -- -D warnings
-step fastgate queue exec --edit -- cargo fmt --all --check
+step fastgate gate --delta "$base"
+
+# For a project with no lint or typecheck units, replace the gate call
+# with the project's own queued linters and `fastgate run --changed "$base"`.
 
 exit "$worst"
 ```

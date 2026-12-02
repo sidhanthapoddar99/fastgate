@@ -14,7 +14,12 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 /// The tool's version, which must be the one the unit pins.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
-    let out = call(unit, ctx, &["--version".into()], &[])?;
+    let mut words = Vec::new();
+    if unit.tool == crate::Tool::Clippy {
+        words.push("clippy".into());
+    }
+    words.push("--version".into());
+    let out = call(unit, ctx, &words, &[])?;
 
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
@@ -55,17 +60,29 @@ fn call_with(
     env: &[(String, String)],
     checker_arg: Option<usize>,
 ) -> Result<Output> {
+    let rust = unit
+        .tool
+        .rust()
+        .then(|| super::rust::launch(unit, ctx.root))
+        .transpose()?;
     let mut argv = unit.launcher.clone();
+    let pinned = rust.as_ref().map(|rust| rust.program(unit.tool));
     argv.push(
         unit.executable
             .as_deref()
-            .unwrap_or(unit.tool.name())
+            .or_else(|| pinned.as_deref().and_then(std::path::Path::to_str))
+            .unwrap_or(unit.tool.executable())
             .into(),
     );
     argv.extend(words.iter().cloned());
     process::run(
         &argv,
-        |command| configure_environment(command, unit.tool, ctx, env),
+        |command| {
+            configure_environment(command, unit.tool, ctx, env);
+            if let Some(rust) = &rust {
+                rust.apply(command);
+            }
+        },
         &unit.cwd(ctx.root),
         ctx.threads,
         ctx.limit,
@@ -140,6 +157,11 @@ pub(super) fn check_with_policy(
 ) -> Result<Checked> {
     let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
     decode_with_policy(unit, ctx, &out, policy)
+}
+
+pub(super) fn check_words(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Checked> {
+    let out = call(unit, ctx, words, &[])?;
+    decode(unit, ctx, &out, Warnings::default())
 }
 
 pub(super) fn decode(

@@ -40,7 +40,11 @@ impl Argv {
             Tool::Tsc => (vec!["--checkers".to_owned(), n], Vec::new()),
             // Ruff has no thread flag; its thread pool reads this variable.
             Tool::Ruff => (Vec::new(), vec![("RAYON_NUM_THREADS".to_owned(), n)]),
-            Tool::Mypy => (Vec::new(), Vec::new()),
+            Tool::Mypy | Tool::Rustfmt => (Vec::new(), Vec::new()),
+            Tool::Clippy => (
+                vec!["-j".to_owned(), n],
+                vec![("CARGO_BUILD_WARNINGS".to_owned(), "deny".to_owned())],
+            ),
             Tool::Ty => (Vec::new(), vec![("TY_MAX_PARALLELISM".to_owned(), n)]),
         };
         Some(Self {
@@ -109,6 +113,20 @@ fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'stat
         (Tool::Oxlint, Mode::FixUnsafe) => (&["-f", "json"], &["--fix", "--fix-suggestions"]),
         (Tool::Oxfmt, Mode::Check) => (&[], &["--check"]),
         (Tool::Oxfmt, _) => (&[], &["--write"]),
+        (Tool::Rustfmt, _) => (
+            &["--check", "--files-with-diff", "--color", "never"],
+            &["--config", "skip_children=true"],
+        ),
+        (Tool::Clippy, _) => (
+            &[
+                "clippy",
+                "--locked",
+                "--all-targets",
+                "--no-deps",
+                "--message-format=json",
+            ],
+            &[],
+        ),
         (Tool::Tsc, _) => (
             &["--pretty", "false"],
             &[
@@ -260,6 +278,7 @@ fn reserved(tool: Tool) -> (&'static [&'static str], &'static [char]) {
         Tool::Ruff => (RUFF_LONG, RUFF_SHORT),
         Tool::Mypy => (MYPY_LONG, MYPY_SHORT),
         Tool::Ty => (TY_LONG, TY_SHORT),
+        Tool::Clippy | Tool::Rustfmt => (&[], &[]),
         Tool::Oxlint => (OXLINT_LONG, OXLINT_SHORT),
         Tool::Oxfmt => (OXFMT_LONG, OXFMT_SHORT),
         Tool::Tsc => (TSC_LONG, TSC_SHORT),
@@ -316,6 +335,9 @@ pub(crate) fn refused_launcher(tool: Tool, launcher: &[String]) -> Option<String
 
 /// Checks the unit's option list separately from its launcher and generated operands.
 pub fn refused_unit_args(tool: Tool, args: &[String]) -> Option<String> {
+    if tool.rust() {
+        return rust_args(tool, args);
+    }
     if matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc) && !args.is_empty() {
         return Some(format!(
             "{} takes no args; use its config file",
@@ -344,6 +366,27 @@ pub fn refused_unit_args(tool: Tool, args: &[String]) -> Option<String> {
         }
     }
     None
+}
+
+fn rust_args(tool: Tool, args: &[String]) -> Option<String> {
+    let supported = |arg: &String| match tool {
+        Tool::Clippy => {
+            matches!(arg.as_str(), "--all-features" | "--no-default-features")
+                || ["--package=", "--features="].iter().any(|prefix| {
+                    arg.strip_prefix(prefix).is_some_and(|value| {
+                        !value.is_empty() && !value.starts_with('-') && !value.contains('*')
+                    })
+                })
+        }
+        Tool::Rustfmt => matches!(
+            arg.as_str(),
+            "--edition=2015" | "--edition=2018" | "--edition=2021" | "--edition=2024"
+        ),
+        _ => false,
+    };
+    args.iter()
+        .find(|arg| !supported(arg))
+        .map(|_| format!("unsupported {} option", tool.name()))
 }
 
 fn takes_separate_value(tool: Tool, flag: &str) -> bool {
@@ -379,7 +422,7 @@ fn takes_separate_value(tool: Tool, flag: &str) -> bool {
                 | "--warn"
         ),
         Tool::Oxfmt => matches!(flag, "-c" | "--config" | "--ignore-path"),
-        Tool::Mypy | Tool::Ty | Tool::Tsc => false,
+        Tool::Mypy | Tool::Ty | Tool::Tsc | Tool::Clippy | Tool::Rustfmt => false,
     }
 }
 

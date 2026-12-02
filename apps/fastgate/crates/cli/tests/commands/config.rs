@@ -462,3 +462,38 @@ fn the_status_document_masks_the_config_as_config_show_does() {
     assert_eq!(value("target.t.env.API_TOKEN"), "[redacted]");
     assert_eq!(value("target.t.env.DB"), "postgres://app:[redacted]@db/x");
 }
+
+#[test]
+fn rust_native_runner_config_supports_both_clippy_rungs_and_rustfmt() {
+    let p = Project::new(&[(
+        "fastgate.toml",
+        r#"
+[target.test]
+runner = "command"
+command = ["true"]
+owns = ["**"]
+
+[target.clippy]
+runner = "clippy"
+rung = "lint"
+version = "0.1.100"
+follows = ["test"]
+
+[target.rust-types]
+runner = "clippy"
+rung = "typecheck"
+version = "0.1.100"
+follows = ["test"]
+
+[target.rustfmt]
+runner = "rustfmt"
+rung = "format"
+version = "1.11.0-stable"
+follows = ["test"]
+"#,
+    )]);
+    for rung in ["lint", "typecheck", "format"] {
+        let out = p.run(&["plan", "--rung", rung], &[]);
+        assert!(out.status.success(), "{rung}: {}", stderr(&out));
+    }
+}

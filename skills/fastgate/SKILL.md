@@ -40,7 +40,7 @@ The installed program is the authority on every flag, key and code, because it d
 
 ## Which command proves a change
 
-`fastgate gate` runs its four rungs: lint and typecheck in the edit lane, then test and check in the suite lane. Its lint rung needs at least one lint or format unit (`ruff`, `oxlint`, `oxfmt`), and its typecheck rung needs at least one typecheck unit (`mypy`, `ty`, `tsc`). A config without one of each exits 3 with FG9014, whatever the tests did.
+`fastgate gate` runs its four rungs: lint and typecheck in the edit lane, then test and check in the suite lane. Its lint rung needs at least one lint or format unit (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and its typecheck rung needs at least one typecheck unit (`mypy`, `ty`, `tsc`, or `clippy` on the typecheck rung). A config without one of each exits 3 with FG9014, whatever the tests did.
 
 Name the change set every time. With no flag, `fastgate gate` checks only the uncommitted changes. On a clean tree its lint, typecheck and test rungs report `no-work`, only the check rung runs, and the gate exits 0 having checked none of the project's code. `fastgate run --changed <base>` differs: with no change it exits 3 (FG6026). Prove a whole project with `fastgate gate --all`, which checks every default and affected target, or with `fastgate run`, which runs every default target. Prove a branch with `fastgate gate --delta <base>` or `fastgate run --changed <base>`.
 
@@ -48,11 +48,11 @@ Name the change set every time. With no flag, `fastgate gate` checks only the un
 |---|---|---|
 | TypeScript or JavaScript with oxlint, oxfmt and tsc | `fastgate gate --all` | the lint and typecheck rungs have units |
 | Python with ruff and mypy | `fastgate gate --all`; if ruff or mypy stops with FG9004, `fastgate run` plus `fastgate check`, with ruff and mypy in the project's own gate | the units read the tools' own output, and some real projects produce output they reject |
-| Rust | `fastgate run` plus `fastgate check`; with no flag, `run` runs every default target | fastgate has no Rust lint or typecheck unit, so `gate` exits 3 with FG9014 |
+| Rust with Clippy and rustfmt | `fastgate gate --all` | Clippy checks the types for its selected packages, and rustfmt checks their formatting |
 | Go | `fastgate run` plus `fastgate check` | the same: no Go lint or typecheck unit |
 | Monorepo with at least one unit of each kind | `fastgate gate --all` | a change that reaches no unit shows `no-work` on lint and typecheck, and those rungs pass |
 
-Keep the project's own linters, such as clippy, rustfmt, gofmt and go vet, in its own gate when fastgate has no unit for them, so a change is still linted. `references/09_wiring.md` shows how to run them under the same queue.
+Keep the project's own linters, such as gofmt and go vet, in its own gate when fastgate has no unit for them, so a change is still linted. `references/09_wiring.md` shows how to run them under the same queue.
 
 Green is exit 0 over a named change set, and nothing else. Exit 3 means a check could not run or could not be judged, so nothing is known about it.
 

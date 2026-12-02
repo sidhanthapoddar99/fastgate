@@ -24,6 +24,11 @@ pub(super) struct Inputs {
 impl Inputs {
     pub(super) fn take(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Self> {
         let entries = Entries::resolve(unit, ctx.root).map_err(|_| {
+            if unit.tool.rust()
+                && let Err(why) = super::rust::launch(unit, ctx.root)
+            {
+                return why;
+            }
             invoke::error(
                 &code::TOOL_MISSING,
                 format!(
@@ -164,8 +169,16 @@ impl InputPaths {
             package::inputs(&entries.tool, &mut paths)?;
         }
         if bun {
-            let tool = unit.executable.as_deref().unwrap_or(unit.tool.name());
+            let tool = unit.executable.as_deref().unwrap_or(unit.tool.executable());
             package::bun_inputs(cwd, root, tool, &mut paths)?;
+        }
+        if unit.tool.rust() {
+            let rust = super::rust::launch(unit, root).map_err(|_| invalid())?;
+            for file in rust.files(unit.tool) {
+                paths
+                    .files
+                    .insert(file.to_str().ok_or_else(invalid)?.to_owned());
+            }
         }
         package::lockfiles(cwd, root, &mut paths)?;
         Ok(paths)
@@ -203,7 +216,7 @@ impl Entries {
             .first()
             .map(|name| program(&cwd, name, true))
             .transpose()?;
-        let name = unit.executable.as_deref().unwrap_or(unit.tool.name());
+        let name = unit.executable.as_deref().unwrap_or(unit.tool.executable());
         let installed = if name.contains('/') {
             None
         } else {
@@ -223,7 +236,11 @@ impl Entries {
                     .find(|p| p.is_file())
             })
         };
-        let tool = match installed {
+        let pinned = (unit.tool.rust() && unit.executable.is_none())
+            .then(|| super::rust::launch(unit, root).map(|rust| rust.program(unit.tool)))
+            .transpose()
+            .map_err(|_| invalid())?;
+        let tool = match pinned.or(installed) {
             Some(path) => path,
             None => program(&cwd, name, launcher.is_none())?,
         };

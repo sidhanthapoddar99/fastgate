@@ -1,6 +1,6 @@
 //! Execute a native rung inside a verified ladder lease.
 
-use super::{Kind, cache, outcome, pick::Pick, probe::Observation, settle, worker};
+use super::{cache, outcome, pick::Pick, probe::Observation, settle, worker};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_config::Loaded;
 use fastgate_git::Repo;
@@ -23,7 +23,7 @@ pub(in crate::commands) fn borrowed(
         outcome(false, reference, loaded, pick, &[], &[], &[])
     } else {
         let (lease, home, project) = scope;
-        let eligible = pick.kind == Kind::Typecheck && !observed.cache_paths.is_empty();
+        let eligible = !observed.cache_paths.is_empty();
         let reuse = bypass.map_or(cache::Reuse::from(eligible), cache::Reuse::Bypassed);
         worker::check(
             false, reference, loaded, repo, pick, &observed, lease, home, project, reuse,
