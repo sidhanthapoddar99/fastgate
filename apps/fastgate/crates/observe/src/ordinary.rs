@@ -16,6 +16,10 @@ use std::{
 
 mod fingerprint;
 use fingerprint::{Memo, Snapshot, capture, capture_at, capture_with_memo};
+mod recheck;
+pub use recheck::{
+    compare_inputs, inputs_match, refresh_inputs, refresh_inputs_at, verify_inputs_at,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct InputStamp {
@@ -211,41 +215,6 @@ fn recheck_input_at(
         .filter(|input| input.kind == kind && (input.path == expected || input.path == path))
         .and_then(|input| input.memo.as_ref().map(|memo| (memo, input.digest)));
     capture_at(root, &path, kind, hint, now).map(|checked| checked.stamp(path, kind))
-}
-
-pub fn refresh_inputs(root: &Path, inputs: &mut [InputStamp], until: Instant) -> Option<bool> {
-    refresh_inputs_at(root, inputs, until, SystemTime::now())
-}
-
-/// `refresh_inputs` with the clock that decides which files are old enough to keep a stat memo.
-/// Callers pass the current time; a test passes a later one instead of waiting for its files
-/// to age.
-pub fn refresh_inputs_at(
-    root: &Path,
-    inputs: &mut [InputStamp],
-    until: Instant,
-    now: SystemTime,
-) -> Option<bool> {
-    let root = root.canonicalize().ok()?;
-    if inputs.is_empty() {
-        return None;
-    }
-    let mut updated = false;
-    for input in inputs {
-        crate::probe::remaining(until).ok()?;
-        let path = root.join(&input.path);
-        let current = recheck_input_at(&root, path, input.kind, Some(input), now).ok()?;
-        if current.digest != input.digest {
-            return None;
-        }
-        updated |= !input.same_revision(&current);
-        input.memo = current.memo;
-    }
-    Some(updated)
-}
-
-pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool {
-    refresh_inputs(root, &mut inputs.to_vec(), until).is_some()
 }
 
 pub(crate) fn ignored(path: &Path) -> bool {

@@ -310,7 +310,70 @@ fn a_checkout_cannot_reuse_another_checkouts_external_test_program() {
     fs::write(&executable, b"amber").unwrap();
     file.set_times(fs::FileTimes::new().set_modified(mtime))
         .unwrap();
-    assert!(matches!(lookup(&root), Lookup::Miss(_)));
+    let Lookup::Miss(why) = lookup(&root) else {
+        panic!("a rewritten program must miss");
+    };
+    assert!(
+        why.contains(&format!("{executable:?} (FileBytes)")),
+        "{why}"
+    );
+    assert!(
+        why.contains("old fingerprint") && why.contains("new fingerprint"),
+        "{why}"
+    );
+
+    fs::remove_file(&executable).unwrap();
+    let Lookup::Miss(why) = lookup(&root) else {
+        panic!("a removed program must miss");
+    };
+    assert!(
+        why.contains(&format!("{executable:?} (FileBytes)")),
+        "{why}"
+    );
+    assert!(
+        why.contains("old fingerprint") && why.contains("new missing"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_declared_miss_names_the_first_changed_input_and_both_fingerprints() {
+    use fastgate_observe::{InputKind, ordinary::declared_input};
+    let fixture = Fixture::new();
+    let root = fixture.root.path().canonicalize().unwrap();
+    let key = fixture.selector("tool", "stable");
+    let stamps = |bytes| {
+        ["first", "second"]
+            .into_iter()
+            .map(|name| {
+                let path = root.join(name);
+                fs::write(&path, bytes).unwrap();
+                declared_input(&root, path, InputKind::Content)
+                    .unwrap()
+                    .relative_to(&root)
+            })
+            .collect::<Vec<_>>()
+    };
+    let old = stamps("before");
+    fixture
+        .results
+        .remember(&root, &fixture.attempt(), &key, "first", old.clone())
+        .unwrap();
+    let new = stamps("after");
+    let lookup = fixture
+        .results
+        .lookup_declared(&root, "t", &key, SampleRate(0), &new);
+    let Lookup::Miss(why) = lookup.decision() else {
+        panic!("changed declared files must miss");
+    };
+    assert_eq!(
+        why,
+        format!(
+            "input \"first\" (Content) changed (old fingerprint {}, new fingerprint {})",
+            hex(old[0].digest()),
+            hex(new[0].digest()),
+        ),
+    );
 }
 
 #[test]
@@ -342,7 +405,7 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
                 .lookup_verified(f.root.path(), "t", &key, SampleRate(0), move |_| {
                     opened.send(()).unwrap();
                     pruned.recv().unwrap();
-                    true
+                    Ok(())
                 })
                 .decision()
         });
@@ -366,7 +429,7 @@ fn enabling_requires_a_new_pass_for_the_target() {
     let key = f.selector("tool", "value");
     let lookup = || {
         f.results
-            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| true)
+            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| Ok(()))
             .decision()
     };
 
@@ -395,13 +458,13 @@ fn enabling_again_invalidates_a_receipt_while_its_inputs_are_being_checked() {
         .results
         .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| {
             reenable(&f);
-            true
+            Ok(())
         })
         .decision();
     assert!(matches!(raced, Lookup::Miss(_)));
     assert!(matches!(
         f.results
-            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| true)
+            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| Ok(()))
             .decision(),
         Lookup::Miss(_)
     ));

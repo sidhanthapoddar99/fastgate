@@ -90,8 +90,7 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
     };
     // These fixtures start their own tracer. An outer strace changes what
     // the kernel lets that tracer attach to.
-    if suite == "fastgate"
-        && uses_own_tracer(std::env::var("CARGO_PKG_NAME").ok().as_deref(), unit)
+    if suite == "fastgate" && uses_own_tracer(std::env::var("CARGO_PKG_NAME").ok().as_deref(), unit)
     {
         return test.native("this test binary starts its own tracer");
     }
@@ -158,7 +157,7 @@ impl Binary<'_> {
             .into_attempt()
         {
             Ok(bound) => bound,
-            Err(why) => return self.native(why),
+            Err(why) => return self.native(&why),
         };
         match decision {
             Lookup::Hit(_) | Lookup::Sample(_)
@@ -188,7 +187,7 @@ impl Binary<'_> {
                 self.native("a sampled verdict disagreed, so the target's cache is disabled")
             }
             Lookup::Miss(why) => {
-                self.miss(&results, &attempt, &selector, temp.as_ref(), &history, why)
+                self.miss(&results, &attempt, &selector, temp.as_ref(), &history, &why)
             }
         }
     }

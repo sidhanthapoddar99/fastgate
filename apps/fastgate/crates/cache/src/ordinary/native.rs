@@ -5,6 +5,7 @@ use super::{
     lookup::verified_receipt,
 };
 use crate::Unkeyable;
+use fastgate_observe::ordinary::compare_inputs;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -111,12 +112,10 @@ impl NativePass<'_> {
                 .filter(|receipt| receipt.fresh_for(self.selector)),
             self.root,
             |saved| {
-                if saved != current {
-                    return false;
-                }
+                compare_inputs(&saved, current)?;
                 self.store
                     .refresh_memo(self.root, self.selector, &saved, current);
-                true
+                Ok(())
             },
         );
         self.store.bind_lookup(target, candidate, |receipt| {
@@ -124,13 +123,15 @@ impl NativePass<'_> {
                 .coverage
                 .filter(|coverage| coverage.checked > 0 && coverage.checked <= coverage.files)
             else {
-                return Lookup::Miss("the previous pass did not record coverage for this check");
+                return Lookup::Miss(
+                    "the previous pass did not record coverage for this check".into(),
+                );
             };
             let credit = (receipt.run_id, coverage);
             match sample.for_declared().sample() {
                 Ok(true) => Lookup::Sample(credit),
                 Ok(false) => Lookup::Hit(credit),
-                Err(_) => Lookup::Miss("the cache sampler could not be read"),
+                Err(_) => Lookup::Miss("the cache sampler could not be read".into()),
             }
         })
     }

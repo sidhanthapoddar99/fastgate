@@ -18,7 +18,7 @@ struct Recording {
     selector: String,
     traced: String,
     sampled: Option<String>,
-    miss: Option<&'static str>,
+    miss: Option<String>,
     declared: Option<Box<Declared>>,
     proof: Proof,
     needs_grant: bool,
@@ -114,7 +114,7 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str, part: Option<&str>) ->
                     );
                 };
                 let declared = record.declared.is_some();
-                record.miss = Some("another part could not be reused");
+                record.miss = Some("another part could not be reused".into());
                 Plan::Hit(Hit {
                     origin,
                     declared,
@@ -220,7 +220,7 @@ impl Recording {
                 Decision::Miss,
                 format!(
                     "{}. Ran and saved a {} passing result",
-                    self.miss.unwrap_or("cache miss"),
+                    self.miss.as_deref().unwrap_or("cache miss"),
                     self.label()
                 ),
             ),

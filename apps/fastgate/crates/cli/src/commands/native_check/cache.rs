@@ -137,7 +137,7 @@ impl<'a> Cache<'a> {
                     format!("sampled declared pass from {origin}"),
                 )
             }
-            Ok((prepared, Lookup::Miss(why))) => (Some(prepared), Decision::Miss, why.into()),
+            Ok((prepared, Lookup::Miss(why))) => (Some(prepared), Decision::Miss, why),
             Ok((_, Lookup::Disabled)) => (
                 None,
                 Decision::Unkeyable,

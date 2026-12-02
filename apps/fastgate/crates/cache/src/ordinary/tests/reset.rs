@@ -83,7 +83,9 @@ fn a_reset_refuses_an_in_flight_sample_disable() {
     remember_fixture(&fixture, &key, "sampled");
     let (attempt, sampled) = fixture
         .results
-        .lookup_verified(fixture.root.path(), "t", &key, SampleRate(10_000), |_| true)
+        .lookup_verified(fixture.root.path(), "t", &key, SampleRate(10_000), |_| {
+            Ok(())
+        })
         .into_attempt()
         .unwrap();
     assert!(matches!(sampled, Lookup::Sample(origin) if origin == "sampled"));

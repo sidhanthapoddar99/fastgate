@@ -134,7 +134,7 @@ pub(super) fn capture_at(
         Err(why) if why.kind() == io::ErrorKind::NotFound => {
             return Ok(Snapshot {
                 presence: Presence::Missing,
-                digest: Sha256::digest(b"missing").into(),
+                digest: missing_digest(),
                 revision: None,
                 memo: None,
             });
@@ -157,6 +157,10 @@ pub(super) fn capture_at(
         revision: (!meta.is_dir() || tracks_directory).then_some(revision),
         memo,
     })
+}
+
+pub(super) fn missing_digest() -> [u8; 32] {
+    Sha256::digest(b"missing").into()
 }
 
 fn memo_for(

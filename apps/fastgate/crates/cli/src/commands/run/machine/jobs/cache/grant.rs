@@ -81,6 +81,6 @@ impl super::Recording {
             self.results
                 .lookup(&loaded.root, target, &self.selector, self.rate)
         };
-        lookup.into_attempt().map_err(str::to_owned)
+        lookup.into_attempt()
     }
 }

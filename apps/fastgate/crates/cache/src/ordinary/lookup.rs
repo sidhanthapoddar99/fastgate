@@ -4,17 +4,17 @@ use super::{Attempt, Receipt, Results, SampleRate, checkout_id};
 use crate::maintenance::{reset_generation, with_ordinary};
 use fastgate_home::regular;
 use fastgate_observe::{
-    ordinary::{InputStamp, refresh_inputs_at},
+    ordinary::{InputStamp, compare_inputs, verify_inputs_at},
     probe,
 };
 use rustix::fs::FlockOperation;
 use std::{
     path::Path,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub enum Lookup<T = String> {
-    Miss(&'static str),
+    Miss(String),
     Hit(T),
     Sample(T),
     Disabled,
@@ -31,11 +31,11 @@ impl<T> BoundLookup<T> {
         self.decision
     }
 
-    pub fn into_attempt(self) -> Result<(Attempt, Lookup<T>), &'static str> {
+    pub fn into_attempt(self) -> Result<(Attempt, Lookup<T>), String> {
         match (self.attempt, self.decision) {
             (Some(attempt), decision) => Ok((attempt, decision)),
             (None, Lookup::Miss(why)) => Err(why),
-            _ => Err("a sampled verdict disagreed, so the target's cache is disabled"),
+            _ => Err("a sampled verdict disagreed, so the target's cache is disabled".into()),
         }
     }
 }
@@ -53,18 +53,15 @@ impl Results {
             let mut inputs = self.with_memo(root, selector, saved);
             let checkout = root.to_owned();
             let now = self.now();
-            let check = probe::within(until, move || {
-                refresh_inputs_at(&checkout, &mut inputs, until, now)
+            let (changed, inputs) = probe::within(until, move || {
+                verify_inputs_at(&checkout, &mut inputs, until, now)
                     .map(|changed| (changed, inputs))
-            });
-            if let Ok(Some((changed, inputs))) = check {
-                if changed {
-                    self.keep_memo(root, selector, &inputs);
-                }
-                true
-            } else {
-                false
+            })
+            .map_err(|error| format!("the recorded inputs could not be rechecked ({error})"))??;
+            if changed {
+                self.keep_memo(root, selector, &inputs);
             }
+            Ok(())
         })
     }
 
@@ -77,12 +74,10 @@ impl Results {
         current: &[InputStamp],
     ) -> BoundLookup {
         self.lookup_verified(root, target, selector, sample.for_declared(), |saved| {
-            if saved != current {
-                return false;
-            }
+            compare_inputs(&saved, current)?;
             let prior = self.with_memo(root, selector, saved);
             self.refresh_memo(root, selector, &prior, current);
-            true
+            Ok(())
         })
     }
 
@@ -92,12 +87,12 @@ impl Results {
         target: &str,
         selector: &str,
         sample: SampleRate,
-        verify: impl FnOnce(Vec<InputStamp>) -> bool,
+        verify: impl FnOnce(Vec<InputStamp>) -> Result<(), String>,
     ) -> BoundLookup {
         let candidate = if matches!(regular::open(&self.disabled(target)), Ok(None)) {
             verified_receipt(self.receipt(selector), root, verify)
         } else {
-            Err("no previous pass for this command, tools and environment")
+            Err("no previous pass for this command, tools and environment".into())
         };
         self.bind_lookup(target, candidate, |receipt| {
             if sample.choose() {
@@ -111,7 +106,7 @@ impl Results {
     pub(super) fn bind_lookup<T>(
         &self,
         target: &str,
-        candidate: Result<Receipt, &'static str>,
+        candidate: Result<Receipt, String>,
         decide: impl FnOnce(Receipt) -> Lookup<T>,
     ) -> BoundLookup<T> {
         let marker = self.disabled(target);
@@ -122,7 +117,7 @@ impl Results {
                 let reset = enabled_generation(locked_marker)?;
                 let decision = match candidate {
                     Ok(receipt) if reset != receipt.reset => {
-                        Lookup::Miss("the previous pass predates re-enabling this target")
+                        Lookup::Miss("the previous pass predates re-enabling this target".into())
                     }
                     Ok(receipt) => decide(receipt),
                     Err(why) => Lookup::Miss(why),
@@ -145,7 +140,7 @@ impl Results {
                 attempt: None,
             },
             Err(_) => BoundLookup {
-                decision: Lookup::Miss("the target's cache state could not be locked"),
+                decision: Lookup::Miss("the target's cache state could not be locked".into()),
                 attempt: None,
             },
         }
@@ -155,31 +150,33 @@ impl Results {
 pub(super) fn verified_receipt(
     receipt: Option<Receipt>,
     root: &Path,
-    verify: impl FnOnce(Vec<InputStamp>) -> bool,
-) -> Result<Receipt, &'static str> {
+    verify: impl FnOnce(Vec<InputStamp>) -> Result<(), String>,
+) -> Result<Receipt, String> {
     let mut receipt = receipt.ok_or("no previous pass for this command, tools and environment")?;
     if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
         root.canonicalize()
             .ok()
             .is_none_or(|root| checkout_id(&root) != *producer)
-    }) || !artifact_inputs_match(root, std::mem::take(&mut receipt.artifacts))
-        || !verify(std::mem::take(&mut receipt.inputs))
-    {
-        return Err("a recorded input changed or could not be rechecked");
+    }) {
+        return Err(
+            "the recorded executables belong to a checkout that could not be matched".into(),
+        );
     }
+    verify_artifacts(root, std::mem::take(&mut receipt.artifacts))?;
+    verify(std::mem::take(&mut receipt.inputs))?;
     Ok(receipt)
 }
 
-fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {
+fn verify_artifacts(root: &Path, mut artifacts: Vec<InputStamp>) -> Result<(), String> {
     if artifacts.is_empty() {
-        return true;
+        return Ok(());
     }
     let root = root.to_owned();
     let until = Instant::now() + Duration::from_secs(2);
     probe::within(until, move || {
-        fastgate_observe::ordinary::inputs_match(&root, &artifacts, until)
+        verify_inputs_at(&root, &mut artifacts, until, SystemTime::now()).map(|_| ())
     })
-    .unwrap_or(false)
+    .map_err(|error| format!("the recorded artifacts could not be rechecked ({error})"))?
 }
 
 pub(super) enum Refusal {
@@ -190,7 +187,7 @@ pub(super) enum Refusal {
 impl Refusal {
     fn lookup<T>(self) -> Lookup<T> {
         match self {
-            Self::Miss(why) => Lookup::Miss(why),
+            Self::Miss(why) => Lookup::Miss(why.into()),
             Self::Disabled => Lookup::Disabled,
         }
     }
