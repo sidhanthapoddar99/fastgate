@@ -26,6 +26,7 @@ use std::{
 pub struct Request<'a> {
     pub root: &'a Path,
     pub cwd: &'a Path,
+    pub protected_dirs: &'a [PathBuf],
     pub compiled: &'a Compiled,
     pub targets: BTreeSet<&'a str>,
     pub tools: &'a [String],
@@ -33,6 +34,29 @@ pub struct Request<'a> {
     pub search: &'a OsStr,
     pub default_excludes: bool,
     pub exclude: &'a [&'a str],
+}
+
+pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
+    let mut units = targets.clone();
+    loop {
+        let covered: Vec<_> = compiled
+            .model()
+            .targets
+            .iter()
+            .filter(|(name, target)| {
+                !units.contains(name.as_str())
+                    && target
+                        .covered_by
+                        .iter()
+                        .any(|by| units.contains(by.name.as_str()))
+            })
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if covered.is_empty() {
+            return units;
+        }
+        units.extend(covered);
+    }
 }
 
 #[derive(Clone)]
@@ -149,6 +173,7 @@ fn settings(path: &Path) -> bool {
                     | "bun.lock"
                     | "bun.lockb"
                     | "package-lock.json"
+                    | "npm-shrinkwrap.json"
                     | "pnpm-lock.yaml"
                     | "yarn.lock"
                     | "uv.lock"

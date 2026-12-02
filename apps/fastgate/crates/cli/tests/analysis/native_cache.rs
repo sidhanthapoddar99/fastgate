@@ -150,6 +150,35 @@ fn decision<'a>(doc: &'a Value, name: &str) -> &'a str {
 }
 
 #[test]
+fn neon_native_check_redacts_a_secret_in_a_changed_input_path() {
+    let sample = fixture("");
+    let root = sample.dir.path();
+    let secret = "neon-fg-native-api-token";
+    let path = format!("app/cache-{secret}.ts");
+    fs::write(root.join(&path), "export const input = 1;").unwrap();
+    git(root, &["add", &path]);
+    let check = || {
+        sample.json_env(
+            &["typecheck", "--changed", "HEAD^", "app-types"],
+            &[("API_TOKEN", secret), ("FASTGATE_CACHE_SAMPLE_BPS", "0")],
+        )
+    };
+    let (first, out) = check();
+    assert_eq!(code(&out), 0, "{first}");
+    assert_eq!(decision(&first, "app-types"), "miss");
+    fs::write(root.join(path), "export const input = 2;").unwrap();
+    let (edited, out) = check();
+    assert_eq!(code(&out), 0, "{edited}");
+    assert_eq!(decision(&edited, "app-types"), "miss");
+    let reason = edited["cache"][0]["why"].as_str().unwrap();
+    assert!(
+        !reason.contains(secret),
+        "the cache reason leaked the synthetic token"
+    );
+    assert!(reason.contains("app/cache-[redacted].ts"), "{reason}");
+}
+
+#[test]
 fn crosses_clones_after_reprobing_version_and_catches_a_local_type_error() {
     let sample = fixture("");
     let copy = clone(&sample);

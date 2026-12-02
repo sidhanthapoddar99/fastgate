@@ -2,7 +2,7 @@ mod rust;
 pub(in crate::commands::run) use rust::RustInputs;
 
 use fastgate_cache::{Unkeyable, declared};
-use fastgate_config::Loaded;
+use fastgate_config::{Loaded, RunKind};
 use fastgate_observe::{ordinary::InputStamp, probe};
 use std::{
     collections::BTreeSet,
@@ -121,12 +121,15 @@ fn collect(
             .iter()
             .map(|name| name.value.as_str())
             .collect::<Vec<_>>();
+        let targets = targets.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        let protected_dirs = protected_directories(&loaded, &targets);
         declared::collect_run(
             &declared::Request {
                 root: &loaded.root,
                 cwd: &cwd,
                 compiled: &loaded.compiled,
-                targets: targets.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+                targets,
+                protected_dirs: &protected_dirs,
                 tools: &tools,
                 configs: &configs,
                 search: &search,
@@ -139,4 +142,21 @@ fn collect(
         )
     })
     .map_err(|_| Unkeyable("the declared input check timed out".into()))?
+}
+
+fn protected_directories(loaded: &Loaded, targets: &BTreeSet<&str>) -> Vec<PathBuf> {
+    let mut directories = Vec::new();
+    for unit in declared::covered_units(&loaded.compiled, targets) {
+        let Some(run) = loaded.config.runs.get(unit) else {
+            continue;
+        };
+        directories.extend(run.cwd.iter().cloned());
+        let build = match &run.kind {
+            RunKind::Nextest(settings) => &settings.build,
+            RunKind::CargoTest(settings) => &settings.build,
+            _ => continue,
+        };
+        directories.extend(build.manifest_declared.parent().map(Path::to_owned));
+    }
+    directories
 }

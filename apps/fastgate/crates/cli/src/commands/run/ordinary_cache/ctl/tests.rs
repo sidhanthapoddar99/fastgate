@@ -46,7 +46,14 @@ fn disagrees(script: &str, check_status: impl FnOnce(ExitStatus)) {
     assert!(matches!(lookup(&results, 10_000), Lookup::Sample(_)));
 
     let command = ["/bin/sh", "-c", script].map(OsString::from);
-    check_status(sample(&results, &attempt, "test", &command, "previous").unwrap());
+    let test = Binary {
+        root: source.path(),
+        cwd: source.path(),
+        target: "test",
+        command: &command,
+        redactor: Redactor::default(),
+    };
+    check_status(sample(&results, &attempt, &test, "previous").unwrap());
 
     let reopened = Results::open(&home, &project).unwrap();
     assert!(
@@ -112,6 +119,7 @@ fn trace_policy_native_miss_preserves_verdict_and_stores_no_pass() {
         cwd: source.path(),
         target: "fastgate/package/unit",
         command: &command,
+        redactor: Redactor::default(),
     };
     let history = results.trace_history(test.root, test.target, &command[1..]);
     history.observe(TraceObservation::Traced {

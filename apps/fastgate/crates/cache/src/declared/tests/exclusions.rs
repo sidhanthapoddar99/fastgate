@@ -1,4 +1,5 @@
 use super::*;
+mod review;
 
 fn write(fixture: &Fixture, relative: &str, content: &str) {
     let path = fixture.project.root.join(relative);
@@ -72,8 +73,8 @@ fn an_ignored_dependency_store_with_no_lockfile_refuses_reuse() {
 }
 
 #[test]
-fn git_ignored_dependency_directory_links_can_be_skipped() {
-    let fixture = owned_tree("", "", "");
+fn git_ignored_dependency_directory_links_require_keyed_sources() {
+    let fixture = owned_tree("", "\"dependency/**\"", "");
     write(&fixture, "bun.lock", "locked");
     write(&fixture, "dependency/source.js", "installed");
     std::os::unix::fs::symlink(
@@ -90,7 +91,12 @@ fn git_ignored_dependency_directory_links_can_be_skipped() {
             .iter()
             .any(|stamp| { stamp.key() == (Path::new("app/node_modules"), InputKind::Metadata) })
     );
-    assert!(!has(&inputs, "dependency/source.js"));
+    assert!(has(&inputs, "dependency/source.js"));
+    write(&fixture, "dependency/source.js", "changed");
+    assert!(matches!(
+        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
+        Lookup::Miss(_)
+    ));
 }
 
 #[test]

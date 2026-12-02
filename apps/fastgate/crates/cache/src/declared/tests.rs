@@ -70,7 +70,8 @@ command = ["/bin/sh", "test.sh"]
     fn request<'a>(&'a self, root: &'a Path, tools: &'a [String]) -> Request<'a> {
         Request {
             root,
-            cwd: root,
+            cwd: self.project.config.runs["t"].cwd.as_deref().unwrap_or(root),
+            protected_dirs: &[],
             compiled: &self.project.compiled,
             targets: BTreeSet::from(["t"]),
             tools,

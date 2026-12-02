@@ -1,7 +1,7 @@
 //! Enumerate explicitly declared inputs even when Git ignores them.
 
 use super::{
-    Request,
+    Request, covered_units,
     excludes::{Exclusions, NamedDirs},
     refusal,
 };
@@ -26,7 +26,7 @@ pub(super) fn paths<'a>(
     git: &'a [String],
 ) -> Result<(BTreeSet<PathBuf>, BTreeSet<PathBuf>), Unkeyable> {
     let model = request.compiled.model();
-    let units = covered_units(request);
+    let units = covered_units(request.compiled, &request.targets);
     let reads = units.iter().flat_map(|name| &model.targets[*name].reads);
     let mut walker = Walk {
         root,
@@ -56,34 +56,10 @@ pub(super) fn paths<'a>(
             .is_some_and(|hit| matches!(model.rules[hit.rule].action, RuleAction::Owner(_)))
     });
     let mut found = crate::inventory::map_paths(request.compiled, &units, owned, git.to_vec())?;
-    let (lockfiles, stores) = walker.exclusions.into_inputs();
     found.extend(reads);
+    let (lockfiles, stores) = walker.exclusions.into_inputs(&found)?;
     found.extend(lockfiles);
     Ok((found, stores))
-}
-
-fn covered_units<'a>(request: &'a Request<'a>) -> BTreeSet<&'a str> {
-    let mut units = request.targets.clone();
-    loop {
-        let covered: Vec<_> = request
-            .compiled
-            .model()
-            .targets
-            .iter()
-            .filter(|(name, target)| {
-                !units.contains(name.as_str())
-                    && target
-                        .covered_by
-                        .iter()
-                        .any(|by| units.contains(by.name.as_str()))
-            })
-            .map(|(name, _)| name.as_str())
-            .collect();
-        if covered.is_empty() {
-            return units;
-        }
-        units.extend(covered);
-    }
 }
 
 // A literal entry and its recursive glob together cover the whole tree, including a link at
@@ -211,11 +187,16 @@ impl<'a> Walk<'a> {
             directories.push(path);
             return Ok(());
         }
-        if kind.is_symlink() && path.metadata().is_ok_and(|meta| meta.is_dir()) {
-            if self.skip_default(relative, scan)? {
+        if kind.is_symlink() {
+            let linked_dir = path.metadata().is_ok_and(|meta| meta.is_dir());
+            if (linked_dir || self.exclusions.is_dependency_store(relative))
+                && self.skip_default(relative, scan)?
+            {
                 return Ok(());
             }
-            return Err(refusal("an input glob traverses a linked directory"));
+            if linked_dir {
+                return Err(refusal("an input glob traverses a linked directory"));
+            }
         }
         let text = relative
             .to_str()

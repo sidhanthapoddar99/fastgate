@@ -20,6 +20,7 @@ use fastgate_lint::{
     run_jobs,
 };
 use fastgate_observe::ordinary::InputStamp;
+use fastgate_run::process::redact::Redactor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -78,6 +79,7 @@ pub(super) struct Cache<'a> {
     prefix: &'a str,
     origin: String,
     prepared: Result<Preparation, String>,
+    redactor: Redactor,
     pub batch: Batch,
 }
 
@@ -116,6 +118,7 @@ impl<'a> Cache<'a> {
             prefix: &repo.prefix,
             origin,
             prepared,
+            redactor: fastgate_run::session::run_redactor(&loaded.config, None),
             batch: Batch::default(),
         }
     }
@@ -226,7 +229,7 @@ impl<'a> Cache<'a> {
         self.batch.notes.push(Note {
             target: unit.name.clone(),
             decision,
-            why,
+            why: self.redactor.apply(&why),
         });
     }
 

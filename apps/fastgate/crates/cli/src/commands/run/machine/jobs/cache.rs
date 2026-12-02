@@ -377,10 +377,12 @@ pub(super) fn apply(
     decision: Decision,
     why: String,
 ) -> Result<(), Failure> {
+    let redactor =
+        fastgate_run::session::run_redactor(&driver.work.loaded.config, driver.work.filter);
     let note = Note {
         target,
         decision,
-        why: Cow::Owned(why),
+        why: Cow::Owned(redactor.apply(&why)),
     };
     packet.worker.document["cache"] = serde_json::json!([&note]);
     if driver.work.explain_cache || !driver.work.quiet {

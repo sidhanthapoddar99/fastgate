@@ -6,6 +6,7 @@ use fastgate_cache::ordinary::{
 };
 use fastgate_home::{Home, ProjectId};
 use fastgate_observe::Trace;
+use fastgate_run::process::redact::Redactor;
 use std::{
     ffi::OsString,
     io::{self, Write},
@@ -24,6 +25,7 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
     match invocation(args) {
         Ok(status) => exit_code(status),
         Err(why) => {
+            let why = Redactor::from_process_and([]).apply(&why.to_string());
             let _ = writeln!(io::stderr().lock(), "fastgate test cache: {why}");
             3
         }
@@ -87,6 +89,7 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
         cwd: &cwd,
         target: &name,
         command,
+        redactor: redactor(command),
     };
     // These fixtures start their own tracer. An outer strace changes what
     // the kernel lets that tracer attach to.
@@ -136,6 +139,15 @@ struct Binary<'a> {
     cwd: &'a Path,
     target: &'a str,
     command: &'a [OsString],
+    redactor: Redactor,
+}
+
+fn redactor(command: &[OsString]) -> Redactor {
+    let args = command
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    Redactor::from_process_and([]).with_arguments(&args)
 }
 
 impl Binary<'_> {
@@ -166,16 +178,15 @@ impl Binary<'_> {
                 self.native("the queue's temporary directories changed during lookup")
             }
             Lookup::Hit(origin) => {
-                explain(
-                    self.target,
-                    &format!("reused a verified passing result from run {origin}"),
-                );
+                self.explain(&format!(
+                    "reused a verified passing result from run {origin}"
+                ));
                 history.observe(TraceObservation::Hit);
                 Ok(ExitStatus::from_raw(0))
             }
             Lookup::Sample(origin) => {
                 let began = Instant::now();
-                let status = sample(&results, &attempt, self.target, self.command, &origin)?;
+                let status = sample(&results, &attempt, self, &origin)?;
                 if status.success() {
                     history.observe(TraceObservation::Sampled {
                         millis: elapsed_ms(began),
@@ -201,7 +212,7 @@ impl Binary<'_> {
         history: &TraceHistory,
         why: &str,
     ) -> io::Result<ExitStatus> {
-        explain(self.target, why);
+        self.explain(why);
         let began = Instant::now();
         match history.on_miss() {
             TraceDecision::Native(reason) => {
@@ -211,7 +222,7 @@ impl Binary<'_> {
                 });
                 return Ok(status);
             }
-            TraceDecision::Probe => explain(self.target, "retrying the trace after native runs"),
+            TraceDecision::Probe => self.explain("retrying the trace after native runs"),
             TraceDecision::Trace => {}
         }
         self.record(results, attempt, selector, temp, history, began)
@@ -272,19 +283,23 @@ impl Binary<'_> {
                     .map_err(|why| why.0)
             });
         match saved {
-            Ok(()) => explain(self.target, &format!("saved pass from run {run}")),
-            Err(ref why) => explain(self.target, why),
+            Ok(()) => self.explain(&format!("saved pass from run {run}")),
+            Err(ref why) => self.explain(why),
         }
         saved.is_ok()
     }
 
     fn native(&self, why: &str) -> io::Result<ExitStatus> {
-        let (message, event) = native_note(self.target, why);
+        let (message, event) = native_note(self.target, &self.redactor.apply(why));
         explain(self.target, &message);
         if std::env::var_os("FASTGATE_CTL_CACHE_JSON").is_some_and(|value| value == "1") {
             let _ = writeln!(io::stderr().lock(), "{event}");
         }
         plain(self.command)
+    }
+
+    fn explain(&self, why: &str) {
+        explain(self.target, &self.redactor.apply(why));
     }
 }
 
@@ -307,11 +322,10 @@ fn native_note(target: &str, why: &str) -> (String, serde_json::Value) {
 fn sample(
     results: &Results,
     attempt: &Attempt,
-    target: &str,
-    command: &[OsString],
+    test: &Binary<'_>,
     origin: &str,
 ) -> io::Result<ExitStatus> {
-    let status = plain(command)?;
+    let status = plain(test.command)?;
     if !status.success() {
         let disabled = results
             .disable(
@@ -324,15 +338,11 @@ fn sample(
         } else {
             "The cache was reset during the sampled rerun"
         };
-        explain(
-            target,
-            &format!("sampled rerun disagreed with run {origin}. {verdict}"),
-        );
+        test.explain(&format!(
+            "sampled rerun disagreed with run {origin}. {verdict}"
+        ));
     } else {
-        explain(
-            target,
-            &format!("sampled rerun of {origin} returned {status}"),
-        );
+        test.explain(&format!("sampled rerun of {origin} returned {status}"));
     }
     Ok(status)
 }

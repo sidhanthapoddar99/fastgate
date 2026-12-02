@@ -2,6 +2,9 @@ use crate::common::{Sample, code, stdout};
 use serde_json::{Value, json};
 use std::path::Path;
 
+mod locations;
+mod redaction;
+
 #[test]
 fn delta_runs_targets_without_observed_evidence_and_keeps_the_explanation() {
     let s = Sample::new();

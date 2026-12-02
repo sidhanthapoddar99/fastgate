@@ -3,29 +3,27 @@
 use super::{Request, refusal};
 use crate::Unkeyable;
 use fastgate_git::Repo;
-use fastgate_observe::probe;
-use fastgate_select::{Pattern, matcher::PatternSet};
+use fastgate_select::{Compiled, Pattern, matcher::PatternSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    io,
     path::{Path, PathBuf},
     time::Instant,
 };
+
+mod links;
+mod locks;
 
 #[derive(Clone, Copy)]
 enum Store {
     JavaScript,
     Python,
-    Bower,
 }
 
 const DEFAULTS: &[(&str, Option<Store>)] = &[
     ("node_modules", Some(Store::JavaScript)),
     (".venv", Some(Store::Python)),
     ("venv", Some(Store::Python)),
-    (".tox", Some(Store::Python)),
-    (".nox", Some(Store::Python)),
-    ("bower_components", Some(Store::Bower)),
     ("__pycache__", None),
     (".mypy_cache", None),
     (".ruff_cache", None),
@@ -35,14 +33,22 @@ const DEFAULTS: &[(&str, Option<Store>)] = &[
     (".vite", None),
     (".gradle", None),
     (".cache", None),
+    (".yarn", None),
+    (".nx", None),
+    (".angular", None),
+    (".pixi", None),
+    (".dart_tool", None),
+    (".terraform", None),
     ("target", None),
     ("dist", None),
     ("build", None),
     ("out", None),
     (".next", None),
     (".nuxt", None),
+    (".output", None),
     (".svelte-kit", None),
     ("coverage", None),
+    ("_build", None),
 ];
 
 pub fn default_excludes() -> impl Iterator<Item = &'static str> {
@@ -54,9 +60,13 @@ pub(super) struct Exclusions<'a> {
     repo: &'a Repo,
     visible: &'a [String],
     names: BTreeMap<&'a str, Option<Store>>,
+    compiled: &'a Compiled,
+    protected: BTreeSet<PathBuf>,
     ignored: BTreeMap<PathBuf, bool>,
     lockfiles: BTreeSet<PathBuf>,
     stores: BTreeSet<PathBuf>,
+    links: BTreeMap<PathBuf, PathBuf>,
+    pruned: BTreeSet<PathBuf>,
     until: Instant,
 }
 
@@ -81,9 +91,21 @@ impl<'a> Exclusions<'a> {
             repo,
             visible,
             names,
+            compiled: request.compiled,
+            protected: std::iter::once(request.cwd)
+                .chain(request.protected_dirs.iter().map(PathBuf::as_path))
+                .filter_map(|dir| {
+                    dir.strip_prefix(request.root)
+                        .or_else(|_| dir.strip_prefix(root))
+                        .ok()
+                })
+                .map(Path::to_owned)
+                .collect(),
             ignored: BTreeMap::new(),
             lockfiles: BTreeSet::new(),
             stores: BTreeSet::new(),
+            links: BTreeMap::new(),
+            pruned: BTreeSet::new(),
             until,
         }
     }
@@ -128,6 +150,13 @@ impl<'a> Exclusions<'a> {
         Some(self.names.keys().any(|name| set.is_match(name)))
     }
 
+    pub(super) fn is_dependency_store(&self, path: &Path) -> bool {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| self.names.get(name))
+            .is_some_and(Option::is_some)
+    }
+
     pub(super) fn skip(&mut self, path: &Path, named: &NamedDirs) -> Result<bool, Unkeyable> {
         let Some(text) = path.to_str() else {
             return Ok(false);
@@ -138,16 +167,26 @@ impl<'a> Exclusions<'a> {
         let Some(store) = self.names.get(name).copied() else {
             return Ok(false);
         };
-        if named.includes(text) || !self.is_ignored(path, text)? {
+        if named.includes(text)
+            || self
+                .protected
+                .iter()
+                .any(|directory| directory.starts_with(path))
+            || in_nested_repo(self.root, path)?
+            || !self.is_ignored(path, text)?
+        {
             return Ok(false);
         }
         if let Some(store) = store
             && !self.stores.contains(path)
         {
+            self.links
+                .extend(links::inspect(self.root, path, store, self.until)?);
             self.lockfiles
-                .extend(nearest_locks(self.root, path, store, self.until)?);
+                .extend(locks::nearest(self.root, path, store, self.until)?);
             self.stores.insert(path.to_owned());
         }
+        self.pruned.insert(path.to_owned());
         Ok(true)
     }
 
@@ -175,9 +214,44 @@ impl<'a> Exclusions<'a> {
                 .is_some_and(|path| path.starts_with(&prefix))
     }
 
-    pub(super) fn into_inputs(self) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
-        (self.lockfiles, self.stores)
+    pub(super) fn into_inputs(
+        mut self,
+        found: &BTreeSet<PathBuf>,
+    ) -> Result<(BTreeSet<PathBuf>, BTreeSet<PathBuf>), Unkeyable> {
+        links::prove(
+            self.root,
+            &self.links,
+            found,
+            &self.pruned,
+            self.compiled,
+            self.until,
+        )?;
+        self.stores.extend(self.links.into_keys());
+        Ok((self.lockfiles, self.stores))
     }
+}
+
+fn in_nested_repo(root: &Path, path: &Path) -> Result<bool, Unkeyable> {
+    for ancestor in path
+        .ancestors()
+        .take_while(|path| !path.as_os_str().is_empty())
+    {
+        let directory = root.join(ancestor);
+        let is_dir = match directory.symlink_metadata() {
+            Ok(meta) => meta.is_dir(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(refusal("an exclusion's Git boundary could not be verified")),
+        };
+        if !is_dir {
+            continue;
+        }
+        match directory.join(".git").symlink_metadata() {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(refusal("an exclusion's Git boundary could not be verified")),
+        }
+    }
+    Ok(false)
 }
 
 pub(super) enum NamedDirs {
@@ -193,95 +267,5 @@ impl NamedDirs {
             Self::Prefixes(set) => set.is_match(path),
             Self::All => true,
         }
-    }
-}
-
-fn nearest_locks(
-    root: &Path,
-    store: &Path,
-    kind: Store,
-    until: Instant,
-) -> Result<Vec<PathBuf>, Unkeyable> {
-    for parent in store.ancestors().skip(1) {
-        let unreadable = |_| {
-            refusal(&format!(
-                "the lockfile for ignored dependency store `{}` could not be checked",
-                store.display()
-            ))
-        };
-        let paths = lockfiles(root, parent, kind, until).map_err(unreadable)?;
-        if !paths.is_empty() {
-            return Ok(paths);
-        }
-        if package_boundary(&root.join(parent), kind).map_err(unreadable)? {
-            break;
-        }
-    }
-    Err(refusal(&format!(
-        "ignored dependency store `{}` has no covering lockfile",
-        store.display()
-    )))
-}
-
-fn package_boundary(dir: &Path, kind: Store) -> io::Result<bool> {
-    let manifests: &[&str] = match kind {
-        Store::JavaScript => &["package.json"],
-        Store::Python => &["pyproject.toml", "setup.cfg", "setup.py", "Pipfile"],
-        Store::Bower => &["bower.json"],
-    };
-    for name in manifests {
-        match dir.join(name).symlink_metadata() {
-            Ok(_) => return Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(false)
-}
-
-fn lockfiles(root: &Path, parent: &Path, kind: Store, until: Instant) -> io::Result<Vec<PathBuf>> {
-    let names: &[&str] = match kind {
-        Store::JavaScript => &[
-            "bun.lock",
-            "package-lock.json",
-            "pnpm-lock.yaml",
-            "yarn.lock",
-        ],
-        Store::Python => &["uv.lock", "poetry.lock"],
-        // No supported lockfile describes the packages Bower installs.
-        Store::Bower => &[],
-    };
-    let mut paths = names
-        .iter()
-        .map(|name| parent.join(name))
-        .collect::<Vec<_>>();
-    if matches!(kind, Store::Python) {
-        for entry in fs::read_dir(root.join(parent))? {
-            probe::remaining(until)?;
-            let name = entry?.file_name();
-            if name
-                .to_str()
-                .is_some_and(|name| name.starts_with("requirements") && name.ends_with(".txt"))
-            {
-                paths.push(parent.join(name));
-            }
-        }
-    }
-    paths
-        .into_iter()
-        .filter_map(|path| match regular_lockfile(&root.join(&path)) {
-            Ok(true) => Some(Ok(path)),
-            Ok(false) => None,
-            Err(error) => Some(Err(error)),
-        })
-        .collect()
-}
-
-fn regular_lockfile(path: &Path) -> io::Result<bool> {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_symlink() => Ok(path.metadata()?.is_file()),
-        Ok(meta) => Ok(meta.is_file()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
     }
 }
