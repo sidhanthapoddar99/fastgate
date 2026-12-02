@@ -247,7 +247,7 @@ impl Watch {
         let before = Snapshot::take(
             ctx.root,
             ctx.tracked_files.iter().chain(&names).chain(
-                (unit.tool == Tool::Mypy)
+                matches!(unit.tool, Tool::Mypy | Tool::Ty)
                     .then_some(ctx.project_files)
                     .into_iter()
                     .flatten(),

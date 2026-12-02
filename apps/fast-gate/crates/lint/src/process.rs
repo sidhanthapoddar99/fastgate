@@ -13,7 +13,7 @@ pub use fast_gate_process::process::capture::Failed;
 
 pub fn run(
     argv: &[String],
-    env: &[(String, String)],
+    configure: impl FnOnce(&mut Command),
     cwd: &Path,
     cores: usize,
     limit: Duration,
@@ -26,19 +26,11 @@ pub fn run(
     let mut command = Command::new(program);
     command
         .args(args)
-        .envs(env.iter().map(|(key, value)| (key, value)))
         .current_dir(cwd)
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
-    if env.iter().any(|(key, _)| key == "TY_MAX_PARALLELISM") {
-        command
-            .env_remove("TY_LOG")
-            .env_remove("TY_LOG_PROFILE")
-            .env_remove("TY_CONFIG_FILE")
-            .env_remove("RAYON_NUM_THREADS")
-            .env("TY_UV", "off");
-    }
+    configure(&mut command);
     match control.session {
         Some(session) => capture(&command, cores, limit, session, control, checker_arg),
         None => capture(
@@ -95,7 +87,7 @@ mod tests {
         let argv = ["sh", "-c", script].map(str::to_owned);
         run(
             &argv,
-            &[],
+            |_| {},
             Path::new("."),
             1,
             limit,
@@ -107,10 +99,11 @@ mod tests {
     #[test]
     fn both_outputs_the_code_and_the_environment_come_through() {
         let argv = ["sh", "-c", "echo out $X; echo err >&2; exit 3"].map(str::to_owned);
-        let env = [("X".to_owned(), "1".to_owned())];
         let out = run(
             &argv,
-            &env,
+            |command| {
+                command.env("X", "1");
+            },
             Path::new("."),
             1,
             Duration::from_secs(10),
@@ -129,7 +122,7 @@ mod tests {
         let argv = ["fast-gate-no-such-tool".to_owned()];
         let missing = run(
             &argv,
-            &[],
+            |_| {},
             Path::new("."),
             1,
             Duration::from_secs(5),

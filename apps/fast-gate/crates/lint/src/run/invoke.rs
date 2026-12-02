@@ -8,6 +8,7 @@ use crate::result::InvocationExit;
 use crate::tool::{Argv, Exit, meaning, version_in};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
+use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
@@ -62,16 +63,9 @@ fn call_with(
             .into(),
     );
     argv.extend(words.iter().cloned());
-    let mut environment = env.to_vec();
-    if unit.tool == crate::Tool::Mypy {
-        environment.push(("PYTHONDONTWRITEBYTECODE".into(), "1".into()));
-    }
-    if unit.tool == crate::Tool::Tsc && ctx.control.inherit_affinity {
-        environment.push(("GOMAXPROCS".into(), ctx.threads.max(1).to_string()));
-    }
     process::run(
         &argv,
-        &environment,
+        |command| configure_environment(command, unit.tool, ctx, env),
         &unit.cwd(ctx.root),
         ctx.threads,
         ctx.limit,
@@ -79,6 +73,32 @@ fn call_with(
         checker_arg.map(|arg| arg + unit.launcher.len() + 1),
     )
     .map_err(|f| failed(unit, f))
+}
+
+fn configure_environment(
+    command: &mut Command,
+    tool: crate::Tool,
+    ctx: &Ctx<'_>,
+    env: &[(String, String)],
+) {
+    command.envs(env.iter().map(|(key, value)| (key, value)));
+    match tool {
+        crate::Tool::Mypy => {
+            command.env("PYTHONDONTWRITEBYTECODE", "1");
+        }
+        crate::Tool::Tsc if ctx.control.inherit_affinity => {
+            command.env("GOMAXPROCS", ctx.threads.max(1).to_string());
+        }
+        crate::Tool::Ty => {
+            command
+                .env_remove("TY_LOG")
+                .env_remove("TY_LOG_PROFILE")
+                .env_remove("TY_CONFIG_FILE")
+                .env_remove("RAYON_NUM_THREADS")
+                .env("TY_UV", "off");
+        }
+        _ => {}
+    }
 }
 
 pub(super) struct Checked {

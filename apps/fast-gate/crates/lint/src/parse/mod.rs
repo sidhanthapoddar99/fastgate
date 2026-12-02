@@ -102,7 +102,7 @@ impl Warnings {
 
     /// A run-wide error when `findings` hold more warnings than the limit allows, as the tool
     /// counts them over the whole run.
-    pub fn over(self, findings: &[Finding]) -> Option<Finding> {
+    pub fn over(self, tool: Tool, findings: &[Finding]) -> Option<Finding> {
         let limit = self.limit?;
         let warned = findings
             .iter()
@@ -112,7 +112,13 @@ impl Warnings {
             rule: Some("max-warnings".to_owned()),
             ..Finding::new(
                 Level::Error,
-                format!("{warned} warning(s), over the limit of {limit} the unit's arguments set"),
+                if tool == Tool::Ty {
+                    format!("{warned} ty warning(s) fail this check")
+                } else {
+                    format!(
+                        "{warned} warning(s), over the limit of {limit} the unit's arguments set"
+                    )
+                },
             )
         })
     }
@@ -120,7 +126,7 @@ impl Warnings {
 
 /// The report in a tool's output, or why it cannot be trusted.
 pub fn read(tool: Tool, mode: Mode, out: &Output, place: Place<'_>) -> Result<Report, String> {
-    read_with(tool, mode, out, place, Warnings::default())
+    read_with(tool, mode, out, place, Warnings::of(tool, &[]))
 }
 
 /// As [`read`], with the project's warning limit.
@@ -148,7 +154,7 @@ impl NativeReport {
         }
         self.report
             .findings
-            .extend(warnings.over(&self.report.findings));
+            .extend(warnings.over(self.tool, &self.report.findings));
         agrees(self.exit, self.code, &self.report.findings)?;
         Ok(self.report)
     }
@@ -255,8 +261,11 @@ mod tests {
         let w = Warnings::of(Tool::Oxlint, &["--max-warnings=1".to_owned()]);
         assert_eq!(w.limit, Some(1));
         let warning = Finding::new(Level::Warning, "w");
-        assert!(w.over(std::slice::from_ref(&warning)).is_none());
-        assert!(w.over(&[warning.clone(), warning]).is_some());
+        assert!(
+            w.over(Tool::Oxlint, std::slice::from_ref(&warning))
+                .is_none()
+        );
+        assert!(w.over(Tool::Oxlint, &[warning.clone(), warning]).is_some());
         let deny = ["--deny-warnings".to_owned()];
         assert_eq!(Warnings::of(Tool::Oxlint, &deny).limit, Some(0));
         assert_eq!(Warnings::of(Tool::Ruff, &deny).limit, None);

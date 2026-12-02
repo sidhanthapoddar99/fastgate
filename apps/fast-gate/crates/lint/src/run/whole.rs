@@ -1,5 +1,7 @@
 //! Evidence from a check whose tool runs the entire unit once.
 
+pub(super) mod operands;
+
 use super::{Ctx, Scope, Watch, by_file, invoke};
 use crate::finding::{Level, Place};
 use crate::inputs::{self, Paths};
@@ -74,7 +76,7 @@ fn check_selected(
                 finding.file.is_some() || finding.rule.as_deref() != Some("max-warnings")
             }));
     }
-    let combined_limit = warnings.over(&report.findings);
+    let combined_limit = warnings.over(unit.tool, &report.findings);
     if let Some(budget) = ctx.control.report_budget {
         budget.charge(unit, usize::from(combined_limit.is_some()))?;
     }

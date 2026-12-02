@@ -8,6 +8,7 @@ use fast_gate_lint::{Status, Tool};
 fn whole_unit_tools_refuse_even_a_single_extra_argument_before_launch() {
     for (tool, paths, args) in [
         (Tool::Mypy, &["pkg/a.py"][..], &["-1"][..]),
+        (Tool::Ty, &["pkg/a.py"][..], &["--watch"][..]),
         (Tool::Tsc, &[][..], &["--strict"][..]),
     ] {
         let p = Project::new(

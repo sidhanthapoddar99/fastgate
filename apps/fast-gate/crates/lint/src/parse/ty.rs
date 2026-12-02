@@ -167,6 +167,61 @@ fn file_path(uri: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::file_path;
+    use crate::finding::{Level, Place};
+    use crate::parse::{self, Output};
+    use crate::tool::{Mode, Tool};
+    use std::path::Path;
+
+    const INVENTORY: &str = "\
+2026-01-01 12:00:00.000 INFO Indexed 1 file(s) in 0.001s\n\
+2026-01-01 12:00:00.000 DEBUG Checking file '/p/a.py'\n\
+2026-01-01 12:00:00.000 DEBUG Checking all files took 0.001s\n";
+
+    fn report(code: i32, level: &str, stderr: &str) -> Result<parse::Report, String> {
+        let item = serde_json::json!({
+            "ruleId": "example",
+            "level": level,
+            "message": {"text": "example diagnostic"},
+        });
+        let output = Output {
+            code: Some(code),
+            stdout: serde_json::json!({
+                "version": "2.1.0",
+                "runs": [{"tool": {"driver": {"name": "ty"}}, "results": [item]}],
+            })
+            .to_string(),
+            stderr: stderr.to_owned(),
+        };
+        let place = Place {
+            root: Path::new("/p"),
+            cwd: Path::new("/p"),
+        };
+        parse::read(Tool::Ty, Mode::Check, &output, place)
+    }
+
+    #[test]
+    fn a_ty_warning_fails_and_a_note_keeps_its_severity() {
+        let warning = report(1, "warning", INVENTORY).expect("warnings fail");
+        assert_eq!(warning.findings[0].level, Level::Warning);
+        assert_eq!(warning.findings[1].level, Level::Error);
+        assert_eq!(
+            warning.findings[1].message,
+            "1 ty warning(s) fail this check"
+        );
+        assert!(report(0, "warning", INVENTORY).is_err());
+
+        let note = report(0, "note", INVENTORY).expect("a note does not fail");
+        assert_eq!(note.findings[0].level, Level::Note);
+    }
+
+    #[test]
+    fn ty_refuses_runtime_failures_and_stderr_warnings() {
+        for exit in [2, 101] {
+            assert!(report(exit, "error", INVENTORY).is_err());
+        }
+        let stderr = format!("{INVENTORY}2026-01-01 12:00:00.000 WARN unexpected stderr\n");
+        assert!(report(0, "note", &stderr).is_err());
+    }
 
     #[test]
     fn a_ty_uri_decodes_a_local_filename_and_rejects_other_locations() {

@@ -1,6 +1,9 @@
 //! Verify ty's reported inventory before crediting its whole-unit result.
 
-use super::{Ctx, Watch, invoke, whole::verified};
+use super::{
+    Ctx, Watch, invoke,
+    whole::{operands, verified},
+};
 use crate::finding::Place;
 use crate::inputs::{self, Paths};
 use crate::result::{Evidence, UnitResult};
@@ -17,6 +20,7 @@ pub(super) fn run(
     watch: &Watch,
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
+    let supplied = operands::supplied_operands(unit, ctx, &paths.given)?;
     let report = invoke::check(unit, ctx, argv, &paths.given)?;
     let cwd = unit.cwd(ctx.root);
     let place = Place {
@@ -41,9 +45,16 @@ pub(super) fn run(
             "reported an unobserved or out-of-scope source",
         ));
     }
+    operands::require_covered(unit, &supplied, &sources)?;
     watch.require(unit, ctx, &sources)?;
     bind_roots(unit, ctx, &report.report.dependencies)?;
-    verified(unit, result, sources, report, &[])
+    let configs: Vec<_> = watch
+        .configs
+        .iter()
+        .filter(|name| watch.before.has_file(name))
+        .cloned()
+        .collect();
+    verified(unit, result, sources, report, &configs)
 }
 
 fn bind_roots(unit: &Unit, ctx: &Ctx<'_>, paths: &[String]) -> invoke::Result<()> {

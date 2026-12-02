@@ -72,6 +72,10 @@ fn every_tool_accounts_for_stderr_before_a_clean_exit_can_pass() {
     for (tool, stdout) in [
         (Tool::Ruff, "[]"),
         (Tool::Mypy, ""),
+        (
+            Tool::Ty,
+            r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"ty"}},"results":[]}]}"#,
+        ),
         (Tool::Oxlint, r#"{"diagnostics":[],"number_of_files":1}"#),
         (
             Tool::Oxfmt,
