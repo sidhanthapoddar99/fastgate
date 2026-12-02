@@ -316,6 +316,9 @@ mod tests {
             explain("defaults.tire").expect_err("unknown").code.id,
             "FG2030"
         );
-        assert_eq!(explain("cache").expect_err("not yet").code.id, "FG2030");
+        assert_eq!(
+            explain("unknown-section").expect_err("unknown top-level key").code.id,
+            "FG2030"
+        );
     }
 }
