@@ -186,22 +186,7 @@ fn hash_present(
     revision: &Revision,
     kind: InputKind,
 ) -> io::Result<[u8; 32]> {
-    let mut hash = Sha256::new();
-    hash.update(meta.mode().to_le_bytes());
-    if real != path {
-        match relative {
-            Some(relative) => {
-                hash.update(b"relative\0");
-                hash.update(relative.as_os_str().as_encoded_bytes());
-            }
-            None => {
-                hash.update(b"absolute\0");
-                hash.update(real.as_os_str().as_encoded_bytes());
-            }
-        }
-    }
-    hash.update(meta.uid().to_le_bytes());
-    hash.update(meta.gid().to_le_bytes());
+    let mut hash = metadata_hash(path, real, relative, meta);
     let project = relative.is_some();
     match (kind, meta.is_file(), meta.is_dir()) {
         (InputKind::DirectoryListing, _, true) => listing(&mut hash, real)?,
@@ -221,6 +206,30 @@ fn hash_present(
         return Err(io::Error::other("input changed"));
     }
     Ok(hash.finalize().into())
+}
+
+pub(super) fn directory_digest(path: &Path, meta: &Metadata) -> [u8; 32] {
+    metadata_hash(path, path, None, meta).finalize().into()
+}
+
+fn metadata_hash(path: &Path, real: &Path, relative: Option<&Path>, meta: &Metadata) -> Sha256 {
+    let mut hash = Sha256::new();
+    hash.update(meta.mode().to_le_bytes());
+    if real != path {
+        match relative {
+            Some(relative) => {
+                hash.update(b"relative\0");
+                hash.update(relative.as_os_str().as_encoded_bytes());
+            }
+            None => {
+                hash.update(b"absolute\0");
+                hash.update(real.as_os_str().as_encoded_bytes());
+            }
+        }
+    }
+    hash.update(meta.uid().to_le_bytes());
+    hash.update(meta.gid().to_le_bytes());
+    hash
 }
 
 fn content(hash: &mut Sha256, path: &Path, before: &Revision) -> io::Result<()> {

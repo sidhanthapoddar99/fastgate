@@ -31,6 +31,10 @@ impl InputStamp {
         (&self.path, self.kind)
     }
 
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
     pub fn same_revision(&self, other: &Self) -> bool {
         self.memo == other.memo
     }
@@ -168,6 +172,20 @@ impl Observing {
 /// The inventory resolves the project root once before it samples its paths.
 pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result<InputStamp> {
     recheck_input(root, path, kind, None)
+}
+
+/// Fingerprint a directory whose name and metadata came from a verified directory handle.
+pub fn directory_input(path: PathBuf, metadata: &Metadata) -> io::Result<InputStamp> {
+    if !path.is_absolute() || forbidden(&path) || !metadata.is_dir() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let digest = fingerprint::directory_digest(&path, metadata);
+    Ok(InputStamp {
+        path,
+        kind: InputKind::Metadata,
+        digest,
+        memo: None,
+    })
 }
 
 /// Reuse a prior content digest only for the same input and matching kernel revision.

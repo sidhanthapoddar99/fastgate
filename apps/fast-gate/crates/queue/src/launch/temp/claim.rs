@@ -87,6 +87,24 @@ impl Claim {
         }
     }
 
+    pub(super) fn check_current_scope(&self) -> io::Result<()> {
+        let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;
+        let current = machine::cgroup::own().map_err(|d| io::Error::other(d.cause))?;
+        let Owner::Slice(owner) = &self.owner else {
+            return Err(io::Error::other("the temporary claim has no owning slice"));
+        };
+        if self.boot != boot
+            || owner.extension().is_none_or(|ext| ext != "slice")
+            || !owner.starts_with(machine::CGROUP_ROOT)
+            || !current.starts_with(owner)
+        {
+            return Err(io::Error::other(
+                "the temporary claim belongs to another scope",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn remove(&self, root: &OwnedFd) -> io::Result<()> {
         let name = self.name();
         match self.phase {

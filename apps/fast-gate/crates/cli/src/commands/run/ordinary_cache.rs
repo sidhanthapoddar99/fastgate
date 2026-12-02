@@ -18,7 +18,12 @@ pub(super) fn declared(loaded: &fast_gate_config::Loaded, target: &str) -> bool 
 
 pub(crate) fn ambient_environment() -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>
 {
-    let guarded_temp = std::env::var_os("FG_TEMP_CONTROL").is_some();
+    environment_with_guarded_temp(std::env::var_os("FG_TEMP_CONTROL").is_some())
+}
+
+fn environment_with_guarded_temp(
+    guarded_temp: bool,
+) -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
     std::env::vars_os().filter(move |(name, _)| {
         !matches!(
             name.to_str(),

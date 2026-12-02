@@ -1,6 +1,6 @@
 //! Runs the existing CTL test command inside the envelope CTL already holds.
 
-use super::{ambient_environment, checkout_lock, observation_fault, sample_rate};
+use super::{checkout_lock, environment_with_guarded_temp, observation_fault, sample_rate};
 use fast_gate_cache::ordinary::{Lookup, Results};
 use fast_gate_home::{Home, ProjectId};
 use fast_gate_observe::Trace;
@@ -12,6 +12,9 @@ use std::{
     process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
+
+mod temporary;
+use temporary::CacheTemp;
 
 pub(crate) const NAME: &str = "__ctl-test-cache";
 
@@ -108,14 +111,27 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
             return plain(command);
         }
     };
+    let temp = CacheTemp::current().ok();
+    let marker = CacheTemp::recipe_marker(temp.as_ref());
     let selector = results.selector(
         &repo.top,
         "",
         target,
-        std::iter::once(cwd.as_os_str()).chain(command.iter().map(OsString::as_os_str)),
-        ambient_environment(),
+        [marker.as_os_str(), cwd.as_os_str()]
+            .into_iter()
+            .chain(command.iter().map(OsString::as_os_str)),
+        environment_with_guarded_temp(temp.is_some()),
     );
     match results.lookup(&repo.top, target, &selector, rate) {
+        Lookup::Hit(_) | Lookup::Sample(_)
+            if temp.as_ref().is_some_and(|dirs| !dirs.still_current()) =>
+        {
+            explain(
+                target,
+                "the queue's temporary directories changed during lookup",
+            );
+            plain(command)
+        }
         Lookup::Hit(origin) => {
             explain(
                 target,
@@ -133,7 +149,15 @@ fn invocation(args: &[OsString]) -> io::Result<ExitStatus> {
         }
         Lookup::Miss(why) => {
             explain(target, why);
-            record(results, &repo.top, &cwd, target, &selector, command)
+            record(
+                results,
+                &repo.top,
+                &cwd,
+                target,
+                &selector,
+                command,
+                temp.as_ref(),
+            )
         }
     }
 }
@@ -160,6 +184,7 @@ fn record(
     target: &str,
     selector: &str,
     command: &[OsString],
+    temp: Option<&CacheTemp>,
 ) -> io::Result<ExitStatus> {
     let Ok(trace) = Trace::ordinary(
         root.to_owned(),
@@ -181,7 +206,10 @@ fn record(
         let saved = trace
             .finish_ordinary(status.code(), deadline)
             .map_err(observation_fault)
-            .and_then(|inputs| {
+            .and_then(|mut inputs| {
+                if let Some(temp) = temp {
+                    temp.keep_remaining(&mut inputs)?;
+                }
                 results
                     .remember(root, target, selector, run.as_str(), inputs)
                     .map_err(|why| why.0)

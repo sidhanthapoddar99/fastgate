@@ -2,10 +2,12 @@
 //! claim protect its descendants if the launcher dies. Recovery only removes marked directories.
 
 mod claim;
+mod read;
 mod tree;
 mod usage;
 
 use claim::Claim;
+pub use read::TempDirectories;
 pub use usage::TempUsage;
 use usage::{ChargeSource, Root};
 
@@ -239,23 +241,7 @@ fn open_small(directory: &OwnedFd, name: &OsStr) -> io::Result<Option<File>> {
 
 /// The runner registers the actual scratch directory, which may differ across logins and fixtures.
 fn verified_temp(registration: &Registration) -> io::Result<(PathBuf, OwnedFd)> {
-    let control = std::env::var_os(CONTROL_ENV)
-        .map(PathBuf::from)
-        .ok_or_else(|| io::Error::other("the enclosing run has no RAM temporary claim"))?;
-    let root = TempRun::root()?;
-    let name = control
-        .file_name()
-        .filter(|n| {
-            control.parent() == Some(root.as_path())
-                && n.as_encoded_bytes().starts_with(PREFIX.as_bytes())
-        })
-        .ok_or_else(|| io::Error::other("invalid temporary control directory"))?;
-    let root = tree::open_dir(&root)?;
-    let directory = tree::subdir(&root, name)?;
-    let Some((_, claim)) = claim::read(&root, &claim::sidecar(name))? else {
-        return Err(io::Error::other("the temporary directory has no claim"));
-    };
-    claim.owns(&directory)?;
+    let (control, directory, _, claim) = read::open_claimed_control()?;
     if &claim.registration != registration {
         return Err(io::Error::other(
             "the temporary directory belongs to a different lease",
