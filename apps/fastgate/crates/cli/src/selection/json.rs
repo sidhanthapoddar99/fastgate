@@ -1,0 +1,148 @@
+//! A plan as the fields of `plan --json`. The shape is `schemas/commands/plan.json`.
+
+use super::Times;
+use fastgate_select::{
+    Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Rung,
+    SelectionKind, Tier, Why,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+pub fn outcome(o: Outcome) -> &'static str {
+    match o {
+        Outcome::FullRun => "full-run",
+        Outcome::Selected => "selected",
+        Outcome::Unowned => "unowned",
+        Outcome::NoTargetReached => "no-target-reached",
+        Outcome::AllIgnored => "all-ignored",
+        Outcome::NothingChanged => "nothing-changed",
+    }
+}
+
+pub fn tier(t: Tier) -> &'static str {
+    match t {
+        Tier::Fast => "fast",
+        Tier::Heavy => "heavy",
+    }
+}
+
+fn rung(r: Rung) -> &'static str {
+    match r {
+        Rung::Lint => "lint",
+        Rung::Format => "format",
+        Rung::Typecheck => "typecheck",
+        Rung::Test => "test",
+    }
+}
+
+fn selection(s: SelectionKind) -> &'static str {
+    match s {
+        SelectionKind::Default => "default",
+        SelectionKind::Affected => "affected",
+        SelectionKind::OptIn => "opt-in",
+    }
+}
+
+fn pattern(p: &Pattern) -> Value {
+    json!({ "glob": p.glob, "file": p.source.file, "line": p.source.line })
+}
+
+pub fn rule(r: &RuleRef) -> Value {
+    json!({ "index": r.index, "glob": r.pattern.glob, "file": r.pattern.source.file, "line": r.pattern.source.line })
+}
+
+pub(crate) fn reason(r: &Reason) -> Value {
+    let (kind, rule_ref, owner, via, read): (_, Option<&RuleRef>, Option<&str>, &[String], _) =
+        match &r.why {
+            Why::Reads { pattern: p } => ("reads", None, None, &[], Some(pattern(p))),
+            Why::Owner { rule, owner, via } => {
+                ("owner", Some(rule), Some(owner), via.as_slice(), None)
+            }
+            Why::Selects { rule, owner, via } => {
+                ("selects", Some(rule), Some(owner), via.as_slice(), None)
+            }
+            Why::Unowned => ("unowned", None, None, &[], None),
+            Why::OutsideRoot => ("outside-root", None, None, &[], None),
+            Why::NoTargetReached { rule, owner } => {
+                ("no-target-reached", Some(rule), owner.as_deref(), &[], None)
+            }
+            Why::ToolConfig => ("tool-config", None, None, &[], None),
+            Why::UnverifiedInput => ("unverified-input", None, None, &[], None),
+            Why::TrackedLinkChanged => ("tracked-link-changed", None, None, &[], None),
+            Why::CargoGraph { from, package } => (
+                "cargo-graph",
+                None,
+                from.as_deref(),
+                std::slice::from_ref(package),
+                None,
+            ),
+            Why::CargoGraphUnavailable => ("cargo-graph-unavailable", None, None, &[], None),
+            Why::FullRun => ("full-run", None, None, &[], None),
+            Why::Follows { name } => ("follows", None, Some(name.as_str()), &[], None),
+        };
+    json!({
+        "path": r.path,
+        "kind": kind,
+        "rule": rule_ref.map(rule),
+        "owner": owner,
+        "via": via,
+        "pattern": read,
+    })
+}
+
+fn target(compiled: &Compiled, times: &Times, p: &Planned) -> Value {
+    let t = &compiled.model().targets[&p.name];
+    let paths: BTreeSet<&str> = p.reasons.iter().filter_map(|r| r.path.as_deref()).collect();
+    json!({
+        "name": p.name,
+        "rung": rung(t.rung),
+        "selection": selection(t.selection),
+        "tier": tier(t.tier),
+        "last_time": times.get(&p.name),
+        "paths": paths,
+        "reasons": p.reasons.iter().map(reason).collect::<Vec<_>>(),
+    })
+}
+
+fn path(t: &PathTrace) -> Value {
+    let (fate, rule_ref, owner) = match &t.fate {
+        Fate::Owned { rule, owner } => ("owned", Some(rule), Some(owner.as_str())),
+        Fate::Ignored { rule } => ("ignored", Some(rule), None),
+        Fate::Unowned => ("unowned", None, None),
+        Fate::OutsideRoot => ("outside-root", None, None),
+    };
+    json!({
+        "path": t.path,
+        "fate": fate,
+        "rule": rule_ref.map(rule),
+        "owner": owner,
+        "readers": t.readers.iter().map(|(name, p)| json!({ "target": name, "pattern": pattern(p) })).collect::<Vec<_>>(),
+        "shadowed": t.shadowed.iter().map(rule).collect::<Vec<_>>(),
+    })
+}
+
+/// The plan's own fields of the document.
+pub fn plan(compiled: &Compiled, times: &Times, plan: &Plan) -> Vec<(&'static str, Value)> {
+    let covered: Vec<Value> = plan
+        .covered
+        .iter()
+        .map(|c| {
+            let mut v = target(compiled, times, &c.target);
+            v["covered_by"] = json!(c.by);
+            v
+        })
+        .collect();
+    vec![
+        ("outcome", json!(outcome(plan.outcome))),
+        ("run_exit", json!(plan.outcome.run_exit())),
+        (
+            "targets",
+            plan.run
+                .iter()
+                .map(|p| target(compiled, times, p))
+                .collect(),
+        ),
+        ("covered", Value::Array(covered)),
+        ("paths", plan.paths.iter().map(path).collect()),
+    ]
+}

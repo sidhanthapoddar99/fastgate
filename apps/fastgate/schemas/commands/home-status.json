@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate home status --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "home": {
+          "type": "object",
+          "required": [
+            "path",
+            "source",
+            "exists",
+            "version",
+            "version_state",
+            "this_build",
+            "entries",
+            "store"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "variable",
+                "default"
+              ]
+            },
+            "exists": {
+              "type": "boolean"
+            },
+            "version": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "written",
+                    "oldest"
+                  ],
+                  "properties": {
+                    "written": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "oldest": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "version_state": {
+              "description": "missing: no VERSION file; present: version holds its two numbers; unreadable: VERSION is malformed, not a regular file or could not be read, and a warning says which",
+              "enum": [
+                "missing",
+                "present",
+                "unreadable"
+              ]
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "kind",
+                  "owner",
+                  "holds",
+                  "state"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "file",
+                      "dir",
+                      "per-project"
+                    ]
+                  },
+                  "owner": {
+                    "type": "string",
+                    "pattern": "^fastgate-"
+                  },
+                  "holds": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "absent",
+                      "present",
+                      "wrong-kind",
+                      "link",
+                      "unreadable",
+                      "not-checked"
+                    ]
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            "this_build": {
+              "type": "object",
+              "required": [
+                "written",
+                "oldest"
+              ],
+              "properties": {
+                "written": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "oldest": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "store": {
+              "type": "object",
+              "required": [
+                "state",
+                "schema",
+                "reason"
+              ],
+              "properties": {
+                "state": {
+                  "enum": [
+                    "absent",
+                    "not-set-up",
+                    "ready",
+                    "unknown"
+                  ]
+                },
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "written",
+                        "oldest"
+                      ],
+                      "properties": {
+                        "written": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "oldest": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "home"
+        ]
+      }
+    }
+  ]
+}

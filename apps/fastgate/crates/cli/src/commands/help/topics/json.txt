@@ -1,0 +1,39 @@
+JSON output
+
+Every command takes --json. It then prints one JSON document on stdout and nothing else: every
+diagnostic is inside the document, so stdout and stderr merged still parse. Without --json, output
+is text, whether piped or not; fastgate never switches format on its own.
+
+Every document starts with the same envelope:
+
+  schema_version   the document shape's version, now 1
+  command          the command path, such as "config show"
+  ok               true only when exit_code is 0
+  exit_code        the process exit code
+  diagnostics      each error and warning: code, severity, exit_class, title, cause, location,
+                   next, notes, and `rendered`, the text form
+  next             commands that usually follow
+
+The command's own fields sit beside the envelope. An error is the document itself, with ok: false.
+Fields are only ever added: ignore fields and enum values you do not know. A removed or renamed field
+raises schema_version.
+
+`fastgate schema explain` prints the JSON Schema of `fastgate explain --json`, and
+`fastgate help --json` prints the whole command catalog. `fastgate --version --json` is a document
+too, with `program` and `version`; `fastgate schema version` prints its schema.
+
+Related:
+  fastgate schema           the commands that have a schema
+  fastgate help --json      every command, flag, default and example
+
+Live test results
+
+`fastgate run --events` streams JSON Lines on stdout. The first record is start. A wait
+record explains a queue block and first_failure carries the earliest reported failure with a
+location or rerun command. Those observations are provisional. The one summary record contains
+the final run document and exit code. After retiring work on interruption, fastgate can
+exit 130 without a summary if output remains blocked. An incomplete stream has no verdict.
+
+Use `fastgate schema run-events` for the record schema. The run document also carries
+verdict and, when there is a next move, next_action. A required check that could not run
+never gets a green verdict. A verified empty selection is no_work.

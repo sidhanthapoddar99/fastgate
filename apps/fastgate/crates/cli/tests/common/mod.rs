@@ -1,0 +1,383 @@
+//! Runs the built binary in a sample project with two commits on `main` and a small
+//! fastgate.toml. The fixture gives it its own HOME, FASTGATE_HOME, queue runtime, and
+//! runner scratch directory.
+
+#![allow(dead_code)]
+
+pub mod fixture;
+pub mod interrupt;
+
+use serde_json::Value;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+pub const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
+
+/// Headroom for the launcher and a small payload in tests of unrelated behavior.
+pub const EXEC_FIXTURE_MEMORY: &str = "32MiB";
+
+pub struct Sample {
+    pub dir: tempfile::TempDir,
+    pub home: tempfile::TempDir,
+    pub views: tempfile::TempDir,
+}
+
+impl Sample {
+    pub fn new() -> Self {
+        Self::with_home(Self::tmp_home())
+    }
+
+    pub fn without_home() -> Self {
+        Self::at(tempfile::tempdir().expect("temp"), Self::tmp_home())
+    }
+
+    pub fn on_disk() -> Self {
+        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let sample = Self::at(dir, Self::tmp_home());
+        fixture::configure_home(&sample.home.path().join("fastgate"));
+        sample
+    }
+
+    pub fn with_home(home: tempfile::TempDir) -> Self {
+        let sample = Self::at(tempfile::tempdir().expect("temp"), home);
+        fixture::configure_home(&sample.home.path().join("fastgate"));
+        sample
+    }
+
+    fn tmp_home() -> tempfile::TempDir {
+        tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home")
+    }
+
+    fn at(dir: tempfile::TempDir, home: tempfile::TempDir) -> Self {
+        let s = Self {
+            dir,
+            home,
+            views: tempfile::tempdir_in("/tmp").expect("fixture source mounts"),
+        };
+        std::fs::create_dir(s.runtime()).expect("a runtime folder");
+        std::fs::write(s.dir.path().join("fastgate.toml"), CONFIG).expect("write config");
+        std::fs::write(
+            s.dir.path().join(".gitignore"),
+            ".git-fixture-home/\n/logs/\n",
+        )
+        .expect("write");
+        git(s.dir.path(), &["init", "-q", "-b", "main"]);
+        let settings = s.dir.path().join(".fastgate-settings");
+        std::fs::create_dir(&settings).expect("machine settings directory");
+        std::fs::write(
+            settings.join("fastgate.toml"),
+            "[defaults]\nbudget = \"45s\"\n",
+        )
+        .expect("machine settings sample");
+        std::fs::write(
+            s.dir.path().join(".git/info/exclude"),
+            ".fastgate-settings/\n",
+        )
+        .expect("ignore the machine settings sample");
+        git(s.dir.path(), &["add", "-A"]);
+        git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
+        // A second commit, so `--changed HEAD~1` has a change to select from while the work
+        // tree stays clean and `--changed main` still sees nothing changed. It edits a file the
+        // first commit tracks, so `check` sees the same files.
+        std::fs::write(
+            s.dir.path().join(".gitignore"),
+            ".git-fixture-home/\n/logs/\n# kept\n",
+        )
+        .expect("write");
+        git(
+            s.dir.path(),
+            &["commit", "-q", "-a", "-m", "edit .gitignore"],
+        );
+        s
+    }
+
+    /// The sample's own `XDG_RUNTIME_DIR`, where its machine queue lives.
+    pub fn runtime(&self) -> std::path::PathBuf {
+        self.home.path().join("run")
+    }
+
+    pub fn run(&self, args: &[&str]) -> Output {
+        self.run_env(args, &[])
+    }
+
+    pub fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        self.run_in(self.dir.path(), args, env)
+    }
+
+    pub fn command(&self) -> Command {
+        let mut cmd = command(self.home.path());
+        cmd.current_dir(self.dir.path())
+            .env("FASTGATE_HOME", self.home.path().join("fastgate"))
+            .env("FG_TEST_VIEW_RUNTIME", self.views.path());
+        cmd
+    }
+
+    pub fn queue_entries(&self, folder: &str) -> impl Iterator<Item = std::fs::DirEntry> {
+        let root = self.runtime().join("fastgate/queue");
+        ["v2", "v1"]
+            .into_iter()
+            .filter_map(move |version| std::fs::read_dir(root.join(version).join(folder)).ok())
+            .flatten()
+            .flatten()
+    }
+
+    /// Observe the fixture's private lease before starting a producer deadline.
+    pub fn await_admission(&self, child: &mut Child) -> Instant {
+        let suffix = format!("-{}.json", child.id());
+        loop {
+            if self
+                .queue_entries("leases")
+                .any(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))
+            {
+                return Instant::now();
+            }
+            if let Some(status) = child.try_wait().expect("fixture status") {
+                panic!("fixture exited with {status} before admission");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn timed_run(&self, args: &[&str], env: &[(&str, &str)]) -> (Output, Duration) {
+        let mut child = self
+            .command()
+            .args(args)
+            .envs(env.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("fixture starts");
+        let admitted = self.await_admission(&mut child);
+        (
+            child.wait_with_output().expect("fixture ends"),
+            admitted.elapsed(),
+        )
+    }
+
+    /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
+    pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let settings_home = self.home.path().join("fastgate");
+        let mut all = vec![(
+            "FASTGATE_HOME",
+            settings_home.to_str().expect("a UTF-8 temp path"),
+        )];
+        all.push(("FG_TEST_VIEW_RUNTIME", self.views.path().to_str().unwrap()));
+        all.extend(env.iter().copied());
+        fastgate(dir, self.home.path(), args, &all)
+    }
+
+    /// Runs with `--json` added and parses stdout as one document.
+    pub fn json(&self, args: &[&str]) -> (Value, Output) {
+        self.json_env(args, &[])
+    }
+
+    pub fn json_env(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, Output) {
+        let mut all: Vec<&str> = args.to_vec();
+        all.push("--json");
+        let out = self.run_env(&all, env);
+        let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "{all:?} printed no JSON document ({e}): {}",
+                String::from_utf8_lossy(&out.stdout)
+            )
+        });
+        (doc, out)
+    }
+}
+
+/// The built binary in `dir` with the fixture home and runtime, and the supplied variables.
+pub fn fastgate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    command(home)
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .output()
+        .expect("the binary runs")
+}
+
+fn command(home: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastgate"));
+    let runtime = home.join("run");
+    std::fs::create_dir_all(&runtime).expect("fixture queue runtime");
+    cmd.env_clear()
+        .env("FASTGATE_PRIVATE_QUEUE", runtime)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("FG_TEST_RUNTIME", scratch_runtime(home))
+        .envs(guard_env());
+    cmd
+}
+
+/// Scratch survives a change of login within one fixture and is private to that fixture.
+pub fn scratch_runtime(home: &Path) -> PathBuf {
+    let runtime = home.join("runtime");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&runtime)
+        .expect("fixture runtime");
+    runtime
+}
+
+/// What the memory guard needs from the caller's environment: the variables that reach the user
+/// systemd manager, and `FASTGATE_GUARD`, which a machine with no user systemd sets to `off`.
+fn guard_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    [
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "FASTGATE_GUARD",
+    ]
+    .into_iter()
+    .filter_map(|k| std::env::var_os(k).map(|v| (k, v)))
+    .collect()
+}
+
+/// Whether this machine's tests run with the guard turned off.
+pub fn guard_off() -> bool {
+    std::env::var("FASTGATE_GUARD").is_ok_and(|v| v == "off")
+}
+
+/// Runs git in `dir` with a cleared environment: no inherited `GIT_DIR`, `GIT_WORK_TREE`,
+/// `GIT_INDEX_FILE` or any other variable, as a git hook would pass, no system or global config, and
+/// a home of its own. So a fixture can never write into the repository the tests run from.
+pub fn git(dir: &Path, args: &[&str]) {
+    let ok = git_command(dir, args).status().expect("git runs").success();
+    assert!(ok, "git {args:?} failed");
+}
+
+pub fn git_command(dir: &Path, args: &[&str]) -> Command {
+    let home = dir.join(".git-fixture-home");
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    command
+}
+
+pub fn stdout(out: &Output) -> String {
+    String::from_utf8(out.stdout.clone()).expect("utf-8 stdout")
+}
+
+#[track_caller]
+pub fn assert_json_exit(out: &Output, expected: i32) -> Value {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(expected), "{stdout}\n{stderr}");
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("expected one JSON document ({error})\n{stdout}\n{stderr}"))
+}
+
+pub fn stderr(out: &Output) -> String {
+    String::from_utf8(out.stderr.clone()).expect("utf-8 stderr")
+}
+
+pub fn code(out: &Output) -> i32 {
+    out.status.code().expect("an exit code, not a signal")
+}
+
+/// The catalog `fastgate help --json` prints.
+pub fn catalog() -> Value {
+    let (doc, out) = Sample::new().json(&["help"]);
+    assert_eq!(code(&out), 0);
+    doc["catalog"].clone()
+}
+
+/// Splits `NAME=value … fastgate <args>` into the variables and the arguments after `fastgate`.
+pub fn split(line: &str) -> (Vec<(&str, &str)>, Vec<&str>) {
+    let mut words = line.split(' ');
+    let mut env = Vec::new();
+    for w in words.by_ref() {
+        if w == "fastgate" {
+            break;
+        }
+        let (name, value) = w
+            .split_once('=')
+            .unwrap_or_else(|| panic!("`{line}`: `{w}` is neither NAME=value nor fastgate"));
+        env.push((name, value));
+    }
+    (env, words.collect())
+}
+
+impl Sample {
+    /// Runs a documented command line, such as `FASTGATE_HOME= fastgate home status`.
+    pub fn run_line(&self, line: &str) -> Output {
+        let (env, args) = split(line);
+        self.run_env(&args, &env)
+    }
+
+    /// Checks that `line`, a next step or a related command, holds no placeholder and, when it is a
+    /// fastgate command, runs in this sample without a usage error or a crash. Running it is the
+    /// only way to know the real parser and the command accept it.
+    pub fn assert_runs(&self, line: &str, what: &str) {
+        assert!(
+            !line.contains(['<', '>', '|', ';', '&']),
+            "{what}: `{line}` is not a command line a shell runs as it stands"
+        );
+        if !line.starts_with("fastgate ") && !line.contains(" fastgate ") {
+            return;
+        }
+        let out = self.run_line(line);
+        let c = code(&out);
+        assert!(
+            c != 2 && c != 70,
+            "{what}: `{line}` exits {c}:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+pub fn alive(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+        s.rsplit(')')
+            .next()
+            .is_some_and(|r| !r.trim_start().starts_with('Z'))
+    })
+}
+
+/// Kills a process the test started, whatever the run did with it.
+pub fn tidy(pid: i32) {
+    let _ = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+}
+
+/// Declare the host loader and system tools so audit examples can show a complete local run.
+pub fn audit_system_roots() -> String {
+    let aliases = ["/bin", "/lib", "/lib64"]
+        .into_iter()
+        .filter(|name| std::fs::canonicalize(name).is_ok_and(|p| p.starts_with("/usr")))
+        .collect::<Vec<_>>();
+    let mut config = format!(
+        r#"
+[audit.external.system]
+root = "/usr"
+identity-file = "bin/sh"
+aliases = {aliases:?}
+"#
+    );
+    if Path::new("/etc/ld.so.cache").is_file() {
+        config.push_str(
+            r#"
+[audit.external.loader]
+root = "/etc"
+identity-file = "ld.so.cache"
+"#,
+        );
+    }
+    config
+}

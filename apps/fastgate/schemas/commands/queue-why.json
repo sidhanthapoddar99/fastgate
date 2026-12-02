@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate queue why --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "why": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "run",
+              "state",
+              "ahead",
+              "waiting",
+              "running"
+            ],
+            "properties": {
+              "run": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "waiting",
+                  "running"
+                ]
+              },
+              "ahead": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "waiting": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/waiting"
+                  }
+                ]
+              },
+              "memory_start_block": {
+                "type": "string"
+              },
+              "running": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/running"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "reason": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "held",
+            "pressure",
+            "threads",
+            "memory",
+            "floor",
+            "cgroup",
+            "disk-floor",
+            "disk-impossible",
+            "disk-unknown",
+            "disk-paths",
+            "slot",
+            "lock",
+            "behind-lock",
+            "behind-starved",
+            "behind-landing",
+            "behind-alone",
+            "runs-alone",
+            "damaged",
+            "stalled",
+            "unprobed",
+            "parent-grant",
+            "share-threads",
+            "share-memory"
+          ]
+        }
+      }
+    },
+    "running": {
+      "type": "object",
+      "required": [
+        "run",
+        "project",
+        "worktree",
+        "target",
+        "class",
+        "priority",
+        "threads",
+        "memory",
+        "memory_now",
+        "cpu_threads",
+        "running_ms",
+        "pid",
+        "holder_alive"
+      ],
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "class": {
+          "enum": [
+            "edit",
+            "suite"
+          ]
+        },
+        "priority": {
+          "enum": [
+            "landing",
+            "normal"
+          ]
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_now": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        },
+        "cpu_threads": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            }
+          ]
+        },
+        "running_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disk_start_block": {
+          "type": "string"
+        },
+        "group_uncertainty": {
+          "type": "string"
+        },
+        "holder_alive": {
+          "type": "boolean"
+        }
+      }
+    },
+    "waiting": {
+      "type": "object",
+      "required": [
+        "run",
+        "project",
+        "worktree",
+        "target",
+        "class",
+        "priority",
+        "threads_min",
+        "threads_max",
+        "memory",
+        "waited_ms",
+        "place",
+        "held",
+        "reason",
+        "why",
+        "estimate_ms"
+      ],
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "class": {
+          "enum": [
+            "edit",
+            "suite"
+          ]
+        },
+        "priority": {
+          "enum": [
+            "landing",
+            "normal"
+          ]
+        },
+        "threads_min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "threads_max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waited_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "place": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "held": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "run",
+                "project"
+              ]
+            }
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/reason"
+            }
+          ]
+        },
+        "why": {
+          "type": "string"
+        },
+        "estimate_ms": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        }
+      }
+    }
+  }
+}

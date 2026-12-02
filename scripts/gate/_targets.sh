@@ -20,7 +20,7 @@
 # other code when it failed.
 GATE_TARGETS=(
   # name     folder          ecosystem  rungs
-  "fast-gate apps/fast-gate     rust       lint typecheck test"
+  "fastgate apps/fastgate     rust       lint typecheck test"
   # The Studio parity harness. Its suite needs a Studio checkout, which FASTGATE_PARITY_STUDIO in
   # .env names; with none, its test rung could not run and says so.
   "parity    tools/parity       rust       lint typecheck test worker"

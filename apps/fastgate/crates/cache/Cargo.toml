@@ -1,0 +1,29 @@
+[package]
+name = "fastgate-cache"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fastgate-diag.workspace = true
+fastgate-git.workspace = true
+fastgate-home.workspace = true
+fastgate-observe.workspace = true
+fastgate-process.workspace = true
+fastgate-queue.workspace = true
+fastgate-select.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+# A test build takes its scratch from the fixture runtime, never the account's.
+fastgate-process = { workspace = true, features = ["test-scratch"] }
+fastgate-config.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate --skill --json",
+  "allOf": [
+    {"$ref": "envelope.json"},
+    {
+      "type": "object",
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {"required": ["guide"]},
+      "properties": {
+        "guide": {
+          "type": "object",
+          "required": ["version", "workflow", "modes", "exit_codes", "commands"],
+          "properties": {
+            "version": {"type": "string"},
+            "workflow": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+            "modes": {"type": "array", "items": {"$ref": "#/$defs/mode"}},
+            "exit_codes": {"type": "array", "items": {"$ref": "#/$defs/exit"}},
+            "commands": {"type": "array", "items": {"$ref": "#/$defs/command"}}
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": ["purpose", "command"],
+      "properties": {"purpose": {"type": "string"}, "command": {"type": "string"}}
+    },
+    "mode": {
+      "type": "object",
+      "required": ["long", "help"],
+      "properties": {"long": {"type": "string"}, "help": {"type": "string"}}
+    },
+    "exit": {
+      "type": "object",
+      "required": ["code", "name", "meaning"],
+      "properties": {"code": {"type": "integer"}, "name": {"type": "string"}, "meaning": {"type": "string"}}
+    },
+    "command": {
+      "type": "object",
+      "required": ["path", "summary"],
+      "properties": {"path": {"type": "string"}, "summary": {"type": "string"}}
+    }
+  }
+}

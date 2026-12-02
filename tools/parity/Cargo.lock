@@ -233,12 +233,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-gate-config"
+name = "fastgate-config"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
- "fast-gate-lint",
- "fast-gate-select",
+ "fastgate-diag",
+ "fastgate-lint",
+ "fastgate-select",
  "globset",
  "jsonc-parser",
  "libc",
@@ -249,35 +249,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-gate-diag"
+name = "fastgate-diag"
 version = "0.0.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
-name = "fast-gate-findings"
+name = "fastgate-findings"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
+ "fastgate-diag",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "fast-gate-git"
+name = "fastgate-git"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
- "fast-gate-process",
+ "fastgate-diag",
+ "fastgate-process",
  "tempfile",
 ]
 
 [[package]]
-name = "fast-gate-home"
+name = "fastgate-home"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
+ "fastgate-diag",
  "libc",
  "rusqlite",
  "serde",
@@ -287,14 +287,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-gate-lint"
+name = "fastgate-lint"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
- "fast-gate-findings",
- "fast-gate-home",
- "fast-gate-observe",
- "fast-gate-process",
+ "fastgate-diag",
+ "fastgate-findings",
+ "fastgate-home",
+ "fastgate-observe",
+ "fastgate-process",
  "globset",
  "jsonc-parser",
  "rustix",
@@ -305,10 +305,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-gate-observe"
+name = "fastgate-observe"
 version = "0.0.0"
 dependencies = [
- "fast-gate-process",
+ "fastgate-process",
  "nix",
  "rustix",
  "serde",
@@ -317,16 +317,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-gate-parity"
+name = "fastgate-parity"
 version = "0.0.0"
 dependencies = [
- "fast-gate-config",
- "fast-gate-diag",
- "fast-gate-git",
- "fast-gate-lint",
- "fast-gate-process",
- "fast-gate-select",
- "fast-gate-testcode",
+ "fastgate-config",
+ "fastgate-diag",
+ "fastgate-git",
+ "fastgate-lint",
+ "fastgate-process",
+ "fastgate-select",
+ "fastgate-testcode",
  "jsonschema",
  "serde_json",
  "tempfile",
@@ -334,10 +334,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-gate-process"
+name = "fastgate-process"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
+ "fastgate-diag",
  "landlock",
  "libc",
  "nix",
@@ -351,20 +351,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-gate-select"
+name = "fastgate-select"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
+ "fastgate-diag",
  "globset",
 ]
 
 [[package]]
-name = "fast-gate-testcode"
+name = "fastgate-testcode"
 version = "0.0.0"
 dependencies = [
- "fast-gate-diag",
- "fast-gate-findings",
- "fast-gate-home",
+ "fastgate-diag",
+ "fastgate-findings",
+ "fastgate-home",
  "globset",
  "serde",
  "tree-sitter",

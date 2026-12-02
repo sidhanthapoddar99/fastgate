@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate tui theme --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": "string",
+          "description": "The theme the live view draws: the saved one when it names a theme, else violet."
+        },
+        "saved": {
+          "description": "The name saved as `theme` in `tui.toml` in fastgate's home, as written; null when none is saved.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "file": {
+          "description": "The `tui.toml` file the theme was just saved in; null when nothing was saved.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "themes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every theme on offer, in the order Settings lists them."
+        }
+      }
+    }
+  ]
+}

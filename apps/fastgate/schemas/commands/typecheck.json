@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate typecheck --json",
+  "description": "The native whole-unit typechecks reached by Git changes.",
+  "allOf": [
+    { "$ref": "envelope.json" },
+    { "$ref": "envelope.json#/$defs/native-check" },
+    {
+      "properties": {
+        "command": { "const": "typecheck" },
+        "units": { "items": { "$ref": "#/$defs/unit" } },
+        "warm_tool": { "$ref": "envelope.json#/$defs/warm-tool" }
+      }
+    }
+  ],
+  "$defs": {
+    "unit": {
+      "$ref": "envelope.json#/$defs/native-unit",
+      "properties": { "tool": { "enum": ["mypy", "tsc", "ty"] } }
+    },
+    "finding": { "$ref": "envelope.json#/$defs/native-finding" }
+  }
+}

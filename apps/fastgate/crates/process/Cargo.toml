@@ -1,0 +1,35 @@
+[package]
+name = "fastgate-process"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[features]
+test-scratch = []
+
+[dependencies]
+fastgate-diag.workspace = true
+landlock.workspace = true
+libc.workspace = true
+nix = { workspace = true, features = ["socket"] }
+rustix.workspace = true
+seccompiler.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+signal-hook.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+fuser.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

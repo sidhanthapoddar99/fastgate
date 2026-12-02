@@ -1,0 +1,83 @@
+//! Helpers the layer tests share: a project and a home folder, and a load with variables and
+//! flags.
+#![allow(dead_code)]
+
+use fastgate_config::{Find, FlagValue, LoadOptions, Loaded, Source, load};
+use fastgate_diag::Diagnostic;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+pub const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+pub fn write(dir: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+}
+
+/// A project and a home folder, each with these files.
+pub struct Setup {
+    pub project: tempfile::TempDir,
+    pub home: tempfile::TempDir,
+}
+
+impl Setup {
+    pub fn new(project: &[(&str, &str)], home: &[(&str, &str)]) -> Self {
+        let s = Self {
+            project: tempfile::tempdir().expect("temp"),
+            home: tempfile::tempdir().expect("temp"),
+        };
+        write(s.project.path(), project);
+        write(s.home.path(), home);
+        s
+    }
+
+    pub fn options(&self, env: &[(&str, &str)], flags: &[(&str, &str)]) -> LoadOptions {
+        LoadOptions {
+            find: Find::Upward(self.project.path().into()),
+            home: Some(self.home.path().into()),
+            env: env
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect::<BTreeMap<_, _>>(),
+            flags: flags
+                .iter()
+                .map(|(k, v)| FlagValue {
+                    key: (*k).to_owned(),
+                    value: (*v).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn load(
+        &self,
+        env: &[(&str, &str)],
+        flags: &[(&str, &str)],
+    ) -> Result<Loaded, Vec<Diagnostic>> {
+        load(&self.options(env, flags))
+    }
+}
+
+pub fn budget_source(l: &Loaded) -> String {
+    l.tree
+        .at(&["defaults", "budget"])
+        .map_or_else(|| Source::Default.to_string(), |n| n.source.to_string())
+}
+
+/// Loads and checks the budget in force and where it came from.
+pub fn assert_budget(
+    s: &Setup,
+    env: &[(&str, &str)],
+    flags: &[(&str, &str)],
+    secs: u64,
+    source: &str,
+) {
+    let l = s.load(env, flags).expect("loads");
+    assert_eq!(l.config.budget, Duration::from_secs(secs), "from {source}");
+    let got = budget_source(&l);
+    assert!(got.ends_with(source), "{got} is not {source}");
+}

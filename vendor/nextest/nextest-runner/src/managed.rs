@@ -3,7 +3,7 @@
 mod active;
 
 use active::Active;
-use fast_gate_process::process::capture::{ByteBudget, CASE_LEASE_ENV, Failed, RawOutput, capture_case};
+use fastgate_process::process::capture::{ByteBudget, CASE_LEASE_ENV, Failed, RawOutput, capture_case};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

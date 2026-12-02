@@ -2,7 +2,7 @@
 # Never fill a version from memory: `mise ls-remote <tool> | tail -1` shows the newest, and the user
 # confirms it. A tool a script needs is declared here and installed, never worked around in code.
 [tools]
-rust = { version = "1.100.1", components = "clippy,rustfmt" }   # the Rust app; apps/fast-gate/rust-toolchain.toml is the real pin
+rust = { version = "1.100.1", components = "clippy,rustfmt" }   # the Rust app; apps/fastgate/rust-toolchain.toml is the real pin
 "github:nextest-rs/nextest" = "cargo-nextest-0.9.152"            # cargo-nextest, the Rust test runner
 jq = "1.8.2"                  # ctl itself: stack start, controller locks, migrations, stop. Every repo keeps it
 go = "1.27.4"                 # native Go runner fixtures

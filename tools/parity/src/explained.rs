@@ -1,10 +1,10 @@
-//! The extra targets fast-gate may select beyond Studio's, each with its reason, and a check that
+//! The extra targets fastgate may select beyond Studio's, each with its reason, and a check that
 //! both review edges are in the port. An extra that matches none of these fails the parity check,
 //! so a new difference is explained or fixed; a missing edge fails on its own, because dropping an
-//! edge brings fast-gate closer to the old oracle and no extra would show it.
+//! edge brings fastgate closer to the old oracle and no extra would show it.
 
 use crate::oracle::Answer;
-use fast_gate_select::{Changes, Compiled, Reason, Why, select};
+use fastgate_select::{Changes, Compiled, Reason, Why, select};
 
 /// Review edge: document-service-db's canvas_http_ws boots the real platform API, so a change the
 /// API owns reaches the database suite. Studio's map lacks the edge.
@@ -15,7 +15,7 @@ pub const API_REACHES_SERVICE_DB: &str = "review edge: platform-api reaches docu
 pub const PROJECT_EVENTS_SELECTS_API: &str = "review edge: web-shared's project-events.json fixture selects platform-api, whose tests read it";
 
 /// A documentation file in a family's vendor folder: Studio's documentation arm comes before its
-/// vendor read, so it runs no suite; fast-gate's readers win over an ignore, so `ctl` runs. ctl's
+/// vendor read, so it runs no suite; fastgate's readers win over an ignore, so `ctl` runs. ctl's
 /// registry test needs each vendor folder to exist, and a folder lives only through its files.
 pub const VENDOR_DOC_SELECTS_CTL: &str = "a documentation file in a family's vendor folder selects ctl, whose registry test needs the folder; Studio's documentation arm comes first";
 

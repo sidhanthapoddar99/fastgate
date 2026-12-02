@@ -1,0 +1,1075 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "config-dir": {
+      "type": "string",
+      "description": "Directory of the machine settings, relative to the project, absolute, or under the\nuser's home with `~/`. Setting it in a file gives a warning on every load."
+    },
+    "project": {
+      "$ref": "#/$defs/ProjectSection",
+      "description": "The project's name and the files merged into this one.",
+      "default": {
+        "include": []
+      }
+    },
+    "defaults": {
+      "$ref": "#/$defs/Defaults",
+      "description": "Settings every target takes unless it sets its own.",
+      "default": {
+        "rust-runner": "fastgate",
+        "tier": "fast",
+        "budget": "30s",
+        "fail_fast": true
+      }
+    },
+    "selection": {
+      "$ref": "#/$defs/SelectionSection",
+      "description": "How changed paths are found.",
+      "default": {
+        "ignore-untracked": []
+      }
+    },
+    "audit": {
+      "$ref": "#/$defs/Audit",
+      "description": "Settings for auditing a target's observed inputs.",
+      "default": {
+        "max-age-seconds": 604800,
+        "external": {},
+        "derived": {}
+      }
+    },
+    "log": {
+      "$ref": "#/$defs/LogSection",
+      "description": "Where each run writes its log, `run.log`, and its report, `report.json`.",
+      "default": {
+        "enabled": true
+      }
+    },
+    "external": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ExternalDef"
+      },
+      "description": "Named filesystem trees that can be read by targets outside Git's change list.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
+    "share": {
+      "$ref": "#/$defs/ShareSection",
+      "description": "The most of fastgate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
+      "default": {}
+    },
+    "rule": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleDef"
+      },
+      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
+      "default": []
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/GroupDef"
+      },
+      "description": "Owners that are not targets, by name. A group reaches other names or selects targets.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TargetDef"
+      },
+      "description": "The checks fastgate can run, by name.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/DatabaseDef"
+      },
+      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/StepDef"
+      },
+      "description": "Steps several targets share, by name, such as staging a build that their tests read. A\ntarget that `needs` a step runs after it, and a step runs at most once per run.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    }
+  },
+  "title": "fastgate.toml",
+  "description": "`fastgate.toml`, at the project root. The root is the base of every path in it.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ProjectSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The project's ID, which names its share of fastgate's home. Without one, the project is\nnamed by its git common folder, so every worktree of a repository shares one ID."
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of more TOML files merged in path order, such as `fastgate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
+          "default": []
+        },
+        "deterministic-apart-from-traced-inputs": {
+          "type": "boolean",
+          "description": "Declare that results do not depend on untraced native state such as entropy."
+        },
+        "result-cache-clock-ttl": {
+          "type": "string",
+          "description": "Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        }
+      }
+    },
+    "Defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rust-runner": {
+          "$ref": "#/$defs/RustRunner",
+          "description": "Rust test engine. Defaults to bundled nextest (`fastgate`). Set `nextest` for\nexternal cargo-nextest or `cargo-test` for Cargo’s test harness.",
+          "default": "fastgate"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "description": "The tier a target runs in when it sets none.",
+          "default": "fast"
+        },
+        "budget": {
+          "type": "string",
+          "description": "The time budget of one test in the fast tier: whole numbers above zero with units `h`,\n`m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "default": "30s"
+        },
+        "fail_fast": {
+          "type": "boolean",
+          "description": "Stop the selection after the first failing case, then run its neighbours.",
+          "default": true
+        }
+      }
+    },
+    "RustRunner": {
+      "type": "string",
+      "enum": [
+        "nextest",
+        "fastgate",
+        "cargo-test"
+      ],
+      "description": "The engine for all Rust targets in a project."
+    },
+    "Tier": {
+      "type": "string",
+      "enum": [
+        "fast",
+        "heavy"
+      ],
+      "description": "The tier a target runs in."
+    },
+    "SelectionSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ignore-untracked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of untracked paths that never count as changed, such as installer output.",
+          "default": []
+        }
+      }
+    },
+    "Audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max-age-seconds": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "How many seconds an audit can seed a candidate input inventory.",
+          "default": 604800
+        },
+        "external": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/External"
+          },
+          "description": "External roots that a provider can identify and whose observed paths are keyed separately.",
+          "default": {}
+        },
+        "derived": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Project-relative roots produced by one of the project's named steps.",
+          "default": {}
+        }
+      }
+    },
+    "External": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "The absolute root containing the provider's files."
+        },
+        "identity-file": {
+          "type": "string",
+          "description": "A regular file under the root that identifies the installed provider."
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absolute aliases, each resolving beneath the identified root.",
+          "default": []
+        }
+      },
+      "required": [
+        "root",
+        "identity-file"
+      ]
+    },
+    "LogSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Write `run.log` and `report.json` for every run, in every output mode.",
+          "default": true
+        },
+        "dir": {
+          "type": "string",
+          "description": "The folder that keeps one folder per run, named by the run's ID: relative to the project,\nabsolute, such as `/tmp/fastgate`, or under the user's home with `~/`. Without it, the\nproject's runs folder in fastgate's home keeps them, in `logs/`.",
+          "minLength": 1
+        }
+      },
+      "description": "`[log]`: each run's log, the readable progress and results, and its report, the document\n`--json` prints. `--log` names the file for one run, and `--headless` always writes one."
+    },
+    "ExternalDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Directory relative to the project root, absolute, or prefixed with ~/ for the user's home."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets that must run when the tree's earlier contents cannot be established.",
+          "minItems": 1
+        }
+      },
+      "required": [
+        "root",
+        "targets"
+      ],
+      "description": "An explicitly named filesystem tree, with the targets that read its files."
+    },
+    "ShareSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "string",
+          "description": "Threads: a count, such as `8`, or a percentage of fastgate's thread budget, such as `50%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$"
+        },
+        "memory": {
+          "type": "string",
+          "description": "Memory: a size, such as `32GiB`, or a percentage of fastgate's memory budget.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
+        }
+      }
+    },
+    "RuleDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs, relative to the project root, that this rule matches. `*` stays inside one folder\nand `**` is a whole path component. At least one.",
+          "minItems": 1
+        },
+        "except": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs a path must not match for this rule to take it.",
+          "default": []
+        },
+        "owner": {
+          "type": "string",
+          "description": "The target or group a matching path belongs to."
+        },
+        "ignore": {
+          "type": "boolean",
+          "description": "`true`: a matching path is read by no check, such as documentation. A target's `reads`\nstill select it.",
+          "const": true
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "description": "One ownership rule. It needs exactly one of `owner` and `ignore`.",
+      "oneOf": [
+        {
+          "required": [
+            "owner"
+          ]
+        },
+        {
+          "required": [
+            "ignore"
+          ]
+        }
+      ]
+    },
+    "GroupDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reaches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets or groups this group's changes reach, followed until nothing new is added.\n`@default` stands for every default target."
+        },
+        "selects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets this group selects directly; their own `reaches` are not followed."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the group stands for."
+        }
+      },
+      "description": "An owner that is not a target. It needs exactly one of `reaches` and `selects`.",
+      "oneOf": [
+        {
+          "required": [
+            "reaches"
+          ]
+        },
+        {
+          "required": [
+            "selects"
+          ]
+        }
+      ]
+    },
+    "TargetDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "audit": {
+          "$ref": "#/$defs/TargetAudit",
+          "description": "Settings for capturing and checking this target's observed inputs.",
+          "default": {
+            "strict": false
+          }
+        },
+        "cache-inputs": {
+          "description": "Declare that changed-path selection accounts for the target's complete checkout inputs.",
+          "$ref": "#/$defs/CacheInputs"
+        },
+        "rung": {
+          "$ref": "#/$defs/Rung",
+          "description": "The gate rung this target belongs to.",
+          "default": "test"
+        },
+        "runner": {
+          "$ref": "#/$defs/Runner",
+          "description": "How the target runs. `rust` uses the project’s `defaults.rust-runner`."
+        },
+        "root": {
+          "type": "string",
+          "description": "For a tool runner: the working folder relative to the project root."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner: files, directories or globs relative to its working folder.",
+          "default": []
+        },
+        "launcher": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner: wrapper words before fastgate appends the tool.",
+          "default": []
+        },
+        "executable": {
+          "type": "string",
+          "description": "For a tool runner: path to the tool binary."
+        },
+        "version": {
+          "type": "string",
+          "description": "For a tool runner: the exact version the project accepts."
+        },
+        "project-file": {
+          "type": "string",
+          "description": "For tsc: the TypeScript project file, relative to the tool's working folder."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Extra options for tools that report per-file coverage.",
+          "default": []
+        },
+        "follows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
+          "default": []
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for this target. Defaults to the project root."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
+          "minItems": 1
+        },
+        "prepare-output": {
+          "description": "For a parts target: the generated directory shared by its preparation and readers.",
+          "$ref": "#/$defs/PrepareOutputDef"
+        },
+        "reader-build-cache": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Checkout-relative build caches the reader's tool owns and coordinates.",
+          "default": []
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nRequired for that runner.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "junit": {
+          "type": "boolean",
+          "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. Without it the command is one case."
+        },
+        "manifest": {
+          "type": "string",
+          "description": "For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
+          "default": []
+        },
+        "trimpath": {
+          "type": "boolean",
+          "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a Rust runner: Cargo features to turn on.",
+          "default": []
+        },
+        "filter": {
+          "type": "string",
+          "description": "With the external or built-in nextest runner: a filterset that picks native cases, such as\n`not test(/slow/)`.",
+          "minLength": 1
+        },
+        "run-ignored": {
+          "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
+          "$ref": "#/$defs/RunIgnored"
+        },
+        "target-dir": {
+          "type": "string",
+          "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
+        },
+        "lib": {
+          "type": "boolean",
+          "description": "For a Rust target: select library tests."
+        },
+        "bins": {
+          "type": "boolean",
+          "description": "For a Rust target: select all binary targets."
+        },
+        "tests": {
+          "type": "boolean",
+          "description": "For a Rust target: select all test targets."
+        },
+        "test": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a Rust target: select named integration test targets.",
+          "default": []
+        },
+        "doc": {
+          "type": "boolean",
+          "description": "For a Rust target: select only documentation tests."
+        },
+        "profile": {
+          "type": "string",
+          "description": "For a Rust target: the Cargo build profile.",
+          "minLength": 1
+        },
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor a Go target: the ceiling for package and test parallelism."
+        },
+        "wrap": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"scripts/common/memory-scope.sh\", \"--\"]`.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables set for every child of this target.",
+          "default": {}
+        },
+        "budget": {
+          "type": "string",
+          "description": "The time budget of one test case. Defaults to `defaults.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "timeout": {
+          "type": "string",
+          "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Steps, by name, that run before this target, once per run.",
+          "default": []
+        },
+        "selection": {
+          "$ref": "#/$defs/Selection",
+          "description": "Which runs include this target.",
+          "default": "default"
+        },
+        "tier": {
+          "description": "The tier this target runs in. Defaults to `defaults.tier`.",
+          "$ref": "#/$defs/Tier"
+        },
+        "owns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of paths this target owns. Each target's `owns` becomes a rule after every\n`[[rule]]`; a path that two targets' `owns` match is an error.",
+          "minItems": 1
+        },
+        "reaches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets or groups this target's own changes reach, followed until nothing new is added.",
+          "default": []
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
+          "default": []
+        },
+        "covered-by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets that run this one's work too. When one of them is selected, this one is not run.",
+          "default": []
+        },
+        "description": {
+          "type": "string",
+          "description": "What the target checks."
+        }
+      },
+      "required": [
+        "runner"
+      ],
+      "description": "One check fastgate can run.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "runner": {
+                "const": "command"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "command"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "runner": {
+                "const": "parts"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "parts"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "runner": {
+                "enum": [
+                  "ruff",
+                  "oxlint",
+                  "oxfmt",
+                  "mypy",
+                  "ty",
+                  "tsc"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "version"
+            ]
+          }
+        }
+      ]
+    },
+    "TargetAudit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strict": {
+          "type": "boolean",
+          "description": "Fail check on an undeclared read or a missing, incomplete or stale audit for this target.",
+          "default": false
+        },
+        "environment": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "If set, inherit exactly these variables for a recorded command. An empty list inherits none."
+        }
+      }
+    },
+    "CacheInputs": {
+      "type": "string",
+      "enum": [
+        "declared"
+      ],
+      "description": "An explicit input contract for result reuse."
+    },
+    "Rung": {
+      "type": "string",
+      "enum": [
+        "lint",
+        "format",
+        "typecheck",
+        "test"
+      ],
+      "description": "The gate rung a target belongs to."
+    },
+    "Runner": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ruff",
+            "oxlint",
+            "oxfmt",
+            "mypy",
+            "ty",
+            "tsc"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "command",
+          "description": "Runs `command` and judges it by its exit code, or by the JUnit file it writes."
+        },
+        {
+          "type": "string",
+          "const": "rust",
+          "description": "Runs Rust tests with the project's `defaults.rust-runner`."
+        },
+        {
+          "type": "string",
+          "const": "go",
+          "description": "Runs Go tests in the selected packages."
+        },
+        {
+          "type": "string",
+          "const": "parts",
+          "description": "Runs named leaf targets in a fixed order as one target."
+        }
+      ],
+      "description": "How a target runs. Each runner arrives with the stage that builds it."
+    },
+    "PrepareOutputDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "A directory relative to FASTGATE_RUN_DIR.",
+          "minLength": 1
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "description": "Bytes for the staged directory and its disk mirror."
+        },
+        "producer-private": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Checkout-relative directories the producer may write besides its private output.",
+          "default": []
+        },
+        "producer-private-files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Exact checkout-relative lock files the producer may open for writing.",
+          "default": []
+        }
+      },
+      "required": [
+        "root",
+        "bytes"
+      ],
+      "description": "An explicit cold budget for a generated directory."
+    },
+    "RunIgnored": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "default",
+          "description": "Only cases not marked `#[ignore]`."
+        },
+        {
+          "type": "string",
+          "const": "only",
+          "description": "Only cases marked `#[ignore]`."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Both."
+        }
+      ],
+      "description": "Which cases marked `#[ignore]` a Rust target runs."
+    },
+    "Selection": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "default",
+          "description": "In the full run, and selected by changes."
+        },
+        {
+          "type": "string",
+          "const": "affected",
+          "description": "Selected by changes, but not part of the full run."
+        },
+        {
+          "type": "string",
+          "const": "opt-in",
+          "description": "Only by name: never selected by changes, never in the full run."
+        }
+      ],
+      "description": "Which runs include a target."
+    },
+    "DatabaseDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "The PostgreSQL image the server runs, such as `postgres:19.0-alpine`. Pin the one\nproduction runs. The server is keyed by the image's content ID, so a moved tag starts a new\nserver."
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Server settings, `name=value`, each passed as `-c name=value`, such as\n`default_toast_compression=pglz`. The broker adds `fsync=off`, `synchronous_commit=off`,\n`full_page_writes=off` and the connection limit after these.",
+          "default": []
+        },
+        "initdb-args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments for `initdb`, such as `--no-data-checksums`.",
+          "default": []
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The schema names the template holds, such as `test_template`. In each copy every one is\nrenamed to a fresh `test_<32 hex>`. At least one.",
+          "minItems": 1
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too.",
+          "default": []
+        },
+        "build-template": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The program and its arguments that migrate one schema of the template, run from the project\nroot once per schema, with `FASTGATE_DB_URL` naming that schema.",
+          "minItems": 1
+        },
+        "build-env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}` and\n`{database}`.",
+          "default": {}
+        },
+        "shards": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 16,
+          "description": "Servers to spread copies over. More than one only where one published port runs out of\nsource ports, as Docker Desktop's forwarder does under a connection per query.",
+          "default": 1
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}` and `{database}`.",
+          "default": {}
+        },
+        "after-copy": {
+          "description": "A command run after a copy is made, before the test starts.",
+          "$ref": "#/$defs/HookDef"
+        },
+        "before-drop": {
+          "description": "A command run after the test ends, before the copy is dropped: it removes what `after-copy`\nmade outside the database.",
+          "$ref": "#/$defs/HookDef"
+        },
+        "description": {
+          "type": "string",
+          "description": "What the database is for."
+        }
+      },
+      "required": [
+        "image",
+        "schemas",
+        "build-template"
+      ],
+      "description": "One test database: the server image, the template's recipe, and what each test case gets."
+    },
+    "HookDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The program and its arguments, run from the project root with the test's variables,\n`FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by\nspaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,\n`FASTGATE_DB_CASE` (the case's name) and `FASTGATE_DB_WRAPPER_PID`.",
+          "minItems": 1
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs over case names, such as `canvas_http_ws::*`. Empty or absent: every case.",
+          "default": []
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "description": "A command run around a copy."
+    },
+    "StepDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The program and its arguments.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of files the step reads, rooted in the project or a declared external tree.",
+          "default": []
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of files the step writes, rooted in the project or a declared external tree.",
+          "default": []
+        },
+        "timeout": {
+          "type": "string",
+          "description": "The step's time limit. Past it, the step is stopped and has failed. Defaults to `60m`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "wrap": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command prefix the step runs under, as a target's `wrap`.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables set for the step.",
+          "default": {}
+        },
+        "description": {
+          "type": "string",
+          "description": "What the step does."
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "description": "A step several targets share, such as staging a build their tests read. It runs from the\nproject root, at most once per run, before the first target that needs it."
+    }
+  }
+}

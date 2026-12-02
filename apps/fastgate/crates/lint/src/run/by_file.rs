@@ -1,0 +1,239 @@
+//! Run the formatter in chunks small enough for one command line.
+
+use super::{Ctx, Scope, invoke};
+use crate::finding::Finding;
+use crate::inputs::Paths;
+use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
+use crate::tool::{Argv, Mode};
+use crate::unit::Unit;
+use fastgate_diag::codes::lint as code;
+
+const ARGV_BYTES: usize = 96 * 1024;
+
+pub fn run(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    paths: &Paths,
+    scope: Scope<'_>,
+    result: &UnitResult,
+) -> invoke::Result<Option<Evidence>> {
+    let files: Vec<_> = paths
+        .tree
+        .iter()
+        .filter(|f| scope.allows(f))
+        .cloned()
+        .collect();
+    if files.is_empty() && scope.partial() {
+        return Ok(None);
+    }
+    let check = Ctx {
+        mode: Mode::Check,
+        ..*ctx
+    };
+    let check_argv = Argv::new(unit.tool, Mode::Check, ctx.threads)
+        .ok_or_else(|| invoke::unreadable(unit, "formatter cannot check its inputs"))?;
+    let mut observed = Observation::default();
+    for chunk in chunks(&files) {
+        observed.append(observe(unit, &check, &check_argv, chunk)?);
+    }
+    if scope.partial() && observed.files.is_empty() {
+        return Ok(None);
+    }
+    if !scope.partial() {
+        paths
+            .ensure_covered(unit, &observed.files)
+            .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+        if custom_walk(unit) {
+            let native = invoke::check(unit, &check, &check_argv, &paths.formatter_paths())?;
+            consistent(unit, native.report, &observed)?;
+        }
+    }
+    if ctx.mode != Mode::Check {
+        observed = write(unit, ctx, argv, &observed.files)?;
+    }
+    let checked: std::collections::BTreeSet<_> = observed.files.iter().collect();
+    let excluded: Vec<_> = files
+        .iter()
+        .filter(|path| !checked.contains(path))
+        .cloned()
+        .collect();
+    let mut evidence = Evidence::files(result.clone(), &files);
+    evidence
+        .record_invocation(Invocation {
+            unit: (&unit.name, unit.tool.name()),
+            exit: observed.exit,
+            supplied: &files,
+            checked: &observed.files,
+            excluded: &excluded,
+            dependencies: &[],
+            findings: observed.findings,
+        })
+        .map_err(|why| invoke::unreadable(unit, why))?;
+    Ok(Some(evidence))
+}
+
+/// These options can include files which Git's standard ignore rules keep out of its inventory.
+fn custom_walk(unit: &Unit) -> bool {
+    unit.args.iter().any(|arg| {
+        matches!(
+            arg.split('=').next(),
+            Some("--ignore-path" | "--with-node-modules")
+        )
+    })
+}
+
+struct Observation {
+    files: Vec<String>,
+    findings: Vec<Finding>,
+    exit: InvocationExit,
+}
+
+impl Default for Observation {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            findings: Vec::new(),
+            exit: InvocationExit::Clean,
+        }
+    }
+}
+
+impl Observation {
+    fn append(&mut self, mut other: Self) {
+        self.files.append(&mut other.files);
+        self.findings.append(&mut other.findings);
+        if other.exit == InvocationExit::Findings {
+            self.exit = InvocationExit::Findings;
+        }
+    }
+}
+
+/// Identify the eligible files by subdividing only a partially checked batch.
+fn observe(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    chunk: &[String],
+) -> invoke::Result<Observation> {
+    let checked = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+    let report = checked.report;
+    let count = report.checked.unwrap_or_else(|| {
+        report
+            .findings
+            .iter()
+            .filter_map(|f| f.file.as_deref())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    });
+    findings_fit(chunk, count, &report.findings).map_err(|why| invoke::unreadable(unit, why))?;
+    if count == 0 || count == chunk.len() {
+        let files = if count == 0 {
+            Vec::new()
+        } else {
+            chunk.to_vec()
+        };
+        return Ok(Observation {
+            files,
+            findings: report.findings,
+            exit: if count == 0 {
+                InvocationExit::Clean
+            } else {
+                checked.exit
+            },
+        });
+    }
+    let (left, right) = chunk.split_at(chunk.len() / 2);
+    let mut split = observe(unit, ctx, argv, left)?;
+    split.append(observe(unit, ctx, argv, right)?);
+    consistent(unit, report, &split)?;
+    Ok(split)
+}
+
+fn consistent(
+    unit: &Unit,
+    report: crate::parse::Report,
+    split: &Observation,
+) -> invoke::Result<()> {
+    let mut original = report.findings;
+    original.sort();
+    let mut replayed = split.findings.clone();
+    replayed.sort();
+    if report
+        .checked
+        .is_some_and(|count| count != split.files.len())
+        || original != replayed
+    {
+        return Err(invoke::unreadable(
+            unit,
+            "formatter reports disagree when checking the same files",
+        ));
+    }
+    Ok(())
+}
+
+fn write(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, files: &[String]) -> invoke::Result<Observation> {
+    let mut observed = Observation::default();
+    for chunk in chunks(files) {
+        let checked = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+        let report = checked.report;
+        let count = report.checked.unwrap_or(chunk.len());
+        findings_fit(chunk, count, &report.findings)
+            .map_err(|why| invoke::unreadable(unit, why))?;
+        if count != chunk.len() {
+            return Err(invoke::unreadable(
+                unit,
+                "formatter count differs from the read-only preflight",
+            ));
+        }
+        observed.append(Observation {
+            files: chunk.to_vec(),
+            findings: report.findings,
+            exit: checked.exit,
+        });
+    }
+    Ok(observed)
+}
+
+fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
+    chunk
+        .iter()
+        .filter_map(|f| unit.from_root(f))
+        .map(crate::inputs::word)
+        .collect()
+}
+
+/// The files in runs short enough for one command line.
+pub(super) fn chunks(files: &[String]) -> Vec<&[String]> {
+    let mut out = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (i, f) in files.iter().enumerate() {
+        if bytes + f.len() + 1 > ARGV_BYTES && i > start {
+            out.push(&files[start..i]);
+            (start, bytes) = (i, 0);
+        }
+        bytes += f.len() + 1;
+    }
+    if start < files.len() {
+        out.push(&files[start..]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_lists_are_split_and_short_ones_kept_whole() {
+        let short: Vec<String> = (0..10).map(|i| format!("f{i}.ts")).collect();
+        assert_eq!(chunks(&short).len(), 1);
+        let long: Vec<String> = (0..20_000)
+            .map(|i| format!("apps/x/file{i:05}.ts"))
+            .collect();
+        let parts = chunks(&long);
+        assert!(parts.len() > 1);
+        assert_eq!(parts.iter().map(|p| p.len()).sum::<usize>(), long.len());
+        assert!(chunks(&[]).is_empty());
+    }
+}

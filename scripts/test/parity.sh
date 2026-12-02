@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/parity.sh — `ctl parity [filter]`. The Studio parity harness in tools/parity/: fast-gate's
+# test/parity.sh — `ctl parity [filter]`. The Studio parity harness in tools/parity/: fastgate's
 # selection against Studio's own scripts/common/targets.sh, under the TESTING settings of .env. The
 # gate's parity row runs it as its test rung. FASTGATE_PARITY_STUDIO in .env names the checkout; with
 # none it exits 3, "skipped: no Studio checkout", because a parity check that could not run never
@@ -9,7 +9,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 
-usage() { print_help "parity" "Compare fast-gate's selection and lint findings with Studio's own." \
+usage() { print_help "parity" "Compare fastgate's selection and lint findings with Studio's own." \
   "parity [filter] [-h]" \
 "Checks  (tools/parity/tests/: parity.rs holds checks 1 to 3, git_fixtures.rs check 4,
          faults.rs the lint and typecheck findings, check_parity.rs their selection,
@@ -25,10 +25,10 @@ usage() { print_help "parity" "Compare fast-gate's selection and lint findings w
   *_finds_what_studios_*
             one per tool (Ruff, mypy, oxlint, oxfmt, tsc): a scratch copy of one Studio unit,
             clean and then with planted faults, checked by Studio's own command and by
-            fast-gate, which must agree on the verdict, and fast-gate must report findings
+            fastgate, which must agree on the verdict, and fastgate must report findings
             written out by hand from the tool's output
   each_check_rung_selects_the_units_studio_checks
-            Studio's CHECK_UNITS as fast-gate check units: for one changed file per owner, pairs
+            Studio's CHECK_UNITS as fastgate check units: for one changed file per owner, pairs
             of them, a path no rule owns and the full run, each lint and typecheck plan holds the
             units Studio's check_select checks; only explained extras are allowed
   a_wrong_mapping_is_seen
@@ -50,11 +50,11 @@ usage() { print_help "parity" "Compare fast-gate's selection and lint findings w
 A filter runs the tests whose names contain it, as cargo test does, and lists them first; a
 filter that matches no test fails, because a run of nothing proves nothing.
 
-Each check fails on a target Studio selects that fast-gate does not, and on an extra target with
+Each check fails on a target Studio selects that fastgate does not, and on an extra target with
 no accepted explanation in tools/parity/src/explained.rs. Reports: tools/parity/target/parity/.
 
 Settings
-  FASTGATE_PARITY_STUDIO   in .env: the Studio checkout with a fast-gate.toml, as an absolute path.
+  FASTGATE_PARITY_STUDIO   in .env: the Studio checkout with a fastgate.toml, as an absolute path.
                            Only read-only git commands run there; the lint checks run Studio's
                            tools in a scratch copy that links its node_modules and .venv folders.
                            A value in the shell wins.
@@ -76,8 +76,8 @@ if [[ -z ${FASTGATE_PARITY_STUDIO:-} ]]; then
   warn "skipped: no Studio checkout — set FASTGATE_PARITY_STUDIO in .env (see .env.template); nothing was compared"
   exit 3
 fi
-[[ -f $FASTGATE_PARITY_STUDIO/fast-gate.toml && -f $FASTGATE_PARITY_STUDIO/scripts/common/targets.sh ]] \
-  || die "FASTGATE_PARITY_STUDIO is $FASTGATE_PARITY_STUDIO, which is no Studio checkout with a fast-gate.toml"
+[[ -f $FASTGATE_PARITY_STUDIO/fastgate.toml && -f $FASTGATE_PARITY_STUDIO/scripts/common/targets.sh ]] \
+  || die "FASTGATE_PARITY_STUDIO is $FASTGATE_PARITY_STUDIO, which is no Studio checkout with a fastgate.toml"
 export FASTGATE_PARITY_STUDIO
 require_tools cargo bash git perl
 if (( ${#filter[@]} )); then

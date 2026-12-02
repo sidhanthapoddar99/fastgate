@@ -1,12 +1,12 @@
-//! What the planted-fault checks share: a case, Studio's verdict on a scratch copy, and fast-gate's
+//! What the planted-fault checks share: a case, Studio's verdict on a scratch copy, and fastgate's
 //! findings on it, against findings written out by hand.
 
 mod typecheck;
 
-use fast_gate_lint::{Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
-use fast_gate_parity::reference;
-use fast_gate_parity::scratch::Scratch;
-use fast_gate_parity::studio::Studio;
+use fastgate_lint::{Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
+use fastgate_parity::reference;
+use fastgate_parity::scratch::Scratch;
+use fastgate_parity::studio::Studio;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -33,7 +33,7 @@ pub struct Case {
     pub report: &'static [&'static str],
     /// The planted files, each a path from the project root and its text.
     pub faults: &'static [(&'static str, &'static str)],
-    /// What fast-gate must report on the faulty copy, in the order of [`keys`].
+    /// What fastgate must report on the faulty copy, in the order of [`keys`].
     pub found: &'static [Lit],
 }
 
@@ -155,8 +155,8 @@ fn studio_agrees(case: &Case, cwd: &Path, faulty: bool, shown: &[&str]) {
     }
 }
 
-/// Compare fast-gate's verdict and findings against the independent native expectations.
-fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
+/// Compare fastgate's verdict and findings against the independent native expectations.
+fn fastgate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
     let unit = unit(&case.unit);
     let status = if want.is_empty() {
         Status::Passed
@@ -177,7 +177,7 @@ fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
     assert_eq!(got.status(), status, "{}: {codes:?}", unit.name);
     assert!(
         keys(got.findings()) == want,
-        "{}: fast-gate's findings differ from the native expectations",
+        "{}: fastgate's findings differ from the native expectations",
         unit.name
     );
 }
@@ -193,7 +193,7 @@ pub fn check(case: &Case) {
     };
     let cwd = unit(&case.unit).cwd(scratch.root());
     studio_agrees(case, &cwd, false, &[]);
-    fast_gate_agrees(case, &scratch, &[]);
+    fastgate_agrees(case, &scratch, &[]);
     if let Some(cli) = &typecheck {
         cli.agrees(case, scratch.root(), &[]);
     }
@@ -208,7 +208,7 @@ pub fn check(case: &Case) {
     );
     let shown: Vec<&str> = case.found.iter().map(|l| l.7).collect();
     studio_agrees(case, &cwd, true, &shown);
-    fast_gate_agrees(case, &scratch, &want);
+    fastgate_agrees(case, &scratch, &want);
     if let Some(cli) = &typecheck {
         cli.agrees(case, scratch.root(), &want);
     }

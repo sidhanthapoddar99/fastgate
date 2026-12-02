@@ -1,7 +1,7 @@
 //! Studio's own selection. Each case gets fresh pipes and an independently supervised writer.
 
 use crate::studio::isolated;
-use fast_gate_process::process::capture::{Failed, Output, Session};
+use fastgate_process::process::capture::{Failed, Output, Session};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path};
@@ -306,7 +306,7 @@ changed_test_targets() {
 "#,
         );
         let dir = f.0.path();
-        let made = fast_gate_process::process::tree::with_parallel_children(|| {
+        let made = fastgate_process::process::tree::with_parallel_children(|| {
             Command::new("mkfifo")
                 .args([dir.join("release"), dir.join("finished")])
                 .status()

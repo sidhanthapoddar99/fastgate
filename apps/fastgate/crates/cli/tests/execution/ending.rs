@@ -1,0 +1,441 @@
+//! How a target's work ends: work that had to be killed is never green, output that is not UTF-8
+//! never cuts a child off, a signal stops every process of the run, and the guard's swap limit
+//! holds for every scope in the run, a wrapper's own included.
+//!
+//! Each case runs with the guard on, when this machine has one, and off, because each mode finds
+//! and kills a tree its own way.
+
+use crate::common;
+use crate::common::{Sample, alive, code, tidy};
+use serde_json::Value;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const SHORT_RETIREMENT: (&str, &str) = ("FG_TEST_SHORT_RETIREMENT", "1");
+
+/// The guard settings to try on this machine.
+fn guards() -> Vec<&'static str> {
+    if common::guard_off() {
+        vec!["off"]
+    } else {
+        vec!["required", "off"]
+    }
+}
+
+/// Runs one command target whose shell script is `script`, and returns its document, exit code and
+/// time.
+fn run(s: &Sample, script: &str, guard: &str, settings: &[(&str, &str)]) -> (Value, i32, Duration) {
+    let path = s.dir.path().join("end.toml");
+    let script = serde_json::to_string(script).expect("quote the fixture command");
+    let text = format!(
+        "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
+    );
+    std::fs::write(&path, text).expect("write");
+    let mut env = vec![("FASTGATE_GUARD", guard)];
+    env.extend_from_slice(settings);
+    let (out, took) = s.timed_run(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &env,
+    );
+    let doc = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    (doc, code(&out), took)
+}
+
+fn read_pid(path: &std::path::Path) -> i32 {
+    std::fs::read_to_string(path)
+        .expect("the pid file")
+        .trim()
+        .parse()
+        .expect("a pid")
+}
+
+#[test]
+fn output_that_is_not_utf8_is_shown_and_never_cuts_the_child_off() {
+    let s = Sample::new();
+    for guard in guards() {
+        let script = "printf 'ok\\n\\377\\376 bad\\n'; i=0; while [ $i -lt 2000 ]; do echo after; i=$((i+1)); done";
+        let (doc, exit, _) = run(&s, script, guard, &[]);
+        assert_eq!(exit, 0, "guard {guard}: {doc}");
+        let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("a log"))
+            .expect("the log");
+        assert!(log.contains("\u{fffd}\u{fffd} bad"), "guard {guard}: {log}");
+        assert_eq!(
+            log.lines().filter(|l| *l == "after").count(),
+            2000,
+            "guard {guard}"
+        );
+    }
+}
+
+#[test]
+fn a_process_left_running_after_the_command_is_killed_and_never_green() {
+    let s = Sample::new();
+    for guard in guards() {
+        let pid_file = s.dir.path().join(format!("left-{guard}"));
+        let script = format!(
+            "sleep 300 </dev/null >/dev/null 2>&1 & echo $! > {}; echo done",
+            pid_file.display()
+        );
+        let (doc, exit, took) = run(&s, &script, guard, &[SHORT_RETIREMENT]);
+        assert_eq!(exit, 3, "guard {guard}: {doc}");
+        assert!(doc.to_string().contains("FG6027"), "guard {guard}: {doc}");
+        assert!(
+            took < Duration::from_secs(40),
+            "guard {guard}: took {took:?}"
+        );
+        assert!(
+            !alive(read_pid(&pid_file)),
+            "guard {guard}: the leftover still runs"
+        );
+    }
+}
+
+#[test]
+fn a_process_holding_the_output_open_is_killed_after_the_grace() {
+    let s = Sample::new();
+    for (arm, guard) in guards().into_iter().enumerate() {
+        let pid_file = s.dir.path().join(format!("held-{guard}"));
+        // The background process keeps stderr, the pipe fastgate reads, open.
+        let script = format!(
+            "sleep 300 </dev/null >/dev/null & echo $! > {}; echo done",
+            pid_file.display()
+        );
+        // Keep a real production-grace run even on hosts without a user manager.
+        let settings: &[(&str, &str)] = if arm == 0 { &[] } else { &[SHORT_RETIREMENT] };
+        let (doc, exit, took) = run(&s, &script, guard, settings);
+        assert_eq!(exit, 3, "guard {guard}: {doc}");
+        assert!(
+            took < Duration::from_secs(40),
+            "guard {guard}: took {took:?}"
+        );
+        assert!(
+            !alive(read_pid(&pid_file)),
+            "guard {guard}: the holder still runs"
+        );
+    }
+}
+
+#[test]
+fn a_signal_stops_every_process_of_the_run_and_exits_130() {
+    let s = Sample::new();
+    for guard in guards() {
+        let pid_file = s.dir.path().join(format!("sig-{guard}"));
+        let path = s.dir.path().join("sig.toml");
+        let script = format!("sleep 300 & echo $! > {}; wait", pid_file.display());
+        let text = format!(
+            "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
+        );
+        std::fs::write(&path, text).expect("write");
+        let mut child = s
+            .command()
+            .args(["run", "--config", path.to_str().expect("UTF-8")])
+            .env("FASTGATE_GUARD", guard)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("starts");
+        let started = s.await_admission(&mut child);
+        let written = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n'));
+        while !written() && started.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ready = written();
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .expect("kill runs");
+        let status = child.wait().expect("waits");
+        assert_eq!(status.code(), Some(130), "guard {guard}");
+        assert!(ready, "guard {guard}: no producer PID after admission");
+        let pid = read_pid(&pid_file);
+        let gone = Instant::now();
+        while alive(pid) && gone.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !alive(pid),
+            "guard {guard}: the run's test still runs after the signal"
+        );
+    }
+}
+
+#[test]
+fn a_wrappers_own_scope_in_the_targets_slice_has_swap_off() {
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    // The scope's grandparent is the run's slice, which holds the limit for everything below it.
+    let script = "systemd-run --user --scope --quiet --collect --slice=$FASTGATE_SLICE -- sh -c 'p=$(cut -d: -f3 /proc/self/cgroup); test \"$(cat /sys/fs/cgroup$(dirname $(dirname $p))/memory.swap.max)\" = 0'";
+    let (doc, exit, _) = run(&s, script, "required", &[]);
+    assert_eq!(exit, 0, "{doc}");
+}
+
+/// A script that starts `sleep 300` in fastgate's own process group, which its parent, fastgate
+/// itself with the guard off, shares with whatever fastgate starts beside the targets, and writes
+/// its ID to `pid_file`.
+fn joins_fastgates_group(pid_file: &std::path::Path) -> String {
+    format!(
+        r#"pg=$(ps -o pgid= -p $PPID | tr -d ' ')
+/usr/bin/perl -e '
+    setpgrp(0, $ARGV[0]) or die qq(setpgrp: $!);
+    open(my $ready, ">", $ARGV[1]) or die qq(ready: $!);
+    print $ready $$;
+    close($ready) or die qq(close ready: $!);
+    exec qq(sleep), 300;
+' "$pg" {pid_file} </dev/null >/dev/null 2>&1 &
+while [ ! -s {pid_file} ]; do sleep 0.02; done
+echo done"#,
+        pid_file = pid_file.display()
+    )
+}
+
+#[test]
+fn a_leftover_in_fastgates_own_group_is_never_clean_for_a_target() {
+    let s = Sample::new();
+    let pid_file = s.dir.path().join("joined-target");
+    let (doc, exit, _) = run(
+        &s,
+        &joins_fastgates_group(&pid_file),
+        "off",
+        &[SHORT_RETIREMENT],
+    );
+    let pid = read_pid(&pid_file);
+    let survived = alive(pid);
+    tidy(pid);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(!survived, "the leftover still runs");
+}
+
+#[test]
+fn a_prepare_is_never_clean_when_namespace_teardown_kills_a_descendant() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fastgate.toml"),
+        r#"
+[step.s]
+command = ["sh", "-ec", 'sleep 300 </dev/null >/dev/null 2>&1 & echo child-started']
+
+[target.e]
+runner = "command"
+needs = ["s"]
+command = ["touch", "consumer-started"]
+"#,
+    )
+    .unwrap();
+    let (doc, out) = s.json(&["run", "e"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let log = std::fs::read_to_string(doc["steps"][0]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("child-started"), "{log}");
+    assert!(log.contains("left descendants running"), "{log}");
+    assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
+    assert!(!s.dir.path().join("consumer-started").exists());
+}
+
+#[test]
+fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
+    let s = Sample::new();
+    for guard in guards() {
+        let pid_file = s.dir.path().join(format!("born-{guard}"));
+        let path = s.dir.path().join("born.toml");
+        // Eight loops each start a sleeper every few milliseconds, so some are born while the
+        // signal's kills are under way.
+        let script = format!(
+            "for i in 1 2 3 4 5 6 7 8; do (while :; do sleep 300 </dev/null >/dev/null 2>&1 & echo $! >> {}; sleep 0.002; done) & done; wait",
+            pid_file.display()
+        );
+        let text = format!(
+            "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
+        );
+        std::fs::write(&path, text).expect("write");
+        let mut child = s
+            .command()
+            .args(["run", "--config", path.to_str().expect("UTF-8")])
+            .env("FASTGATE_GUARD", guard)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("starts");
+        let started = s.await_admission(&mut child);
+        let enough = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.lines().count() > 200);
+        while !enough() && started.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ready = enough();
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .expect("kill runs");
+        let status = child.wait().expect("waits");
+        assert!(
+            ready,
+            "guard {guard}: insufficient producer PIDs after admission"
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        let pids: Vec<i32> = std::fs::read_to_string(&pid_file)
+            .expect("pids")
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
+            .collect();
+        let survivors: Vec<i32> = pids.iter().copied().filter(|p| alive(*p)).collect();
+        survivors.iter().for_each(|p| tidy(*p));
+        assert_eq!(status.code(), Some(130), "guard {guard}");
+        assert!(
+            survivors.is_empty(),
+            "guard {guard}: {} of {} sleepers outlived the stop",
+            survivors.len(),
+            pids.len()
+        );
+    }
+}
+
+#[test]
+fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
+    let s = Sample::new();
+    let path = s.dir.path().join("busy.toml");
+    // The budget's cap is 3s; the loop would print for 20s.
+    std::fs::write(
+        &path,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"20\", \"sh\", \"-c\", \"while :; do echo x; done\"]\nbudget = \"1s\"\n",
+    )
+    .expect("write");
+    // The target receipt distinguishes the runner cap from the command's own 20-second exit.
+    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    assert!(matches!(code(&out), 1 | 3), "{doc}");
+    assert_eq!(doc["failures"][0]["why"], "timed_out", "{doc}");
+}
+
+#[test]
+fn a_whole_command_with_no_budget_is_stopped_at_the_targets_timeout() {
+    let s = Sample::new();
+    let path = s.dir.path().join("unbudgeted.toml");
+    std::fs::write(
+        &path,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"sleep\", \"30\"]\ntimeout = \"2s\"\n",
+    )
+    .expect("write");
+    let (out, took) = s.timed_run(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &[],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert!(took < Duration::from_secs(20), "took {took:?}");
+    assert_ne!(code(&out), 0, "{doc}");
+}
+
+#[test]
+fn a_leftover_whose_first_thread_ended_while_another_works_is_still_found() {
+    let s = Sample::new();
+    let pid_file = s.dir.path().join("threads.pid");
+    let work = s.dir.path().join("threads.py");
+    std::fs::write(
+        &work,
+        format!(
+            "import ctypes, os, threading, time\n\
+             threading.Thread(target=time.sleep, args=(120,)).start()\n\
+             open({:?}, 'w').write(str(os.getpid()))\n\
+             ctypes.CDLL(None).pthread_exit(None)\n",
+            pid_file.to_str().expect("UTF-8")
+        ),
+    )
+    .expect("write");
+    // Its leader shows as ended in its own stat while its second thread still runs.
+    let script = format!(
+        r#"/usr/bin/python3 {work} </dev/null >/dev/null 2>&1 &
+while [ ! -s {pid_file} ]; do sleep 0.02; done
+pid=$(cat {pid_file})
+while ! grep -q ') Z ' /proc/$pid/task/$pid/stat; do sleep 0.02; done
+[ "$(ls /proc/$pid/task | wc -l)" -gt 1 ] || exit 7
+echo leader-ended-with-live-thread"#,
+        work = work.display(),
+        pid_file = pid_file.display(),
+    );
+    let (doc, exit, _) = run(&s, &script, "off", &[SHORT_RETIREMENT]);
+    let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("target log"))
+        .expect("read target log");
+    assert!(log.contains("leader-ended-with-live-thread"), "{log}");
+    let pid = read_pid(&pid_file);
+    let threads_left = std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, |t| t.count());
+    if threads_left > 0 {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert_eq!(exit, 3, "work left running is never green: {doc}");
+    assert_eq!(threads_left, 0, "the leftover was killed");
+}
+
+#[test]
+fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
+    let s = Sample::new();
+    let path = s.dir.path().join("long.toml");
+    std::fs::write(
+        &path,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"18446744073709551615s\"\n",
+    )
+    .expect("write");
+    let out = s.run_env(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &[("FASTGATE_GUARD", "off")],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert_eq!(
+        code(&out),
+        3,
+        "{doc} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let diagnostics = doc["diagnostics"]
+        .as_array()
+        .expect("structured diagnostic");
+    assert!(
+        diagnostics.iter().any(|d| d["code"] == "FG8011"
+            && d["cause"]
+                .as_str()
+                .is_some_and(|cause| cause.contains("too large"))),
+        "{doc}"
+    );
+}
+
+#[test]
+fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
+    let s = Sample::new();
+    let bin = s.dir.path().join(".slow-git");
+    std::fs::create_dir(&bin).expect("mkdir");
+    let real = String::from_utf8(
+        Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .expect("sh")
+            .stdout,
+    )
+    .expect("UTF-8");
+    let stand_in = bin.join("git");
+    let entered = bin.join("commit-probe-entered");
+    // The probe must outlive tree retirement if the target and Git run together.
+    // Three seconds leaves 2.5 s beyond the fixture grace for the target to start.
+    std::fs::write(&stand_in, format!(
+            "#!/bin/sh\ncase \"$*\" in *\"rev-parse --verify --quiet HEAD\"*) : > \"$FIXTURE_GIT_ENTERED\"; sleep 3;; esac\nexec {} \"$@\"\n",
+            real.trim()
+        ))
+        .expect("write");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
+    let config = s.dir.path().join("quick.toml");
+    std::fs::write(
+        &config,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"true\"]\nbudget = \"1m\"\n",
+    )
+    .expect("write");
+    let out = s.run_env(
+        &["run", "--config", config.to_str().expect("UTF-8"), "--json"],
+        &[
+            ("FASTGATE_GUARD", "off"),
+            ("PATH", &path),
+            ("FIXTURE_GIT_ENTERED", entered.to_str().unwrap()),
+            SHORT_RETIREMENT,
+        ],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert!(entered.is_file(), "the commit probe must run: {doc}");
+    assert_eq!(code(&out), 0, "fastgate's own git is no leftover: {doc}");
+}

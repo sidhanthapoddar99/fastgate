@@ -1,0 +1,243 @@
+//! Mypy's pinned verbose protocol names the source roots it discovered. Other recognized lines
+//! describe its configuration and import graph. They stay out of fastgate's diagnostics.
+
+#[derive(Default)]
+pub(super) struct Inventory {
+    pub sources: Vec<String>,
+    pub imports: Vec<String>,
+}
+
+mod phase;
+use crate::finding::{Place, lexical};
+use phase::{Phase, Record};
+use std::collections::{BTreeMap, btree_map::Entry};
+use std::path::{Component, Path, PathBuf};
+
+pub(super) fn read(
+    stderr: &str,
+    findings: usize,
+    exit: i32,
+    place: Place<'_>,
+) -> Result<Inventory, String> {
+    let mut inventory = Inventory::default();
+    let mut modules_seen = BTreeMap::new();
+    let mut phase = Phase::Reading;
+    for line in stderr.lines().filter(|line| !line.is_empty()) {
+        let words = line
+            .strip_prefix("LOG:  ")
+            .ok_or("unexpected mypy stderr output")?;
+        let record = Record::read(words)?;
+        phase = phase.advance(record, exit == 2 && findings > 0)?;
+        match record {
+            Record::Summary(modules, errors) => {
+                if errors != findings || (exit != 2 && modules != modules_seen.len()) {
+                    return Err(
+                        "mypy’s build summary disagrees with its inventory or findings".into(),
+                    );
+                }
+            }
+            Record::Source(source_record) => {
+                let (path, module) = source(source_record)?;
+                observe_module(&mut modules_seen, module, &path, place.cwd)?;
+                inventory.sources.push(path);
+            }
+            Record::Progress => read_progress(words, &mut inventory, &mut modules_seen, place.cwd)?,
+            Record::Graph(_) | Record::Stopped => {}
+        }
+    }
+    if !inventory.sources.is_empty() && phase != Phase::Finished {
+        return Err("mypy’s source inventory has no final build summary".into());
+    }
+    Ok(inventory)
+}
+
+fn read_progress(
+    words: &str,
+    inventory: &mut Inventory,
+    modules_seen: &mut BTreeMap<String, PathBuf>,
+    cwd: &Path,
+) -> Result<(), &'static str> {
+    if let Some(record) = words.strip_prefix("Parsing ") {
+        let (path, module) = module_path(record).ok_or("invalid mypy parsing record")?;
+        observe_module(modules_seen, module.to_owned(), path, cwd)?;
+        inventory.imports.push(path.to_owned());
+    } else if !progress(words) {
+        return Err("an unknown mypy progress record");
+    }
+    Ok(())
+}
+
+fn observe_module(
+    modules: &mut BTreeMap<String, PathBuf>,
+    name: String,
+    path: &str,
+    cwd: &Path,
+) -> Result<(), &'static str> {
+    if !valid_path(path) {
+        return Err("an invalid mypy module path");
+    }
+    let path = lexical(&cwd.join(path));
+    match modules.entry(name) {
+        Entry::Vacant(entry) => {
+            entry.insert(path);
+            Ok(())
+        }
+        Entry::Occupied(entry) if entry.get() == &path => Ok(()),
+        Entry::Occupied(_) => Err("mypy named more than one path for the same module"),
+    }
+}
+
+fn progress(words: &str) -> bool {
+    if let Some(summary) = words.strip_prefix("Found ") {
+        return summary
+            .split_once(" SCCs; largest has ")
+            .is_some_and(|(count, largest)| {
+                count.parse::<usize>().is_ok()
+                    && largest
+                        .strip_suffix(" nodes")
+                        .is_some_and(|n| n.parse::<usize>().is_ok())
+            });
+    }
+    if let Some(record) = words.strip_prefix("Scheduling SCC ") {
+        return scheduling(record);
+    }
+    if let Some((label, value)) = words.split_once(':') {
+        let value = value.trim_start();
+        return match label {
+            "Mypy Version" => crate::tool::is_version(value),
+            "Compiled" => matches!(value, "True" | "False"),
+            "Exclude" => value.starts_with('[') && value.ends_with(']'),
+            "Could not load plugins snapshot" => value.ends_with("plugins_snapshot.json"),
+            "Config File" | "Configured Executable" | "Current Executable" | "Cache Dir" => {
+                !value.is_empty()
+            }
+            _ => other_progress(words),
+        };
+    }
+    other_progress(words)
+}
+
+fn other_progress(words: &str) -> bool {
+    ["Metadata not found for ", "Metadata abandoned for "]
+        .iter()
+        .any(|prefix| words.strip_prefix(prefix).is_some_and(module))
+        || ["Silencing ", "Skipping "]
+            .iter()
+            .any(|prefix| words.strip_prefix(prefix).and_then(module_path).is_some())
+        || words
+            .strip_prefix("Processing ")
+            .and_then(|rest| rest.strip_suffix(" fresh SCCs"))
+            .is_some_and(|count| count.parse::<usize>().is_ok())
+}
+
+fn valid_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\r', '\n', '\0'])
+        && !Path::new(path)
+            .components()
+            .any(|part| part == Component::ParentDir)
+}
+
+fn module_path(record: &str) -> Option<(&str, &str)> {
+    let (path, name) = record.rsplit_once(" (")?;
+    let name = name.strip_suffix(')')?;
+    (valid_path(path) && module(name)).then_some((path, name))
+}
+
+fn scheduling(record: &str) -> bool {
+    let Some((desc, mode)) = record.split_once(") as ") else {
+        return false;
+    };
+    let Some((kind, modules)) = desc.split_once(" (") else {
+        return false;
+    };
+    let size = if kind == "singleton" {
+        Some(1)
+    } else {
+        kind.strip_prefix("of size ").and_then(|n| n.parse().ok())
+    };
+    let names = modules.split_whitespace();
+    size == Some(names.clone().count())
+        && names.into_iter().all(module)
+        && (mode == "inherently stale" || mode.starts_with("stale due to "))
+}
+
+fn module(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| !ch.is_whitespace() && !matches!(ch, '(' | ')'))
+}
+
+fn graph_size(record: &str) -> Option<usize> {
+    let (nodes, seconds) = record.split_once(" nodes (")?;
+    duration(seconds.strip_suffix(" sec)")?)?;
+    nodes.parse().ok()
+}
+
+fn duration(value: &str) -> Option<f64> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+fn summary_counts(summary: &str) -> Option<(usize, usize)> {
+    let (seconds, rest) = summary.split_once(" seconds with ")?;
+    duration(seconds)?;
+    let (modules, rest) = rest.split_once(" modules, and ")?;
+    Some((
+        modules.parse().ok()?,
+        rest.strip_suffix(" errors")?.parse().ok()?,
+    ))
+}
+
+fn source(record: &str) -> Result<(String, String), String> {
+    source_record(record).ok_or_else(|| "an invalid mypy source record".into())
+}
+
+fn source_record(record: &str) -> Option<(String, String)> {
+    let (path, rest) = python_string(record.strip_prefix("BuildSource(path=")?)?;
+    let (name, rest) = python_string(rest.strip_prefix(", module=")?)?;
+    if path.is_empty() || !module(&name) {
+        return None;
+    }
+    // The launcher always provides filesystem operands, so embedded source text is invalid.
+    let base = rest.strip_prefix(", has_text=False, base_dir=")?;
+    let rest = match base.strip_prefix("None") {
+        Some(rest) => rest,
+        None => python_string(base)?.1,
+    };
+    matches!(rest, ", followed=False)" | ", followed=True)").then_some((path, name))
+}
+
+fn python_string(literal: &str) -> Option<(String, &str)> {
+    let mut chars = literal.chars();
+    let quote = chars.next().filter(|q| matches!(q, '\'' | '"'))?;
+    let mut value = String::new();
+    while let Some(ch) = chars.next() {
+        if ch == quote {
+            return Some((value, chars.as_str()));
+        }
+        if ch == '\\' {
+            value.push(match chars.next()? {
+                ch @ ('\\' | '\'' | '"') => ch,
+                't' => '\t',
+                'x' => codepoint(&mut chars, 2)?,
+                'u' => codepoint(&mut chars, 4)?,
+                'U' => codepoint(&mut chars, 8)?,
+                _ => return None,
+            });
+        } else {
+            value.push(ch);
+        }
+    }
+    None
+}
+
+fn codepoint(chars: &mut std::str::Chars<'_>, width: usize) -> Option<char> {
+    let value = (0..width).try_fold(0u32, |value, _| {
+        Some(value * 16 + chars.next()?.to_digit(16)?)
+    })?;
+    char::from_u32(value)
+}

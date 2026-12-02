@@ -1,0 +1,343 @@
+//! A little gate process waits for the final admission decision. Its close-on-exec socket
+//! tells the launcher when executable lookup and exec have finished.
+
+use fastgate_process::client;
+pub(super) use fastgate_process::client::stop;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Read, Write};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+pub(super) const PAYLOAD: &str = "--fastgate-payload";
+pub(crate) const SPAWN_TIMEOUT: Duration = Duration::from_secs(3);
+const POLL: Duration = Duration::from_millis(5);
+
+pub(super) fn spawn(cmd: Command, deadline: Option<Instant>) -> io::Result<Child> {
+    spawn_if(cmd, deadline, || true)
+}
+
+pub(super) fn spawn_if(
+    cmd: Command,
+    deadline: Option<Instant>,
+    permitted: impl FnOnce() -> bool + Send + 'static,
+) -> io::Result<Child> {
+    let limit = Instant::now() + SPAWN_TIMEOUT;
+    client::spawn_if(cmd, deadline.map_or(limit, |end| end.min(limit)), permitted)
+}
+
+/// A child that never received startup permission must exit before its slice is retired.
+pub(super) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) -> io::Result<()> {
+    let limit = deadline.map_or(SPAWN_TIMEOUT, |end| {
+        SPAWN_TIMEOUT.min(end.saturating_duration_since(Instant::now()))
+    });
+    let pin = crate::machine::procs::pin(child.id()).map_err(io::Error::other)?;
+    client::signal_child(&child, rustix::process::Signal::KILL)?;
+    if crate::machine::procs::exited_within(&pin, limit).map_err(io::Error::other)? {
+        child.wait()?;
+        Ok(())
+    } else {
+        let _ = std::thread::Builder::new().spawn(move || child.wait());
+        Err(timeout())
+    }
+}
+
+/// An observed launch obtains its last permission from the process that catches the user's
+/// interrupt. The per-receipt socket has no authority over an enclosing lease.
+#[derive(Debug)]
+pub(super) struct Foreground {
+    pub(super) name: String,
+    listener: UnixListener,
+    asked: Arc<AtomicBool>,
+}
+
+impl Foreground {
+    pub(super) fn listen(ack: &std::path::Path, asked: Arc<AtomicBool>) -> io::Result<Self> {
+        let (_, nonce) = super::ack_name(ack)
+            .split_once('+')
+            .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
+        let name = format!("fastgate-start-{}-{nonce}", std::process::id());
+        let listener = UnixListener::bind_addr(&address(OsStr::new(&name))?)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            name,
+            listener,
+            asked,
+        })
+    }
+
+    /// Returns true when the one launch decision has been delivered.
+    pub(super) fn answer(&self, launcher: u32) -> io::Result<bool> {
+        let mut stream = match self.listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        verify_peer(&stream, launcher)?;
+        stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
+        stream.write_all(if self.asked.load(Ordering::Relaxed) {
+            b"n"
+        } else {
+            b"y"
+        })?;
+        Ok(true)
+    }
+
+    /// Wake on either the launcher's exit or its request for permission.
+    pub(super) fn exited_within(
+        &self,
+        pidfd: &rustix::fd::OwnedFd,
+        wait: Duration,
+    ) -> io::Result<bool> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let mut fds = [
+            PollFd::new(pidfd, PollFlags::IN),
+            PollFd::new(&self.listener, PollFlags::IN),
+        ];
+        let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(_) => Ok(!fds[0].revents().is_empty()),
+            Err(rustix::io::Errno::INTR) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+pub(super) const FOREGROUND: &str = "--fastgate-foreground";
+
+pub(super) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::Result<bool> {
+    let starter = name
+        .strip_prefix("fastgate-start-")
+        .and_then(|suffix| suffix.split_once('-'))
+        .and_then(|(pid, _)| pid.parse().ok())
+        .ok_or_else(|| io::Error::other("the foreground starter identity is invalid"))?;
+    let limit = deadline.map_or(SPAWN_TIMEOUT, |end| {
+        SPAWN_TIMEOUT.min(end.saturating_duration_since(Instant::now()))
+    });
+    if limit.is_zero() {
+        return Err(timeout());
+    }
+    let mut stream = UnixStream::connect_addr(&address(OsStr::new(name))?)?;
+    verify_peer(&stream, starter)?;
+    stream.set_read_timeout(Some(limit))?;
+    let mut reply = [0];
+    stream.read_exact(&mut reply)?;
+    match reply {
+        [b'y'] => Ok(true),
+        [b'n'] => Ok(false),
+        _ => Err(io::Error::other("invalid foreground authorization")),
+    }
+}
+
+fn verify_peer(stream: &UnixStream, expected: u32) -> io::Result<()> {
+    let peer = rustix::net::sockopt::socket_peercred(stream)?;
+    if peer.pid.as_raw_nonzero().get() as u32 != expected || peer.uid != rustix::process::geteuid()
+    {
+        return Err(io::Error::other("unexpected peer on the launch handoff"));
+    }
+    Ok(())
+}
+
+pub(super) struct Handoff {
+    listener: UnixListener,
+    name: String,
+}
+
+impl Handoff {
+    pub(super) fn prepare(receipt: &std::path::Path) -> io::Result<Self> {
+        let (_, name) = super::ack_name(receipt)
+            .split_once('+')
+            .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
+        let name = format!("fastgate-exec-{}-{name}", std::process::id());
+        let listener = UnixListener::bind_addr(&address(OsStr::new(&name))?)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self { listener, name })
+    }
+
+    pub(super) fn command(&self, launcher: &[OsString], argv: &[OsString]) -> Command {
+        let mut cmd = Command::new(&launcher[0]);
+        cmd.args(&launcher[1..])
+            .arg(PAYLOAD)
+            .arg(&self.name)
+            .args(argv);
+        cmd
+    }
+
+    pub(super) fn peer(self, expected: u32, deadline: Option<Instant>) -> io::Result<Pending> {
+        let limit = Instant::now() + SPAWN_TIMEOUT;
+        let deadline = deadline.map_or(limit, |end| end.min(limit));
+        let stream = loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(POLL);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(timeout()),
+                Err(e) => return Err(e),
+            }
+        };
+        verify_peer(&stream, expected)?;
+        stream.set_read_timeout(Some(SPAWN_TIMEOUT))?;
+        stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
+        Ok(Pending(stream))
+    }
+}
+
+/// The verified gate is still waiting for a byte. Dropping it revokes the start.
+pub(super) struct Pending(UnixStream);
+
+impl Pending {
+    pub(super) fn authorize(mut self) -> io::Result<ExecProof> {
+        self.0.write_all(b"y")?;
+        Ok(ExecProof(self.0))
+    }
+}
+
+pub(super) struct ExecProof(UnixStream);
+
+impl ExecProof {
+    pub(super) fn confirm(mut self) -> io::Result<bool> {
+        let limit = self.0.read_timeout()?.unwrap_or(SPAWN_TIMEOUT);
+        confirm_exec(Instant::now() + limit, |left, state| {
+            self.0.set_read_timeout(Some(left))?;
+            self.0.read(state)
+        })
+    }
+}
+
+fn confirm_exec(
+    deadline: Instant,
+    mut read: impl FnMut(Duration, &mut [u8; 1]) -> io::Result<usize>,
+) -> io::Result<bool> {
+    let mut state = [0];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(timeout());
+        }
+        match read(left, &mut state) {
+            Ok(0) => return Ok(true),
+            Ok(_) if state == *b"f" => return Ok(false),
+            Ok(_) => return Err(io::Error::other("invalid exec receipt")),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+pub(super) fn run(args: &[OsString]) -> i32 {
+    let [name, executable, argv @ ..] = args else {
+        return 3;
+    };
+    let mut proof = match address(name).and_then(|addr| UnixStream::connect_addr(&addr)) {
+        Ok(proof) => proof,
+        Err(_) => return 3,
+    };
+    let mut grant = [0];
+    if proof.read_exact(&mut grant).is_err() || grant != *b"y" {
+        return 3;
+    }
+    let _ = Command::new(executable).args(argv).exec();
+    let _ = proof.write_all(b"f");
+    3
+}
+
+fn address(name: &OsStr) -> io::Result<SocketAddr> {
+    SocketAddr::from_abstract_name(name.as_encoded_bytes())
+}
+
+fn timeout() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "launch handoff deadline elapsed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_refuses_the_gate_after_its_own_interrupt() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let nonce = format!("t+approval-{}", std::process::id());
+        let approval =
+            Foreground::listen(std::path::Path::new(&nonce), flag.clone()).expect("listen");
+        let addr = approval.name.clone();
+        let worker = std::thread::spawn(move || foreground_permits(&addr, None));
+        flag.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + SPAWN_TIMEOUT;
+        while !approval
+            .answer(std::process::id())
+            .expect("reply to launch gate")
+        {
+            assert!(
+                Instant::now() < deadline,
+                "launcher did not ask for permission"
+            );
+            std::thread::sleep(POLL);
+        }
+        assert!(!worker.join().unwrap().expect("valid refusal"));
+    }
+
+    #[test]
+    fn a_revoked_pending_handoff_cannot_execute_late() {
+        let d = tempfile::tempdir().expect("temp");
+        let ready = d.path().join("ran");
+        let gate = Handoff::prepare(&d.path().join("test+revoked.ack")).expect("handoff");
+        let name = gate.name.clone().into();
+        drop(gate);
+        assert_eq!(
+            run(&[name, "touch".into(), ready.clone().into_os_string()]),
+            3
+        );
+        assert!(!ready.exists());
+    }
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+
+    #[test]
+    fn an_interrupted_read_retries_with_the_original_exec_deadline() {
+        let (mut reader, writer) = UnixStream::pair().expect("pair");
+        drop(writer);
+        let deadline = Instant::now() + SPAWN_TIMEOUT;
+        let mut first_timeout = None;
+        let confirmed = confirm_exec(deadline, |left, state| {
+            if let Some(first) = first_timeout {
+                assert!(left <= first);
+                reader.set_read_timeout(Some(left))?;
+                reader.read(state)
+            } else {
+                first_timeout = Some(left);
+                Err(io::ErrorKind::Interrupted.into())
+            }
+        });
+        assert!(confirmed.expect("EOF after an interrupted read"));
+    }
+
+    #[test]
+    fn placement_alone_does_not_confirm_exec() {
+        let (reader, _parked) = UnixStream::pair().expect("pair");
+        reader
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .expect("deadline");
+        assert!(
+            ExecProof(reader).confirm().is_err(),
+            "the exec descriptor remains open"
+        );
+    }
+
+    #[test]
+    fn an_explicit_exec_failure_and_exec_eof_are_distinct() {
+        let (reader, mut writer) = UnixStream::pair().expect("pair");
+        writer.write_all(b"f").expect("exec failed");
+        assert!(!ExecProof(reader).confirm().expect("valid phase"));
+        let (reader, writer) = UnixStream::pair().expect("pair");
+        drop(writer);
+        assert!(ExecProof(reader).confirm().expect("closed on exec"));
+    }
+}

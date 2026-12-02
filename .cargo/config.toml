@@ -2,4 +2,4 @@
 # sweeps, claims or writes the account's real scratch. Fixtures that need their own folder set
 # FG_TEST_RUNTIME themselves, which wins over this value.
 [env]
-FG_TEST_RUNTIME = { value = "apps/fast-gate/target/fixture-runtime", relative = true }
+FG_TEST_RUNTIME = { value = "apps/fastgate/target/fixture-runtime", relative = true }

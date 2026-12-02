@@ -1,0 +1,44 @@
+The config: one fastgate.toml per project
+
+fastgate.toml sits at the project root, which is the root of every path in it. fastgate finds it
+by walking up from the current folder.
+
+It names the targets (the checks fastgate can run), the groups, and the ordered [[rule]] list that
+gives each changed path an owner. `project.include` merges more TOML files in path order, and
+fastgate.extra.json beside it is merged over it for options a tool writes. A person's settings
+for one checkout go in fastgate.local.toml, beside both files and ignored by Git.
+
+Precedence, lowest first: built-in defaults, the global config ($FASTGATE_HOME/fastgate.toml), the
+project file and its includes, the extra JSON, the local TOML, FASTGATE_* variables, flags. Every value keeps its
+source: a file with line and column, a variable or a flag.
+
+The machine settings directory comes from --config-dir, FASTGATE_CONFIG_DIR, the local file, the
+project file, or the program's home, in that order. A file that sets config-dir gives a warning.
+The machine reserve still comes from the program's home.
+
+A Rust target declares `runner = "rust"`. `[defaults] rust-runner` defaults to `fastgate`
+(bundled nextest) and also accepts `nextest` (external) and `cargo-test`. Set it in the global
+config to change the default across projects. A project can override it. Both nextest settings
+also use Cargo for doctests when the target takes Cargo's default test selection.
+`fastgate config show` gives the setting and its source.
+
+An unknown key, a wrong type, a missing required key, a bad include, a bad duration, a name that
+refers to nothing, a bad glob and a bad covered-by fail with exit 2 and the place of the bad value,
+in every command that reads the config. `fastgate check` also measures the rules against the files
+git tracks: two targets' owns on one file is an error, and a rule that matches nothing, a rule that
+never wins and a file no rule matches are warnings.
+
+Related:
+  fastgate help selection      how the rules pick targets for a change
+  fastgate help home-folder    where the global config lives
+
+For Go, declare runner = "go". Set cwd to a module or workspace subfolder when needed.
+The packages array accepts Go package patterns and defaults to ["./..."].
+fastgate inventories Go's top-level tests, examples and fuzz targets. Use --filter
+for a substring or --case with the import path, a space and the test name.
+Subtests count towards their parent's result. A selected case needs a passing result.
+The runner keeps Go's vet settings and disables Go's test-result reuse. It trims source
+paths by default to share build artifacts across worktrees. Set trimpath = false to
+keep absolute source paths. A -trimpath flag in target or inherited GOFLAGS takes
+precedence. Set GOCACHE in the target or process environment to choose another build
+cache. Run with --why to see the build cache and trimpath decisions.

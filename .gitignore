@@ -5,7 +5,7 @@
 .env.*
 !/.env.template
 config.local.yaml
-fast-gate.local.toml
+fastgate.local.toml
 
 # rust
 target/

@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate plan --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "The project root, the root of every path in the plan."
+        },
+        "rung": {
+          "enum": [
+            "test",
+            "lint",
+            "format",
+            "typecheck"
+          ],
+          "description": "The gate rung planned: the test targets, or the check units of one rung that follow what the changes select."
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The merge base the changes were counted from, with --changed."
+        },
+        "skipped_untracked": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "With --changed, the untracked paths left out because selection.ignore-untracked matches them; null otherwise."
+        },
+        "outcome": {
+          "enum": [
+            "full-run",
+            "selected",
+            "unowned",
+            "no-target-reached",
+            "all-ignored",
+            "nothing-changed"
+          ],
+          "description": "Which case of selection made the plan."
+        },
+        "run_exit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "enum": [
+            0,
+            3,
+            null
+          ],
+          "description": "The exit code a run takes before any target runs: 0 when every changed path is ignored, 3 when nothing changed. Null when targets run and their results decide."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          },
+          "description": "The targets a run would check, in name order."
+        },
+        "covered": {
+          "type": "array",
+          "description": "Selected targets that do not run, because a target in their covered-by runs.",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/target"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "covered_by"
+                ],
+                "properties": {
+                  "covered_by": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          },
+          "description": "Every changed path with what happened to it."
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "root",
+          "rung",
+          "base",
+          "skipped_untracked",
+          "outcome",
+          "run_exit",
+          "targets",
+          "covered",
+          "paths"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "pattern": {
+      "type": "object",
+      "required": [
+        "glob",
+        "file",
+        "line"
+      ],
+      "properties": {
+        "glob": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": [
+        "index",
+        "glob",
+        "file",
+        "line"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The rule's place in the rule list, from 0: every [[rule]] in file order, then each target's owns."
+        },
+        "glob": {
+          "type": "string",
+          "description": "The rule's glob that matched."
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "reason": {
+      "type": "object",
+      "required": [
+        "path",
+        "kind",
+        "rule",
+        "owner",
+        "via",
+        "pattern"
+      ],
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "reads",
+            "owner",
+            "selects",
+            "unowned",
+            "outside-root",
+            "no-target-reached",
+            "full-run",
+            "unverified-input",
+            "tracked-link-changed",
+            "cargo-graph",
+            "cargo-graph-unavailable",
+            "follows",
+            "tool-config"
+          ]
+        },
+        "rule": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Each reaches step after the owner, ending with the target. For cargo-graph, this contains the reached Cargo package and owner names the changed package when known."
+        },
+        "pattern": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/pattern"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The target's reads glob, for kind reads."
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "name",
+        "rung",
+        "selection",
+        "tier",
+        "last_time",
+        "paths",
+        "reasons"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rung": {
+          "enum": [
+            "lint",
+            "format",
+            "typecheck",
+            "test"
+          ]
+        },
+        "selection": {
+          "enum": [
+            "default",
+            "affected",
+            "opt-in"
+          ]
+        },
+        "tier": {
+          "enum": [
+            "fast",
+            "heavy"
+          ]
+        },
+        "last_time": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "The target's run times over its kept runs that passed or failed, from the home's store; null when it has none.",
+          "required": [
+            "runs",
+            "last_ms",
+            "previous_ms",
+            "p50_ms",
+            "p95_ms"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runs": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "last_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "previous_ms": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "p50_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "p95_ms": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every changed path that reached the target."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        }
+      }
+    },
+    "path": {
+      "type": "object",
+      "required": [
+        "path",
+        "fate",
+        "rule",
+        "owner",
+        "readers",
+        "shadowed"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fate": {
+          "enum": [
+            "owned",
+            "ignored",
+            "unowned",
+            "outside-root"
+          ]
+        },
+        "rule": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rule that took the path."
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "readers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "target",
+              "pattern"
+            ],
+            "properties": {
+              "target": {
+                "type": "string"
+              },
+              "pattern": {
+                "$ref": "#/$defs/pattern"
+              }
+            }
+          }
+        },
+        "shadowed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "description": "Later rules that also match the path but lose to the first."
+        }
+      }
+    }
+  }
+}

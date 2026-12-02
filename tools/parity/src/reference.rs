@@ -1,6 +1,6 @@
 //! Capture a native reference command under a bounded deadline and require its exact exit.
 
-use fast_gate_process::process::capture::{Failed, MAX_OUTPUT, Output, Session};
+use fastgate_process::process::capture::{Failed, MAX_OUTPUT, Output, Session};
 use std::process::Command;
 use std::time::Duration;
 

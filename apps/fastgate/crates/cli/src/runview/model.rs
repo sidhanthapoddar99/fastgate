@@ -1,0 +1,297 @@
+//! One model of a running `fastgate run`: per target its state, the cases done and failed, the
+//! cases it expects, the time spent and the time left; for the whole run the same, and where the
+//! run waits in the machine queue. Every view of a run draws this one model, so two views never
+//! disagree. It only draws: nothing here decides a result, and an estimate never changes what
+//! runs. Every time is passed in, so the estimates are tested on a fake clock.
+
+pub mod human;
+
+use fastgate_status::wait::QueueWait;
+use serde::Serialize;
+use std::time::{Duration, Instant};
+
+/// A target's state as a view shows it. The judged report, not this, says whether it passed. A
+/// reused result is known only from the settled report, so no state here says cached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Queued,
+    Building,
+    Running,
+    Passed,
+    Failed,
+    NotRun,
+}
+
+impl State {
+    pub fn ended(self) -> bool {
+        matches!(self, Self::Passed | Self::Failed | Self::NotRun)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Building => "building",
+            Self::Running => "running",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::NotRun => "not run",
+        }
+    }
+}
+
+/// What a run expects of one target before it starts, from the timings store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Planned {
+    pub name: String,
+    /// The median of its full runs' times; `None` with no history.
+    pub median: Option<Duration>,
+    /// The cases its newest full run judged; `None` with no history.
+    pub cases: Option<usize>,
+}
+
+#[derive(Debug, Clone)]
+struct Target {
+    plan: Planned,
+    state: State,
+    done: usize,
+    failed: usize,
+    started: Option<Instant>,
+    first_case: Option<Instant>,
+    ended: Option<Instant>,
+}
+
+/// The model of one run.
+#[derive(Debug, Clone)]
+pub struct Model {
+    origin: Instant,
+    targets: Vec<Target>,
+    /// The targets run one after another in one lease, as one lane; otherwise each target is a
+    /// lane of its own.
+    serial: bool,
+    /// Where the run waits, and when that was read.
+    queue: Option<(QueueWait, Instant)>,
+}
+
+impl Model {
+    pub fn new(origin: Instant, planned: Vec<Planned>) -> Self {
+        Self {
+            origin,
+            targets: planned
+                .into_iter()
+                .map(|plan| Target {
+                    plan,
+                    state: State::Queued,
+                    done: 0,
+                    failed: 0,
+                    started: None,
+                    first_case: None,
+                    ended: None,
+                })
+                .collect(),
+            serial: false,
+            queue: None,
+        }
+    }
+
+    /// The targets run one after another, so their times add up.
+    pub fn serial(&mut self) {
+        self.serial = true;
+    }
+
+    /// Where the run waits now, or `None` once it holds its lease.
+    pub fn waiting(&mut self, wait: Option<QueueWait>, now: Instant) {
+        self.queue = wait.map(|wait| (wait, now));
+    }
+
+    pub fn start(&mut self, name: &str, now: Instant) {
+        self.queue = None;
+        if let Some(t) = self.target(name) {
+            t.state = State::Building;
+            t.started.get_or_insert(now);
+        }
+    }
+
+    pub fn case(&mut self, name: &str, failed: bool, now: Instant) {
+        self.queue = None;
+        if let Some(t) = self.target(name) {
+            t.started.get_or_insert(now);
+            t.first_case.get_or_insert(now);
+            t.state = State::Running;
+            t.done += 1;
+            t.failed += usize::from(failed);
+        }
+    }
+
+    pub fn end(&mut self, name: &str, state: State, now: Instant) {
+        if let Some(t) = self.target(name) {
+            t.state = state;
+            t.ended.get_or_insert(now);
+        }
+    }
+
+    fn target(&mut self, name: &str) -> Option<&mut Target> {
+        self.targets.iter_mut().find(|t| t.plan.name == name)
+    }
+
+    /// Whether any target has started, so the run no longer waits for the queue.
+    pub fn started(&self) -> bool {
+        self.targets.iter().any(|t| t.started.is_some())
+    }
+
+    /// The time left of target `t`: none once it ended; once cases flow, the cases left times the
+    /// measured rate; before that, its median less the time spent. `None` is unknown: no history,
+    /// or a target already slower than its median with no cases to measure.
+    fn target_left(t: &Target, now: Instant) -> Option<Duration> {
+        if t.state.ended() {
+            return Some(Duration::ZERO);
+        }
+        let Some(started) = t.started else {
+            return t.plan.median;
+        };
+        if let Some(left) = by_rate(t, now) {
+            return Some(left);
+        }
+        let spent = now.saturating_duration_since(started);
+        t.plan
+            .median?
+            .checked_sub(spent)
+            .filter(|left| !left.is_zero())
+    }
+
+    /// The run's time left: its slowest lane, not the sum of every target. Unknown when any
+    /// unfinished target's is.
+    pub fn left(&self, now: Instant) -> Option<Duration> {
+        let mut lefts = self.targets.iter().map(|t| Self::target_left(t, now));
+        if self.serial {
+            lefts.try_fold(Duration::ZERO, |sum, left| Some(sum + left?))
+        } else {
+            lefts.try_fold(Duration::ZERO, |most, left| Some(most.max(left?)))
+        }
+    }
+
+    /// How long until the run may start, while it waits: the queue's estimate less the time since
+    /// it was read. Unknown when the queue could not say, or the estimate has passed.
+    pub fn queue_left(&self, now: Instant) -> Option<Duration> {
+        let (wait, at) = self.queue.as_ref()?;
+        let start = Duration::from_millis(wait.start_ms?);
+        let since = now.saturating_duration_since(*at);
+        if start.is_zero() {
+            return Some(Duration::ZERO);
+        }
+        start.checked_sub(since).filter(|left| !left.is_zero())
+    }
+
+    /// The time until the run ends: any queue wait, then the work left.
+    pub fn finish_in(&self, now: Instant) -> Option<Duration> {
+        let queue = match &self.queue {
+            Some(_) => self.queue_left(now)?,
+            None => Duration::ZERO,
+        };
+        Some(queue + self.left(now)?)
+    }
+
+    pub fn wait(&self) -> Option<&QueueWait> {
+        self.queue.as_ref().map(|(wait, _)| wait)
+    }
+
+    pub fn snapshot(&self, now: Instant) -> Snapshot {
+        let targets: Vec<TargetSnapshot> = self
+            .targets
+            .iter()
+            .map(|t| TargetSnapshot {
+                name: t.plan.name.clone(),
+                state: t.state,
+                done: t.done,
+                failed: t.failed,
+                expected: t.plan.cases,
+                spent_ms: t.started.map_or(0, |started| {
+                    ms(t.ended.unwrap_or(now).saturating_duration_since(started))
+                }),
+                left_ms: Self::target_left(t, now).map(ms),
+            })
+            .collect();
+        Snapshot {
+            spent_ms: ms(now.saturating_duration_since(self.origin)),
+            left_ms: self.left(now).map(ms),
+            finish_ms: self.finish_in(now).map(ms),
+            targets_total: targets.len(),
+            targets_ended: targets.iter().filter(|t| t.state.ended()).count(),
+            cases: Cases {
+                done: targets.iter().map(|t| t.done).sum(),
+                failed: targets.iter().map(|t| t.failed).sum(),
+                expected: targets.iter().map(|t| t.expected).sum(),
+            },
+            queue: self.queue.as_ref().map(|(wait, _)| QueueSnapshot {
+                wait: wait.clone(),
+                start_ms: self.queue_left(now).map(ms),
+            }),
+            targets,
+        }
+    }
+}
+
+/// The time left from the measured rate: from the first case's end, each further case's share of
+/// the time, times the cases left. `None` until two cases have ended, or once more cases ended
+/// than the history expects, because the rate then says nothing about the end.
+fn by_rate(t: &Target, now: Instant) -> Option<Duration> {
+    let total = t.plan.cases?;
+    let first = t.first_case?;
+    if t.done < 2 || t.done >= total {
+        return None;
+    }
+    let measured = u32::try_from(t.done - 1).ok()?;
+    let per_case = now.saturating_duration_since(first) / measured;
+    let left = u32::try_from(total - t.done).unwrap_or(u32::MAX);
+    Some(per_case.saturating_mul(left))
+}
+
+fn ms(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The model at one moment, as `--json`, the log and every view read it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Snapshot {
+    pub spent_ms: u64,
+    /// The work left: `None` is unknown, never 0.
+    pub left_ms: Option<u64>,
+    /// Any queue wait, then the work left.
+    pub finish_ms: Option<u64>,
+    pub targets_total: usize,
+    pub targets_ended: usize,
+    pub cases: Cases,
+    pub queue: Option<QueueSnapshot>,
+    pub targets: Vec<TargetSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Cases {
+    pub done: usize,
+    pub failed: usize,
+    /// The cases the store's newest full runs judged, when every target has one.
+    pub expected: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct QueueSnapshot {
+    #[serde(flatten)]
+    pub wait: QueueWait,
+    /// When the run may start from now; the queue's estimate less the time since it was read.
+    #[serde(rename = "starts_in_ms")]
+    pub start_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TargetSnapshot {
+    pub name: String,
+    pub state: State,
+    pub done: usize,
+    pub failed: usize,
+    pub expected: Option<usize>,
+    pub spent_ms: u64,
+    pub left_ms: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,10 +3,10 @@
 //! only in part, and a sample of tests on either side of the length limit, so a project can judge
 //! the limit before it sets the rule to fail. Writes `target/parity/testcode-studio.md`.
 
-use fast_gate_lint::Finding;
-use fast_gate_parity::studio::Studio;
-use fast_gate_testcode::wait::show;
-use fast_gate_testcode::{Measured, Rule, Wait};
+use fastgate_lint::Finding;
+use fastgate_parity::studio::Studio;
+use fastgate_testcode::wait::show;
+use fastgate_testcode::{Measured, Rule, Wait};
 use testcode::{File, Origin, read_all, write_report};
 
 mod testcode;

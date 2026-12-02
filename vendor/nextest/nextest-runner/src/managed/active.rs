@@ -1,6 +1,6 @@
 //! Admission and retirement of the capture tasks owned by one runner.
 
-use fast_gate_process::process::capture::Failed;
+use fastgate_process::process::capture::Failed;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 

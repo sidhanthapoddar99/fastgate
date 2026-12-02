@@ -1,0 +1,195 @@
+//! The `command` runner: any program, judged by its exit status. Without a report the whole command
+//! is one case, named after the target. With a report, each test in it is a case, and the exit
+//! status is judged beside them, never as a case of its own.
+
+pub mod gradle;
+
+use crate::case::{CaseId, CaseResult, Reported};
+use crate::contract::{
+    Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
+    RunEnd, Runner, ToolObservation,
+};
+use crate::folder::Producer;
+use crate::junit;
+use crate::process::Ended;
+use fastgate_config::RunKind;
+use fastgate_diag::{Diagnostic, codes::run as code};
+
+/// The variable that tells a command where to write its JUnit report.
+pub const JUNIT_ENV: &str = "FASTGATE_JUNIT";
+/// The argument text a command's report path replaces.
+pub const JUNIT_PLACEHOLDER: &str = "{junit}";
+/// The report's name in the target's folder.
+const REPORT: &str = "junit.xml";
+
+/// The command runner for one target.
+pub struct CommandRunner<'a> {
+    pub argv: &'a [String],
+    /// The command writes a JUnit report to the path fastgate gives it.
+    pub junit: bool,
+}
+
+impl<'a> CommandRunner<'a> {
+    pub fn of(kind: &'a RunKind) -> Option<Self> {
+        match kind {
+            RunKind::Command { argv, junit, .. } => Some(Self {
+                argv,
+                junit: *junit,
+            }),
+            RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) | RunKind::Parts(_) => {
+                None
+            }
+        }
+    }
+
+    /// The one case that stands for a command with no report.
+    pub fn whole(target: &str) -> CaseId {
+        CaseId(target.to_owned())
+    }
+}
+
+impl Runner for CommandRunner<'_> {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            grain: Grain::Whole,
+            per_case_timeout: false,
+            database: DatabaseMode::None,
+            filter: false,
+        }
+    }
+
+    fn execute(
+        &self,
+        ctx: &RunCtx<'_>,
+        filter: Option<&Filter>,
+        _phase: &mut crate::session::Phase,
+        sink: &mut dyn ResultSink,
+    ) -> Executed {
+        // A command runs whole or not at all, so a filter must name the target.
+        if let Some(f) = filter
+            && !f.matches(&Self::whole(ctx.target))
+        {
+            let mut miss = Executed::stopped(Diagnostic::error(
+                &code::FILTER_MATCHES_NOTHING,
+                format!(
+                    "target `{}`: {} `{}` does not match it, and a command target runs whole",
+                    ctx.target,
+                    f.flag(),
+                    f.text()
+                ),
+            ));
+            if let Listing::Unknown(d) = miss.inventory {
+                miss.inventory = Listing::Missed(d);
+            }
+            return miss;
+        }
+        let ended = match self.run(ctx, sink) {
+            Ok(end) => end,
+            Err(d) => return Executed::stopped(*d),
+        };
+        Executed {
+            // With a report, the cases come from the report alone.
+            inventory: Listing::Cases(if self.junit {
+                Vec::new()
+            } else {
+                vec![Self::whole(ctx.target)]
+            }),
+            end: Some(ended),
+            faults: Vec::new(),
+            tool: ToolObservation::NotApplicable,
+            prior_attempts: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+}
+
+impl CommandRunner<'_> {
+    /// Runs the command; an error only when it could not be started.
+    fn run(&self, ctx: &RunCtx<'_>, sink: &mut dyn ResultSink) -> fastgate_diag::Result<RunEnd> {
+        let argv = gradle::cold(self.argv);
+        if !self.junit {
+            let ended = ctx
+                .launcher
+                .run(&argv, &[], ctx.case_cap(), &mut |_| true)?;
+            let end = whole_end(ctx.target, &ended);
+            for r in end.report.rows().unwrap_or_default() {
+                sink.case(r.clone());
+            }
+            return Ok(end);
+        }
+        // A fresh path in the target's own folder: no other run reads or writes it, and fastgate
+        // never removes a file it did not name.
+        let producer = Producer::create(ctx.scratch, ctx.launcher)?;
+        let path = producer.folder.path().join(REPORT);
+        let shown = path.to_string_lossy().into_owned();
+        let argv: Vec<String> = argv
+            .iter()
+            .map(|a| a.replace(JUNIT_PLACEHOLDER, &shown))
+            .collect();
+        let env = [(JUNIT_ENV.to_owned(), shown.clone())];
+        let ended = ctx
+            .launcher
+            .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
+        let frozen = ctx.launcher.freeze();
+        let kept = frozen.map_err(|d| d.cause).and_then(|_| {
+            junit::read_copy(
+                &producer.folder,
+                REPORT,
+                ctx.folder,
+                "report.json",
+                junit::CaseNames::NumberDuplicates,
+                &|xml| ctx.launcher.redact(xml),
+            )
+        });
+        let report = match kept {
+            Ok(Some(rows)) => Report::Read(rows),
+            Ok(None) => Report::Missing,
+            Err(why) => {
+                Report::Unreadable(format!("the report {shown} is not a JUnit report: {why}"))
+            }
+        };
+        for c in report.rows().unwrap_or_default() {
+            // A command's report is the only place its failures are told, so each goes to the
+            // log the failure view points at.
+            if !matches!(c.reported, Reported::Passed | Reported::Skipped) {
+                ctx.launcher.note(&c.log_block());
+            }
+            sink.case(c.clone());
+        }
+        Ok(RunEnd {
+            exit: ended.exit,
+            killed: ended.killed,
+            report,
+            // Any exit code may mean a failed case, but a signal fastgate did not send means
+            // the command did not end on its own.
+            crashed: ended.exit.is_none() && !ended.killed,
+            no_cases: false,
+        })
+    }
+}
+
+/// How a command with no report ended: one case named `id`, its own time, its exit status as its
+/// result, a signal's included.
+pub fn whole_end(id: &str, ended: &Ended) -> RunEnd {
+    let reported = match (ended.killed, ended.exit) {
+        (true, _) => Reported::TimedOut,
+        (false, Some(0)) => Reported::Passed,
+        _ => Reported::Failed,
+    };
+    let mut whole = CaseResult::new(CaseId(id.to_owned()), reported, Some(ended.wall));
+    whole.whole = true;
+    if reported != Reported::Passed {
+        whole.message = Some(match ended.exit {
+            Some(c) => format!("the command exited {c}"),
+            None if ended.killed => "the command was stopped at its time cap".to_owned(),
+            None => "the command was killed by a signal".to_owned(),
+        });
+    }
+    RunEnd {
+        exit: ended.exit,
+        killed: ended.killed,
+        report: Report::Read(vec![whole]),
+        crashed: ended.exit.is_none() && !ended.killed,
+        no_cases: false,
+    }
+}

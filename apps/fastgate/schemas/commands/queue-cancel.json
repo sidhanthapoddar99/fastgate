@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate queue cancel --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "cancel": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "run",
+              "state",
+              "reached"
+            ],
+            "properties": {
+              "run": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "waiting",
+                  "running"
+                ]
+              },
+              "reached": {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "waiter",
+                      "before-launch",
+                      "scope",
+                      "group",
+                      "ended"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "leader": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

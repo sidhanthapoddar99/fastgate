@@ -5,6 +5,8 @@ import { fixtureCheckout, fixtureEnv } from "./fixture-env";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
+const OLD_PIN_NAME = "fast-gate";
+const LEGACY_PROJECT_FILE = "fast-gate.toml";
 const key = process.env.FG_GATE_TEST_PIN;
 const staged = process.env.FG_GATE_TEST_BINARY;
 const live = key && staged ? test : test.skip;
@@ -130,7 +132,7 @@ live("the Cargo test boundary drops lease identity inside the same scope", async
       root, "bash", "-ec",
       'source scripts/gate/_queue.sh; FG_GATE_ROUTE=queued; export PATH="$1:$PATH"; ' +
       '[[ -n $FASTGATE_LEASE && -n $FG_CTL_QUEUE_SESSION ]]; ' +
-      'cat /proc/self/cgroup; fg_gate_rust_test fast-gate',
+      'cat /proc/self/cgroup; fg_gate_rust_test fastgate',
       "fixture", fixture,
     );
     expect(result, result.out + result.err).toHaveProperty("code", 0);
@@ -172,8 +174,11 @@ async function runOverlap(cpu: number, memory: number, bothFit: boolean) {
   try {
     await mkdir(a);
     await git(a, "init", "-q", "-b", "main");
-    await writeFile(join(a, "fast-gate.toml"), `[share]\ncpu = "${cpu}"\nmemory = "${memory}MiB"\n`);
-    await git(a, "add", "--", "fast-gate.toml");
+    const version = await launch([binary, "--version"], a);
+    expect(version.code, version.err).toBe(0);
+    const projectFile = version.out.startsWith(`${OLD_PIN_NAME} `) ? LEGACY_PROJECT_FILE : "fastgate.toml";
+    await writeFile(join(a, projectFile), `[share]\ncpu = "${cpu}"\nmemory = "${memory}MiB"\n`);
+    await git(a, "add", "--", projectFile);
     await git(a, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
     await git(a, "worktree", "add", "--detach", b);
     const hold = (cwd: string, ready: string) => trial(

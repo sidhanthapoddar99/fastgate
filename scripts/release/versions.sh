@@ -43,7 +43,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 #   The paths default to the folder of the first manifest; a tag: part names its own.
 # Empty: the repo has no version yet, and the step sets none.
 VERSION_PARTS=(
-  "fast-gate apps/fast-gate/Cargo.toml"
+  "fastgate apps/fastgate/Cargo.toml"
 )
 # [ADAPT] PATH_LOCKS — Cargo packages outside every part's workspace whose Cargo.lock records a
 # part's crates through path dependencies. A raised version moves them too, because a locked build

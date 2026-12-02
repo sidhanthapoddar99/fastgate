@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ctl — fast-gate control plane. Drop at repo root (chmod +x, no extension — it's the public API).
+# ctl — fastgate control plane. Drop at repo root (chmod +x, no extension — it's the public API).
 #
 # A THIN ROUTER. It sources scripts/common/_lib.sh, dispatches each subcommand to its worker
 # (scripts/<group>/<name>.sh).
@@ -39,7 +39,7 @@ ctl_help() {
   row "stop [--dry-run]"                "stop owned host processes, then project containers; keep data"
   printf '\n%sTest%s\n' "$C_B" "$C_RESET"
   row "test [app…]"                     "run test suites under the TESTING settings of .env"
-  row "parity [filter]"                 "fast-gate's selection against Studio's own targets.sh (tools/parity)"
+  row "parity [filter]"                 "fastgate's selection against Studio's own targets.sh (tools/parity)"
   printf '\n%sGates%s (the ladder — a repo without CI runs it here; with CI, CI runs it)\n' "$C_B" "$C_RESET"
   row "gate [--changed] [--dry-run]"    "the default: the listed rungs and targets the uncommitted changes reach; check always runs"
   row "gate --delta <base> [--dry-run]" "the same for the changes since a branch, a commit or a date-time (YYYY-MM-DD [HH:MM])"
@@ -55,7 +55,7 @@ ctl_help() {
   row "gate check"                      "the repo contract  (= ctl check)"
   row "gate build"                      "every image and bundle  (= ctl build)"
   row "gate e2e"                        "the browser suite on a throwaway stack  (= ctl test e2e)"
-  row "gate-queue <verb>"                 "run a heavy command with the local fast-gate pin or the legacy lid"
+  row "gate-queue <verb>"                 "run a heavy command with the local fastgate pin or the legacy lid"
   row "gate clones [--all] [--max N]"   "by name · copy-pasted code (jscpd) — never in the ladder"
   row "gate fuzz [--time S]"            "by name · hypothesis · fast-check · cargo fuzz"
   row "gate perf"                       "by name · pytest-benchmark · k6 · cargo bench → logs/perf/"

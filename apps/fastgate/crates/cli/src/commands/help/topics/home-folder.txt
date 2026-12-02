@@ -1,0 +1,28 @@
+The home: ~/.fastgate
+
+One folder per machine that every fastgate process shares. FASTGATE_HOME moves it, and must be an
+absolute path: an empty value, a relative one and one starting with an unexpanded `~` are errors,
+because each would split the shared state. It is created on first use, readable by its owner only.
+
+VERSION holds two numbers: the format the home was written in, and the oldest format that can still
+use it. A newer fastgate raises the first when it opens the home. The second stays 1: a breaking
+change never alters an existing file or folder, but uses new names beside the old, such as
+store-v3.sqlite, so every older fastgate keeps working with what it knows. A fastgate refuses only
+a home whose second number is newer than it.
+
+{HOME_LAYOUT}
+Each entry has one owner crate, named in parentheses, and only it writes there. Files are written to a
+temporary name, flushed, then renamed, so a reader never sees half a file. A project's ID is
+`project.id`, else one derived from the repository's git common folder, so every worktree of a repo
+shares it. Cargo build folders stay beside each checkout. The Go runner shares its trimmed build
+cache at cache/<project>/go in this home.
+
+Repairs. fastgate never deletes state and never advises it. `fastgate home status` lists what is
+wrong as warnings and still describes the rest. To keep working while you look into a problem, point
+FASTGATE_HOME at a fresh folder. A lost or broken VERSION is repaired by restoring the two numbers
+the home was written in. An entry of the wrong kind, or a link below the home, is moved aside. A
+home other users can reach is closed with chmod -R go-rwx. A project folder records its project in
+.project-id; two projects that claim one folder need their own project.id.
+
+Related:
+  fastgate home status    where the home is and what it holds

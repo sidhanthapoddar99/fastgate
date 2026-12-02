@@ -1,0 +1,379 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate help --json",
+  "$defs": {
+    "flag": {
+      "type": "object",
+      "required": [
+        "name",
+        "long",
+        "short",
+        "value_name",
+        "takes_value",
+        "help",
+        "default",
+        "values",
+        "required",
+        "repeatable"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "long": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "short": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "takes_value": {
+          "type": "boolean"
+        },
+        "help": {
+          "type": "string",
+          "minLength": 1
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "repeatable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "example": {
+      "type": "object",
+      "required": [
+        "run",
+        "does"
+      ],
+      "properties": {
+        "run": {
+          "type": "string",
+          "pattern": "^fastgate( |$)"
+        },
+        "does": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "failing": {
+      "type": "object",
+      "required": [
+        "run",
+        "does"
+      ],
+      "properties": {
+        "run": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*=[^ ]* )*fastgate( |$)"
+        },
+        "does": {
+          "type": "string",
+          "pattern": "^Exit [0-9]+: "
+        }
+      }
+    },
+    "env_var": {
+      "type": "object",
+      "required": [
+        "name",
+        "meaning",
+        "default"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^(FASTGATE_[A-Z0-9_]+|XDG_RUNTIME_DIR)$",
+          "description": "A variable fastgate reads or sets: its own, or the one standard variable that places the machine queue"
+        },
+        "meaning": {
+          "type": "string",
+          "minLength": 1
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "path",
+        "group",
+        "summary",
+        "description",
+        "usage",
+        "examples",
+        "failing",
+        "related",
+        "environment",
+        "exit_codes",
+        "flags",
+        "arguments",
+        "subcommands",
+        "has_schema"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group": {
+          "enum": [
+            "start",
+            "results",
+            "lint",
+            "setup",
+            "reference",
+            null
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "usage": {
+          "type": "string"
+        },
+        "examples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/example"
+          }
+        },
+        "failing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/failing"
+          }
+        },
+        "related": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "environment": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/env_var"
+          }
+        },
+        "exit_codes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "meaning"
+            ],
+            "properties": {
+              "code": {
+                "type": "integer"
+              },
+              "meaning": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag"
+          }
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag"
+          }
+        },
+        "subcommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "has_schema": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "catalog": {
+          "type": "object",
+          "required": [
+            "program",
+            "version",
+            "exit_codes",
+            "global_flags",
+            "root_flags",
+            "environment",
+            "commands",
+            "topics"
+          ],
+          "properties": {
+            "program": {
+              "const": "fastgate"
+            },
+            "version": {
+              "type": "string"
+            },
+            "exit_codes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "name",
+                  "meaning"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "meaning": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "global_flags": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/flag"
+              }
+            },
+            "root_flags": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/flag"
+              }
+            },
+            "environment": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/env_var"
+              }
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/entry"
+              }
+            },
+            "topics": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "summary"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "topic": {
+          "type": "object",
+          "required": [
+            "name",
+            "summary",
+            "body"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "entry": {
+          "$ref": "#/$defs/entry"
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "required": [
+              "catalog"
+            ]
+          },
+          {
+            "required": [
+              "topic"
+            ]
+          },
+          {
+            "required": [
+              "entry"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+//! Codes for the select area: `FG4000` to `FG4999`. Add each new code to `ALL`.
+//!
+//! Config errors exit 2, because each is fixed by an edit to the selection rules. The `FG401x` codes
+//! are the warnings `fastgate check` gives when the rules are measured against the tracked files.
+//! `FG4020` and up are plans that cannot be checked, which exit 3.
+
+use crate::{Code, ExitClass};
+
+pub const BAD_GLOB: Code = Code {
+    id: "FG4001",
+    exit: ExitClass::Usage,
+    title: "a glob is not valid",
+    explain: "Every glob in `paths`, `except`, `reads` and `selection.ignore-untracked` is compiled with \
+`/` as a literal separator: `*` and `?` stay inside one folder, and `**` must be a whole path component, \
+as in `apps/**` or `**/README.md`. A glob is relative to the project root, so it cannot start with `/` or \
+`./` or hold a `..` component, because such a glob never matches a changed path. A shell `case` star \
+crosses folders; port `docker/compose*.yaml` as `docker/compose*.yaml` and `docker/compose*/**/*.yaml` \
+when both were meant.",
+    next: Some("fastgate help selection"),
+};
+
+pub const UNKNOWN_NAME: Code = Code {
+    id: "FG4002",
+    exit: ExitClass::Usage,
+    title: "a name refers to no target or group",
+    explain: "A name in a rule's `owner`, or in `reaches`, `selects` or `covered-by`, must be a declared \
+`[target.<name>]` or `[group.<name>]`, or `@default`, which stands for every default target. A name that \
+refers to nothing would drop the targets it was meant to reach. The message lists the names declared.",
+    next: Some("fastgate help selection"),
+};
+
+pub const NAME_CLASH: Code = Code {
+    id: "FG4003",
+    exit: ExitClass::Usage,
+    title: "a name is both a target and a group, or is reserved",
+    explain: "A target and a group share one namespace, because `owner` and `reaches` name either kind. \
+`@default` is reserved for every default target. Rename one of the two.",
+    next: Some("fastgate help selection"),
+};
+
+pub const BAD_COVER: Code = Code {
+    id: "FG4004",
+    exit: ExitClass::Usage,
+    title: "a `covered-by` entry is not a target that can cover this one",
+    explain: "`covered-by` names other targets whose run does this target's work too. Each name must be \
+a target, not a group or `@default`, and not the target itself. The covering relation cannot loop, \
+because then no target in the loop could be judged covered.",
+    next: Some("fastgate help selection"),
+};
+
+pub const OWNS_OVERLAP: Code = Code {
+    id: "FG4005",
+    exit: ExitClass::Usage,
+    title: "two targets' `owns` match one path",
+    explain: "A target's `owns` becomes a rule after every explicit `[[rule]]`, in target-name order. When \
+two of those rules match one path, the order between them was never written down, so fastgate cannot \
+know which owner is meant. Narrow one `owns`, or write an explicit `[[rule]]` for the path, which comes \
+first.",
+    next: Some("fastgate help selection"),
+};
+
+pub const GROUP_IN_SELECTS: Code = Code {
+    id: "FG4006",
+    exit: ExitClass::Usage,
+    title: "a `selects` list names a group with work in it",
+    explain: "`selects` picks targets directly and does not follow them, so a group named there adds \
+no target, and every target the group reaches would be dropped without a word. Only an empty group, \
+a marker such as `reaches = []`, may stand in a `selects` list. Name the group's targets instead, or \
+make the selecting group `reaches` the group.",
+    next: Some("fastgate help selection"),
+};
+
+pub const RULE_MATCHES_NOTHING: Code = Code {
+    id: "FG4010",
+    exit: ExitClass::Usage,
+    title: "a rule matches no tracked file",
+    explain: "No file git tracks under the project root matches the rule. The rule may be stale, after a \
+move or a deletion, or its glob may be wrong, such as `*` where `**` was meant. A rule kept for files not \
+yet written is fine; the warning never changes the exit code.",
+    next: Some("fastgate help selection"),
+};
+
+pub const RULE_NEVER_WINS: Code = Code {
+    id: "FG4011",
+    exit: ExitClass::Usage,
+    title: "a rule matches tracked files but never wins",
+    explain: "Rules are tried in order and the first match takes a path. Every tracked file this rule \
+matches is taken by an earlier rule, so the rule decides nothing today. Move it above the rule that takes \
+its files, or delete it. The notes name the earlier rule for an example file.",
+    next: Some("fastgate help selection"),
+};
+
+pub const FILE_UNOWNED: Code = Code {
+    id: "FG4012",
+    exit: ExitClass::Usage,
+    title: "a tracked file matches no rule",
+    explain: "A change to a path no rule matches runs every default target, because a guess would be \
+worse than a full run. Give the file an owner, or an `ignore = true` rule when no check reads it.",
+    next: Some("fastgate help selection"),
+};
+
+pub const OWNER_REACHES_NOTHING: Code = Code {
+    id: "FG4013",
+    exit: ExitClass::Usage,
+    title: "an owner reaches no target a change can select",
+    explain: "A rule gives its paths an owner, and following that owner's `reaches` and `selects` finds \
+no default or affected target. A change to any of those paths therefore runs every default target, \
+because a path meant to select something that selects nothing means the rules are wrong. Point the \
+owner at the targets that check its paths, or make the rule `ignore = true` when none does.",
+    next: Some("fastgate help selection"),
+};
+
+pub const READS_MATCHES_NOTHING: Code = Code {
+    id: "FG4014",
+    exit: ExitClass::Usage,
+    title: "a `reads` glob matches no tracked file",
+    explain: "A target's `reads` select it whenever a matching path changes. No file git tracks under \
+the project root matches this glob, so no change can select the target through it: the file may have \
+moved or been deleted, or the glob may be wrong. A glob kept for a file not yet written is fine; the \
+warning never changes the exit code.",
+    next: Some("fastgate help selection"),
+};
+
+pub const NO_DEFAULT_TARGETS: Code = Code {
+    id: "FG4020",
+    exit: ExitClass::CouldNotRun,
+    title: "the plan must run every default target, and there is none",
+    explain: "A full run, a path no rule places, a path outside the project root, and a change the \
+rules reach no target from all run every default target, because a guess would be worse than a full \
+run. The config marks no target `selection = \"default\"`, so that run would check nothing, and a check \
+that could not run never passes. Mark the targets a full run needs as default.",
+    next: Some("fastgate help selection"),
+};
+
+pub const EXCLUDED_CHECK_TRIGGER: Code = Code {
+    id: "FG4021",
+    exit: ExitClass::CouldNotRun,
+    title: "an owner exception kept a check unit out of the plan",
+    explain: "A changed path matched an earlier owner rule that would reach a unit of this rung, but \
+the rule's exception excluded the path. That unit is neither selected nor covered. Check the \
+exception and the rung's follows list.",
+    next: Some("fastgate help selection"),
+};
+
+pub const ALL: &[&Code] = &[
+    &BAD_GLOB,
+    &UNKNOWN_NAME,
+    &NAME_CLASH,
+    &BAD_COVER,
+    &OWNS_OVERLAP,
+    &GROUP_IN_SELECTS,
+    &RULE_MATCHES_NOTHING,
+    &RULE_NEVER_WINS,
+    &FILE_UNOWNED,
+    &OWNER_REACHES_NOTHING,
+    &READS_MATCHES_NOTHING,
+    &NO_DEFAULT_TARGETS,
+    &EXCLUDED_CHECK_TRIGGER,
+];

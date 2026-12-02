@@ -126,16 +126,16 @@ fg_gate_cache_binary() {
 fg_gate_rust_test() {
   local -a child=() runner=()
   local binary prefix
-  if [[ $1 == fast-gate && $FG_GATE_ROUTE == queued ]]; then
+  if [[ $1 == fastgate && $FG_GATE_ROUTE == queued ]]; then
     child=(env -u FASTGATE_LEASE -u FASTGATE_LEASE_THREADS -u FASTGATE_LEASE_MEMORY
       -u FASTGATE_LEASE_SLOTS -u FG_CTL_QUEUE_SESSION)
   fi
-  if [[ $1 == fast-gate ]] && fg_gate_cache_requested; then
+  if [[ $1 == fastgate ]] && fg_gate_cache_requested; then
     if binary=$(fg_gate_cache_binary) &&
-       prefix=$(jq -cn --arg binary "$binary" '[$binary, "__ctl-test-cache", "fast-gate", "--"]'); then
+       prefix=$(jq -cn --arg binary "$binary" '[$binary, "__ctl-test-cache", "fastgate", "--"]'); then
       runner=(--config "target.\"cfg(all())\".runner=$prefix")
     else
-      warn "fast-gate results cache unavailable for this run. Running cargo test."
+      warn "fastgate results cache unavailable for this run. Running cargo test."
     fi
   fi
   "${child[@]}" cargo "${runner[@]}" test

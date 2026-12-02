@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Validate the local pin before handing it any branch work.
 
+OLD_PIN_NAME=fast-gate
+
 fg_queue_private_dir() {
   [[ -d $1 && -O $1 && ! -L $1 && $(stat -c %a -- "$1") == 700 ]]
 }
@@ -33,7 +35,7 @@ fg_queue_open_lock() {
 }
 
 fg_queue_pin() {
-  local key=$1 directory version commit digest extra observed
+  local key=$1 directory version commit digest extra observed reported name
   [[ $key =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{40}$ ]] || return 1
   directory="$FG_QUEUE_STATE/pins/$key"
   fg_queue_private_dir "$directory" && fg_queue_file "$directory/binary" &&
@@ -42,15 +44,21 @@ fg_queue_pin() {
   [[ "$version-$commit" == "$key" && $digest =~ ^[0-9a-f]{64}$ && -z $extra ]] || return 1
   observed=$(sha256sum -- "$directory/binary") || return 1
   [[ ${observed%% *} == "$digest" ]] || return 1
-  [[ $(timeout 5s "$directory/binary" --version) == "fast-gate $version" ]] || return 1
+  reported=$(timeout 5s "$directory/binary" --version) || return 1
+  case "$reported" in
+    "fastgate $version") name=fastgate ;;
+    "$OLD_PIN_NAME $version") name=$OLD_PIN_NAME ;;
+    *) return 1 ;;
+  esac
   FG_QUEUE_BINARY="$directory/binary"
   FG_QUEUE_PIN_COMMIT="$commit"
+  FG_QUEUE_PIN_NAME="$name"
 }
 
 fg_queue_pin_has_test_cache() {
-  # Tracing the observe test binary interferes with its own tracer. Require
-  # the landed adapter that knows to run this binary natively.
-  git -C "$1" merge-base --is-ancestor bf0ec96dc34e7ea2d48653e011fddbcbcbc0b8b4 "$FG_QUEUE_PIN_COMMIT" 2>/dev/null
+  # Older adapters key the tracing exceptions on the old package and binary names.
+  [[ $FG_QUEUE_PIN_NAME == fastgate ]] &&
+    git -C "$1" merge-base --is-ancestor bf0ec96dc34e7ea2d48653e011fddbcbcbc0b8b4 "$FG_QUEUE_PIN_COMMIT" 2>/dev/null
 }
 
 fg_queue_profile() {

@@ -1,11 +1,11 @@
-# fast-gate
+# fastgate
 
-fast-gate selects checks from Git changes and runs them under a shared machine
-queue on Linux. Projects configure their targets in `fast-gate.toml`.
+fastgate selects checks from Git changes and runs them under a shared machine
+queue on Linux. Projects configure their targets in `fastgate.toml`.
 
-The CLI is in active development. Use `fast-gate --help` to list commands.
-Use `fast-gate plan` to see which targets would run.
-Use `fast-gate gate` to run lint, typecheck, tests and config checks under one
+The CLI is in active development. Use `fastgate --help` to list commands.
+Use `fastgate plan` to see which targets would run.
+Use `fastgate gate` to run lint, typecheck, tests and config checks under one
 machine grant. The default checks uncommitted changes. Pass `--delta <ref>` to
 check changes since a Git merge base, or `--all` for all default and affected
 targets. A failed rung stops the ladder. A rung that could not run leaves the
@@ -16,21 +16,21 @@ and typecheck verdict reuse, or `--json` for the result of each rung.
 
 - Rust targets use nextest by default and can also use `cargo test`.
 - A command target runs the project's test command and checks its exit code or JUnit report. Go and C/C++ use this route.
-- `fast-gate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fast-gate typecheck` runs tsc, mypy and ty. Python projects opt in to ty with `runner = "ty"` and an exact `version` (for example, `"1.0.0"`). Use `root` and `paths` for the Python sources, `reads` or `follows` for Git selection, and `ty.toml` or `[tool.ty]` in `pyproject.toml` for native options.
+- `fastgate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fastgate typecheck` runs tsc, mypy and ty. Python projects opt in to ty with `runner = "ty"` and an exact `version` (for example, `"1.0.0"`). Use `root` and `paths` for the Python sources, `reads` or `follows` for Git selection, and `ty.toml` or `[tool.ty]` in `pyproject.toml` for native options.
 - This repository's `ctl gate lint` runs rustfmt and Clippy. Its typecheck rung runs `cargo check`.
-- `fast-gate lint-tests` checks test code in Rust, Python, TypeScript and JavaScript.
+- `fastgate lint-tests` checks test code in Rust, Python, TypeScript and JavaScript.
 
 ## Features
 
 - Several targets can share a preparation step. Parallel jobs can share
-  declared prepare outputs after `fast-gate audit --prepare` verifies the producer.
+  declared prepare outputs after `fastgate audit --prepare` verifies the producer.
 - Command targets can request a CPU width with `threads`. The grant sets
   the tool defaults.
 - Runs report a verdict and the next action when available.
-  `fast-gate run --events` streams JSON Lines with the first reported failure
-  and final summary when available. `fast-gate why TARGET` explains selection.
+  `fastgate run --events` streams JSON Lines with the first reported failure
+  and final summary when available. `fastgate why TARGET` explains selection.
   Add `--run ID` to read the evidence retained for a run.
-- Fast-gate names a job's own hard memory cap when it verifies a cap hit.
+- Fastgate names a job's own hard memory cap when it verifies a cap hit.
   This includes kills that also take down the launcher.
 - Queue recovery releases abandoned charges when it can prove the work retired or the launch could never start.
 
@@ -44,7 +44,7 @@ and typecheck verdict reuse, or `--json` for the result of each rung.
 ## Quick start with ctl
 
 - `ctl worktree create <name>` — puts branch `<name>` in a warm slot, `.worktrees/slot-<n>`, and prints that path; work there
-- `ctl test fast-gate` — the program's test suite
+- `ctl test fastgate` — the program's test suite
 - `ctl gate` — the ladder over what the uncommitted changes reach (`--delta <base>` once work is committed); green here is the only definition of green
 - `ctl merge <branch>` — land a branch: set the version, run one gate on the merged tree, fast-forward the default branch
 - `ctl worktree remove <name>` — frees the slot once the branch is merged
@@ -62,7 +62,7 @@ and typecheck verdict reuse, or `--json` for the result of each rung.
 
 ## Manual, without ctl
 
-See the [program README](apps/fast-gate/README.md) for the Cargo build and test commands.
+See the [program README](apps/fastgate/README.md) for the Cargo build and test commands.
 
 Rust targets use bundled nextest by default on native Linux. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. The bundled runner falls back to external nextest when it can confirm a startup refusal before any case executes.
 
@@ -85,7 +85,7 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 
 ## Documentation
 
-`fast-gate help` describes the commands. `fast-gate schema` lists the available JSON schemas. The maintainer's local `docs/` tracker holds the plans and reviews.
+`fastgate help` describes the commands. `fastgate schema` lists the available JSON schemas. The maintainer's local `docs/` tracker holds the plans and reviews.
 
 ### Command CPU width
 
@@ -119,20 +119,20 @@ their own memory budgets.
 
 ### Cache and run retention
 
-`fast-gate cache status` lists stored pass, trace and run bytes by project.
+`fastgate cache status` lists stored pass, trace and run bytes by project.
 It gives the reason and time of each target or warm tool disable. Add `--json`
 for a structured report. After investigating a mismatch, run
-`fast-gate cache enable NAME` from the project, or pass `--project ID`.
+`fastgate cache enable NAME` from the project, or pass `--project ID`.
 Use `target:NAME`, `tool:NAME` or the exact selector from status when needed.
 An older target marker may show only its hash.
 
-`fast-gate cache prune` previews what can be removed. Add `--apply` to
+`fastgate cache prune` previews what can be removed. Add `--apply` to
 remove those entries. By default it covers every project in the home.
-A completed `fast-gate run` with selected work gives retention a 75 ms
+A completed `fastgate run` with selected work gives retention a 75 ms
 budget for its project, at most once an hour. Run `cache prune --apply`
 for a full sweep. Pruning keeps disable markers and skips active run folders.
 
-Set the limits in `config.toml` in the fast-gate home. These are the defaults.
+Set the limits in `fastgate.toml` in the fastgate home. These are the defaults.
 
 ```toml
 [cache]
@@ -159,7 +159,9 @@ pass cannot be reused, and during sealed recording. Generated values such
 as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
 a per-run value cannot reuse a saved pass.
 
-For fast-gate's own CTL suite, `TEST_RESULTS_CACHE=1 ./ctl test fast-gate`
+CTL accepts the current executable and old staged pins during the rename. Both use the same state, locks and queue ownership records. The old pin runs the renamed test suite through plain Cargo because its trace exclusions use the earlier package and test binary names.
+
+For fastgate's own CTL suite, `TEST_RESULTS_CACHE=1 ./ctl test fastgate`
 opts into reuse with a compatible queue pin. On a cache miss, the runner uses
 recent hit rates and wall times to decide whether to trace each binary.
 After five such bypasses it retries the trace on the next miss. A native run
@@ -182,15 +184,15 @@ verdict disagrees. Use `--no-cache` to run every selected unit fresh.
 
 Lint and formatter units always run fresh.
 
-Units run one at a time. Fast-gate dispatches units with recorded timing history
+Units run one at a time. Fastgate dispatches units with recorded timing history
 in descending p95 order. Units without history keep their places in the
 selection order.
 
 ### Warm tools
 
-`fast-gate run --verify-warm-tools TARGET` compares a direct Gradle command or a
+`fastgate run --verify-warm-tools TARGET` compares a direct Gradle command or a
 single-file `python -I -m pytest` command with a warm execution.
-`fast-gate typecheck --json --verify-warm-tools TARGET` compares one whole mypy
+`fastgate typecheck --json --verify-warm-tools TARGET` compares one whole mypy
 unit with dmypy from the same Python installation.
 Pytest preloads itself. A target can also set `FASTGATE_PYTEST_PRELOAD` to a
 space-separated list of installed modules it uses.
@@ -205,7 +207,7 @@ warm check supply the verdict. The target needs `cache-inputs = "declared"`
 with complete input selection rules. After three cold and warm passes on the
 same input evidence in one live scope, later runs can take the warm pass.
 Warm passes apply to whole commands without a case budget and to eligible
-mypy units outside an enclosing queue lease. For mypy, fast-gate also verifies
+mypy units outside an enclosing queue lease. For mypy, fastgate also verifies
 the native input receipt from the cold check and declines units with plugins
 it cannot track.
 
@@ -218,12 +220,12 @@ warm verdicts. Warm verdicts are excluded from the ordinary results cache.
 
 ## Lock files
 
-`apps/fast-gate/Cargo.lock` is committed, because the program is a binary and its builds must be repeatable.
+`apps/fastgate/Cargo.lock` is committed, because the program is a binary and its builds must be repeatable.
 
 ## Layout
 
 ```
-apps/      fast-gate/  the program and its Cargo workspace
+apps/      fastgate/  the program and its Cargo workspace
 scripts/   ctl workers
 data/      DATA_DIR: runtime data. gitignored
 logs/      LOGS_DIR: logs, process records, backups. gitignored

@@ -1,25 +1,25 @@
-//! Lint and typecheck selection parity: fast-gate's check rungs against Studio's own
+//! Lint and typecheck selection parity: fastgate's check rungs against Studio's own
 //! `check_select`, as `ctl gate lint --changed` and `ctl gate typecheck --changed` run it.
 //!
-//! Each of Studio's CHECK_UNITS lines becomes a fast-gate check unit of its rung that `follows` the
+//! Each of Studio's CHECK_UNITS lines becomes a fastgate check unit of its rung that `follows` the
 //! test targets Studio's `check_target` maps to the unit's target, the mapping written out below,
 //! plus Studio's two additions in its checks mode, in [`ADDED`]. Both sides then answer the same
 //! cases: one changed file per owner, mixed pairs of them, a path no rule owns, and the full run. A
 //! deliberately wrong mapping must make a case differ, so the comparison is known to see one.
 //!
-//! A unit Studio checks and fast-gate does not always fails. Two kinds of extra unit are explained:
+//! A unit Studio checks and fastgate does not always fails. Two kinds of extra unit are explained:
 //! - When the changes reach Jacquard's web code but none of the targets that also rebuild its Rust
-//!   crates, Studio checks only Jacquard's `js` units. fast-gate has no such rule, so it checks
+//!   crates, Studio checks only Jacquard's `js` units. fastgate has no such rule, so it checks
 //!   every Jacquard unit, a superset. It is taken from Studio's own answer: Jacquard `js` units and
 //!   no Jacquard `rs` unit.
 //! - A unit whose selected test targets are all ones Studio's test selection did not pick. The test
 //!   parity checks must explain each of those targets, so the unit follows an explained extra.
 
-use fast_gate_diag::Location;
-use fast_gate_parity::oracle::{run_cases, run_checks};
-use fast_gate_parity::side::load;
-use fast_gate_parity::studio::Studio;
-use fast_gate_select::{
+use fastgate_diag::Location;
+use fastgate_parity::oracle::{run_cases, run_checks};
+use fastgate_parity::side::load;
+use fastgate_parity::studio::Studio;
+use fastgate_select::{
     Changes, Compiled, Fate, Name, Pattern, Plan, Rung, SelectionKind, Target, Why, for_rung, full,
     reach::reach, select,
 };
@@ -144,12 +144,12 @@ fn cases(base: &Compiled, tracked: &[String]) -> Vec<Vec<String>> {
     let singles: Vec<String> = by_owner.into_values().collect();
     let mut out: Vec<Vec<String>> = singles.iter().map(|p| vec![p.clone()]).collect();
     out.extend(singles.windows(2).map(|w| w.to_vec()));
-    out.push(vec!["fast-gate-parity/no-owner.txt".to_owned()]);
+    out.push(vec!["fastgate-parity/no-owner.txt".to_owned()]);
     out.push(Vec::new());
     out
 }
 
-/// What fast-gate answered for one case: the rung's units, the test targets its test plan runs,
+/// What fastgate answered for one case: the rung's units, the test targets its test plan runs,
 /// and that plan.
 struct Answered {
     units: BTreeSet<String>,
@@ -158,7 +158,7 @@ struct Answered {
     checks: Plan,
 }
 
-fn fast_gate(compiled: &Compiled, rung: Rung, case: &[String]) -> Answered {
+fn fastgate(compiled: &Compiled, rung: Rung, case: &[String]) -> Answered {
     let plan = if case.is_empty() {
         full(compiled).expect("a full run")
     } else {
@@ -257,7 +257,7 @@ fn differences(base: &Compiled, studio: &Studio, rung: (&str, Rung), map: Mappin
     let compiled = model_with_units(base, &oracle[cases.len() - 1], rung.1, map);
     let mut out = Vec::new();
     for ((case, want), studio_tests) in cases.iter().zip(&oracle).zip(&studio_tests) {
-        let got = fast_gate(&compiled, rung.1, case);
+        let got = fastgate(&compiled, rung.1, case);
         let extra_tests: BTreeSet<String> = got
             .tests
             .difference(&studio_tests.targets)
@@ -269,7 +269,7 @@ fn differences(base: &Compiled, studio: &Studio, rung: (&str, Rung), map: Mappin
         let extra: Vec<&String> = got.units.difference(want).filter(unexplained).collect();
         if !missing.is_empty() || !extra.is_empty() {
             out.push(format!(
-                "{case:?}: Studio only {missing:?}, fast-gate only {extra:?}"
+                "{case:?}: Studio only {missing:?}, fastgate only {extra:?}"
             ));
         }
     }
@@ -310,10 +310,10 @@ fn a_wrong_mapping_is_seen() {
 }
 
 fn direct_model(with_reads: bool) -> Compiled {
-    use fast_gate_select::model::Group;
-    use fast_gate_select::{GroupEdges, Model, Rule, RuleAction, RuleOrigin};
+    use fastgate_select::model::Group;
+    use fastgate_select::{GroupEdges, Model, Rule, RuleAction, RuleOrigin};
 
-    let source = Location::file("fast-gate.toml");
+    let source = Location::file("fastgate.toml");
     let rule = Rule {
         paths: vec![Pattern {
             glob: "web/**".into(),
@@ -342,7 +342,7 @@ fn direct_model(with_reads: bool) -> Compiled {
     if with_reads {
         wrong.reads.push(Pattern {
             glob: "web/**".into(),
-            source: Location::file("fast-gate.toml"),
+            source: Location::file("fastgate.toml"),
         });
     }
     web.rung = Rung::Test;
@@ -359,7 +359,7 @@ fn direct_model(with_reads: bool) -> Compiled {
 #[test]
 fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
     let compiled = direct_model(false);
-    let got = fast_gate(&compiled, Rung::Lint, &["web/main.ts".into()]);
+    let got = fastgate(&compiled, Rung::Lint, &["web/main.ts".into()]);
     assert_eq!(got.tests, ["web".to_owned()].into());
     assert!(got.units.contains("wrong lint"));
     assert!(!explained(
@@ -374,7 +374,7 @@ fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
 #[test]
 fn an_actual_reads_trigger_cannot_hide_behind_an_extra_follower() {
     let compiled = direct_model(true);
-    let got = fast_gate(&compiled, Rung::Lint, &["web/main.ts".into()]);
+    let got = fastgate(&compiled, Rung::Lint, &["web/main.ts".into()]);
     assert!(got.units.contains("wrong lint"));
     assert!(!explained(
         "wrong lint",

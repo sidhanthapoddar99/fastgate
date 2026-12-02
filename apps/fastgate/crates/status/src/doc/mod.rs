@@ -1,0 +1,149 @@
+//! The machine status document: what `fastgate status --machine --json` prints and what every
+//! view draws. Each part is read on its own, so one that fails leaves the others standing, and a
+//! part or a number that could not be read says so, never 0 or idle.
+
+mod history;
+mod machine;
+mod project;
+mod queue;
+
+pub use history::{
+    CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
+};
+pub use machine::{Capability, Machine, Point, Pressure, Remote, Share, ShareRow, Switch};
+pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
+pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// The document's own format. A reader refuses a format it does not know, because a field read
+/// under another meaning would show a wrong number that looks right.
+pub const FORMAT: u32 = 1;
+
+/// The whole document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    pub format: u32,
+    /// When it was gathered, in milliseconds since the Unix epoch.
+    pub at_ms: u64,
+    /// The fastgate version that gathered it.
+    #[serde(rename = "fast_gate")]
+    pub fastgate: String,
+    /// The machine's host name, or `None` when it cannot be read.
+    pub host: Option<String>,
+    /// The folder it was gathered in, which the config part reads.
+    pub folder: PathBuf,
+    pub machine: Part<Machine>,
+    /// The queue's bounded recorder history, provided when the caller requested it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<Part<fastgate_queue::pressure::Trace>>,
+    pub queue: Part<QueueView>,
+    /// fastgate's own use, from its runs' slices.
+    pub share: Part<Share>,
+    pub history: Part<History>,
+    pub timings: Part<Timings>,
+    pub analytics: Part<Analytics>,
+    pub config: Part<ConfigView>,
+    /// What fastgate can use on this machine, and the command that turns each on.
+    pub capabilities: Vec<Capability>,
+    pub remote: Remote,
+    /// The machine and fastgate's use over the last minutes, oldest first. A long-lived reader
+    /// such as the TUI keeps them; a one-shot command has one point.
+    pub recent: Vec<Point>,
+}
+
+/// One part of the document: read, nothing there to read, or unknown, each with why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum Part<T> {
+    Read(T),
+    /// Nothing to read yet, such as no queue before the first run.
+    None {
+        why: String,
+    },
+    /// It could not be read.
+    Unknown {
+        why: String,
+    },
+}
+
+impl<T> Part<T> {
+    /// The part when it was read.
+    pub fn read(&self) -> Option<&T> {
+        match self {
+            Self::Read(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Why the part is not read, or `None` when it is.
+    pub fn why(&self) -> Option<&str> {
+        match self {
+            Self::Read(_) => None,
+            Self::None { why } | Self::Unknown { why } => Some(why),
+        }
+    }
+
+    /// The part from a reader's result: a failure is unknown, with its cause.
+    pub fn from_result<E: std::fmt::Display>(result: Result<T, E>) -> Self {
+        match result {
+            Ok(value) => Self::Read(value),
+            Err(error) => Self::Unknown {
+                why: error.to_string(),
+            },
+        }
+    }
+
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Part<U> {
+        match self {
+            Self::Read(value) => Part::Read(f(value)),
+            Self::None { why } => Part::None { why },
+            Self::Unknown { why } => Part::Unknown { why },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fixture_document_reads_and_writes_back_unchanged() {
+        let text = include_str!("../../tests/fixtures/status.json");
+        let doc: Status = serde_json::from_str(text).expect("the fixture is a status document");
+        let back = serde_json::to_value(&doc).expect("serialise");
+        let original: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(back, original);
+        assert_eq!(doc.format, FORMAT);
+    }
+
+    #[test]
+    fn a_part_says_its_state_beside_its_fields() {
+        let none: Part<Pressure> = Part::None {
+            why: "no queue yet".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&none).expect("serialise"),
+            serde_json::json!({"state": "none", "why": "no queue yet"})
+        );
+        let read = Part::Read(Pressure {
+            cpu_some10: Some(1.5),
+            memory_some10: None,
+            memory_full10: None,
+            io_some10: None,
+            io_full10: None,
+        });
+        let value = serde_json::to_value(&read).expect("serialise");
+        assert_eq!(value["state"], "read");
+        assert_eq!(value["cpu_some10"], 1.5);
+        assert!(
+            value["io_full10"].is_null(),
+            "an unread number is null, never 0"
+        );
+        assert_eq!(
+            serde_json::from_value::<Part<Pressure>>(value).expect("read back"),
+            read
+        );
+    }
+}

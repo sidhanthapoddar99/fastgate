@@ -31,7 +31,7 @@ Options
   -h, --help      show this help
 
 The TESTING section of .env sets the cores, compiler jobs, memory budget and db test workers.
-TEST_RESULTS_CACHE=1 opts branch tests into results reuse with a compatible pinned fast-gate.
+TEST_RESULTS_CACHE=1 opts branch tests into results reuse with a compatible pinned fastgate.
 A value in the shell wins over .env. ctl gate --help lists the resource settings."; }
 
 FG_GATE_ARGS=("$@")

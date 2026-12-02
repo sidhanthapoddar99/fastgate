@@ -1,0 +1,145 @@
+//! The committed schemas and the loader accept and refuse the same documents: the project schema
+//! for a whole project file, the fragment schema for an included part.
+
+use fastgate_config::{Find, LoadOptions, load, schema};
+use std::path::Path;
+
+const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+fn valid(schema: &serde_json::Value, toml_text: &str) -> bool {
+    let doc: toml::Value = toml::from_str(toml_text).expect("TOML");
+    let doc = serde_json::to_value(doc).expect("JSON");
+    jsonschema::validator_for(schema)
+        .expect("schema")
+        .is_valid(&doc)
+}
+
+fn loads(files: &[(&str, &str)]) -> bool {
+    let dir = tempfile::tempdir().expect("temp");
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("fixture folder")).expect("fixture folder");
+        std::fs::write(path, text).expect("write");
+    }
+    load(&LoadOptions::files_only(Find::File(
+        dir.path().join("fastgate.toml"),
+    )))
+    .is_ok()
+}
+
+#[test]
+fn the_project_schema_and_the_loader_agree() {
+    let project = schema::project();
+    let every = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/every-key/fastgate.toml"),
+    )
+    .expect("sample");
+    let rule = |body: &str| format!("[[rule]]\npaths = [\"a/**\"]\n{body}{TARGET}");
+    let cases = [
+        (TARGET.to_owned(), true),
+        (every, true),
+        (rule("owner = \"t\"\n"), true),
+        (rule("ignore = true\n"), true),
+        (format!("[group.g]\nreaches = []\n{TARGET}"), true),
+        (rule(""), false),
+        (rule("owner = \"t\"\nignore = true\n"), false),
+        (rule("ignore = false\n"), false),
+        (
+            format!("[[rule]]\npaths = []\nignore = true\n{TARGET}"),
+            false,
+        ),
+        (
+            "[target.t]\nrunner = \"command\"\ncommand = []\n".to_owned(),
+            false,
+        ),
+        (
+            "[target.t]\nrunner = \"command\"\ncommand = [\"\"]\n".to_owned(),
+            false,
+        ),
+        (
+            "[target.t]\nrunner = \"command\"\ncommand = [\"x\", \"\"]\n".to_owned(),
+            true,
+        ),
+        ("[target.t]\nrunner = \"command\"\n".to_owned(), false),
+        (
+            "[target.-t]\nrunner = \"command\"\ncommand = [\"x\"]\n".to_owned(),
+            false,
+        ),
+        (
+            format!("[group.g]\nreaches = []\nselects = []\n{TARGET}"),
+            false,
+        ),
+        (format!("[group.g]\ndescription = \"x\"\n{TARGET}"), false),
+        (format!("[defaults]\nbudget = \"0s\"\n{TARGET}"), false),
+        (format!("[defaults]\nbudget = \"1s1s\"\n{TARGET}"), false),
+        (format!("[defaults]\nbudgte = \"5s\"\n{TARGET}"), false),
+        (format!("{TARGET}owns = []\n"), false),
+    ];
+    for (text, ok) in cases {
+        assert_eq!(valid(&project, &text), ok, "schema on:\n{text}");
+        assert_eq!(
+            loads(&[("fastgate.toml", &text), ("machine/fastgate.toml", "")]),
+            ok,
+            "loader on:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn the_fragment_schema_and_the_loader_agree_on_a_part() {
+    let fragment = schema::fragment();
+    let main = format!("[project]\ninclude = [\"part.toml\"]\n{TARGET}");
+    let cases = [
+        ("[[rule]]\npaths = [\"a\"]\nowner = \"t\"\n", true),
+        ("[target.t]\nreaches = []\ndescription = \"x\"\n", true),
+        ("[defaults]\nbudget = \"5s\"\n", true),
+        ("[[rule]]\npaths = [\"a\"]\n", false),
+        ("[[rule]]\npaths = []\nignore = true\n", false),
+        ("[defaults]\nbudget = \"0s\"\n", false),
+        ("[target.t]\nrung = \"lnt\"\n", false),
+        ("[project]\nid = \"x\"\n", false),
+        ("\"$schema\" = \"fastgate.fragment.schema.json\"\n", true),
+        ("[target.t]\nrunner = \"shell\"\n", false),
+        ("[target.t]\nselection = \"sometimes\"\n", false),
+        ("[target.t]\nselection = \"opt-in\"\n", true),
+        ("[group.g]\nreaches = []\n", true),
+        ("[group.g]\nreaches = []\nselects = []\n", false),
+        (
+            "[target.u]\nrunner = \"command\"\ncommand = [\"\"]\n",
+            false,
+        ),
+        (
+            "[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\n",
+            true,
+        ),
+    ];
+    for (part, ok) in cases {
+        assert_eq!(valid(&fragment, part), ok, "schema on:\n{part}");
+        assert_eq!(
+            loads(&[("fastgate.toml", &main), ("part.toml", part)]),
+            ok,
+            "loader on:\n{part}"
+        );
+    }
+}
+
+#[test]
+fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
+    let fragment = schema::fragment();
+    let cases = [
+        (r#"{"$schema": "x", "defaults": {"tier": "heavy"}}"#, true),
+        (r#"{"target": {"t": {"selection": "affected"}}}"#, true),
+        (r#"{"project": {"id": "x"}}"#, false),
+        (r#"{"target": {"t": {"runner": 5}}}"#, false),
+        (r#"{"rule": [{"paths": ["a"]}]}"#, false),
+    ];
+    for (json, ok) in cases {
+        let doc: serde_json::Value = serde_json::from_str(json).expect("JSON");
+        let schema_ok = jsonschema::validator_for(&fragment)
+            .expect("schema")
+            .is_valid(&doc);
+        assert_eq!(schema_ok, ok, "schema on {json}");
+        let loader_ok = loads(&[("fastgate.toml", TARGET), ("fastgate.extra.json", json)]);
+        assert_eq!(loader_ok, ok, "loader on {json}");
+    }
+}

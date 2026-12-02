@@ -1,9 +1,9 @@
-//! A wrong port must fail: each test changes Studio's fast-gate.toml or a plan in one place and
+//! A wrong port must fail: each test changes Studio's fastgate.toml or a plan in one place and
 //! checks that the harness reports it.
 
-use fast_gate_parity::compare::{case, compare};
-use fast_gate_parity::studio::Studio;
-use fast_gate_parity::{arms, explained, side};
+use fastgate_parity::compare::{case, compare};
+use fastgate_parity::studio::Studio;
+use fastgate_parity::{arms, explained, side};
 use std::fs;
 
 #[test]
@@ -27,13 +27,13 @@ fn a_wrong_port_of_an_arm_whose_file_is_gone_is_caught() {
     );
 }
 
-/// Studio's fast-gate.toml with one edit, loaded from a temporary file.
-fn mutated(studio: &Studio, from: &str, to: &str) -> fast_gate_select::Compiled {
-    let text = fs::read_to_string(studio.root.join("fast-gate.toml")).expect("fast-gate.toml");
+/// Studio's fastgate.toml with one edit, loaded from a temporary file.
+fn mutated(studio: &Studio, from: &str, to: &str) -> fastgate_select::Compiled {
+    let text = fs::read_to_string(studio.root.join("fastgate.toml")).expect("fastgate.toml");
     let wrong = text.replacen(from, to, 1);
     assert_ne!(wrong, text, "the mutation `{from}` applies");
     let tmp = tempfile::tempdir().expect("a temporary folder");
-    let file = tmp.path().join("fast-gate.toml");
+    let file = tmp.path().join("fastgate.toml");
     fs::write(&file, wrong).expect("the mutated file");
     side::load_file(&file)
 }
@@ -70,7 +70,7 @@ fn a_star_ported_as_one_folder_is_caught_by_a_nested_path() {
         &wrong,
         &[case("nested", vec![path])],
     );
-    // The nested path is unowned in the wrong port, so fast-gate runs every default target: the
+    // The nested path is unowned in the wrong port, so fastgate runs every default target: the
     // check sees the status change, and the extras have no accepted explanation.
     assert_eq!(report.unexplained_status().count(), 1);
     assert!(report.unexplained().next().is_some());
@@ -127,13 +127,13 @@ fn a_document_in_a_vendor_folder_selects_ctl_through_the_vendor_read() {
     assert_eq!(
         extras,
         [("ctl", Some(explained::VENDOR_DOC_SELECTS_CTL))],
-        "Studio runs no suite; fast-gate runs ctl, for the vendor read alone"
+        "Studio runs no suite; fastgate runs ctl, for the vendor read alone"
     );
     assert!(report.status_differences.iter().all(|d| d.explained));
     report.assert_passes();
 }
 
-/// The faults the committed project schema on main finds in a fast-gate.toml, as an editor would.
+/// The faults the committed project schema on main finds in a fastgate.toml, as an editor would.
 #[test]
 fn both_review_edges_are_in_the_port() {
     let studio = Studio::locate();
@@ -167,8 +167,8 @@ fn dropping_either_review_edge_is_caught() {
 
 #[test]
 fn two_empty_plans_with_different_run_exits_are_a_failure() {
-    use fast_gate_parity::compare::Report;
-    use fast_gate_parity::oracle::{Answer, Status};
+    use fastgate_parity::compare::Report;
+    use fastgate_parity::oracle::{Answer, Status};
     let studio = Studio::locate();
     let compiled = side::load(&studio.root);
     let c = case("docs only", vec!["README.md".into()]);
