@@ -98,13 +98,15 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn lookup(&self) -> Lookup {
-        self.results.lookup_declared(
-            &self.project.root,
-            "t",
-            "declared",
-            SampleRate::from_basis_points(0).unwrap(),
-            &self.collect(),
-        )
+        self.results
+            .lookup_declared(
+                &self.project.root,
+                "t",
+                "declared",
+                SampleRate::from_basis_points(0).unwrap(),
+                &self.collect(),
+            )
+            .decision()
     }
 }
 
@@ -180,13 +182,16 @@ fn a_declared_pass_compares_the_consuming_checkout_inventory() {
         )
         .unwrap();
     let lookup = || {
-        first.results.lookup_declared(
-            &other.project.root,
-            "t",
-            "declared",
-            SampleRate::from_basis_points(0).unwrap(),
-            &other.collect(),
-        )
+        first
+            .results
+            .lookup_declared(
+                &other.project.root,
+                "t",
+                "declared",
+                SampleRate::from_basis_points(0).unwrap(),
+                &other.collect(),
+            )
+            .decision()
     };
     assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
     fs::write(other.project.root.join("Cargo.lock"), "# changed\n").unwrap();

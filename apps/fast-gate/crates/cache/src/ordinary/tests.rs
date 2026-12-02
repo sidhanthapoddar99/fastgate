@@ -5,6 +5,7 @@ use fast_gate_observe::Trace;
 use std::{
     fs,
     process::{Command, Stdio},
+    time::Instant,
 };
 
 struct Fixture {
@@ -76,6 +77,7 @@ impl Fixture {
     fn lookup(&self, key: &str, sample: u16) -> Lookup {
         self.results
             .lookup(self.root.path(), "t", key, SampleRate(sample))
+            .decision()
     }
 }
 
@@ -181,6 +183,7 @@ fn a_traced_pass_checks_the_consuming_checkout() {
         fixture
             .results
             .lookup(other.path(), "t", &selector(other.path()), SampleRate(0))
+            .decision()
     };
     assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
     fs::write(other.path().join("input"), "later data").unwrap();
@@ -208,6 +211,7 @@ fn a_hit_keeps_the_stat_memo_of_its_own_checkout_once_the_inputs_are_quiet() {
         fixture
             .results
             .lookup(other.path(), "t", &selector, SampleRate(0))
+            .decision()
     };
 
     // Inputs written moments ago are hashed on every check and leave no memo behind.
@@ -279,6 +283,7 @@ fn a_checkout_cannot_reuse_another_checkouts_external_test_program() {
         fixture
             .results
             .lookup_declared(root, "t", &key, SampleRate(0), &inputs)
+            .decision()
     };
     assert!(matches!(lookup(&root), Lookup::Hit(_)));
     assert!(matches!(lookup(other.path()), Lookup::Miss(_)));
@@ -321,6 +326,7 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
                     pruned.recv().unwrap();
                     true
                 })
+                .decision()
         });
         wait.recv().unwrap();
         let policy = Policy {
@@ -343,6 +349,7 @@ fn enabling_requires_a_new_pass_for_the_target() {
     let lookup = || {
         f.results
             .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| true)
+            .decision()
     };
 
     remember_fixture(&f, &key, "disputed");
@@ -371,11 +378,13 @@ fn enabling_again_invalidates_a_receipt_while_its_inputs_are_being_checked() {
         .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| {
             reenable(&f);
             true
-        });
+        })
+        .decision();
     assert!(matches!(raced, Lookup::Miss(_)));
     assert!(matches!(
         f.results
-            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| true),
+            .lookup_verified(f.root.path(), "t", &key, SampleRate(0), |_| true)
+            .decision(),
         Lookup::Miss(_)
     ));
 }
@@ -415,6 +424,7 @@ fn runner_evidence_respects_each_reset_generation() {
     let lookup = || {
         f.results
             .lookup_declared(root, "t", &key, SampleRate(0), &inputs)
+            .decision()
     };
 
     save("before-reset").unwrap();

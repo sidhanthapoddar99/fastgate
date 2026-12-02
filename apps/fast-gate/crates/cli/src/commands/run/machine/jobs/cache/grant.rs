@@ -72,18 +72,15 @@ impl super::Recording {
         loaded: &fast_gate_config::Loaded,
         target: &str,
     ) -> Result<(Attempt, Lookup), String> {
-        let attempt = self.results.begin(target).map_err(|why| why.0)?;
-        let Some(declared) = &self.declared else {
-            let lookup = self
-                .results
-                .lookup(&loaded.root, target, &self.selector, self.rate);
-            return Ok((attempt, lookup));
-        };
-        // The job may have waited for admission. Check the inventory at the point of reuse.
-        let current = declared.finish(loaded)?;
-        let lookup =
+        let lookup = if let Some(declared) = &self.declared {
+            // The job may have waited. Check the inventory at the point of reuse.
+            let current = declared.finish(loaded)?;
             self.results
-                .lookup_declared(&loaded.root, target, &self.selector, self.rate, &current);
-        Ok((attempt, lookup))
+                .lookup_declared(&loaded.root, target, &self.selector, self.rate, &current)
+        } else {
+            self.results
+                .lookup(&loaded.root, target, &self.selector, self.rate)
+        };
+        lookup.into_attempt().map_err(str::to_owned)
     }
 }

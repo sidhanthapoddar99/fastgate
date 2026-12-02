@@ -118,13 +118,21 @@ pub(super) fn prepare(
     } else {
         (traced.clone(), None)
     };
-    let attempt = results.begin(target).map_err(|why| why.0)?;
-    let lookup = if needs_grant {
-        Lookup::Miss("the passing result is checked under the effective queue grant")
+    let (attempt, lookup) = if needs_grant {
+        (
+            results.begin(target).map_err(|why| why.0)?,
+            Lookup::Miss("the passing result is checked under the effective queue grant"),
+        )
     } else if let Some(declared) = &declared {
-        results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs())
+        results
+            .lookup_declared(&loaded.root, target, &selector, rate, declared.inputs())
+            .into_attempt()
+            .map_err(str::to_owned)?
     } else {
-        results.lookup(&loaded.root, target, &selector, rate)
+        results
+            .lookup(&loaded.root, target, &selector, rate)
+            .into_attempt()
+            .map_err(str::to_owned)?
     };
     Ok((
         Recording {

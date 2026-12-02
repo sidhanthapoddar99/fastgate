@@ -34,12 +34,14 @@ fn disagrees(script: &str, check_status: impl FnOnce(ExitStatus)) {
         .remember(source.path(), &attempt, "selector", "previous", vec![input])
         .unwrap();
     let lookup = |results: &Results, rate| {
-        results.lookup(
-            source.path(),
-            "test",
-            "selector",
-            SampleRate::from_basis_points(rate).unwrap(),
-        )
+        results
+            .lookup(
+                source.path(),
+                "test",
+                "selector",
+                SampleRate::from_basis_points(rate).unwrap(),
+            )
+            .decision()
     };
     assert!(matches!(lookup(&results, 10_000), Lookup::Sample(_)));
 
@@ -135,12 +137,14 @@ fn trace_policy_native_miss_preserves_verdict_and_stores_no_pass() {
         .unwrap();
     assert!(status.success());
     assert!(matches!(
-        results.lookup(
-            test.root,
-            test.target,
-            "unused-selector",
-            SampleRate::DEFAULT
-        ),
+        results
+            .lookup(
+                test.root,
+                test.target,
+                "unused-selector",
+                SampleRate::DEFAULT
+            )
+            .decision(),
         Lookup::Miss(_)
     ));
 }

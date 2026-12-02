@@ -153,11 +153,14 @@ impl Binary<'_> {
             environment_with_guarded_temp(temp.is_some()),
         );
         let history = results.trace_history(self.root, self.target, &self.command[1..]);
-        let attempt = match results.begin(self.target) {
-            Ok(attempt) => attempt,
-            Err(why) => return self.native(&why.0),
+        let (attempt, decision) = match results
+            .lookup(self.root, self.target, &selector, rate)
+            .into_attempt()
+        {
+            Ok(bound) => bound,
+            Err(why) => return self.native(why),
         };
-        match results.lookup(self.root, self.target, &selector, rate) {
+        match decision {
             Lookup::Hit(_) | Lookup::Sample(_)
                 if temp.as_ref().is_some_and(|dirs| !dirs.still_current()) =>
             {

@@ -5,10 +5,7 @@ use crate::maintenance::{
 };
 use crate::{Unkeyable, engine_digest, key::feed};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
-use fast_gate_observe::{
-    ordinary::{InputStamp, refresh_inputs_at},
-    probe,
-};
+use fast_gate_observe::ordinary::InputStamp;
 use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -17,13 +14,16 @@ use std::{
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod lookup;
 mod recipe;
 mod stat_memo;
 mod trace_history;
 
+use lookup::enabled_generation;
+pub use lookup::{BoundLookup, Lookup};
 pub(crate) use trace_history::legacy_trace_lock;
 pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
 
@@ -80,13 +80,6 @@ struct Receipt {
 pub struct PassCounts {
     pub passed: std::num::NonZeroUsize,
     pub skipped: usize,
-}
-
-pub enum Lookup {
-    Miss(&'static str),
-    Hit(String),
-    Sample(String),
-    Disabled,
 }
 
 #[derive(Clone, Copy)]
@@ -171,97 +164,6 @@ impl Results {
     #[cfg(test)]
     fn now(&self) -> SystemTime {
         (self.clock)()
-    }
-
-    pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
-        let until = Instant::now() + Duration::from_millis(650);
-        self.lookup_verified(root, target, selector, sample, |saved| {
-            let mut inputs = self.with_memo(root, selector, saved);
-            let checkout = root.to_owned();
-            let now = self.now();
-            let check = probe::within(until, move || {
-                refresh_inputs_at(&checkout, &mut inputs, until, now)
-                    .map(|changed| (changed, inputs))
-            });
-            if let Ok(Some((changed, inputs))) = check {
-                if changed {
-                    self.keep_memo(root, selector, &inputs);
-                }
-                true
-            } else {
-                false
-            }
-        })
-    }
-
-    pub fn lookup_declared(
-        &self,
-        root: &Path,
-        target: &str,
-        selector: &str,
-        sample: SampleRate,
-        current: &[InputStamp],
-    ) -> Lookup {
-        self.lookup_verified(root, target, selector, sample.for_declared(), |saved| {
-            if saved != current {
-                return false;
-            }
-            let prior = self.with_memo(root, selector, saved);
-            if prior
-                .iter()
-                .zip(current)
-                .any(|(left, right)| !left.same_revision(right))
-            {
-                self.keep_memo(root, selector, current);
-            }
-            true
-        })
-    }
-
-    fn lookup_verified(
-        &self,
-        root: &Path,
-        target: &str,
-        selector: &str,
-        sample: SampleRate,
-        verify: impl FnOnce(Vec<InputStamp>) -> bool,
-    ) -> Lookup {
-        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
-            return Lookup::Disabled;
-        }
-        let Some(receipt) = self.receipt(selector) else {
-            return Lookup::Miss("no previous pass for this command, tools and environment");
-        };
-        if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
-            root.canonicalize()
-                .ok()
-                .is_none_or(|root| checkout_id(&root) != *producer)
-        }) || !artifact_inputs_match(root, receipt.artifacts)
-            || !verify(receipt.inputs)
-        {
-            return Lookup::Miss("a recorded input changed or could not be rechecked");
-        }
-        let state = with_ordinary(
-            &self.disabled(target),
-            FlockOperation::NonBlockingLockShared,
-            |marker| match enabled_generation(marker) {
-                Ok(reset) if reset == receipt.reset => Ok(()),
-                Ok(_) => Err(Lookup::Miss(
-                    "the previous pass predates re-enabling this target",
-                )),
-                Err(why) => Err(why),
-            },
-        );
-        match state {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => return why,
-            Err(_) => return Lookup::Miss("the target's cache state could not be locked"),
-        }
-        if sample.choose() {
-            Lookup::Sample(receipt.run_id)
-        } else {
-            Lookup::Hit(receipt.run_id)
-        }
     }
 
     pub fn trace_incomplete(&self, selector: &str) -> bool {
@@ -420,26 +322,6 @@ impl Results {
 
 fn checkout_id(root: &Path) -> String {
     hex(&Sha256::digest(root.as_os_str().as_encoded_bytes()))
-}
-
-fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {
-    if artifacts.is_empty() {
-        return true;
-    }
-    let root = root.to_owned();
-    let until = Instant::now() + Duration::from_secs(2);
-    probe::within(until, move || {
-        fast_gate_observe::ordinary::inputs_match(&root, &artifacts, until)
-    })
-    .unwrap_or(false)
-}
-
-fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Lookup> {
-    if !matches!(regular::open(marker), Ok(None)) {
-        return Err(Lookup::Disabled);
-    }
-    reset_generation(marker)
-        .map_err(|_| Lookup::Miss("the target's reset record could not be read"))
 }
 
 fn generation(marker: &Path) -> Result<Option<Vec<u8>>, Unkeyable> {
