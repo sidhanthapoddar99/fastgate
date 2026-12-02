@@ -6,15 +6,19 @@ use fast_gate_timings::{CaseRow, Completion, KEEP_RUNS, RunRow, TargetRow};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Keeps the run's times in the home's store.
-pub fn record(
-    home: &Home,
-    project: &ProjectId,
-    (root, commit): (&Path, Option<String>),
-    (run_id, started): (&str, SystemTime),
-    report: &Report,
-) -> fast_gate_diag::Result<()> {
-    Pending::from_report(run_id, commit.as_deref(), started, report).save(home, project, root)
+pub fn omission_warnings(doc: &serde_json::Value, limit: &str) -> Vec<fast_gate_diag::Diagnostic> {
+    doc["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["name"].as_str())
+        .map(|target| {
+            fast_gate_diag::Diagnostic::warning(
+                &fast_gate_diag::codes::home::TIMINGS_OMITTED,
+                format!("timing history for target `{target}` exceeded the {limit}"),
+            )
+        })
+        .collect()
 }
 
 pub struct Details<'a> {

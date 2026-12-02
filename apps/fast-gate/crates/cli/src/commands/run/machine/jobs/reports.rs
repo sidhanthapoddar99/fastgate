@@ -1,14 +1,13 @@
 //! Validate the per-leaf documents and assemble one report for the original selection.
 
 use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
-use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, Printed};
+use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::usage_error::quote;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::launch::TempUsage;
 use fast_gate_run::session::StopReason;
 use serde_json::{Value, json};
 use std::fs::File;
-use std::io::{Read, Seek};
 use std::path::Path;
 
 pub(super) struct Packet {
@@ -21,7 +20,7 @@ pub(super) struct Packet {
 
 impl Packet {
     pub(super) fn read(
-        mut report: File,
+        report: File,
         run: &RunId,
         target: &str,
         exit: u8,
@@ -29,16 +28,7 @@ impl Packet {
         temp: Option<TempUsage>,
         cap_at_peak: Option<u64>,
     ) -> Result<Self, Failure> {
-        report.rewind().map_err(output_fault)?;
-        let mut bytes = Vec::new();
-        report
-            .take((JOB_REPORT_LIMIT + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(output_fault)?;
-        if bytes.len() > JOB_REPORT_LIMIT {
-            return Err(fault("the leaf report exceeded its memory limit"));
-        }
-        let mut worker: JobPacket = serde_json::from_slice(&bytes).map_err(output_fault)?;
+        let (mut worker, packet_bytes) = emit::read_job_packet(report).map_err(output_fault)?;
         let doc = &mut worker.document;
         if doc["command"] != "run" || doc["ok"] != (exit == 0) || doc["exit_code"] != exit {
             return Err(fault("the leaf report contradicts the verified exit"));
@@ -66,18 +56,31 @@ impl Packet {
                 "the leaf cannot certify a pass for {target}"
             )));
         }
-        let timing = worker.timings.take();
-        let had_timing = timing.is_some();
-        let timing = timing.filter(|row| expected && row.matches(doc));
         warnings.extend(crate::runview::cap::note(doc, exit, cap_at_peak));
-        let report_bytes = if had_timing {
+        let timing = match std::mem::take(&mut worker.timings) {
+            JobTimings::Pending(rows) => Some(*rows),
+            JobTimings::Omitted => {
+                warnings.extend(crate::runview::record::omission_warnings(
+                    doc,
+                    "worker report limit",
+                ));
+                None
+            }
+            JobTimings::None => None,
+        };
+        let timing_matched = timing
+            .as_ref()
+            .is_some_and(|row| expected && row.matches(doc));
+        let report_bytes = if timing.is_some() {
             emit::bounded_json(&worker, JOB_REPORT_LIMIT)
                 .map_err(output_fault)?
                 .len()
         } else {
-            bytes.len()
+            packet_bytes
         };
-        let timing = timing.map(|row| (row, bytes.len().saturating_sub(report_bytes)));
+        let timing = timing
+            .filter(|_| timing_matched)
+            .map(|row| (row, packet_bytes.saturating_sub(report_bytes)));
         let doc = &mut worker.document;
         append_warnings(doc, &mut worker.diagnostics, warnings)?;
         if let Some(temp) = &temp {
@@ -94,6 +97,16 @@ impl Packet {
             temp,
             timing,
         })
+    }
+
+    pub(super) fn omit_timings(&mut self, limit: &str) -> Result<(), Failure> {
+        self.timing = None;
+        let warnings = crate::runview::record::omission_warnings(&self.worker.document, limit);
+        append_warnings(
+            &mut self.worker.document,
+            &mut self.worker.diagnostics,
+            warnings,
+        )
     }
 
     pub(super) fn observe(&self, ctx: &Ctx<'_>) {
@@ -349,7 +362,7 @@ impl<'a> Reports<'a> {
                     diagnostics: String::new(),
                     text: String::new(),
                     evidence: None,
-                    timings: None,
+                    timings: Default::default(),
                 },
                 exit: 0,
                 bytes: 0,

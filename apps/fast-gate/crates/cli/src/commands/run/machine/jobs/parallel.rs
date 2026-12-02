@@ -902,8 +902,8 @@ impl Batch {
                 let total = self.timing_bytes.saturating_add(*bytes);
                 if total <= crate::frame::emit::JOB_REPORT_LIMIT {
                     self.timing_bytes = total;
-                } else {
-                    packet.timing = None;
+                } else if let Err(failure) = packet.omit_timings("combined timing limit") {
+                    return Settled::Unjudged(failure);
                 }
             }
             if let Some(steps) = packet.worker.document["steps"].as_array() {

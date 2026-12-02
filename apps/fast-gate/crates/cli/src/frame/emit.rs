@@ -4,7 +4,7 @@
 use super::spec::{Failure, Outcome};
 use fast_gate_diag::{Diagnostic, codes::cli as code, render};
 use serde_json::{Map, Value, json};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
 
 mod bounded;
 pub use bounded::Bounded;
@@ -15,6 +15,23 @@ pub use bounded::Bounded;
 pub const SCHEMA_VERSION: u32 = 1;
 
 pub const JOB_REPORT_LIMIT: usize = 4 << 20;
+// A fixed-size omission marker fits even when the report itself uses the full budget.
+const JOB_PACKET_LIMIT: usize = JOB_REPORT_LIMIT + 64;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "state", content = "rows", rename_all = "snake_case")]
+pub enum JobTimings {
+    #[default]
+    None,
+    Pending(Box<crate::runview::record::Pending>),
+    Omitted,
+}
+
+impl JobTimings {
+    fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,8 +41,8 @@ pub struct JobPacket {
     pub diagnostics: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<super::worker::JobEvidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timings: Option<crate::runview::record::Pending>,
+    #[serde(default, skip_serializing_if = "JobTimings::is_none")]
+    pub timings: JobTimings,
 }
 
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
@@ -85,12 +102,16 @@ fn pack_job(
         text: text.stdout,
         diagnostics: text.stderr,
         evidence: evidence.cloned(),
-        timings: timings.cloned(),
+        timings: timings
+            .cloned()
+            .map_or(JobTimings::None, |rows| JobTimings::Pending(Box::new(rows))),
     };
     let stdout = match bounded_json(&packet, JOB_REPORT_LIMIT) {
-        Err(_) if packet.timings.take().is_some() => {
-            // Timing history is advisory. It must never crowd out the worker's verdict.
-            bounded_json(&packet, JOB_REPORT_LIMIT)?
+        Err(_) if matches!(packet.timings, JobTimings::Pending(_)) => {
+            packet.timings = JobTimings::None;
+            let _ = bounded_json(&packet, JOB_REPORT_LIMIT)?;
+            packet.timings = JobTimings::Omitted;
+            bounded_json(&packet, JOB_PACKET_LIMIT)?
         }
         result => result?,
     };
@@ -101,6 +122,28 @@ fn pack_job(
         stderr: String::new(),
         exit: json.exit,
     })
+}
+
+pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket, usize)> {
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.take((JOB_PACKET_LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > JOB_PACKET_LIMIT {
+        return Err(io::Error::other("the worker report exceeded its limit"));
+    }
+    let mut packet: JobPacket = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let report_bytes = if matches!(packet.timings, JobTimings::Omitted) {
+        packet.timings = JobTimings::None;
+        let report_bytes = bounded_json(&packet, JOB_REPORT_LIMIT)?.len();
+        packet.timings = JobTimings::Omitted;
+        report_bytes
+    } else if bytes.len() <= JOB_REPORT_LIMIT {
+        bytes.len()
+    } else {
+        return Err(io::Error::other("the worker report exceeded its limit"));
+    };
+    Ok((packet, report_bytes))
 }
 
 /// What the frame prints for one invocation.

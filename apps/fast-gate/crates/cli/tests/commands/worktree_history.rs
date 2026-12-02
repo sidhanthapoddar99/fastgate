@@ -1,3 +1,5 @@
+mod timing_history;
+
 use crate::common::{Sample, code, git, stderr, stdout};
 use fast_gate_home::{Home, Located, ProjectId, Source, Store};
 use fast_gate_timings::{Completion, RunRow, TargetRow};

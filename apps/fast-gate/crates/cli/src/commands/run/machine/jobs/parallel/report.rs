@@ -339,7 +339,7 @@ fn render(
                 filter_missed,
                 cases: Vec::new(),
             }),
-            timings: None,
+            timings: Default::default(),
         },
         exit: merged.exit,
         bytes: merged.bytes,
@@ -647,7 +647,7 @@ mod tests {
                     filter_missed: missed,
                     cases: Vec::new(),
                 }),
-                timings: None,
+                timings: Default::default(),
             },
         }
     }

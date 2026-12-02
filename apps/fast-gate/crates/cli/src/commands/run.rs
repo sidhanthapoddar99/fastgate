@@ -824,29 +824,19 @@ fn targets(
         ));
     }
 
-    let timing = if part.is_some()
+    let timing = if run.audit
+        || part.is_some()
         || matches!(run.staging, Some(session::Staging::Produce { .. }))
         || keys.is_none()
     {
         None
-    } else if !run.audit {
+    } else {
         Some(record::Pending::from_report(
             run.run_id,
             run.commit,
             run.started,
             &report,
         ))
-    } else {
-        if let Err(d) = record::record(
-            run.home,
-            run.project,
-            (run.loaded.root.as_path(), run.commit.map(str::to_owned)),
-            (run.run_id, run.started),
-            &report,
-        ) {
-            diags.push(warn(d));
-        }
-        None
     };
     Ok((report, timing))
 }

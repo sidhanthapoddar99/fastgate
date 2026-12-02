@@ -634,30 +634,29 @@ fn finish<'a>(
 
 fn settled_run(
     ctx: &Ctx<'_>,
-    mut file: File,
+    file: File,
     exit: u8,
     mut warnings: Vec<Diagnostic>,
     finished: &fast_gate_queue::Finished,
 ) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
-    file.rewind().map_err(output_fault)?;
-    let mut bytes = Vec::new();
-    file.take((emit::JOB_REPORT_LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(output_fault)?;
-    if bytes.len() > emit::JOB_REPORT_LIMIT {
-        return Err(fault("the runner's final report exceeded its limit"));
-    }
-    let mut packet: emit::JobPacket = serde_json::from_slice(&bytes).map_err(output_fault)?;
+    let (mut packet, _) = emit::read_job_packet(file).map_err(output_fault)?;
     if packet.document["exit_code"] != exit
         || packet.document["command"] != "run"
         || packet.document["ok"] != (exit == 0)
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
-    let timings = packet
-        .timings
-        .take()
-        .filter(|row| row.matches(&packet.document));
+    let timings = match std::mem::take(&mut packet.timings) {
+        emit::JobTimings::Pending(rows) if rows.matches(&packet.document) => Some(*rows),
+        emit::JobTimings::Omitted => {
+            warnings.extend(crate::runview::record::omission_warnings(
+                &packet.document,
+                "worker report limit",
+            ));
+            None
+        }
+        _ => None,
+    };
     warnings.extend(crate::runview::cap::note(
         &packet.document,
         exit,

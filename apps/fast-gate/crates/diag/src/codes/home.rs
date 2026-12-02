@@ -202,6 +202,16 @@ aside, then save a theme again.",
     next: Some("fast-gate tui theme"),
 };
 
+pub const TIMINGS_OMITTED: Code = Code {
+    id: "FG5019",
+    exit: ExitClass::CouldNotRun,
+    title: "timing history was omitted",
+    explain: "The timing rows for a target did not fit in the worker's report or the coordinator's \
+combined timing budget. The verdict still uses the worker's report. No target or case timing rows \
+were saved for the named target.",
+    next: Some("fast-gate status"),
+};
+
 pub const ALL: &[&Code] = &[
     &EMPTY_HOME,
     &RELATIVE_HOME,
@@ -221,4 +231,5 @@ pub const ALL: &[&Code] = &[
     &STORE_NOT_SET_UP,
     &NOT_DURABLE,
     &TUI_SETTINGS,
+    &TIMINGS_OMITTED,
 ];
