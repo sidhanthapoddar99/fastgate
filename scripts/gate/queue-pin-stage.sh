@@ -14,6 +14,8 @@ source "$CTL_ROOT/scripts/gate/_queue-pin-source.sh"
 commit=$(git rev-parse --verify --end-of-options "$1^{commit}") ||
   fg_queue_unavailable "cannot resolve that commit"
 version=$(fg_queue_landed_version "$commit")
+app=$(fg_queue_source_app "$commit")
+name=${app##*/}
 key="$version-$commit"
 fg_queue_open_state
 if [[ -e $FG_QUEUE_STATE/pins/$key || -L $FG_QUEUE_STATE/pins/$key ]]; then
@@ -42,13 +44,13 @@ cargo=$(cd "$CTL_ROOT" && mise which cargo) ||
 mkdir -- "$scratch/source"
 git archive --format=tar "$commit" | tar -xf - -C "$scratch/source"
 (
-  cd "$scratch/source/apps/fastgate"
+  cd "$scratch/source/$app"
   env -u RUSTUP_TOOLCHAIN -u RUSTC -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
     -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS PATH="${cargo%/*}:$PATH" "$cargo" build \
-    --locked --offline --release --package fastgate --bin fastgate --target-dir "$scratch/target"
+    --locked --offline --release --package "$name" --bin "$name" --target-dir "$scratch/target"
 )
-binary="$scratch/target/release/fastgate"
-[[ $(timeout 5s "$binary" --version) == "fastgate $version" ]] ||
+binary="$scratch/target/release/$name"
+[[ $(timeout 5s "$binary" --version) == "$name $version" ]] ||
   fg_queue_unavailable "the built CLI version differs from the landed manifest"
 incoming=$(mktemp -d "$FG_QUEUE_STATE/pins/.stage-XXXXXXXX")
 install -m 0500 -- "$binary" "$incoming/binary"

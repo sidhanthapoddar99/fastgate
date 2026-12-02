@@ -4,6 +4,12 @@ import { join } from "node:path";
 import { activationFence, firstQueuedCommit, fixtureCheckout, fixtureGit } from "./fixture-env";
 import { ctl, idle, key, outcome, root, spawn, tryTrial, waitForMarker, withFixture, type Fixture } from "./rollout-fixture";
 
+test("the renamed executable is accepted as a queue pin", () => withFixture(async (fixture) => {
+  const result = await outcome(tryTrial(fixture, "refuse"));
+  expect(result.err).toContain("the ask cannot fit");
+  expect(await readFile(join(fixture.home, "pin-args"), "utf8")).toContain("exec\n");
+}, "fastgate"));
+
 test("plain ctl test respects the pending-run fence", () => withFixture(async (fixture) => {
   await mkdir(join(fixture.state, "pending", "ctl-Abc01234"));
   const result = await outcome(spawn(fixture, [ctl, "test", "fastgate"]));

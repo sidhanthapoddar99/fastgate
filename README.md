@@ -153,6 +153,8 @@ pass cannot be reused, and during sealed recording. Generated values such
 as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
 a per-run value cannot reuse a saved pass.
 
+CTL accepts the current executable and old staged pins during the rename. Both use the same state, locks and queue ownership records. The old pin runs the renamed test suite through plain Cargo because its trace exclusions use the earlier package and test binary names.
+
 For fastgate's own CTL suite, `TEST_RESULTS_CACHE=1 ./ctl test fastgate`
 opts into reuse with a compatible queue pin. On a cache miss, the runner uses
 recent hit rates and wall times to decide whether to trace each binary.

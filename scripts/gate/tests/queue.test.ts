@@ -153,6 +153,22 @@ test("the verified grant caps already resolved compiler and test settings", asyn
   expect(result.stdout).toBe("2 1 512M\n");
 });
 
+test("a rollback pin reads the workspace path from the landed commit", async () => {
+  const result = await withLandingHistory(`
+    OLD_PIN_APP=apps/fast-gate
+    git mv apps/fastgate "$OLD_PIN_APP"
+    commit 'Old workspace'
+    old=$(git rev-parse HEAD)
+    git mv "$OLD_PIN_APP" apps/fastgate
+    version 0.1.90
+    commit 'Rename workspace'
+    fg_queue_landed_version "$old"
+    fg_queue_landed_version "$(git rev-parse HEAD)"
+  `);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("0.1.89\n0.1.90\n");
+});
+
 test("legacy refuses unresolved registrations even after the mode holder has gone", async () => {
   const state = await mkdtemp(join(tmpdir(), "fg-gate-fence-"));
   try {

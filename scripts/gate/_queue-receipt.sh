@@ -11,7 +11,7 @@ fg_queue_archive() {
 fg_queue_diagnostics() {
   if fg_queue_file "$1"; then
     jq -r '.diagnostics[]?.rendered // empty |
-      sub("`fastgate queue exec --memory`"; "`ctl gate --memory` or `TEST_MEMORY`")' "$1" >&2 2>/dev/null || true
+      sub("`fast-?gate queue exec --memory`"; "`ctl gate --memory` or `TEST_MEMORY`")' "$1" >&2 2>/dev/null || true
   fi
 }
 

@@ -7,12 +7,13 @@ import { fixtureEnv } from "./fixture-env";
 export const root = resolve(import.meta.dir, "../../..");
 export const ctl = join(root, "ctl");
 const commit = "a".repeat(40);
+const OLD_PIN_NAME = "fast-gate";
 export const key = `0.1.63-${commit}`;
 export const idle = JSON.stringify({ ok: true, queue: { running: [], waiting: [], damaged: [] } });
 
 export type Fixture = Awaited<ReturnType<typeof createFixture>>;
 
-async function createFixture() {
+async function createFixture(pinName: string) {
   const home = await mkdtemp(join(tmpdir(), "fg-gate-rollout-"));
   const tools = join(home, "bin");
   const state = join(home, ".local", "state", "fast-gate-dev");
@@ -64,7 +65,7 @@ async function createFixture() {
         : > "$FG_FIXTURE/profile-ready"
         until [[ -e $FG_FIXTURE/profile-release ]]; do sleep .05; done
       fi
-      echo "fast-gate 0.1.63"
+      echo "${pinName} 0.1.63"
       exit
     fi
     [[ $1 == queue ]]
@@ -152,8 +153,8 @@ export function tryTrial(fixture: Fixture, scenario: string, command: string[] =
   return spawn(fixture, [...command, ctl, "gate-queue", "trial", key, "1", "256", "--", "false"], scenario);
 }
 
-export async function withFixture(run: (fixture: Fixture) => Promise<void>) {
-  const fixture = await createFixture();
+export async function withFixture(run: (fixture: Fixture) => Promise<void>, pinName = OLD_PIN_NAME) {
+  const fixture = await createFixture(pinName);
   try {
     await run(fixture);
   } finally {
