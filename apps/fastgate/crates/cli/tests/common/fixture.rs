@@ -3,14 +3,17 @@
 //! tests, and a test program whose own harness names its tests with `/`, `(`, `.`, `,` and spaces,
 //! which no `#[test]` function can.
 //!
-//! It is written to a fixed folder under Cargo's temporary folder for tests, and only files that
-//! changed are written, so its build stays warm from one test run to the next. It is a git
-//! repository of its own, so fastgate takes it as its own checkout.
+//! It is written to a fixed folder under Cargo's temporary folder for tests, so its build stays
+//! warm across test processes and runs. It is a git repository of its own, so fastgate takes it
+//! as its own checkout.
 
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod initialization;
+
+const WORKSPACE_OVERRIDE: &str = "FG_TEST_NEXTEST_FIXTURE_ROOT";
 pub const DISK_RESERVE: &str = "[reserve]\ndisk-floor = '0KiB'\n";
 
 /// Fixtures that exercise disk policy supply their own config before this runs.
@@ -147,15 +150,44 @@ manifest = "Cargo.toml"
     (".gitignore", "/target\n/.git-fixture-home\n"),
 ];
 
-/// The fixture's folder, written and committed once per test process, because the tests that use
-/// it run as threads of one process.
+/// The fixture's folder, initialized once even when different test processes start together.
 pub fn workspace() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(write).clone()
+    DIR.get_or_init(|| {
+        let base = std::env::var_os(WORKSPACE_OVERRIDE)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
+        write(&base)
+    })
+    .clone()
 }
 
-fn write() -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nextest-fixture");
+fn write(base: &Path) -> PathBuf {
+    std::fs::create_dir_all(base).expect("Cargo's fixture parent");
+    let lock = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(base.join("nextest-fixture.lock"))
+        .expect("open the fixture initialization lock");
+    lock.lock().expect("lock the fixture across test processes");
+    let dir = base.join("nextest-fixture");
+    let ready = base.join("nextest-fixture.ready");
+    if std::fs::read(&ready).is_ok_and(|bytes| bytes == b"ready\n") && initialized(&dir) {
+        return dir;
+    }
+    write_and_commit(&dir);
+    std::fs::write(ready, b"ready\n").expect("publish the committed fixture");
+    dir
+}
+
+fn initialized(dir: &Path) -> bool {
+    dir.join(".git/HEAD").is_file()
+        && FILES.iter().all(|(name, text)| {
+            std::fs::read(dir.join(name)).is_ok_and(|bytes| bytes == text.as_bytes())
+        })
+}
+
+fn write_and_commit(dir: &Path) {
     for (name, text) in FILES {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(*text) {
@@ -163,19 +195,22 @@ fn write() -> PathBuf {
             std::fs::write(&path, text).expect("write");
         }
     }
-    if !dir.join(".git").exists() {
-        super::git(&dir, &["init", "-q", "-b", "main"]);
+    if !dir.join(".git/HEAD").is_file() {
+        super::git(dir, &["init", "-q", "-b", "main"]);
     }
     let status = Command::new("git")
         .args(["status", "--porcelain"])
-        .current_dir(&dir)
+        .current_dir(dir)
         .output()
         .expect("git runs");
+    assert!(
+        status.status.success(),
+        "git could not read the fixture status"
+    );
     if !status.stdout.is_empty() {
-        super::git(&dir, &["add", "-A"]);
-        super::git(&dir, &["commit", "-q", "-m", "fixture"]);
+        super::git(dir, &["add", "-A"]);
+        super::git(dir, &["commit", "-q", "-m", "fixture"]);
     }
-    dir
 }
 
 pub fn lock(root: &Path, name: &str) {
