@@ -9,10 +9,16 @@ use crate::matcher::{PatternSet, RuleMatcher};
 use crate::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction};
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// A model whose globs compiled and whose names all refer to something.
 #[derive(Debug, Clone)]
 pub struct Compiled {
+    data: Arc<CompiledModel>,
+}
+
+#[derive(Debug)]
+struct CompiledModel {
     model: Model,
     rules: RuleMatcher,
     /// Each target's `reads`, for the targets that have any.
@@ -46,21 +52,28 @@ impl Compiled {
         );
         match (rules, ignore_untracked) {
             (Some(rules), Some(ignore_untracked)) if faults.is_empty() => Ok(Self {
-                model,
-                rules,
-                reads,
-                ignore_untracked,
+                data: Arc::new(CompiledModel {
+                    model,
+                    rules,
+                    reads,
+                    ignore_untracked,
+                }),
             }),
             _ => Err(faults),
         }
     }
 
     pub fn model(&self) -> &Model {
-        &self.model
+        &self.data.model
+    }
+
+    /// Clones of the same compilation share its identity.
+    pub fn same_instance(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
     }
 
     pub fn rules(&self) -> &RuleMatcher {
-        &self.rules
+        &self.data.rules
     }
 
     /// The targets whose `reads` match the path, each with the glob that matched.
@@ -68,7 +81,8 @@ impl Compiled {
         &'a self,
         path: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a crate::model::Pattern)> + 'a {
-        self.reads
+        self.data
+            .reads
             .iter()
             .filter_map(move |(name, set)| set.first_match(path).map(|p| (name.as_str(), p)))
     }
@@ -76,7 +90,7 @@ impl Compiled {
     /// Every target `reads` glob that matches the path: the target and the glob's index in its
     /// `reads`.
     pub fn read_hits<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, usize)> + 'a {
-        self.reads.iter().flat_map(move |(name, set)| {
+        self.data.reads.iter().flat_map(move |(name, set)| {
             set.matching(path)
                 .into_iter()
                 .map(move |i| (name.as_str(), i))
@@ -85,7 +99,7 @@ impl Compiled {
 
     /// True when an untracked path never counts as changed.
     pub fn ignores_untracked(&self, path: &str) -> bool {
-        self.ignore_untracked.is_match(path)
+        self.data.ignore_untracked.is_match(path)
     }
 }
 
