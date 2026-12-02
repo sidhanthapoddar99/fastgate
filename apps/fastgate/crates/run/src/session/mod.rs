@@ -52,6 +52,8 @@ pub struct Request<'a> {
     pub run_id: &'a str,
     pub observation: Option<&'a Observations>,
     pub cache_artifacts: bool,
+    /// Why this run keeps its native Cargo build directory in the checkout.
+    pub checkout_builds: Option<&'static str>,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
