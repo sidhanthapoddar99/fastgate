@@ -181,10 +181,11 @@ first-attempt pass. Fastgate also recognizes the `flakyFailure`,
 - For pytest, put [fastgate_pytest_retries.py](apps/fastgate/reporters/fastgate_pytest_retries.py)
   where Python can import it. Pass `-p fastgate_pytest_retries --junitxml={junit}`
   to `python -m pytest` in the target's command. The adapter supports
-  pytest-rerunfailures 16.7.
+  pytest-rerunfailures 16.7. If another plugin or conftest controls retries,
+  the report omits retry counts and fastgate runs the target again.
 - For Vitest 5.1, copy [vitest-retries.mjs](apps/fastgate/reporters/vitest-retries.mjs)
   into the project. Pass `--reporter=./vitest-retries.mjs` to `vitest run`.
-  It writes to `FASTGATE_JUNIT`.
+  It writes only when `FASTGATE_JUNIT` supplies a path.
 
 Fastgate's two nextest engines run with retries disabled. For command
 targets without JUnit, fastgate uses the whole command's exit status.

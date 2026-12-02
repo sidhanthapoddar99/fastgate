@@ -6,6 +6,8 @@ use std::{
 
 const REPORTERS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reporters");
 
+mod review;
+
 #[test]
 #[ignore = "requires user systemd and FG_RETRY_PYTHON with pinned pytest, rerunfailures and xdist"]
 fn pytest_reports_a_retry_in_serial_and_on_workers() {
@@ -36,6 +38,16 @@ fn pytest_reports_a_retry_in_serial_and_on_workers() {
 #[test]
 #[ignore = "requires user systemd, node and FG_RETRY_VITEST_MODULES from a pinned Vitest install"]
 fn vitest_reports_a_retry_and_distinguishes_repeats() {
+    let fixture = vitest_project();
+    let mut args = vitest_args();
+    configure(&fixture, &args);
+    flakes_run_again(&fixture, "passes on retry", 1);
+    args.extend(["--testNamePattern", "clean"]);
+    configure(&fixture, &args);
+    a_clean_pass_hits(&fixture);
+}
+
+fn vitest_project() -> Sample {
     let modules = PathBuf::from(
         std::env::var_os("FG_RETRY_VITEST_MODULES").expect("the pinned node_modules path"),
     );
@@ -60,17 +72,16 @@ fn vitest_reports_a_retry_and_distinguishes_repeats() {
     );
     write(&fixture, "retry.test.js", include_str!("vitest_fixture.js"));
     copy_reporter(&fixture, "vitest-retries.mjs");
-    let mut args = vec![
+    fixture
+}
+
+fn vitest_args() -> Vec<&'static str> {
+    vec![
         "node",
         "./node_modules/vitest/vitest.mjs",
         "run",
         "--reporter=./vitest-retries.mjs",
-    ];
-    configure(&fixture, &args);
-    flakes_run_again(&fixture, "passes on retry", 1);
-    args.extend(["--testNamePattern", "clean"]);
-    configure(&fixture, &args);
-    a_clean_pass_hits(&fixture);
+    ]
 }
 
 fn flakes_run_again(fixture: &Sample, name: &str, retries: u64) {
@@ -110,7 +121,7 @@ runner = "command"
 junit = true
 cache-inputs = "declared"
 command = {}
-owns = ["*.py", "*.js", "*.mjs", "package.json", "package-lock.json"]
+owns = ["*.py", "*.js", "*.mjs", "package.json", "package-lock.json", "tests/**"]
 "#,
             serde_json::to_string(args).unwrap()
         ),
