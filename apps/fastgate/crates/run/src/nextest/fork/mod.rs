@@ -30,6 +30,11 @@ pub(super) fn execute(
     if !pass.ctx.launcher.scoped() {
         return Attempt::Unavailable("the target has no verified cgroup".into());
     }
+    if pass.ctx.launcher.has_sealed_writes() {
+        return Attempt::Unavailable(
+            "the sealed write boundary does not allow delegated case cgroups".into(),
+        );
+    }
     let exe = match std::env::current_exe()
         .ok()
         .and_then(|path| path.into_os_string().into_string().ok())

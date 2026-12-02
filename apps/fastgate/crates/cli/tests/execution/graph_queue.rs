@@ -1,5 +1,7 @@
 //! Graph eligibility against real queue admission and supervised job retirement.
 
+mod rust_reader;
+
 use crate::common;
 
 use fastgate_config::{Find, JobId, LoadOptions, amount::Amount};

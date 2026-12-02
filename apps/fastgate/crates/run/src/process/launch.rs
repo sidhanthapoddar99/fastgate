@@ -37,6 +37,10 @@ struct WriteAudit {
 }
 
 impl Launcher {
+    pub(crate) fn has_sealed_writes(&self) -> bool {
+        self.writes.is_some()
+    }
+
     pub(crate) fn with_write_boundary(
         mut self,
         profile: WriteProfile,

@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::os::unix::{ffi::OsStringExt, net::UnixStream, process::CommandExt};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const EXEC: &str = "__fastgate-case-exec";
 const PREFIX: &[u8] = b"FASTGATE_CASE_ENV_";
@@ -49,17 +49,33 @@ fn release(
     deadline: Instant,
 ) -> io::Result<()> {
     group.place(pid)?;
-    gate.set_read_timeout(Some(remaining(deadline)?))?;
+    remaining(deadline)?;
     gate.write_all(b"g")?;
+    confirm_exec(deadline, |timeout, bytes| {
+        gate.set_read_timeout(Some(timeout))?;
+        gate.read(bytes)
+    })
+}
+
+fn confirm_exec(
+    deadline: Instant,
+    mut read: impl FnMut(Duration, &mut [u8]) -> io::Result<usize>,
+) -> io::Result<()> {
     let mut ready = [0];
-    gate.read_exact(&mut ready)?;
-    if ready != *b"r" {
+    let mut read_one = |bytes: &mut [u8]| {
+        loop {
+            match read(remaining(deadline)?, bytes) {
+                Err(why) if why.kind() == io::ErrorKind::Interrupted => continue,
+                other => return other,
+            }
+        }
+    };
+    if read_one(&mut ready)? != 1 || ready != *b"r" {
         return Err(io::Error::other(
             "the case exec helper did not confirm readiness",
         ));
     }
-    gate.set_read_timeout(Some(remaining(deadline)?))?;
-    if gate.read(&mut ready)? != 0 {
+    if read_one(&mut ready)? != 0 {
         return Err(io::Error::other(
             "the case exec helper could not start the test program",
         ));
@@ -67,7 +83,7 @@ fn release(
     Ok(())
 }
 
-fn remaining(deadline: Instant) -> io::Result<std::time::Duration> {
+fn remaining(deadline: Instant) -> io::Result<Duration> {
     let time = deadline.saturating_duration_since(Instant::now());
     if time.is_zero() {
         return Err(io::Error::new(
@@ -133,4 +149,32 @@ fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let failure = command.exec();
     let _ = gate.write_all(b"e");
     Err(failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_exec_reads_retry_interruptions_without_resetting_the_deadline() {
+        let (mut control, child) = UnixStream::pair().unwrap();
+        (&child).write_all(b"r").unwrap();
+        drop(child); // Closing the CLOEXEC descriptor is the exec acknowledgement.
+        let mut calls = 0;
+        let mut last_timeout = Duration::from_secs(1);
+        confirm_exec(Instant::now() + last_timeout, |timeout, bytes| {
+            assert!(timeout <= last_timeout);
+            last_timeout = timeout;
+            calls += 1;
+            // The socket's timed reads are interruptible at both handshakes, for
+            // example when a parallel case delivers SIGCHLD.
+            if matches!(calls, 1 | 3) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            control.set_read_timeout(Some(timeout))?;
+            control.read(bytes)
+        })
+        .unwrap();
+        assert_eq!(calls, 4);
+    }
 }

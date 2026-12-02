@@ -12,10 +12,14 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+mod pipes;
+pub(super) use pipes::Pipes;
+
 const FILE: OFlags = OFlags::CLOEXEC
     .union(OFlags::NOFOLLOW)
     .union(OFlags::NONBLOCK);
 const RETIRE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLASSIFY_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct CaseGroups {
     scope: OwnedFd,
@@ -37,7 +41,10 @@ impl CaseGroups {
             next: AtomicU64::new(0),
         };
         // Check delegation before any test binary is called.
-        groups.create()?.retire(Duration::ZERO)?;
+        let probe = groups.create()?;
+        let supported = probe.kill();
+        probe.retire(Duration::ZERO)?;
+        supported?;
         Ok(groups)
     }
 
@@ -50,12 +57,16 @@ impl CaseGroups {
     ) -> Result<RawOutput, Failed> {
         let group = self.create().map_err(incomplete)?;
         let result = case::capture(command, deadline, grace, bytes, Some(&group));
+        if result.as_ref().is_ok_and(|output| output.leaked) {
+            group.verify_killed().map_err(incomplete)?;
+            return result;
+        }
         let settle = result.as_ref().map_or(Duration::ZERO, |_| {
             grace.min(deadline.saturating_duration_since(Instant::now()))
         });
         let survivors = group.retire(settle).map_err(incomplete)?;
         result.map(|mut output| {
-            output.survivors = survivors;
+            output.survivors |= survivors;
             output
         })
     }
@@ -101,27 +112,73 @@ impl CaseGroup<'_> {
         write!(self.open("cgroup.procs", OFlags::WRONLY)?, "{pid}")
     }
 
-    pub(super) fn kill(&self) -> io::Result<()> {
+    fn kill(&self) -> io::Result<()> {
         self.open("cgroup.kill", OFlags::WRONLY)?.write_all(b"1")
+    }
+
+    pub(super) fn kill_classified(&self, pipes: &Pipes) -> io::Result<bool> {
+        let deadline = Instant::now() + CLASSIFY_TIMEOUT;
+        let mut freeze_requested = false;
+        let classified = (|| {
+            let mut events = self.open("cgroup.events", OFlags::RDONLY)?;
+            if !flag(&mut events, b"populated ")? {
+                return Ok(false);
+            }
+            freeze_requested = true;
+            self.classify(&mut events, pipes, deadline)
+        })();
+        // An unreadable snapshot still needs cleanup. Its result cannot pass.
+        let signalled = self.kill();
+        let thawed = if freeze_requested {
+            self.freeze(false)
+        } else {
+            Ok(())
+        };
+        signalled?;
+        thawed?;
+        classified
+    }
+
+    fn classify(&self, events: &mut File, pipes: &Pipes, deadline: Instant) -> io::Result<bool> {
+        self.freeze(true)?;
+        if !wait_flag(events, b"frozen ", true, deadline)? {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the case cgroup did not freeze for retirement",
+            ));
+        }
+        pipes.detached(self, deadline)
+    }
+
+    fn freeze(&self, state: bool) -> io::Result<()> {
+        self.open("cgroup.freeze", OFlags::WRONLY)?
+            .write_all(if state { b"1" } else { b"0" })
     }
 
     fn retire(self, grace: Duration) -> io::Result<bool> {
         let mut events = self.open("cgroup.events", OFlags::RDONLY)?;
         // A case that already retired pays one population read. If teardown is
         // still running, allow the same grace as for inherited output streams.
-        let survivors =
-            populated(&mut events)? && (grace.is_zero() || !wait_empty(&mut events, grace)?);
+        let survivors = flag(&mut events, b"populated ")?
+            && (grace.is_zero() || !wait_empty(&mut events, grace)?);
         if survivors {
             self.kill()?;
-            if !wait_empty(&mut events, RETIRE_TIMEOUT)? {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the case cgroup stayed populated",
-                ));
-            }
+            self.verify_killed()?;
+        } else {
+            self.remove()?;
         }
-        self.remove()?;
         Ok(survivors)
+    }
+
+    fn verify_killed(&self) -> io::Result<()> {
+        let mut events = self.open("cgroup.events", OFlags::RDONLY)?;
+        if !wait_empty(&mut events, RETIRE_TIMEOUT)? {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the case cgroup stayed populated",
+            ));
+        }
+        self.remove()
     }
 
     fn remove(&self) -> io::Result<()> {
@@ -136,33 +193,40 @@ impl CaseGroup<'_> {
     }
 
     fn open(&self, name: &str, flags: OFlags) -> io::Result<File> {
-        Ok(File::from(fs::openat(
-            &self.dir,
-            name,
-            flags | FILE,
-            Mode::empty(),
-        )?))
+        open_file(&self.dir, name, flags)
     }
 }
 
-fn populated(events: &mut File) -> io::Result<bool> {
+fn open_file(dir: &OwnedFd, name: &str, flags: OFlags) -> io::Result<File> {
+    Ok(File::from(fs::openat(
+        dir,
+        name,
+        flags | FILE,
+        Mode::empty(),
+    )?))
+}
+
+fn flag(events: &mut File, key: &[u8]) -> io::Result<bool> {
     let mut data = [0; 256];
     let count = events.read(&mut data)?;
     data[..count]
         .split(|byte| *byte == b'\n')
-        .find_map(|line| match line {
-            b"populated 0" => Some(false),
-            b"populated 1" => Some(true),
+        .find_map(|line| match line.strip_prefix(key) {
+            Some(b"0") => Some(false),
+            Some(b"1") => Some(true),
             _ => None,
         })
-        .ok_or_else(|| io::Error::other("the case cgroup did not report its population"))
+        .ok_or_else(|| io::Error::other("the case cgroup did not report its state"))
 }
 
 fn wait_empty(events: &mut File, limit: Duration) -> io::Result<bool> {
-    let end = Instant::now() + limit;
+    wait_flag(events, b"populated ", false, Instant::now() + limit)
+}
+
+fn wait_flag(events: &mut File, key: &[u8], state: bool, end: Instant) -> io::Result<bool> {
     loop {
         events.seek(SeekFrom::Start(0))?;
-        if !populated(events)? {
+        if flag(events, key)? == state {
             return Ok(true);
         }
         let left = end.saturating_duration_since(Instant::now());

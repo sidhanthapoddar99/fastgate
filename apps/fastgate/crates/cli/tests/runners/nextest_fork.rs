@@ -281,8 +281,17 @@ fn embedded_nextest_keeps_a_leak_note_and_honors_the_projects_policy() {
 
 #[test]
 fn embedded_nextest_attributes_a_detached_descendant_to_its_own_case() {
+    check_detached_lock("");
+}
+
+#[test]
+fn embedded_nextest_still_fails_a_detached_survivor_when_a_pipe_holder_also_leaks() {
+    check_detached_lock("Command::new(\"/bin/sleep\").arg(\"600\").spawn().unwrap();");
+}
+
+fn check_detached_lock(pipe_holder: &str) {
     let sample = project(
-        r#"
+        &r#"
         use std::{fs, process::{Command, Stdio}, thread, time::{Duration, Instant}};
 
         fn lock_available() -> bool {
@@ -304,6 +313,7 @@ fn embedded_nextest_attributes_a_detached_descendant_to_its_own_case() {
                 thread::yield_now();
             }
             assert!(!lock_available());
+            // PIPE_HOLDER
         }
 
         #[test]
@@ -312,7 +322,8 @@ fn embedded_nextest_attributes_a_detached_descendant_to_its_own_case() {
             fs::write("release", b"stop").unwrap();
             assert!(available, "the preceding case still owns the lock");
         }
-        "#,
+        "#
+        .replace("// PIPE_HOLDER", pipe_holder),
     );
     let config = sample.dir.path().join("fastgate.toml");
     fs::write(&config, format!("{TARGET}threads = 1\n")).unwrap();
@@ -325,4 +336,8 @@ fn embedded_nextest_attributes_a_detached_descendant_to_its_own_case() {
         result["failures"][0]["case"],
         "fork-fixture a_leaves_the_lock_held"
     );
+    let log = result["targets"][0]["log"].as_str().expect("target log");
+    assert!(fs::read_to_string(log).unwrap().contains(
+        "a_leaves_the_lock_held: leaked a descendant or output handle; retirement verified"
+    ));
 }
