@@ -16,6 +16,7 @@ pub(in crate::commands::run) struct Declared {
     cwd: PathBuf,
     tools: Vec<String>,
     targets: Vec<String>,
+    extra: Vec<PathBuf>,
 }
 
 impl Declared {
@@ -26,16 +27,18 @@ impl Declared {
         tools: Vec<String>,
         environment: &[(OsString, OsString)],
         prior: Vec<InputStamp>,
+        extra: Vec<PathBuf>,
     ) -> Result<Self, Unkeyable> {
         let search = declared::search(environment);
         let targets: Vec<_> = targets.iter().map(|name| (*name).to_owned()).collect();
-        let before = collect(loaded, &targets, cwd, &tools, &search, prior)?;
+        let before = collect(loaded, &targets, cwd, &tools, &search, prior, &extra)?;
         Ok(Self {
             before,
             search,
             cwd: cwd.to_owned(),
             tools,
             targets,
+            extra,
         })
     }
 
@@ -54,6 +57,7 @@ impl Declared {
             &self.tools,
             &self.search,
             self.before.clone(),
+            &self.extra,
         )
         .map_err(|why| why.0)?;
         if self.before != after {
@@ -70,6 +74,7 @@ fn collect(
     tools: &[String],
     search: &std::ffi::OsStr,
     prior: Vec<InputStamp>,
+    extra: &[PathBuf],
 ) -> Result<Vec<InputStamp>, Unkeyable> {
     let until = Instant::now() + CHECK_BUDGET;
     let loaded = loaded.clone();
@@ -77,8 +82,22 @@ fn collect(
     let search = search.to_owned();
     let cwd = cwd.to_owned();
     let tools = tools.to_owned();
+    let extra = extra.to_owned();
     probe::within(until, move || {
-        let configs = loaded.consulted_files.keys().cloned().collect::<Vec<_>>();
+        if extra.iter().any(|path| {
+            fast_gate_observe::forbidden(path)
+                || !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        }) {
+            return Err(Unkeyable(
+                "a needed prepare input is missing or is not a regular file".into(),
+            ));
+        }
+        let configs = loaded
+            .consulted_files
+            .keys()
+            .cloned()
+            .chain(extra)
+            .collect::<Vec<_>>();
         declared::collect(
             &declared::Request {
                 root: &loaded.root,

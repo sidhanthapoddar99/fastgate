@@ -46,6 +46,7 @@ impl Evidence {
             tools,
             &environment,
             Vec::new(),
+            Vec::new(),
         )
         .map_err(|why| io::Error::other(why.0))?;
         let revisions = revisions(&execution.loaded.root, declared.inputs())?;

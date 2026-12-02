@@ -98,6 +98,10 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
             "serial execution preserves the shared external resources".into(),
         ));
     }
+    if cache::can_prepare_in_leaf(work) {
+        return local_prepares(work)
+            .map_err(|_| Refusal::Serial("the target could not prepare locally".into()));
+    }
     let candidates = staging::Candidate::select(config, &graph).map_err(Refusal::Serial)?;
     for candidate in &candidates {
         if let Some(reason) = shared_step_write(config, &candidate.plan) {

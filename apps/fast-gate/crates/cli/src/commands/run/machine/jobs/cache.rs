@@ -1,6 +1,7 @@
 //! Look up an ordinary pass before admission and publish only after the exact job retires.
 
 mod report;
+mod steps;
 
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
 use crate::commands::run::ordinary_cache::declared::Declared;
@@ -21,6 +22,7 @@ struct Recording {
     declared: Option<Box<Declared>>,
     proof: Proof,
     part: Option<String>,
+    needs: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -147,11 +149,12 @@ fn prepare(
         RunKind::Nextest(_) | RunKind::CargoTest(_) => (Proof::Compiled, Some("cargo")),
         _ => return Err("this runner has no reusable whole-command verdict".into()),
     };
-    if !run.needs.is_empty() || !parent.needs.is_empty() {
-        return Err("this target needs preparation with no reusable input evidence".into());
-    }
+    let preparation = steps::inputs(loaded, parent, run)?;
     let uses_declared = crate::commands::run::ordinary_cache::declared(loaded, target)
         || crate::commands::run::ordinary_cache::declared(loaded, leaf);
+    if !preparation.needs.is_empty() && !uses_declared {
+        return Err("targets with needed prepare steps require declared inputs".into());
+    }
     if matches!(proof, Proof::Compiled) && !uses_declared {
         // A warm Cargo build does not reread every source that produced its existing binary.
         return Err("compiled results require declared build and test inputs".into());
@@ -161,7 +164,7 @@ fn prepare(
     let results =
         Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
     let repo = fast_gate_git::Repo::open(&loaded.root).map_err(|why| why.cause)?;
-    let settings = format!("{:?}", (part, run, parent));
+    let settings = format!("{:?}", (part, run, parent, &preparation.recipes));
     let traced = results.selector(
         &loaded.root,
         &repo.prefix,
@@ -183,10 +186,19 @@ fn prepare(
             .into_iter()
             .chain(run.wrap.first().cloned())
             .chain(external_runner(run))
+            .chain(preparation.programs)
             .collect();
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        let declared = Declared::start(loaded, &[target, leaf], cwd, tools, &environment, prior)
-            .map_err(|why| why.0)?;
+        let declared = Declared::start(
+            loaded,
+            &[target, leaf],
+            cwd,
+            tools,
+            &environment,
+            prior,
+            preparation.paths,
+        )
+        .map_err(|why| why.0)?;
         let lookup =
             results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
         (selector, Some(Box::new(declared)), lookup)
@@ -203,9 +215,25 @@ fn prepare(
             declared,
             proof,
             part: part.map(str::to_owned),
+            needs: preparation.needs.into_iter().map(str::to_owned).collect(),
         },
         lookup,
     ))
+}
+
+pub(super) fn can_prepare_in_leaf(work: &Work<'_>) -> bool {
+    let [name] = work.picked.targets.as_slice() else {
+        return false;
+    };
+    let loaded = work.loaded;
+    let run = &loaded.config.runs[name];
+    work.result_reuse
+        && !work.prepare_audit
+        && run.prepare_output.is_none()
+        && !run.needs.is_empty()
+        && !matches!(run.kind, RunKind::Parts(_))
+        && crate::commands::run::ordinary_cache::declared(loaded, name)
+        && steps::inputs(loaded, run, run).is_ok()
 }
 
 fn external_runner(run: &fast_gate_config::Run) -> Option<String> {
@@ -318,6 +346,9 @@ impl Recording {
         if packet.exit != 0 {
             return Err("the run did not pass".into());
         }
+        if !self.needs.is_empty() {
+            self.verify_steps(packet)?;
+        }
         let work = driver.work;
         if !work
             .matches
@@ -360,6 +391,21 @@ impl Recording {
             )
             .map_err(|why| why.0)
     }
+    fn verify_steps(&self, packet: &reports::Packet) -> Result<(), String> {
+        let steps = packet.worker.document["steps"]
+            .as_array()
+            .ok_or("the target supplied no prepare verdicts")?;
+        if self.needs.iter().all(|name| {
+            steps
+                .iter()
+                .any(|row| row["name"] == *name && row["passed"] == true)
+        }) {
+            Ok(())
+        } else {
+            Err("the target did not prove a pass for every needed step".into())
+        }
+    }
+
     fn artifacts(
         &self,
         work: &Work<'_>,
