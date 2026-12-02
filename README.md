@@ -220,13 +220,20 @@ them back for the project. A target's `include-ignored` adds to that list.
 Use `git-ignore = false` under `[cache]` or on a target to turn off Git-wide
 pruning. The older `cache.default-excludes` list applies only with Git-wide
 pruning off. `cache.exclude` adds your own ignored directory names to skip.
+The inventory combines the inputs of covered targets using each target's own
+settings. If an ignored working directory cannot be verified, fastgate runs
+the test without reusing a pass.
 
 `fastgate check` lists skipped files and directory boundaries that reach a
-declared glob. Managed dependency stores use their lockfiles and verified
+declared glob, including directories with only a partial include. Managed
+dependency stores use their lockfiles and verified
 links. A link to a workspace package adds that package's files under the
 same Git-ignore policy. `fastgate check` also lists skipped paths there.
-A dangling link can count as an input when its whole chain stays in
-the store. The cache records each link's text and the missing destination.
+An unignored private entry in a linked workspace or a walk into a nested Git
+repository makes the proof incomplete. The cache records the raw text of a
+dependency link. A dangling link can count as an input when its whole chain
+stays in the store and the directories consulted for its missing destination
+stay stable during the run.
 Traced results record what a test actually read.
 
 ### Typecheck results

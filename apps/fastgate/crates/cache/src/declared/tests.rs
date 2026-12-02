@@ -15,7 +15,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(folder: &str, selection: &str, owns: Option<&str>) -> Self {
-        let repo = tempfile::tempdir().unwrap();
+        Self::in_repo(tempfile::tempdir().unwrap(), folder, selection, owns)
+    }
+
+    fn in_repo(repo: tempfile::TempDir, folder: &str, selection: &str, owns: Option<&str>) -> Self {
         let root = repo.path().join(folder);
         fs::create_dir_all(&root).unwrap();
         let owns = owns.map_or_else(String::new, |path| format!("owns = [\"{path}\"]"));
@@ -71,7 +74,7 @@ command = ["/bin/sh", "test.sh"]
         Request {
             root,
             cwd: self.project.config.runs["t"].cwd.as_deref().unwrap_or(root),
-            protected_dirs: &[],
+            protected_dirs: &EMPTY_PROTECTED_DIRS,
             compiled: &self.project.compiled,
             targets: BTreeSet::from(["t"]),
             tools,
@@ -124,6 +127,8 @@ command = ["/bin/sh", "test.sh"]
             .decision()
     }
 }
+
+static EMPTY_PROTECTED_DIRS: BTreeMap<&str, Vec<PathBuf>> = BTreeMap::new();
 
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(2)

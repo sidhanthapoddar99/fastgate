@@ -6,8 +6,9 @@ use fastgate_observe::forbidden;
 use std::path::Path;
 
 mod dangling;
+mod revision;
 mod scan;
-pub(in crate::declared) use scan::StoreRevision;
+pub(in crate::declared) use revision::StoreRevision;
 pub(super) use scan::{StorePurpose, inspect};
 
 pub(in crate::declared) fn verify_workspace_file(

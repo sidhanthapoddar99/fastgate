@@ -163,6 +163,18 @@ pub(super) fn missing_digest() -> [u8; 32] {
     Sha256::digest(b"missing").into()
 }
 
+pub(super) fn link_metadata(root: &Path, path: &Path, real: &Path) -> io::Result<[u8; 32]> {
+    let meta = fs::metadata(real)?;
+    hash_present(
+        path,
+        real,
+        real.strip_prefix(root).ok(),
+        &meta,
+        &Revision::from(&meta),
+        InputKind::Metadata,
+    )
+}
+
 fn memo_for(
     path: &Path,
     real: &Path,

@@ -1,6 +1,6 @@
 //! Prove a missing destination without following a link outside its dependency store.
 
-use super::private;
+use super::{private, revision::Revisions};
 use fastgate_observe::{ordinary, probe};
 use rustix::{
     fd::OwnedFd,
@@ -29,6 +29,7 @@ struct Walk {
     directory: PathBuf,
     todo: VecDeque<Part>,
     links: Vec<(PathBuf, PathBuf)>,
+    consulted: Revisions,
 }
 
 pub(super) fn stamp(
@@ -36,9 +37,11 @@ pub(super) fn stamp(
     source: &Path,
     checkout_path: PathBuf,
     until: Instant,
-) -> io::Result<ordinary::InputStamp> {
+) -> io::Result<(ordinary::InputStamp, Revisions)> {
+    let root = open(store, ENTRY | OFlags::DIRECTORY, Mode::empty())?;
     let mut walk = Walk {
-        dirs: vec![open(store, ENTRY | OFlags::DIRECTORY, Mode::empty())?],
+        consulted: Revisions::from([(PathBuf::new(), fstat(&root)?.into())]),
+        dirs: vec![root],
         directory: PathBuf::new(),
         todo: VecDeque::new(),
         links: Vec::new(),
@@ -48,7 +51,8 @@ pub(super) fn stamp(
     if walk.links.first().is_none_or(|(path, _)| path != source) {
         return Err(unproved());
     }
-    ordinary::declared_dangling_link(checkout_path, &walk.links, &through, &absent)
+    let stamp = ordinary::declared_dangling_link(checkout_path, &walk.links, &through, &absent)?;
+    Ok((stamp, walk.consulted))
 }
 
 impl Walk {
@@ -90,7 +94,8 @@ impl Walk {
     }
 
     fn follow(&mut self, entry: OwnedFd, at: PathBuf) -> io::Result<()> {
-        match FileType::from_raw_mode(fstat(&entry)?.st_mode) {
+        let stat = fstat(&entry)?;
+        match FileType::from_raw_mode(stat.st_mode) {
             FileType::Symlink if self.links.len() < MAX_LINKS => {
                 // Read the pinned link itself, without resolving its name through the filesystem.
                 let text = readlinkat(&entry, "", Vec::new())?;
@@ -100,6 +105,15 @@ impl Walk {
                 Ok(())
             }
             FileType::Directory if !self.todo.is_empty() => {
+                let revision = stat.into();
+                if self
+                    .consulted
+                    .get(&at)
+                    .is_some_and(|before| *before != revision)
+                {
+                    return Err(unproved());
+                }
+                self.consulted.insert(at.clone(), revision);
                 self.dirs.push(entry);
                 self.directory = at;
                 Ok(())

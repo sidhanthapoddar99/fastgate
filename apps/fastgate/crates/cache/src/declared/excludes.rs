@@ -1,10 +1,10 @@
 //! Prune Git-ignored folders before the owner walk enters them.
 
-use super::{Request, refusal};
+use super::{Request, boundary::verify_repo_prefix, refusal};
 use crate::Unkeyable;
 use fastgate_config::CacheSection;
 use fastgate_git::Repo;
-use fastgate_observe::ordinary::InputStamp;
+use fastgate_observe::forbidden;
 use fastgate_select::{Pattern, matcher::PatternSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,24 +13,18 @@ use std::{
     time::Instant,
 };
 
+mod evidence;
 mod git;
 mod hints;
 mod links;
 mod locks;
 
-use git::GitIgnored;
-pub(super) use git::{GlobScope, start as glob_start};
+pub(super) use evidence::PrunedInputs;
+use evidence::merge_evidence;
+pub(super) use git::{Entries, GitIgnored, GlobScope, enabled_for, start as glob_start};
 pub use hints::ignored_hints;
 pub(super) use links::StoreRevision;
 pub(super) use links::verify_workspace_file;
-
-#[derive(Default)]
-pub(super) struct PrunedInputs {
-    pub metadata: BTreeSet<PathBuf>,
-    pub interpreters: BTreeSet<PathBuf>,
-    pub dangling: Vec<InputStamp>,
-    pub revisions: BTreeMap<PathBuf, StoreRevision>,
-}
 
 #[derive(Clone, Copy)]
 enum Store {
@@ -97,10 +91,12 @@ impl<'a> Exclusions<'a> {
         repo: &'a Repo,
         visible: &'a [String],
         until: Instant,
-        units: &BTreeSet<&str>,
+        entries: Option<Entries>,
+        unit: &str,
     ) -> Result<Self, Unkeyable> {
-        let git_ignored = git::enabled_for(request.project, units)
-            .then(|| GitIgnored::load(repo, request.project, units))
+        let git_ignored = entries
+            .filter(|_| enabled_for(request.project, unit))
+            .map(|entries| GitIgnored::new(entries, request.project, unit))
             .transpose()?;
         let mut exclusions = Self::build(
             &request.project.cache,
@@ -111,16 +107,43 @@ impl<'a> Exclusions<'a> {
             git_ignored,
             links::StorePurpose::Key,
         );
-        exclusions.protected = std::iter::once(request.cwd)
-            .chain(request.protected_dirs.iter().map(PathBuf::as_path))
-            .filter_map(|dir| {
-                dir.strip_prefix(request.root)
-                    .or_else(|_| dir.strip_prefix(root))
-                    .ok()
-            })
-            .map(Path::to_owned)
-            .collect();
+        let configured = request.protected_dirs.get(unit).into_iter().flatten();
+        exclusions.protected = request
+            .targets
+            .contains(unit)
+            .then_some(request.cwd)
+            .into_iter()
+            .chain(configured.map(PathBuf::as_path))
+            .map(|dir| exclusions.protect(request.root, dir))
+            .collect::<Result<_, _>>()?;
         Ok(exclusions)
+    }
+
+    fn protect(&self, requested_root: &Path, directory: &Path) -> Result<PathBuf, Unkeyable> {
+        let relative = directory
+            .strip_prefix(requested_root)
+            .or_else(|_| directory.strip_prefix(self.root))
+            .map_err(|_| refusal("a protected working directory is outside the project"))?;
+        if forbidden(relative) {
+            return Err(refusal("a protected working directory is private"));
+        }
+        if self
+            .git_ignored
+            .as_ref()
+            .is_some_and(|git| git.skips_boundary(relative, true))
+        {
+            return Err(refusal(&format!(
+                "the protected working directory {relative:?} is skipped by Git ignore rules"
+            )));
+        }
+        let path = self.root.join(relative);
+        if !path.canonicalize().is_ok_and(|real| real == path) || !path.is_dir() {
+            return Err(refusal(&format!(
+                "the protected working directory {relative:?} could not be verified inside the project"
+            )));
+        }
+        verify_repo_prefix(self.root, relative)?;
+        Ok(relative.to_owned())
     }
 
     pub(super) fn for_hints(
@@ -196,9 +219,80 @@ impl<'a> Exclusions<'a> {
                     .symlink_metadata()
                     .is_ok_and(|meta| meta.is_symlink()))
         {
-            self.record_store(&boundary.to_owned(), store)?;
+            let path = boundary.to_path_buf();
+            self.record_store(&path, store)?;
         }
         Ok(true)
+    }
+
+    pub(super) fn verify_store_prefix(&mut self, start: &Path) -> Result<(), Unkeyable> {
+        let Some(git) = &self.git_ignored else {
+            return Ok(());
+        };
+        let store = start
+            .ancestors()
+            .filter_map(|path| Some((path, store_kind(path)?)))
+            .last();
+        let Some((store, kind)) = store else {
+            return Ok(());
+        };
+        if !git.skip(start, true) && !git.excludes_directory(start) {
+            return Ok(());
+        }
+        if git
+            .boundary(store)
+            .is_some_and(|(boundary, _)| boundary == store)
+        {
+            self.record_store(store, kind)
+        } else {
+            Err(refusal(&format!(
+                "dependency store {store:?} could not be verified for the Git-ignored glob prefix {start:?}"
+            )))
+        }
+    }
+
+    pub(super) fn discover_stores(
+        &mut self,
+        start: &Path,
+        excluded: &[&Path],
+    ) -> Result<(), Unkeyable> {
+        let Some(git) = &self.git_ignored else {
+            return Ok(());
+        };
+        let entries = git.entries.clone();
+        for (path, _) in entries
+            .range(start.to_owned()..)
+            .take_while(|(path, _)| path.starts_with(start))
+        {
+            if store_kind(path).is_some() && self.reaches_store(start, path, excluded) {
+                self.skip_git(path, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reaches_store(&self, start: &Path, path: &Path, excluded: &[&Path]) -> bool {
+        if excluded.iter().any(|directory| path.starts_with(directory)) {
+            return false;
+        }
+        let git = self.git_ignored.as_ref().expect("a Git-ignore walk");
+        path.ancestors()
+            .skip(1)
+            .take_while(|parent| parent.starts_with(start))
+            .all(|parent| !git.skip(parent, true) && !git.excludes_directory(parent))
+    }
+
+    pub(super) fn skips_private(&self, path: &Path) -> bool {
+        self.git_ignored
+            .as_ref()
+            .is_some_and(|git| git.skip(path, true))
+            && path
+                .to_str()
+                .is_some_and(|text| !self.has_visible_path(text))
+    }
+
+    pub(super) fn legacy_owner_walk(&self) -> bool {
+        self.git_ignored.is_none()
     }
 
     pub(super) fn excludes_directory(&self, path: &Path) -> bool {
@@ -287,15 +381,17 @@ impl<'a> Exclusions<'a> {
         if self.inputs.revisions.contains_key(path) {
             return Ok(());
         }
+        verify_repo_prefix(self.root, path)?;
         let scan = links::inspect(self.root, path, store, self.until, self.purpose)?;
         self.links.extend(scan.source_links);
         self.inputs.revisions.insert(path.to_owned(), scan.revision);
         if self.purpose == links::StorePurpose::Discover {
             return Ok(());
         }
-        self.inputs.metadata.extend(scan.links);
-        self.inputs.dangling.extend(scan.dangling);
-        self.inputs.metadata.insert(path.to_owned());
+        merge_evidence(&mut self.inputs.link_stamps, scan.links)?;
+        if !self.inputs.link_stamps.contains_key(path) {
+            self.inputs.metadata.insert(path.to_owned());
+        }
         self.inputs.interpreters.extend(scan.interpreters);
         self.lockfiles
             .extend(locks::nearest(self.root, path, store, self.until)?);

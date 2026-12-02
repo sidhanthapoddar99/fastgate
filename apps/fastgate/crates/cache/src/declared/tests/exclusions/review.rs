@@ -14,7 +14,7 @@ fn assert_edit_misses(fixture: &Fixture, path: &str, after: &str) {
 }
 
 #[test]
-fn neon_nested_git_source_overrides_the_outer_ignore() {
+fn a_nested_repository_cannot_supply_a_partial_pass_under_the_outer_ignore() {
     let fixture = owned_tree("", "", "");
     let root = &fixture.project.root;
     write(&fixture, ".git/info/exclude", "build/\n");
@@ -23,11 +23,11 @@ fn neon_nested_git_source_overrides_the_outer_ignore() {
     let nested = root.join("app/sub");
     git(&nested, &["init", "-q"]);
     git(&nested, &["add", "build/rules.ts"]);
-    assert_edit_misses(&fixture, source, "export const pass = false;");
+    assert_nested_refusal(&fixture);
 }
 
 #[test]
-fn a_submodule_gitfile_preserves_its_tracked_source_below_a_glob_prefix() {
+fn a_submodule_gitfile_refuses_a_glob_prefix_inside_the_nested_repository() {
     let fixture = owned_tree(
         "",
         "",
@@ -64,7 +64,15 @@ fn a_submodule_gitfile_preserves_its_tracked_source_below_a_glob_prefix() {
         ],
     );
     assert!(fixture.project.root.join("app/sub/.git").is_file());
-    assert_edit_misses(&fixture, "app/sub/src/build/rules.ts", "after");
+    assert_nested_refusal(&fixture);
+}
+
+fn assert_nested_refusal(fixture: &Fixture) {
+    let why = fixture
+        .run_inputs()
+        .err()
+        .expect("a nested repository was keyed");
+    assert!(why.0.contains("nested Git repository"), "{why:?}");
 }
 
 #[test]

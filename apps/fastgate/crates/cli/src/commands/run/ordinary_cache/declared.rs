@@ -5,7 +5,7 @@ use fastgate_cache::{Unkeyable, declared};
 use fastgate_config::{Loaded, RunKind};
 use fastgate_observe::{ordinary::InputStamp, probe};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -137,19 +137,21 @@ fn collect(
     .map_err(|_| Unkeyable("the declared input check timed out".into()))?
 }
 
-fn protected_directories(loaded: &Loaded, targets: &BTreeSet<&str>) -> Vec<PathBuf> {
-    let mut directories = Vec::new();
-    for unit in declared::covered_units(&loaded.compiled, targets) {
-        let Some(run) = loaded.config.runs.get(unit) else {
-            continue;
-        };
-        directories.extend(run.cwd.iter().cloned());
-        let build = match &run.kind {
-            RunKind::Nextest(settings) => &settings.build,
-            RunKind::CargoTest(settings) => &settings.build,
-            _ => continue,
-        };
-        directories.extend(build.manifest_declared.parent().map(Path::to_owned));
-    }
-    directories
+fn protected_directories<'a>(
+    loaded: &'a Loaded,
+    targets: &BTreeSet<&'a str>,
+) -> BTreeMap<&'a str, Vec<PathBuf>> {
+    declared::covered_units(&loaded.compiled, targets)
+        .into_iter()
+        .filter_map(|unit| {
+            let run = loaded.config.runs.get(unit)?;
+            let manifest = match &run.kind {
+                RunKind::Nextest(settings) => settings.build.manifest_declared.parent(),
+                RunKind::CargoTest(settings) => settings.build.manifest_declared.parent(),
+                _ => None,
+            };
+            let paths = run.cwd.iter().map(PathBuf::as_path).chain(manifest);
+            Some((unit, paths.map(Path::to_owned).collect()))
+        })
+        .collect()
 }

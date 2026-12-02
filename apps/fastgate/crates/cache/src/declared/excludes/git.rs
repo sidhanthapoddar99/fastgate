@@ -11,25 +11,18 @@ use std::{
     sync::Arc,
 };
 
-type Entries = Arc<BTreeMap<PathBuf, bool>>;
+pub(in crate::declared) type Entries = Arc<BTreeMap<PathBuf, bool>>;
 
 #[derive(Clone)]
 pub(in crate::declared) struct GitIgnored {
     pub(super) entries: Entries,
     include: GlobScope,
+    include_trees: PatternSet,
     exclude: BTreeSet<String>,
 }
 
 impl GitIgnored {
-    pub(super) fn load(
-        repo: &Repo,
-        project: &ProjectFile,
-        units: &BTreeSet<&str>,
-    ) -> Result<Self, Unkeyable> {
-        Self::new(Self::entries(repo)?, project, units)
-    }
-
-    pub(super) fn entries(repo: &Repo) -> Result<Entries, Unkeyable> {
+    pub(in crate::declared) fn entries(repo: &Repo) -> Result<Entries, Unkeyable> {
         let mut entries: BTreeMap<_, _> = repo
             .ignored_candidates()
             .map_err(|_| refusal("Git could not enumerate ignored inputs"))?
@@ -64,12 +57,13 @@ impl GitIgnored {
     pub(super) fn new(
         entries: Entries,
         project: &ProjectFile,
-        units: &BTreeSet<&str>,
+        unit: &str,
     ) -> Result<Self, Unkeyable> {
         let values = project.cache.include_ignored.iter().chain(
-            units
-                .iter()
-                .filter_map(|name| project.target.get(*name))
+            project
+                .target
+                .get(unit)
+                .into_iter()
                 .flat_map(|target| &target.value.include_ignored),
         );
         let patterns = values
@@ -80,9 +74,19 @@ impl GitIgnored {
                 })
             })
             .collect::<Vec<_>>();
+        let trees = patterns
+            .iter()
+            .filter_map(|pattern| {
+                Some(Pattern {
+                    glob: pattern.glob.strip_suffix("/**")?.to_owned(),
+                    source: pattern.source.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
         Ok(Self {
             entries,
             include: GlobScope::new(&patterns)?,
+            include_trees: compile(&trees)?,
             exclude: project
                 .cache
                 .exclude
@@ -114,6 +118,17 @@ impl GitIgnored {
         !(self.include.includes(path) || may_be_directory && self.include.can_contain(path))
     }
 
+    pub(super) fn skips_boundary(&self, path: &Path, directory: bool) -> bool {
+        self.excludes_directory(path)
+            || self.skip(path, false)
+                && (!directory
+                    || !path.ancestors().any(|ancestor| {
+                        ancestor
+                            .to_str()
+                            .is_some_and(|text| self.include_trees.is_match(text))
+                    }))
+    }
+
     pub(super) fn excludes_directory(&self, path: &Path) -> bool {
         !self.exclude.is_empty()
             && self.boundary(path).is_some_and(|(boundary, _)| {
@@ -129,16 +144,13 @@ impl GitIgnored {
     }
 }
 
-pub(super) fn enabled_for(project: &ProjectFile, units: &BTreeSet<&str>) -> bool {
-    // If one covered unit needs ignored bytes, include them in the common proof.
-    units.iter().all(|name| {
-        project
-            .target
-            .get(*name)
-            .and_then(|target| target.value.git_ignore.as_ref())
-            .unwrap_or(&project.cache.git_ignore)
-            .value
-    })
+pub(in crate::declared) fn enabled_for(project: &ProjectFile, unit: &str) -> bool {
+    project
+        .target
+        .get(unit)
+        .and_then(|target| target.value.git_ignore.as_ref())
+        .unwrap_or(&project.cache.git_ignore)
+        .value
 }
 
 /// A matcher plus prefixes a directory walk has to reach to discover its matches.

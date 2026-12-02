@@ -179,6 +179,25 @@ pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result
     recheck_input(root, path, kind, None)
 }
 
+/// Key a verified store link by both its raw text and its resolved metadata.
+pub fn declared_live_link(root: &Path, path: PathBuf, resolved: &Path) -> io::Result<InputStamp> {
+    if forbidden(&path) || forbidden(resolved) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let text = fs::read_link(&path)?;
+    let digest = fingerprint::link_metadata(root, &path, resolved)?;
+    let mut hash = Sha256::new();
+    hash.update(b"declared live link\0");
+    hash.update(digest);
+    hash.update(text.as_os_str().as_encoded_bytes());
+    Ok(InputStamp {
+        path,
+        kind: InputKind::Metadata,
+        digest: hash.finalize().into(),
+        memo: None,
+    })
+}
+
 /// Retain the evidence from a declared store scan that pinned each link and proved absence.
 /// A declared lookup compares this stamp with the next scan's evidence.
 pub fn declared_dangling_link(

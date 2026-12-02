@@ -1,5 +1,6 @@
 //! A declared inventory comes from the changed-path selector and the tools it is run with.
 
+mod boundary;
 mod checks;
 mod excludes;
 mod explicit;
@@ -27,7 +28,7 @@ use std::{
 pub struct Request<'a> {
     pub root: &'a Path,
     pub cwd: &'a Path,
-    pub protected_dirs: &'a [PathBuf],
+    pub protected_dirs: &'a BTreeMap<&'a str, Vec<PathBuf>>,
     pub compiled: &'a Compiled,
     pub targets: BTreeSet<&'a str>,
     pub tools: &'a [String],
@@ -179,7 +180,7 @@ fn collect_inputs(
         )
         .chain(executables);
     let mut stamps = snapshot(inputs, request.root, &root, prior, until)?;
-    stamps.extend(stores.dangling);
+    stamps.extend(stores.link_stamps.into_values());
     stamps.sort_unstable();
     Ok(RunInputs {
         stamps,

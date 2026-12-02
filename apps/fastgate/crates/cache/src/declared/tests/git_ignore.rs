@@ -3,10 +3,11 @@ use rustix::{fs::inotify, io::Errno};
 use std::mem::MaybeUninit;
 
 mod dangling;
+mod round_one;
 mod workspace;
 
 fn fixture(target: &str, cache: &str) -> Fixture {
-    let mut fixture = Fixture::new("", "default", Some("app/**/*.json"));
+    let mut fixture = Fixture::in_repo(checkout_fixture(), "", "default", Some("app/**/*.json"));
     let file = &fixture.project.file;
     let config = fs::read_to_string(file).unwrap();
     fs::write(
@@ -51,6 +52,15 @@ fn fixture(target: &str, cache: &str) -> Fixture {
         &["config", "core.excludesFile", global.to_str().unwrap()],
     );
     fixture
+}
+
+fn checkout_fixture() -> tempfile::TempDir {
+    // Directory watches include opens from outside the test process. Keep these fixtures out of
+    // the queued command's shared temporary tree, where runtime probes can walk them.
+    let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("the checkout sets a fixture runtime");
+    let root = PathBuf::from(runtime).join("ignore-walk");
+    fs::create_dir_all(&root).unwrap();
+    tempfile::tempdir_in(root).unwrap()
 }
 
 fn has(inputs: &[InputStamp], path: &str) -> bool {
@@ -120,7 +130,11 @@ fn git_ignored_inputs_do_not_open_a_pruned_directory() {
     fixture.run_inputs().unwrap();
     let mut buffer = [MaybeUninit::uninit(); 256];
     let mut events = inotify::Reader::new(watch, &mut buffer);
-    assert!(matches!(events.next(), Err(Errno::WOULDBLOCK)));
+    let event = events.next();
+    assert!(
+        matches!(event, Err(Errno::WOULDBLOCK)),
+        "unexpected inotify result for {directory:?}: {event:?}"
+    );
 }
 
 #[test]
