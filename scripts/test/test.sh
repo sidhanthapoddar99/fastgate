@@ -15,7 +15,7 @@ $(gate_target_help test)
 
 What runs, per ecosystem
   python          uv run pytest   (database: the migration round-trip)
-  rust            cargo test
+  rust            fastgate's runner for fastgate with a compatible active pin, otherwise cargo test
   bun             bun run test
   go              go test -race ./...
 
@@ -31,7 +31,7 @@ Options
   -h, --help      show this help
 
 The TESTING section of .env sets the cores, compiler jobs, memory budget and db test workers.
-TEST_RESULTS_CACHE=1 opts branch tests into results reuse with a compatible pinned fastgate.
+TEST_RESULTS_CACHE=1 opts branch tests into the pinned Cargo results cache when available.
 A value in the shell wins over .env. ctl gate --help lists the resource settings."; }
 
 FG_GATE_ARGS=("$@")
@@ -116,7 +116,7 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
     python) step "$dir (pytest)";      has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
             set_pytest_args "$name"
             ( require_tools uv && cd "$dir" && with_suite_env uv run pytest ${pytest_args[@]+"${pytest_args[@]}"} ) || rc=1 ;;
-    rust)   step "$dir (cargo test)";  need_database "$name"; ( require_tools cargo && cd "$dir" && with_suite_env fg_gate_rust_test "$name" ) || rc=1 ;;
+    rust)   step "$dir (Rust tests)";  need_database "$name"; ( require_tools cargo && cd "$dir" && with_suite_env fg_gate_rust_test "$name" ) || rc=1 ;;
     bun)    step "$dir (bun run test)"; has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
             ( require_tools bun && cd "$dir" && with_suite_env bun run test ) || rc=1 ;;
     # -race always: a data race is cheapest to find here. It needs cgo, so a machine without a

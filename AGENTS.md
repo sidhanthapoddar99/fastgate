@@ -53,7 +53,7 @@ These bind every agent on every change.
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
-| Test runner | the `test` rung runs `cargo test`, as the template's worker does; `cargo nextest run` gives the same tests by hand |
+| Test runner | the `test` rung runs fastgate's runner and doctests using the active queue pin. Without a compatible pin it reports the fallback and runs `cargo test`. |
 
 ## Skeletons
 
@@ -113,7 +113,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 - `template-core scripts/gate/all.sh`: route the selected ladder after its receipt check, then take the legacy lock and lid or borrow the verified queue grant for the rungs.
 - `template-core scripts/gate/_receipt.sh` and `scripts/gate/all.sh` stage queued gate receipts until both the pin and the payload pass, so a refused or failed run cannot supply cached passes.
 - `template-core scripts/gate/lint.sh`, `template-core scripts/gate/typecheck.sh`, `template-core scripts/gate/dead.sh`, `template-core scripts/gate/fuzz.sh` and `template-core scripts/gate/perf.sh`: a named compiling rung enters the same guard as the ladder.
-- `template-core scripts/test/test.sh`: fastgate's fixtures keep the scope and lose the outer lease variables so they use private ledgers. `TEST_RESULTS_CACHE=1` opts branch tests into the verified pin's Cargo runner. Landings and unavailable pins use plain Cargo.
+- `template-core scripts/test/test.sh`: `_queue.sh` runs fastgate's suite with the verified active pin. `TEST_RESULTS_CACHE=1` keeps the pinned Cargo cache adapter for branch runs with a compatible pin and checkout lock.
 - `scripts/test/parity.sh` uses the same worker guard so a direct parity command and a ladder rung agree on the resource boundary. The `ctl` dispatch and help changes register the project-owned `gate-queue` verb.
 - `template-core scripts/gate/_targets.sh`: the test-only `gate-queue` worker runs the CTL wrapper fixtures in the existing test rung.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
@@ -131,7 +131,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
 | Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
-| Test runner | Rust defaults to bundled nextest 0.9.152, with one cgroup per case under the target scope. An unsupported start can fall back before any case runs. `nextest` selects cargo-nextest 0.9.152 from mise's `github:nextest-rs/nextest` backend. |
+| Test runner | Rust defaults to fastgate's runner, with one cgroup per case under the target scope. See `vendor/nextest/NOTICE`. `nextest` selects external cargo-nextest 0.9.152. |
 | Async runtime | Tokio 1.54.1 for the vendored nextest executor, so the fork retains its scheduler and event loop |
 | Config | `.env` from `.env.template` |
 | Observed inputs | host strace 7.0 on Linux, used by `fastgate audit` and recorded whole-command runs |
