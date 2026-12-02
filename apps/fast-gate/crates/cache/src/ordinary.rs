@@ -16,10 +16,12 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod native;
 mod recipe;
 mod stat_memo;
 mod trace_history;
 
+pub use native::NativePass;
 pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
 
 const MAX_ENTRY: usize = 16 << 20;
@@ -143,8 +145,8 @@ impl Results {
         let until = Instant::now() + Duration::from_millis(650);
         self.lookup_verified(
             target,
-            selector,
             sample,
+            || self.receipt(selector),
             |saved| {
                 let mut inputs = self.with_memo(root, selector, saved.to_vec());
                 let checkout = root.to_owned();
@@ -179,21 +181,6 @@ impl Results {
         })
     }
 
-    pub fn lookup_native(
-        &self,
-        root: &Path,
-        target: &str,
-        selector: &str,
-        sample: SampleRate,
-        current: &[InputStamp],
-    ) -> Lookup<(String, Coverage)> {
-        self.lookup_declared_with(root, target, selector, sample, current, |receipt| {
-            let coverage = receipt.coverage?;
-            (coverage.checked > 0 && coverage.checked <= coverage.files)
-                .then(|| (receipt.run_id.clone(), coverage))
-        })
-    }
-
     fn lookup_declared_with<T>(
         &self,
         root: &Path,
@@ -205,20 +192,14 @@ impl Results {
     ) -> Lookup<T> {
         self.lookup_verified(
             target,
-            selector,
             sample.for_declared(),
+            || self.receipt(selector),
             |saved| {
                 if saved != current {
                     return false;
                 }
                 let prior = self.with_memo(root, selector, saved.to_vec());
-                if prior
-                    .iter()
-                    .zip(current)
-                    .any(|(left, right)| !left.same_revision(right))
-                {
-                    self.keep_memo(root, selector, current);
-                }
+                self.refresh_memo(root, selector, &prior, current);
                 true
             },
             credit,
@@ -228,15 +209,15 @@ impl Results {
     fn lookup_verified<T>(
         &self,
         target: &str,
-        selector: &str,
         sample: SampleRate,
+        receipt: impl FnOnce() -> Option<Receipt>,
         verify: impl FnOnce(&[InputStamp]) -> bool,
         credit: impl FnOnce(&Receipt) -> Option<T>,
     ) -> Lookup<T> {
         if !self.enabled(target) {
             return Lookup::Disabled;
         }
-        let Some(receipt) = self.receipt(selector) else {
+        let Some(receipt) = receipt() else {
             return Lookup::Miss("no previous pass for this command, tools and environment");
         };
         if !verify(&receipt.inputs) {
@@ -270,9 +251,7 @@ impl Results {
     }
 
     fn receipt(&self, selector: &str) -> Option<Receipt> {
-        let receipt: Receipt = read(&self.entry(selector))?;
-        let age = SystemTime::now().duration_since(receipt.saved).ok()?;
-        (age <= MAX_AGE && receipt.selector == selector).then_some(receipt)
+        read::<Receipt>(&self.entry(selector)).filter(|receipt| receipt.fresh_for(selector))
     }
 
     pub fn remember(
@@ -360,6 +339,15 @@ impl Results {
     fn disabled(&self, target: &str) -> PathBuf {
         let name = hex(&Sha256::digest(target.as_bytes()));
         self.folder.join(format!("disabled-{name}"))
+    }
+}
+
+impl Receipt {
+    fn fresh_for(&self, selector: &str) -> bool {
+        self.selector == selector
+            && SystemTime::now()
+                .duration_since(self.saved)
+                .is_ok_and(|age| age <= MAX_AGE)
     }
 }
 

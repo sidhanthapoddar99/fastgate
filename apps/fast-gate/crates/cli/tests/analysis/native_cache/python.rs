@@ -1,3 +1,5 @@
+mod uv;
+
 use super::{Sample, commit, decision, fs, git, invoke, run};
 
 const MYPY: &str = r#"

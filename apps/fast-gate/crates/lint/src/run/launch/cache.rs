@@ -5,6 +5,7 @@ use crate::{
     Tool, Unit,
     inputs::{Roots, receipt::FileReceipts, writes},
 };
+use fast_gate_observe::ordinary::InputStamp;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
@@ -21,13 +22,15 @@ pub struct CacheLaunch {
 
 pub struct RuntimeCheck<'a> {
     launch: &'a CacheLaunch,
+    inputs: &'a [InputStamp],
     unbound: AtomicBool,
 }
 
 impl<'a> RuntimeCheck<'a> {
-    pub fn new(launch: &'a CacheLaunch) -> Self {
+    pub fn new(launch: &'a CacheLaunch, inputs: &'a [InputStamp]) -> Self {
         Self {
             launch,
+            inputs,
             unbound: AtomicBool::new(false),
         }
     }
@@ -41,9 +44,76 @@ impl<'a> RuntimeCheck<'a> {
             self.unbound.store(true, Ordering::Relaxed);
         }
     }
+
+    pub(crate) fn bind_mypy(&self, root: &Path, path: &Path) {
+        if self.stamped(root, path) {
+            return;
+        }
+        // Walking a bound runtime tree records its directory aliases and fingerprints the
+        // physical descendants once. A reported path through an alias may use that stamp.
+        if !self.launch.trees.iter().any(|tree| path.starts_with(tree))
+            || !path
+                .canonicalize()
+                .is_ok_and(|real| self.stamped(root, &real))
+        {
+            self.unbound.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn stamped(&self, root: &Path, path: &Path) -> bool {
+        let key = path.strip_prefix(root).unwrap_or(path);
+        self.inputs
+            .binary_search_by(|stamp| stamp.key().0.cmp(key))
+            .is_ok()
+    }
 }
 
 pub fn cache_launch(
+    unit: &Unit,
+    root: &Path,
+    configs: &BTreeSet<String>,
+    receipts: Option<&FileReceipts>,
+) -> Result<CacheLaunch, String> {
+    if let Some(name) = uv_override(unit) {
+        return Err(format!(
+            "uv can select a different Python environment when {name} is set"
+        ));
+    }
+    verified_launch(unit, root, configs, receipts)
+        .map_err(|_| "the unit's runtime and launch inputs could not be verified".into())
+}
+
+fn uv_override(unit: &Unit) -> Option<&'static str> {
+    let launcher = Path::new(unit.launcher.first()?).file_name()?;
+    if launcher != "uv" || unit.tool != Tool::Mypy {
+        return None;
+    }
+    // These settings can change the project, interpreter, environment or uv configuration.
+    [
+        "UV_PROJECT_ENVIRONMENT",
+        "UV_ACTIVE",
+        "UV_PYTHON",
+        "UV_NO_PROJECT",
+        "UV_ISOLATED",
+        "UV_WORKING_DIR",
+        "UV_PROJECT",
+        "UV_CONFIG_FILE",
+        "UV_NO_CONFIG",
+        "UV_ENV_FILE",
+        "UV_NO_ENV_FILE",
+        "UV_SYSTEM_PYTHON",
+        "UV_MANAGED_PYTHON",
+        "UV_NO_MANAGED_PYTHON",
+        "UV_PYTHON_INSTALL_DIR",
+        "UV_PYTHON_PREFERENCE",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+    ]
+    .into_iter()
+    .find(|name| std::env::var_os(name).is_some())
+}
+
+fn verified_launch(
     unit: &Unit,
     root: &Path,
     configs: &BTreeSet<String>,

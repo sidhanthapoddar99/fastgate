@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::path::Path;
 
-pub(super) const ENABLED: &str = "native-typecheck-cache-v2";
+pub(super) const ENABLED: &str = "native-typecheck-cache-v3";
 type NativeLookup = Lookup<(String, Coverage)>;
 
 pub(super) fn declared(loaded: &Loaded, unit: &str) -> bool {
@@ -146,7 +146,7 @@ impl<'a> Cache<'a> {
         };
         let runtime = prepared
             .as_ref()
-            .map(|prepared| RuntimeCheck::new(&prepared.proof.launch));
+            .map(|prepared| RuntimeCheck::new(&prepared.proof.launch, &prepared.proof.inputs));
         let result = fresh(
             job,
             Ctx {
@@ -259,26 +259,19 @@ impl<'a> Cache<'a> {
             ctx.root,
             &watch.configs,
             ctx.control.receipts,
-        )
-        .map_err(|_| "the unit's runtime and launch inputs could not be verified")?;
+        )?;
         let paths = prepared
             .inputs
             .paths(name)
             .chain(watch.paths.iter().map(std::path::PathBuf::from))
             .chain(launch.paths.iter().cloned())
             .collect();
+        let pass = prepared.store.native_pass(ctx.root, &selector);
         let inputs = prepared
             .stamps
-            .capture(
-                paths,
-                launch.trees.clone(),
-                prepared.store.prior_inputs(ctx.root, &selector),
-            )
+            .capture(paths, launch.trees.clone(), pass.inputs())
             .map_err(|why| why.0)?;
-        let lookup =
-            prepared
-                .store
-                .lookup_native(ctx.root, &target, &selector, sample_rate()?, &inputs);
+        let lookup = pass.lookup(&target, sample_rate()?, &inputs);
         Ok((
             Prepared {
                 proof: Proof {
