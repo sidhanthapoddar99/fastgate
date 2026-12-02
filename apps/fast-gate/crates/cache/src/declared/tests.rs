@@ -62,21 +62,23 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn collect_at(&self, root: &Path) -> Vec<InputStamp> {
-        let project = &self.project;
-        collect(
-            &Request {
-                root,
-                cwd: root,
-                compiled: &project.compiled,
-                targets: BTreeSet::from(["t"]),
-                tools: &["/bin/sh".into()],
-                configs: std::slice::from_ref(&project.file),
-                search: OsStr::new("/usr/bin:/bin"),
-            },
-            &[],
-            Instant::now() + Duration::from_secs(2),
-        )
-        .unwrap()
+        collect(&self.request(root, &["/bin/sh".into()]), &[], deadline()).unwrap()
+    }
+
+    fn request<'a>(&'a self, root: &'a Path, tools: &'a [String]) -> Request<'a> {
+        Request {
+            root,
+            cwd: root,
+            compiled: &self.project.compiled,
+            targets: BTreeSet::from(["t"]),
+            tools,
+            configs: std::slice::from_ref(&self.project.file),
+            search: OsStr::new("/usr/bin:/bin"),
+        }
+    }
+
+    fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
+        collect_run(&self.request(&self.project.root, &[]), &[], deadline(), &[])
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
@@ -98,14 +100,22 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn lookup(&self) -> Lookup {
+        self.lookup_inputs(&self.collect())
+    }
+
+    fn lookup_inputs(&self, inputs: &[InputStamp]) -> Lookup {
         self.results.lookup_declared(
             &self.project.root,
             "t",
             "declared",
             SampleRate::from_basis_points(0).unwrap(),
-            &self.collect(),
+            inputs,
         )
     }
+}
+
+fn deadline() -> Instant {
+    Instant::now() + Duration::from_secs(2)
 }
 
 fn git(root: &Path, args: &[&str]) {
@@ -191,4 +201,95 @@ fn a_declared_pass_compares_the_consuming_checkout_inventory() {
     assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
     fs::write(other.project.root.join("Cargo.lock"), "# changed\n").unwrap();
     assert!(matches!(lookup(), Lookup::Miss(_)));
+}
+
+const EXCLUDED_TREE: &str = r#""app/node_modules", "app/node_modules/**""#;
+
+fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
+    let mut fixture = Fixture::new("", "default", None);
+    let root = &fixture.project.root;
+    let config = format!(
+        "{}\nreads = [{reads}]\n\n[[rule]]\npaths = [\"app/**\"]\nexcept = [{except}]\nowner = \"t\"\n{later}",
+        fs::read_to_string(&fixture.project.file).unwrap()
+    );
+    fs::write(&fixture.project.file, config).unwrap();
+    fs::write(root.join(".git/info/exclude"), "/app/\n/dependency/\n").unwrap();
+    fs::create_dir_all(root.join("app/node_modules-copy")).unwrap();
+    fs::write(root.join("app/node_modules-copy/source.txt"), "before").unwrap();
+    fixture.project = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
+    fixture
+}
+
+fn linked_dependencies(except: &str) -> Fixture {
+    let fixture = owned_tree(except, "", "");
+    let root = &fixture.project.root;
+    fs::create_dir(root.join("dependency")).unwrap();
+    std::os::unix::fs::symlink("../dependency", root.join("app/node_modules")).unwrap();
+    fixture
+}
+
+fn prime_run(fixture: &Fixture) {
+    let inputs = fixture.run_inputs().unwrap();
+    fixture
+        .results
+        .remember(&fixture.project.root, "t", "declared", "previous", inputs)
+        .unwrap();
+    assert!(matches!(
+        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
+        Lookup::Hit(id) if id == "previous"
+    ));
+}
+
+#[test]
+fn a_fully_excluded_linked_directory_allows_a_declared_run_hit() {
+    prime_run(&linked_dependencies(EXCLUDED_TREE));
+}
+
+#[test]
+fn a_file_outside_the_exclusion_still_invalidates_the_run() {
+    let fixture = linked_dependencies(EXCLUDED_TREE);
+    prime_run(&fixture);
+    fs::write(
+        fixture
+            .project
+            .root
+            .join("app/node_modules-copy/source.txt"),
+        "after",
+    )
+    .unwrap();
+    assert!(matches!(
+        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
+        Lookup::Miss(_)
+    ));
+}
+
+#[test]
+fn excluding_only_the_descendants_does_not_prune_a_linked_directory() {
+    let fixture = linked_dependencies(r#""app/node_modules/**""#);
+    match fixture.run_inputs() {
+        Err(why) => assert!(why.0.contains("linked directory"), "{}", why.0),
+        Ok(_) => panic!("a partially excluded link was pruned"),
+    }
+}
+
+#[test]
+fn independent_reads_and_owners_still_stamp_files_in_an_excluded_tree() {
+    let fixture = owned_tree(
+        EXCLUDED_TREE,
+        r#""app/node_modules/read.*""#,
+        "\n[[rule]]\npaths = [\"app/node_modules/owned.*\"]\nowner = \"t\"\n",
+    );
+    let root = fixture.project.root.join("app/node_modules");
+    fs::create_dir(&root).unwrap();
+    for name in ["read.txt", "owned.txt", "excluded.txt"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    let inputs = fixture.run_inputs().unwrap();
+    let has = |name: &str| {
+        let path = Path::new("app/node_modules").join(name);
+        inputs.iter().any(|input| input.key().0 == path)
+    };
+    assert!(has("read.txt"));
+    assert!(has("owned.txt"));
+    assert!(!has("excluded.txt"));
 }
