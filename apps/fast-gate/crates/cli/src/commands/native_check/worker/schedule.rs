@@ -1,5 +1,6 @@
 //! Dispatch one checker at a time while keeping the report in selection order.
 
+use super::super::cache::SlowLookup;
 use fast_gate_diag::Diagnostic;
 use fast_gate_home::{Home, ProjectId, Store};
 use fast_gate_lint::{Ctx, Job, UnitResult};
@@ -11,20 +12,27 @@ pub(super) fn run(
     ctx: Ctx<'_>,
     home: &Home,
     project: &ProjectId,
+    worktree: &str,
     cache: &mut super::super::cache::Cache<'_>,
 ) -> (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>) {
     let mut warnings = Vec::new();
-    let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
+    let history = estimates(home, project.as_str(), worktree, jobs).unwrap_or_else(|why| {
         warnings.push(
             Diagnostic::warning(why.code, why.cause)
                 .note("native units will run in selection order"),
         );
-        vec![None; jobs.len()]
+        Vec::new()
     });
+    let history: Vec<_> = if history.is_empty() {
+        jobs.iter().map(|_| Estimate::default()).collect()
+    } else {
+        history
+    };
     let mut outcomes = vec![None; jobs.len()];
     let mut timings = Vec::new();
-    for index in order(&history) {
-        let (result, fresh) = cache.run(&jobs[index], ctx);
+    let p95: Vec<_> = history.iter().map(|unit| unit.p95).collect();
+    for index in order(&p95) {
+        let (result, fresh) = cache.run(&jobs[index], ctx, history[index].slower.as_ref());
         if fresh
             && let Some(unit) = &result
             && unit.status() != fast_gate_lint::Status::NotRun
@@ -51,17 +59,45 @@ pub(super) fn run(
     (results, skipped, warnings)
 }
 
-fn durations(
+#[derive(Default)]
+struct Estimate {
+    p95: Option<Duration>,
+    slower: Option<SlowLookup>,
+}
+
+fn estimates(
     home: &Home,
     project: &str,
+    worktree: &str,
     jobs: &[Job<'_>],
-) -> fast_gate_diag::Result<Vec<Option<Duration>>> {
+) -> fast_gate_diag::Result<Vec<Estimate>> {
     let Some(reader) = fast_gate_timings::open_reader(home)? else {
-        return Ok(vec![None; jobs.len()]);
+        return Ok(Vec::new());
     };
     jobs.iter()
-        .map(|job| fast_gate_timings::native_p95(&reader, project, &job.unit.name))
+        .map(|job| estimate(&reader, project, worktree, &job.unit.name))
         .collect()
+}
+
+fn estimate(
+    reader: &fast_gate_home::Reader,
+    project: &str,
+    worktree: &str,
+    unit: &str,
+) -> fast_gate_diag::Result<Estimate> {
+    let Some(times) = fast_gate_timings::native_times(reader, project, unit)? else {
+        return Ok(Estimate::default());
+    };
+    let slower = fast_gate_timings::native_lookup(reader, project, unit, worktree)?
+        .filter(|&lookup| lookup > times.median)
+        .map(|lookup| SlowLookup {
+            lookup,
+            fresh: times.median,
+        });
+    Ok(Estimate {
+        p95: Some(times.p95),
+        slower,
+    })
 }
 
 fn record(home: &Home, project: &str, timings: Vec<(&str, u64)>) -> fast_gate_diag::Result<()> {

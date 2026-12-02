@@ -147,7 +147,10 @@ verdict disagrees. Use `--no-cache` to run every selected unit fresh.
 
 Units run one at a time. Fast-gate dispatches units with recorded timing history
 in descending p95 order. Units without history keep their places in the
-selection order.
+selection order. Once a checkout has warm hit timings, a unit runs fresh when
+its warm lookup costs more than its median fresh check. Fast-gate probes again
+after five bypasses and explains the decision in the cache report. In JSON,
+the `timing` object and each cache note's `lookup_ms` show where the time went.
 
 ### Warm tools
 

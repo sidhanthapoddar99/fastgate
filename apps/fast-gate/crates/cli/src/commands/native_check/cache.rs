@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub(super) const ENABLED: &str = "native-declared-cache-v1";
 type NativeLookup = Lookup<(String, Coverage)>;
@@ -37,6 +38,7 @@ pub(super) fn fence(repo: &Repo) -> Option<FileLock> {
 pub(super) enum Pending {
     Hit {
         unit: String,
+        lookup_ms: u64,
         launch: Vec<PathBuf>,
         inputs: Vec<InputStamp>,
     },
@@ -51,6 +53,7 @@ pub(super) enum Pending {
         target: String,
         inputs: Vec<InputStamp>,
     },
+    Bypassed(String),
 }
 
 #[derive(Default)]
@@ -64,6 +67,13 @@ pub(super) struct Note {
     pub target: String,
     pub decision: Decision,
     pub why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lookup_ms: Option<u64>,
+}
+
+pub(super) struct SlowLookup {
+    pub lookup: Duration,
+    pub fresh: Duration,
 }
 
 pub(super) struct Cache<'a> {
@@ -100,9 +110,33 @@ impl<'a> Cache<'a> {
         }
     }
 
-    pub(super) fn run(&mut self, job: &Job<'_>, ctx: Ctx<'_>) -> (Option<UnitResult>, bool) {
+    pub(super) fn run(
+        &mut self,
+        job: &Job<'_>,
+        ctx: Ctx<'_>,
+        slower: Option<&SlowLookup>,
+    ) -> (Option<UnitResult>, bool) {
         let unit = job.unit;
+        let eligible = self.store.is_ok() && self.observed.cache_paths.contains_key(&unit.name);
+        if eligible && let Some(slower) = slower {
+            self.batch
+                .records
+                .push(Pending::Bypassed(unit.name.clone()));
+            self.note(
+                unit,
+                Decision::Bypassed,
+                format!(
+                    "warm cache lookup took {} ms, versus {} ms for a fresh check",
+                    slower.lookup.as_millis(),
+                    slower.fresh.as_millis(),
+                ),
+                None,
+            );
+            return (fresh(job, ctx), true);
+        }
+        let started = Instant::now();
         let preparation = self.prepare(job, ctx);
+        let lookup_ms = eligible.then(|| elapsed(started));
         let (record, decision, why) = match preparation {
             Ok((prepared, Lookup::Hit((origin, coverage)))) => {
                 let result = UnitResult::from_verified_pass(
@@ -114,6 +148,7 @@ impl<'a> Cache<'a> {
                 );
                 self.batch.records.push(Pending::Hit {
                     unit: unit.name.clone(),
+                    lookup_ms: lookup_ms.unwrap_or_default(),
                     inputs: prepared.declared.inputs().to_vec(),
                     launch: prepared.launch,
                 });
@@ -121,6 +156,7 @@ impl<'a> Cache<'a> {
                     unit,
                     Decision::Hit,
                     format!("reused declared pass from {origin}"),
+                    lookup_ms,
                 );
                 return (result, false);
             }
@@ -137,19 +173,26 @@ impl<'a> Cache<'a> {
             ),
             Err(why) => (None, Decision::Unkeyable, why.into()),
         };
-        let result = run_jobs(std::slice::from_ref(job), ctx, ctx.threads).remove(0);
-        self.note(unit, decision, why);
+        let result = fresh(job, ctx);
+        self.note(unit, decision, why, lookup_ms);
         if let Some((record, result)) = record.zip(result.as_ref()) {
             self.stage(record, unit, result);
         }
         (result, true)
     }
 
-    fn note(&mut self, unit: &fast_gate_lint::Unit, decision: Decision, why: String) {
+    fn note(
+        &mut self,
+        unit: &fast_gate_lint::Unit,
+        decision: Decision,
+        why: String,
+        lookup_ms: Option<u64>,
+    ) {
         self.batch.notes.push(Note {
             target: unit.name.clone(),
             decision,
             why,
+            lookup_ms,
         });
     }
 
@@ -247,6 +290,14 @@ impl<'a> Cache<'a> {
             },
         });
     }
+}
+
+fn fresh(job: &Job<'_>, ctx: Ctx<'_>) -> Option<UnitResult> {
+    run_jobs(std::slice::from_ref(job), ctx, ctx.threads).remove(0)
+}
+
+pub(super) fn elapsed(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 struct Prepared {

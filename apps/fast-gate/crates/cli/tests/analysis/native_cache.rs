@@ -205,3 +205,28 @@ fn a_sampled_disagreement_disables_only_its_units_cache() {
         "hit",
     );
 }
+
+#[test]
+fn a_slow_warm_lookup_is_bypassed_without_skipping_the_checker() {
+    let (sample, clone) = fixture();
+    run(&sample, sample.dir.path(), "lint", "0", 0);
+    let path = fast_gate_home::Area::Store.path(&sample.home.path().join("fastgate"));
+    let mut history =
+        fast_gate_home::Store::open_at(&path, fast_gate_home::store::MIGRATIONS).unwrap();
+    fast_gate_timings::record_native_lookups(
+        &mut history,
+        "native-cache",
+        clone.path().to_str().unwrap(),
+        [("app-lint", Some(100_000)), ("app-lint", Some(90_000))],
+    )
+    .unwrap();
+    let doc = run(&sample, clone.path(), "lint", "0", 0);
+    decisions(&doc, "bypassed", "hit");
+    assert!(clone.path().join(".git/ruff.calls").exists());
+    assert!(doc["cache"].as_array().unwrap().iter().any(|note| {
+        note["why"]
+            .as_str()
+            .unwrap()
+            .contains("warm cache lookup took 90000 ms")
+    }));
+}

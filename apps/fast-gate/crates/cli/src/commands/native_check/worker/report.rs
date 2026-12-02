@@ -28,6 +28,7 @@ pub(in super::super) enum Publication<'a> {
 pub(in super::super) struct Evidence {
     pub live: FileReceipt,
     pub cache: Vec<super::super::cache::Pending>,
+    pub plan_ms: u64,
 }
 
 pub(super) fn open_provisional(
@@ -81,7 +82,7 @@ pub(in super::super) fn publish(
     let (mut text, outcome) = match serde_json::to_string(receipt) {
         Ok(text) if text.len() < LIMIT / 2 => (text, outcome),
         _ => (
-            "{\"live\":{},\"cache\":[]}".into(),
+            "{\"live\":{},\"cache\":[],\"plan_ms\":0}".into(),
             comparison(kind, reference, base, "").diagnostic(too_large()),
         ),
     };
@@ -199,7 +200,7 @@ mod tests {
             Outcome::new(),
             Publication::Provisional(&Evidence {
                 live: observed,
-                cache: Vec::new(),
+                ..Evidence::default()
             }),
         );
         let printed = emit::result(true, "typecheck", Ok(outcome));

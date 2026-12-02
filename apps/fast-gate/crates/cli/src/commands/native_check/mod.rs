@@ -16,11 +16,21 @@ use fast_gate_git::Repo;
 use fast_gate_lint::{Summary, UnitResult, report};
 use fast_gate_select::Rung;
 use serde::Serialize;
+use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) enum Kind {
     Lint,
     Typecheck,
+}
+
+#[derive(Serialize)]
+struct Timing {
+    plan_ms: u64,
+    #[serde(flatten)]
+    worker: worker::Timing,
+    publication_verify_ms: u64,
+    cache_publication_ms: u64,
 }
 
 impl Kind {
@@ -145,6 +155,7 @@ fn execute(
     reference: &str,
     base: &mut Option<String>,
 ) -> Result<(Outcome, worker::report::Evidence), Failure> {
+    let planning = Instant::now();
     let (loaded, repo, pick) = load_pick(kind, m, reference, base)?;
     let no_work = pick.units.is_empty()
         || (pick.paths.is_empty()
@@ -164,6 +175,7 @@ fn execute(
         .then(|| cache::fence(&repo))
         .flatten();
     let cache_enabled = cache_mode(ctx, kind, &seal, eligible, fence.is_some())?;
+    let plan_ms = cache::elapsed(planning);
     let job = if kind == Kind::Typecheck && ctx.run_worker.is_none() && !no_work {
         let jobs = pick.jobs(&loaded);
         if jobs.len() == 1 {
@@ -192,9 +204,12 @@ fn execute(
             Default::default(),
         ));
     }
-    let mut report = if no_work {
-        outcome(ctx.json, reference, &loaded, &pick, &[], &[], &[])
-            .diagnostics(loaded.warnings.iter().cloned())
+    let (mut report, worker) = if no_work {
+        (
+            outcome(ctx.json, reference, &loaded, &pick, &[], &[], &[])
+                .diagnostics(loaded.warnings.iter().cloned()),
+            worker::Timing::default(),
+        )
     } else {
         worker::run(
             ctx,
@@ -210,18 +225,28 @@ fn execute(
     if report.exit_code(ctx.json) == Exit::Interrupted.code() {
         return Ok((report, Default::default()));
     }
+    let verifying = Instant::now();
     if ctx.run_worker.is_none() {
         observed.confirm(m, reference, &loaded, &pick, !no_work)?;
     }
     let mut receipt = observed.finish()?;
+    receipt.plan_ms = plan_ms;
     if ctx.run_worker.is_none() {
         receipt.live.verify_publication().map_err(|why| {
             probe::drift(format!(
                 "the native inputs could not be verified at publication. {why}"
             ))
         })?;
+        let publication_verify_ms = cache::elapsed(verifying);
+        let settling = Instant::now();
         let warnings = cache::finish(std::mem::take(&mut receipt.cache), &loaded, &repo)?;
-        report = worker::warnings(report, ctx.json, warnings)?;
+        let timing = Timing {
+            plan_ms,
+            worker,
+            publication_verify_ms,
+            cache_publication_ms: cache::elapsed(settling),
+        };
+        report = worker::details(report, ctx.json, warnings, timing)?;
         if let Some(qualified) = qualified {
             qualified.compare(&receipt.live, &mut report);
         } else if let Some((why, job)) = unavailable.zip(job.as_ref()) {

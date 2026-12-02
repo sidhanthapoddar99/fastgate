@@ -63,6 +63,7 @@ impl Observation {
         Ok(super::worker::report::Evidence {
             live,
             cache: self.cache_records.into_inner(),
+            plan_ms: 0,
         })
     }
 

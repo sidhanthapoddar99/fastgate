@@ -63,6 +63,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: NATIVE_TIMINGS,
         oldest_usable: 4,
     },
+    Migration {
+        version: 8,
+        sql: NATIVE_LOOKUPS,
+        oldest_usable: 4,
+    },
 ];
 
 /// Step 2: the time of every run, every target in it and every test case in it, which
@@ -156,6 +161,17 @@ CREATE TABLE native_timing (
   wall_ms INTEGER NOT NULL CHECK (wall_ms >= 0)
 ) STRICT;
 CREATE INDEX native_timing_by_unit ON native_timing (project, unit, sequence DESC);
+";
+
+const NATIVE_LOOKUPS: &str = "
+CREATE TABLE native_lookup (
+  sequence INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  worktree TEXT NOT NULL,
+  wall_ms INTEGER CHECK (wall_ms >= 0)
+) STRICT;
+CREATE INDEX native_lookup_by_unit ON native_lookup (project, unit, sequence DESC);
 ";
 
 /// The two numbers of a store.
