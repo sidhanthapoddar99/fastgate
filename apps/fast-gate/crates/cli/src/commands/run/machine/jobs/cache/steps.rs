@@ -1,15 +1,18 @@
 //! A consumer's pass is bound to every needed prepare command and its declared input files.
 
+use crate::commands::run::ordinary_cache::ambient_environment;
+use fast_gate_cache::declared::{ToolSearch, search};
 use fast_gate_config::{Loaded, Run, Step};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     path::{Path, PathBuf},
 };
 
 pub(super) struct Inputs<'a> {
     pub recipes: Vec<(&'a str, &'a Step)>,
     pub paths: Vec<PathBuf>,
-    pub programs: Vec<String>,
+    pub tools: Vec<ToolSearch>,
     pub needs: Vec<&'a str>,
 }
 
@@ -21,7 +24,7 @@ pub(super) fn inputs<'a>(
     let mut proof = Inputs {
         recipes: Vec::new(),
         paths: Vec::new(),
-        programs: Vec::new(),
+        tools: Vec::new(),
         needs: Vec::new(),
     };
     let mut seen = BTreeSet::new();
@@ -36,7 +39,7 @@ pub(super) fn inputs<'a>(
 impl<'a> Inputs<'a> {
     fn push(&mut self, loaded: &'a Loaded, name: &'a str) -> Result<(), &'static str> {
         let step = &loaded.config.steps[name];
-        if step.inputs.is_empty() || !step.outputs.is_empty() || step.env.contains_key("PATH") {
+        if step.inputs.is_empty() || !step.outputs.is_empty() {
             return Err("a needed prepare step has no reusable private-output input contract");
         }
         loaded
@@ -49,22 +52,29 @@ impl<'a> Inputs<'a> {
             }
             self.paths.push(loaded.root.join(&input.glob));
         }
-        let tools = step.argv.first().into_iter().chain(step.wrap.first());
-        for tool in tools {
-            let tool = if tool.contains('/') {
-                loaded
-                    .root
-                    .join(tool)
-                    .to_str()
-                    .ok_or("a prepare tool path is not UTF-8")?
-                    .to_owned()
-            } else {
-                tool.clone()
-            };
-            self.programs.push(tool);
-        }
+        self.tools.push(ToolSearch {
+            cwd: loaded.root.clone(),
+            search: search(&environment(step)),
+            programs: step
+                .argv
+                .first()
+                .into_iter()
+                .chain(step.wrap.first())
+                .cloned()
+                .collect(),
+        });
         self.needs.push(name);
         self.recipes.push((name, step));
         Ok(())
     }
+}
+
+pub(super) fn environment(step: &Step) -> Vec<(OsString, OsString)> {
+    let mut env: BTreeMap<OsString, OsString> = ambient_environment().collect();
+    env.extend(
+        step.env
+            .iter()
+            .map(|(name, value)| (name.into(), value.into())),
+    );
+    env.into_iter().collect()
 }

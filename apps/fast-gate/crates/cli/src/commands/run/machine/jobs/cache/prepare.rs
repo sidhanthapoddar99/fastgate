@@ -35,10 +35,9 @@ pub(super) fn prepare(
     if proof.needs_artifacts() && !run.wrap.is_empty() {
         return Err("a custom wrapper controls the effective compiler environment".into());
     }
-    if proof.needs_artifacts() && part.is_some() {
-        return Err(
-            "a compiled part requires a grant before its passing result can be verified".into(),
-        );
+    let needs_grant = proof.needs_grant() || !preparation.needs.is_empty();
+    if needs_grant && part.is_some() {
+        return Err("a part requires a grant before its passing result can be verified".into());
     }
     if proof.needs_artifacts() && !uses_declared {
         // A warm Cargo build does not reread every source that produced its existing binary.
@@ -54,7 +53,23 @@ pub(super) fn prepare(
     let results =
         Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
     let repo = fast_gate_git::Repo::open(&loaded.root).map_err(|why| why.cause)?;
-    let settings = format!("{:?}", (part, run, parent, &preparation.recipes));
+    let prepare_keys: Vec<_> = preparation
+        .recipes
+        .iter()
+        .map(|(name, step)| {
+            results.selector(
+                &loaded.root,
+                &repo.prefix,
+                name,
+                ["prepare"],
+                steps::environment(step),
+            )
+        })
+        .collect();
+    let settings = format!(
+        "{:?}",
+        (part, run, parent, &preparation.recipes, prepare_keys)
+    );
     let traced = results.selector(
         &loaded.root,
         &repo.prefix,
@@ -62,7 +77,7 @@ pub(super) fn prepare(
         ["traced", &settings],
         environment.clone(),
     );
-    let (selector, declared, lookup) = if uses_declared || results.trace_incomplete(&traced) {
+    let (selector, declared) = if uses_declared || results.trace_incomplete(&traced) {
         let selector = results.selector(
             &loaded.root,
             &repo.prefix,
@@ -76,7 +91,6 @@ pub(super) fn prepare(
             .into_iter()
             .chain(run.wrap.first().cloned())
             .chain(external_runner(run))
-            .chain(preparation.programs)
             .collect();
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let declared = Declared::start(
@@ -88,31 +102,39 @@ pub(super) fn prepare(
             prior,
             ExtraInputs {
                 required: preparation.paths,
+                prepare_tools: preparation.tools,
                 rust: matches!(proof, Proof::Compiled).then(|| RustInputs {
                     environment: environment.clone(),
                     external_nextest: external_runner(run).is_some(),
+                    nextest_manifest: match &run.kind {
+                        RunKind::Nextest(settings) => Some(settings.build.manifest.clone()),
+                        _ => None,
+                    },
                 }),
             },
         )
         .map_err(|why| why.0)?;
-        let lookup = if proof.needs_artifacts() {
-            Lookup::Miss("compiled results are checked under the effective queue grant")
-        } else {
-            results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs())
-        };
-        (selector, Some(Box::new(declared)), lookup)
+        (selector, Some(Box::new(declared)))
     } else {
-        let lookup = results.lookup(&loaded.root, target, &traced, rate);
-        (traced, None, lookup)
+        (traced.clone(), None)
+    };
+    let lookup = if needs_grant {
+        Lookup::Miss("the passing result is checked under the effective queue grant")
+    } else if let Some(declared) = &declared {
+        results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs())
+    } else {
+        results.lookup(&loaded.root, target, &selector, rate)
     };
     Ok((
         Recording {
             results,
             selector,
+            traced,
             sampled: None,
             miss: None,
             declared,
             proof,
+            needs_grant,
             part: part.map(str::to_owned),
             needs: preparation.needs.into_iter().map(str::to_owned).collect(),
             rate,

@@ -25,6 +25,7 @@ pub(in crate::commands::run) struct Declared {
 #[derive(Clone, Default)]
 pub(in crate::commands::run) struct ExtraInputs {
     pub required: Vec<PathBuf>,
+    pub prepare_tools: Vec<declared::ToolSearch>,
     pub rust: Option<RustInputs>,
 }
 
@@ -104,7 +105,7 @@ fn collect(
         let rust = extra
             .rust
             .as_ref()
-            .map(|rust| rust.paths(&cwd, until))
+            .map(|rust| rust.paths(&loaded.root, &cwd, until))
             .transpose()?
             .unwrap_or_default();
         let configs = loaded
@@ -126,6 +127,7 @@ fn collect(
             },
             &prior,
             until,
+            &extra.prepare_tools,
         )
     })
     .map_err(|_| Unkeyable("the declared input check timed out".into()))?

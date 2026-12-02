@@ -17,8 +17,7 @@ parts = ["one", "two"]
 runner = "command"
 selection = "opt-in"
 cache-inputs = "declared"
-junit = true
-command = ["/bin/sh", "-c", 'cp one.txt "$FASTGATE_JUNIT"']
+command = ["/bin/sh", "-c", 'test "$(/usr/bin/cat one.txt)" = green']
 owns = ["one.txt"]
 [target.two]
 runner = "command"
@@ -29,11 +28,7 @@ owns = ["two.txt"]
 "#,
     )
     .unwrap();
-    fs::write(
-        root.join("one.txt"),
-        r#"<testsuite><testcase name="example" time="0.01"/></testsuite>"#,
-    )
-    .unwrap();
+    fs::write(root.join("one.txt"), "green").unwrap();
     fs::write(root.join("two.txt"), "green").unwrap();
 
     let (prime, out) = run_with_sample_rate(&fixture, "0");

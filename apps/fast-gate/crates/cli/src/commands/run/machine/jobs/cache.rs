@@ -15,10 +15,12 @@ use std::{borrow::Cow, time::Duration};
 struct Recording {
     results: Results,
     selector: String,
+    traced: String,
     sampled: Option<String>,
     miss: Option<&'static str>,
     declared: Option<Box<Declared>>,
     proof: Proof,
+    needs_grant: bool,
     part: Option<String>,
     needs: Vec<String>,
     rate: fast_gate_cache::ordinary::SampleRate,
@@ -33,6 +35,10 @@ enum Proof {
 }
 
 impl Proof {
+    fn needs_grant(self) -> bool {
+        self.needs_artifacts() || matches!(self, Self::Junit)
+    }
+
     fn needs_artifacts(self) -> bool {
         matches!(self, Self::Compiled | Self::Go)
     }
@@ -333,7 +339,7 @@ impl Recording {
             Ok(inputs) => inputs,
             Err(why) if why.incomplete => {
                 self.results
-                    .remember_trace_gap(&self.selector)
+                    .remember_trace_gap(&self.traced)
                     .map_err(|why| why.0)?;
                 return Err(format!(
                     "{}. The next run will use declared inputs",

@@ -3,7 +3,7 @@
 use super::{Request, refusal};
 use crate::Unkeyable;
 use fast_gate_observe::{forbidden, probe};
-use fast_gate_select::{Pattern, matcher::PatternSet, model::RuleOrigin};
+use fast_gate_select::{Pattern, RuleAction, matcher::PatternSet, reach::reach};
 use std::{
     collections::BTreeSet,
     fs,
@@ -17,10 +17,67 @@ pub(super) fn paths(
     request: &Request<'_>,
     root: &Path,
     until: Instant,
+    git: Vec<String>,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let model = request.compiled.model();
+    let units = covered_units(request);
+    let reads = units.iter().flat_map(|name| &model.targets[*name].reads);
+    let mut visits = 0;
+    let reads = walk(reads, root, &mut visits, until)?;
+    let owners = model.rules.iter().filter_map(|rule| {
+        let RuleAction::Owner(owner) = &rule.action else {
+            return None;
+        };
+        let reach = reach(model, owner);
+        units
+            .iter()
+            .any(|name| reach.followed.contains_key(*name) || reach.direct.contains_key(*name))
+            .then_some(&rule.paths)
+    });
+    let owned = walk(owners.flatten(), root, &mut visits, until)?;
+    // An excluded path can be unowned. It is still a declared input if a target reads it.
+    let owned = owned.into_iter().filter(|path| {
+        path.to_str()
+            .and_then(|path| request.compiled.rules().first(path))
+            .is_some_and(|hit| matches!(model.rules[hit.rule].action, RuleAction::Owner(_)))
+    });
+    let mut found = crate::inventory::map_paths(request.compiled, &units, owned, git)?;
+    found.extend(reads);
+    Ok(found)
+}
+
+fn covered_units<'a>(request: &'a Request<'a>) -> BTreeSet<&'a str> {
+    let mut units = request.targets.clone();
+    loop {
+        let covered: Vec<_> = request
+            .compiled
+            .model()
+            .targets
+            .iter()
+            .filter(|(name, target)| {
+                !units.contains(name.as_str())
+                    && target
+                        .covered_by
+                        .iter()
+                        .any(|by| units.contains(by.name.as_str()))
+            })
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if covered.is_empty() {
+            return units;
+        }
+        units.extend(covered);
+    }
+}
+
+fn walk<'a>(
+    patterns: impl Iterator<Item = &'a Pattern>,
+    root: &Path,
+    visits: &mut usize,
+    until: Instant,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut found = BTreeSet::new();
-    let mut visits = 0;
-    for input in patterns(request) {
+    for input in patterns {
         if let Some(index) = input.glob.find(['*', '?', '[', '{']) {
             let prefix = input.glob[..index]
                 .rsplit_once('/')
@@ -32,7 +89,7 @@ pub(super) fn paths(
                 &mut Vec::new(),
             )
             .ok_or_else(|| refusal("a declared input glob could not be compiled"))?;
-            scan(root, start, &matcher, &mut found, &mut visits, until)?;
+            scan(root, start, &matcher, &mut found, visits, until)?;
         } else {
             let path = PathBuf::from(&input.glob);
             verify_relative(&path)?;
@@ -40,27 +97,6 @@ pub(super) fn paths(
         }
     }
     Ok(found)
-}
-
-fn patterns<'a>(request: &'a Request<'_>) -> impl Iterator<Item = &'a Pattern> {
-    let model = request.compiled.model();
-    model
-        .targets
-        .iter()
-        .filter(|(target, _)| request.targets.contains(target.as_str()))
-        .flat_map(|(_, target)| &target.reads)
-        .chain(
-            model
-                .rules
-                .iter()
-                .filter_map(|rule| match &rule.origin {
-                    RuleOrigin::Owns { target } if request.targets.contains(target.as_str()) => {
-                        Some(&rule.paths)
-                    }
-                    _ => None,
-                })
-                .flatten(),
-        )
 }
 
 fn scan(

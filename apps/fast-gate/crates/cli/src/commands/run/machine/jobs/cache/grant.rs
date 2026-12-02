@@ -1,4 +1,4 @@
-//! A compiled pass can be reused only under the environment of the admitted job.
+//! Match the exact admitted environment when the runner or a needed step depends on it.
 
 use super::{Driver, Hit, Pending};
 use fast_gate_cache::ordinary::Lookup;
@@ -14,11 +14,10 @@ pub(super) fn resolve(
         return None;
     }
     let record = pending.record.as_mut()?;
-    if !record.proof.needs_artifacts() {
+    if !record.needs_grant {
         return None;
     }
     let root = &driver.work.loaded.root;
-    let declared = record.declared.as_ref()?;
     let environment = job
         .environment()
         .into_iter()
@@ -31,25 +30,21 @@ pub(super) fn resolve(
         ["admission", &record.selector],
         environment,
     );
-    // The job may have waited for admission. Check the declared inventory at the point of reuse.
-    let current = match declared.finish(driver.work.loaded) {
-        Ok(current) => current,
+    let lookup = match record.lookup_after_admission(driver.work.loaded, target) {
+        Ok(lookup) => lookup,
         Err(why) => {
             pending.note = Some(why);
             pending.record = None;
             return None;
         }
     };
-    match record
-        .results
-        .lookup_declared(root, target, &record.selector, record.rate, &current)
-    {
+    match lookup {
         Lookup::Hit(origin) => {
             let counts = record.results.pass_counts(&record.selector, &origin)?;
             Some(Hit {
                 origin,
                 counts,
-                declared: true,
+                declared: record.declared.is_some(),
                 fallthrough: Pending::default(),
             })
         }
@@ -67,5 +62,24 @@ pub(super) fn resolve(
             pending.record = None;
             None
         }
+    }
+}
+
+impl super::Recording {
+    fn lookup_after_admission(
+        &self,
+        loaded: &fast_gate_config::Loaded,
+        target: &str,
+    ) -> Result<Lookup, String> {
+        let Some(declared) = &self.declared else {
+            return Ok(self
+                .results
+                .lookup(&loaded.root, target, &self.selector, self.rate));
+        };
+        // The job may have waited for admission. Check the inventory at the point of reuse.
+        let current = declared.finish(loaded)?;
+        Ok(self
+            .results
+            .lookup_declared(&loaded.root, target, &self.selector, self.rate, &current))
     }
 }

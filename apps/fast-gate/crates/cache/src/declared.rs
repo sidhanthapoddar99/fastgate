@@ -28,12 +28,19 @@ pub struct Request<'a> {
     pub search: &'a OsStr,
 }
 
+#[derive(Clone)]
+pub struct ToolSearch {
+    pub cwd: PathBuf,
+    pub search: OsString,
+    pub programs: Vec<String>,
+}
+
 pub fn collect(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
-    collect_inputs(request, prior, until, false)
+    collect_inputs(request, prior, until, None)
 }
 
 /// Test declarations name files directly, including generated files ignored by Git.
@@ -41,36 +48,43 @@ pub fn collect_run(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
+    prepare_tools: &[ToolSearch],
 ) -> Result<Vec<InputStamp>, Unkeyable> {
-    collect_inputs(request, prior, until, true)
+    collect_inputs(request, prior, until, Some(prepare_tools))
 }
 
 fn collect_inputs(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
-    include_declared: bool,
+    prepare_tools: Option<&[ToolSearch]>,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
     let root = request
         .root
         .canonicalize()
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let inventory = inventory::project_paths(&root)?;
-    let mut paths = inventory::map_paths(
-        request.compiled,
-        &request.targets,
-        std::iter::empty(),
-        inventory.clone(),
-    )?;
-    if include_declared {
-        paths.extend(explicit::paths(request, &root, until)?);
-    }
+    let mut paths = match prepare_tools {
+        Some(_) => explicit::paths(request, &root, until, inventory.clone())?,
+        None => inventory::map_paths(
+            request.compiled,
+            &request.targets,
+            std::iter::empty(),
+            inventory.clone(),
+        )?,
+    };
     paths.extend(
         inventory
             .into_iter()
             .filter(|path| settings(Path::new(path)))
             .map(PathBuf::from),
     );
+    let mut executables = tools(request)?;
+    for tools in prepare_tools.into_iter().flatten() {
+        for name in &tools.programs {
+            require_executable(&mut executables, &tools.cwd, &tools.search, name)?;
+        }
+    }
     let inputs = paths
         .into_iter()
         .map(|path| (request.root.join(path), InputKind::Content))
@@ -81,7 +95,7 @@ fn collect_inputs(
                 .cloned()
                 .map(|path| (path, InputKind::Content)),
         )
-        .chain(tools(request)?);
+        .chain(executables);
     snapshot(inputs, request.root, &root, prior, until)
 }
 
@@ -153,6 +167,17 @@ fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeya
         executable(&mut inputs, path)?;
     }
     Ok(inputs)
+}
+
+fn require_executable(
+    inputs: &mut BTreeSet<(PathBuf, InputKind)>,
+    cwd: &Path,
+    search: &OsStr,
+    name: &str,
+) -> Result<(), Unkeyable> {
+    let path = resolve(cwd, search, name, inputs)
+        .ok_or_else(|| refusal("a needed prepare command executable was not found"))?;
+    executable(inputs, path)
 }
 
 fn resolve(

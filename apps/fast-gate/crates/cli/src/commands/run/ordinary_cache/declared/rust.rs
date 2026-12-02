@@ -4,6 +4,7 @@ use fast_gate_cache::{Unkeyable, declared};
 use fast_gate_observe::forbidden;
 use std::{
     ffi::{OsStr, OsString},
+    io::Read,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
@@ -14,11 +15,22 @@ use std::{
 pub(in crate::commands::run) struct RustInputs {
     pub environment: Vec<(OsString, OsString)>,
     pub external_nextest: bool,
+    pub nextest_manifest: Option<String>,
 }
 
 impl RustInputs {
-    pub(super) fn paths(&self, cwd: &Path, until: Instant) -> Result<Vec<PathBuf>, Unkeyable> {
+    pub(super) fn paths(
+        &self,
+        root: &Path,
+        cwd: &Path,
+        until: Instant,
+    ) -> Result<Vec<PathBuf>, Unkeyable> {
         let mut paths = self.configs(cwd)?;
+        if let Some(manifest) = &self.nextest_manifest {
+            let path = fast_gate_run::nextest::check::config_path(root, manifest)
+                .map_err(|_| refusal("the workspace's nextest settings could not be resolved"))?;
+            paths.push(path);
+        }
         let search = declared::search(&self.environment);
         for name in ["cargo", "rustc"]
             .into_iter()
@@ -100,8 +112,12 @@ impl RustInputs {
                 || executable(cwd, &search, "rustup")
                     .is_ok_and(|rustup| same_file(&real, &rustup)));
         if !rustup && real.file_name() != Some(OsStr::new("mise")) {
+            if name == "rustc" {
+                return Err(refusal("the compiler launcher has no verified toolchain"));
+            }
             return Ok(real);
         }
+        require_native_tool(&real)?;
         let mut command = Command::new(&real);
         command.args(["which", name]);
         command
@@ -126,8 +142,21 @@ impl RustInputs {
         if resolved.leaked || !resolved.status.success() {
             return Err(refusal("the selected Rust tool could not be resolved"));
         }
+        require_native_tool(&path)?;
         Ok(path)
     }
+}
+
+fn require_native_tool(path: &Path) -> Result<(), Unkeyable> {
+    let mut magic = [0; 4];
+    let native = std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && &magic == b"\x7fELF";
+    if !native {
+        return Err(refusal("the selected Rust tool is an opaque launcher"));
+    }
+    Ok(())
 }
 
 fn executable(cwd: &Path, search: &OsStr, name: &str) -> Result<PathBuf, Unkeyable> {

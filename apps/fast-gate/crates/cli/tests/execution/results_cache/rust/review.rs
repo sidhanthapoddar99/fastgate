@@ -143,7 +143,10 @@ fn check() {
     .unwrap();
 }
 
-fn assert_hit_after_prime(fixture: &Sample, env: &[(&str, &str)]) {
+pub(in crate::execution::results_cache) fn assert_hit_after_prime(
+    fixture: &Sample,
+    env: &[(&str, &str)],
+) {
     for decision in ["miss", "hit"] {
         let (doc, out) = run(fixture, "--cache", env);
         assert_eq!(code(&out), 0, "{doc}");
@@ -151,13 +154,13 @@ fn assert_hit_after_prime(fixture: &Sample, env: &[(&str, &str)]) {
     }
 }
 
-fn assert_failure(fixture: &Sample, env: &[(&str, &str)]) {
+pub(in crate::execution::results_cache) fn assert_failure(fixture: &Sample, env: &[(&str, &str)]) {
     let (doc, out) = run(fixture, "--cache", env);
     assert_eq!(code(&out), 1, "{doc}");
     assert_ne!(doc["cache"][0]["decision"], "hit", "{doc}");
 }
 
-fn append(path: std::path::PathBuf, text: &str) {
+pub(in crate::execution::results_cache) fn append(path: std::path::PathBuf, text: &str) {
     use std::io::Write;
     fs::OpenOptions::new()
         .append(true)

@@ -43,7 +43,7 @@ fn rust_cache_rechecks_the_test_program_and_its_declared_inputs() {
     }
 }
 
-fn run(
+pub(super) fn run(
     fixture: &Sample,
     flag: &str,
     extra: &[(&str, &str)],
@@ -67,7 +67,7 @@ fn run(
     fixture.json_env(&["run", flag, "t"], &environment)
 }
 
-fn prepare(fixture: &Sample, runner: &str) {
+pub(super) fn prepare(fixture: &Sample, runner: &str) {
     let root = fixture.dir.path();
     fs::write(
         root.join("fast-gate.toml"),
@@ -122,3 +122,4 @@ fn test_program(dir: PathBuf) -> Option<PathBuf> {
 }
 
 mod review;
+pub(super) use review::{append, assert_failure, assert_hit_after_prime};

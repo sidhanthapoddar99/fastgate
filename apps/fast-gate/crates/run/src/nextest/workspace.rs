@@ -54,12 +54,15 @@ pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery> {
 
 /// The nextest config at the workspace root of `manifest`, when there is one.
 pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, Discovery> {
+    let (path, exists) = config_path(root, manifest)?;
+    Ok(exists.then_some(path))
+}
+
+pub(super) fn config_path(root: &Path, manifest: &str) -> Result<(PathBuf, bool), Discovery> {
     let folder = root_of(root, manifest)?.join(".config");
-    if !entry_is(&folder, "directory", |m| m.is_dir())? {
-        return Ok(None);
-    }
     let file = folder.join("nextest.toml");
-    Ok(is_file(&file)?.then_some(file))
+    let exists = entry_is(&folder, "directory", |m| m.is_dir())? && is_file(&file)?;
+    Ok((file, exists))
 }
 
 /// Whether a file is at `path`: `Ok(false)` only when no entry of that name is there. Something
