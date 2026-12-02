@@ -103,7 +103,7 @@ fn start(
     ctx: &Ctx<'_>,
     inputs: &Inputs,
     project: &ProjectId,
-    queue: Queue,
+    mut queue: Queue,
     tests: Option<&Picked>,
     report: &mut Report,
     mut warnings: Vec<Diagnostic>,
@@ -113,7 +113,8 @@ fn start(
     let seal = inputs.seal(tests)?;
     let empty = runview::named(&inputs.loaded, &[])?;
     let interrupt = Interrupt::catch().map_err(io_fault)?;
-    let mut coordinator = Coordinator {
+    queue.disk_paths.push(inputs.loaded.root.clone());
+    let coordinator = Coordinator {
         ctx,
         inputs,
         project,
@@ -145,7 +146,7 @@ struct Coordinator<'a, 'b> {
 
 impl Coordinator<'_, '_> {
     fn run_lane(
-        &mut self,
+        &self,
         lane: Lane,
         picked: &Picked,
         seal: &str,
@@ -153,11 +154,8 @@ impl Coordinator<'_, '_> {
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<(), Failure> {
-        let queue = &mut self.queue;
         let loaded = &self.inputs.loaded;
-        queue
-            .disk_paths
-            .extend(run::disk_outputs(loaded, &picked.targets)?);
+        let queue = &self.queue;
         let id = RunId::generate();
         let request = run::gate_request(queue, loaded, self.project, picked, &id, lane, warnings)?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &picked.targets);

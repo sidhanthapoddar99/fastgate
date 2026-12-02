@@ -2,6 +2,7 @@ use crate::common::{LIGHT_JOBS, Sample, code, git, guard_off};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+mod admission;
 mod follow_ups;
 mod lanes;
 mod prepared;

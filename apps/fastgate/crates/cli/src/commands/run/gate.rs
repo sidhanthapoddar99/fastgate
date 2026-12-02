@@ -67,9 +67,6 @@ pub(in crate::commands) fn gate_tests(
     reuse: bool,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
-    queue
-        .disk_paths
-        .extend(super::disk_outputs(loaded, &picked.targets)?);
     let command = test_command(args, picked, reuse);
     let m = ctx
         .root

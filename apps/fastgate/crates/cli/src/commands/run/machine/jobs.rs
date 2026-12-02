@@ -14,7 +14,7 @@ use crate::frame::{emit, worker::Recipe};
 use crate::runview::record;
 use fastgate_config::{JobId, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::TOOL_WIDTH_ENV_NAMES;
+use fastgate_queue::{Request, TOOL_WIDTH_ENV_NAMES};
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::jobs::invocation::Close;
 use fastgate_queue::jobs::lifecycle::Verdict;
@@ -469,14 +469,14 @@ impl Driver<'_, '_> {
         assignment.cache_artifacts = cache.collects_artifacts();
         let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         super::fund_lone_gate_worker(self.queue, self.work, &mut request)?;
-        let prepared = self.register(draft)?;
+        let mut prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
-        let job = self
-            .queue
+        let queue = self.admission_queue(&request, &mut prepared)?;
+        let job = queue
             .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
                 self.ctx
                     .admission
-                    .observe_in(self.queue, &prepared.run, target, verdict);
+                    .observe_in(&queue, &prepared.run, target, verdict);
             })
             .map_err(queue_fault)?;
         if let Some(hit) = cache.reuse_granted(self, target, &job) {
@@ -514,7 +514,7 @@ impl Driver<'_, '_> {
         run: RunId,
         threads_max: u32,
         mut warnings: Vec<Diagnostic>,
-    ) -> Result<(fastgate_queue::Request, Draft), Failure> {
+    ) -> Result<(Request, Draft), Failure> {
         let name = plan.part.as_ref().unwrap_or(&plan.target);
         let picked = Picked {
             targets: vec![name.clone()],
@@ -597,13 +597,6 @@ impl Driver<'_, '_> {
                 None => warning,
             });
         }
-        if self
-            .queue
-            .disk_policy(&request.worktree)?
-            .is_some_and(|policy| policy.needs_reclamation())
-        {
-            fastgate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
-        }
         Ok((
             request,
             Draft {
@@ -614,6 +607,24 @@ impl Driver<'_, '_> {
                 warnings,
             },
         ))
+    }
+
+    fn admission_queue(
+        &self,
+        request: &Request,
+        prepared: &mut Prepared,
+    ) -> Result<Queue, Failure> {
+        let mut queue = self.queue.clone();
+        queue
+            .disk_paths
+            .extend(super::super::disks::job(self.work.loaded, &prepared.plan)?);
+        if queue
+            .disk_policy(&request.worktree)?
+            .is_some_and(|policy| policy.needs_reclamation())
+        {
+            fastgate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
+        }
+        Ok(queue)
     }
 
     fn register(&self, draft: Draft) -> Result<Prepared, Failure> {

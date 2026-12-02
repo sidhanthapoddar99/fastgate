@@ -220,12 +220,11 @@ impl Driver<'_, '_> {
         &self,
         stage: &staging::Group,
         request: Request,
-        prepared: Prepared,
+        mut prepared: Prepared,
     ) -> Result<Vec<Value>, Failure> {
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
-        let mut waiting =
-            self.queue
-                .submit_job_with_outputs(request, &ready, stage.uses(&stage.id))?;
+        let queue = self.admission_queue(&request, &mut prepared)?;
+        let mut waiting = queue.submit_job_with_outputs(request, &ready, stage.uses(&stage.id))?;
         let registration = waiting.registration().clone();
         let job = loop {
             match waiting.poll_observed(self.interrupt)? {
@@ -472,7 +471,7 @@ impl Driver<'_, '_> {
             |id| {
                 let (request, plan) = batch
                     .frozen
-                    .get(id)
+                    .get_mut(id)
                     .ok_or_else(|| fault("the ready node has no frozen job"))?;
                 let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
                 let uses = batch
@@ -481,9 +480,8 @@ impl Driver<'_, '_> {
                     .find(|stage| stage.owns(id))
                     .map(|stage| stage.uses(id))
                     .unwrap_or_default();
-                let ticket = self
-                    .queue
-                    .submit_job_with_outputs(request.clone(), &ready, uses)?;
+                let queue = self.admission_queue(request, plan)?;
+                let ticket = queue.submit_job_with_outputs(request.clone(), &ready, uses)?;
                 let registration = ticket.registration().clone();
                 let (_, plan) = batch.frozen.remove(id).expect("a frozen job");
                 batch.registrations.insert(id.clone(), registration.clone());
