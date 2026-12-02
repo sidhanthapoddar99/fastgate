@@ -322,7 +322,9 @@ fn render(
     } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
         document["next"] = json!([rerun]);
     }
-    if let Some(note) = merged.cache_note(target) {
+    if driver.work.result_reuse
+        && let Some(note) = merged.cache_note(target)
+    {
         document["cache"] = json!([note]);
     }
     let text = merged.text(driver, status, target, &document);

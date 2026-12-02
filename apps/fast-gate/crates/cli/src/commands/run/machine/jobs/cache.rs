@@ -4,7 +4,7 @@ mod grant;
 mod prepare;
 mod report;
 mod steps;
-pub(super) use prepare::can_prepare_in_leaf;
+pub(super) use prepare::can_prepare_locally;
 
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
 use crate::commands::run::ordinary_cache::declared::Declared;

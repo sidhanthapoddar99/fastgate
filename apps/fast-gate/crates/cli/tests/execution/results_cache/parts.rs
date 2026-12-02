@@ -46,6 +46,13 @@ owns = ["two.txt"]
     assert_eq!(hit["targets"][0]["parts"][0]["cases"]["passed"], 1, "{hit}");
     assert_eq!(hit["targets"][0]["parts"][1]["cases"]["passed"], 1, "{hit}");
 
+    let (bypassed, out) = fixture.json_env(
+        &["run", "--no-cache", "t"],
+        &[("FASTGATE_GUARD", "required"), crate::common::LIGHT_JOBS],
+    );
+    assert_eq!(code(&out), 0, "{bypassed}");
+    assert_eq!(bypassed["cache"][0]["decision"], "bypassed", "{bypassed}");
+
     fs::write(root.join("two.txt"), "red").unwrap();
     let (changed, out) = run_with_sample_rate(&fixture, "0");
     assert_eq!(code(&out), 1, "{changed}");

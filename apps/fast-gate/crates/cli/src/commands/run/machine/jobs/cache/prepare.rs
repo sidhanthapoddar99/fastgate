@@ -121,19 +121,33 @@ pub(super) fn prepare(
     ))
 }
 
-pub(in crate::commands::run::machine::jobs) fn can_prepare_in_leaf(work: &Work<'_>) -> bool {
-    let [name] = work.picked.targets.as_slice() else {
+pub(in crate::commands::run::machine::jobs) fn can_prepare_locally(work: &Work<'_>) -> bool {
+    if !work.result_reuse || work.prepare_audit {
         return false;
-    };
+    }
     let loaded = work.loaded;
-    let run = &loaded.config.runs[name];
-    work.result_reuse
-        && !work.prepare_audit
-        && run.prepare_output.is_none()
-        && !run.needs.is_empty()
-        && !matches!(run.kind, RunKind::Parts(_))
-        && declared(loaded, name)
-        && steps::inputs(loaded, run, run).is_ok()
+    let mut has_prepare = false;
+    for target in &work.picked.targets {
+        let parent = &loaded.config.runs[target];
+        let leaves = match &parent.kind {
+            RunKind::Parts(parts) => parts.iter().map(String::as_str).collect(),
+            _ => vec![target.as_str()],
+        };
+        for name in leaves {
+            let leaf = &loaded.config.runs[name];
+            if parent.needs.is_empty() && leaf.needs.is_empty() {
+                continue;
+            }
+            has_prepare = true;
+            if parent.prepare_output.is_some()
+                || !(declared(loaded, target) || declared(loaded, name))
+                || steps::inputs(loaded, parent, leaf).is_err()
+            {
+                return false;
+            }
+        }
+    }
+    has_prepare
 }
 
 fn external_runner(run: &fast_gate_config::Run) -> Option<String> {

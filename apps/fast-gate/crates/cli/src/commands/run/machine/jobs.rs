@@ -98,7 +98,7 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
             "serial execution preserves the shared external resources".into(),
         ));
     }
-    if cache::can_prepare_in_leaf(work) {
+    if cache::can_prepare_locally(work) {
         return local_prepares(work)
             .map_err(|_| Refusal::Serial("the target could not prepare locally".into()));
     }
