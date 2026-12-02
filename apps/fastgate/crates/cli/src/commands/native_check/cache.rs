@@ -74,11 +74,28 @@ pub(super) struct Note {
     pub why: String,
 }
 
+pub(super) enum Reuse {
+    Enabled,
+    Unavailable,
+    Bypassed(&'static str),
+}
+
+impl From<bool> for Reuse {
+    fn from(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Unavailable
+        }
+    }
+}
+
 pub(super) struct Cache<'a> {
     observed: &'a Observation,
     prefix: &'a str,
     origin: String,
     prepared: Result<Preparation, String>,
+    reuse: Reuse,
     redactor: Redactor,
     pub batch: Batch,
 }
@@ -96,28 +113,33 @@ impl<'a> Cache<'a> {
         observed: &'a Observation,
         repo: &'a Repo,
         pick: &Pick,
-        store: Result<Results, &'static str>,
+        scope: (&Home, &ProjectId),
+        reuse: Reuse,
         origin: String,
     ) -> Self {
-        let prepared = store.map_err(str::to_owned).and_then(|store| {
-            Ok(Preparation {
-                store,
-                inputs: CheckInputs::new(
-                    &loaded.compiled,
-                    &pick.files,
-                    &pick.tracked,
-                    loaded.consulted_files.keys().cloned(),
-                )
-                .map_err(|why| why.0)?,
-                stamps: CheckStamps::new(&loaded.root).map_err(|why| why.0)?,
-                environment: ambient_environment().collect(),
-            })
-        });
+        let (home, project) = scope;
+        let prepared = open(home, project, matches!(reuse, Reuse::Enabled))
+            .map_err(str::to_owned)
+            .and_then(|store| {
+                Ok(Preparation {
+                    store,
+                    inputs: CheckInputs::new(
+                        &loaded.compiled,
+                        &pick.files,
+                        &pick.tracked,
+                        loaded.consulted_files.keys().cloned(),
+                    )
+                    .map_err(|why| why.0)?,
+                    stamps: CheckStamps::new(&loaded.root).map_err(|why| why.0)?,
+                    environment: ambient_environment().collect(),
+                })
+            });
         Self {
             observed,
             prefix: &repo.prefix,
             origin,
             prepared,
+            reuse,
             redactor: fastgate_run::session::run_redactor(&loaded.config, None),
             batch: Batch::default(),
         }
@@ -128,6 +150,12 @@ impl<'a> Cache<'a> {
             return (fresh(job, ctx), true);
         }
         let unit = job.unit;
+        if let Reuse::Bypassed(why) = self.reuse
+            && self.observed.cache_paths.contains_key(&unit.name)
+        {
+            self.note(unit, Decision::Bypassed, why.into());
+            return (fresh(job, ctx), true);
+        }
         let (prepared, decision, why) = match self.prepare(job, ctx) {
             Ok((prepared, Lookup::Hit((origin, coverage)))) => {
                 return self.verify_version(job, ctx, prepared, &origin, coverage);
@@ -368,11 +396,7 @@ fn read_ignore(path: &Path) -> Result<Option<Vec<u8>>, ()> {
     }
 }
 
-pub(super) fn open(
-    home: &Home,
-    project: &ProjectId,
-    enabled: bool,
-) -> Result<Results, &'static str> {
+fn open(home: &Home, project: &ProjectId, enabled: bool) -> Result<Results, &'static str> {
     if !enabled {
         return Err("reuse is bypassed or the checkout could not be locked exclusively");
     }

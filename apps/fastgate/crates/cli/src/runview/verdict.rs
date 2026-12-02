@@ -243,7 +243,7 @@ fn diagnostic_action<'a>(diagnostic: &Value, reason: &'a str) -> Option<Action<'
         .map(|command| Action::Setup { reason, command })
 }
 
-fn first_failed_build(doc: &Value) -> Option<(Option<&str>, &str)> {
+pub(crate) fn first_failed_build(doc: &Value) -> Option<(Option<&str>, &str)> {
     doc["targets"]
         .as_array()?
         .iter()

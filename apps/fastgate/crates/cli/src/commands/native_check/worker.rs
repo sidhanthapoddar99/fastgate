@@ -52,7 +52,7 @@ pub(super) fn run(
                 &lease,
                 &home,
                 &project,
-                cache_enabled,
+                cache_enabled.into(),
             )?
             .diagnostics(loaded.warnings.iter().cloned())
             .diagnostics(warnings))
@@ -142,14 +142,15 @@ pub(super) fn check(
     lease: &Lease,
     home: &fastgate_home::Home,
     project: &fastgate_home::ProjectId,
-    cache_enabled: bool,
+    reuse: cache::Reuse,
 ) -> Result<Outcome, Failure> {
     let mut cache = cache::Cache::new(
         loaded,
         observed,
         repo,
         pick,
-        cache::open(home, project, cache_enabled),
+        (home, project),
+        reuse,
         lease.run().to_string(),
     );
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);

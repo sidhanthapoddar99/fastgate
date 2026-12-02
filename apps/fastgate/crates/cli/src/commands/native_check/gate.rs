@@ -14,7 +14,7 @@ pub(in crate::commands) fn borrowed(
     repo: &Repo,
     pick: &Pick,
     scope: (&Lease, &Home, &ProjectId),
-    reuse: bool,
+    bypass: Option<&'static str>,
     refresh: impl FnOnce() -> Result<(Loaded, Repo, Pick), Failure>,
 ) -> Result<Outcome, Failure> {
     let no_work = pick.no_work(loaded);
@@ -23,14 +23,10 @@ pub(in crate::commands) fn borrowed(
         outcome(false, reference, loaded, pick, &[], &[], &[])
     } else {
         let (lease, home, project) = scope;
-        let enabled = reuse
-            && pick.kind == Kind::Typecheck
-            && pick
-                .units
-                .iter()
-                .any(|unit| cache::declared(loaded, &unit.name));
+        let eligible = pick.kind == Kind::Typecheck && !observed.cache_paths.is_empty();
+        let reuse = bypass.map_or(cache::Reuse::from(eligible), cache::Reuse::Bypassed);
         worker::check(
-            false, reference, loaded, repo, pick, &observed, lease, home, project, enabled,
+            false, reference, loaded, repo, pick, &observed, lease, home, project, reuse,
         )?
     };
     let (current, current_repo, current_pick) = refresh()?;

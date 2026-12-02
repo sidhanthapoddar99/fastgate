@@ -67,6 +67,9 @@ pub(in crate::commands) fn gate_tests(
     reuse: bool,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
+    queue
+        .disk_paths
+        .extend(super::disk_outputs(loaded, &picked.targets)?);
     let command = test_command(args, picked, reuse);
     let m = ctx
         .root
@@ -81,9 +84,11 @@ pub(in crate::commands) fn gate_tests(
     let run = RunId::generate();
     let guard = fastgate_run::guard::Guard::from_env()?;
     let commit = super::head_of(&loaded.root);
+    let cache_notes = cache::notes(run_args, picked, &loaded.config.runs);
     let work = machine::Work {
         commit: commit.as_deref(),
         matches: Some(run_args),
+        cache_notes: &cache_notes,
         result_reuse: reuse
             && matches!(guard, fastgate_run::guard::Guard::Required)
             && cache::bypass(run_args).is_none(),

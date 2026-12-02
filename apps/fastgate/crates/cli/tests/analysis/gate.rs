@@ -2,6 +2,7 @@ use crate::common::{LIGHT_JOBS, Sample, code, git, guard_off};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+mod follow_ups;
 mod lanes;
 mod prepared;
 mod review;
@@ -125,10 +126,12 @@ fn the_full_ladder_reuses_both_caches_across_two_machine_grants() {
         2
     );
     let rerun = gate(&sample, &["--all", "--rerun"], 0);
-    assert_eq!(
-        rerun["rungs"][2]["details"]["cache"][0]["decision"],
-        "bypassed"
-    );
+    for index in [1, 2] {
+        assert_eq!(
+            rerun["rungs"][index]["details"]["cache"][0]["decision"], "bypassed",
+            "{rerun}"
+        );
+    }
     assert_eq!(
         fs::read_to_string(root.join(".git/tsc.checks"))
             .unwrap()
