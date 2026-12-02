@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 
 pub(super) struct Observation {
     before: CommandBaseline,
-    pub(super) cache_paths: BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub(super) cache_paths: BTreeMap<String, fast_gate_lint::run::CacheWatch>,
+    pub(super) ignores: Option<String>,
     pub(super) receipts: FileReceipts,
     pub(super) cache_records: std::cell::RefCell<Vec<super::cache::Pending>>,
 }
@@ -45,11 +46,19 @@ impl Observation {
                 units.insert(job.unit.name.clone(), watch);
             }
         }
+        let ignores = (!cache_paths.is_empty())
+            .then(|| super::cache::ignore_key(repo))
+            .flatten()
+            .map(|(key, paths)| {
+                names.extend(paths.iter().map(|path| path.to_string_lossy().into_owned()));
+                key
+            });
         let identities = Snapshot::take(&loaded.root, &names).map_err(drift)?;
         let before = CommandBaseline { identities, units };
         Ok(Self {
             before,
             cache_paths,
+            ignores,
             receipts: FileReceipts::default(),
             cache_records: Default::default(),
         })
@@ -63,7 +72,6 @@ impl Observation {
         Ok(super::worker::report::Evidence {
             live,
             cache: self.cache_records.into_inner(),
-            plan_ms: 0,
         })
     }
 
@@ -77,7 +85,11 @@ impl Observation {
         pick: &Pick,
         reference: &str,
     ) -> Result<String, Failure> {
-        pick.seal(loaded, &self.before, reference)
+        let mut seal = pick.seal(loaded, &self.before, reference)?;
+        if let Some(key) = &self.ignores {
+            seal.push_str(key);
+        }
+        Ok(seal)
     }
 
     pub(super) fn confirm(
@@ -107,6 +119,7 @@ impl Observation {
             || current_config.project != loaded.project
             || after.before != self.before
             || after.cache_paths != self.cache_paths
+            || after.ignores != self.ignores
         {
             return Err(drift(format!(
                 "the changed files, configuration or native input baseline changed while {} was running",

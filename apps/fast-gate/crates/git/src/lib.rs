@@ -379,6 +379,35 @@ impl Repo {
         Ok(paths)
     }
 
+    /// The effective user ignore file, as selected by Git at the checkout root.
+    pub fn excludes_file(&self) -> fast_gate_diag::Result<Option<PathBuf>> {
+        use std::os::unix::ffi::OsStrExt;
+        let config = self.git(
+            &["config", "--null", "--path", "--get", "core.excludesFile"],
+            &[1],
+        )?;
+        if config.code == Some(1) {
+            let config_home = std::env::var_os("XDG_CONFIG_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+                });
+            return Ok(config_home.map(|home| home.join("git/ignore")));
+        }
+        let path = config
+            .stdout
+            .strip_suffix(&[0])
+            .filter(|value| !value.contains(&0))
+            .ok_or_else(|| {
+                run::fail(
+                    &fast_gate_diag::codes::git::GIT_FAILED,
+                    "Git did not return one effective excludes file",
+                )
+            })?;
+        Ok((!path.is_empty()).then(|| self.top.join(std::ffi::OsStr::from_bytes(path))))
+    }
+
     /// `paths`, relative to the project root, without those with nothing on disk. A change can name
     /// a file it deleted: the name is changed, but no content is left to read.
     pub fn on_disk(&self, paths: Vec<String>) -> fast_gate_diag::Result<Vec<String>> {

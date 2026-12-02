@@ -1,4 +1,6 @@
-//! Declared cache receipts survive a checkout change and reject a changed input.
+//! Declared typecheck passes through the Git selection, tools and checkout fence.
+
+mod python;
 
 use crate::common::{Sample, code, git, stdout};
 use serde_json::Value;
@@ -7,6 +9,8 @@ use std::{fs, path::Path};
 const TARGETS: &str = r#"
 [project]
 id = "native-cache"
+[share]
+memory = "512MiB"
 [target.app-tests]
 runner = "command"
 command = ["true"]
@@ -17,216 +21,270 @@ command = ["true"]
 owns = ["peer/**"]
 "#;
 
-const RUFF: &str = r#"
-printf '%s
-' "$*" >> ../.git/ruff.calls
-if [ "$1" = "--version" ]; then echo 'ruff 0.17.6'; exit 0; fi
-case "$*" in *--show-files*) echo a.py; exit 0 ;; esac
-printf '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: a.py
-' >&2
-printf '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms
-' >&2
-if grep -q broken a.py || [ -e "../.git/force-ruff-fail-${PWD##*/}" ]; then
-  echo '[{"code":"F401","filename":"a.py","location":{"row":1,"column":1},"message":"bad","fix":null}]'
-  exit 1
+const TSC: &str = r#"
+case "$PWD" in */app|*/peer) prefix=; top=.. ;; *) prefix=app/; top=. ;; esac
+if [ "$1" = "--version" ]; then
+    echo version >> "$top/.git/tsc.versions"
+    if [ -f "$top/.git/wrong-tsc" ]; then echo 'Version 8.0.0'; else echo 'Version 7.0.2'; fi
+    exit 0
 fi
-echo '[]'
+if [ -f "$top/.git/broken-tsc" ]; then exit 2; fi
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
+files() {
+    printf '%s\n' "$PWD/${prefix}a.ts"
+    if [ -f "${prefix}b.ts" ]; then printf '%s\n' "$PWD/${prefix}b.ts"; fi
+    if [ -f "$top/shared/value.ts" ]; then realpath "$top/shared/value.ts"; fi
+}
+case "$*" in *--listFilesOnly*) files; exit 0 ;; esac
+echo check >> "$top/.git/tsc.checks"
+if grep -qs broken "${prefix}a.ts" "${prefix}b.ts" "$top/shared/value.ts"; then
+    printf '%sa.ts(1,1): error TS2322: imported value has the wrong type\n' "$prefix"
+    files
+    exit 1
+fi
+files
 "#;
 
-fn fixture() -> (Sample, tempfile::TempDir) {
+fn fixture(extra: &str) -> Sample {
     let sample = Sample::new();
-    let root = sample.dir.path();
+    let dir = sample.dir.path();
     let mut config = TARGETS.to_owned();
-    for unit in ["app", "peer"] {
-        write_unit(root, unit, &mut config);
+    for name in ["app", "peer"] {
+        write_unit(
+            dir,
+            name,
+            &mut config,
+            if name == "app" { extra } else { "" },
+        );
     }
-    fs::write(root.join("fast-gate.toml"), config).unwrap();
+    fs::write(dir.join("fast-gate.toml"), config).unwrap();
+    commit(dir);
+    sample
+}
+
+fn commit(root: &Path) {
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "native units"]);
     fs::write(root.join("whole-tree"), "an unowned path").unwrap();
     git(root, &["add", "whole-tree"]);
     git(root, &["commit", "-qm", "select the full native units"]);
-    let clone = tempfile::tempdir().unwrap();
-    git(root, &["clone", "-q", ".", clone.path().to_str().unwrap()]);
+}
+
+fn clone(sample: &Sample) -> tempfile::TempDir {
+    let root = sample.dir.path();
+    let copy = tempfile::tempdir().unwrap();
+    git(root, &["clone", "-q", ".", copy.path().to_str().unwrap()]);
     fs::copy(
         root.join(".git/info/exclude"),
-        clone.path().join(".git/info/exclude"),
+        copy.path().join(".git/info/exclude"),
     )
     .unwrap();
-    (sample, clone)
+    copy
 }
 
-fn write_unit(root: &Path, unit: &str, config: &mut String) {
+fn write_unit(root: &Path, name: &str, config: &mut String, extra: &str) {
     use std::fmt::Write;
-    let body = super::typecheck::TSC
-        .replace("b.ts", "a.ts")
-        .replace(r#""$PWD/a.ts" "$PWD/a.ts""#, r#""$PWD/a.ts""#);
-    let dir = root.join(unit);
+    let dir = root.join(name);
     fs::create_dir(&dir).unwrap();
-    for (name, data) in [
-        ("ruff", RUFF),
-        ("tsc", &body),
-        ("a.py", "value = 1\n"),
+    for (file, data) in [
+        ("tsc", TSC),
         ("a.ts", "export const value = 1;\n"),
-        ("ruff.toml", ""),
-        (".gitignore", "# fixture ignore\n"),
         ("tsconfig.json", "{}"),
+        (".gitignore", "b.ts\n"),
     ] {
-        fs::write(dir.join(name), data).unwrap();
+        fs::write(dir.join(file), data).unwrap();
     }
-    for (kind, tool, version, extra) in [
-        ("lint", "ruff", "0.17.6", "paths = [\"a.py\"]"),
-        (
-            "typecheck",
-            "tsc",
-            "7.0.2",
-            "project-file = \"tsconfig.json\"",
-        ),
-    ] {
-        writeln!(
-            config,
-            r#"
-[target.{unit}-{kind}]
-rung = "{kind}"
-runner = "{tool}"
-root = "{unit}"
-version = "{version}"
-executable = "./{tool}"
+    writeln!(
+        config,
+        r#"
+[target.{name}-types]
+rung = "typecheck"
+runner = "tsc"
+root = "{name}"
+version = "7.0.2"
+executable = "./tsc"
 launcher = ["sh"]
-follows = ["{unit}-tests"]
+follows = ["{name}-tests"]
 cache-inputs = "declared"
+project-file = "tsconfig.json"
 {extra}
 "#
-        )
-        .unwrap();
-    }
+    )
+    .unwrap();
 }
 
-fn run(sample: &Sample, root: &Path, kind: &str, rate: &str, expected: i32) -> Value {
+fn run(sample: &Sample, root: &Path, rate: &str, expected: i32, args: &[&str]) -> Value {
+    invoke(sample, root, rate, expected, args, &[])
+}
+
+fn invoke(
+    sample: &Sample,
+    root: &Path,
+    rate: &str,
+    expected: i32,
+    args: &[&str],
+    env: &[(&str, &Path)],
+) -> Value {
     let output = sample
         .command()
         .current_dir(root)
-        .args([kind, "--changed", "HEAD^", "--json"])
+        .args(["typecheck", "--changed", "HEAD^", "--json"])
+        .args(args)
         .env("FASTGATE_CACHE_SAMPLE_BPS", rate)
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     assert_eq!(code(&output), expected, "{}", stdout(&output));
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn decisions(doc: &Value, app: &str, peer: &str) {
-    let notes = doc["cache"].as_array().unwrap();
-    for (name, decision) in [("app-", app), ("peer-", peer)] {
-        let entry = notes
-            .iter()
-            .find(|note| note["target"].as_str().unwrap().starts_with(name));
-        assert_eq!(entry.unwrap()["decision"], decision, "{doc}");
-    }
+fn decision<'a>(doc: &'a Value, name: &str) -> &'a str {
+    doc["cache"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|note| note["target"] == name)
+        .unwrap()["decision"]
+        .as_str()
+        .unwrap()
 }
 
 #[test]
-fn clean_passes_cross_clones_and_a_lint_or_type_error_only_invalidates_its_unit() {
-    let (sample, clone) = fixture();
-    for kind in ["lint", "typecheck"] {
-        decisions(
-            &run(&sample, sample.dir.path(), kind, "0", 0),
-            "miss",
-            "miss",
-        );
-        decisions(&run(&sample, clone.path(), kind, "0", 0), "hit", "hit");
-    }
+fn crosses_clones_after_reprobing_version_and_catches_a_local_type_error() {
+    let sample = fixture("");
+    let copy = clone(&sample);
+    let first = run(&sample, sample.dir.path(), "0", 0, &[]);
+    assert_eq!(decision(&first, "app-types"), "miss", "{first}");
+    let repeat = run(&sample, copy.path(), "0", 0, &[]);
+    assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
+    assert_eq!(decision(&repeat, "peer-types"), "hit", "{repeat}");
+    assert!(copy.path().join(".git/tsc.versions").exists());
+    assert!(!copy.path().join(".git/tsc.checks").exists());
 
-    let clone = clone.path();
-    assert!(!clone.join(".git/ruff.calls").exists());
-    assert!(!clone.join(".git/web.calls").exists());
-    fs::write(clone.join("app/a.py"), "broken\n").unwrap();
-    fs::write(clone.join("app/a.ts"), "broken\n").unwrap();
-    for kind in ["lint", "typecheck"] {
-        let doc = run(&sample, clone, kind, "0", 1);
-        decisions(&doc, "miss", "hit");
-        assert_eq!(doc["summary"]["failed"], 1, "{doc}");
-        assert_eq!(
-            doc["units"][0]["findings"].as_array().unwrap().len(),
-            1,
-            "{doc}"
-        );
-    }
+    fs::write(copy.path().join("app/a.ts"), "broken").unwrap();
+    let edited = run(&sample, copy.path(), "0", 1, &[]);
+    assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");
+    assert_eq!(decision(&edited, "peer-types"), "hit", "{edited}");
 }
 
 #[test]
-fn config_ignore_and_tool_changes_force_a_fresh_verdict() {
-    let (sample, clone) = fixture();
-    let root = sample.dir.path();
-    decisions(&run(&sample, root, "lint", "0", 0), "miss", "miss");
-    let clone = clone.path();
-    for (relative, text, expected) in [
-        ("app/ruff.toml", "line-length = 100\n", 0),
-        ("app/.gitignore", "# a different ignore\n", 0),
-        ("app/ruff", "echo 'ruff 9.9.9'\n", 3),
+fn owned_shared_files_in_reads_and_follows_invalidate_even_a_named_opt_in_unit() {
+    for (reads, reaches) in [
+        ("reads = [\"shared/**\"]", ""),
+        ("", "reaches = [\"app-tests\"]"),
     ] {
-        fs::write(clone.join(relative), text).unwrap();
-        decisions(&run(&sample, clone, "lint", "0", expected), "miss", "hit");
+        let sample = fixture(&format!("selection = \"opt-in\"\n{reads}"));
+        let root = sample.dir.path();
+        let config = root.join("fast-gate.toml");
+        let mut text = fs::read_to_string(&config).unwrap();
+        text.push_str(&format!(
+            r#"
+[target.shared-tests]
+runner = "command"
+command = ["true"]
+owns = ["shared/**"]
+{reaches}
+"#
+        ));
+        fs::write(&config, text).unwrap();
+        fs::create_dir(root.join("shared")).unwrap();
+        fs::write(root.join("shared/value.ts"), "export const value = 1;").unwrap();
+        git(root, &["add", "shared"]);
+        let named = &["app-types"];
+        run(&sample, root, "0", 0, named);
+        let repeat = run(&sample, root, "0", 0, named);
+        assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
+        fs::write(root.join("shared/value.ts"), "export const broken = '';").unwrap();
+        let edited = run(&sample, root, "0", 1, named);
+        assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");
     }
 }
 
 #[test]
-fn a_declared_hit_can_be_forced_to_sample() {
-    let (sample, clone) = fixture();
-    run(&sample, sample.dir.path(), "lint", "0", 0);
-    let doc = run(&sample, clone.path(), "lint", "10000", 0);
-    decisions(&doc, "miss", "miss");
-    for note in doc["cache"].as_array().unwrap() {
-        assert!(
-            note["why"]
-                .as_str()
-                .unwrap()
-                .contains("sampled declared pass"),
-            "{doc}"
+fn normalized_typecheck_roots_cover_git_ignored_program_sources() {
+    for name in ["./app", "app/", "."] {
+        let sample = fixture("");
+        let root = sample.dir.path();
+        let path = root.join("fast-gate.toml");
+        let original = fs::read_to_string(&path).unwrap();
+        let mut config = original.replace(r#"root = "app""#, &format!("root = {name:?}"));
+        if name == "." {
+            config = config
+                .replacen(r#"executable = "./tsc""#, r#"executable = "./app/tsc""#, 1)
+                .replacen(
+                    r#"project-file = "tsconfig.json""#,
+                    r#"project-file = "app/tsconfig.json""#,
+                    1,
+                );
+        }
+        fs::write(path, config).unwrap();
+        fs::write(root.join("app/b.ts"), "export const value = 1;").unwrap();
+        let named = &["app-types"];
+        run(&sample, root, "0", 0, named);
+        assert_eq!(
+            decision(&run(&sample, root, "0", 0, named), "app-types"),
+            "hit"
         );
+        fs::write(root.join("app/b.ts"), "export const broken = '';").unwrap();
+        let edited = run(&sample, root, "0", 1, named);
+        assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");
     }
-    assert!(clone.path().join(".git/ruff.calls").exists());
 }
 
 #[test]
-fn a_sampled_disagreement_disables_only_its_units_cache() {
-    let (sample, clone) = fixture();
-    run(&sample, sample.dir.path(), "lint", "0", 0);
-    let marker = clone.path().join(".git/force-ruff-fail-app");
-    fs::write(&marker, "").unwrap();
-    decisions(
-        &run(&sample, clone.path(), "lint", "10000", 1),
-        "miss",
-        "miss",
-    );
-    fs::remove_file(&marker).unwrap();
-    decisions(
-        &run(&sample, clone.path(), "lint", "0", 0),
-        "unkeyable",
-        "hit",
-    );
-}
-
-#[test]
-fn a_slow_warm_lookup_is_bypassed_without_skipping_the_checker() {
-    let (sample, clone) = fixture();
-    run(&sample, sample.dir.path(), "lint", "0", 0);
-    let path = fast_gate_home::Area::Store.path(&sample.home.path().join("fastgate"));
-    let mut history =
-        fast_gate_home::Store::open_at(&path, fast_gate_home::store::MIGRATIONS).unwrap();
-    fast_gate_timings::record_native_lookups(
-        &mut history,
-        "native-cache",
-        clone.path().to_str().unwrap(),
-        [("app-lint", Some(100_000)), ("app-lint", Some(90_000))],
-    )
-    .unwrap();
-    let doc = run(&sample, clone.path(), "lint", "0", 0);
-    decisions(&doc, "bypassed", "hit");
-    assert!(clone.path().join(".git/ruff.calls").exists());
-    assert!(doc["cache"].as_array().unwrap().iter().any(|note| {
-        note["why"]
-            .as_str()
+fn a_version_change_behind_unchanged_launcher_bytes_refuses_the_pass() {
+    let sample = fixture("");
+    let root = sample.dir.path();
+    let named = &["app-types"];
+    run(&sample, root, "0", 0, named);
+    fs::write(root.join(".git/wrong-tsc"), "").unwrap();
+    let changed = run(&sample, root, "0", 3, named);
+    assert_eq!(decision(&changed, "app-types"), "miss", "{changed}");
+    assert!(
+        changed["diagnostics"]
+            .as_array()
             .unwrap()
-            .contains("warm cache lookup took 90000 ms")
-    }));
+            .iter()
+            .any(|d| d["code"] == "FG9003"),
+        "{changed}"
+    );
+}
+
+#[test]
+fn managed_shim_is_fresh_even_when_its_version_matches() {
+    let sample = fixture("");
+    let root = sample.dir.path();
+    let dir = root.join("app/shims");
+    fs::create_dir(&dir).unwrap();
+    fs::copy(root.join("app/tsc"), dir.join("tsc")).unwrap();
+    let path = root.join("fast-gate.toml");
+    let config = fs::read_to_string(&path)
+        .unwrap()
+        .replacen("./tsc", "./shims/tsc", 1);
+    fs::write(path, config).unwrap();
+    let named = &["app-types"];
+    assert_eq!(
+        decision(&run(&sample, root, "0", 0, named), "app-types"),
+        "unkeyable"
+    );
+    fs::write(root.join(".git/broken-tsc"), "").unwrap();
+    assert_eq!(
+        decision(&run(&sample, root, "0", 3, named), "app-types"),
+        "unkeyable"
+    );
+}
+
+#[test]
+fn a_sampled_not_run_disables_the_old_pass() {
+    let sample = fixture("");
+    let root = sample.dir.path();
+    let named = &["app-types"];
+    run(&sample, root, "0", 0, named);
+    let marker = root.join(".git/broken-tsc");
+    fs::write(&marker, "").unwrap();
+    let sample_run = run(&sample, root, "10000", 3, named);
+    assert_eq!(decision(&sample_run, "app-types"), "miss", "{sample_run}");
+    fs::remove_file(marker).unwrap();
+    let retry = run(&sample, root, "0", 0, named);
+    assert_eq!(decision(&retry, "app-types"), "unkeyable", "{retry}");
 }

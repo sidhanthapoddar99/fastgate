@@ -30,7 +30,7 @@ fi
 echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors' >&2
 "#;
 
-pub(super) const TSC: &str = r#"
+const TSC: &str = r#"
 printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../.git/web.calls
 if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
 case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac

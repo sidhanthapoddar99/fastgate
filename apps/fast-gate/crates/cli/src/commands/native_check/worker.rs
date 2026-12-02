@@ -19,18 +19,9 @@ use fast_gate_queue::{
     Ask, Class, Ended, Finished, Launch, Lease, Priority, Queue, Request, RunId, Wait,
 };
 pub(super) use report::publish;
-use serde::Serialize;
-use std::time::Instant;
 
 const NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const NATIVE_FINDINGS: usize = 20_000;
-
-#[derive(Default, Serialize)]
-pub(super) struct Timing {
-    queue_wait_ms: u64,
-    worker_start_ms: u64,
-    worker_plan_ms: u64,
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -42,7 +33,7 @@ pub(super) fn run(
     observed: &Observation,
     seal: &str,
     cache_enabled: bool,
-) -> Result<(Outcome, Timing), Failure> {
+) -> Result<Outcome, Failure> {
     let home = fast_gate_home::Home::open(&fast_gate_home::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let (mut queue, mut warnings) = queue::open_for(&home)?;
@@ -55,15 +46,15 @@ pub(super) fn run(
                 loaded,
                 observed,
                 repo,
+                pick,
                 cache::open(&home, &project, cache_enabled),
                 lease.run().to_string(),
             );
-            let report = check(
+            Ok(check(
                 ctx.json, reference, loaded, pick, observed, &lease, &home, &project, cache,
             )?
             .diagnostics(loaded.warnings.iter().cloned())
-            .diagnostics(warnings);
-            Ok((report, Timing::default()))
+            .diagnostics(warnings))
         }
         None if ctx.run_worker.is_some() => Err(fault(format!(
             "the {} worker has no verified lease",
@@ -112,14 +103,13 @@ pub(super) fn run(
                 .into_iter()
                 .chain(cache_enabled.then_some(cache::ENABLED))
                 .collect::<Vec<_>>();
-            let (report, receipt, timing) =
-                start(ctx, reference, pick, &queue, request, wait, &plan)?;
+            let (report, receipt) = start(ctx, reference, pick, &queue, request, wait, &plan)?;
             observed
                 .receipts
                 .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
             observed.cache_records.replace(receipt.cache);
-            Ok((report, timing))
+            Ok(report)
         }
     }
 }
@@ -189,20 +179,15 @@ fn check(
             inherit_affinity: lease.is_child_allocation(),
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
+            cache_runtime: None,
         },
     };
     observed
         .receipts
         .start_scan(&loaded.root, threads)
         .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
-    let (results, skipped, warnings) = schedule::run(
-        &pick.jobs(loaded),
-        ctx,
-        home,
-        project,
-        &loaded.root.to_string_lossy(),
-        &mut cache,
-    );
+    let (results, skipped, warnings) =
+        schedule::run(&pick.jobs(loaded), ctx, home, project, &mut cache);
     observed.cache_records.replace(cache.batch.records);
     let report = super::outcome(
         json,
@@ -230,12 +215,11 @@ fn start(
     mut request: Request,
     wait: std::time::Duration,
     plan: &[&str],
-) -> Result<(Outcome, report::Evidence, Timing), Failure> {
+) -> Result<(Outcome, report::Evidence), Failure> {
     let warnings = queue
         .fit_default_memory(&mut request)
         .map_err(queue_fault)?;
     let (run, target) = (request.run.clone(), request.target.clone());
-    let waiting = Instant::now();
     let mut lease = queue
         .admit(
             request,
@@ -245,25 +229,20 @@ fn start(
             },
         )
         .map_err(queue_fault)?;
-    let mut timing = Timing {
-        queue_wait_ms: cache::elapsed(waiting),
-        ..Timing::default()
-    };
     let mut stdout = report::Capture::new(report::LIMIT)?;
     let mut stderr = report::Capture::new(report::LIMIT)?;
     let out = stdout.writer()?;
     let err = stderr.writer()?;
     let args = crate::frame::worker_args(plan).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
-    let starting = Instant::now();
-    let launch = lease.launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {
-        cmd.stdout(out).stderr(err);
-    });
-    timing.worker_start_ms = cache::elapsed(starting);
-    let finished = launch.and_then(|launch| match launch {
-        Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
-        Launch::Cancelled => Ok(None),
-    });
+    let finished = lease
+        .launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {
+            cmd.stdout(out).stderr(err);
+        })
+        .and_then(|launch| match launch {
+            Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
+            Launch::Cancelled => Ok(None),
+        });
     let kind = pick.kind;
     if interrupt.requested() {
         let when = match &finished {
@@ -284,7 +263,7 @@ fn start(
         if let Err(fault) = finished {
             outcome = outcome.diagnostic((*fault).note("retirement was not proved"));
         }
-        return Ok((outcome, Default::default(), timing));
+        return Ok((outcome, Default::default()));
     }
     let finished = finished?.ok_or_else(|| {
         Diagnostic::error(
@@ -294,7 +273,6 @@ fn start(
     })?;
     let exit = worker_exit(kind, finished)?;
     let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
-    timing.worker_plan_ms = receipt.plan_ms;
     relay(
         pick.kind,
         ctx.json,
@@ -303,7 +281,7 @@ fn start(
         printed,
         warnings.as_slice(),
     )
-    .map(|printed| (Outcome::supervised(printed), receipt, timing))
+    .map(|printed| (Outcome::supervised(printed), receipt))
 }
 
 fn worker_exit(kind: Kind, finished: Finished) -> Result<u8, Failure> {
@@ -362,24 +340,20 @@ fn relay(
     Ok(printed)
 }
 
-pub(super) fn details(
+pub(super) fn warnings(
     mut outcome: Outcome,
     json: bool,
     warnings: Vec<Diagnostic>,
-    timing: super::Timing,
 ) -> Result<Outcome, Failure> {
+    if warnings.is_empty() {
+        return Ok(outcome);
+    }
     let Some(printed) = outcome.supervised_output() else {
-        return Ok(outcome.field("timing", timing).diagnostics(warnings));
+        return Ok(outcome.diagnostics(warnings));
     };
     if json {
-        let mut doc: serde_json::Value =
-            serde_json::from_str(&printed.stdout).map_err(report_fault)?;
-        doc["timing"] = serde_json::to_value(timing).map_err(report_fault)?;
+        let mut doc = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
         append_json_warnings(&mut doc, printed, &warnings)?;
-        if warnings.is_empty() {
-            printed.stdout = crate::frame::emit::bounded_json(&doc, report::LIMIT)
-                .map_err(|_| report::too_large())?;
-        }
     } else {
         append_text_warnings(printed, &warnings)?;
     }

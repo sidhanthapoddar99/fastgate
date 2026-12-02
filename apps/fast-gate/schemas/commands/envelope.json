@@ -272,20 +272,8 @@
             "properties": {
               "target": { "type": "string" },
               "decision": { "enum": ["bypassed", "unkeyable", "hit", "miss"] },
-              "why": { "type": "string" },
-              "lookup_ms": { "$ref": "#/$defs/check-count" }
+              "why": { "type": "string" }
             }
-          }
-        },
-        "timing": {
-          "type": "object",
-          "properties": {
-            "plan_ms": { "$ref": "#/$defs/check-count" },
-            "queue_wait_ms": { "$ref": "#/$defs/check-count" },
-            "worker_start_ms": { "$ref": "#/$defs/check-count" },
-            "worker_plan_ms": { "$ref": "#/$defs/check-count" },
-            "publication_verify_ms": { "$ref": "#/$defs/check-count" },
-            "cache_publication_ms": { "$ref": "#/$defs/check-count" }
           }
         },
         "lease": { "type": "string" },

@@ -1,7 +1,9 @@
 //! Observe executable resolution for the fresh version probe and for each native invocation.
 
+mod cache;
 mod package;
 mod python;
+pub use cache::{CacheLaunch, RuntimeCheck, cache_launch};
 
 use super::{Ctx, Watch, invoke};
 use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
@@ -17,19 +19,6 @@ use std::time::Instant;
 pub(super) struct Inputs {
     entries: Entries,
     receipt: FileReceipt,
-}
-
-/// Identify the exact launcher, executable and runtime paths for a declared cache receipt.
-pub fn cache_launch_paths(unit: &Unit, root: &Path) -> io::Result<Vec<PathBuf>> {
-    let entries = Entries::resolve(unit, root)?;
-    let inputs = InputPaths::collect(&entries, unit, &unit.cwd(root), root, true)?;
-    Ok(inputs
-        .files
-        .into_iter()
-        .chain(inputs.dirs)
-        .chain(inputs.missing)
-        .map(PathBuf::from)
-        .collect())
 }
 
 impl Inputs {
@@ -194,7 +183,7 @@ impl InputPaths {
             roots.anchor(PathBuf::from(file));
         }
         if unit.tool == crate::Tool::Mypy {
-            python::observe(&mut roots, self, &entries.tool, cwd)?;
+            python::observe(&mut roots, self, &entries.tool, cwd, false)?;
         }
         Ok(roots)
     }

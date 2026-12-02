@@ -1,30 +1,35 @@
-//! Declared native inputs use the same content receipts and sampling policy as command targets.
+//! A declared typecheck receipt shares selection and fingerprinting with the other units.
 
 mod settle;
 pub(super) use settle::finish;
 
-use super::probe::Observation;
-use crate::commands::run::ordinary_cache::{
-    ambient_environment, checkout_lock, declared::Declared, sample_rate,
-};
+use super::{pick::Pick, probe::Observation};
+use crate::commands::run::ordinary_cache::{ambient_environment, checkout_lock, sample_rate};
 use crate::runview::cache::Decision;
-use fast_gate_cache::ordinary::{Coverage, Lookup, Results, SampleRate};
+use fast_gate_cache::{
+    declared::{CheckInputs, CheckStamps},
+    ordinary::{Coverage, Lookup, Results},
+};
 use fast_gate_config::Loaded;
 use fast_gate_git::Repo;
 use fast_gate_home::{Home, ProjectId, flock::FileLock};
-use fast_gate_lint::{Ctx, Job, Scope, Status, UnitResult, run_jobs};
+use fast_gate_lint::{
+    Ctx, Job, Scope, Status, Unit, UnitResult,
+    run::{CacheLaunch, RuntimeCheck},
+    run_jobs,
+};
 use fast_gate_observe::ordinary::InputStamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::Path;
 
-pub(super) const ENABLED: &str = "native-declared-cache-v1";
+pub(super) const ENABLED: &str = "native-typecheck-cache-v2";
 type NativeLookup = Lookup<(String, Coverage)>;
 
 pub(super) fn declared(loaded: &Loaded, unit: &str) -> bool {
     loaded.project.target[unit].value.cache_inputs.is_some()
+        && loaded.compiled.model().targets[unit].rung == fast_gate_select::Rung::Typecheck
 }
 
 pub(super) fn fence(repo: &Repo) -> Option<FileLock> {
@@ -35,31 +40,28 @@ pub(super) fn fence(repo: &Repo) -> Option<FileLock> {
 }
 
 #[derive(Deserialize, Serialize)]
+pub(super) struct Proof {
+    unit: String,
+    launch: CacheLaunch,
+    inputs: Vec<InputStamp>,
+}
+
+#[derive(Deserialize, Serialize)]
 pub(super) enum Pending {
-    Hit {
-        unit: String,
-        lookup_ms: u64,
-        launch: Vec<PathBuf>,
-        inputs: Vec<InputStamp>,
-    },
+    Hit(Proof),
     Pass {
-        target: String,
+        proof: Proof,
         selector: String,
         origin: String,
-        inputs: Vec<InputStamp>,
         coverage: Coverage,
     },
-    Disable {
-        target: String,
-        inputs: Vec<InputStamp>,
-    },
-    Bypassed(String),
+    Disable(Proof),
 }
 
 #[derive(Default)]
 pub(super) struct Batch {
-    pub(super) records: Vec<Pending>,
-    pub(super) notes: Vec<Note>,
+    pub records: Vec<Pending>,
+    pub notes: Vec<Note>,
 }
 
 #[derive(Serialize)]
@@ -67,228 +69,241 @@ pub(super) struct Note {
     pub target: String,
     pub decision: Decision,
     pub why: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lookup_ms: Option<u64>,
-}
-
-pub(super) struct SlowLookup {
-    pub lookup: Duration,
-    pub fresh: Duration,
 }
 
 pub(super) struct Cache<'a> {
-    loaded: &'a Loaded,
     observed: &'a Observation,
-    repo: &'a Repo,
+    prefix: &'a str,
     origin: String,
-    store: Result<Results, &'static str>,
-    sample: Result<SampleRate, &'static str>,
+    prepared: Result<Preparation, String>,
+    pub batch: Batch,
+}
+
+struct Preparation {
+    store: Results,
+    inputs: CheckInputs,
+    stamps: CheckStamps,
     environment: Vec<(OsString, OsString)>,
-    exclude: Option<String>,
-    pub(super) batch: Batch,
 }
 
 impl<'a> Cache<'a> {
     pub(super) fn new(
-        loaded: &'a Loaded,
+        loaded: &Loaded,
         observed: &'a Observation,
         repo: &'a Repo,
+        pick: &Pick,
         store: Result<Results, &'static str>,
         origin: String,
     ) -> Self {
-        let exclude = repo.common_dir().ok().and_then(|path| exclude(&path));
+        let prepared = store.map_err(str::to_owned).and_then(|store| {
+            Ok(Preparation {
+                store,
+                inputs: CheckInputs::new(
+                    &loaded.compiled,
+                    &pick.files,
+                    &pick.tracked,
+                    loaded.consulted_files.keys().cloned(),
+                )
+                .map_err(|why| why.0)?,
+                stamps: CheckStamps::new(&loaded.root).map_err(|why| why.0)?,
+                environment: ambient_environment().collect(),
+            })
+        });
         Self {
-            loaded,
             observed,
-            repo,
+            prefix: &repo.prefix,
             origin,
-            store,
-            sample: sample_rate(),
-            environment: ambient_environment().collect(),
-            exclude,
+            prepared,
             batch: Batch::default(),
         }
     }
 
-    pub(super) fn run(
-        &mut self,
-        job: &Job<'_>,
-        ctx: Ctx<'_>,
-        slower: Option<&SlowLookup>,
-    ) -> (Option<UnitResult>, bool) {
-        let unit = job.unit;
-        let eligible = self.store.is_ok() && self.observed.cache_paths.contains_key(&unit.name);
-        if eligible && let Some(slower) = slower {
-            self.batch
-                .records
-                .push(Pending::Bypassed(unit.name.clone()));
-            self.note(
-                unit,
-                Decision::Bypassed,
-                format!(
-                    "warm cache lookup took {} ms, versus {} ms for a fresh check",
-                    slower.lookup.as_millis(),
-                    slower.fresh.as_millis(),
-                ),
-                None,
-            );
+    pub(super) fn run(&mut self, job: &Job<'_>, ctx: Ctx<'_>) -> (Option<UnitResult>, bool) {
+        if self.observed.cache_paths.is_empty() {
             return (fresh(job, ctx), true);
         }
-        let started = Instant::now();
-        let preparation = self.prepare(job, ctx);
-        let lookup_ms = eligible.then(|| elapsed(started));
-        let (record, decision, why) = match preparation {
+        let unit = job.unit;
+        let (prepared, decision, why) = match self.prepare(job, ctx) {
             Ok((prepared, Lookup::Hit((origin, coverage)))) => {
-                let result = UnitResult::from_verified_pass(
-                    &unit.name,
-                    unit.tool.name(),
-                    &unit.version,
-                    coverage.files,
-                    coverage.checked,
-                );
-                self.batch.records.push(Pending::Hit {
-                    unit: unit.name.clone(),
-                    lookup_ms: lookup_ms.unwrap_or_default(),
-                    inputs: prepared.declared.inputs().to_vec(),
-                    launch: prepared.launch,
-                });
-                self.note(
-                    unit,
-                    Decision::Hit,
-                    format!("reused declared pass from {origin}"),
-                    lookup_ms,
-                );
-                return (result, false);
+                return self.verify_version(job, ctx, prepared, &origin, coverage);
             }
-            Ok((record, Lookup::Sample((origin, _)))) => (
-                Some(record),
-                Decision::Miss,
-                format!("sampled declared pass from {origin}"),
-            ),
-            Ok((record, Lookup::Miss(why))) => (Some(record), Decision::Miss, why.into()),
+            Ok((mut prepared, Lookup::Sample((origin, coverage)))) => {
+                prepared.sampled = Some(coverage);
+                (
+                    Some(prepared),
+                    Decision::Miss,
+                    format!("sampled declared pass from {origin}"),
+                )
+            }
+            Ok((prepared, Lookup::Miss(why))) => (Some(prepared), Decision::Miss, why.into()),
             Ok((_, Lookup::Disabled)) => (
                 None,
                 Decision::Unkeyable,
                 "a sampled verdict disagreed and disabled reuse".into(),
             ),
-            Err(why) => (None, Decision::Unkeyable, why.into()),
+            Err(why) => (None, Decision::Unkeyable, why),
         };
-        let result = fresh(job, ctx);
-        self.note(unit, decision, why, lookup_ms);
-        if let Some((record, result)) = record.zip(result.as_ref()) {
-            self.stage(record, unit, result);
+        let runtime = prepared
+            .as_ref()
+            .map(|prepared| RuntimeCheck::new(&prepared.proof.launch));
+        let result = fresh(
+            job,
+            Ctx {
+                control: fast_gate_lint::Control {
+                    cache_runtime: runtime.as_ref(),
+                    ..ctx.control
+                },
+                ..ctx
+            },
+        );
+        let complete = runtime.as_ref().is_none_or(RuntimeCheck::complete);
+        if complete {
+            self.note(unit, decision, why);
+        } else {
+            self.note(
+                unit,
+                Decision::Unkeyable,
+                "the checker reported an unbound runtime search root".into(),
+            );
+        }
+        if let Some(prepared) = prepared {
+            self.stage(prepared, result.as_ref().filter(|_| complete));
         }
         (result, true)
     }
 
-    fn note(
+    fn verify_version(
         &mut self,
-        unit: &fast_gate_lint::Unit,
-        decision: Decision,
-        why: String,
-        lookup_ms: Option<u64>,
-    ) {
+        job: &Job<'_>,
+        ctx: Ctx<'_>,
+        mut prepared: Prepared,
+        origin: &str,
+        coverage: Coverage,
+    ) -> (Option<UnitResult>, bool) {
+        let unit = job.unit;
+        match fast_gate_lint::run::cache_version(
+            unit,
+            Ctx {
+                limit: job.limit,
+                ..ctx
+            },
+        ) {
+            Ok(version) => {
+                self.batch.records.push(Pending::Hit(prepared.proof));
+                self.note(
+                    unit,
+                    Decision::Hit,
+                    format!("reused declared pass from {origin}"),
+                );
+                (
+                    UnitResult::from_verified_pass(
+                        &unit.name,
+                        unit.tool.name(),
+                        &version,
+                        coverage.files,
+                        coverage.checked,
+                    ),
+                    false,
+                )
+            }
+            Err(why) => {
+                self.note(
+                    unit,
+                    Decision::Miss,
+                    "the cached pass's version probe failed".into(),
+                );
+                let result = UnitResult::new(&unit.name, unit.tool.name()).not_run(*why);
+                prepared.sampled = Some(coverage);
+                self.stage(prepared, Some(&result));
+                (Some(result), true)
+            }
+        }
+    }
+
+    fn note(&mut self, unit: &Unit, decision: Decision, why: String) {
         self.batch.notes.push(Note {
             target: unit.name.clone(),
             decision,
             why,
-            lookup_ms,
         });
     }
 
-    fn prepare(
-        &self,
-        job: &Job<'_>,
-        ctx: Ctx<'_>,
-    ) -> Result<(Prepared, NativeLookup), &'static str> {
+    fn prepare(&self, job: &Job<'_>, ctx: Ctx<'_>) -> Result<(Prepared, NativeLookup), String> {
         let name = &job.unit.name;
-        let paths = self
+        let watch = self
             .observed
             .cache_paths
             .get(name)
-            .ok_or("the unit declares no cache inputs")?;
-        let store = self.store.as_ref().map_err(|why| *why)?;
-        let sample = self.sample?;
-        let exclude = self
-            .exclude
+            .ok_or("the unit has no declared typecheck cache")?;
+        if !matches!(job.scope, Scope::Full) {
+            return Err("only whole typechecks can reuse a pass".into());
+        }
+        let prepared = self.prepared.as_ref().map_err(Clone::clone)?;
+        let ignore = self
+            .observed
+            .ignores
             .as_ref()
             .ok_or("Git's ignore settings could not be verified")?;
-        let launch = fast_gate_lint::run::cache_launch_paths(job.unit, ctx.root)
-            .map_err(|_| "the unit's launch inputs could not be verified")?;
-        let extra = paths
-            .iter()
-            .map(|path| ctx.root.join(path))
-            .chain(launch.iter().cloned())
-            .collect();
-        let recipe = format!("{:?} {:?} {:?}", job.unit, job.limit, scope(job, paths));
         let target = target(name);
-        let selector = store.selector(
+        let recipe = format!("{:?} {:?}", job.unit, job.limit);
+        let selector = prepared.store.selector(
             ctx.root,
-            &self.repo.prefix,
+            self.prefix,
             &target,
-            [ENABLED, &recipe, exclude],
-            self.environment.clone(),
+            [ENABLED, &recipe, ignore],
+            prepared.environment.clone(),
         );
-        let declared = Declared::start_with(
-            self.loaded,
-            name,
-            &job.unit.cwd(ctx.root),
-            Vec::new(),
-            &self.environment,
-            store.prior_inputs(ctx.root, &selector),
-            extra,
+        let launch = fast_gate_lint::run::cache_launch(
+            job.unit,
+            ctx.root,
+            &watch.configs,
+            ctx.control.receipts,
         )
-        .map_err(|_| "the declared native inputs could not be verified")?;
-        let lookup = store.lookup_native(ctx.root, &target, &selector, sample, declared.inputs());
-        let sampled = match lookup {
-            Lookup::Sample((_, coverage)) => Some(coverage),
-            _ => None,
-        };
+        .map_err(|_| "the unit's runtime and launch inputs could not be verified")?;
+        let paths = prepared
+            .inputs
+            .paths(name)
+            .chain(watch.paths.iter().map(std::path::PathBuf::from))
+            .chain(launch.paths.iter().cloned())
+            .collect();
+        let inputs = prepared
+            .stamps
+            .capture(
+                paths,
+                launch.trees.clone(),
+                prepared.store.prior_inputs(ctx.root, &selector),
+            )
+            .map_err(|why| why.0)?;
+        let lookup =
+            prepared
+                .store
+                .lookup_native(ctx.root, &target, &selector, sample_rate()?, &inputs);
         Ok((
             Prepared {
-                declared,
-                target,
+                proof: Proof {
+                    unit: name.clone(),
+                    launch,
+                    inputs,
+                },
                 selector,
-                sampled,
-                launch,
+                sampled: None,
             },
             lookup,
         ))
     }
 
-    fn stage(&mut self, prepared: Prepared, unit: &fast_gate_lint::Unit, result: &UnitResult) {
-        if result.status() == Status::NotRun {
-            return;
-        }
-        if !launch_matches(unit, &self.loaded.root, &prepared.launch) {
-            return;
-        }
-        let Ok(inputs) = prepared.declared.finish(self.loaded, result.name()) else {
-            return;
-        };
-        let clean = result.status() == Status::Passed && result.findings().is_empty();
-        if prepared.sampled.is_some_and(|previous| {
-            !clean || (previous.files, previous.checked) != (result.files(), result.checked())
-        }) {
-            self.batch.records.push(Pending::Disable {
-                target: prepared.target,
-                inputs,
+    fn stage(&mut self, prepared: Prepared, result: Option<&UnitResult>) {
+        let coverage = result.and_then(clean_coverage);
+        if sampled_disagreed(prepared.sampled, coverage) {
+            self.batch.records.push(Pending::Disable(prepared.proof));
+        } else if let Some(coverage) = coverage {
+            self.batch.records.push(Pending::Pass {
+                proof: prepared.proof,
+                selector: prepared.selector,
+                origin: self.origin.clone(),
+                coverage,
             });
-            return;
         }
-        if !clean {
-            return;
-        }
-        self.batch.records.push(Pending::Pass {
-            target: prepared.target,
-            selector: prepared.selector,
-            origin: self.origin.clone(),
-            inputs,
-            coverage: Coverage {
-                files: result.files(),
-                checked: result.checked(),
-            },
-        });
     }
 }
 
@@ -296,46 +311,60 @@ fn fresh(job: &Job<'_>, ctx: Ctx<'_>) -> Option<UnitResult> {
     run_jobs(std::slice::from_ref(job), ctx, ctx.threads).remove(0)
 }
 
-pub(super) fn elapsed(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+fn sampled_disagreed(before: Option<Coverage>, after: Option<Coverage>) -> bool {
+    before.is_some_and(|previous| {
+        !matches!(after, Some(found)
+        if (found.files, found.checked) == (previous.files, previous.checked))
+    })
+}
+
+fn clean_coverage(result: &UnitResult) -> Option<Coverage> {
+    (result.status() == Status::Passed && result.findings().is_empty()).then(|| Coverage {
+        files: result.files(),
+        checked: result.checked(),
+    })
 }
 
 struct Prepared {
-    declared: Declared,
-    target: String,
+    proof: Proof,
     selector: String,
     sampled: Option<Coverage>,
-    launch: Vec<PathBuf>,
-}
-
-fn launch_matches(unit: &fast_gate_lint::Unit, root: &Path, launch: &[PathBuf]) -> bool {
-    fast_gate_lint::run::cache_launch_paths(unit, root).is_ok_and(|now| now == launch)
-}
-
-fn scope<'a>(
-    job: &'a Job<'_>,
-    inputs: &'a std::collections::BTreeSet<String>,
-) -> Option<Vec<&'a str>> {
-    match job.scope {
-        Scope::Full => None,
-        Scope::Changed(paths) => Some(paths.intersection(inputs).map(String::as_str).collect()),
-    }
 }
 
 fn target(unit: &str) -> String {
     format!("native:{unit}")
 }
 
-fn exclude(git: &Path) -> Option<String> {
-    let path = git.join("info/exclude");
-    if fast_gate_observe::forbidden(&path) {
-        return None;
+pub(super) fn ignore_key(repo: &Repo) -> Option<(String, Vec<std::path::PathBuf>)> {
+    let common = repo.common_dir().ok()?.join("info/exclude");
+    let user = repo.excludes_file().ok()?;
+    let mut hash = Sha256::new();
+    for path in [Some(common.as_path()), user.as_deref()] {
+        let input = path.map(read_ignore).transpose().ok()?.flatten();
+        match input {
+            Some(bytes) => {
+                hash.update([1]);
+                hash.update(bytes.len().to_le_bytes());
+                hash.update(bytes);
+            }
+            None => hash.update([0]),
+        }
     }
-    let bytes = fast_gate_home::regular::read(&path, 4 * 1024 * 1024).ok()?;
-    Some(bytes.map_or_else(
-        || "missing".to_owned(),
-        |data| format!("{:02x?}", Sha256::digest(data).as_slice()),
-    ))
+    let paths = [Some(common), user].into_iter().flatten().collect();
+    Some((format!("{:02x?}", hash.finalize().as_slice()), paths))
+}
+
+fn read_ignore(path: &Path) -> Result<Option<Vec<u8>>, ()> {
+    if fast_gate_observe::forbidden(path) {
+        return Err(());
+    }
+    match path.canonicalize() {
+        Ok(path) if !fast_gate_observe::forbidden(&path) => {
+            fast_gate_home::regular::read(&path, 4 * 1024 * 1024).map_err(|_| ())
+        }
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Err(()),
+    }
 }
 
 pub(super) fn open(
@@ -347,4 +376,20 @@ pub(super) fn open(
         return Err("reuse is bypassed or the checkout could not be locked exclusively");
     }
     Results::open(home, project).map_err(|_| "the results cache could not be opened")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampled_absence_disagrees_with_the_stored_completed_verdict() {
+        let clean = Some(Coverage {
+            files: 2,
+            checked: 2,
+        });
+        assert!(sampled_disagreed(clean, None));
+        assert!(!sampled_disagreed(clean, clean));
+        assert!(!sampled_disagreed(None, None));
+    }
 }

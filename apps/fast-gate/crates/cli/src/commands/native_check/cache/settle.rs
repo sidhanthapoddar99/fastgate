@@ -1,20 +1,20 @@
-//! Publish only after the worker retires and its input stability checks pass.
+//! Publish only after the worker retires, checking each shared input once.
 
-use super::{Pending, elapsed, launch_matches, target};
+use super::{Pending, Proof, target};
 use crate::frame::spec::Failure;
-use fast_gate_cache::ordinary::Results;
+use fast_gate_cache::{declared::CheckStamps, ordinary::Results};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::home};
 use fast_gate_git::Repo;
-use fast_gate_home::{Home, Store};
-use fast_gate_observe::ordinary::{InputStamp, inputs_match};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use fast_gate_home::Home;
+use fast_gate_lint::run::CacheWatch;
+use std::collections::BTreeMap;
 
 pub(in super::super) fn finish(
     records: Vec<Pending>,
     loaded: &Loaded,
     repo: &Repo,
+    watches: &BTreeMap<String, CacheWatch>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     if records.is_empty() {
         return Ok(Vec::new());
@@ -22,96 +22,79 @@ pub(in super::super) fn finish(
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let home = Home::open(&fast_gate_home::locate()?)?;
     let store = Results::open(&home, &project);
+    let stamps = CheckStamps::new(&loaded.root);
     let mut warnings = Vec::new();
-    let mut measurements = Vec::new();
-    for record in &records {
-        if let Pending::Hit {
-            unit,
-            lookup_ms,
-            launch,
-            inputs,
-        } = record
-        {
-            let started = Instant::now();
-            let enabled = store
-                .as_ref()
-                .is_ok_and(|store| store.enabled(&target(unit)));
-            let current = loaded.config.checks.get(unit).is_some_and(|check| {
-                launch_matches(&check.unit, &loaded.root, launch) && recheck(&loaded.root, inputs)
-            });
-            if !enabled || !current {
+    for record in records {
+        let proof = match &record {
+            Pending::Hit(proof) | Pending::Pass { proof, .. } | Pending::Disable(proof) => proof,
+        };
+        let verified = stamps
+            .as_ref()
+            .is_ok_and(|stamps| verify(loaded, stamps, watches, proof));
+        if let Pending::Hit(_) = &record {
+            if !verified
+                || !store
+                    .as_ref()
+                    .is_ok_and(|store| store.enabled(&target(&proof.unit)))
+            {
                 return Err(super::super::probe::drift(
-                    "a cached native unit could no longer be verified at publication",
+                    "a cached typecheck could no longer be verified at publication",
                 ));
             }
-            measurements.push((
-                unit.as_str(),
-                Some(lookup_ms.saturating_add(elapsed(started))),
+        } else if !verified {
+            warnings.push(Diagnostic::warning(
+                &home::HOME_IO,
+                "the typecheck cache inputs changed before publication",
             ));
-        } else if let Pending::Bypassed(unit) = record {
-            measurements.push((unit.as_str(), None));
-        }
-    }
-    if !measurements.is_empty()
-        && let Err(why) = Store::open(&home).and_then(|mut store| {
-            fast_gate_timings::record_native_lookups(
-                &mut store,
-                project.as_str(),
-                &loaded.root.to_string_lossy(),
-                measurements,
-            )
-        })
-    {
-        warnings.push(
-            Diagnostic::warning(why.code, why.cause).note("native lookup timings were not saved"),
-        );
-    }
-    for record in records {
-        if let Err(why) = settle(store.as_ref().ok(), &loaded.root, record) {
+        } else if let Err(why) = settle(store.as_ref().ok(), loaded, record) {
             warnings.push(Diagnostic::warning(&home::HOME_IO, why));
         }
     }
     Ok(warnings)
 }
 
-fn settle(store: Option<&Results>, root: &Path, record: Pending) -> Result<(), &'static str> {
-    match record {
-        Pending::Hit { .. } | Pending::Bypassed(_) => Ok(()),
-        Pending::Disable { target, inputs } => {
-            if !recheck(root, &inputs) {
-                return Err("the sampled verdict could not be compared after its inputs changed");
-            }
-            store
-                .and_then(|store| store.disable(&target).ok())
-                .ok_or("a sampled native verdict disagreed but reuse could not be disabled")
-        }
-        Pending::Pass {
-            target,
-            selector,
-            origin,
-            inputs,
-            coverage,
-        } => {
-            if !recheck(root, &inputs) {
-                return Err(
-                    "the native pass was not saved because its declared inputs no longer matched",
-                );
-            }
-            store
-                .and_then(|store| {
-                    store
-                        .remember_native(root, &target, &selector, &origin, inputs, coverage)
-                        .ok()
-                })
-                .ok_or("the native pass could not be saved")
-        }
-    }
+fn verify(
+    loaded: &Loaded,
+    stamps: &CheckStamps,
+    watches: &BTreeMap<String, CacheWatch>,
+    proof: &Proof,
+) -> bool {
+    loaded
+        .config
+        .checks
+        .get(&proof.unit)
+        .zip(watches.get(&proof.unit))
+        .is_some_and(|(check, watch)| {
+            fast_gate_lint::run::cache_launch(&check.unit, &loaded.root, &watch.configs, None)
+                .is_ok_and(|launch| launch == proof.launch)
+                && stamps.verify(&proof.inputs)
+        })
 }
 
-fn recheck(root: &Path, inputs: &[InputStamp]) -> bool {
-    let root = PathBuf::from(root);
-    let inputs = inputs.to_owned();
-    let until = Instant::now() + Duration::from_secs(2);
-    fast_gate_observe::probe::within(until, move || inputs_match(&root, &inputs, until))
-        .unwrap_or(false)
+fn settle(store: Option<&Results>, loaded: &Loaded, record: Pending) -> Result<(), &'static str> {
+    match record {
+        Pending::Hit(_) => Ok(()),
+        Pending::Disable(proof) => store
+            .and_then(|store| store.disable(&target(&proof.unit)).ok())
+            .ok_or("a sampled typecheck disagreed but reuse could not be disabled"),
+        Pending::Pass {
+            proof,
+            selector,
+            origin,
+            coverage,
+        } => store
+            .and_then(|store| {
+                store
+                    .remember_native(
+                        &loaded.root,
+                        &target(&proof.unit),
+                        &selector,
+                        &origin,
+                        proof.inputs,
+                        coverage,
+                    )
+                    .ok()
+            })
+            .ok_or("the typecheck pass could not be saved"),
+    }
 }

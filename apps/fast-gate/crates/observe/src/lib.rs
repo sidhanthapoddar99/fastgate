@@ -31,6 +31,8 @@ pub struct RunIdentity {
 #[serde(rename_all = "kebab-case")]
 pub enum InputKind {
     Content,
+    /// A declared native input whose bytes matter even when installed outside the checkout.
+    NativeContent,
     Executable,
     Metadata,
     DirectoryListing,

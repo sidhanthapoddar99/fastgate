@@ -95,6 +95,10 @@ impl Roots {
         self.trees.extend(other.trees);
         self.entries.extend(other.entries);
     }
+
+    pub(crate) fn cache_paths(&self) -> (&BTreeSet<PathBuf>, impl Iterator<Item = &PathBuf>) {
+        (&self.trees, self.entries.iter().chain(&self.candidates))
+    }
 }
 
 /// A linked package or a custom type root can resolve outside the node_modules namespace.

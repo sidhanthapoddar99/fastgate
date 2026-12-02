@@ -1,5 +1,8 @@
 //! A declared inventory comes from the changed-path selector and the tools it is run with.
 
+mod checks;
+pub use checks::{CheckInputs, CheckStamps};
+
 use crate::{Unkeyable, inventory};
 use fast_gate_observe::{
     InputKind, forbidden,

@@ -166,11 +166,16 @@ fn memo_for(
     kind: InputKind,
     now: SystemTime,
 ) -> Option<Memo> {
-    let hashed = meta.is_file() && matches!(kind, InputKind::Content | InputKind::Executable);
+    let hashed = meta.is_file()
+        && matches!(
+            kind,
+            InputKind::Content | InputKind::Executable | InputKind::NativeContent
+        );
     if !hashed || !revision.quiet_at(now) {
         return None;
     }
-    relative.map(|relative| Memo {
+    let key = relative.or_else(|| (kind == InputKind::NativeContent).then_some(real));
+    key.map(|relative| Memo {
         revision: revision.clone(),
         owner: (meta.uid(), meta.gid()),
         alias: (real != path)
@@ -193,11 +198,17 @@ fn hash_present(
         (InputKind::Executable | InputKind::Content, true, _) if project => {
             content(&mut hash, real, revision)?;
         }
+        (InputKind::NativeContent, true, _) => {
+            hash.update(b"native content\0");
+            hash.update(revision.size.to_le_bytes());
+            read_content(real, revision, |bytes| hash.update(bytes))?;
+        }
         // A stat-only project file keys on its size, not its inode or times, so the same file in
         // another worktree matches; a test that branches on those without reading the file is
         // covered only by sampled reruns.
         (InputKind::Metadata, true, _) if project => hash.update(revision.size.to_le_bytes()),
-        (InputKind::WorkingDirectory, _, true) | (InputKind::Content, _, true) => {}
+        (InputKind::WorkingDirectory, _, true)
+        | (InputKind::Content | InputKind::NativeContent, _, true) => {}
         (InputKind::Metadata, _, true) => {}
         (_, true, _) => revision.add_identity(&mut hash),
         _ => return Err(io::ErrorKind::Unsupported.into()),
@@ -233,6 +244,13 @@ fn metadata_hash(path: &Path, real: &Path, relative: Option<&Path>, meta: &Metad
 }
 
 fn content(hash: &mut Sha256, path: &Path, before: &Revision) -> io::Result<()> {
+    let mut blob = Blob::new(before.size);
+    read_content(path, before, |bytes| blob.update(bytes))?;
+    blob.feed(hash);
+    Ok(())
+}
+
+fn read_content(path: &Path, before: &Revision, mut consume: impl FnMut(&[u8])) -> io::Result<()> {
     let fd = openat(
         CWD,
         path,
@@ -243,19 +261,17 @@ fn content(hash: &mut Sha256, path: &Path, before: &Revision) -> io::Result<()> 
     if Revision::from(&file.metadata()?) != *before {
         return Err(io::Error::other("input changed before reading"));
     }
-    let mut blob = Blob::new(before.size);
     let mut buffer = [0; 32 * 1024];
     loop {
         let count = file.read(&mut buffer)?;
         if count == 0 {
             break;
         }
-        blob.update(&buffer[..count]);
+        consume(&buffer[..count]);
     }
     if Revision::from(&file.metadata()?) != *before {
         return Err(io::Error::other("input changed while reading"));
     }
-    blob.feed(hash);
     Ok(())
 }
 
