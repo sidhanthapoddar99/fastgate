@@ -21,14 +21,20 @@ const PREFIX: &str = "fast-gate provisional native check\n";
 
 pub(in super::super) enum Publication<'a> {
     Public,
-    Provisional(&'a FileReceipt),
+    Provisional(&'a Evidence),
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+pub(in super::super) struct Evidence {
+    pub live: FileReceipt,
+    pub cache: Vec<super::super::cache::Pending>,
 }
 
 pub(super) fn open_provisional(
     status: u8,
     stdout: String,
     stderr: String,
-) -> Result<(Printed, FileReceipt), Failure> {
+) -> Result<(Printed, Evidence), Failure> {
     let invalid = || fault("the native check worker supplied no complete provisional report");
     let exit = status
         .checked_sub(EXIT_BASE)
@@ -75,7 +81,7 @@ pub(in super::super) fn publish(
     let (mut text, outcome) = match serde_json::to_string(receipt) {
         Ok(text) if text.len() < LIMIT / 2 => (text, outcome),
         _ => (
-            "{}".into(),
+            "{\"live\":{},\"cache\":[]}".into(),
             comparison(kind, reference, base, "").diagnostic(too_large()),
         ),
     };
@@ -191,13 +197,16 @@ mod tests {
             "HEAD",
             Some("base"),
             Outcome::new(),
-            Publication::Provisional(&observed),
+            Publication::Provisional(&Evidence {
+                live: observed,
+                cache: Vec::new(),
+            }),
         );
         let printed = emit::result(true, "typecheck", Ok(outcome));
         let (_, receipt) = open_provisional(printed.exit, printed.stdout, printed.stderr).unwrap();
-        receipt.verify().unwrap();
+        receipt.live.verify().unwrap();
         std::fs::write(dependency, "export declare const value: number;").unwrap();
-        assert!(receipt.verify().is_err());
+        assert!(receipt.live.verify().is_err());
     }
 
     #[test]
@@ -208,7 +217,7 @@ mod tests {
             "HEAD",
             Some("base"),
             Outcome::new(),
-            Publication::Provisional(&FileReceipt::default()),
+            Publication::Provisional(&Evidence::default()),
         );
         let printed = emit::result(true, "lint", Ok(outcome));
         assert_ne!(printed.exit, 0);
@@ -217,7 +226,7 @@ mod tests {
         assert!(open_provisional(printed.exit, "{}".to_owned(), String::new()).is_err());
         let (decoded, receipt) =
             open_provisional(printed.exit, printed.stdout, printed.stderr).unwrap();
-        assert!(receipt.is_empty());
+        assert!(receipt.live.is_empty());
         assert_eq!(decoded.exit, 0);
         assert!(serde_json::from_str::<serde_json::Value>(&decoded.stdout).is_ok());
     }

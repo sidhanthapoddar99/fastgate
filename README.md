@@ -131,6 +131,24 @@ After five such bypasses it retries the trace on the next miss. A native run
 prints the binary and the reason. Set `FASTGATE_CTL_CACHE_JSON=1` to also emit
 these decisions as JSON lines on stderr alongside the test output.
 
+### Lint and typecheck results
+
+Set `cache-inputs = "declared"` on a native lint, format or typecheck unit once
+its selection accounts for all of its checkout inputs. Use `reads` and `follows`
+to include shared source, config and lockfiles. Keep installed tools and
+dependencies in sync with those files. If the unit reads generated or external
+inputs that its rules and environment cannot identify, leave caching off.
+
+Passing units with zero findings can be reused in worktrees of the same project.
+For separate clones, set the same explicit `[project] id`. The command rechecks
+input content and reports the cache decision, including in the JSON `cache`
+array. A sample runs the checker again and disables that unit's cache if its
+verdict disagrees. Use `--no-cache` to run every selected unit fresh.
+
+Units run one at a time. Fast-gate dispatches units with recorded timing history
+in descending p95 order. Units without history keep their places in the
+selection order.
+
 ### Warm tools
 
 `fast-gate run --verify-warm-tools TARGET` compares a direct Gradle command or a

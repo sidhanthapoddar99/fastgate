@@ -19,9 +19,22 @@ pub(super) struct Inputs {
     receipt: FileReceipt,
 }
 
+/// Identify the exact launcher, executable and runtime paths for a declared cache receipt.
+pub fn cache_launch_paths(unit: &Unit, root: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = Entries::resolve(unit, root)?;
+    let inputs = InputPaths::collect(&entries, unit, &unit.cwd(root), root, true)?;
+    Ok(inputs
+        .files
+        .into_iter()
+        .chain(inputs.dirs)
+        .chain(inputs.missing)
+        .map(PathBuf::from)
+        .collect())
+}
+
 impl Inputs {
     pub(super) fn take(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Self> {
-        let entries = Entries::resolve(unit, ctx).map_err(|_| {
+        let entries = Entries::resolve(unit, ctx.root).map_err(|_| {
             invoke::error(
                 &code::TOOL_MISSING,
                 format!(
@@ -56,7 +69,7 @@ impl Inputs {
     }
 
     fn verify(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
-        if self.entries != Entries::resolve(unit, ctx).map_err(|_| changed(unit))?
+        if self.entries != Entries::resolve(unit, ctx.root).map_err(|_| changed(unit))?
             || self.receipt.verify().is_err()
         {
             return Err(changed(unit));
@@ -194,8 +207,8 @@ struct Entries {
 }
 
 impl Entries {
-    fn resolve(unit: &Unit, ctx: &Ctx<'_>) -> io::Result<Self> {
-        let cwd = unit.cwd(ctx.root);
+    fn resolve(unit: &Unit, root: &Path) -> io::Result<Self> {
+        let cwd = unit.cwd(root);
         let launcher = unit
             .launcher
             .first()
@@ -216,7 +229,7 @@ impl Entries {
             };
             directory.and_then(|dir| {
                 cwd.ancestors()
-                    .take_while(|p| p.starts_with(ctx.root))
+                    .take_while(|p| p.starts_with(root))
                     .map(|at| at.join(dir).join(name))
                     .find(|p| p.is_file())
             })

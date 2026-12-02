@@ -413,7 +413,7 @@
           }
         },
         "cache-inputs": {
-          "description": "Select the changed-path inputs instead of tracing this target.",
+          "description": "Declare that changed-path selection accounts for the target's complete checkout inputs.",
           "$ref": "#/$defs/CacheInputs"
         },
         "rung": {

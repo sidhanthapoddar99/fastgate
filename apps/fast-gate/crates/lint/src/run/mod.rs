@@ -408,10 +408,40 @@ pub fn publication_inputs(
     root: &Path,
     files: &[String],
 ) -> invoke::Result<BTreeSet<String>> {
+    publication_watch(unit, root, files).map(|watch| watch.names)
+}
+
+/// The command's stability watch and the unit-local files to add to its declared cache receipt.
+pub fn cache_watch(
+    unit: &Unit,
+    root: &Path,
+    files: &[String],
+) -> invoke::Result<(BTreeSet<String>, BTreeSet<String>)> {
+    let watch = publication_watch(unit, root, files)?;
+    let local = if unit.tool == Tool::Tsc {
+        watch
+            .configs
+            .into_iter()
+            .chain(
+                watch
+                    .candidates
+                    .into_iter()
+                    .filter(|name| unit.from_root(name).is_some()),
+            )
+            .collect()
+    } else {
+        watch.names.clone()
+    };
+    Ok((watch.names, local))
+}
+
+fn publication_watch(unit: &Unit, root: &Path, files: &[String]) -> invoke::Result<WatchPaths> {
     let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
     let paths = inputs::paths(&unit, root, files).map_err(|why| invoke::unreadable(&unit, &why))?;
-    Ok(WatchPaths::of(&unit, root, &paths)?.names)
+    WatchPaths::of(&unit, root, &paths)
 }
+
+pub use launch::cache_launch_paths;
 
 /// `Err` when a check's inputs changed while the tool ran. A fix changes them on purpose.
 fn unchanged(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, watch: Watch) -> invoke::Result<()> {

@@ -42,12 +42,20 @@ struct Receipt {
     run_id: String,
     saved: SystemTime,
     inputs: Vec<InputStamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coverage: Option<Coverage>,
 }
 
-pub enum Lookup {
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub struct Coverage {
+    pub files: usize,
+    pub checked: usize,
+}
+
+pub enum Lookup<T = String> {
     Miss(&'static str),
-    Hit(String),
-    Sample(String),
+    Hit(T),
+    Sample(T),
     Disabled,
 }
 
@@ -63,10 +71,6 @@ impl SampleRate {
 
     pub fn for_declared(self) -> Self {
         Self(self.0.saturating_mul(4).min(10_000))
-    }
-
-    fn choose(self) -> bool {
-        self.sample().unwrap_or(false)
     }
 
     /// Draw an independent sample, or report failure to obtain random bytes.
@@ -137,23 +141,29 @@ impl Results {
 
     pub fn lookup(&self, root: &Path, target: &str, selector: &str, sample: SampleRate) -> Lookup {
         let until = Instant::now() + Duration::from_millis(650);
-        self.lookup_verified(target, selector, sample, |saved| {
-            let mut inputs = self.with_memo(root, selector, saved);
-            let checkout = root.to_owned();
-            let now = self.now();
-            let check = probe::within(until, move || {
-                refresh_inputs_at(&checkout, &mut inputs, until, now)
-                    .map(|changed| (changed, inputs))
-            });
-            if let Ok(Some((changed, inputs))) = check {
-                if changed {
-                    self.keep_memo(root, selector, &inputs);
+        self.lookup_verified(
+            target,
+            selector,
+            sample,
+            |saved| {
+                let mut inputs = self.with_memo(root, selector, saved.to_vec());
+                let checkout = root.to_owned();
+                let now = self.now();
+                let check = probe::within(until, move || {
+                    refresh_inputs_at(&checkout, &mut inputs, until, now)
+                        .map(|changed| (changed, inputs))
+                });
+                if let Ok(Some((changed, inputs))) = check {
+                    if changed {
+                        self.keep_memo(root, selector, &inputs);
+                    }
+                    true
+                } else {
+                    false
                 }
-                true
-            } else {
-                false
-            }
-        })
+            },
+            |receipt| Some(receipt.run_id.clone()),
+        )
     }
 
     pub fn lookup_declared(
@@ -164,42 +174,81 @@ impl Results {
         sample: SampleRate,
         current: &[InputStamp],
     ) -> Lookup {
-        self.lookup_verified(target, selector, sample.for_declared(), |saved| {
-            if saved != current {
-                return false;
-            }
-            let prior = self.with_memo(root, selector, saved);
-            if prior
-                .iter()
-                .zip(current)
-                .any(|(left, right)| !left.same_revision(right))
-            {
-                self.keep_memo(root, selector, current);
-            }
-            true
+        self.lookup_declared_with(root, target, selector, sample, current, |receipt| {
+            Some(receipt.run_id.clone())
         })
     }
 
-    fn lookup_verified(
+    pub fn lookup_native(
+        &self,
+        root: &Path,
+        target: &str,
+        selector: &str,
+        sample: SampleRate,
+        current: &[InputStamp],
+    ) -> Lookup<(String, Coverage)> {
+        self.lookup_declared_with(root, target, selector, sample, current, |receipt| {
+            let coverage = receipt.coverage?;
+            (coverage.checked > 0 && coverage.checked <= coverage.files)
+                .then(|| (receipt.run_id.clone(), coverage))
+        })
+    }
+
+    fn lookup_declared_with<T>(
+        &self,
+        root: &Path,
+        target: &str,
+        selector: &str,
+        sample: SampleRate,
+        current: &[InputStamp],
+        credit: impl FnOnce(&Receipt) -> Option<T>,
+    ) -> Lookup<T> {
+        self.lookup_verified(
+            target,
+            selector,
+            sample.for_declared(),
+            |saved| {
+                if saved != current {
+                    return false;
+                }
+                let prior = self.with_memo(root, selector, saved.to_vec());
+                if prior
+                    .iter()
+                    .zip(current)
+                    .any(|(left, right)| !left.same_revision(right))
+                {
+                    self.keep_memo(root, selector, current);
+                }
+                true
+            },
+            credit,
+        )
+    }
+
+    fn lookup_verified<T>(
         &self,
         target: &str,
         selector: &str,
         sample: SampleRate,
-        verify: impl FnOnce(Vec<InputStamp>) -> bool,
-    ) -> Lookup {
-        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
+        verify: impl FnOnce(&[InputStamp]) -> bool,
+        credit: impl FnOnce(&Receipt) -> Option<T>,
+    ) -> Lookup<T> {
+        if !self.enabled(target) {
             return Lookup::Disabled;
         }
         let Some(receipt) = self.receipt(selector) else {
             return Lookup::Miss("no previous pass for this command, tools and environment");
         };
-        if !verify(receipt.inputs) {
+        if !verify(&receipt.inputs) {
             return Lookup::Miss("a recorded input changed or could not be rechecked");
         }
-        if sample.choose() {
-            Lookup::Sample(receipt.run_id)
-        } else {
-            Lookup::Hit(receipt.run_id)
+        let Some(credit) = credit(&receipt) else {
+            return Lookup::Miss("the previous pass did not record coverage for this check");
+        };
+        match sample.sample() {
+            Ok(true) => Lookup::Sample(credit),
+            Ok(false) => Lookup::Hit(credit),
+            Err(_) => Lookup::Miss("the cache sampler could not be read"),
         }
     }
 
@@ -234,7 +283,32 @@ impl Results {
         run_id: &str,
         inputs: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
-        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
+        self.remember_with(root, target, selector, run_id, inputs, None)
+    }
+
+    pub fn remember_native(
+        &self,
+        root: &Path,
+        target: &str,
+        selector: &str,
+        run_id: &str,
+        inputs: Vec<InputStamp>,
+        coverage: Coverage,
+    ) -> Result<(), Unkeyable> {
+        self.remember_with(root, target, selector, run_id, inputs, Some(coverage))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn remember_with(
+        &self,
+        root: &Path,
+        target: &str,
+        selector: &str,
+        run_id: &str,
+        inputs: Vec<InputStamp>,
+        coverage: Option<Coverage>,
+    ) -> Result<(), Unkeyable> {
+        if !self.enabled(target) {
             return Err(Unkeyable("the target's results cache is disabled".into()));
         }
         if inputs.is_empty() {
@@ -250,6 +324,7 @@ impl Results {
             run_id: run_id.into(),
             saved: SystemTime::now().max(UNIX_EPOCH),
             inputs,
+            coverage,
         })
         .map_err(unavailable)?;
         if data.len() > MAX_ENTRY {
@@ -268,6 +343,10 @@ impl Results {
             atomic::Written::Durable => Ok(()),
             atomic::Written::DurabilityUnknown(why) => Err(unavailable(why)),
         }
+    }
+
+    pub fn enabled(&self, target: &str) -> bool {
+        matches!(regular::open(&self.disabled(target)), Ok(None))
     }
 
     fn entry(&self, selector: &str) -> PathBuf {

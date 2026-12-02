@@ -30,7 +30,7 @@ pub struct TargetDef {
     /// Settings for capturing and checking this target's observed inputs.
     #[serde(default)]
     pub audit: super::audit::TargetAudit,
-    /// Select the changed-path inputs instead of tracing this target.
+    /// Declare that changed-path selection accounts for the target's complete checkout inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_inputs: Option<CacheInputs>,
     /// The gate rung this target belongs to.

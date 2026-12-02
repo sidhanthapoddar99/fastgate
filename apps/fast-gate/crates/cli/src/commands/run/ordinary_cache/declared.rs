@@ -10,15 +10,16 @@ use std::{
 
 const CHECK_BUDGET: Duration = Duration::from_secs(2);
 
-pub(in crate::commands::run) struct Declared {
+pub(in crate::commands) struct Declared {
     before: Vec<InputStamp>,
     search: OsString,
     cwd: PathBuf,
     tools: Vec<String>,
+    extra: Vec<PathBuf>,
 }
 
 impl Declared {
-    pub(in crate::commands::run) fn start(
+    pub(in crate::commands) fn start(
         loaded: &Loaded,
         target: &str,
         cwd: &Path,
@@ -26,21 +27,34 @@ impl Declared {
         environment: &[(OsString, OsString)],
         prior: Vec<InputStamp>,
     ) -> Result<Self, Unkeyable> {
+        Self::start_with(loaded, target, cwd, tools, environment, prior, Vec::new())
+    }
+
+    pub(in crate::commands) fn start_with(
+        loaded: &Loaded,
+        target: &str,
+        cwd: &Path,
+        tools: Vec<String>,
+        environment: &[(OsString, OsString)],
+        prior: Vec<InputStamp>,
+        extra: Vec<PathBuf>,
+    ) -> Result<Self, Unkeyable> {
         let search = declared::search(environment);
-        let before = collect(loaded, target, cwd, &tools, &search, prior)?;
+        let before = collect(loaded, target, cwd, &tools, &search, prior, &extra)?;
         Ok(Self {
             before,
             search,
             cwd: cwd.to_owned(),
             tools,
+            extra,
         })
     }
 
-    pub(in crate::commands::run) fn inputs(&self) -> &[InputStamp] {
+    pub(in crate::commands) fn inputs(&self) -> &[InputStamp] {
         &self.before
     }
 
-    pub(in crate::commands::run) fn finish(
+    pub(in crate::commands) fn finish(
         &self,
         loaded: &Loaded,
         target: &str,
@@ -52,6 +66,7 @@ impl Declared {
             &self.tools,
             &self.search,
             self.before.clone(),
+            &self.extra,
         )
         .map_err(|why| why.0)?;
         if self.before != after {
@@ -68,6 +83,7 @@ fn collect(
     tools: &[String],
     search: &std::ffi::OsStr,
     prior: Vec<InputStamp>,
+    extra: &[PathBuf],
 ) -> Result<Vec<InputStamp>, Unkeyable> {
     let until = Instant::now() + CHECK_BUDGET;
     let loaded = loaded.clone();
@@ -75,8 +91,9 @@ fn collect(
     let search = search.to_owned();
     let cwd = cwd.to_owned();
     let tools = tools.to_owned();
+    let extra = extra.to_owned();
     probe::within(until, move || {
-        let configs = loaded.consulted_files.keys().cloned().collect::<Vec<_>>();
+        let configs = loaded.consulted_files.keys().cloned().chain(extra).collect::<Vec<_>>();
         declared::collect(
             &declared::Request {
                 root: &loaded.root,

@@ -1,5 +1,6 @@
 //! Shared selection and supervised execution for native Git-based checks.
 
+mod cache;
 mod pick;
 mod probe;
 mod worker;
@@ -83,6 +84,12 @@ pub(super) fn command(kind: Kind) -> Command {
             "Limit the check to this native {} unit",
             kind.label()
         )))
+        .arg(
+            Arg::new("no-cache")
+                .long("no-cache")
+                .action(clap::ArgAction::SetTrue)
+                .help("Run every selected unit without reading or writing stored verdicts"),
+        )
         .args(load_args());
     if kind == Kind::Typecheck {
         command
@@ -137,7 +144,7 @@ fn execute(
     m: &ArgMatches,
     reference: &str,
     base: &mut Option<String>,
-) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
+) -> Result<(Outcome, worker::report::Evidence), Failure> {
     let (loaded, repo, pick) = load_pick(kind, m, reference, base)?;
     let no_work = pick.units.is_empty()
         || (pick.paths.is_empty()
@@ -147,14 +154,16 @@ fn execute(
                 .all(|job| matches!(job.scope, fast_gate_lint::Scope::Changed(_))));
     let observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let seal = observed.seal(&loaded, &pick, reference)?;
-    if let Some(expected) = &ctx.run_worker
-        && (!expected.matches(std::slice::from_ref(&seal)) || expected.target().is_some())
-    {
-        return Err(probe::drift(format!(
-            "the {} plan or its input baseline changed while it waited for a lease",
-            kind.name()
-        )));
-    }
+    let eligible = !m.get_flag("no-cache")
+        && (kind != Kind::Typecheck || warm::mode(m).is_none())
+        && pick
+            .units
+            .iter()
+            .any(|unit| cache::declared(&loaded, &unit.name));
+    let fence = (ctx.run_worker.is_none() && eligible && !no_work)
+        .then(|| cache::fence(&repo))
+        .flatten();
+    let cache_enabled = cache_mode(ctx, kind, &seal, eligible, fence.is_some())?;
     let job = if kind == Kind::Typecheck && ctx.run_worker.is_none() && !no_work {
         let jobs = pick.jobs(&loaded);
         if jobs.len() == 1 {
@@ -184,10 +193,19 @@ fn execute(
         ));
     }
     let mut report = if no_work {
-        outcome(ctx.json, reference, &loaded, &pick, &[], &[])
+        outcome(ctx.json, reference, &loaded, &pick, &[], &[], &[])
             .diagnostics(loaded.warnings.iter().cloned())
     } else {
-        worker::run(ctx, reference, &loaded, &repo, &pick, &observed, &seal)?
+        worker::run(
+            ctx,
+            reference,
+            &loaded,
+            &repo,
+            &pick,
+            &observed,
+            &seal,
+            cache_enabled,
+        )?
     };
     if report.exit_code(ctx.json) == Exit::Interrupted.code() {
         return Ok((report, Default::default()));
@@ -195,15 +213,17 @@ fn execute(
     if ctx.run_worker.is_none() {
         observed.confirm(m, reference, &loaded, &pick, !no_work)?;
     }
-    let receipt = observed.finish()?;
+    let mut receipt = observed.finish()?;
     if ctx.run_worker.is_none() {
-        receipt.verify_publication().map_err(|why| {
+        receipt.live.verify_publication().map_err(|why| {
             probe::drift(format!(
                 "the native inputs could not be verified at publication. {why}"
             ))
         })?;
+        let warnings = cache::finish(std::mem::take(&mut receipt.cache), &loaded, &repo)?;
+        report = worker::warnings(report, ctx.json, warnings)?;
         if let Some(qualified) = qualified {
-            qualified.compare(&receipt, &mut report);
+            qualified.compare(&receipt.live, &mut report);
         } else if let Some((why, job)) = unavailable.zip(job.as_ref()) {
             mypy::unavailable(&mut report, &job.unit.name, why);
         } else if let Some(job) = job.as_ref()
@@ -213,6 +233,31 @@ fn execute(
         }
     }
     Ok((report, receipt))
+}
+
+fn cache_mode(
+    ctx: &Ctx<'_>,
+    kind: Kind,
+    seal: &str,
+    eligible: bool,
+    locked: bool,
+) -> Result<bool, Failure> {
+    let Some(expected) = &ctx.run_worker else {
+        return Ok(locked);
+    };
+    if expected.matches(&[seal.to_owned()]) && expected.target().is_none() {
+        return Ok(false);
+    }
+    if eligible
+        && expected.matches(&[seal.to_owned(), cache::ENABLED.to_owned()])
+        && expected.target().is_none()
+    {
+        return Ok(true);
+    }
+    Err(probe::drift(format!(
+        "the {} plan or its input baseline changed while it waited for a lease",
+        kind.name()
+    )))
 }
 
 fn warm_outcome(
@@ -269,6 +314,7 @@ fn outcome(
     pick: &pick::Pick,
     results: &[UnitResult],
     skipped: &[String],
+    cache: &[cache::Note],
 ) -> Outcome {
     let kind = pick.kind;
     let summary = Summary::of(results);
@@ -277,7 +323,7 @@ fn outcome(
         Some(ExitClass::Failed) => Exit::Failed,
         Some(_) => Exit::CouldNotRun,
     };
-    let text = if json {
+    let mut text = if json {
         String::new()
     } else if results.is_empty() {
         format!("no changed file required {} checks\n", kind.label())
@@ -287,6 +333,12 @@ fn outcome(
             Err(why) => return comparison(kind, reference, Some(&pick.base), "").diagnostic(*why),
         }
     };
+    if !json {
+        use std::fmt::Write;
+        for note in cache {
+            let _ = writeln!(text, "  cache {}: {}", note.target, note.why);
+        }
+    }
     let report = comparison(kind, reference, Some(&pick.base), &text)
         .field("root", &loaded.root)
         .field(
@@ -300,6 +352,7 @@ fn outcome(
         .field("summary", summary)
         .field("units", results)
         .field("skipped_units", skipped)
+        .field("cache", cache)
         .diagnostics(report::problems(results));
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(

@@ -58,6 +58,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: ENGINE_DIGESTS,
         oldest_usable: 4,
     },
+    Migration {
+        version: 7,
+        sql: NATIVE_TIMINGS,
+        oldest_usable: 4,
+    },
 ];
 
 /// Step 2: the time of every run, every target in it and every test case in it, which
@@ -141,6 +146,16 @@ CREATE TABLE engine_digest (
   recorded_ns INTEGER NOT NULL CHECK (recorded_ns >= 0),
   digest BLOB NOT NULL CHECK (length(digest) = 32)
 ) STRICT;
+";
+
+const NATIVE_TIMINGS: &str = "
+CREATE TABLE native_timing (
+  sequence INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  wall_ms INTEGER NOT NULL CHECK (wall_ms >= 0)
+) STRICT;
+CREATE INDEX native_timing_by_unit ON native_timing (project, unit, sequence DESC);
 ";
 
 /// The two numbers of a store.

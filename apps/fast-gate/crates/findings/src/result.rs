@@ -35,6 +35,23 @@ pub struct UnitResult {
 }
 
 impl UnitResult {
+    /// Credit a stored pass after its declared receipt was verified for the current checkout.
+    pub fn from_verified_pass(
+        name: &str,
+        tool: &str,
+        version: &str,
+        files: usize,
+        checked: usize,
+    ) -> Option<Self> {
+        (checked > 0 && checked <= files).then(|| Self {
+            status: Status::Passed,
+            version: Some(version.to_owned()),
+            files,
+            checked,
+            ..Self::new(name, tool)
+        })
+    }
+
     pub fn new(name: &str, tool: &str) -> Self {
         Self {
             name: name.to_owned(),

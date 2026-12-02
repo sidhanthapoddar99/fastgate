@@ -6,16 +6,15 @@ use clap::ArgMatches;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::Repo;
-use fast_gate_lint::inputs::{
-    receipt::{FileReceipt, FileReceipts},
-    snapshot::Snapshot,
-};
+use fast_gate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
 use fast_gate_lint::run::CommandBaseline;
 use std::collections::BTreeMap;
 
 pub(super) struct Observation {
     before: CommandBaseline,
+    pub(super) cache_paths: BTreeMap<String, std::collections::BTreeSet<String>>,
     pub(super) receipts: FileReceipts,
+    pub(super) cache_records: std::cell::RefCell<Vec<super::cache::Pending>>,
 }
 
 impl Observation {
@@ -27,14 +26,21 @@ impl Observation {
     ) -> Result<Self, Failure> {
         let mut names = pick.configuration.clone();
         let mut units = BTreeMap::new();
+        let mut cache_paths = BTreeMap::new();
         if has_jobs {
             names.extend(pick.files.iter().chain(&pick.tracked).cloned());
             names.extend(pick.outside_paths(repo));
             let exclude = repo.common_dir()?.join("info/exclude");
             names.insert(exclude.display().to_string());
             for job in pick.jobs(loaded) {
-                let watch =
-                    fast_gate_lint::run::publication_inputs(job.unit, &loaded.root, &pick.files)?;
+                let watch = if super::cache::declared(loaded, &job.unit.name) {
+                    let (watch, cache) =
+                        fast_gate_lint::run::cache_watch(job.unit, &loaded.root, &pick.files)?;
+                    cache_paths.insert(job.unit.name.clone(), cache);
+                    watch
+                } else {
+                    fast_gate_lint::run::publication_inputs(job.unit, &loaded.root, &pick.files)?
+                };
                 names.extend(watch.iter().cloned());
                 units.insert(job.unit.name.clone(), watch);
             }
@@ -43,14 +49,21 @@ impl Observation {
         let before = CommandBaseline { identities, units };
         Ok(Self {
             before,
+            cache_paths,
             receipts: FileReceipts::default(),
+            cache_records: Default::default(),
         })
     }
 
-    pub(super) fn finish(self) -> Result<FileReceipt, Failure> {
-        self.receipts
+    pub(super) fn finish(self) -> Result<super::worker::report::Evidence, Failure> {
+        let live = self
+            .receipts
             .finish()
-            .map_err(|_| drift("native input receipts could not be completed"))
+            .map_err(|_| drift("native input receipts could not be completed"))?;
+        Ok(super::worker::report::Evidence {
+            live,
+            cache: self.cache_records.into_inner(),
+        })
     }
 
     pub(super) fn baseline(&self) -> &CommandBaseline {
@@ -92,6 +105,7 @@ impl Observation {
             || current_config.root != loaded.root
             || current_config.project != loaded.project
             || after.before != self.before
+            || after.cache_paths != self.cache_paths
         {
             return Err(drift(format!(
                 "the changed files, configuration or native input baseline changed while {} was running",
