@@ -41,7 +41,7 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG6016 | 1 | a case passed only after a retry | `07_flaky-and-slow.md` |
 | FG6021 | 3 | the runner wrote no report | read the target's log. For Rust, first check that `Cargo.lock` is committed: without it the log shows `cannot create the lock file ... because --locked was passed` |
 | FG6022 | 3 | the runner failed but its report says every case passed | something failed outside the cases, such as a crash after the report or a leaked process; read the log |
-| FG6024 | 3 | a runner's program could not start | install the tool the target needs. For Rust, the hint names `mise install` and nextest even when the cause is a missing `Cargo.lock`, so read the log first |
+| FG6024 | 3 | a runner's program could not start | install the tool the target needs. For Rust, the hint names `mise install` and nextest even when the cause is a missing `Cargo.lock`, so read the log first. As a warning, FG6024 names scratch folders of other runs the sweep could not retire; it leaves the exit code alone, and the sweep retries them on the next run |
 | FG6026 | 3 | `run --changed` found no change, so nothing was checked | run `fastgate run` for every default target, or name targets |
 | FG6031 | 3 | the memory guard cannot start: no user systemd | on CI only, set `FASTGATE_GUARD=off`; on a workstation, fix user systemd and ask the user |
 | FG6040 | 2 | `.config/nextest.toml` undoes a fastgate setting | remove the setting the error names |

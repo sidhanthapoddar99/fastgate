@@ -3,9 +3,11 @@
 # Copy this file to the repository root, next to the workspace Cargo.toml.
 # Then:
 #   1. Rename the two targets and their paths to your crates. Keep one target
-#      per crate whose tests you want selected on their own.
-#   2. Commit Cargo.lock. The Rust runner builds with --locked, so a missing
-#      lockfile stops every Rust target with exit 3.
+#      per crate whose tests you want selected on their own. `packages` takes
+#      the `name` from the crate's [package] table, not its folder name.
+#   2. Commit Cargo.lock; create it first with `cargo generate-lockfile` when
+#      the workspace has none. The Rust runner builds with --locked, so a
+#      missing lockfile stops every Rust target with exit 3.
 #   3. Run `fastgate check` until it prints no warning.
 #
 # fastgate has no native Rust lint or typecheck unit, so `fastgate gate` exits 3

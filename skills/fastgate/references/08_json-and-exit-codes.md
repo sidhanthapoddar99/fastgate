@@ -47,15 +47,11 @@ The command's own fields sit beside the envelope. An error is the document itsel
 
 ## Exit codes
 
-| Exit | Meaning |
-|---|---|
-| 0 | everything asked for ran and passed |
-| 1 | a check ran and failed |
-| 2 | bad usage or config: fix the command line or a config file |
-| 3 | a check could not run or could not be judged, so nothing is known about it |
-| 70 | fastgate itself crashed; a bug, never a check result |
-| 130 | the run was interrupted; inspect the last result and rerun if needed |
+The six exit codes and their meanings are the table in `SKILL.md` § Exit codes. Two rules sit on top of them:
 
-Any part that did not run makes the exit 3, even when the rest passed, because a check that could not run is never reported as passed. Warnings never change the exit code. Each command's `--help` lists its own reasons for each code.
+- Any part that did not run makes the exit 3, even when the rest passed, because a check that could not run is never reported as passed.
+- Warnings never change the exit code.
+
+Each command's `--help` lists its own reasons for each code.
 
 A caller must keep 3 apart from 0 and 1. Mapping 3 to 0 reports a pass nobody proved; mapping it to 1 sends people to fix a test that never ran.

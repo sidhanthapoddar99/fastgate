@@ -2,7 +2,8 @@
 # oxlint, format-checked with oxfmt and typechecked with tsc.
 #
 # Copy this file to the project root, next to package.json. Then:
-#   1. Install the tools as dev dependencies: `bun add -d oxlint oxfmt typescript`.
+#   1. Install the tools as dev dependencies: `bun add -d oxlint oxfmt typescript`,
+#      or `bun install` when package.json already lists them.
 #   2. Set each `version` below to the exact version installed. Read it with
 #      `node_modules/.bin/<tool> --version`. A unit whose tool reports another
 #      version does not run (FG9003).

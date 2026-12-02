@@ -93,7 +93,7 @@ A native unit is a target whose `runner` is a tool:
 - `root` is the unit's working folder, relative to the project root. `paths` limits the files or folders it checks. `project-file` names the TypeScript config for `tsc`.
 - Lint and format check the changed files; a change to `fastgate.toml` or to the tool's own config checks the unit's whole scope. Typecheck runs the whole unit. No unit edits a file.
 
-Format the whole project once with the formatter before the first `fastgate gate`. Adding `fastgate.toml` is a config change, so the first format check covers every file in scope, and files that were never formatted fail it.
+Format the whole project once before the first `fastgate gate`, as step 6 of `SKILL.md` § Adopt fastgate in a repository says.
 
 A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate gate` and `fastgate lint` count only native units. Run other linters from the project's own gate (`09_wiring.md`).
 
@@ -105,7 +105,7 @@ A command target without `junit` is one case, so its budget covers the whole com
 
 ## Rust targets
 
-- Commit `Cargo.lock`. The Rust runner builds with `--locked`, and without the lockfile every Rust target stops with exit 3. The messages name nextest and suggest `mise install`; the cause is only in the target's log.
+- Commit `Cargo.lock`, as step 5 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
 - `[defaults] rust-runner` picks the engine for every Rust target in the project. The bundled engine needs no installed cargo-nextest. It falls back to external cargo-nextest only when it can confirm a startup refusal before any case ran.
 - `fastgate check` also reads the project's `.config/nextest.toml` for each nextest target. It refuses a config that defines fastgate's own profile, lets a slow case pass, or allows a case more than three times its budget. A wrapper script needs that file's `experimental` line.
 - `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
@@ -130,7 +130,7 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | FG4013 | an owner reaches no target a change can select | point its `reaches` at a default or affected target |
 | FG4014 | a `reads` glob matches no tracked file | fix the glob |
 
-`fastgate check` only sees tracked files, so `git add` new files before you run it.
+`fastgate check` reads only tracked files, so `git add` new files before you run it (step 7 of `SKILL.md` § Adopt fastgate in a repository).
 
 ## `fastgate init`
 

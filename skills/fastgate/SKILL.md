@@ -20,28 +20,31 @@ The installed program is the authority on every flag, key and code, because it d
 1. Run `fastgate --version`. If the command is missing, read `references/01_install.md` and ask the user where their fastgate comes from, because installing a program for the account is the user's call.
 2. Find the project root: the folder that holds the repository's top manifest. `fastgate.toml` goes there, because fastgate finds it by walking up from the current folder and every path in it is relative to it.
 3. Copy the template that matches the project from the table below to `fastgate.toml`. When no template fits, run `fastgate init` in the root to discover the packages, then reshape its output like the nearest template. `init` writes test targets only, with no rules and no lint units.
-4. Adapt the template: target names, `owns` globs, Cargo package names, and each tool's exact `version`. Read `references/02_config.md` for every key a template uses.
-5. Make Git track the project's files and the config, because `fastgate check` measures the rules against the files Git tracks, and fastgate selects from Git changes.
-6. Commit the lockfiles: `Cargo.lock`, `bun.lock`, `uv.lock`, `go.sum`. The Rust runner builds with `--locked`, and a missing `Cargo.lock` stops every Rust target with exit 3 whose messages name nextest, not the lockfile.
-7. Run `fastgate check` until it prints no error and no warning. A warning such as FG4012 (a tracked file matches no rule) means a change to that file runs every default target.
-8. Run `fastgate plan --changed <base>`, with `<base>` the branch the work started from, such as `main`, and read why each target was chosen.
-9. Prove the project with the command the next section names, and report its exit code.
+4. Adapt the template: target names, `owns` globs, and each tool's exact `version`. A Rust target's `packages` takes the `name` from the crate's `[package]` table, which can differ from its folder name. Read `references/02_config.md` for every key a template uses.
+5. Create each lockfile the project lacks: `cargo generate-lockfile` (add `--offline` with no network), `bun install`, `uv lock` or `go mod tidy`. The Rust runner builds with `--locked`, so without `Cargo.lock` every Rust target stops with exit 3, and the messages blame nextest instead of the lockfile.
+6. When the config has a format unit, run its tool once over the whole project, such as `node_modules/.bin/oxfmt` for an `oxfmt` unit. A change to `fastgate.toml` makes the format unit check every file in its scope, so the first gate fails on any file that was never formatted.
+7. Commit `fastgate.toml`, the lockfiles and the formatted files, or at least `git add` them. `fastgate check` reads only the files Git tracks, and it does not warn about an untracked one.
+8. Run `fastgate check` until it prints no error and no warning. A warning such as FG4012 (a tracked file matches no rule) means a change to that file runs every default target.
+9. Run `fastgate plan` to see every target and why it was chosen. On a branch, also run `fastgate plan --changed <base>`, with `<base>` the branch the work started from, such as `main`. A rule that selects too much or too little shows here before you spend a run on it.
+10. Prove the whole project with the command the next section names, and report its exit code.
 
 ## Which command proves a change
 
 `fastgate gate` runs four rungs: lint and typecheck, then test and check. Its lint rung counts only native lint and format units (`ruff`, `oxlint`, `oxfmt`), and its typecheck rung counts only native typecheck units (`mypy`, `ty`, `tsc`). A config without at least one of each exits 3 with FG9014, whatever the tests did.
 
+Name the change set every time. With no flag, `fastgate gate` checks only the uncommitted changes, and on a clean tree every rung reports `no-work` and the gate exits 0 having checked nothing. Prove a whole project with `fastgate gate --all` or `fastgate run`, and a branch with `fastgate gate --delta <base>` or `fastgate run --changed <base>`.
+
 | Project | Proof | Why |
 |---|---|---|
-| TypeScript or JavaScript with oxlint, oxfmt and tsc | `fastgate gate` | every rung has native units |
-| Python with ruff and mypy | `fastgate gate`; if ruff or mypy stops with FG9004, `fastgate run` plus `fastgate check` | the native units read the tools' own output, and some real projects produce output they reject |
-| Rust | `fastgate run` plus `fastgate check` | fastgate has no native Rust lint or typecheck unit, so `gate` exits 3 with FG9014 |
+| TypeScript or JavaScript with oxlint, oxfmt and tsc | `fastgate gate --all` | every rung has native units |
+| Python with ruff and mypy | `fastgate gate --all`; if ruff or mypy stops with FG9004, `fastgate run` plus `fastgate check`, with ruff and mypy in the project's own gate | the native units read the tools' own output, and some real projects produce output they reject |
+| Rust | `fastgate run` plus `fastgate check`; with no flag, `run` runs every target | fastgate has no native Rust lint or typecheck unit, so `gate` exits 3 with FG9014 |
 | Go | `fastgate run` plus `fastgate check` | the same: no native Go lint or typecheck unit |
-| Monorepo with at least one native unit of each kind | `fastgate gate` | a change that reaches no native unit shows `no-work` on lint and typecheck, and those rungs pass |
+| Monorepo with at least one native unit of each kind | `fastgate gate --all` | a change that reaches no native unit shows `no-work` on lint and typecheck, and those rungs pass |
 
-Keep the project's own linters, such as clippy, rustfmt, gofmt and go vet, in its own gate when fastgate has no native unit for them. `references/09_wiring.md` shows how to run them under the same queue.
+Keep the project's own linters, such as clippy, rustfmt, gofmt and go vet, in its own gate when fastgate has no native unit for them, so a change is still linted. `references/09_wiring.md` shows how to run them under the same queue.
 
-Green is exit 0 and nothing else. Exit 3 means a check could not run or could not be judged, so nothing is known about it. Never report exit 3 as a pass.
+Green is exit 0 over a named change set, and nothing else. Exit 3 means a check could not run or could not be judged, so nothing is known about it.
 
 ## Templates
 
@@ -57,7 +60,7 @@ Each template is a complete `fastgate.toml`. Its header says what to change, and
 
 ## The edit loop
 
-Run `fastgate --skill` once per session for the installed version's loop. Its core:
+Run `fastgate --skill` once per session, because it prints the loop for the installed version. Its core:
 
 ```sh
 fastgate plan --changed main               # what a run would check, and why
@@ -82,9 +85,26 @@ fastgate explain FG6010                    # an error code: meaning and next com
 
 ## When you run this skill
 
-- Decide and keep going: which template to start from, target and group names, rule order, `owns` globs, an `ignore` rule for files no check reads, and which command proves the change.
-- Decide and tell the user in your reply: a budget raised above the default or a target moved to the heavy tier, because a slow case fails on purpose; `cache-inputs = "declared"` on a target, because it promises that the rules name every input; an explicit `[project] id`; a target set to `selection = "opt-in"`, because it then never runs on a change.
-- Stop and ask the user: installing or upgrading fastgate; `FASTGATE_GUARD=off` on a machine that has user systemd, because it removes the memory guard; `fastgate cache enable` after a sample disagreed, because the disagreement may be a real flaky test; `fastgate queue hold` or `cancel` on a run you did not start, because the queue holds every project's runs on the machine.
+Decide these yourself and keep going:
+
+- which template to start from;
+- target and group names, rule order and `owns` globs;
+- an `ignore` rule for files no check reads;
+- which command proves the change.
+
+Decide these yourself, then name each one in your reply to the user:
+
+- a budget above the default, or a target in the heavy tier, because a slow case fails on purpose;
+- `cache-inputs = "declared"` on a target, because it promises that the rules name every input;
+- an explicit `[project] id`, because it decides which checkouts share passes;
+- `selection = "opt-in"` on a target, because the target then never runs on a change.
+
+Stop and ask the user before:
+
+- installing or upgrading fastgate;
+- setting `FASTGATE_GUARD=off` on a machine that has user systemd, because it removes the memory guard;
+- `fastgate cache enable` after a sample disagreed, because the disagreement may be a real flaky test;
+- `fastgate queue hold` or `cancel` on a run you did not start, because the queue holds every project's runs on the machine.
 
 ## Hard limits
 

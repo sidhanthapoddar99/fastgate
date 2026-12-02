@@ -49,7 +49,7 @@ Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then te
 | test | the selected test targets, as `fastgate run` would, with result reuse on |
 | check | the full `fastgate check` |
 
-Each rung ends `passed`, `failed`, `could-not-run` or `no-work`, and a rung after a failure shows `not-run`. A failed rung stops the ladder with exit 1. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit of that rung, and it passes.
+Each rung ends `passed`, `failed`, `could-not-run` or `no-work`, and a rung after a failure shows `not-run`. A failed rung stops the ladder with exit 1. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit of that rung, and it passes. On a clean tree with no flag, every rung is `no-work` and the gate exits 0 having checked nothing, so prove a whole project with `--all` and a branch with `--delta <base>`. `fastgate run --changed` differs: with no change it exits 3 (FG6026).
 
 The lint and typecheck rungs need at least one native unit each in the config. Without one, the rung is `could-not-run` with FG9014 and the gate exits 3, even when every test passed. Command targets on those rungs do not count. `--rerun` runs the typecheck and test rungs without reuse.
 
