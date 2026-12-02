@@ -317,7 +317,10 @@ mod tests {
             "FG2030"
         );
         assert_eq!(
-            explain("unknown-section").expect_err("unknown top-level key").code.id,
+            explain("unknown-section")
+                .expect_err("unknown top-level key")
+                .code
+                .id,
             "FG2030"
         );
     }
