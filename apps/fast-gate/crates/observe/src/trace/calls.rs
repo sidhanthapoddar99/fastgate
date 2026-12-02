@@ -2,7 +2,7 @@
 
 use super::{Access, Parsed, Sharing, fields};
 use crate::{InputKind as Kind, Presence, Unkeyable};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) fn record(
     trace: &mut Parsed,
@@ -58,6 +58,7 @@ pub(super) fn record(
         | "io_uring_setup" | "io_uring_enter" | "io_uring_register" => Some(()),
         "prctl" if !call.arg(0)?.contains("SECCOMP") => Some(()),
         "ioctl" if call.result.starts_with("-1 ENOTTY") => Some(()),
+        "ioctl" if trace.ordinary.is_some() && call.local_pipe_nonblocking(trace) => Some(()),
         "mkdir" => call.mkdir(trace, None, 0),
         "mkdirat" => call.mkdir(trace, Some(0), 1),
         "rmdir" | "unlink" | "creat" | "chmod" | "truncate" => call.path_write(trace, None, 0),
@@ -123,6 +124,19 @@ impl Call<'_> {
         }
         trace.affinity = Some(cpus);
         Some(())
+    }
+
+    fn local_pipe_nonblocking(&self, trace: &Parsed) -> bool {
+        // FIONBIO only updates an open file description's own flags. Require the
+        // same observed pipe provenance that is needed to credit a pipe read.
+        self.result == "0"
+            && self.args.len() == 3
+            && self.arg(1) == Some("FIONBIO")
+            && matches!(self.arg(2), Some("[0]" | "[1]"))
+            && self
+                .arg(0)
+                .and_then(pipe_identity)
+                .is_some_and(|id| trace.pipes.contains(&id))
     }
 
     fn statx_availability_probe(&self) -> bool {
@@ -224,7 +238,7 @@ impl Call<'_> {
                 trace.faults.insert(Unkeyable::Network);
             }
         } else if self.success()
-            && !(trace.ordinary.is_some() && self.result == "0")
+            && !(trace.ordinary.is_some() && kind == Kind::Content && self.result == "0")
             && !pipe_identity(fd).is_some_and(|id| trace.pipes.contains(&id))
         {
             trace.faults.insert(Unkeyable::UnverifiedDescriptor);
@@ -269,9 +283,7 @@ impl Call<'_> {
         if self.success() && resolved.is_none() {
             if trace.ordinary.is_some() {
                 if flags.contains("O_TMPFILE") {
-                    let identity = descriptor_identity(self.result)?;
-                    trace.generated_descriptors.insert(identity.to_owned());
-                    return Some(());
+                    return self.temporary_open(trace, &path);
                 }
                 if crate::ordinary::ignored(&path) || trace.generated_path(&path) {
                     return Some(());
@@ -307,6 +319,31 @@ impl Call<'_> {
             resolved,
             presence: self.presence(),
         });
+        Some(())
+    }
+
+    fn temporary_open(&self, trace: &mut Parsed, directory: &Path) -> Option<()> {
+        let deleted = self.result.trim().strip_suffix(">(deleted)");
+        if let Some((fd, path)) = deleted.and_then(|entry| entry.split_once('<')) {
+            let _ = fd.parse::<u32>().ok()?;
+            let path = PathBuf::from(fields::decode(path)?);
+            let inode = path.file_name()?.to_str()?.strip_prefix('#')?;
+            let in_scratch = trace
+                .scratch
+                .as_ref()
+                .is_some_and(|root| directory.starts_with(root));
+            // O_TMPFILE proves creation here. Later events need separate proof
+            // because the fd and its printed path can be reused.
+            return (path.is_absolute()
+                && path.parent()? == directory
+                && !inode.is_empty()
+                && inode.bytes().all(|byte| byte.is_ascii_digit())
+                && !crate::forbidden(directory)
+                && (in_scratch || trace.generated_path(directory)))
+            .then_some(());
+        }
+        let identity = descriptor_identity(self.result)?;
+        trace.generated_descriptors.insert(identity.to_owned());
         Some(())
     }
 
