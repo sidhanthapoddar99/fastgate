@@ -127,71 +127,142 @@ fn examples(c: &Value, key: &str) -> Vec<(String, String)> {
 
 #[test]
 fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
-    let sample = Sample::new();
-    let checks = native_check_sample();
-    let gate = crate::analysis::gate::fixture();
     let catalog = common::catalog();
     let help = validator(&bundled("help.json"));
-    for c in catalog["commands"].as_array().expect("commands") {
-        let path = c["path"].as_str().expect("path");
-        let sample = match path {
-            "lint" | "typecheck" => &checks,
-            "gate" => &gate,
-            _ => &sample,
-        };
-        let schema = if c["has_schema"].as_bool().unwrap_or(false) {
-            let words: Vec<&str> = path.split(' ').collect();
-            let (doc, out) = sample.json(&[&["schema"], words.as_slice()].concat());
-            assert_eq!(code(&out), 0, "schema {path}");
-            Some(validator(&doc["schema"]))
-        } else {
-            assert!(
-                !c["subcommands"].as_array().expect("subs").is_empty(),
-                "`{path}` runs alone but has no schema"
-            );
-            None
-        };
-        let audit_sample = (path == "audit").then(|| {
-            let audit = Sample::new();
-            std::fs::write(
-                audit.dir.path().join("fastgate.toml"),
-                format!(
-                    "{}\n[target.t]\nrunner = \"command\"\ncommand = [\"/bin/sh\",\"-c\",\":\"]\n",
-                    common::audit_system_roots()
-                ),
-            )
-            .expect("write the documented audit fixture");
-            audit
-        });
-        let sample = audit_sample.as_ref().unwrap_or(sample);
-        let failing = examples(c, "failing");
-        if schema.is_some() {
-            assert!(!failing.is_empty(), "`{path}` has no failing example");
+    let commands = catalog["commands"].as_array().expect("commands");
+    let workers = std::env::var("RUST_TEST_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(2)
+        .clamp(1, 3);
+    let failures = example_failures(commands, workers, |command, path| {
+        check_examples(command, path, &help);
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn example_failures(
+    commands: &[Value],
+    workers: usize,
+    check: impl Fn(&Value, &str) + Sync,
+) -> Vec<String> {
+    fastgate_findings::pool::each(commands, workers, |command| {
+        let path = command["path"].as_str().expect("path");
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(command, path)))
+            .err()
+            .map(|failure| {
+                let message = failure
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| failure.downcast_ref::<&str>().copied())
+                    .unwrap_or("the example check panicked");
+                format!("{path}: {message}")
+            })
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+#[test]
+fn parallel_example_failures_are_reported_in_catalog_order() {
+    let commands = [
+        serde_json::json!({"path": "first"}),
+        serde_json::json!({"path": "second"}),
+    ];
+    let (send, receive) = std::sync::mpsc::channel();
+    let receive = std::sync::Mutex::new(receive);
+    let failures = example_failures(&commands, 2, |_, path| {
+        if path == "first" {
+            receive
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the second example runs while the first is waiting");
+            panic!("first example failure");
         }
-        let all = examples(c, "examples").into_iter().map(|e| (e, false));
-        for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
-            if path == "gate" && !fails && common::guard_off() {
-                continue;
-            }
-            let exit = promised(&does, fails);
-            let write_sample = (path == "init" && !fails).then(init_sample);
-            let text_sample = write_sample.as_ref().unwrap_or(sample);
-            assert_eq!(
-                code(&text_sample.run_line(&run)),
+        send.send(()).unwrap();
+        panic!("second example failure");
+    });
+    assert_eq!(
+        failures,
+        [
+            "first: first example failure",
+            "second: second example failure"
+        ]
+    );
+}
+
+fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
+    let sample = match path {
+        "lint" | "typecheck" => native_check_sample(),
+        "gate" => crate::analysis::gate::fixture(),
+        "audit" => audit_sample(),
+        _ => Sample::new(),
+    };
+    let schema = command_schema(command, path, &sample);
+    let failing = examples(command, "failing");
+    if schema.is_some() {
+        assert!(!failing.is_empty(), "`{path}` has no failing example");
+    }
+    let all = examples(command, "examples")
+        .into_iter()
+        .map(|e| (e, false));
+    for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
+        if path == "gate" && !fails && common::guard_off() {
+            continue;
+        }
+        let exit = promised(&does, fails);
+        let write_sample = (path == "init" && !fails).then(init_sample);
+        let text_sample = write_sample.as_ref().unwrap_or(&sample);
+        assert_eq!(
+            code(&text_sample.run_line(&run)),
+            exit,
+            "`{run}` exits {exit}"
+        );
+        let validator = if run.contains(" --help") {
+            Some(help)
+        } else {
+            schema.as_ref()
+        };
+        if let Some(validator) = validator {
+            let json_sample = (path == "init" && !fails).then(init_sample);
+            run_json(
+                json_sample.as_ref().unwrap_or(&sample),
+                validator,
+                path,
+                &run,
                 exit,
-                "`{run}` exits {exit}"
             );
-            let v = if run.contains(" --help") {
-                Some(&help)
-            } else {
-                schema.as_ref()
-            };
-            if let Some(v) = v {
-                let json_sample = (path == "init" && !fails).then(init_sample);
-                run_json(json_sample.as_ref().unwrap_or(sample), v, path, &run, exit);
-            }
         }
     }
+}
+
+fn command_schema(command: &Value, path: &str, sample: &Sample) -> Option<jsonschema::Validator> {
+    if !command["has_schema"].as_bool().unwrap_or(false) {
+        assert!(
+            !command["subcommands"].as_array().expect("subs").is_empty(),
+            "`{path}` runs alone but has no schema"
+        );
+        return None;
+    }
+    let words: Vec<&str> = path.split(' ').collect();
+    let (doc, out) = sample.json(&[&["schema"], words.as_slice()].concat());
+    assert_eq!(code(&out), 0, "schema {path}");
+    Some(validator(&doc["schema"]))
+}
+
+fn audit_sample() -> Sample {
+    let sample = Sample::new();
+    std::fs::write(
+        sample.dir.path().join("fastgate.toml"),
+        format!(
+            "{}\n[target.t]\nrunner = \"command\"\ncommand = [\"/bin/sh\",\"-c\",\":\"]\n",
+            common::audit_system_roots()
+        ),
+    )
+    .expect("write the documented audit fixture");
+    sample
 }
 
 fn init_sample() -> Sample {

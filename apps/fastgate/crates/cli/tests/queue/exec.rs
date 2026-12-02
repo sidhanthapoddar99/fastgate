@@ -152,11 +152,12 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
     fx
 }
 
-fn start_pending_scope(fx: &RefusedStop, wait: &[&'static str]) -> Bg {
+fn start_pending_scope(fx: &RefusedStop, wait: &[&'static str], extra: &[(&str, &str)]) -> Bg {
+    let env = [fx.env().as_slice(), extra].concat();
     Bg::spawn(
         &fx.sample,
         &pending_scope_args(wait),
-        &fx.env(),
+        &env,
         std::process::Stdio::null(),
         None,
     )
@@ -222,8 +223,7 @@ fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
         return;
     }
     let fx = pending_scope();
-    let began = Instant::now();
-    let mut starter = start_pending_scope(&fx, &["--no-wait"]);
+    let mut starter = start_pending_scope(&fx, &["--no-wait"], &[("FG_TEST_SHORT_OPENING", "1")]);
     await_scope_probe(&fx);
     let limit = std::fs::read_to_string(fx.sample.dir.path().join("scope-first-budget"))
         .expect("first manager call's deadline");
@@ -232,13 +232,12 @@ fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
         .strip_suffix("us")
         .and_then(|value| value.parse::<u64>().ok());
     assert!(
-        micros.is_some_and(|value| (1..=20_000_000).contains(&value)),
+        micros.is_some_and(|value| (1..=3_000_000).contains(&value)),
         "{limit}"
     );
-    assert_eq!(starter.ends(Duration::from_secs(24)), Some(3));
+    assert_eq!(starter.ends(Duration::from_secs(12)), Some(3));
     let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
     let terminal = scope_probe_ack(&fx, &run);
-    assert!(began.elapsed() < Duration::from_secs(28), "{terminal}");
     assert!(
         terminal == "cancelled" || terminal.contains("start deadline expired"),
         "{terminal}"
@@ -252,7 +251,7 @@ fn a_cancel_mark_stops_missing_scope_invocation_probes() {
         return;
     }
     let fx = pending_scope();
-    let mut starter = start_pending_scope(&fx, &[]);
+    let mut starter = start_pending_scope(&fx, &[], &[]);
     await_scope_probe(&fx);
     let cancel = fx.sample.run(&["queue", "cancel", PENDING_SCOPE_RUN]);
     assert_eq!(code(&cancel), 0, "{}", stderr(&cancel));

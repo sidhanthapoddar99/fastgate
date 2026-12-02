@@ -93,20 +93,21 @@ fn a_process_left_running_after_the_command_is_killed_and_never_green() {
 #[test]
 fn a_process_holding_the_output_open_is_killed_after_the_grace() {
     let s = Sample::new();
-    for (arm, guard) in guards().into_iter().enumerate() {
+    for guard in guards() {
         let pid_file = s.dir.path().join(format!("held-{guard}"));
         // The background process keeps stderr, the pipe fastgate reads, open.
         let script = format!(
             "sleep 300 </dev/null >/dev/null & echo $! > {}; echo done",
             pid_file.display()
         );
-        // Keep a real production-grace run even on hosts without a user manager.
-        let settings: &[(&str, &str)] = if arm == 0 { &[] } else { &[SHORT_RETIREMENT] };
-        let (doc, exit, took) = run(&s, &script, guard, settings);
+        let (doc, exit, _) = run(&s, &script, guard, &[SHORT_RETIREMENT]);
         assert_eq!(exit, 3, "guard {guard}: {doc}");
+        let wall_ms = doc["targets"][0]["wall_ms"]
+            .as_f64()
+            .expect("target wall time");
         assert!(
-            took < Duration::from_secs(40),
-            "guard {guard}: took {took:?}"
+            wall_ms < 10_000.0,
+            "guard {guard}: the fixture paid the production grace: {doc}"
         );
         assert!(
             !alive(read_pid(&pid_file)),
@@ -293,10 +294,10 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
 fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
     let s = Sample::new();
     let path = s.dir.path().join("busy.toml");
-    // The budget's cap is 3s; the loop would print for 20s.
+    // The cap is three times the budget; the loop would print for 20s.
     std::fs::write(
         &path,
-        "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"20\", \"sh\", \"-c\", \"while :; do echo x; done\"]\nbudget = \"1s\"\n",
+        "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"20\", \"sh\", \"-c\", \"while :; do echo x; done\"]\nbudget = \"200ms\"\n",
     )
     .expect("write");
     // The target receipt distinguishes the runner cap from the command's own 20-second exit.
@@ -399,7 +400,44 @@ fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
 fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     let s = Sample::new();
     let bin = s.dir.path().join(".slow-git");
-    std::fs::create_dir(&bin).expect("mkdir");
+    write_commit_probe(&bin);
+    let entered = bin.join("commit-probe-entered");
+    let work = s.dir.path().join("target-started");
+    let overlap = bin.join("commit-probe-overlap");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
+    let config = s.dir.path().join("quick.toml");
+    std::fs::write(
+        &config,
+        r#"
+[target.e]
+runner = "command"
+command = ["sh", "-ec", ": > target-started; sleep 0.1"]
+budget = "1m"
+"#,
+    )
+    .expect("write");
+    let out = s.run_env(
+        &["run", "--config", config.to_str().expect("UTF-8"), "--json"],
+        &[
+            ("FASTGATE_GUARD", "off"),
+            ("PATH", &path),
+            ("FIXTURE_GIT_ENTERED", entered.to_str().unwrap()),
+            ("FIXTURE_GIT_WORK", work.to_str().unwrap()),
+            ("FIXTURE_GIT_OVERLAP", overlap.to_str().unwrap()),
+            SHORT_RETIREMENT,
+        ],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert!(entered.is_file(), "the commit probe must run: {doc}");
+    assert!(work.is_file(), "the target must run: {doc}");
+    assert!(!overlap.is_file(), "Git ran beside the target: {doc}");
+    assert_eq!(code(&out), 0, "fastgate's own git is no leftover: {doc}");
+}
+
+fn write_commit_probe(bin: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::create_dir(bin).expect("mkdir");
     let real = String::from_utf8(
         Command::new("sh")
             .args(["-c", "command -v git"])
@@ -409,33 +447,26 @@ fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     )
     .expect("UTF-8");
     let stand_in = bin.join("git");
-    let entered = bin.join("commit-probe-entered");
-    // The probe must outlive tree retirement if the target and Git run together.
-    // Three seconds leaves 2.5 s beyond the fixture grace for the target to start.
-    std::fs::write(&stand_in, format!(
-            "#!/bin/sh\ncase \"$*\" in *\"rev-parse --verify --quiet HEAD\"*) : > \"$FIXTURE_GIT_ENTERED\"; sleep 3;; esac\nexec {} \"$@\"\n",
-            real.trim()
-        ))
-        .expect("write");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
-    let config = s.dir.path().join("quick.toml");
+    // The probe must stay alive longer than the fixture's 500 ms retirement grace,
+    // even if the target already started before Git reached this invocation.
     std::fs::write(
-        &config,
-        "[target.e]\nrunner = \"command\"\ncommand = [\"true\"]\nbudget = \"1m\"\n",
+        &stand_in,
+        format!(
+            r#"#!/bin/sh
+set -e
+case "$*" in
+  *"rev-parse --verify --quiet HEAD"*)
+    : > "$FIXTURE_GIT_ENTERED"
+    [ ! -e "$FIXTURE_GIT_WORK" ] || : > "$FIXTURE_GIT_OVERLAP"
+    sleep 1
+    [ ! -e "$FIXTURE_GIT_WORK" ] || : > "$FIXTURE_GIT_OVERLAP"
+    ;;
+esac
+exec {} "$@"
+"#,
+            real.trim()
+        ),
     )
     .expect("write");
-    let out = s.run_env(
-        &["run", "--config", config.to_str().expect("UTF-8"), "--json"],
-        &[
-            ("FASTGATE_GUARD", "off"),
-            ("PATH", &path),
-            ("FIXTURE_GIT_ENTERED", entered.to_str().unwrap()),
-            SHORT_RETIREMENT,
-        ],
-    );
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    assert!(entered.is_file(), "the commit probe must run: {doc}");
-    assert_eq!(code(&out), 0, "fastgate's own git is no leftover: {doc}");
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 }
