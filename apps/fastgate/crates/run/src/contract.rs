@@ -87,15 +87,31 @@ impl RunCtx<'_> {
     /// The hard cap of one case: three times its budget, never past the target's timeout, and the
     /// timeout itself with no budget, so no case runs without a limit.
     pub fn case_cap(&self) -> Option<Duration> {
-        Some(self.run.budget.map_or(self.run.timeout, |b| {
-            b.saturating_mul(3).min(self.run.timeout)
-        }))
+        Some(case_cap(self.run.budget, self.run.timeout))
     }
 
     /// The outer limit of any one process the target starts, whatever runs inside it.
     pub fn target_cap(&self) -> Option<Duration> {
         Some(self.run.timeout)
     }
+}
+
+fn case_cap(budget: Option<Duration>, timeout: Duration) -> Duration {
+    budget.map_or(timeout, |budget| budget.saturating_mul(3).min(timeout))
+}
+
+#[cfg(test)]
+#[test]
+fn the_hard_case_cap_is_three_budgets_within_the_target_timeout() {
+    let budget = Some(Duration::from_secs(1));
+    let timeout = fastgate_config::DEFAULT_TIMEOUT;
+    assert_eq!(timeout, Duration::from_secs(3600));
+    assert_eq!(case_cap(budget, timeout), Duration::from_secs(3));
+    assert_eq!(
+        case_cap(budget, Duration::from_secs(2)),
+        Duration::from_secs(2)
+    );
+    assert_eq!(case_cap(None, timeout), timeout);
 }
 
 /// What a runner knows of the cases a target selects. A runner gives `Cases` before the name

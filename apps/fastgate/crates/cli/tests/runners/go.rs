@@ -3,7 +3,8 @@
 use crate::common::{Sample, code, fixture, git, stdout};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const CONFIG: &str = "
 [target.go]
@@ -32,21 +33,71 @@ fn project(test: &str) -> Sample {
 }
 
 fn run(sample: &Sample, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
+    run_with_cache(sample, dir, args, env, seeded_cache().as_deref())
+}
+
+fn run_with_cache(
+    sample: &Sample,
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    cache: Option<&Path>,
+) -> (Value, i32) {
     let command = ["run", "go", "--json", "--why"]
         .into_iter()
         .chain(args.iter().copied())
         .collect::<Vec<_>>();
     let (mut fastgate, _runtime) = fixture::command(dir, &sample.home.path().join("fastgate"));
+    fastgate.env_remove("GOCACHE").env_remove("GOFLAGS");
+    if let Some(cache) = cache {
+        fastgate.env("GOCACHE", cache);
+    }
     let out = fastgate
         .args(&command)
-        .env_remove("GOCACHE")
-        .env_remove("GOFLAGS")
         .envs(env.iter().copied())
         .output()
         .expect("run fastgate");
     let doc = serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|error| panic!("{error}: {}", stdout(&out)));
     (doc, code(&out))
+}
+
+fn seeded_cache() -> Option<PathBuf> {
+    let cache = PathBuf::from(std::env::var_os("FG_TEST_GO_CACHE")?);
+    assert!(
+        cache.is_absolute() && cache.is_dir(),
+        "private Go fixture cache"
+    );
+    let lock = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(cache.join("seed.lock"))
+        .expect("open the Go fixture cache seed lock");
+    lock.lock().expect("lock the Go fixture cache seed");
+    let ready = cache.join("seeded");
+    if !ready.is_file() {
+        // Go gives trimmed and ordinary standard-library archives different build keys.
+        seed_stdlib(&cache, &["-trimpath"]);
+        seed_stdlib(&cache, &[]);
+        fs::write(&ready, []).expect("publish the completed Go fixture seed");
+    }
+    Some(cache)
+}
+
+fn seed_stdlib(cache: &Path, flags: &[&str]) {
+    let out = Command::new("go")
+        .args(["build", "-p=2"])
+        .args(flags)
+        .arg("testing")
+        .env("GOCACHE", cache)
+        .env("GOENV", "off")
+        .env("GOFLAGS", "")
+        .env("GOTOOLCHAIN", "local")
+        .env("GOWORK", "off")
+        .current_dir(cache)
+        .output()
+        .expect("Go fixture seed runs");
+    assert!(out.status.success(), "{}", crate::common::stderr(&out));
 }
 
 #[test]
@@ -67,7 +118,7 @@ fn discovers_go_and_selects_an_exact_case_in_one_package() {
     let checked = sample.run(&["check", "--json"]);
     assert_eq!(code(&checked), 0, "{}", stdout(&checked));
     let name = "example.test/fixture TestSame";
-    let (doc, exit) = run(&sample, dir, &["--case", name], &[]);
+    let (doc, exit) = run_with_cache(&sample, dir, &["--case", name], &[], None);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 1);
     assert!(cache_reason(&doc).contains("shared fastgate home cache"));
@@ -99,11 +150,12 @@ fn go_respects_the_inherited_cache_and_filters_by_substring() {
         "package fixture\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestDrop(t *testing.T) { t.Fatal(\"excluded test ran\") }\n",
     );
     let cache = sample.home.path().join("custom-go-cache");
-    let (doc, exit) = run(
+    let (doc, exit) = run_with_cache(
         &sample,
         sample.dir.path(),
         &["--filter", "Keep"],
         &[("GOCACHE", cache.to_str().expect("cache path"))],
+        None,
     );
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 1);
