@@ -1,6 +1,7 @@
 mod audit;
 mod check_tree;
 mod evidence;
+pub(super) mod gate;
 mod lint;
 mod lint_tests;
 mod native_cache;

@@ -5,6 +5,12 @@ queue on Linux. Projects configure their targets in `fast-gate.toml`.
 
 The CLI is in active development. Use `fast-gate --help` to list commands.
 Use `fast-gate plan` to see which targets would run.
+Use `fast-gate gate` to run lint, typecheck, tests and config checks under one
+machine grant. The default checks uncommitted changes. Pass `--delta <ref>` to
+check changes since a Git merge base, or `--all` for all default and affected
+targets. A failed rung stops the ladder. A rung that could not run leaves the
+ladder incomplete and allows later checks to run. Use `--rerun` to bypass test
+and typecheck verdict reuse, or `--json` for the result of each rung.
 
 ## Languages and tools
 

@@ -19,6 +19,7 @@ macro_rules! commands {
 commands! {
     plan,
     run,
+    gate,
     times,
     status,
     last,

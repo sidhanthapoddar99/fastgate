@@ -199,9 +199,15 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
         let changes = paths_from(&loaded.root, file)?;
         let header = format!("for the paths in {}", file.display());
         let plan = for_rung(compiled, select(compiled, &changes)?, rung(m))?;
-        (selection::cargo::widen(loaded, &changes, None, plan, rung(m)), header)
+        (
+            selection::cargo::widen(loaded, &changes, None, plan, rung(m)),
+            header,
+        )
     } else {
-        (for_rung(compiled, full(compiled)?, rung(m))?, "with no change set".to_owned())
+        (
+            for_rung(compiled, full(compiled)?, rung(m))?,
+            "with no change set".to_owned(),
+        )
     };
     Ok(Made {
         plan,
@@ -264,6 +270,31 @@ pub(crate) fn changed(
 ) -> Result<Made, Failure> {
     let repo = fast_gate_git::Repo::open(&loaded.root)?;
     let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
+    let tracked = changed
+        .tracked_link
+        .is_none()
+        .then(|| repo.tracked().ok())
+        .flatten();
+    changed_from(
+        loaded,
+        compiled,
+        reference,
+        rung,
+        &repo,
+        changed,
+        tracked.as_deref(),
+    )
+}
+
+pub(super) fn changed_from(
+    loaded: &Loaded,
+    compiled: &Compiled,
+    reference: &str,
+    rung: Rung,
+    repo: &fast_gate_git::Repo,
+    changed: fast_gate_git::Changed,
+    tracked: Option<&[String]>,
+) -> Result<Made, Failure> {
     let changes = Changes {
         paths: changed.paths,
         outside: changed.outside,
@@ -271,7 +302,7 @@ pub(crate) fn changed(
     let plan = if let Some(link) = &changed.tracked_link {
         fast_gate_select::for_changed_link(compiled, &changes, rung, link)?
     } else {
-        let inputs = selection::inputs::unverified(loaded, &repo, &changes);
+        let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
         let plan = fast_gate_select::for_rung_with_inputs(
             compiled,
             select(compiled, &changes)?,
@@ -315,8 +346,14 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
     let compiled = &loaded.compiled;
     let plan = for_rung(compiled, explain(compiled, place)?, rung)?;
     let changes = match place {
-        Place::Inside(path) => Changes { paths: vec![path.clone()], outside: Vec::new() },
-        Place::Outside(path) => Changes { paths: Vec::new(), outside: vec![path.clone()] },
+        Place::Inside(path) => Changes {
+            paths: vec![path.clone()],
+            outside: Vec::new(),
+        },
+        Place::Outside(path) => Changes {
+            paths: Vec::new(),
+            outside: vec![path.clone()],
+        },
     };
     let plan = selection::cargo::widen(loaded, &changes, None, plan, rung);
     let (times, warnings) = times_of(loaded, &plan);

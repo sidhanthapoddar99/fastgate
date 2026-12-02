@@ -639,13 +639,15 @@ impl Driver<'_, '_> {
             vec![prepared.plan.target.clone()],
             prepared.plan.part.clone(),
         );
-        let args = crate::frame::worker_args_with(
-            &WorkerPlan::Target(prepared.plan.clone()),
-            channel
-                .as_ref()
-                .map(crate::frame::events::worker::Channel::address),
-        )
-        .map_err(output_fault)?;
+        let args = self
+            .work
+            .worker_args(
+                &WorkerPlan::Target(prepared.plan.clone()),
+                channel
+                    .as_ref()
+                    .map(crate::frame::events::worker::Channel::address),
+            )
+            .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);

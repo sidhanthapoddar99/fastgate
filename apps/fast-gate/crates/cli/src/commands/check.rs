@@ -69,6 +69,21 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             return Err(Failure(diagnostics));
         }
     };
+    let (tree, tracked) = selection::tree(&loaded, &loaded.compiled);
+    Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
+}
+
+pub(super) fn gate(loaded: &fast_gate_config::Loaded, tracked: &[String]) -> Outcome {
+    let diagnostics = selection::tree_with_tracked(loaded, &loaded.compiled, tracked);
+    check_loaded(loaded, Vec::new(), diagnostics, tracked)
+}
+
+fn check_loaded(
+    loaded: &fast_gate_config::Loaded,
+    mut diagnostics: Vec<Diagnostic>,
+    tree: Vec<Diagnostic>,
+    tracked: &[String],
+) -> Outcome {
     let model = &loaded.config.model;
     let summary = Summary {
         file: &loaded.file,
@@ -77,18 +92,17 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         rules: model.rules.len(),
     };
     diagnostics.extend(loaded.warnings.iter().cloned());
-    let (tree_diagnostics, tracked) = selection::tree(&loaded, &loaded.compiled);
-    diagnostics.extend(tree_diagnostics);
+    diagnostics.extend(tree);
     diagnostics.extend(fast_gate_run::nextest::check::targets(
         &loaded.root,
         &loaded.config.runs,
     ));
-    diagnostics.extend(match super::audit::check(&loaded) {
+    diagnostics.extend(match super::audit::check(loaded) {
         Ok(found) => found,
         Err(Failure(found)) => found,
     });
-    let hints = rust::hints(&loaded.root, &tracked);
-    Ok(report(&summary, diagnostics, &hints))
+    let hints = rust::hints(&loaded.root, tracked);
+    report(&summary, diagnostics, &hints)
 }
 
 fn report(summary: &Summary<'_>, diagnostics: Vec<Diagnostic>, hints: &[String]) -> Outcome {

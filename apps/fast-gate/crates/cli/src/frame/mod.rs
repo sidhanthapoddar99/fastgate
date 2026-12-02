@@ -39,6 +39,14 @@ pub(crate) fn worker_args_with(
     plan: &(impl serde::Serialize + ?Sized),
     live: Option<&events::worker::Address>,
 ) -> std::io::Result<Vec<OsString>> {
+    worker_args_for(plan, live, std::env::args_os().skip(1))
+}
+
+pub(crate) fn worker_args_for(
+    plan: &(impl serde::Serialize + ?Sized),
+    live: Option<&events::worker::Address>,
+    args: impl IntoIterator<Item = OsString>,
+) -> std::io::Result<Vec<OsString>> {
     let exe = std::env::current_exe()?;
     let selected = serde_json::to_string(plan)?;
     let channel = live.map(serde_json::to_string).transpose()?;
@@ -49,7 +57,7 @@ pub(crate) fn worker_args_with(
                 .into_iter()
                 .flat_map(|channel| ["__live".into(), channel.into()]),
         )
-        .chain(std::env::args_os().skip(1))
+        .chain(args)
         .collect())
 }
 

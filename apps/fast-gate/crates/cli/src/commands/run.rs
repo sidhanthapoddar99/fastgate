@@ -18,7 +18,9 @@ use fast_gate_home::{Area, Home, ProjectId};
 use fast_gate_run::contract::Filter;
 use fast_gate_run::folder::Folder;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
+mod gate;
 mod machine;
+pub(super) use gate::{gate_request, gate_tests};
 pub(crate) mod ordinary_cache;
 pub(crate) mod warm;
 use fast_gate_run::session::{self, Report, Request};
@@ -417,6 +419,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                     prepare_audit,
                     cache_notes: &cache_notes,
                     explain_cache: !audit && m.get_flag("why"),
+                    worker_command: None,
                 };
                 return warm::launch(
                     ctx,
@@ -818,7 +821,10 @@ fn targets(
     Ok(report)
 }
 
-fn disk_outputs(loaded: &Loaded, names: &[String]) -> Result<Vec<std::path::PathBuf>, Failure> {
+pub(super) fn disk_outputs(
+    loaded: &Loaded,
+    names: &[String],
+) -> Result<Vec<std::path::PathBuf>, Failure> {
     // The project file can be below the checkout whose share the lease charges.
     let mut paths = vec![loaded.root.clone()];
     for run in names.iter().filter_map(|name| loaded.config.runs.get(name)) {

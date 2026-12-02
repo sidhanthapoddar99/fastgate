@@ -1,0 +1,285 @@
+//! The public ladder verdict and the private report verified by the supervisor.
+
+use super::{plan::Mode, supervisor::fault};
+use crate::frame::{
+    emit::{self, Printed},
+    spec::{Failure, Outcome},
+};
+use fast_gate_diag::{Diagnostic, render};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::{path::PathBuf, time::Duration};
+
+pub(super) const REPORT_LIMIT: usize = 4 * emit::JOB_REPORT_LIMIT;
+const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Status {
+    Passed,
+    Failed,
+    CouldNotRun,
+    Interrupted,
+    NoWork,
+    NotRun,
+}
+
+impl Status {
+    fn exit(self) -> Option<u8> {
+        match self {
+            Self::Passed | Self::NoWork => Some(0),
+            Self::Failed => Some(1),
+            Self::CouldNotRun => Some(3),
+            Self::Interrupted => Some(130),
+            Self::NotRun => None,
+        }
+    }
+
+    pub(super) fn stops(self) -> bool {
+        matches!(self, Self::Failed | Self::Interrupted)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Report {
+    mode: String,
+    base_ref: Option<String>,
+    pub(super) base: Option<String>,
+    pub(super) root: Option<PathBuf>,
+    pub(super) lease: Option<String>,
+    pub(super) rungs: [Row; 4],
+    failure: Option<u8>,
+    diagnostics: Vec<Value>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Row {
+    pub(super) status: Status,
+    elapsed_ms: Option<u64>,
+    details: Option<Value>,
+    text: String,
+}
+
+impl Row {
+    pub(super) fn new(
+        status: Status,
+        elapsed: Duration,
+        details: Option<Value>,
+        text: String,
+    ) -> Self {
+        Self {
+            status,
+            elapsed_ms: Some(elapsed.as_millis().try_into().unwrap_or(u64::MAX)),
+            details,
+            text,
+        }
+    }
+
+    pub(super) fn outcome(name: &str, result: Result<Outcome, Failure>, elapsed: Duration) -> Self {
+        let human = result.as_ref().ok().map_or("", |outcome| outcome.parts().0);
+        let mut text = if human.len() <= emit::JOB_REPORT_LIMIT / 2 {
+            human.to_owned()
+        } else {
+            String::new()
+        };
+        let (exit, details) = details(name, result);
+        let status = match exit {
+            0 if details["outcome"] == "no-work" => Status::NoWork,
+            0 => Status::Passed,
+            1 | 2 if name == "check" => Status::Failed,
+            1 => Status::Failed,
+            130 => Status::Interrupted,
+            _ => Status::CouldNotRun,
+        };
+        if matches!(status, Status::Passed | Status::NoWork) {
+            text.clear();
+        }
+        text.extend(
+            details["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|diagnostic| diagnostic["rendered"].as_str()),
+        );
+        Self::new(status, elapsed, Some(details), text)
+    }
+
+    fn skipped() -> Self {
+        Self {
+            status: Status::NotRun,
+            elapsed_ms: None,
+            details: None,
+            text: String::new(),
+        }
+    }
+}
+
+fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {
+    let printed = match outcome {
+        Ok(outcome) => emit::bounded_result(true, name, outcome, emit::JOB_REPORT_LIMIT),
+        Err(failure) => Ok(emit::result(true, name, Err(failure))),
+    };
+    let parsed = printed.and_then(|printed| {
+        serde_json::from_str::<Value>(&printed.stdout)
+            .map(|value| (printed.exit, value))
+            .map_err(std::io::Error::other)
+    });
+    parsed.unwrap_or_else(|error| {
+        let why = fault(format!(
+            "the {name} rung's report could not be read ({error})"
+        ));
+        let detail = emit::result(true, name, Err(why));
+        (
+            3,
+            serde_json::from_str(&detail.stdout).expect("the frame emits valid JSON"),
+        )
+    })
+}
+
+impl Report {
+    pub(super) fn new(mode: &Mode<'_>) -> Self {
+        Self {
+            mode: mode.name().into(),
+            base_ref: mode.reference().map(str::to_owned),
+            base: None,
+            root: None,
+            lease: None,
+            rungs: std::array::from_fn(|_| Row::skipped()),
+            failure: None,
+            diagnostics: Vec::new(),
+        }
+    }
+
+    pub(super) fn refused(mut self, error: Failure) -> Self {
+        self.failure = Some(3);
+        self.add(error.0);
+        self
+    }
+
+    pub(super) fn interrupted(&mut self) {
+        self.failure = Some(130);
+        self.add([Diagnostic::error(
+            &fast_gate_diag::codes::queue::CANCELLED,
+            "the gate was interrupted",
+        )]);
+    }
+
+    pub(super) fn exit(&self) -> u8 {
+        if let Some(exit) = self.failure {
+            return exit;
+        }
+        let mut exit = 0;
+        for rung in &self.rungs {
+            if rung.status.stops() {
+                return rung.status.exit().expect("a stopping rung has an exit");
+            }
+            if !matches!(rung.status, Status::Passed | Status::NoWork) {
+                exit = 3;
+            }
+        }
+        exit
+    }
+
+    pub(super) fn matches(&self, expected: &Self, exit: u8) -> bool {
+        self.mode == expected.mode
+            && self.base_ref == expected.base_ref
+            && self.root == expected.root
+            && self.base == expected.base
+            && self.lease == expected.lease
+            && self.exit() == exit
+            && self.valid_order()
+    }
+
+    fn valid_order(&self) -> bool {
+        let mut stopped = false;
+        for row in &self.rungs {
+            if stopped && row.status != Status::NotRun {
+                return false;
+            }
+            stopped |= row.status.stops() || row.status == Status::NotRun;
+        }
+        true
+    }
+
+    pub(super) fn add(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {
+        self.diagnostics.extend(
+            diagnostics
+                .into_iter()
+                .map(|diag| json!(render::json(&diag))),
+        );
+    }
+
+    pub(super) fn worker(mut self, warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
+        self.add(warnings);
+        let value = serde_json::to_value(&self).map_err(|error| fault(error.to_string()))?;
+        let stdout =
+            emit::bounded_json(&value, REPORT_LIMIT).map_err(|error| fault(error.to_string()))?;
+        Ok(printed(self.exit(), stdout, String::new()))
+    }
+
+    pub(super) fn publish(mut self, json: bool, warnings: Vec<Diagnostic>) -> Outcome {
+        self.add(warnings);
+        let exit = self.exit();
+        if json {
+            let rungs: Vec<_> = RUNGS
+                .iter()
+                .zip(&self.rungs)
+                .map(|(name, rung)| {
+                    json!({
+                        "name": name, "status": rung.status, "exit_code": rung.status.exit(),
+                        "elapsed_ms": rung.elapsed_ms, "details": rung.details,
+                    })
+                })
+                .collect();
+            let mut document: Value =
+                serde_json::from_str(&emit::document("gate", exit, &Map::new(), &[], &[]))
+                    .expect("the frame emits valid JSON");
+            document["diagnostics"] = json!(self.diagnostics);
+            document["mode"] = json!(self.mode);
+            document["base_ref"] = json!(self.base_ref);
+            document["base"] = json!(self.base);
+            document["root"] = json!(self.root);
+            document["lease"] = json!(self.lease);
+            document["rungs"] = json!(rungs);
+            return printed(
+                exit,
+                serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n",
+                String::new(),
+            );
+        }
+        let mut text = String::new();
+        use std::fmt::Write;
+        for (name, rung) in RUNGS.iter().zip(&self.rungs) {
+            let status = json!(rung.status);
+            let _ = writeln!(
+                text,
+                "{name}: {}",
+                status.as_str().expect("rung status is text")
+            );
+            text.push_str(&rung.text);
+        }
+        let verdict = match exit {
+            0 => "passed",
+            1 => "failed",
+            130 => "was interrupted",
+            _ => "could not run in full",
+        };
+        let _ = writeln!(text, "fast-gate gate {verdict} (exit {exit})");
+        let errors = self
+            .diagnostics
+            .iter()
+            .filter_map(|diag| diag["rendered"].as_str())
+            .collect();
+        printed(exit, text, errors)
+    }
+}
+
+fn printed(exit: u8, stdout: String, stderr: String) -> Outcome {
+    Outcome::supervised(Printed {
+        exit,
+        stdout,
+        stderr,
+        signal: None,
+        run_document: None,
+    })
+}

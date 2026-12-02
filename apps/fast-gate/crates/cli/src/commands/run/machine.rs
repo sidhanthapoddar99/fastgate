@@ -176,6 +176,20 @@ pub(super) struct Work<'a> {
     pub prepare_audit: bool,
     pub cache_notes: &'a [crate::runview::cache::Note<'a>],
     pub explain_cache: bool,
+    pub worker_command: Option<&'a [std::ffi::OsString]>,
+}
+
+impl Work<'_> {
+    fn worker_args(
+        &self,
+        plan: &(impl serde::Serialize + ?Sized),
+        channel: Option<&crate::frame::events::worker::Address>,
+    ) -> std::io::Result<Vec<std::ffi::OsString>> {
+        match self.worker_command {
+            Some(args) => crate::frame::worker_args_for(plan, channel, args.iter().cloned()),
+            None => crate::frame::worker_args_with(plan, channel),
+        }
+    }
 }
 
 pub(super) fn launch(
@@ -356,7 +370,7 @@ fn selected_leaves<'a>(
 }
 
 /// Serial targets share one lease, so the widest explicit command must fit.
-fn serial_width(work: &Work<'_>, ask: &mut Ask) {
+pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
     let mut all_explicit = !work.picked.targets.is_empty();
     for (_, kind) in selected_leaves(&work.loaded.config, &work.picked.targets) {
         match kind.command_width() {
@@ -387,7 +401,7 @@ fn verify_command_widths(
     Ok(())
 }
 
-fn request(
+pub(super) fn request(
     queue: &Queue,
     work: &Work<'_>,
     timing_key: Option<String>,
@@ -433,28 +447,29 @@ fn request(
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
     let memory = queue.cold_memory_for_run(cold_memory(queue).min(ceiling))?;
-    Ok((
-        Request {
-            run: RunId::new(work.run_id)?,
-            project,
-            target,
-            worktree: project::checkout_root(work.loaded)?,
-            class,
-            priority: Priority::Normal,
-            ask: Ask {
-                threads_min: 1,
-                threads_max: u32::MAX,
-                memory,
-                temp: None,
-                slots: Default::default(),
-                locks: Default::default(),
-                alone: false,
-            },
-            cap,
-            checkout_cap,
+    let mut request = Request {
+        run: RunId::new(work.run_id)?,
+        project,
+        target,
+        worktree: project::checkout_root(work.loaded)?,
+        class,
+        priority: Priority::Normal,
+        ask: Ask {
+            threads_min: 1,
+            threads_max: u32::MAX,
+            memory,
+            temp: None,
+            slots: Default::default(),
+            locks: Default::default(),
+            alone: false,
         },
-        history,
-    ))
+        cap,
+        checkout_cap,
+    };
+    if work.worker_command.is_some() {
+        queue.raise_memory_from_history(&mut request, cold_memory(queue).min(ceiling))?;
+    }
+    Ok((request, history))
 }
 
 /// Lightweight fixtures can exercise concurrent grants under a real cgroup cap.
@@ -489,13 +504,14 @@ fn supervised(
         work.picked.targets.clone(),
         None,
     );
-    let args = crate::frame::worker_args_with(
-        &work.picked.targets,
-        channel
-            .as_ref()
-            .map(crate::frame::events::worker::Channel::address),
-    )
-    .map_err(output_fault)?;
+    let args = work
+        .worker_args(
+            &work.picked.targets,
+            channel
+                .as_ref()
+                .map(crate::frame::events::worker::Channel::address),
+        )
+        .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);

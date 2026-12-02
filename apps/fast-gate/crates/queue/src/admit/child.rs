@@ -38,6 +38,21 @@ impl Queue {
         self.route_nested(worker)
     }
 
+    /// Give the gate worker's test coordinator access to its own already charged budget.
+    pub fn gate_jobs(&mut self, lease: &crate::Lease) -> Result<()> {
+        let registration = lease.record().ticket.registration();
+        lease.verify_worker()?;
+        self.attach_child_budget_at(&crate::machine::cgroup::own()?)?;
+        if self.parent.as_ref().map(|parent| &parent.registration) != Some(&registration) {
+            return Err(refused(
+                &registration,
+                "the gate worker has no matching child budget",
+            ));
+        }
+        self.application = super::Application::Run;
+        Ok(())
+    }
+
     /// Resolve the enclosing grant and share one cutoff between admission and startup.
     pub fn prepare_exec(&mut self, no_wait: bool, budget: Duration) -> Result<(Wait, StartWait)> {
         let inherited = self.route_nested(false)?.is_some();

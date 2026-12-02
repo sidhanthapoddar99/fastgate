@@ -12,6 +12,23 @@ pub fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
 }
 
 pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl FnOnce()) -> Output {
+    interrupt_with_hooks(command, ready, || {}, release)
+}
+
+pub fn interrupt_after_inspecting_barrier(
+    command: &mut Command,
+    ready: &Path,
+    inspect: impl FnOnce(),
+) -> Output {
+    interrupt_with_hooks(command, ready, inspect, || {})
+}
+
+fn interrupt_with_hooks(
+    command: &mut Command,
+    ready: &Path,
+    inspect: impl FnOnce(),
+    release: impl FnOnce(),
+) -> Output {
     let mut child = command
         .stdout(Stdio::piped())
         .spawn()
@@ -31,6 +48,7 @@ pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl F
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    inspect();
     pidfd_send_signal(&pin, Signal::INT).expect("interrupt fixture");
     release();
     let deadline = Instant::now() + Duration::from_secs(15);

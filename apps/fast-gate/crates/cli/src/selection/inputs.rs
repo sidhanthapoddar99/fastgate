@@ -1,18 +1,12 @@
 //! Inputs a changed-only plan cannot compare with Git or a prior recorded result.
 
 use fast_gate_config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded, RunKind};
-use fast_gate_git::Repo;
 use fast_gate_select::{Changes, SelectionKind, UnverifiedInput};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 pub(super) type Inputs = BTreeMap<String, BTreeSet<String>>;
-
-pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<UnverifiedInput> {
-    let tracked = repo.tracked().ok();
-    unverified_with_tracked(loaded, tracked.as_deref(), changes)
-}
 
 pub(crate) fn unverified_with_tracked(
     loaded: &Loaded,

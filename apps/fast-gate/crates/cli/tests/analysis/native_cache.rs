@@ -21,7 +21,7 @@ command = ["true"]
 owns = ["peer/**"]
 "#;
 
-const TSC: &str = r#"
+pub(super) const TSC: &str = r#"
 case "$PWD" in */app|*/peer) prefix=; top=.. ;; *) prefix=app/; top=. ;; esac
 if [ "$1" = "--version" ]; then
     echo version >> "$top/.git/tsc.versions"

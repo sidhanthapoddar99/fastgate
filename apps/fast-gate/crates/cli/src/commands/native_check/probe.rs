@@ -108,13 +108,26 @@ impl Observation {
                     kind.name()
                 ))
             })?;
-        let after = Self::take(&current_config, &repo, &current, has_jobs).map_err(|_| {
+        self.confirm_pick(loaded, pick, &current_config, &repo, &current, has_jobs)
+    }
+
+    pub(super) fn confirm_pick(
+        &self,
+        loaded: &Loaded,
+        pick: &Pick,
+        current_config: &Loaded,
+        repo: &Repo,
+        current: &Pick,
+        has_jobs: bool,
+    ) -> Result<(), Failure> {
+        let kind = pick.kind;
+        let after = Self::take(current_config, repo, current, has_jobs).map_err(|_| {
             drift(format!(
                 "the {} input baseline could not be verified after checking",
                 kind.name()
             ))
         })?;
-        if current != *pick
+        if current != pick
             || current_config.root != loaded.root
             || current_config.project != loaded.project
             || after.before != self.before

@@ -225,8 +225,30 @@ impl Queue {
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
+        self.admit_run(req, wait, None, waiting)
+    }
+
+    /// Admit a run while a foreground supervisor is listening for cancellation.
+    pub fn admit_observed(
+        &self,
+        req: Request,
+        wait: Wait,
+        interrupt: &crate::launch::Interrupt,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> fast_gate_diag::Result<Lease> {
+        self.admit_run(req, wait, Some(interrupt), waiting)
+    }
+
+    fn admit_run(
+        &self,
+        req: Request,
+        wait: Wait,
+        interrupt: Option<&crate::launch::Interrupt>,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> fast_gate_diag::Result<Lease> {
         check_ask(&req.ask)?;
-        wait.check(&req.run)?;
+        let waiting_for = WaitFor::Run(wait, interrupt);
+        waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
         {
@@ -256,9 +278,9 @@ impl Queue {
                 .activate_jobs()?
                 .outputs_for_outer_run()?
                 .store()?;
-            return queue.take(req, None, WaitFor::Run(wait), waiting);
+            return queue.take(req, None, waiting_for, waiting);
         }
-        self.take(req, None, WaitFor::Run(wait), waiting)
+        self.take(req, None, waiting_for, waiting)
     }
 
     /// Registers `run` under the admission lock: refuses an ID already in the queue, and clears

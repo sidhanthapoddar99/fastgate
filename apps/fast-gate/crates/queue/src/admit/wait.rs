@@ -54,7 +54,7 @@ impl Wait {
 /// The same planner handles ordinary runs and jobs. A job carries its frozen wait identity.
 #[derive(Clone, Copy)]
 pub(super) enum WaitFor<'a> {
-    Run(Wait),
+    Run(Wait, Option<&'a crate::launch::Interrupt>),
     Job {
         job: &'a Job,
         deadline: Instant,
@@ -65,18 +65,16 @@ pub(super) enum WaitFor<'a> {
 impl<'a> WaitFor<'a> {
     pub(super) fn mode(self) -> Wait {
         match self {
-            Self::Run(wait) => wait,
+            Self::Run(wait, _) => wait,
             Self::Job { deadline, .. } => Wait::Until(deadline),
         }
     }
 
     pub(super) fn check(self, run: &RunId) -> fast_gate_diag::Result<()> {
-        if let Self::Job {
-            interrupt: Some(interrupt),
-            ..
-        } = self
-            && interrupt.requested()
-        {
+        let interrupt = match self {
+            Self::Run(_, interrupt) | Self::Job { interrupt, .. } => interrupt,
+        };
+        if interrupt.is_some_and(crate::launch::Interrupt::requested) {
             return Err(super::cancelled(run));
         }
         self.mode().check(run)
@@ -94,7 +92,7 @@ impl<'a> WaitFor<'a> {
 
     pub(super) fn job(self) -> Option<&'a Job> {
         match self {
-            Self::Run(_) => None,
+            Self::Run(..) => None,
             Self::Job { job, .. } => Some(job),
         }
     }

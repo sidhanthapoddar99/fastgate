@@ -17,7 +17,7 @@ const SUB_TEMPLATE: &str =
     "{about-with-newline}\n{usage-heading} {usage}\n\n{before-help}{all-args}{after-help}";
 
 const ROOT_TEMPLATE: &str =
-    "{about-with-newline}\n{usage-heading} {usage}\n\n{before-help}Options:\n{options}{after-help}";
+    "{about-with-newline}\n{usage-heading} {usage}\n{before-help}Options:\n{options}{after-help}";
 
 /// The global `--json` flag.
 pub fn json_arg() -> Arg {

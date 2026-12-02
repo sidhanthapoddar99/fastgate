@@ -254,7 +254,7 @@ fn need_audit(target: &str, why: &str) -> Diagnostic {
         .next(format!("fast-gate audit {target}"))
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes)
         .iter()
