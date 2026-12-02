@@ -416,7 +416,7 @@ impl Driver<'_, '_> {
         logs: LogDirectory,
         warnings: Vec<Diagnostic>,
     ) -> Result<LeafOutcome, Failure> {
-        let plan = cache::plan(self, target);
+        let plan = cache::plan(self, target, None);
         let mut assignment = TargetJob {
             selection: self.work.picked.targets.clone(),
             target: target.into(),

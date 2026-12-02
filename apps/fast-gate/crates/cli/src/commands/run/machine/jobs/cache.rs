@@ -20,6 +20,7 @@ struct Recording {
     miss: Option<&'static str>,
     declared: Option<Box<Declared>>,
     proof: Proof,
+    part: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +39,7 @@ pub(super) struct Hit {
     origin: String,
     declared: bool,
     counts: PassCounts,
+    fallthrough: Pending,
 }
 
 #[derive(Default)]
@@ -75,11 +77,11 @@ impl Pending {
     }
 }
 
-pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
+pub(super) fn plan(driver: &Driver<'_, '_>, target: &str, part: Option<&str>) -> Plan {
     if !driver.work.result_reuse || !driver.queue.scopes {
         return Plan::Run(Pending::default());
     }
-    match prepare(driver, target) {
+    match prepare(driver, target, part) {
         Ok((mut record, lookup)) => match lookup {
             Lookup::Hit(origin) => {
                 let Some(counts) = record.results.pass_counts(&record.selector, &origin) else {
@@ -87,10 +89,16 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
                         "the passing result's case counts could not be verified".into(),
                     );
                 };
+                let declared = record.declared.is_some();
+                record.miss = Some("another part could not be reused");
                 Plan::Hit(Hit {
                     origin,
-                    declared: record.declared.is_some(),
+                    declared,
                     counts,
+                    fallthrough: Pending {
+                        note: None,
+                        record: Some(record),
+                    },
                 })
             }
             Lookup::Sample(origin) => {
@@ -115,10 +123,22 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str) -> Plan {
     }
 }
 
-fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup), String> {
+impl Hit {
+    pub(super) fn run_with_parts(self) -> Pending {
+        self.fallthrough
+    }
+}
+
+fn prepare(
+    driver: &Driver<'_, '_>,
+    target: &str,
+    part: Option<&str>,
+) -> Result<(Recording, Lookup), String> {
     let work = driver.work;
     let loaded = work.loaded;
-    let run = &loaded.config.runs[target];
+    let leaf = part.unwrap_or(target);
+    let run = &loaded.config.runs[leaf];
+    let parent = &loaded.config.runs[target];
     let (proof, program) = match &run.kind {
         RunKind::Command { argv, junit, .. } => {
             let proof = if *junit { Proof::Junit } else { Proof::Command };
@@ -127,20 +147,21 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
         RunKind::Nextest(_) | RunKind::CargoTest(_) => (Proof::Compiled, Some("cargo")),
         _ => return Err("this runner has no reusable whole-command verdict".into()),
     };
-    if !run.needs.is_empty() {
+    if !run.needs.is_empty() || !parent.needs.is_empty() {
         return Err("this target needs preparation with no reusable input evidence".into());
     }
-    let uses_declared = crate::commands::run::ordinary_cache::declared(loaded, target);
+    let uses_declared = crate::commands::run::ordinary_cache::declared(loaded, target)
+        || crate::commands::run::ordinary_cache::declared(loaded, leaf);
     if matches!(proof, Proof::Compiled) && !uses_declared {
         // A warm Cargo build does not reread every source that produced its existing binary.
         return Err("compiled results require declared build and test inputs".into());
     }
-    let environment = environment(loaded, target)?;
+    let environment = environment(loaded, leaf, part.is_none())?;
     let rate = sample_rate()?;
     let results =
         Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
     let repo = fast_gate_git::Repo::open(&loaded.root).map_err(|why| why.cause)?;
-    let settings = format!("{run:?}");
+    let settings = format!("{:?}", (part, run, parent));
     let traced = results.selector(
         &loaded.root,
         &repo.prefix,
@@ -164,7 +185,7 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             .chain(external_runner(run))
             .collect();
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        let declared = Declared::start(loaded, target, cwd, tools, &environment, prior)
+        let declared = Declared::start(loaded, &[target, leaf], cwd, tools, &environment, prior)
             .map_err(|why| why.0)?;
         let lookup =
             results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
@@ -181,6 +202,7 @@ fn prepare(driver: &Driver<'_, '_>, target: &str) -> Result<(Recording, Lookup),
             miss: None,
             declared,
             proof,
+            part: part.map(str::to_owned),
         },
         lookup,
     ))
@@ -194,8 +216,11 @@ fn external_runner(run: &fast_gate_config::Run) -> Option<String> {
 fn environment(
     loaded: &fast_gate_config::Loaded,
     target: &str,
+    standalone: bool,
 ) -> Result<Vec<(OsString, OsString)>, &'static str> {
-    if let Some(declared) = CommandEnvironment::for_target(&loaded.config, target, &loaded.root) {
+    if standalone
+        && let Some(declared) = CommandEnvironment::for_target(&loaded.config, target, &loaded.root)
+    {
         return declared
             .stable()
             .map(|env| {
@@ -304,7 +329,7 @@ impl Recording {
             return Err("the run settings changed during the command".into());
         }
         let inputs = if let Some(declared) = &self.declared {
-            declared.finish(work.loaded, target)?
+            declared.finish(work.loaded)?
         } else {
             self.traced_inputs(work, packet)?
         };
@@ -342,7 +367,8 @@ impl Recording {
         packet: &reports::Packet,
     ) -> Result<Vec<fast_gate_observe::ordinary::InputStamp>, String> {
         if matches!(self.proof, Proof::Junit) {
-            return report::junit(&work.loaded.root, target, packet).map(|stamp| vec![stamp]);
+            return report::junit(&work.loaded.root, target, self.part.as_deref(), packet)
+                .map(|stamp| vec![stamp]);
         }
         if matches!(self.proof, Proof::Command) {
             return Ok(Vec::new());

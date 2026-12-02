@@ -782,10 +782,14 @@ impl Driver<'_, '_> {
     fn settle(&self, batch: &mut Batch, id: JobId, mut result: Settled) -> Result<(), Failure> {
         self.observe_trigger(batch)?;
         if let Some(pending) = batch.cache.remove(&id)
-            && let JobId::Target(name) = &id
             && let Settled::Judged(packet) = &mut result
         {
-            pending.settle(self, name, packet)?;
+            match &id {
+                JobId::Target(name) | JobId::Part { parent: name, .. } => {
+                    pending.settle(self, name, packet)?;
+                }
+                _ => return Err(fault("a prepare job had a target cache record")),
+            }
         }
         let result = batch.retain_report(result);
         let completed = Observation::Finished(result.completion());

@@ -15,24 +15,27 @@ pub(in crate::commands::run) struct Declared {
     search: OsString,
     cwd: PathBuf,
     tools: Vec<String>,
+    targets: Vec<String>,
 }
 
 impl Declared {
     pub(in crate::commands::run) fn start(
         loaded: &Loaded,
-        target: &str,
+        targets: &[&str],
         cwd: &Path,
         tools: Vec<String>,
         environment: &[(OsString, OsString)],
         prior: Vec<InputStamp>,
     ) -> Result<Self, Unkeyable> {
         let search = declared::search(environment);
-        let before = collect(loaded, target, cwd, &tools, &search, prior)?;
+        let targets: Vec<_> = targets.iter().map(|name| (*name).to_owned()).collect();
+        let before = collect(loaded, &targets, cwd, &tools, &search, prior)?;
         Ok(Self {
             before,
             search,
             cwd: cwd.to_owned(),
             tools,
+            targets,
         })
     }
 
@@ -43,11 +46,10 @@ impl Declared {
     pub(in crate::commands::run) fn finish(
         &self,
         loaded: &Loaded,
-        target: &str,
     ) -> Result<Vec<InputStamp>, String> {
         let after = collect(
             loaded,
-            target,
+            &self.targets,
             &self.cwd,
             &self.tools,
             &self.search,
@@ -63,7 +65,7 @@ impl Declared {
 
 fn collect(
     loaded: &Loaded,
-    target: &str,
+    targets: &[String],
     cwd: &Path,
     tools: &[String],
     search: &std::ffi::OsStr,
@@ -71,7 +73,7 @@ fn collect(
 ) -> Result<Vec<InputStamp>, Unkeyable> {
     let until = Instant::now() + CHECK_BUDGET;
     let loaded = loaded.clone();
-    let target = target.to_owned();
+    let targets = targets.to_owned();
     let search = search.to_owned();
     let cwd = cwd.to_owned();
     let tools = tools.to_owned();
@@ -82,7 +84,7 @@ fn collect(
                 root: &loaded.root,
                 cwd: &cwd,
                 compiled: &loaded.compiled,
-                targets: BTreeSet::from([target.as_str()]),
+                targets: targets.iter().map(String::as_str).collect::<BTreeSet<_>>(),
                 tools: &tools,
                 configs: &configs,
                 search: &search,

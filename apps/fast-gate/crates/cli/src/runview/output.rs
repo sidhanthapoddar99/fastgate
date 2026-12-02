@@ -343,7 +343,7 @@ fn target_json(report: &Report, t: &TargetReport, cached: Option<Counts>) -> Val
         doc["parts"] = json!(
             t.parts
                 .iter()
-                .map(|p| part_json(report, t, p))
+                .map(|p| part_json(report, t, p, cached))
                 .collect::<Vec<_>>()
         );
     }
@@ -373,7 +373,12 @@ fn round_to(x: f64, per: f64) -> f64 {
     (x * per).round() / per
 }
 
-fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
+fn part_json(
+    report: &Report,
+    t: &TargetReport,
+    part: &PartReport,
+    cached: Option<Counts>,
+) -> Value {
     if let PartReport::NotRun { name, reason } = part {
         return json!({"name": name, "status": part.status_name(), "cases": null, "reason": reason});
     }
@@ -393,7 +398,7 @@ fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
         .cases
         .iter()
         .filter(|row| row.result.id.0.starts_with(&prefix));
-    let mut cases = Counts::of_rows(rows, *skipped);
+    let mut cases = cached.unwrap_or_else(|| Counts::of_rows(rows, *skipped));
     let unrun = omitted(report, t)
         .filter(|id| id.0.starts_with(&prefix))
         .count();

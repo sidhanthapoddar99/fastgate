@@ -35,7 +35,7 @@ pub(super) fn target(
     else {
         return Ok(None);
     };
-    if !plan.audit && (t.filter.is_some() || t.part.is_some()) {
+    if !plan.audit && (t.filter.is_some() || (t.part.is_some() && !plan.result_cache)) {
         return Ok(None);
     }
     if plan.result_cache {
