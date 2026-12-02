@@ -1,0 +1,668 @@
+use super::start::start_with;
+use super::*;
+use crate::client::Capture;
+use std::io;
+use std::process::{Command, Stdio};
+
+fn run_slice(id: &str) -> RunSlice {
+    let name = name::slice_unit(None, &name::component('r', id));
+    RunSlice {
+        dir: PathBuf::from("/sys/fs/cgroup/x").join(&name),
+        claim: SliceClaim::new(&name, Some(id)).expect("claim"),
+        pin: None,
+        name,
+    }
+}
+
+#[test]
+fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
+    let run = run_slice("20261129-0830-ab");
+    let s = run.target(3);
+    assert_eq!(s.name.len() - run.name.len(), 13);
+    assert!(s.dir.ends_with(Path::new(&run.name).join(&s.name)));
+    let a = s.prefix(Path::new("/m"), &[]).expect("prefix");
+    let b = s.prefix(Path::new("/m"), &[]).expect("prefix");
+    assert_ne!(a, b, "two scopes never share a unit name");
+    let scope = a.iter().find_map(|x| x.strip_prefix("--unit=")).unwrap();
+    assert!(name::is_component(scope, 'w'), "{a:?}");
+    assert!(
+        a.iter()
+            .any(|x| x == "--description=fastgate 20261129-0830-ab/3")
+    );
+    assert_eq!(a.last().unwrap(), &format!("/x/{}/{}", run.name, s.name));
+}
+
+#[test]
+fn a_deep_capture_refuses_by_logical_name_before_recording_or_submitting() {
+    let manager = Path::new("/sys/fs/cgroup/user-manager");
+    let mut dir = manager.to_path_buf();
+    let mut unit = None;
+    for index in 0..19 {
+        let next = name::slice_unit(unit.as_deref(), &name::component('q', &index.to_string()));
+        dir.push(&next);
+        unit = Some(next);
+        if index == 17 {
+            let ready = RunSlice::prepared(
+                "tool_last_level",
+                Some(&dir),
+                || Ok(manager.to_path_buf()),
+                |_| Ok(()),
+            )
+            .expect("the nineteenth level fits");
+            assert_eq!(ready.name.len(), 252);
+            assert!(ready.claim.description().ends_with(" tool_last_level"));
+            let fault = ready.target(0).prefix(Path::new("/m"), &[]).unwrap_err();
+            assert!(fault.contains("tool_last_level/0") && fault.contains("255"));
+        }
+    }
+    let outcome = RunSlice::prepared(
+        "tool_too_deep",
+        Some(&dir),
+        || Ok(manager.to_path_buf()),
+        |_| panic!("an invalid unit must not record any ownership"),
+    );
+    assert!(matches!(
+        outcome,
+        Err(StartFailure::Unsubmitted(why)) if why.contains("tool_too_deep") && why.contains("255")
+    ));
+}
+
+#[test]
+fn a_leased_composite_target_reports_the_highest_peak_of_its_parts() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let lease = dir.path().join("lease.slice");
+    let name = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
+    let run = lease.join(&name);
+    for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
+        let path = run.join(target_unit(&name, suffix));
+        std::fs::create_dir_all(&path).expect("part slice");
+        std::fs::write(path.join("memory.peak"), peak).expect("peak");
+    }
+    assert_eq!(leased_target_peak(&lease, "fixture", 1, 2), Some(50));
+    assert_eq!(leased_target_peak(&lease, "fixture", 1, 0), None);
+}
+
+/// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
+/// target's slice, then `echo ran`.
+fn check(root: &Path, want: &str, marker: &Path) -> std::process::Output {
+    start_with_ack(
+        Command::new("bash")
+            .args([
+                "-c",
+                &check_script(&[], Default::default()).expect("check"),
+                "fastgate-guard",
+            ])
+            .arg(marker)
+            .arg(root)
+            .args([want, "echo", "ran"]),
+    )
+}
+
+fn start_with_ack(command: &mut Command) -> std::process::Output {
+    use std::io::Write;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    let _ = child.stdin.take().expect("pipe").write_all(b"start\n");
+    child.wait_with_output().expect("sh ended")
+}
+
+fn own_cgroup() -> String {
+    std::fs::read_to_string("/proc/self/cgroup")
+        .expect("cgroup")
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .expect("a v2 line")
+        .to_owned()
+}
+
+#[test]
+fn a_child_starts_its_command_only_under_its_slice_with_swap_off() {
+    let dir = tempfile::tempdir().expect("temp");
+    let want = own_cgroup();
+    let parent = Path::new(&want).parent().expect("a parent").to_owned();
+    let limit = dir
+        .path()
+        .join(parent.strip_prefix("/").expect("absolute"))
+        .join("memory.swap.max");
+    std::fs::create_dir_all(limit.parent().expect("folder")).expect("mkdir");
+    let marker = dir.path().join("m");
+    for (value, starts) in [(Some("0\n"), true), (Some("max\n"), false), (None, false)] {
+        let _ = std::fs::remove_file(&limit);
+        if let Some(v) = value {
+            std::fs::write(&limit, v).expect("write");
+        }
+        let _ = std::fs::remove_file(&marker);
+        let out = check(dir.path(), &want, &marker);
+        let ran = String::from_utf8_lossy(&out.stdout).contains("ran");
+        assert_eq!(ran, starts, "{value:?}: {out:?}");
+        assert_eq!(marker.exists(), starts, "{value:?}");
+        if !starts {
+            assert_eq!(out.status.code(), Some(REFUSED_EXIT), "{value:?}");
+        }
+    }
+    std::fs::write(&limit, "0\n").expect("write");
+    let _ = std::fs::remove_file(&marker);
+    let elsewhere = check(dir.path(), "/not/this/one", &marker);
+    assert_eq!(elsewhere.status.code(), Some(REFUSED_EXIT), "{elsewhere:?}");
+    assert!(
+        !marker.exists(),
+        "a child outside its slice never starts its command"
+    );
+}
+
+#[test]
+fn the_check_sets_the_targets_settings_only_after_it_and_for_the_command_alone() {
+    let dir = tempfile::tempdir().expect("temp");
+    let want = own_cgroup();
+    let parent = Path::new(&want).parent().expect("a parent").to_owned();
+    let limit = dir
+        .path()
+        .join(parent.strip_prefix("/").expect("absolute"))
+        .join("memory.swap.max");
+    std::fs::create_dir_all(limit.parent().expect("folder")).expect("mkdir");
+    std::fs::write(&limit, "0\n").expect("write");
+    let marker = dir.path().join("m");
+    let env = [
+        ("SHOWN".to_owned(), "a b\n$c 'd'".to_owned()),
+        ("EMPTY".to_owned(), String::new()),
+        ("n".to_owned(), "0".to_owned()),
+        ("m".to_owned(), "a-target-value".to_owned()),
+    ];
+    let names: Vec<&str> = env.iter().map(|(name, _)| name.as_str()).collect();
+    let out = start_with_ack(
+        Command::new("bash")
+            .args([
+                "-c",
+                &check_script(&names, Default::default()).expect("check"),
+                "fastgate-guard",
+            ])
+            .arg(&marker)
+            .arg(dir.path())
+            .arg(&want)
+            .args([
+                "sh",
+                "-c",
+                "printf '%s|%s|%s' \"$SHOWN\" \"${EMPTY-unset}\" \"${FASTGATE_GUARD_V_0-gone}\"",
+            ])
+            .envs(guard_env(&env)),
+    );
+    assert!(
+        marker.is_file(),
+        "the target could not change the marker path"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "a b\n$c 'd'||gone",
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
+    if std::env::var("FASTGATE_GUARD").as_deref() == Ok("off") {
+        return;
+    }
+    let uid = manager::uid().expect("the UID");
+    let root = Path::new(CGROUP_ROOT);
+    let session = format!("0::/user.slice/user-{uid}.slice/session-123.scope");
+    let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
+    let name = format!("fastgate_login_probe_{}.slice", std::process::id());
+    let claim = SliceClaim::new(&name, None).expect("claim");
+    start_transient(&claim, client::default_deadline()).expect("real StartTransientUnit call");
+    let slice = RunSlice {
+        dir: dir.join(&name),
+        name,
+        claim,
+        pin: None,
+    };
+    let confirmed = slice.confirm(client::default_deadline());
+    slice.stop().expect("stop slice");
+    confirmed.expect("the kernel applied the transient slice's swap limit");
+}
+
+#[test]
+fn a_missing_manager_leaves_no_pending_slice_record() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let record = dir.path().join("scope");
+    let failed = RunSlice::prepared(
+        "fixture",
+        None,
+        || Err("the user manager is unavailable".into()),
+        |claim| std::fs::write(&record, claim.name()).map_err(|e| e.to_string()),
+    );
+    assert!(matches!(failed, Err(StartFailure::Unsubmitted(why)) if why.contains("manager")));
+    assert!(
+        !record.exists(),
+        "an unsubmitted start left an ownership record"
+    );
+}
+
+#[test]
+fn a_slice_client_with_open_stderr_releases_startup_at_the_deadline() {
+    let (mut client, holder) = client::fixture::pipe_holding_client();
+    let result = start_with(
+        &mut client,
+        "fixture.slice",
+        Instant::now() + Duration::from_millis(100),
+    );
+    holder.release();
+    let error = result.expect_err("the helper's open stderr cannot keep the startup lock");
+    let StartFailure::Uncertain(why) = error else {
+        panic!("a submitted client may have created its slice");
+    };
+    assert!(why.contains("deadline elapsed"), "{why}");
+}
+
+fn pending_runner(root: &Path, id: &str) -> RunSlice {
+    let scratch = crate::scratch::Scratch::for_test(root, id);
+    let slice = RunSlice::prepared(id, None, manager::manager_dir, |claim| {
+        scratch.record_slice(claim).map_err(|d| d.cause)
+    })
+    .expect("persist a pending runner slice");
+    scratch.retain_for_recovery();
+    drop(scratch);
+    assert!(root.join(id).join("scope").is_file());
+    slice
+}
+
+struct LiveRunner(RunSlice);
+
+impl LiveRunner {
+    fn create(slice: RunSlice) -> Self {
+        start_transient(&slice.claim, client::default_deadline())
+            .expect("manager accepted the test slice");
+        let mut owned = Self(slice);
+        let (pin, identity) = owned
+            .0
+            .confirm(client::default_deadline())
+            .expect("the test slice became active");
+        owned.0.claim.bind(identity);
+        owned.0.pin = Some(Arc::new(pin));
+        owned
+    }
+}
+
+impl Drop for LiveRunner {
+    fn drop(&mut self) {
+        let _ = self.0.stop();
+    }
+}
+
+fn sweep_runner_claims(root: &Path) {
+    drop(crate::scratch::Scratch::for_test(root, "sweep-fixture"));
+}
+
+fn fixture_name(root: &Path) -> String {
+    format!(
+        "claim-test-{}-{}",
+        std::process::id(),
+        root.file_name().expect("fixture name").to_string_lossy()
+    )
+}
+
+fn counter_cutoff() -> crate::deadline::MonotonicDeadline {
+    crate::deadline::MonotonicDeadline::after(Duration::from_secs(2)).expect("counter cutoff")
+}
+
+#[test]
+fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
+    use std::io::Read;
+
+    let root = tempfile::tempdir().expect("scratch root");
+    let owned = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let pin = owned.0.pin.as_ref().expect("verified group");
+    let unavailable = || Err::<String, io::Error>(rustix::io::Errno::NODEV.into());
+    let error = cgroup::retirement_read(pin, counter_cutoff(), unavailable)
+        .expect_err("linked group is unknown");
+    assert_eq!(
+        error.raw_os_error(),
+        Some(rustix::io::Errno::NODEV.raw_os_error())
+    );
+    let mut count = std::fs::File::open(owned.0.dir.join("pids.current")).expect("live metric");
+    owned.0.stop().expect("retire the verified group");
+    assert!(cgroup::unlinked(pin));
+    let mut number = String::new();
+    {
+        let result = cgroup::retirement_read(pin, counter_cutoff(), || {
+            let error = count
+                .read_to_string(&mut number)
+                .expect_err("retired counter");
+            assert_eq!(
+                error.raw_os_error(),
+                Some(rustix::io::Errno::NODEV.raw_os_error())
+            );
+            Err::<String, _>(error)
+        });
+        assert!(result.expect("the retired group has no counter").is_none());
+    }
+    let unverified = run_slice("unverified");
+    assert!(unverified.target(0).retired().is_err());
+    assert_eq!(owned.0.target(0).retired(), Ok(true));
+}
+
+#[test]
+fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let fixture = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let pin = fixture.0.pin.as_ref().expect("verified group");
+    let deadline = client::default_deadline();
+    let fields = fixture
+        .0
+        .claim
+        .manager_fields(deadline)
+        .expect("manager fields");
+    let id = client::property(&fields, "InvocationID").expect("bound invocation");
+    let events =
+        cgroup::retirement_file(pin, "cgroup.events", counter_cutoff()).expect("live cgroup");
+    assert!(events.is_some_and(|events| events.lines().any(|line| line == "populated 0")));
+    let object = retire_unit::object(id, deadline).expect("invocation-addressed unit");
+    let submitted = retire_unit::retire_object_with(
+        &object,
+        deadline,
+        &|| false,
+        |address, deadline| {
+            // Wrong-activation dispatch fails even though this activation can still be collected.
+            assert!(
+                retire_unit::retire_invocation("f123456789abcdef0123456789abcdef", deadline)
+                    .is_err()
+            );
+            assert!(!cgroup::unlinked(pin));
+            assert_eq!(address, object);
+            retire_unit::KillAttempt::Failed("fixture rejected the old activation".into())
+        },
+        retire_unit::request_stop,
+    )
+    .expect("Stop still submitted for the verified invocation");
+    assert_eq!(
+        submitted.kill_error.expect("recorded Kill failure").stage,
+        RetirementStage::Kill
+    );
+    assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)));
+}
+
+#[test]
+fn failed_start_cleanup_does_not_renew_an_expired_start_budget() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let owned = LiveRunner::create(pending_runner(root.path(), &id));
+    let result = owned.0.stop_until(Instant::now());
+    assert!(matches!(result, Err(why) if why.contains("deadline elapsed")));
+    assert!(owned.0.dir.is_dir(), "the expired start did not call stop");
+    assert!(root.path().join(id).join("scope").is_file(), "claim kept");
+    owned
+        .0
+        .stop()
+        .expect("later retirement has a separate budget");
+}
+
+#[test]
+fn a_runner_sweep_retains_an_absent_claim_and_recovers_the_late_slice() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let root = root.path();
+    let id = fixture_name(root);
+    let pending = pending_runner(root, &id);
+    sweep_runner_claims(root);
+    assert!(
+        root.join(&id).join("scope").is_file(),
+        "a create can still arrive"
+    );
+    let owned = LiveRunner::create(pending);
+    sweep_runner_claims(root);
+    assert!(
+        !root.join(&id).exists(),
+        "the verified recovery cleans scratch"
+    );
+    assert!(
+        !owned.0.dir.exists(),
+        "recovery stopped the claimed late unit"
+    );
+}
+
+#[test]
+fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("scratch root");
+    let root = root.path();
+    let id = fixture_name(root);
+    let pending = pending_runner(root, &id);
+    let foreign = LiveRunner::create(RunSlice {
+        claim: SliceClaim::new(&pending.name, pending.claim.logical()).expect("another owner"),
+        ..pending.clone()
+    });
+    let inode = || {
+        std::fs::metadata(&foreign.0.dir)
+            .expect("other unit remains")
+            .ino()
+    };
+    let before = inode();
+    assert!(matches!(
+        start_transient(&pending.claim, client::default_deadline()),
+        Err(StartFailure::Uncertain(_))
+    ));
+    sweep_runner_claims(root);
+    assert_eq!(inode(), before, "no replacement or stop of the other unit");
+    assert!(
+        root.join(&id).join("scope").is_file(),
+        "unknown ownership stays a claim"
+    );
+    foreign
+        .0
+        .confirm(client::default_deadline())
+        .expect("the other unit still owns its cgroup");
+}
+
+fn stop_fixture_by_name(original: &RunSlice) {
+    let mut stop = manager_command("systemctl");
+    stop.args(["--user", "stop", "--", &original.name]);
+    let (status, _) = client::run(&mut stop, Capture::None, Duration::from_secs(5))
+        .expect("stop the original test slice");
+    assert!(status.success(), "retire original test slice: {status}");
+    assert!(wait(Duration::from_secs(5), || missing(&original.dir)));
+}
+
+fn replace_runner(original: &RunSlice) -> LiveRunner {
+    // The fixture owns both activations and deliberately reuses their name.
+    stop_fixture_by_name(original);
+    LiveRunner::create(RunSlice {
+        claim: SliceClaim::new(&original.name, original.claim.logical())
+            .expect("replacement owner"),
+        ..original.clone()
+    })
+}
+
+struct RunningFixture {
+    slice: LiveRunner,
+    payload: std::process::Child,
+}
+
+impl RunningFixture {
+    fn start(slice: LiveRunner) -> Self {
+        let unit = slice.0.name.trim_end_matches(".slice");
+        let payload = manager_command("systemd-run")
+            .args(["--user", "--scope", "--quiet"])
+            .arg(format!("--unit={unit}_payload.scope"))
+            .arg(format!("--slice={}", slice.0.name))
+            .args(["--", "sleep", "60"])
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the replacement payload");
+        let fixture = Self { slice, payload };
+        let events = fixture.slice.0.dir.join("cgroup.events");
+        assert!(wait(Duration::from_secs(5), || {
+            std::fs::read_to_string(&events)
+                .is_ok_and(|text| text.lines().any(|line| line == "populated 1"))
+        }));
+        fixture
+    }
+
+    fn assert_survives(mut self) {
+        assert!(
+            self.slice.0.dir.exists(),
+            "the replacement slice was stopped"
+        );
+        assert!(
+            self.payload
+                .try_wait()
+                .expect("replacement status")
+                .is_none(),
+            "the replacement payload was signalled"
+        );
+    }
+}
+
+impl Drop for RunningFixture {
+    fn drop(&mut self) {
+        let _ = self.payload.kill();
+        let _ = self.payload.wait();
+    }
+}
+
+fn replace_at_dispatch(
+    original: &RunSlice,
+    object: &str,
+    group: &OwnedFd,
+    replacement: &mut Option<RunningFixture>,
+) -> Result<(), String> {
+    *replacement = Some(RunningFixture::start(replace_runner(original)));
+    stop_object(object, group, client::default_deadline())
+}
+
+#[test]
+fn a_verified_stop_retires_its_populated_slice() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let owned = LiveRunner::create(pending_runner(root.path(), &id));
+    let mut fixture = RunningFixture::start(owned);
+    fixture.slice.0.stop().expect("retire the owned tree");
+    assert!(!fixture.slice.0.dir.exists(), "the original cgroup is gone");
+    assert!(!fixture.payload.wait().expect("payload retired").success());
+}
+
+#[test]
+fn retiring_one_target_invocation_leaves_its_sibling_running() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let run = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let deadline = client::default_deadline();
+    let fixture = |index| {
+        let slice = run.0.target(index);
+        slice
+            .prepare(Some(deadline))
+            .expect("bind target invocation");
+        let owned = slice
+            .activation
+            .get()
+            .expect("prepared")
+            .as_ref()
+            .expect("bound");
+        let producer = RunningFixture::start(LiveRunner(owned.clone()));
+        (slice, producer)
+    };
+    let (first, mut producer) = fixture(0);
+    let (_, sibling) = fixture(1);
+    assert!(first.kill_until(deadline).expect("signal first target"));
+    assert!(
+        !producer
+            .payload
+            .wait()
+            .expect("reap first producer")
+            .success()
+    );
+    assert!(wait(Duration::from_secs(5), || first.retired() == Ok(true)));
+    sibling.assert_survives();
+}
+
+#[test]
+fn normal_runner_shutdown_leaves_a_replacement_at_the_same_name_intact() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let owned = LiveRunner::create(pending_runner(root.path(), &id));
+    let mut replacement = None;
+    owned
+        .0
+        .stop_with(client::default_deadline(), |object, group| {
+            replace_at_dispatch(&owned.0, object, group, &mut replacement)
+        })
+        .expect("the original cgroup retired");
+    replacement
+        .expect("replaced after observing ownership")
+        .assert_survives();
+}
+
+#[test]
+fn recovering_a_pending_runner_leaves_a_replacement_at_the_same_name_intact() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let pending = pending_runner(root.path(), &id);
+    let owned = LiveRunner::create(pending);
+    let record = std::fs::read_to_string(root.path().join(&id).join("scope")).expect("claim");
+    let (_, claim) = record.split_once('\n').expect("boot-stamped claim");
+    let mut replacement = None;
+    recover_with(&id, claim, client::default_deadline(), |object, group| {
+        replace_at_dispatch(&owned.0, object, group, &mut replacement)
+    })
+    .expect("the original cgroup retired");
+    replacement
+        .expect("replaced after observing ownership")
+        .assert_survives();
+}
+
+#[test]
+fn a_pending_claim_cannot_pin_a_replacement_after_the_manager_read() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let pending = pending_runner(root.path(), &id);
+    let owned = LiveRunner::create(pending.clone());
+    let reading = pending
+        .claim
+        .manager_fields(client::default_deadline())
+        .expect("the initial cgroup");
+    let replacement = replace_runner(&owned.0);
+    assert!(matches!(
+        pending.claim.pin(&pending.dir, &reading, client::default_deadline()),
+        Err(fault) if fault.why.contains("changed before pinning")
+    ));
+    replacement
+        .0
+        .confirm(client::default_deadline())
+        .expect("the replacement stayed active");
+}
+
+#[test]
+fn a_legacy_scope_record_needs_proof_of_retirement_and_grants_no_signal_authority() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let root = root.path();
+    let id = fixture_name(root);
+    let owned = LiveRunner::create(pending_runner(root, &id));
+    let scope = root.join(&id).join("scope");
+
+    // A format-old writer left only the name. Same-boot ownership is unprovable.
+    crate::scratch::record(&root.join(&id), "scope", owned.0.name.as_bytes())
+        .expect("legacy scope");
+    sweep_runner_claims(root);
+    assert!(scope.is_file(), "keep the ambiguous legacy record");
+    owned
+        .0
+        .confirm(client::default_deadline())
+        .expect("a name alone granted no authority");
+
+    // A different boot proves the original activation is gone, even if its name is reused.
+    let old_boot = format!(
+        "boot 00000000-0000-0000-0000-000000000000\n{}",
+        owned.0.name
+    );
+    std::fs::write(scope, old_boot).expect("old boot record");
+    sweep_runner_claims(root);
+    assert!(
+        !root.join(&id).exists(),
+        "retired legacy scratch is removed"
+    );
+    owned
+        .0
+        .confirm(client::default_deadline())
+        .expect("an old record cannot stop a current unit");
+}

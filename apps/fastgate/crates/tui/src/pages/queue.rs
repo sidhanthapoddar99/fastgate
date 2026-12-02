@@ -1,0 +1,258 @@
+//! Live queue: each lease with its grant and use, each ticket with its ask, place and reason.
+
+use crate::app::App;
+use crate::fmt::{self, UNKNOWN};
+use crate::theme::Theme;
+use crate::widgets::{self, card, cell};
+use fastgate_status::{QueueView, Running, Waiting};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Cell, Row};
+
+/// The runs and the waiting runs the filter keeps, in the order both pages list them.
+pub fn lists(app: &App) -> (Vec<&Running>, Vec<&Waiting>) {
+    let Some(q) = app.status.as_ref().and_then(|s| s.queue.read()) else {
+        return (Vec::new(), Vec::new());
+    };
+    (
+        q.running.iter().filter(|r| app.shows(&r.project)).collect(),
+        q.waiting.iter().filter(|w| app.shows(&w.project)).collect(),
+    )
+}
+
+pub fn rows(app: &App) -> usize {
+    let (running, waiting) = lists(app);
+    running.len() + waiting.len()
+}
+
+/// Two lines about the selected row, which the table has no room for: a waiting run's whole
+/// reason, or a run's ID, process and folder.
+pub fn detail(app: &App) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let (running, waiting) = lists(app);
+    let at = app.selected();
+    if let Some(r) = running.get(at) {
+        let mut first = format!(
+            "run {} · pid {} · {} at {} priority",
+            r.run, r.pid, r.class, r.priority
+        );
+        if !r.holder_alive {
+            first.push_str(" · the process that asked for it has ended");
+        }
+        if r.claim {
+            first.push_str(" · a claim: the run it is part of counts its use");
+        }
+        if let Some(parent) = &r.parent_project {
+            first.push_str(&format!(" · inside {parent}'s run"));
+        }
+        let second = match &r.note {
+            Some(note) => format!("{} · {note}", r.worktree.display()),
+            None => r.worktree.display().to_string(),
+        };
+        return vec![
+            Line::styled(first, t.s_dim()),
+            Line::styled(second, t.s_faint()),
+        ];
+    }
+    let Some(w) = waiting.get(at.saturating_sub(running.len())) else {
+        return Vec::new();
+    };
+    let eta = w
+        .estimate_ms
+        .map(|e| format!("; about {} more", fmt::duration(e)))
+        .unwrap_or_default();
+    vec![
+        Line::styled(format!("waits: {}{eta}", w.why), t.s(t.warn())),
+        Line::styled(
+            format!("run {} · {}", w.run, w.worktree.display()),
+            t.s_faint(),
+        ),
+    ]
+}
+
+/// The table area and, below it, room for [`detail`].
+pub fn split(area: Rect) -> (Rect, Rect) {
+    let [table, _, detail] = Layout::vertical([
+        Constraint::Min(3),
+        Constraint::Length(1),
+        Constraint::Length(2),
+    ])
+    .areas(area);
+    (table, detail)
+}
+
+pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+    let Some(s) = &app.status else { return };
+    let t = &app.theme;
+    let clock = fmt::clock_note(s.queue.read().map(|q| &q.clock), app.now_ms);
+    let inner = card(f, area, &format!("Queue{clock}"), t);
+    let Some(q) = widgets::part(f, inner, &s.queue, t) else {
+        return;
+    };
+    let [head, body] = Layout::vertical([Constraint::Length(4), Constraint::Min(0)]).areas(inner);
+    widgets::text(f, head, budget(q, app));
+    let (running, waiting) = lists(app);
+    if running.is_empty() && waiting.is_empty() {
+        widgets::text(
+            f,
+            body,
+            vec![Line::styled("nothing runs or waits", t.s_dim())],
+        );
+        return;
+    }
+    let mut rows: Vec<Row> = running.iter().map(|r| running_row(r, app)).collect();
+    rows.extend(waiting.iter().map(|w| waiting_row(w, app)));
+    let (table, below) = split(body);
+    widgets::table(
+        f,
+        table,
+        &[
+            "",
+            "project",
+            "target",
+            "grant / ask",
+            "use now",
+            "time",
+            "waits for",
+        ],
+        &[
+            Constraint::Length(7),
+            Constraint::Max(24),
+            Constraint::Max(11),
+            Constraint::Length(19),
+            Constraint::Length(17),
+            Constraint::Length(6),
+            Constraint::Length(9),
+        ],
+        rows,
+        Some(app.selected()),
+        t,
+    );
+    widgets::text(f, below, detail(app));
+}
+
+fn running_row(r: &Running, app: &App) -> Row<'static> {
+    let t = &app.theme;
+    let using = match (r.cpu_threads, r.memory_now) {
+        (None, None) => UNKNOWN.to_owned(),
+        (cpu, memory) => format!(
+            "{} thr · {}",
+            fmt::known(cpu, fmt::threads),
+            fmt::known(memory, fmt::bytes)
+        ),
+    };
+    Row::new(vec![
+        run_mark(r, t),
+        Cell::from(r.project.clone()),
+        Cell::from(r.target.clone()),
+        Cell::from(format!("{} thr · {}", r.threads, fmt::bytes(r.memory))),
+        cell(using, t),
+        Cell::from(fmt::duration(r.running_ms)),
+        Cell::from(""),
+    ])
+}
+
+/// A running row's mark: green while the process that holds its lease lives. Once that process
+/// has ended the lease is stale but still holds its grant, so it is marked as a warning. A claim,
+/// such as on a run's outputs, is part of a run and holds nothing of its own, so it is dim.
+pub fn run_mark(r: &Running, t: &Theme) -> Cell<'static> {
+    if !r.holder_alive {
+        Cell::from(Span::styled("◌ stale", t.s(t.warn())))
+    } else if r.claim {
+        Cell::from(Span::styled("◇ claim", t.s_dim()))
+    } else {
+        Cell::from(Span::styled("● run", t.s(t.ok())))
+    }
+}
+
+fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {
+    let t = &app.theme;
+    let place = if w.place > 0 {
+        format!("○ {}.", w.place)
+    } else {
+        "○ –".into()
+    };
+    let threads = if w.threads_min == w.threads_max {
+        w.threads_min.to_string()
+    } else {
+        format!("{}-{}", w.threads_min, w.threads_max)
+    };
+    Row::new(vec![
+        Cell::from(Span::styled(place, t.s(t.warn()))),
+        Cell::from(w.project.clone()),
+        Cell::from(w.target.clone()),
+        Cell::from(format!("{threads} thr · {}", fmt::bytes(w.memory))),
+        Cell::from(""),
+        Cell::from(fmt::duration(w.waited_ms)),
+        Cell::from(Span::styled(
+            w.kind.clone().unwrap_or_else(|| "its turn".into()),
+            t.s(t.warn()),
+        )),
+    ])
+}
+
+/// The budget, the reserve, the floor and what is held.
+fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let b = &q.budget;
+    // As admission counts them: a run inside a live parent's grant is held by that grant.
+    let charged = || q.running.iter().filter(|r| r.charged);
+    let granted: u32 = charged().map(|r| r.threads).sum();
+    let memory: u64 = charged().map(|r| r.memory).sum();
+    let claims = q.running.len() - q.runs();
+    let claimed = match claims {
+        0 => String::new(),
+        n => format!(
+            " and {}",
+            fmt::count(u32::try_from(n).unwrap_or(u32::MAX), "claim")
+        ),
+    };
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("budget  ", t.s_dim()),
+            Span::styled(
+                format!(
+                    "{granted} of {} threads and {} of {} granted · {} running{claimed} · {} waiting",
+                    b.threads,
+                    fmt::bytes(memory),
+                    fmt::bytes(b.memory),
+                    q.runs(),
+                    q.waiting.len()
+                ),
+                t.s_text(),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("reserve ", t.s_dim()),
+            Span::styled(
+                format!(
+                    "{} threads and {} kept free · floor {} · edit lane {} threads and {} · {}",
+                    b.reserve_threads,
+                    fmt::bytes(b.reserve_memory),
+                    fmt::bytes(b.floor),
+                    b.lane_threads,
+                    fmt::bytes(b.lane_memory),
+                    q.containment
+                ),
+                t.s_dim(),
+            ),
+        ]),
+    ];
+    let mut notes: Vec<String> = q
+        .held_projects
+        .iter()
+        .map(|p| format!("project {p} is held"))
+        .collect();
+    notes.extend(q.held_runs.iter().map(|r| format!("run {r} is held")));
+    notes.extend(
+        q.damaged
+            .iter()
+            .map(|d| format!("run {} cannot be read: {}", d.run, d.why)),
+    );
+    notes.extend(q.memory_start_block.clone());
+    if !notes.is_empty() {
+        lines.push(Line::styled(notes.join(" · "), t.s(t.warn())));
+    }
+    lines
+}

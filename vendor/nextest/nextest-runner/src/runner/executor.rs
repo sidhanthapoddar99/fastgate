@@ -444,7 +444,7 @@ impl<'a> ExecutorContext<'a> {
                 });
                 (result, output)
             }
-            Err(fast_gate_process::process::capture::Failed::Timeout(_)) => (
+            Err(fastgate_process::process::capture::Failed::Timeout(_)) => (
                 ExecutionResult::Timeout {
                     result: SlowTimeoutResult::Fail,
                 },

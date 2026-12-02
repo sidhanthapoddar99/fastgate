@@ -42,7 +42,7 @@ fg_queue_pin() {
   [[ "$version-$commit" == "$key" && $digest =~ ^[0-9a-f]{64}$ && -z $extra ]] || return 1
   observed=$(sha256sum -- "$directory/binary") || return 1
   [[ ${observed%% *} == "$digest" ]] || return 1
-  [[ $(timeout 5s "$directory/binary" --version) == "fast-gate $version" ]] || return 1
+  [[ $(timeout 5s "$directory/binary" --version) == "fastgate $version" ]] || return 1
   FG_QUEUE_BINARY="$directory/binary"
   FG_QUEUE_PIN_COMMIT="$commit"
 }

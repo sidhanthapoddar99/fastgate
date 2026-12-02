@@ -1,9 +1,9 @@
 //! Exercise the installed typecheck command on the same disposable fixture as the engine.
 
 use super::{Case, Key, keys};
-use fast_gate_lint::Finding;
-use fast_gate_parity::studio::{isolated, isolated_fast_gate};
-use fast_gate_parity::{reference, scratch::Scratch};
+use fastgate_lint::Finding;
+use fastgate_parity::studio::{isolated, isolated_fastgate};
+use fastgate_parity::{reference, scratch::Scratch};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -21,10 +21,10 @@ impl Check {
             "use an absolute typecheck binary path"
         );
         let home = tempfile::tempdir().expect("private typecheck fixture home");
-        let settings = home.path().join("fast-gate");
-        fs::create_dir(&settings).expect("private fast-gate settings");
+        let settings = home.path().join("fastgate");
+        fs::create_dir(&settings).expect("private fastgate settings");
         fs::write(
-            settings.join("config.toml"),
+            settings.join("fastgate.toml"),
             "[reserve]\ndisk-floor = '40GiB'\n",
         )
         .expect("fixture reserve for the account queue");
@@ -57,14 +57,14 @@ impl Check {
         let base = git(root, home.path(), &["rev-parse", "HEAD"])
             .trim()
             .to_owned();
-        fs::write(root.join("fast-gate.toml"), config(case)).expect("write typecheck unit");
-        git(root, home.path(), &["add", "--", "fast-gate.toml"]);
+        fs::write(root.join("fastgate.toml"), config(case)).expect("write typecheck unit");
+        git(root, home.path(), &["add", "--", "fastgate.toml"]);
         commit(root, home.path(), "configure the typecheck");
         Some(Self { bin, home, base })
     }
 
     pub(super) fn agrees(&self, case: &Case, root: &Path, want: &[Key]) {
-        let mut command = isolated_fast_gate(
+        let mut command = isolated_fastgate(
             self.bin.to_str().expect("UTF-8 binary path"),
             self.home.path(),
         );
@@ -75,7 +75,7 @@ impl Check {
         }
         command
             .current_dir(root)
-            .env("FASTGATE_HOME", self.home.path().join("fast-gate"))
+            .env("FASTGATE_HOME", self.home.path().join("fastgate"))
             .args([
                 "typecheck",
                 "--changed",
@@ -157,7 +157,7 @@ fn commit(root: &Path, home: &Path, summary: &str) {
         home,
         &[
             "-c",
-            "user.name=Fast-gate fixture",
+            "user.name=Fastgate fixture",
             "-c",
             "user.email=fixture@example.invalid",
             "commit",

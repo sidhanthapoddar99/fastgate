@@ -16,8 +16,8 @@ exclude.workspace = true
 # directory.
 
 [dependencies]
-fast-gate-diag = { path = "../../../apps/fast-gate/crates/diag" }
-fast-gate-process = { path = "../../../apps/fast-gate/crates/process" }
+fastgate-diag = { path = "../../../apps/fastgate/crates/diag" }
+fastgate-process = { path = "../../../apps/fastgate/crates/process" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "io-util", "fs", "process"] }
 camino = { workspace = true, features = ["serde1"] }
 

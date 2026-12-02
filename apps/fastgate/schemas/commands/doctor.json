@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate doctor --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "properties": {
+        "io": {
+          "type": "object",
+          "required": [
+            "source",
+            "reason",
+            "proposal",
+            "applied"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "enum": [
+                "io.stat",
+                "getrusage"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "applied": {
+              "type": "boolean"
+            },
+            "proposal": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "path",
+                "content",
+                "reload",
+                "takes_effect"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "reload": {
+                  "type": "string"
+                },
+                "takes_effect": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "disk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "filesystems",
+            "holders",
+            "unknown"
+          ],
+          "properties": {
+            "filesystems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "filesystem_device",
+                  "total",
+                  "available",
+                  "floor"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "filesystem_device": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "available": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "floor": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "holders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "path",
+                  "allocated_bytes"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "allocated_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "unknown": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "ram_builds": {
+          "type": "object",
+          "required": [
+            "configured_bytes",
+            "effective_bytes",
+            "budget_source",
+            "occupied_bytes",
+            "checkouts",
+            "retained_per_checkout_bytes",
+            "active_grant_bytes",
+            "proposed_bytes",
+            "mode",
+            "requested_checkouts",
+            "proposed_checkouts",
+            "config",
+            "source",
+            "note"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "configured_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "effective_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "budget_source": {
+              "enum": [
+                "machine default",
+                "fastgate.toml",
+                null
+              ]
+            },
+            "occupied_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "checkouts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "checkout",
+                  "retained_bytes",
+                  "reserved_growth_bytes"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "checkout": {
+                    "type": "string"
+                  },
+                  "retained_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reserved_growth_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "retained_per_checkout_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "active_grant_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "proposed_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "mode": {
+              "enum": [
+                "disk",
+                "automatic",
+                "configured"
+              ]
+            },
+            "requested_checkouts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "proposed_checkouts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "config": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "io",
+          "ram_builds",
+          "disk"
+        ]
+      }
+    }
+  ]
+}

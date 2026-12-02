@@ -1,0 +1,692 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate run --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "next_action": { "$ref": "#/$defs/next_action" },
+        "root": {
+          "type": "string",
+          "description": "The project root."
+        },
+        "run_id": {
+          "type": "string",
+          "description": "This run's ID; its logs and reports are under run_dir."
+        },
+        "run_dir": {
+          "type": "string"
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The merge base, with --changed."
+        },
+        "no_work": {
+          "enum": ["every_change_ignored", null],
+          "description": "Verified reason an empty run passed, when there was one."
+        },
+        "stopped": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/stopped" }
+          ],
+          "description": "First failure, neighbourhood results and the selection left unrun."
+        },
+        "queue": {
+          "type": "string",
+          "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."
+        },
+        "handoff_waits": {
+          "type": "object",
+          "description": "Successful handoff retries by exact queue job ID. The time ends when the exec gate opens.",
+          "additionalProperties": { "$ref": "envelope.json#/$defs/handoff_wait" }
+        },
+        "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many test processes ran at once."
+        },
+        "machine": {
+          "type": "object",
+          "required": [
+            "load_max",
+            "over_full"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "load_max": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "The highest one-minute load average per CPU seen."
+            },
+            "over_full": {
+              "type": "boolean",
+              "description": "The machine was over-full at some point, so a case over budget is unjudged."
+            }
+          }
+        },
+        "publication": {
+          "type": "object",
+          "required": ["status", "target", "part"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "const": "incomplete" },
+            "target": { "type": "string" },
+            "part": { "type": ["string", "null"] }
+          },
+          "description": "The ready job whose queue ticket could not be published."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          }
+        },
+        "warm_tool": { "$ref": "envelope.json#/$defs/warm-tool" },
+        "cache": {
+          "description": "Reuse decision for each selected target.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "decision", "why"],
+            "additionalProperties": false,
+            "properties": {
+              "target": { "type": "string" },
+              "decision": { "enum": ["bypassed", "unkeyable", "hit", "miss"] },
+              "why": { "type": "string" }
+            }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "passed",
+              "wall_ms",
+              "log"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "wall_ms": {
+                "type": "number",
+                "minimum": 0
+              },
+              "log": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "left_out": {
+          "type": "array",
+          "description": "Targets selection left out, each with why.",
+          "items": {
+            "type": "object",
+            "required": [
+              "target",
+              "why"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "cases": {
+          "$ref": "#/$defs/counts"
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/failure"
+          },
+          "description": "Every case that did not pass, repeated causes collapsed."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The text output cut failures at --max-output lines; the logs hold the rest."
+        },
+        "effective_width": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "The cores the run kept busy on average: its targets' cpu_ms, from each target's cgroup cpu.stat, over the run's elapsed time, to one decimal. Compare it with width. null when a target that ran had no cgroup to measure it, never 0."
+        },
+        "waiting_share": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The targets' waiting_ms over their summed wall_ms, to two decimals: at least this share of the time no process of a target used a CPU. null when a target that ran had no cgroup to measure it, never 0."
+        },
+        "log": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["path", "report"],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "run.log: the readable progress and results, written as they happened."
+                },
+                "report": {
+                  "type": "string",
+                  "description": "report.json: this document."
+                }
+              }
+            }
+          ],
+          "description": "The run's log and report, or null when the log is off or could not be kept."
+        },
+        "estimate": {
+          "type": "object",
+          "required": ["targets", "cases", "time_ms", "finish_ms", "queue"],
+          "additionalProperties": false,
+          "properties": {
+            "targets": { "type": "integer", "minimum": 0 },
+            "cases": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "The cases the targets' newest full runs judged."
+            },
+            "time_ms": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "The work's time: the slowest lane of the targets' medians."
+            },
+            "finish_ms": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "Any queue wait, then the work."
+            },
+            "queue": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/queue_wait" }]
+            }
+          },
+          "description": "What the run expected when it started, from the store and the queue. A null number was unknown, never 0."
+        }
+      },
+      "if": {
+        "required": [
+          "targets"
+        ]
+      },
+      "then": {
+        "required": [
+          "root",
+          "run_id",
+          "run_dir",
+          "base",
+          "queue",
+          "width",
+          "machine",
+          "targets",
+          "cache",
+          "steps",
+          "left_out",
+          "cases",
+          "failures",
+          "truncated"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "queue_wait": {
+      "type": "object",
+      "description": "Where the run waited in the machine queue.",
+      "required": ["place", "waiting", "threads", "memory", "why", "start_ms", "starts_in_ms", "holders"],
+      "additionalProperties": false,
+      "properties": {
+        "place": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From 1 among the runs not held; 0 for a held run or one that starts at its next check."
+        },
+        "waiting": { "type": "integer", "minimum": 0 },
+        "threads": { "type": "integer", "minimum": 0 },
+        "memory": { "type": "integer", "minimum": 0 },
+        "why": { "type": "string" },
+        "start_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The queue's estimate when it was read, from the running leases' typical times."
+        },
+        "starts_in_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The estimate less the time since it was read."
+        },
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["project", "target", "threads", "memory", "running_ms", "usual_ms"],
+            "additionalProperties": false,
+            "properties": {
+              "project": { "type": "string" },
+              "target": { "type": "string" },
+              "threads": { "type": "integer", "minimum": 0 },
+              "memory": { "type": "integer", "minimum": 0 },
+              "running_ms": { "type": "integer", "minimum": 0 },
+              "usual_ms": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "stopped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "first_case", "neighbourhood", "not_run", "untouched_targets", "rerun"],
+      "properties": {
+        "target": { "type": "string" },
+        "first_case": { "type": ["string", "null"] },
+        "neighbourhood": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["case", "status"],
+            "properties": {
+              "case": { "type": "string" },
+              "status": { "enum": ["passed", "failed", "not_run", "unjudged"] }
+            }
+          }
+        },
+        "not_run": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Known selected cases left unrun in the stopped target. If that target could not be inventoried, this is null."
+        },
+        "stopped_targets": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Targets that started and were stopped before a verified result. Their case counts are unknown."
+        },
+        "untouched_targets": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Selected targets never started. Their case counts are unknown."
+        },
+        "untouched_parts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Selected parts of the stopping target that never started. Their case counts are unknown."
+        },
+        "rerun": { "type": ["string", "null"] }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "selected",
+        "passed",
+        "failed",
+        "not_run",
+        "unjudged",
+        "skipped"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "selected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_run": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unjudged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "missing_state": {
+      "enum": ["blocked", "not_started", "expired_before_exec", "fail_fast_before_exec", "fail_fast_after_exec", "stopped", "unjudged"]
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "name",
+        "status",
+        "tool",
+        "wall_ms",
+        "peak_bytes",
+        "peak_scope",
+        "write_bytes",
+        "write_source",
+        "write_reason",
+        "build_placement",
+        "build_placement_reason",
+        "log",
+        "cases"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "no_tests"
+          ],
+          "description": "passed, failed, not_run (a case or the target could not run or be judged; exits 3) or no_tests (the runner found no case; exits 1)."
+        },
+        "state": { "$ref": "#/$defs/missing_state" },
+        "blocked_by": { "type": "string" },
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The runner's tool and version, such as `cargo-nextest 0.9.152`."
+        },
+        "wall_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "peak_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The peak memory of the target's whole process tree, from its cgroup slice."
+        },
+        "peak_scope": {
+          "enum": [
+            "cgroup slice",
+            "none"
+          ],
+          "description": "What the peak covers; `none` when no cgroup measured it."
+        },
+        "write_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The target's kernel write charge, or null when it could not be measured."
+        },
+        "write_source": {
+          "enum": [
+            "io.stat",
+            "getrusage",
+            "unknown"
+          ],
+          "description": "The kernel counter that supplied the charge."
+        },
+        "write_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the charge is unknown, or null when measured."
+        },
+        "build_placement": {
+          "enum": ["disk", "ram", "ram-build-dir", "mixed", null],
+          "description": "Where the target kept its native build outputs."
+        },
+        "build_seed": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "build_placement_reason": {
+          "type": ["string", "null"],
+          "description": "Why the outputs used disk or the split build directory."
+        },
+        "log": {
+          "type": ["string", "null"],
+          "description": "The target's full output."
+        },
+        "cases": {
+          "oneOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }]
+        },
+        "cpu_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The CPU time the target's processes used, every core summed, from its cgroup's cpu.stat; null when no cgroup measured it."
+        },
+        "waiting_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "At least this long no process of the target used a CPU, from its cgroup's cpu.stat read every 100 ms; null when no cgroup measured it."
+        },
+        "effective_width": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "The cores the target kept busy on average: cpu_ms over wall_ms, to one decimal; null when no cgroup measured it or it had no wall time."
+        },
+        "waiting_share": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "waiting_ms over wall_ms, to two decimals; null when no cgroup measured it or it had no wall time."
+        },
+        "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
+        "parts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/part" }
+        }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["name", "status", "cases"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "status": { "enum": ["passed", "failed", "not_run", "no_tests", "filtered", "stopped", "unjudged"] },
+        "reason": { "enum": ["case_failure", "build_failure", "could_not_run"] },
+        "state": { "$ref": "#/$defs/missing_state" },
+        "blocked_by": { "type": "string" },
+        "cases": {
+          "oneOf": [
+            { "$ref": "#/$defs/counts" },
+            { "type": "null" }
+          ]
+        },
+        "tool": { "type": ["string", "null"] },
+        "log": { "type": "string" },
+        "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
+        "wall_ms": { "type": "number", "minimum": 0 }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["state", "reason", "targets", "elapsed_ms", "first_failure"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["green", "red", "could_not_run", "no_work"] },
+        "reason": { "type": "string" },
+        "targets": {
+          "type": "object",
+          "required": ["selected", "passed", "failed", "cached", "not_run", "no_tests"],
+          "additionalProperties": false,
+          "properties": {
+            "selected": { "type": "integer", "minimum": 0 },
+            "passed": { "type": "integer", "minimum": 0 },
+            "failed": { "type": "integer", "minimum": 0 },
+            "cached": { "type": "integer", "minimum": 0 },
+            "not_run": { "type": "integer", "minimum": 0 },
+            "no_tests": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "first_failure": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/failure" }] }
+      }
+    },
+    "next_action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "location"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "fix" },
+            "location": { "type": "string" },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "command"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "rerun" },
+            "command": { "type": "string" },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "wait" },
+            "reason": { "type": "string" },
+            "estimate_ms": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "reason", "command"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "setup" },
+            "reason": { "type": "string" },
+            "command": { "type": "string" },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "failure": {
+      "type": "object",
+      "required": [
+        "target",
+        "case",
+        "status",
+        "why",
+        "duration_ms",
+        "location",
+        "cause",
+        "cause_cut",
+        "same_cause",
+        "same_cause_count",
+        "rerun",
+        "log"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "case": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "failed",
+            "not_run",
+            "unjudged"
+          ]
+        },
+        "why": {
+          "enum": [
+            "failed",
+            "timed_out",
+            "over_budget",
+            "no_result",
+            "no_time",
+            null
+          ]
+        },
+        "duration_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "file:line:column of the panic or assertion."
+        },
+        "cause": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The first lines of the cause."
+        },
+        "cause_cut": {
+          "type": "boolean",
+          "description": "Lines or characters of the cause were left out; the log holds them."
+        },
+        "same_cause": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Other cases of the target that failed with the same cause."
+        },
+        "same_cause_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many other cases failed the same way; same_cause lists at most 20."
+        },
+        "rerun": {
+          "type": "string",
+          "description": "The command that reruns only this case."
+        },
+        "log": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,94 @@
+//! Advisory file locks, through std's `File::lock`, which is `flock` on Linux. The kernel frees a
+//! lock when its holder dies, so a killed run never leaves a server locked.
+//!
+//! A run holds a server's lock shared while it uses the server; start, stop and garbage collection
+//! take it exclusively, so a server is never stopped under a run.
+
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Shared,
+    Exclusive,
+}
+
+/// A held lock. Dropping it releases the lock.
+#[derive(Debug)]
+pub struct Held {
+    _file: File,
+}
+
+fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+}
+
+/// Per-user admission shared by every fastgate home, checkout and process on this machine.
+pub(crate) fn admission_dir() -> io::Result<PathBuf> {
+    let uid = rustix::process::geteuid().as_raw();
+    let path = PathBuf::from(format!("/tmp/fast-gate-db-admission-{uid}"));
+    match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let stat = std::fs::symlink_metadata(&path)?;
+    if !stat.is_dir() || stat.uid() != uid || stat.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "the database admission directory is not private",
+        ));
+    }
+    Ok(path)
+}
+
+/// Wait for the lock at `path`, creating the file when absent.
+pub fn acquire(path: &Path, mode: Mode) -> io::Result<Held> {
+    let file = open(path)?;
+    match mode {
+        Mode::Shared => file.lock_shared()?,
+        Mode::Exclusive => file.lock()?,
+    }
+    Ok(Held { _file: file })
+}
+
+/// Take the lock at `path` only if no one holds it in a conflicting mode.
+pub fn try_acquire(path: &Path, mode: Mode) -> io::Result<Option<Held>> {
+    let file = open(path)?;
+    let got = match mode {
+        Mode::Shared => file.try_lock_shared(),
+        Mode::Exclusive => file.try_lock(),
+    };
+    match got {
+        Ok(()) => Ok(Some(Held { _file: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_holders_share_and_exclude_an_exclusive_one() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("lock");
+        let a = acquire(&path, Mode::Shared).expect("shared");
+        let b = try_acquire(&path, Mode::Shared).expect("try");
+        assert!(b.is_some(), "two shared holders");
+        assert!(try_acquire(&path, Mode::Exclusive).expect("try").is_none());
+        drop((a, b));
+        let x = try_acquire(&path, Mode::Exclusive).expect("try");
+        assert!(x.is_some(), "free once both left");
+        assert!(try_acquire(&path, Mode::Shared).expect("try").is_none());
+    }
+}

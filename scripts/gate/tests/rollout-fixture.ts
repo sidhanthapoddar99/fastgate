@@ -102,7 +102,7 @@ async function createFixture() {
         "$@" > "$output" 2>&1 || rc=$?
         if [[ $FG_PIN_SCENARIO == gate-retired ]]; then
           jq -n --arg run "$run" --arg output "$output" \
-            --arg cause 'cap: check \`fast-gate queue exec --memory\`' \
+            --arg cause 'cap: check \`fastgate queue exec --memory\`' \
             '{exit_code:3,diagnostics:[{rendered:$cause}],exec:{run:$run,ended:"retired",exit_code:null,output:$output}}'
           exit 3
         fi

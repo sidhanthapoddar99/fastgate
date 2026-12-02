@@ -42,13 +42,13 @@ cargo=$(cd "$CTL_ROOT" && mise which cargo) ||
 mkdir -- "$scratch/source"
 git archive --format=tar "$commit" | tar -xf - -C "$scratch/source"
 (
-  cd "$scratch/source/apps/fast-gate"
+  cd "$scratch/source/apps/fastgate"
   env -u RUSTUP_TOOLCHAIN -u RUSTC -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
     -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS PATH="${cargo%/*}:$PATH" "$cargo" build \
-    --locked --offline --release --package fast-gate --bin fast-gate --target-dir "$scratch/target"
+    --locked --offline --release --package fastgate --bin fastgate --target-dir "$scratch/target"
 )
-binary="$scratch/target/release/fast-gate"
-[[ $(timeout 5s "$binary" --version) == "fast-gate $version" ]] ||
+binary="$scratch/target/release/fastgate"
+[[ $(timeout 5s "$binary" --version) == "fastgate $version" ]] ||
   fg_queue_unavailable "the built CLI version differs from the landed manifest"
 incoming=$(mktemp -d "$FG_QUEUE_STATE/pins/.stage-XXXXXXXX")
 install -m 0500 -- "$binary" "$incoming/binary"

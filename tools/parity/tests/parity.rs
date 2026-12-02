@@ -1,10 +1,10 @@
 //! Checks 1 to 3 against Studio's own selection: every tracked file, a path per case arm, and the
-//! history of main. Each fails on any target Studio selects that fast-gate does not, and on any
+//! history of main. Each fails on any target Studio selects that fastgate does not, and on any
 //! extra target without an accepted explanation. Each writes its report to target/parity/<check>.md.
 
-use fast_gate_parity::compare::{Case, case, compare, compare_with_workers};
-use fast_gate_parity::studio::Studio;
-use fast_gate_parity::{arms, oracle, side};
+use fastgate_parity::compare::{Case, case, compare, compare_with_workers};
+use fastgate_parity::studio::Studio;
+use fastgate_parity::{arms, oracle, side};
 use std::fs;
 
 #[test]
@@ -103,8 +103,8 @@ fn check_3_two_hundred_commits_of_main() {
         .collect();
     let report = compare("3-history-of-main", &studio, &compiled, &cases);
     println!(
-        "fallback to every default target: oracle {} of 200, fast-gate {} of 200",
-        report.fallback_oracle, report.fallback_fast_gate
+        "fallback to every default target: oracle {} of 200, fastgate {} of 200",
+        report.fallback_oracle, report.fallback_fastgate
     );
     report.assert_passes();
 }

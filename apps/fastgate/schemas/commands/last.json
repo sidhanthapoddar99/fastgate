@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate last --json",
+  "allOf": [
+    {"$ref": "envelope.json"},
+    {
+      "type": "object",
+      "properties": {
+        "worktree": {"type": "string"},
+        "failed": {"type": "boolean"},
+        "last": {
+          "type": ["null", "object"],
+          "required": ["report_path", "log_path", "log_available", "report"],
+          "properties": {
+            "report_path": {"type": "string"},
+            "log_path": {"type": "string"},
+            "log_available": {"type": "boolean"},
+            "report": {"$ref": "run.json"}
+          }
+        }
+      },
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {"required": ["worktree", "failed", "last"]}
+    }
+  ]
+}

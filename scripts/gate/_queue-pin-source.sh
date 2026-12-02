@@ -11,7 +11,7 @@ fg_queue_landed_version() {
       fg_queue_unavailable "$commit has no record as a landed tip of local main"
   fi
   version=$(
-    git show "$commit:apps/fast-gate/Cargo.toml" |
+    git show "$commit:apps/fastgate/Cargo.toml" |
       sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\([^"]*\)"$/\1/p'
   ) || fg_queue_unavailable "cannot read the landed CLI version"
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||

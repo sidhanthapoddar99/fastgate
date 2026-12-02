@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate why --json",
+  "allOf": [
+    { "$ref": "envelope.json" },
+    {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string" },
+        "source": { "enum": ["current", "recorded"] },
+        "run_id": { "type": ["string", "null"] },
+        "explanation": {
+          "type": ["object", "null"],
+          "description": "Null when this checkout has no retained explanation for the requested run and target.",
+          "required": ["selection", "execution", "cache", "waits"],
+          "properties": {
+            "selection": {
+              "type": "object",
+              "required": ["selected", "because", "reasons"],
+              "properties": {
+                "selected": { "type": "boolean" },
+                "because": { "type": "string" },
+                "reasons": { "type": "array", "items": { "type": "object" } }
+              }
+            },
+            "execution": { "type": ["object", "null"] },
+            "cache": { "type": ["object", "null"] },
+            "waits": { "type": "array", "items": { "type": "object" } }
+          }
+        }
+      },
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "required": ["target", "source", "run_id", "explanation"] }
+    }
+  ]
+}

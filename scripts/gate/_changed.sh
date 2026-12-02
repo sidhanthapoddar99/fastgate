@@ -24,7 +24,7 @@
 #
 # [ADAPT] GATE_REACHES, and the rules in changed_owner, when one app's change can break another.
 # A narrower rule is the repo's choice to record; a missing rule only costs time.
-# Shared inputs return "everything", which reaches both fast-gate and parity.
+# Shared inputs return "everything", which reaches both fastgate and parity.
 declare -A GATE_REACHES=()
 parity_path_dependencies() (
   set -o pipefail
@@ -43,7 +43,7 @@ parity_path_dependencies() (
 parity_paths=$(parity_path_dependencies 2>/dev/null) || parity_paths=
 # parity_version_only <path> — 0 only when <path> differs from the base in the workspace version
 # alone: the version line of [workspace.package] in the workspace manifest, or the version of the
-# `fast-gate` CLI crate's row in the workspace lockfile, each matching the workspace version on its
+# `fastgate` CLI crate's row in the workspace lockfile, each matching the workspace version on its
 # own side. The CLI crate is the only crate that takes the workspace version; every library crate
 # keeps a fixed one, so any other changed line, a library row included, is not a version raise.
 parity_version_only() (
@@ -56,8 +56,8 @@ import subprocess
 import sys
 import tomllib
 base, path = sys.argv[1:]
-workspace = "apps/fast-gate/Cargo.toml"
-cli = "fast-gate"
+workspace = "apps/fastgate/Cargo.toml"
+cli = "fastgate"
 def git(*args):
     return subprocess.check_output(["git", *args])
 prefix = git("rev-parse", "--show-prefix").decode().removesuffix("\n")
@@ -120,18 +120,18 @@ changed_owner() {
     apps/packages/*)         echo "everything|a shared package; every app that imports it"; return ;;
   esac
   case "$1" in
-    apps/fast-gate/Cargo.toml|apps/fast-gate/Cargo.lock|tools/parity/Cargo.lock)
+    apps/fastgate/Cargo.toml|apps/fastgate/Cargo.lock|tools/parity/Cargo.lock)
       if [[ -n $parity_paths ]] && parity_version_only "$1" 2>/dev/null; then
-        echo "fast-gate|only the workspace version changed"
+        echo "fastgate|only the workspace version changed"
       elif [[ $1 == tools/parity/Cargo.lock ]]; then
         echo "parity|the parity lockfile"
       else
         echo "everything|workspace manifest or lockfile used by parity"
       fi
       return ;;
-    apps/fast-gate/rust-toolchain|apps/fast-gate/rust-toolchain.toml|apps/fast-gate/schemas/fast-gate.schema.json)
+    apps/fastgate/rust-toolchain|apps/fastgate/rust-toolchain.toml|apps/fastgate/schemas/fastgate.schema.json)
       echo "everything|toolchain or schema used by parity"; return ;;
-    apps/fast-gate/*)
+    apps/fastgate/*)
       if [[ -z $parity_paths ]]; then
         echo "everything|could not resolve parity's offline Cargo dependencies"; return
       fi ;;

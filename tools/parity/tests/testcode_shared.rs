@@ -4,8 +4,8 @@
 //! cross-check with the broker's isolation audit. Writes
 //! `target/parity/testcode-shared-studio.md`.
 
-use fast_gate_parity::studio::Studio;
-use fast_gate_testcode::{Rule, Share};
+use fastgate_parity::studio::Studio;
+use fastgate_testcode::{Rule, Share};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use testcode::{File, Origin, read_all, write_report};

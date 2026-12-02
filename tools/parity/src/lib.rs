@@ -1,8 +1,8 @@
-//! The Studio parity harness: Studio's own selection as the oracle, fast-gate's beside it, and a
+//! The Studio parity harness: Studio's own selection as the oracle, fastgate's beside it, and a
 //! report of every difference.
 //!
-//! A difference is either a target the oracle selects and fast-gate does not, which fails, or an
-//! extra target fast-gate selects, which is listed with the rule that added it and must match one
+//! A difference is either a target the oracle selects and fastgate does not, which fails, or an
+//! extra target fastgate selects, which is listed with the rule that added it and must match one
 //! accepted explanation in [`explained`], or it fails too.
 
 pub mod arms;

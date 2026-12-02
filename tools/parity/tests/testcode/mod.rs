@@ -1,8 +1,8 @@
 //! What the test-code reports share: Studio's test files read through the library, each with
 //! where its code comes from.
 
-use fast_gate_parity::studio::Studio;
-use fast_gate_testcode::{Checked, Lang, Policy, check_file};
+use fastgate_parity::studio::Studio;
+use fastgate_testcode::{Checked, Lang, Policy, check_file};
 
 /// Where a file's code comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

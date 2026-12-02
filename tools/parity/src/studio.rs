@@ -1,6 +1,6 @@
 //! The Studio checkout the harness reads, through read-only git commands only.
 
-use fast_gate_process::process::tree::with_parallel_children;
+use fastgate_process::process::tree::with_parallel_children;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,8 +21,8 @@ impl Studio {
             );
         assert!(
             root.join("scripts/common/targets.sh").is_file()
-                && root.join("fast-gate.toml").is_file(),
-            "FASTGATE_PARITY_STUDIO must name a Studio checkout with a fast-gate.toml"
+                && root.join("fastgate.toml").is_file(),
+            "FASTGATE_PARITY_STUDIO must name a Studio checkout with a fastgate.toml"
         );
         Self { root }
     }
@@ -38,7 +38,7 @@ impl Studio {
         let head = String::from_utf8_lossy(&self.git(&["rev-parse", "HEAD"]))
             .trim()
             .to_string();
-        let files = ["fast-gate.toml", "scripts/common/targets.sh"];
+        let files = ["fastgate.toml", "scripts/common/targets.sh"];
         let mut args = vec!["diff", "--name-only", "HEAD", "--"];
         args.extend(files);
         let changed = String::from_utf8_lossy(&self.git(&args))
@@ -106,21 +106,21 @@ pub fn isolated(program: &str, home: &Path) -> Command {
     c
 }
 
-/// A child that runs fast-gate's code: [`isolated`], plus a fixture runtime folder of its own in
-/// `home`. A test build of fast-gate's crates takes all its scratch from that folder and refuses
-/// to start without one, so it never touches the account's scratch; an installed fast-gate
+/// A child that runs fastgate's code: [`isolated`], plus a fixture runtime folder of its own in
+/// `home`. A test build of fastgate's crates takes all its scratch from that folder and refuses
+/// to start without one, so it never touches the account's scratch; an installed fastgate
 /// ignores it.
-pub fn isolated_fast_gate(program: &str, home: &Path) -> Command {
+pub fn isolated_fastgate(program: &str, home: &Path) -> Command {
     let mut c = isolated(program, home);
     c.env("FG_TEST_RUNTIME", home.join("runtime"));
     c
 }
 
-/// The test binary itself in a child, as [`isolated_fast_gate`] runs it, with the Studio checkout
+/// The test binary itself in a child, as [`isolated_fastgate`] runs it, with the Studio checkout
 /// passed on.
 pub fn test_binary_child(home: &Path) -> Command {
     let exe = std::env::current_exe().expect("the test binary");
-    let mut child = isolated_fast_gate(exe.to_str().expect("a UTF-8 test binary path"), home);
+    let mut child = isolated_fastgate(exe.to_str().expect("a UTF-8 test binary path"), home);
     if let Some(studio) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
         child.env("FASTGATE_PARITY_STUDIO", studio);
     }
@@ -166,8 +166,8 @@ pub fn nul_split(bytes: &[u8]) -> Vec<String> {
 /// The variable that marks a child of the test binary, so the body runs there instead.
 pub const CHILD: &str = "FASTGATE_PARITY_CHILD";
 
-/// Runs `body` in a child of the test binary, as [`test_binary_child`] starts it. fast-gate's git crate reads the process's own GIT_DIR, GIT_WORK_TREE and
-/// GIT_INDEX_FILE, so only a child keeps a calling hook's repository away from the fast-gate side.
+/// Runs `body` in a child of the test binary, as [`test_binary_child`] starts it. fastgate's git crate reads the process's own GIT_DIR, GIT_WORK_TREE and
+/// GIT_INDEX_FILE, so only a child keeps a calling hook's repository away from the fastgate side.
 pub fn in_child(name: &str, body: impl FnOnce()) {
     if std::env::var_os(CHILD).is_some() {
         body();

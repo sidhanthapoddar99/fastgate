@@ -6,7 +6,7 @@ import { ctl, idle, key, outcome, root, spawn, tryTrial, waitForMarker, withFixt
 
 test("plain ctl test respects the pending-run fence", () => withFixture(async (fixture) => {
   await mkdir(join(fixture.state, "pending", "ctl-Abc01234"));
-  const result = await outcome(spawn(fixture, [ctl, "test", "fast-gate"]));
+  const result = await outcome(spawn(fixture, [ctl, "test", "fastgate"]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("ctl-Abc01234 has unsettled evidence");
   expect(await access(join(fixture.home, "cargo-ran")).then(() => true, () => false)).toBe(false);
@@ -14,7 +14,7 @@ test("plain ctl test respects the pending-run fence", () => withFixture(async (f
 
 test("plain ctl refuses an ancestor's flock -o without waiting on itself", () => withFixture(async (fixture) => {
   const result = await outcome(spawn(fixture, [
-    "timeout", "5s", "flock", "-o", fixture.fullLock, ctl, "test", "fast-gate",
+    "timeout", "5s", "flock", "-o", fixture.fullLock, ctl, "test", "fastgate",
   ]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("an outer flock holds");
@@ -38,7 +38,7 @@ test("activation refuses a covered run or either legacy guard", () => withFixtur
 }));
 
 test("plain ctl keeps its exclusive mode lock until its legacy worker exits", () => withFixture(async (fixture) => {
-  const job = outcome(spawn(fixture, ["timeout", "15s", ctl, "test", "fast-gate"], "hold-legacy"));
+  const job = outcome(spawn(fixture, ["timeout", "15s", ctl, "test", "fastgate"], "hold-legacy"));
   const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
   const activate = () => outcome(spawn(fixture, [join(repo, "ctl"), "gate-queue", "activate", key, "1", "256"], "", repo));
   try {

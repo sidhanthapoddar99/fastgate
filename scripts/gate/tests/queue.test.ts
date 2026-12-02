@@ -35,9 +35,9 @@ async function withLandingHistory(body: string) {
       git config core.hooksPath /dev/null
       git config core.logAllRefUpdates true
       git config merge.ff true
-      mkdir -p apps/fast-gate
+      mkdir -p apps/fastgate
       version() {
-        printf '[workspace.package]\nversion = "%s"\n' "$1" > apps/fast-gate/Cargo.toml
+        printf '[workspace.package]\nversion = "%s"\n' "$1" > apps/fastgate/Cargo.toml
       }
       commit() {
         git add -A
@@ -62,7 +62,7 @@ test("an unlanded red-gate release stays refused after the retry lands", async (
   const result = await withLandingHistory(`
     git switch --quiet --create feature
     version 0.1.90
-    commit 'Release: fast-gate 0.1.89 → 0.1.90'
+    commit 'Release: fastgate 0.1.89 → 0.1.90'
     unlanded=$(git rev-parse HEAD)
     refuse_pin "$unlanded"
     printf 'fix\n' > feature.txt
@@ -82,7 +82,7 @@ test("a pre-merge release stays refused when main advances before the landing", 
   const result = await withLandingHistory(`
     git switch --quiet --create feature
     version 0.1.90
-    commit 'Release: fast-gate 0.1.89 → 0.1.90'
+    commit 'Release: fastgate 0.1.89 → 0.1.90'
     unlanded=$(git rev-parse HEAD)
     git switch --quiet main
     commit 'Base moved while the gate ran'
@@ -102,7 +102,7 @@ test("a two-parent landing remains pinnable when later main history hides it", a
   const result = await withLandingHistory(`
     git switch --quiet --create feature
     version 0.1.90
-    commit 'Release: fast-gate 0.1.89 → 0.1.90'
+    commit 'Release: fastgate 0.1.89 → 0.1.90'
     git switch --quiet main
     commit 'Base advanced'
     git switch --quiet feature
@@ -246,7 +246,7 @@ for (const [name, setting, merge, route, record, jqWorks, code, cached] of [
         printf '%s\\n%s\\n%s\\n' "$CTL_ROOT" "$CTL_ROOT/cargo" "$5" > "$FG_CTL_QUEUE_SESSION/request"
         if [[ $6 == 0 ]]; then jq() { return 1; }; fi
         cd "$CTL_ROOT"
-        fg_gate_rust_test fast-gate
+        fg_gate_rust_test fastgate
         `,
         [checkout, route, setting, merge, record, jqWorks, String(code)],
       );
@@ -257,7 +257,7 @@ for (const [name, setting, merge, route, record, jqWorks, code, cached] of [
         const [flag, config, verb] = args;
         expect([flag, verb]).toEqual(["--config", "test"]);
         expect(JSON.parse(config.split(".runner=")[1])).toEqual([
-          join(checkout, "cargo"), "__ctl-test-cache", "fast-gate", "--",
+          join(checkout, "cargo"), "__ctl-test-cache", "fastgate", "--",
         ]);
       } else {
         expect(result.stdout).toBe("test\n");

@@ -1,12 +1,12 @@
-//! Check 4: small git repositories built for one case each, read by fast-gate's git crate and by
+//! Check 4: small git repositories built for one case each, read by fastgate's git crate and by
 //! Studio's own selection, including a project below the git root and a calling hook's GIT_DIR.
 
-use fast_gate_parity::compare::{Report, case};
-use fast_gate_parity::studio::{
-    Studio, in_child, isolated, isolated_fast_gate, read_only_git, test_binary_child,
+use fastgate_parity::compare::{Report, case};
+use fastgate_parity::studio::{
+    Studio, in_child, isolated, isolated_fastgate, read_only_git, test_binary_child,
 };
-use fast_gate_parity::{oracle, side};
-use fast_gate_select::{Changes, Outcome, Why};
+use fastgate_parity::{oracle, side};
+use fastgate_select::{Changes, Outcome, Why};
 use std::fs;
 use std::path::Path;
 
@@ -53,12 +53,12 @@ fn every_child_inherits_nothing_from_the_caller() {
     );
 }
 
-/// A child that runs fast-gate's code gets only a fixture runtime of its own on top, inside its own
-/// home, because a test build of fast-gate refuses to start scratch without one.
+/// A child that runs fastgate's code gets only a fixture runtime of its own on top, inside its own
+/// home, because a test build of fastgate refuses to start scratch without one.
 #[test]
-fn a_fast_gate_child_gets_only_a_fixture_runtime_of_its_own() {
+fn a_fastgate_child_gets_only_a_fixture_runtime_of_its_own() {
     let tmp = tempfile::tempdir().expect("a temporary folder");
-    let out = isolated_fast_gate("env", tmp.path())
+    let out = isolated_fastgate("env", tmp.path())
         .output()
         .expect("env runs");
     let mut set: Vec<(String, String)> = String::from_utf8_lossy(&out.stdout)
@@ -193,7 +193,7 @@ fn check_4_git_fixtures_body() {
         fixture(&dir);
         setup(&dir);
         let (oracle_answer, oracle_paths) = oracle::run_repo(&studio.root, &dir, "main");
-        let repo = fast_gate_git::Repo::open(&dir).expect("the fixture is a repo");
+        let repo = fastgate_git::Repo::open(&dir).expect("the fixture is a repo");
         let changed = repo
             .changed("main", |p| compiled.ignores_untracked(p))
             .expect("changed paths");
@@ -224,11 +224,11 @@ fn check_4_a_project_below_the_git_root() {
     );
 }
 
-/// Check 4 run as a git hook runs it, with GIT_DIR naming another repository. fast-gate's side
+/// Check 4 run as a git hook runs it, with GIT_DIR naming another repository. fastgate's side
 /// stops on a foreign GIT_DIR, so it passes only when it runs in an isolated child.
 #[test]
 fn check_4_passes_under_a_calling_hooks_git_dir() {
-    if std::env::var_os(fast_gate_parity::studio::CHILD).is_some() {
+    if std::env::var_os(fastgate_parity::studio::CHILD).is_some() {
         return;
     }
     let tmp = tempfile::tempdir().expect("a temporary folder");
@@ -267,7 +267,7 @@ fn check_4_a_project_below_the_git_root_body() {
     fixture_git(&top, &["commit", "-q", "-m", "start"]);
     fixture_git(&top, &["checkout", "-q", "-b", "work"]);
     let root = top.join("studio");
-    let repo = fast_gate_git::Repo::open(&root).expect("a repo");
+    let repo = fastgate_git::Repo::open(&root).expect("a repo");
     assert_eq!(repo.prefix, "studio/");
 
     write(&root, "apps/web-admin/src/new.ts");

@@ -1,8 +1,8 @@
 //! Lint and typecheck parity on planted faults: for each of Studio's tools, a scratch copy of one
-//! unit is checked by Studio's own command and by fast-gate, clean and then with planted faults.
+//! unit is checked by Studio's own command and by fastgate, clean and then with planted faults.
 //!
-//! Studio's command decides pass or fail by its exit code. The findings fast-gate must report are
-//! written out below by hand from the tool's own output, never read through fast-gate's parsers, so
+//! Studio's command decides pass or fail by its exit code. The findings fastgate must report are
+//! written out below by hand from the tool's own output, never read through fastgate's parsers, so
 //! a parser that misplaces or rewords a finding cannot agree with itself. Each literal also names
 //! the text of Studio's raw report it was written from, which must be there, so a literal that
 //! drifts from the tool fails too. The Python commands run the virtual environment's tool directly,
@@ -10,7 +10,7 @@
 
 mod planted;
 
-use fast_gate_lint::{Fix, Level, Tool};
+use fastgate_lint::{Fix, Level, Tool};
 use planted::{Case, Spec, check};
 
 const PY: &[&str] = &["apps/platform-api"];
@@ -126,7 +126,7 @@ const MYPY: Case = Case {
     ],
 };
 
-/// oxlint reports a help line apart; fast-gate puts it under the message.
+/// oxlint reports a help line apart; fastgate puts it under the message.
 const OXLINT: Case = Case {
     folders: JS,
     links: JS_LINKS,
@@ -188,7 +188,7 @@ const OXLINT: Case = Case {
     ],
 };
 
-/// oxfmt names the files only, so the message is fast-gate's own.
+/// oxfmt names the files only, so the message is fastgate's own.
 const OXFMT_CASE: Case = Case {
     folders: JS,
     links: JS_LINKS,

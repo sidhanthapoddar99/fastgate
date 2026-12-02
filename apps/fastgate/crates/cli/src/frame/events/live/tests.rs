@@ -1,0 +1,215 @@
+use super::view::{board, selected, summary, waited};
+use crate::runview::failures::Failure;
+use crate::runview::model::{Model, Planned, State};
+use fastgate_status::wait::{Holder, QueueWait};
+use fastgate_tui::run::{self, Line};
+use fastgate_tui::{Scheme, Theme};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+fn text(lines: &[Line<'_>]) -> String {
+    run::plain(lines)
+}
+
+fn theme() -> Theme {
+    Theme::exact(Scheme::Violet)
+}
+
+fn planned(name: &str, median_s: Option<u64>, cases: Option<usize>) -> Planned {
+    Planned {
+        name: name.into(),
+        median: median_s.map(Duration::from_secs),
+        cases,
+    }
+}
+
+fn failure() -> Failure {
+    serde_json::from_value(json!({
+        "target": "api",
+        "case": "grants::denies_expired",
+        "status": "failed",
+        "why": "failed",
+        "duration_ms": 12.0,
+        "location": "src/grants.rs:88",
+        "cause": ["left 3, right 4"],
+        "cause_cut": false,
+        "same_cause": [],
+        "same_cause_count": 0,
+        "rerun": "fastgate run api --case 'grants::denies_expired'",
+        "log": "/tmp/api.log",
+    }))
+    .expect("a failure")
+}
+
+#[test]
+fn the_phases_say_what_was_selected_and_how_long_the_run_waited() {
+    let t = theme();
+    let lines = [
+        run::phase(
+            &selected(
+                3,
+                Duration::from_millis(120),
+                "for the changes since HEAD~1",
+            ),
+            120,
+            &t,
+        ),
+        run::phase(&waited(Duration::from_secs(35)), 120, &t),
+    ];
+    assert_eq!(
+        text(&lines),
+        "Selected 3 targets in 0.1s · for the changes since HEAD~1\nWaited 35s for the queue\n"
+    );
+}
+
+#[test]
+fn the_board_draws_the_models_numbers_and_says_unknown_without_history() {
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let mut model = Model::new(
+        t0,
+        vec![
+            planned("api", Some(60), Some(10)),
+            planned("web", None, None),
+            planned("docs", Some(5), Some(1)),
+        ],
+    );
+    model.start("api", at(0));
+    for _ in 0..4 {
+        model.case("api", false, at(10));
+    }
+    model.case("api", true, at(20));
+    model.start("web", at(5));
+    let first = failure();
+    let lines = run::board(
+        &board(&model.snapshot(at(20)), Some(&first)),
+        0,
+        120,
+        24,
+        &theme(),
+    );
+    assert_eq!(
+        text(&lines),
+        "⠋ Running 0/3 targets · 5 cases · 1 failed · 20s · time left unknown\n\
+         \x20 api ━━━━━━━━━━━━━━━─────────────── 5/10 · 1 failed · 20s · ~12s left\n\
+         \x20 web ────────────────────────────── building · 15s · left unknown\n\
+         ✗ api grants::denies_expired src/grants.rs:88 left 3, right 4\n"
+    );
+    model.end("api", State::Failed, at(30));
+    let snap = model.snapshot(at(30));
+    assert_eq!(snap.targets_ended, 1);
+    let lines = run::board(&board(&snap, None), 0, 120, 24, &theme());
+    assert!(
+        text(&lines).starts_with("⠋ Running 1/3 targets"),
+        "{}",
+        text(&lines)
+    );
+    assert!(
+        !text(&lines).contains(" api "),
+        "an ended target's bar goes"
+    );
+}
+
+#[test]
+fn a_queued_run_shows_its_place_its_needs_and_who_holds_the_machine() {
+    let t0 = Instant::now();
+    let mut model = Model::new(t0, vec![planned("api", Some(60), Some(10))]);
+    model.waiting(
+        Some(QueueWait {
+            place: 2,
+            waiting: 3,
+            threads: 4,
+            memory: 6 << 30,
+            why: "it needs 4 threads; 0 are free".into(),
+            start_ms: Some(35_000),
+            holders: vec![Holder {
+                project: "studio".into(),
+                target: "web".into(),
+                threads: 8,
+                memory: 1 << 30,
+                running_ms: 142_000,
+                usual_ms: None,
+            }],
+        }),
+        t0,
+    );
+    let lines = run::board(&board(&model.snapshot(t0), None), 1, 120, 24, &theme());
+    assert_eq!(
+        text(&lines),
+        "⠙ Waiting for the queue: 2nd of 3 · needs 4 cores and 6.0 GiB · ~35s · it needs 4 threads; 0 are free\n\
+         \x20 behind studio web 2m22s of unknown\n"
+    );
+    let starting = Model::new(t0, vec![planned("api", None, None)]);
+    let lines = run::board(&board(&starting.snapshot(t0), None), 0, 120, 24, &theme());
+    assert_eq!(
+        text(&lines),
+        "⠋ Starting 1 target · 0 cases · 0s · time left unknown\n"
+    );
+}
+
+fn settled(state: &str, failed: bool) -> Value {
+    let failures = if failed {
+        vec![serde_json::to_value(failure()).expect("a failure")]
+    } else {
+        Vec::new()
+    };
+    json!({
+        "verdict": {
+            "state": state,
+            "reason": "",
+            "targets": {"selected": 4, "passed": 1, "failed": usize::from(failed), "cached": 1, "not_run": 1, "no_tests": 0},
+            "elapsed_ms": 102_400,
+            "first_failure": failures.first(),
+        },
+        "next_action": if failed { json!({"kind": "fix", "location": "src/grants.rs:88"}) } else { Value::Null },
+        "targets": [
+            {"name": "api", "status": if failed { "failed" } else { "passed" }, "wall_ms": 62_000.0,
+             "cases": {"selected": 600, "passed": 599, "failed": usize::from(failed)}, "log": "/tmp/api.log"},
+            {"name": "web", "status": "passed", "wall_ms": 41_000.0, "cases": {"selected": 400, "failed": 0}},
+            {"name": "docs", "status": "passed", "wall_ms": 0.0, "cases": {"selected": 3, "failed": 0}},
+        ],
+        "stopped": {"untouched_targets": ["parity"]},
+        "cache": [{"target": "docs", "decision": "hit", "why": "reused"}],
+        "cases": {"selected": 1003, "failed": usize::from(failed)},
+        "failures": failures,
+        "effective_width": 1.4,
+        "waiting_share": 0.35,
+        "width": 32,
+    })
+}
+
+#[test]
+fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
+    let red = summary(&settled("red", true), Some("/tmp/r/run.log"));
+    assert_eq!(
+        text(&run::summary(&red, 120, &theme())),
+        " ✗ api    600 cases, 1 failed · 1m02s\n\
+         \x20    grants::denies_expired src/grants.rs:88 left 3, right 4\n\
+         \x20✓ web    400 cases · 41s\n\
+         \x20↺ docs   cached\n\
+         \x20– parity not run\n\
+         Failed 1 of 4 targets in 1m42s · 1,003 cases, 1 failed · 1 cached · 1 not run · width 1.4 of 32 · waiting 35%\n\
+         next: fix src/grants.rs:88\n\
+         log: /tmp/r/run.log\n"
+    );
+    let green = summary(&settled("green", false), None);
+    let lines = text(&run::summary(&green, 120, &theme()));
+    assert!(
+        lines.ends_with("Passed 4 targets in 1m42s · 1,003 cases · 1 cached · 1 not run · width 1.4 of 32 · waiting 35%\n"),
+        "{lines}"
+    );
+}
+
+#[test]
+fn a_run_that_could_not_run_says_why_and_never_claims_a_width() {
+    let doc = json!({
+        "verdict": {"state": "could_not_run", "reason": "the config could not be read",
+                    "targets": {"selected": 0}, "elapsed_ms": 40},
+        "next_action": {"kind": "setup", "command": "fastgate check"},
+    });
+    let s = summary(&doc, None);
+    assert_eq!(
+        text(&run::summary(&s, 120, &theme())),
+        "Could not run the config could not be read · in 0.0s\nnext: fastgate check\n"
+    );
+}

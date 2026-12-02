@@ -4,7 +4,7 @@ use crate::explained;
 use crate::oracle::{self, Answer, Status};
 use crate::side;
 use crate::studio::Studio;
-use fast_gate_select::{Changes, Compiled, Plan};
+use fastgate_select::{Changes, Compiled, Plan};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -26,15 +26,15 @@ pub fn case(label: impl Into<String>, paths: Vec<String>) -> Case {
     }
 }
 
-/// A target the oracle selects that fast-gate does not. Always a failure.
+/// A target the oracle selects that fastgate does not. Always a failure.
 pub struct Missing {
     pub case: String,
     pub target: String,
     pub oracle: Status,
-    pub fast_gate: Status,
+    pub fastgate: Status,
 }
 
-/// A target fast-gate selects that the oracle does not, with the reasons fast-gate gives.
+/// A target fastgate selects that the oracle does not, with the reasons fastgate gives.
 pub struct Extra {
     pub case: String,
     pub target: String,
@@ -51,12 +51,12 @@ pub struct Report {
     pub extras: Vec<Extra>,
     /// How many cases ran every default target because of an unknown path or an empty reach.
     pub fallback_oracle: usize,
-    pub fallback_fast_gate: usize,
-    /// The cases fast-gate ran every default target for, by label.
+    pub fallback_fastgate: usize,
+    /// The cases fastgate ran every default target for, by label.
     pub fallback_cases: Vec<String>,
-    /// Cases whose status differs: the case, the oracle's status, fast-gate's, and whether it is
+    /// Cases whose status differs: the case, the oracle's status, fastgate's, and whether it is
     /// explained. Only one difference is: the oracle ran nothing for documentation and every target
-    /// fast-gate runs instead is an explained extra. Any other fails, because two statuses with the
+    /// fastgate runs instead is an explained extra. Any other fails, because two statuses with the
     /// same empty target set can still give a run different exits.
     pub status_differences: Vec<StatusDifference>,
 }
@@ -64,7 +64,7 @@ pub struct Report {
 pub struct StatusDifference {
     pub case: String,
     pub oracle: Status,
-    pub fast_gate: Status,
+    pub fastgate: Status,
     pub explained: bool,
 }
 
@@ -81,44 +81,44 @@ impl Report {
             missing: Vec::new(),
             extras: Vec::new(),
             fallback_oracle: 0,
-            fallback_fast_gate: 0,
+            fallback_fastgate: 0,
             fallback_cases: Vec::new(),
             status_differences: Vec::new(),
         }
     }
 
     /// Adds one case's two answers.
-    pub fn add(&mut self, case: &Case, oracle: &Answer, fast_gate: &Answer, plan: &Plan) {
+    pub fn add(&mut self, case: &Case, oracle: &Answer, fastgate: &Answer, plan: &Plan) {
         self.cases += 1;
         self.fallback_oracle += usize::from(is_fallback(oracle.status));
-        if is_fallback(fast_gate.status) {
-            self.fallback_fast_gate += 1;
+        if is_fallback(fastgate.status) {
+            self.fallback_fastgate += 1;
             self.fallback_cases.push(case.label.clone());
         }
         let extras_before = self.extras.len();
-        for t in oracle.targets.difference(&fast_gate.targets) {
+        for t in oracle.targets.difference(&fastgate.targets) {
             self.missing.push(Missing {
                 case: case.label.clone(),
                 target: t.clone(),
                 oracle: oracle.status,
-                fast_gate: fast_gate.status,
+                fastgate: fastgate.status,
             });
         }
-        for t in fast_gate.targets.difference(&oracle.targets) {
+        for t in fastgate.targets.difference(&oracle.targets) {
             self.extras.push(extra(case, t, oracle, plan));
         }
-        if oracle.status != fast_gate.status {
+        if oracle.status != fastgate.status {
             let added = &self.extras[extras_before..];
-            // Studio says documentation only and fast-gate selects: explained when every target
-            // fast-gate added has an accepted explanation.
+            // Studio says documentation only and fastgate selects: explained when every target
+            // fastgate added has an accepted explanation.
             let explained = oracle.status == Status::Docs
-                && fast_gate.status == Status::Selected
+                && fastgate.status == Status::Selected
                 && !added.is_empty()
                 && added.iter().all(|e| e.explanation.is_some());
             self.status_differences.push(StatusDifference {
                 case: case.label.clone(),
                 oracle: oracle.status,
-                fast_gate: fast_gate.status,
+                fastgate: fastgate.status,
                 explained,
             });
         }
@@ -159,8 +159,8 @@ impl Report {
         );
         let _ = writeln!(
             out,
-            "- every-default fallback: oracle {}, fast-gate {}",
-            self.fallback_oracle, self.fallback_fast_gate
+            "- every-default fallback: oracle {}, fastgate {}",
+            self.fallback_oracle, self.fallback_fastgate
         );
         out
     }
@@ -177,11 +177,11 @@ impl Report {
             };
             let _ = writeln!(
                 out,
-                "- {}: oracle {:?}, fast-gate {:?} ({note})",
-                d.case, d.oracle, d.fast_gate
+                "- {}: oracle {:?}, fastgate {:?} ({note})",
+                d.case, d.oracle, d.fastgate
             );
         }
-        out.push_str("\n## Every-default fallback in fast-gate\n\n");
+        out.push_str("\n## Every-default fallback in fastgate\n\n");
         for c in &self.fallback_cases {
             let _ = writeln!(out, "- {c}");
         }
@@ -189,15 +189,15 @@ impl Report {
         for m in &self.missing {
             let _ = writeln!(
                 out,
-                "- `{}` in {} (oracle {:?}, fast-gate {:?})",
-                m.target, m.case, m.oracle, m.fast_gate
+                "- `{}` in {} (oracle {:?}, fastgate {:?})",
+                m.target, m.case, m.oracle, m.fastgate
             );
         }
         self.render_extras(&mut out);
         out
     }
 
-    /// The extra targets, grouped by their explanation, each with every reason fast-gate gave.
+    /// The extra targets, grouped by their explanation, each with every reason fastgate gave.
     fn render_extras(&self, out: &mut String) {
         out.push_str("\n## Extra, by explanation\n\n");
         let mut by: BTreeMap<&str, Vec<&Extra>> = BTreeMap::new();
@@ -242,7 +242,7 @@ impl Report {
     }
 }
 
-/// A target fast-gate runs that Studio does not, with fast-gate's reasons and its explanation.
+/// A target fastgate runs that Studio does not, with fastgate's reasons and its explanation.
 fn extra(case: &Case, target: &str, oracle: &Answer, plan: &Plan) -> Extra {
     let planned = plan
         .run
@@ -284,8 +284,8 @@ pub fn compare_with_workers(
     let answers = oracle::run_cases_with_workers(&studio.root, &paths, workers);
     let mut report = Report::new(name, studio);
     for (case, oracle) in cases.iter().zip(&answers) {
-        let (fast_gate, plan) = side::answer(compiled, &case.changes);
-        report.add(case, oracle, &fast_gate, &plan);
+        let (fastgate, plan) = side::answer(compiled, &case.changes);
+        report.add(case, oracle, &fastgate, &plan);
     }
     report
 }

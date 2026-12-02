@@ -1,25 +1,25 @@
-//! fast-gate's selection over Studio's fast-gate.toml.
+//! fastgate's selection over Studio's fastgate.toml.
 
 use crate::oracle::{Answer, Status};
-use fast_gate_config::{Find, LoadOptions};
-use fast_gate_select::{Changes, Compiled, Outcome, Plan, Reason, Why, select};
+use fastgate_config::{Find, LoadOptions};
+use fastgate_select::{Changes, Compiled, Outcome, Plan, Reason, Why, select};
 use std::path::Path;
 
-/// Loads and validates the checkout's fast-gate.toml with no global config, variables or flags.
+/// Loads and validates the checkout's fastgate.toml with no global config, variables or flags.
 pub fn load(studio: &Path) -> Compiled {
-    load_file(&studio.join("fast-gate.toml"))
+    load_file(&studio.join("fastgate.toml"))
 }
 
-/// Loads and validates one fast-gate.toml.
+/// Loads and validates one fastgate.toml.
 pub fn load_file(file: &Path) -> Compiled {
     let options = LoadOptions::files_only(Find::File(file.to_path_buf()));
-    let loaded = match fast_gate_config::load(&options) {
+    let loaded = match fastgate_config::load(&options) {
         Ok(l) => l,
-        Err(faults) => panic!("Studio's fast-gate.toml does not load: {faults:#?}"),
+        Err(faults) => panic!("Studio's fastgate.toml does not load: {faults:#?}"),
     };
     match Compiled::new(loaded.config.model) {
         Ok(c) => c,
-        Err(faults) => panic!("Studio's fast-gate.toml is invalid: {faults:#?}"),
+        Err(faults) => panic!("Studio's fastgate.toml is invalid: {faults:#?}"),
     }
 }
 
@@ -33,7 +33,7 @@ pub fn status(outcome: Outcome) -> Status {
     }
 }
 
-/// fast-gate's plan for these changes, and its answer in the oracle's words: the targets that run.
+/// fastgate's plan for these changes, and its answer in the oracle's words: the targets that run.
 pub fn answer(compiled: &Compiled, changes: &Changes) -> (Answer, Plan) {
     let plan = match select(compiled, changes) {
         Ok(p) => p,
@@ -49,14 +49,14 @@ pub fn answer(compiled: &Compiled, changes: &Changes) -> (Answer, Plan) {
 /// One reason as a line: the path, the rule and the steps to the target.
 pub fn describe(reason: &Reason) -> String {
     let path = reason.path.as_deref().unwrap_or("-");
-    let rule = |r: &fast_gate_select::RuleRef| {
+    let rule = |r: &fastgate_select::RuleRef| {
         let line = r
             .pattern
             .source
             .line
             .map_or(String::new(), |l| format!(":{l}"));
         format!(
-            "rule {} `{}` (fast-gate.toml{line})",
+            "rule {} `{}` (fastgate.toml{line})",
             r.index, r.pattern.glob
         )
     };
