@@ -302,7 +302,7 @@ fn sample(
     let status = plain(command)?;
     if !status.success() {
         results
-            .disable(target)
+            .disable(target, &format!("sampled rerun disagreed with run {origin}"))
             .map_err(|why| io::Error::other(why.0))?;
         explain(
             target,

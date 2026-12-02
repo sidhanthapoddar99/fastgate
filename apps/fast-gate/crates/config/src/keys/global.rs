@@ -26,9 +26,34 @@ pub struct GlobalFile {
     /// Retained native build output on tmpfs, across all checkouts on this machine.
     #[serde(default)]
     pub builds: Builds,
+    /// Retention of completed run folders and reusable cache entries.
+    #[serde(default)]
+    pub cache: CacheRetention,
     /// This machine's log setting for every project. A project's own `[log]` wins over it.
     #[serde(default)]
     pub log: LogSection,
+}
+
+/// `[cache]`: retention in the fast-gate home. Sizes refer to file contents, in bytes.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct CacheRetention {
+    /// Days to keep run artifacts and their retained logs.
+    pub keep_days: std::num::NonZeroU32,
+    /// Bytes of stored passing results to keep per project. Zero drops all passes.
+    pub max_pass_bytes: u64,
+    /// Bytes of trace history and check memos to keep per project. Zero drops all history.
+    pub max_trace_bytes: u64,
+}
+
+impl Default for CacheRetention {
+    fn default() -> Self {
+        Self {
+            keep_days: std::num::NonZeroU32::new(30).unwrap(),
+            max_pass_bytes: 512 << 20,
+            max_trace_bytes: 64 << 20,
+        }
+    }
 }
 
 /// `[builds]`: capacity for verified RAM-backed native build targets.
@@ -138,7 +163,7 @@ fn default_starve_after() -> Sourced<String> {
 }
 
 /// The top-level keys of [`GlobalFile`].
-pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds", "log", "db"];
+pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds", "log", "db", "cache"];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.

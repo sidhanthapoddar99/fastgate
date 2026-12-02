@@ -53,6 +53,6 @@ fn trace_policy_persists_a_bounded_window_and_probes_after_five_skips() {
     }
     assert_eq!(open().on_miss(), TraceDecision::Probe);
     open().observe(STORED);
-    assert_eq!(open().read().len(), WINDOW);
+    assert_eq!(read(&open().path).len(), WINDOW);
     assert!(matches!(open().on_miss(), TraceDecision::Native(_)));
 }

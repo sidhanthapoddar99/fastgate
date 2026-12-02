@@ -1,3 +1,4 @@
+mod cache;
 mod cargo_graph;
 mod catalog;
 mod cli;

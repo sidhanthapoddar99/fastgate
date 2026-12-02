@@ -54,18 +54,11 @@ pub(super) fn disabled(marker: &Path) -> io::Result<bool> {
 
 pub(super) fn record_agreement(marker: &Path, agreed: bool) -> io::Result<()> {
     if !agreed {
-        let result = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(marker);
-        match result {
-            Ok(file) => file.sync_all()?,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-        if let Some(folder) = marker.parent() {
-            std::fs::File::open(folder)?.sync_all()?;
-        }
+        fast_gate_cache::maintenance::record_disable(
+            marker,
+            None,
+            "warm result disagreed with the cold result",
+        )?;
     }
     Ok(())
 }

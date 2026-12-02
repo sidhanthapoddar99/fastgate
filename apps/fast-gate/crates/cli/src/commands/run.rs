@@ -327,6 +327,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     };
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
+    let automatic = !audit && ctx.run_worker.is_none() && nothing.is_none();
+    let activity = super::cache::Activity::start(&home, &project, automatic)?;
+    let _ = ctx.cache_activity.set(activity);
     // The run's start, kept from here to its history row, because a queue run's ID does not say it.
     let started = SystemTime::now();
     let mut run_id = new_run_id(started);

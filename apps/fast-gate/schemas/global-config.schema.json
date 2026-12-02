@@ -39,6 +39,15 @@
       "description": "Retained native build output on tmpfs, across all checkouts on this machine.",
       "default": {}
     },
+    "cache": {
+      "$ref": "#/$defs/CacheRetention",
+      "description": "Retention of completed run folders and reusable cache entries.",
+      "default": {
+        "keep-days": 30,
+        "max-pass-bytes": 536870912,
+        "max-trace-bytes": 67108864
+      }
+    },
     "log": {
       "$ref": "#/$defs/LogSection",
       "description": "This machine's log setting for every project. A project's own `[log]` wins over it.",
@@ -187,6 +196,34 @@
         }
       },
       "description": "`[builds]`: capacity for verified RAM-backed native build targets."
+    },
+    "CacheRetention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keep-days": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Days to keep run artifacts and their retained logs.",
+          "default": 30
+        },
+        "max-pass-bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Bytes of stored passing results to keep per project. Zero drops all passes.",
+          "default": 536870912
+        },
+        "max-trace-bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Bytes of trace history and check memos to keep per project. Zero drops all history.",
+          "default": 67108864
+        }
+      },
+      "description": "`[cache]`: retention in the fast-gate home. Sizes refer to file contents, in bytes."
     },
     "LogSection": {
       "type": "object",

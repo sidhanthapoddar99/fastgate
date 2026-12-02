@@ -24,9 +24,9 @@ const MAX_FILES: usize = 4096;
 const FAILED: &str = "failed";
 const PENDING: &str = "pending";
 
-pub(super) struct Results(OwnedFd);
+pub(crate) struct Results(OwnedFd);
 
-pub(super) struct KeyLock(OwnedFd);
+pub(crate) struct KeyLock(OwnedFd);
 
 impl KeyLock {
     pub(super) fn failed(&self) -> io::Result<bool> {
@@ -41,7 +41,7 @@ impl Drop for KeyLock {
 }
 
 impl Results {
-    pub(super) fn pin(path: &Path) -> io::Result<Self> {
+    pub(crate) fn pin(path: &Path) -> io::Result<Self> {
         Ok(Self(fs::openat2(
             CWD,
             path,
@@ -49,6 +49,10 @@ impl Results {
             Mode::empty(),
             ResolveFlags::NO_SYMLINKS,
         )?))
+    }
+
+    pub(crate) fn from_pinned(directory: impl std::os::fd::AsFd) -> io::Result<Self> {
+        Ok(Self(directory.as_fd().try_clone_to_owned()?))
     }
 
     pub(super) fn read(&self, key: &str, limit: usize) -> io::Result<Option<(String, Vec<u8>)>> {
@@ -119,10 +123,12 @@ impl Results {
         Ok(())
     }
 
-    pub(super) fn lock_key(&self, key: &str) -> io::Result<KeyLock> {
-        let directory = self.ensure_leaf(key)?;
-        fs::flock(&directory, fs::FlockOperation::NonBlockingLockExclusive)?;
-        Ok(KeyLock(directory))
+    pub(crate) fn lock_key(&self, key: &str) -> io::Result<KeyLock> {
+        lock(self.ensure_leaf(key)?)
+    }
+
+    pub(crate) fn lock_existing(&self, key: &str) -> io::Result<KeyLock> {
+        lock(self.leaf(key)?)
     }
 
     fn ensure_leaf(&self, key: &str) -> io::Result<OwnedFd> {
@@ -136,6 +142,17 @@ impl Results {
     fn leaf(&self, key: &str) -> Result<OwnedFd, Errno> {
         fs::openat2(&self.0, key, DIRECTORY, Mode::empty(), INSIDE)
     }
+}
+
+impl std::os::fd::AsFd for KeyLock {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
+fn lock(directory: OwnedFd) -> io::Result<KeyLock> {
+    fs::flock(&directory, fs::FlockOperation::NonBlockingLockExclusive)?;
+    Ok(KeyLock(directory))
 }
 
 fn present(directory: &OwnedFd, name: &str) -> io::Result<bool> {
@@ -194,7 +211,7 @@ fn latest(directory: &OwnedFd) -> io::Result<Option<String>> {
     Ok(newest)
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     name.split_once('-').is_some_and(|(when, digest)| {
         when.len() == 20
             && when.bytes().all(|c| c.is_ascii_digit())

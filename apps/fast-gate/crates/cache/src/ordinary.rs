@@ -1,11 +1,15 @@
 //! Passes from ordinary guarded execution. A recipe selects one prior observation set.
 
+use crate::maintenance::{
+    ORDINARY, record_disable, reset_generation, target_marker, with_ordinary, write_ordinary,
+};
 use crate::{Unkeyable, engine_digest, key::feed};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 use fast_gate_observe::{
     ordinary::{InputStamp, refresh_inputs_at},
     probe,
 };
+use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,6 +24,7 @@ mod recipe;
 mod stat_memo;
 mod trace_history;
 
+pub(crate) use trace_history::legacy_trace_lock;
 pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
 
 const MAX_ENTRY: usize = 16 << 20;
@@ -41,6 +46,8 @@ struct Receipt {
     selector: String,
     run_id: String,
     saved: SystemTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reset: Option<Vec<u8>>,
     inputs: Vec<InputStamp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     artifacts: Vec<InputStamp>,
@@ -101,7 +108,7 @@ impl Results {
         let (directory, _) = home
             .cache_dir(CacheShare::Results, project)
             .map_err(unavailable)?;
-        let folder = directory.join("ordinary-v2");
+        let folder = directory.join(ORDINARY);
         let _ = entry_dir(&folder).map_err(unavailable)?;
         Ok(Self {
             folder,
@@ -215,6 +222,22 @@ impl Results {
         {
             return Lookup::Miss("a recorded input changed or could not be rechecked");
         }
+        let state = with_ordinary(
+            &self.disabled(target),
+            FlockOperation::NonBlockingLockShared,
+            |marker| match enabled_generation(marker) {
+                Ok(reset) if reset == receipt.reset => Ok(()),
+                Ok(_) => Err(Lookup::Miss(
+                    "the previous pass predates re-enabling this target",
+                )),
+                Err(why) => Err(why),
+            },
+        );
+        match state {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => return why,
+            Err(_) => return Lookup::Miss("the target's cache state could not be locked"),
+        }
         if sample.choose() {
             Lookup::Sample(receipt.run_id)
         } else {
@@ -227,7 +250,7 @@ impl Results {
     }
 
     pub fn remember_trace_gap(&self, selector: &str) -> Result<(), Unkeyable> {
-        let _ = atomic::write(&self.trace_gap(selector), b"the trace was incomplete\n")
+        write_ordinary(&self.trace_gap(selector), b"the trace was incomplete\n")
             .map_err(unavailable)?;
         Ok(())
     }
@@ -292,21 +315,19 @@ impl Results {
         inputs: Vec<InputStamp>,
         evidence: (Vec<InputStamp>, Option<PassCounts>),
     ) -> Result<(), Unkeyable> {
-        let (artifacts, counts) = evidence;
-        if !matches!(regular::open(&self.disabled(target)), Ok(None)) {
-            return Err(Unkeyable("the target's results cache is disabled".into()));
-        }
         if inputs.is_empty() {
             return Err(Unkeyable("the trace contained no inputs".into()));
         }
         let physical = root.canonicalize().map_err(unavailable)?;
-        let relative = |inputs: Vec<InputStamp>| {
+        let relative = |inputs: Vec<InputStamp>| -> Vec<InputStamp> {
             inputs
                 .into_iter()
                 .map(|input| input.relative_to(root).relative_to(&physical))
                 .collect()
         };
-        let artifacts: Vec<InputStamp> = relative(artifacts);
+        let (artifacts, counts) = evidence;
+        let inputs = relative(inputs);
+        let artifacts = relative(artifacts);
         let artifact_checkout = artifacts
             .iter()
             .any(|stamp| {
@@ -314,32 +335,32 @@ impl Results {
                 kind == fast_gate_observe::InputKind::FileBytes && path.is_absolute()
             })
             .then(|| checkout_id(&physical));
-        let data = serde_json::to_vec(&Receipt {
-            selector: selector.into(),
-            run_id: run_id.into(),
-            saved: SystemTime::now().max(UNIX_EPOCH),
-            inputs: relative(inputs),
-            artifacts,
-            counts,
-            artifact_checkout,
+        let marker = self.disabled(target);
+        with_ordinary(&self.entry(selector), FlockOperation::LockShared, |path| {
+            let marker = path.with_file_name(marker.file_name().expect("target marker name"));
+            let reset = enabled_generation(&marker).map_err(|why| match why {
+                Lookup::Disabled => Unkeyable("the target's results cache is disabled".into()),
+                _ => Unkeyable("the target's reset record could not be read".into()),
+            })?;
+            publish(
+                path,
+                Receipt {
+                    selector: selector.into(),
+                    run_id: run_id.into(),
+                    saved: SystemTime::now().max(UNIX_EPOCH),
+                    reset,
+                    inputs,
+                    artifacts,
+                    counts,
+                    artifact_checkout,
+                },
+            )
         })
-        .map_err(unavailable)?;
-        if data.len() > MAX_ENTRY {
-            return Err(Unkeyable(
-                "the observed inputs exceeded the entry limit".into(),
-            ));
-        }
-        let _ = atomic::write(&self.entry(selector), &data).map_err(unavailable)?;
-        Ok(())
+        .map_err(unavailable)?
     }
 
-    pub fn disable(&self, target: &str) -> Result<(), Unkeyable> {
-        let written = atomic::write(&self.disabled(target), b"sampled verdict disagreed\n")
-            .map_err(unavailable)?;
-        match written {
-            atomic::Written::Durable => Ok(()),
-            atomic::Written::DurabilityUnknown(why) => Err(unavailable(why)),
-        }
+    pub fn disable(&self, target: &str, reason: &str) -> Result<(), Unkeyable> {
+        record_disable(&self.disabled(target), Some(target), reason).map_err(unavailable)
     }
 
     fn entry(&self, selector: &str) -> PathBuf {
@@ -351,8 +372,7 @@ impl Results {
     }
 
     fn disabled(&self, target: &str) -> PathBuf {
-        let name = hex(&Sha256::digest(target.as_bytes()));
-        self.folder.join(format!("disabled-{name}"))
+        target_marker(&self.folder, target)
     }
 }
 
@@ -372,11 +392,30 @@ fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {
     .unwrap_or(false)
 }
 
+fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Lookup> {
+    if !matches!(regular::open(marker), Ok(None)) {
+        return Err(Lookup::Disabled);
+    }
+    reset_generation(marker)
+        .map_err(|_| Lookup::Miss("the target's reset record could not be read"))
+}
+
+fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
+    let data = serde_json::to_vec(&receipt).map_err(unavailable)?;
+    if data.len() > MAX_ENTRY {
+        return Err(Unkeyable(
+            "the observed inputs exceeded the entry limit".into(),
+        ));
+    }
+    let _ = atomic::write(path, &data).map_err(unavailable)?;
+    Ok(())
+}
+
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&regular::read(path, MAX_ENTRY).ok()??).ok()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
