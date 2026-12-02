@@ -70,8 +70,7 @@ fn a_submodule_gitfile_refuses_a_glob_prefix_inside_the_nested_repository() {
 fn assert_nested_refusal(fixture: &Fixture) {
     let why = fixture
         .run_inputs()
-        .err()
-        .expect("a nested repository was keyed");
+        .expect_err("a nested repository was keyed");
     assert!(why.0.contains("nested Git repository"), "{why:?}");
 }
 

@@ -1,8 +1,7 @@
 use super::*;
-use rustix::{fs::inotify, io::Errno};
-use std::mem::MaybeUninit;
 
 mod dangling;
+mod open_trace;
 mod round_one;
 mod workspace;
 
@@ -118,23 +117,6 @@ fn git_ignored_inputs_can_be_enabled_or_disabled_by_a_target() {
         &target.run_inputs().unwrap(),
         "app/nested/ignored/download.rs"
     ));
-}
-
-#[test]
-fn git_ignored_inputs_do_not_open_a_pruned_directory() {
-    let fixture = fixture("", "");
-    let directory = fixture.project.root.join("app/nested/ignored");
-    let watch =
-        inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
-    inotify::add_watch(&watch, &directory, inotify::WatchFlags::OPEN).unwrap();
-    fixture.run_inputs().unwrap();
-    let mut buffer = [MaybeUninit::uninit(); 256];
-    let mut events = inotify::Reader::new(watch, &mut buffer);
-    let event = events.next();
-    assert!(
-        matches!(event, Err(Errno::WOULDBLOCK)),
-        "unexpected inotify result for {directory:?}: {event:?}"
-    );
 }
 
 #[test]

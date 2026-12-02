@@ -1,5 +1,6 @@
 use super::*;
-use std::os::unix::fs::symlink;
+use rustix::{fs::inotify, io::Errno};
+use std::{mem::MaybeUninit, os::unix::fs::symlink};
 
 fn project(config: &str, ignored: &str) -> Fixture {
     let mut fixture = Fixture::in_repo(checkout_fixture(), "", "default", None);

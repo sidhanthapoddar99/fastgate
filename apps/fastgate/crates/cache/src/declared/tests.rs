@@ -71,17 +71,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn request<'a>(&'a self, root: &'a Path, tools: &'a [String]) -> Request<'a> {
-        Request {
-            root,
-            cwd: self.project.config.runs["t"].cwd.as_deref().unwrap_or(root),
-            protected_dirs: &[],
-            compiled: &self.project.compiled,
-            targets: BTreeSet::from(["t"]),
-            tools,
-            configs: std::slice::from_ref(&self.project.file),
-            search: OsStr::new("/usr/bin:/bin"),
-            project: &self.project.project,
-        }
+        request_for_project(&self.project, root, tools)
     }
 
     fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
@@ -89,8 +79,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn run_input_snapshot(&self) -> Result<RunInputs, Unkeyable> {
-        let request = self.request(&self.project.root, &[]);
-        collect_run(&request, &[], deadline(), &[], None)
+        snapshot_project(&self.project)
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
@@ -126,6 +115,29 @@ command = ["/bin/sh", "test.sh"]
             )
             .decision()
     }
+}
+
+fn request_for_project<'a>(
+    project: &'a fastgate_config::Loaded,
+    root: &'a Path,
+    tools: &'a [String],
+) -> Request<'a> {
+    Request {
+        root,
+        cwd: project.config.runs["t"].cwd.as_deref().unwrap_or(root),
+        protected_dirs: &[],
+        compiled: &project.compiled,
+        targets: BTreeSet::from(["t"]),
+        tools,
+        configs: std::slice::from_ref(&project.file),
+        search: OsStr::new("/usr/bin:/bin"),
+        project: &project.project,
+    }
+}
+
+fn snapshot_project(project: &fastgate_config::Loaded) -> Result<RunInputs, Unkeyable> {
+    let request = request_for_project(project, &project.root, &[]);
+    collect_run(&request, &[], deadline(), &[], None)
 }
 
 fn deadline() -> Instant {
