@@ -219,3 +219,40 @@ version = "0.1.0"
 name = "provider"
 version = "0.1.0"
 "#;
+
+#[test]
+fn lint_and_typecheck_plans_use_the_same_cargo_dependency_reach() {
+    let sample = workspace();
+    let root = sample.dir.path();
+    fs::write(
+        root.join("fastgate.toml"),
+        format!(
+            "{CONFIG}\n[target.consumer-clippy]\nrunner = 'clippy'\nrung = 'lint'\n\
+             version = '0.1.100'\nargs = ['--package=consumer']\nfollows = ['independent']\n\
+             [target.consumer-types]\nrunner = 'clippy'\nrung = 'typecheck'\n\
+             version = '0.1.100'\nargs = ['--package=consumer']\nfollows = ['dependent']\n"
+        ),
+    )
+    .unwrap();
+    git(
+        root,
+        &["commit", "-qm", "checker units", "--", "fastgate.toml"],
+    );
+    for (rung, name) in [("lint", "consumer-clippy"), ("typecheck", "consumer-types")] {
+        let (plan, exit) = json(&sample, &["plan", "--changed", "HEAD", "--rung", rung]);
+        assert_eq!(exit, 0, "{plan}");
+        let targets = plan["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1, "{plan}");
+        assert_eq!(targets[0]["name"], name, "{plan}");
+        assert!(
+            targets[0]["reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reason| {
+                    reason["kind"] == "cargo-graph" && reason["path"] == "provider/src/lib.rs"
+                }),
+            "{plan}"
+        );
+    }
+}

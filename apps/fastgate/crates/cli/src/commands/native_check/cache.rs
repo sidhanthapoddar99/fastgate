@@ -375,6 +375,9 @@ impl<'a> Cache<'a> {
 
 fn recipe(job: &Job<'_>, canonical: &fastgate_config::Check) -> Result<String, String> {
     let mut recipe = format!("{:?} {:?}", canonical.unit, canonical.timeout);
+    if matches!(job.unit.tool, Tool::Clippy | Tool::Rustfmt) {
+        recipe.push_str(" package scope and Rust configuration watch");
+    }
     if let Scope::Changed(paths) = job.scope {
         if job.unit.tool != Tool::Rustfmt {
             return Err("only whole typechecks can reuse a pass".into());

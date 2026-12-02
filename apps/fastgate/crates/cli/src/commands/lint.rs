@@ -18,8 +18,8 @@ pub const SPEC: Spec = Spec {
                 does: "Lint and check formatting for the working tree changes since HEAD",
             },
             Example {
-                run: "fastgate lint --changed main python --config fastgate.toml --tier fast --budget 1m",
-                does: "Check one unit using changes since the merge base with main",
+                run: "fastgate lint --changed main python --config fastgate.toml --tier fast --budget 1m --no-cache",
+                does: "Check one unit fresh using changes since the merge base with main",
             },
         ],
         failing: &[Example {
@@ -38,7 +38,7 @@ pub const SPEC: Spec = Spec {
 fn command() -> Command {
     native_check::command(Kind::Lint)
         .about("Lint changed files and check their formatting under a machine lease")
-        .long_about("Run the configured lint and format units without editing files. Files are counted from the merge base of the given ref and HEAD, including staged and working tree edits. A tool config change checks the unit's full scope.")
+        .long_about("Run the configured lint and format units without editing files. Files are counted from the merge base of the given ref and HEAD, including staged and working tree edits. Clippy checks selected packages in full. A Rust formatter config change checks the files that use that config.")
 }
 
 fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {

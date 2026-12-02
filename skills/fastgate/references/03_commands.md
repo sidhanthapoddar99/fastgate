@@ -44,14 +44,14 @@ Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then te
 
 | Rung | What it runs |
 |---|---|
-| lint | every lint and format unit (`ruff`, `oxlint`, `oxfmt`) that follows a selected target, over the changed files |
-| typecheck | every typecheck unit (`mypy`, `ty`, `tsc`) that follows a selected target, over its whole scope |
+| lint | selected lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`) |
+| typecheck | selected typecheck units (`mypy`, `ty`, `tsc`, `clippy`) over their full scope |
 | test | the selected test targets, as `fastgate run` would, with result reuse on |
 | check | the full `fastgate check` |
 
 Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, and a rung after a failure or an interrupt shows `not-run`. A failed rung stops the ladder with exit 1. An interrupt stops it with exit 130. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit or target of that rung, and it passes. What a bare `fastgate gate` checks on a clean tree is in `SKILL.md` § Which command proves a change.
 
-The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--rerun` runs the typecheck and test rungs without reuse.
+The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--rerun` and `CTL_MERGE=1` run all selected lint, format, typecheck and test checks without verdict reuse.
 
 | Exit | Meaning |
 |---|---|
@@ -65,7 +65,7 @@ The lint and typecheck rungs each need a unit in the config, or the rung is `cou
 
 Each runs one rung of the gate on its own, under its own machine lease. Neither edits a file.
 
-- `fastgate lint [unit]` runs the lint and format units over the files changed since the merge base of `--changed <ref>` (default `HEAD`). A change to a tool's config, or to `fastgate.toml`, checks the unit's whole scope.
+- `fastgate lint [unit]` runs the lint and format units over the files changed since the merge base of `--changed <ref>` (default `HEAD`). A change to `fastgate.toml` checks the unit’s whole scope. Tool config changes check the unit’s whole scope. rustfmt scopes config changes to the affected files. Clippy checks the selected packages in full.
 - `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy or reuses an eligible Clippy verdict. The gate names the run that supplied a reused Rust pass.
 - `--no-cache` on either command runs the selected units without verdict reuse.
 

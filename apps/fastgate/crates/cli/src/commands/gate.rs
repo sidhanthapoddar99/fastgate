@@ -111,7 +111,7 @@ fn command() -> Command {
         .group(ArgGroup::new("selection").args(["changed", "delta", "all"]))
         .arg(toggle(
             "rerun",
-            "Run selected typecheck and test units without verdict reuse",
+            "Run selected lint, format, typecheck and test units without verdict reuse",
         ))
         .args(load_args())
 }

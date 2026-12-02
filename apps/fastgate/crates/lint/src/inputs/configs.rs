@@ -36,28 +36,15 @@ fn names(tool: Tool) -> &'static [&'static str] {
             "package.json",
         ],
         Tool::Tsc => &["tsconfig.json", "package.json"],
-        Tool::Clippy => &[
-            "Cargo.toml",
-            "Cargo.lock",
-            "rust-toolchain.toml",
-            "rust-toolchain",
-            "clippy.toml",
-            ".clippy.toml",
-            ".cargo/config",
-            ".cargo/config.toml",
-        ],
-        Tool::Rustfmt => &[
-            "Cargo.toml",
-            "rust-toolchain.toml",
-            "rust-toolchain",
-            "rustfmt.toml",
-            ".rustfmt.toml",
-        ],
+        Tool::Clippy | Tool::Rustfmt => &[],
     }
 }
 
 /// The candidates for `unit` over `files`, project-root paths of the files it checks.
 pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<String>, String> {
+    if unit.tool.rust() {
+        return super::rust::watch(unit, root, files);
+    }
     let mut watched = BTreeSet::new();
     let dirs = folders(root, &unit.cwd(root), files);
     let defaults = dirs
@@ -197,12 +184,6 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
                 .flat_map(|p| [p.join(".config/mypy/config"), p.join(".mypy.ini")]);
             xdg.into_iter().chain(home).collect()
         }
-        Tool::Clippy => std::env::var_os("CARGO_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.map(|home| home.join(".cargo")))
-            .into_iter()
-            .flat_map(|home| [home.join("config"), home.join("config.toml")])
-            .collect(),
         _ => Vec::new(),
     }
 }

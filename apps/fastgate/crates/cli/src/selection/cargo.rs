@@ -19,22 +19,27 @@ pub(crate) fn widen(
     changes: &Changes,
     outside: Option<&Path>,
     mut plan: Plan,
-    rung: Rung,
+    tests_only: bool,
 ) -> Plan {
-    if rung != Rung::Test {
-        return plan;
-    }
     let paths = changed_paths(&loaded.root, changes, outside);
     if paths.is_empty() {
         return plan;
     }
+    let mut catalog = Catalog::new(&loaded.root, &paths);
+    widen_tests(loaded, &mut plan, &mut catalog, paths[0].name);
+    if !tests_only {
+        widen_checks(loaded, &mut plan, &mut catalog, paths[0].name);
+    }
+    plan
+}
+
+fn widen_tests(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, path: &str) {
     let selected: BTreeSet<_> = plan
         .run
         .iter()
         .chain(plan.covered.iter().map(|c| &c.target))
         .map(|target| target.name.as_str())
         .collect();
-    let mut catalog = Catalog::new(&loaded.root, &paths);
     let added: Vec<_> = loaded
         .config
         .runs
@@ -47,7 +52,9 @@ pub(crate) fn widen(
         })
         .filter_map(|(name, run)| {
             let reason = rust_builds(loaded, &run.kind)
-                .filter_map(|build| impact(&mut catalog, build))
+                .filter_map(|build| {
+                    impact(catalog, &build.manifest_declared, &build.packages, false)
+                })
                 .min_by_key(|reason| matches!(reason.why, Why::CargoGraphUnavailable))?;
             Some(Planned {
                 name: name.clone(),
@@ -56,13 +63,44 @@ pub(crate) fn widen(
         })
         .collect();
     if !added.is_empty() {
+        for target in &added {
+            plan.reached.entry(target.name.clone()).or_default().extend(
+                target
+                    .reasons
+                    .iter()
+                    .map(|reason| reason.path.as_deref().unwrap_or(path).to_owned()),
+            );
+        }
         plan.run.extend(added);
         plan.run.sort_by(|a, b| a.name.cmp(&b.name));
         if plan.outcome == Outcome::AllIgnored {
             plan.outcome = Outcome::Selected;
         }
     }
-    plan
+}
+
+fn widen_checks(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, path: &str) {
+    for (name, check) in &loaded.config.checks {
+        if check.unit.tool != fastgate_lint::Tool::Clippy
+            || loaded.config.model.targets[name].selection == SelectionKind::OptIn
+        {
+            continue;
+        }
+        let manifest = Path::new(&check.unit.root).join("Cargo.toml");
+        let packages = check
+            .unit
+            .args
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("--package=").map(str::to_owned))
+            .collect::<Vec<_>>();
+        if let Some(mut reason) = impact(catalog, &manifest, &packages, true) {
+            reason.path.get_or_insert_with(|| path.to_owned());
+            plan.cargo_checks
+                .entry(name.clone())
+                .or_default()
+                .push(reason);
+        }
+    }
 }
 
 fn rust_builds<'a>(loaded: &'a Loaded, kind: &'a RunKind) -> impl Iterator<Item = &'a RustBuild> {
@@ -85,16 +123,20 @@ fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
     }
 }
 
-fn impact(catalog: &mut Catalog<'_>, build: &RustBuild) -> Option<Reason> {
-    let (Some(graph), manifest) =
-        catalog.for_manifest(&build.manifest_declared, build.packages.is_empty())
+fn impact(
+    catalog: &mut Catalog<'_>,
+    manifest: &Path,
+    packages: &[String],
+    workspace: bool,
+) -> Option<Reason> {
+    let (Some(graph), manifest) = catalog.for_manifest(manifest, packages.is_empty() && !workspace)
     else {
         return Some(Reason {
             path: None,
             why: Why::CargoGraphUnavailable,
         });
     };
-    graph.reason(&manifest, &build.packages)
+    graph.reason(&manifest, packages, workspace)
 }
 
 fn changed_paths<'a>(

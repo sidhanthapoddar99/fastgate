@@ -34,8 +34,9 @@ pub use fastgate_process::process::capture::Output;
 pub(crate) fn clippy_report(
     stdout: &str,
     place: Place<'_>,
+    selected: &std::collections::BTreeSet<String>,
 ) -> Result<rust::clippy::Clippy, String> {
-    rust::clippy::read(stdout, place)
+    rust::clippy::read(stdout, place, selected)
 }
 
 /// A report read whole.

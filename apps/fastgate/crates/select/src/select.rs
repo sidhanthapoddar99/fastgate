@@ -79,6 +79,7 @@ fn pick_changes(
         covered,
         paths: traces,
         reached,
+        cargo_checks: BTreeMap::new(),
     })
 }
 
@@ -113,6 +114,7 @@ pub fn for_changed_link(
         covered,
         paths,
         reached: BTreeMap::new(),
+        cargo_checks: BTreeMap::new(),
     })
 }
 
@@ -277,6 +279,7 @@ fn empty(
         fallback: Vec::new(),
         paths,
         reached,
+        cargo_checks: BTreeMap::new(),
     }
 }
 
@@ -340,6 +343,7 @@ fn everything(
         fallback: why,
         paths,
         reached: BTreeMap::new(),
+        cargo_checks: BTreeMap::new(),
     })
 }
 

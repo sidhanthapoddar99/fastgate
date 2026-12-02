@@ -67,11 +67,16 @@ impl Graph {
         manifest == self.root_manifest && !self.queried_root
     }
 
-    pub(super) fn reason(&self, manifest: &Path, specs: &[String]) -> Option<Reason> {
+    pub(super) fn reason(
+        &self,
+        manifest: &Path,
+        specs: &[String],
+        workspace: bool,
+    ) -> Option<Reason> {
         self.inventory
             .packages
             .iter()
-            .filter(|package| self.selected(package, manifest, specs))
+            .filter(|package| self.selected(package, manifest, specs, workspace))
             .find_map(|package| {
                 let reach = self.reached.get(package.manifest_path.parent()?)?;
                 Some(Reason {
@@ -84,10 +89,17 @@ impl Graph {
             })
     }
 
-    fn selected(&self, package: &Package, manifest: &Path, specs: &[String]) -> bool {
+    fn selected(
+        &self,
+        package: &Package,
+        manifest: &Path,
+        specs: &[String],
+        workspace: bool,
+    ) -> bool {
         if specs.is_empty() {
             return if manifest == self.root_manifest {
-                !self.has_root_defaults
+                workspace
+                    || !self.has_root_defaults
                     || self
                         .inventory
                         .workspace_default_members

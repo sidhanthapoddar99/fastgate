@@ -19,7 +19,7 @@ The installed program is the authority on every flag, key and code, because it d
 
 - A **target** is one named entry in `fastgate.toml`, `[target.<name>]`, that its `runner` executes.
 - A **default target** has `selection = "default"`, which a target gets unless it sets another. It is in the full run, and changes select it. An `affected` target is selected only by changes, and an `opt-in` target runs only by name.
-- A **unit** is a target whose `runner` is a lint, format or typecheck tool: `ruff`, `oxlint`, `oxfmt`, `mypy`, `ty` or `tsc`. fastgate runs the tool and reads its output itself.
+- A **unit** is a target whose `runner` is a lint, format or typecheck tool: `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty` or `tsc`. fastgate runs the tool and reads its output itself.
 - A **rung** is one step of `fastgate gate`. The four rungs run in order: lint, typecheck, test, check.
 - A **tier** is `fast`, the default, or `heavy`. A heavy target holds slow cases on purpose, so it sets its own `budget`.
 - A **lease** is the share of threads and memory a run holds from the machine's queue while it works.

@@ -50,7 +50,12 @@ pub fn call(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Output> {
-    call_with(unit, ctx, words, env, None)
+    call_with(unit, ctx, words, env, None, None)
+}
+
+/// Metadata uses Cargo from the same pinned toolchain as the check.
+pub(super) fn cargo_metadata(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Output> {
+    call_with(unit, ctx, words, &[], None, Some(crate::Tool::Clippy))
 }
 
 fn call_with(
@@ -59,6 +64,7 @@ fn call_with(
     words: &[String],
     env: &[(String, String)],
     checker_arg: Option<usize>,
+    program: Option<crate::Tool>,
 ) -> Result<Output> {
     let rust = unit
         .tool
@@ -66,7 +72,9 @@ fn call_with(
         .then(|| super::rust::launch(unit, ctx.root))
         .transpose()?;
     let mut argv = unit.launcher.clone();
-    let pinned = rust.as_ref().map(|rust| rust.program(unit.tool));
+    let pinned = rust
+        .as_ref()
+        .map(|rust| rust.program(program.unwrap_or(unit.tool)));
     argv.push(
         unit.executable
             .as_deref()
@@ -145,7 +153,7 @@ pub(super) fn with_compiler_loan(
         .rposition(|word| word == "--checkers")
         .map(|option| option + 1)
         .ok_or_else(|| unreadable(unit, "has no compiler width argument"))?;
-    call_with(unit, ctx, words, env, Some(checker_arg))
+    call_with(unit, ctx, words, env, Some(checker_arg), None)
 }
 
 pub(super) fn check_with_policy(

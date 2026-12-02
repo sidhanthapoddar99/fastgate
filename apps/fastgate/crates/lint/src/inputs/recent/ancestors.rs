@@ -15,6 +15,16 @@ const RESOLUTION_NAMES: &[&str] = &[
     "setup.cfg",
     "mypy.ini",
     ".mypy.ini",
+    "Cargo.toml",
+    ".cargo",
+    ".cargo/config",
+    ".cargo/config.toml",
+    "rust-toolchain.toml",
+    "rust-toolchain",
+    "clippy.toml",
+    ".clippy.toml",
+    "rustfmt.toml",
+    ".rustfmt.toml",
 ];
 
 type Id = (u64, u64);
@@ -152,10 +162,19 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     } else {
         None
     };
-    Ok(Some(Name {
-        entry: stamp(&entry, window)?,
-        target,
-    }))
+    let entry = if path.ends_with(".cargo")
+        && FileType::from_raw_mode(entry.st_mode) == FileType::Directory
+    {
+        // Cargo creates its own locks here. Bind the directory and its config names.
+        Stamp {
+            id: (entry.st_dev, entry.st_ino),
+            changed: (0, 0),
+            modified: (0, 0),
+        }
+    } else {
+        stamp(&entry, window)?
+    };
+    Ok(Some(Name { entry, target }))
 }
 
 fn stamp(st: &Stat, window: Option<&Window>) -> io::Result<Stamp> {

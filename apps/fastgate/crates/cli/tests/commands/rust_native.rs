@@ -45,6 +45,8 @@ const LIB: &str = "mod child;\npub fn value() -> i32 {\n    1\n}\n";
 const CARGO: &str = include_str!("rust_native/cargo.sh");
 const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
+mod follow_ups;
+
 fn project() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
@@ -188,4 +190,34 @@ fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
         .expect("native warning");
     assert_eq!(warning["level"], "warning");
     assert_eq!(doc["units"][0]["checked"], 1);
+}
+
+#[test]
+fn rust_native_gate_bypasses_lint_cache_for_rerun_and_merge() {
+    let sample = project();
+    report(&sample, &["gate", "--all"], 0);
+    let cached = report(&sample, &["gate", "--all"], 0);
+    let decisions = |doc: &Value| {
+        doc["rungs"][0]["details"]["cache"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["decision"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(decisions(&cached), ["hit", "hit"]);
+
+    for (args, env) in [
+        (vec!["gate", "--all", "--rerun"], vec![]),
+        (vec!["gate", "--all"], vec![("CTL_MERGE", "1")]),
+    ] {
+        let mut env = env;
+        env.extend([
+            crate::common::LIGHT_JOBS,
+            ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+        ]);
+        let (doc, output) = sample.json_env(&args, &env);
+        assert_eq!(code(&output), 0, "{doc:#}");
+        assert_eq!(decisions(&doc), ["bypassed", "bypassed"], "{doc:#}");
+    }
 }

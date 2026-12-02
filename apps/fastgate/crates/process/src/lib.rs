@@ -1,5 +1,6 @@
 //! Starts, observes and retires the process trees of fastgate's producers.
 
+pub mod cargo;
 pub mod cgroup;
 pub mod client;
 pub mod deadline;

@@ -87,9 +87,10 @@ pub(in crate::commands) fn pick(
             kind,
             loaded,
             &changes,
+            repo,
             changed.tracked_link.as_deref(),
             &unverified,
-            &configs.changed,
+            &configs,
         )?,
     };
     if project_files.is_empty()
@@ -255,10 +256,11 @@ fn named(
         )
         .into());
     }
-    let full = loaded.config.checks[target].unit.tool == fastgate_lint::Tool::Clippy
-        || !changes.outside.is_empty()
+    let tool = loaded.config.checks[target].unit.tool;
+    let full = !changes.outside.is_empty()
         || tracked_link
-        || configs.changed.contains_key(target)
+        || !configs.global.is_empty()
+        || (tool != fastgate_lint::Tool::Rustfmt && configs.changed.contains_key(target))
         || unverified
             .iter()
             .any(|input| input.targets.contains(target))
@@ -266,12 +268,12 @@ fn named(
             select_checks(&loaded.compiled, changes)?.outcome,
             Outcome::Unowned | Outcome::NoTargetReached
         );
-    if kind.whole_unit() && !full && changes.paths.is_empty() {
+    if !full && changes.paths.is_empty() {
         return Ok(Vec::new());
     }
     Ok(vec![UnitPick::new(
         target.to_owned(),
-        full || kind.whole_unit(),
+        full || kind.whole_unit() || tool == fastgate_lint::Tool::Clippy,
     )])
 }
 
@@ -279,9 +281,10 @@ fn selected(
     kind: Kind,
     loaded: &Loaded,
     changes: &Changes,
+    repo: &Repo,
     link: Option<&str>,
     unverified: &[UnverifiedInput],
-    whole: &BTreeMap<String, BTreeSet<String>>,
+    configs: &ConfigInputs,
 ) -> Result<Vec<UnitPick>, Failure> {
     if !loaded
         .config
@@ -298,7 +301,8 @@ fn selected(
     let plan = link
         .is_none()
         .then(|| select_checks(compiled, changes))
-        .transpose()?;
+        .transpose()?
+        .map(|plan| crate::selection::cargo::widen(loaded, changes, Some(&repo.top), plan, false));
     let mut selected = Vec::new();
     for &rung in kind.rungs() {
         if !compiled
@@ -311,12 +315,22 @@ fn selected(
         }
         let lane = match (link, &plan) {
             (Some(link), _) => for_changed_link(compiled, changes, rung, link)?,
-            (_, Some(plan)) => {
-                for_rung_with_inputs_and_configs(compiled, plan.clone(), rung, unverified, whole)?
-            }
+            (_, Some(plan)) => for_rung_with_inputs_and_configs(
+                compiled,
+                plan.clone(),
+                rung,
+                unverified,
+                &configs.changed,
+            )?,
             (None, None) => return Err(failure("no project selection was verified")),
         };
-        selected.extend(runnable(kind, loaded, lane, !changes.outside.is_empty())?);
+        selected.extend(runnable(
+            kind,
+            loaded,
+            lane,
+            !changes.outside.is_empty(),
+            &configs.global,
+        )?);
     }
     Ok(selected)
 }
@@ -326,17 +340,18 @@ fn runnable(
     loaded: &Loaded,
     lane: Plan,
     outside: bool,
+    global: &BTreeSet<String>,
 ) -> Result<Vec<UnitPick>, Failure> {
     let mut run: BTreeMap<_, _> = lane
         .run
         .into_iter()
         .map(|unit| {
-            let pick = planned(kind, loaded, unit, outside)?;
+            let pick = planned(kind, loaded, unit, outside, global)?;
             Ok((pick.name.clone(), pick))
         })
         .collect::<Result<_, Failure>>()?;
     for covered in lane.covered {
-        let pick = planned(kind, loaded, covered.target, outside)?;
+        let pick = planned(kind, loaded, covered.target, outside, global)?;
         // A declared cover can only replace full native evidence when its own invocation
         // can establish the same check across the full set.
         if matches!(pick.scope, UnitScope::Full)
@@ -353,7 +368,13 @@ fn runnable(
     Ok(run.into_values().collect())
 }
 
-fn planned(kind: Kind, loaded: &Loaded, unit: Planned, outside: bool) -> Result<UnitPick, Failure> {
+fn planned(
+    kind: Kind,
+    loaded: &Loaded,
+    unit: Planned,
+    outside: bool,
+    global: &BTreeSet<String>,
+) -> Result<UnitPick, Failure> {
     if !loaded.config.checks.contains_key(&unit.name) {
         return Err(failure(format!(
             "selected target `{}` has no native {} runner",
@@ -361,18 +382,22 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, outside: bool) -> Result<
             kind.name()
         )));
     }
+    let tool = loaded.config.checks[&unit.name].unit.tool;
     let full = kind.whole_unit()
-        || loaded.config.checks[&unit.name].unit.tool == fastgate_lint::Tool::Clippy
+        || tool == fastgate_lint::Tool::Clippy
         || outside
         || unit.reasons.iter().any(|r| match r.why {
             Why::Unowned
             | Why::OutsideRoot
             | Why::NoTargetReached { .. }
-            | Why::ToolConfig
             | Why::FullRun
             | Why::UnverifiedInput
             | Why::TrackedLinkChanged
             | Why::CargoGraphUnavailable => true,
+            Why::ToolConfig => {
+                tool != fastgate_lint::Tool::Rustfmt
+                    || r.path.as_ref().is_some_and(|path| global.contains(path))
+            }
             Why::Reads { .. }
             | Why::Owner { .. }
             | Why::Selects { .. }
@@ -395,6 +420,7 @@ fn on_rung(kind: Kind, loaded: &Loaded, name: &str) -> bool {
 struct ConfigInputs {
     changed: BTreeMap<String, BTreeSet<String>>,
     watched: BTreeSet<String>,
+    global: BTreeSet<String>,
 }
 
 fn changed_configs(
@@ -429,6 +455,7 @@ fn changed_configs(
             inputs.watched.insert(path.clone());
         }
     }
+    inputs.global.clone_from(&all);
     for (name, check) in loaded
         .config
         .checks
@@ -470,7 +497,7 @@ fn native_configs(
     let covered: Vec<_> = files
         .iter()
         .chain(changes)
-        .filter(|file| unit.from_root(file).is_some())
+        .filter(|file| unit.tool == fastgate_lint::Tool::Clippy || unit.from_root(file).is_some())
         .cloned()
         .collect();
     fastgate_lint::inputs::configs::resolve(&unit, &loaded.root, &covered)

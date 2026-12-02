@@ -90,6 +90,7 @@ pub fn for_rung_with_inputs_and_configs(
     for (name, t) in units.filter(|(_, t)| t.selection != SelectionKind::OptIn) {
         let mut reasons = follows(&triggers, t.follows.iter().map(|f| f.name.as_str()));
         reasons.extend(reads(&plan, name));
+        reasons.extend(plan.cargo_checks.get(name).into_iter().flatten().cloned());
         reasons.extend(configs.get(name).into_iter().flatten().map(|path| Reason {
             path: Some(path.clone()),
             why: Why::ToolConfig,
@@ -203,6 +204,12 @@ fn check_triggers(
 ) -> BTreeMap<String, BTreeSet<String>> {
     let model = compiled.model();
     let mut triggers = plan.reached.clone();
+    for (unit, reasons) in &plan.cargo_checks {
+        triggers
+            .entry(unit.clone())
+            .or_default()
+            .extend(reasons.iter().filter_map(|reason| reason.path.clone()));
+    }
     for path in &mut plan.paths {
         path.readers.clear();
         if matches!(path.fate, crate::Fate::OutsideRoot) {

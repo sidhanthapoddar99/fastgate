@@ -198,11 +198,14 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
     let (plan, header) = if let Some(file) = m.get_one::<PathBuf>("paths-from") {
         let changes = paths_from(&loaded.root, file)?;
         let header = format!("for the paths in {}", file.display());
-        let plan = for_rung(compiled, select(compiled, &changes)?, rung(m))?;
-        (
-            selection::cargo::widen(loaded, &changes, None, plan, rung(m)),
-            header,
-        )
+        let plan = selection::cargo::widen(
+            loaded,
+            &changes,
+            None,
+            select(compiled, &changes)?,
+            rung(m) == Rung::Test,
+        );
+        (for_rung(compiled, plan, rung(m))?, header)
     } else {
         (
             for_rung(compiled, full(compiled)?, rung(m))?,
@@ -303,13 +306,14 @@ pub(super) fn changed_from(
         fastgate_select::for_changed_link(compiled, &changes, rung, link)?
     } else {
         let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
-        let plan = fastgate_select::for_rung_with_inputs(
-            compiled,
+        let plan = selection::cargo::widen(
+            loaded,
+            &changes,
+            Some(&repo.top),
             select(compiled, &changes)?,
-            rung,
-            &inputs,
-        )?;
-        selection::cargo::widen(loaded, &changes, Some(&repo.top), plan, rung)
+            rung == Rung::Test,
+        );
+        fastgate_select::for_rung_with_inputs(compiled, plan, rung, &inputs)?
     };
     Ok(Made {
         plan,
@@ -344,7 +348,7 @@ fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
 
 fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
-    let plan = for_rung(compiled, explain(compiled, place)?, rung)?;
+    let plan = explain(compiled, place)?;
     let changes = match place {
         Place::Inside(path) => Changes {
             paths: vec![path.clone()],
@@ -355,7 +359,8 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
             outside: vec![path.clone()],
         },
     };
-    let plan = selection::cargo::widen(loaded, &changes, None, plan, rung);
+    let plan = selection::cargo::widen(loaded, &changes, None, plan, rung == Rung::Test);
+    let plan = for_rung(compiled, plan, rung)?;
     let (times, warnings) = times_of(loaded, &plan);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');

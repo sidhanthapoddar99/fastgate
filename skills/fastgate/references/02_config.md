@@ -38,7 +38,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
 | `command` | `command`, judged by its exit code, or by its JUnit report when `junit = true` | `command` (required), `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
-| `ruff`, `oxlint`, `oxfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | see the units section below |
+| `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | see the units section below |
 
 With `junit = true`, fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments. Without it, the whole command is one case.
 
@@ -92,13 +92,13 @@ A unit is a target whose `runner` is a tool:
 - `version` is the exact version the project accepts. fastgate reads the tool's own version before each run, and a different one stops the unit with FG9003. Read the installed version with `<tool> --version` and copy it.
 - The tool is `executable` (a path that ends in the tool's name, relative to the unit's `root`), or the tool's name on `PATH`. `launcher` puts a wrapper before it, such as `["uv", "run"]` or `["bun", "run"]`.
 - `root` is the unit's working folder, relative to the project root. `paths` limits the files or folders it checks. `project-file` names the TypeScript config for `tsc`.
-- Lint and format check the changed files; a change to `fastgate.toml` or to the tool's own config checks the unit's whole scope. Typecheck runs the whole unit. No unit edits a file.
+- File-based lint and format check changed files. A change to `fastgate.toml` checks the unit’s whole scope. A change to a tool’s own config checks the unit’s whole scope. rustfmt scopes config changes to the affected files. Typecheck and Clippy run the selected units in full.
 
 Rust units use the exact Rustup release in the nearest `rust-toolchain.toml`. Install the `clippy` and `rustfmt` components. Clippy requires Rust 1.97 or newer and a committed Cargo lockfile. Read its version with `cargo clippy --version` and rustfmt's with `rustfmt --version`. Set `version` to the version before the build hash.
 
-Clippy checks every target in the workspace by default. To narrow a unit, put `--package=<name>` in `args` and point `follows` at the test targets that reach that package. You can also pass `--features=<list>`, `--all-features` or `--no-default-features`. Configure the same tool, root, version and arguments on lint and typecheck. If both declare `cache-inputs = "declared"`, typecheck can reuse a verified lint pass for those exact inputs. Declare it only when the unit's Git inputs also cover everything its build scripts, Rust macros and local dependencies read. Cargo build artifacts are kept in a checkout-specific folder in the fastgate home. Fastgate enforces warning denial from the report when Cargo exits successfully with warnings in JSON mode.
+A Clippy unit at the Cargo workspace root checks every workspace package by default. A unit rooted at a member checks that member. Use `--package=<name>` in `args` to choose packages explicitly. Cargo dependency changes select their consumers in the test, lint and typecheck rungs. You can also pass `--features=<list>`, `--all-features` or `--no-default-features`. Configure the same tool, root, version and arguments on lint and typecheck. If both declare `cache-inputs = "declared"`, typecheck can reuse a verified lint pass for those exact inputs. Declare it only when the unit's Git inputs also cover everything its build scripts, Rust macros and local dependencies read. Cargo build artifacts are kept in a checkout-specific folder under the project’s lint cache. Clippy config discovery follows the selected package roots, local path dependencies, and `CLIPPY_CONF_DIR`. Cargo config imports count as inputs. Fastgate enforces warning denial from the report when Cargo exits successfully with warnings in JSON mode.
 
-rustfmt checks only selected Git Rust files, using their package editions. For a Rust file outside a package, set `args = ["--edition=2024"]` with its actual edition. A change to a watched formatter config checks the unit in full. Declared formatter verdicts also bind which files were selected.
+rustfmt checks selected Git Rust files. The effective `rustfmt.toml` can set the edition. Otherwise fastgate uses the configured edition, the Cargo target edition, or the package edition for files that are outside a Cargo target. For a Rust file outside a package, set `args = ["--edition=2024"]` with its actual edition. An edit to a formatter config or package manifest checks the files that use it. Declared formatter verdicts also bind the selected file set.
 
 Format the whole project once before the first `fastgate gate`, as step 6 of `SKILL.md` § Adopt fastgate in a repository says.
 

@@ -5,7 +5,7 @@ mod invoke;
 mod launch;
 mod mypy;
 mod report_budget;
-mod rust;
+pub(crate) mod rust;
 mod tsc;
 mod ty;
 mod whole;
@@ -44,6 +44,7 @@ pub use report_budget::ReportBudget;
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
 pub struct Control<'a> {
+    pub project: Option<&'a fastgate_home::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
     pub compiler_cpu: Option<&'a dyn fastgate_process::process::capture::CompilerCpu>,
@@ -250,7 +251,7 @@ impl Watch {
             candidates,
             configs,
             names,
-        } = WatchPaths::of(unit, ctx.root, paths)?;
+        } = WatchPaths::of(unit, ctx.root, paths, ctx.project_files)?;
         let before = Snapshot::take(
             ctx.root,
             ctx.tracked_files.iter().chain(&names).chain(
@@ -347,7 +348,11 @@ impl Watch {
 
     fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
         if ctx.mode == Mode::Check {
-            let configs = observed_configs(unit, ctx.root, files)?;
+            let configs = if unit.tool == Tool::Clippy {
+                BTreeSet::new()
+            } else {
+                observed_configs(unit, ctx.root, files)?
+            };
             if files.iter().any(|file| !self.before.has_file(file))
                 || configs.iter().any(|config| !self.before.contains(config))
             {
@@ -364,7 +369,8 @@ impl Watch {
         match scope {
             Scope::Changed(paths)
                 if matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
-                    || self.configs.iter().any(|file| paths.contains(file)) =>
+                    || (tool != Tool::Rustfmt
+                        && self.configs.iter().any(|file| paths.contains(file))) =>
             {
                 Scope::Full
             }
@@ -380,9 +386,12 @@ fn observed_configs(
 ) -> invoke::Result<BTreeSet<String>> {
     let configs = inputs::configs::resolve(unit, root, files)
         .map_err(|why| invoke::unreadable(unit, &why))?;
-    inputs::snapshot::check_configs(root, &configs)
-        .map_err(|why| invoke::unreadable(unit, &why))?;
+    verify_configs(unit, root, &configs)?;
     Ok(configs)
+}
+
+fn verify_configs(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> invoke::Result<()> {
+    inputs::snapshot::check_configs(root, configs).map_err(|why| invoke::unreadable(unit, &why))
 }
 
 struct WatchPaths {
@@ -392,11 +401,28 @@ struct WatchPaths {
 }
 
 impl WatchPaths {
-    fn of(unit: &Unit, root: &Path, paths: &Paths) -> invoke::Result<Self> {
+    fn of(
+        unit: &Unit,
+        root: &Path,
+        paths: &Paths,
+        project_files: &[String],
+    ) -> invoke::Result<Self> {
         let candidates = inputs::baseline::candidates(unit, root, paths)
             .map_err(|why| invoke::unreadable(unit, &why))?;
-        let config_sources: Vec<_> = paths.tree.iter().chain(&candidates).cloned().collect();
-        let configs = observed_configs(unit, root, &config_sources)?;
+        let (configs, config_sources) = if unit.tool == Tool::Clippy {
+            let (configs, sources) = inputs::rust::clippy_inputs(unit, root, project_files)
+                .map_err(|why| invoke::unreadable(unit, &why))?;
+            verify_configs(unit, root, &configs)?;
+            (configs, sources)
+        } else {
+            let sources = paths
+                .tree
+                .iter()
+                .chain(&candidates)
+                .cloned()
+                .collect::<Vec<_>>();
+            (observed_configs(unit, root, &sources)?, sources)
+        };
         let names = config_sources
             .into_iter()
             .chain(configs.iter().cloned())
@@ -460,7 +486,7 @@ pub fn cache_watch(
 fn publication_watch(unit: &Unit, root: &Path, files: &[String]) -> invoke::Result<WatchPaths> {
     let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
     let paths = inputs::paths(&unit, root, files).map_err(|why| invoke::unreadable(&unit, &why))?;
-    WatchPaths::of(&unit, root, &paths)
+    WatchPaths::of(&unit, root, &paths, files)
 }
 
 pub use launch::{CacheLaunch, RuntimeCheck, cache_launch};

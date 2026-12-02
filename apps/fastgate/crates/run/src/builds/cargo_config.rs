@@ -132,10 +132,8 @@ impl Setting {
 
 impl Config {
     pub(super) fn read(cwd: &Path, values: &BTreeMap<String, String>) -> Result<Self, String> {
-        let home = env(values, "CARGO_HOME")
-            .filter(|path| !path.is_empty())
-            .map(|path| cwd.join(path))
-            .or_else(|| env(values, "HOME").map(|home| cwd.join(home).join(".cargo")));
+        let home =
+            fastgate_process::cargo::home(cwd, env(values, "CARGO_HOME"), env(values, "HOME"));
         let mut config = Self {
             home,
             ..Self::default()

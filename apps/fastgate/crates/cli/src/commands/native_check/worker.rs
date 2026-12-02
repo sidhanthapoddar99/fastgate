@@ -189,6 +189,7 @@ pub(super) fn check(
         threads,
         limit: fastgate_config::DEFAULT_TIMEOUT,
         control: Control {
+            project: Some(project),
             session: Some(&session),
             before_child: Some(&work_check),
             compiler_cpu: compiler.as_ref().map(|cpu| cpu as &dyn CompilerCpu),

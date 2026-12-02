@@ -48,7 +48,11 @@ struct Span {
     is_primary: bool,
 }
 
-pub(crate) fn read(output: &str, place: Place<'_>) -> Result<Clippy, String> {
+pub(crate) fn read(
+    output: &str,
+    place: Place<'_>,
+    selected: &BTreeSet<String>,
+) -> Result<Clippy, String> {
     let mut files = BTreeSet::new();
     let mut findings = Vec::new();
     let mut packages = BTreeSet::new();
@@ -60,7 +64,8 @@ pub(crate) fn read(output: &str, place: Place<'_>) -> Result<Clippy, String> {
                 if !source.is_absolute() {
                     return Err("a Cargo artifact has a relative source path".into());
                 }
-                if let Some(file) = local_path(place, &target.src_path)
+                if selected.contains(&package_id)
+                    && let Some(file) = local_path(place, &target.src_path)
                     && !target.kind.iter().any(|kind| kind == "custom-build")
                 {
                     files.insert(file);
@@ -135,6 +140,10 @@ mod tests {
         }
     }
 
+    fn selected() -> BTreeSet<String> {
+        BTreeSet::from(["path+file:///repo#example@0.1.0".to_owned()])
+    }
+
     #[test]
     fn cargo_artifacts_supply_unique_local_coverage_even_when_fresh() {
         let output = concat!(
@@ -144,13 +153,16 @@ mod tests {
             "\n",
             r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/registry/dep/src/lib.rs"}}"#,
             "\n",
+            r#"{"reason":"compiler-artifact","package_id":"local-dependency","target":{"kind":["lib"],"src_path":"/checkout/shared/src/lib.rs"}}"#,
+            "\n",
             r#"{"reason":"build-script-executed","out_dir":"/checkout/workspace/target"}"#,
             "\n",
             r#"{"reason":"build-finished","success":true}"#,
         );
-        let report = read(output, place()).expect("Cargo report");
+        let report = read(output, place(), &selected()).expect("Cargo report");
         assert!(report.success);
         assert_eq!(report.files, ["workspace/src/lib.rs"]);
+        assert_eq!(report.packages, selected());
         assert!(report.findings.is_empty());
     }
 
@@ -160,7 +172,7 @@ mod tests {
 {"reason":"compiler-message","message":{"level":"error","code":null,"message":"could not find a native library","spans":[{"file_name":"<unknown>","line_start":1,"column_start":1,"is_primary":true}]}}
 {"reason":"compiler-message","message":{"level":"failure-note","code":null,"message":"For more information, try rustc --explain","spans":[]}}
 {"reason":"build-finished","success":false}"#;
-        let report = read(output, place()).expect("Cargo report");
+        let report = read(output, place(), &selected()).expect("Cargo report");
         assert!(!report.success);
         assert!(report.files.is_empty());
         let [warning, error] = report.findings.as_slice() else {
@@ -187,7 +199,10 @@ mod tests {
                 "{{\"reason\":\"compiler-artifact\",\"target\":{{\"src_path\":\"src/lib.rs\"}}}}\n{finished}"
             ),
         ] {
-            assert!(read(&output, place()).is_err(), "accepted {output:?}");
+            assert!(
+                read(&output, place(), &selected()).is_err(),
+                "accepted {output:?}"
+            );
         }
     }
 }

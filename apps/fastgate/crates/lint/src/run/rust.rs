@@ -2,6 +2,7 @@
 
 mod clippy;
 mod format;
+mod metadata;
 
 pub(super) use clippy::run as clippy;
 pub(super) use format::run as format;
@@ -23,7 +24,7 @@ impl Launch {
     pub(super) fn files(&self, tool: Tool) -> Vec<PathBuf> {
         let names: &[&str] = match tool {
             Tool::Clippy => &["cargo", "cargo-clippy", "clippy-driver", "rustc"],
-            _ => &["rustfmt"],
+            _ => &["rustfmt", "cargo", "rustc"],
         };
         names.iter().map(|name| self.bin.join(name)).collect()
     }
@@ -37,7 +38,7 @@ impl Launch {
         }
         command
             .env("RUSTC", self.bin.join("rustc"))
-            .env_remove("RUSTC_WRAPPER")
+            .env("RUSTC_WRAPPER", "")
             .env_remove("RUSTC_WORKSPACE_WRAPPER")
             .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
             .env_remove("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER");
@@ -99,7 +100,7 @@ fn pin(cwd: &Path) -> Option<String> {
         .ancestors()
         .map(|directory| directory.join("rust-toolchain.toml"))
         .find(|path| path.exists())?;
-    let doc: toml::Value = toml_file(&path).ok()?;
+    let doc = crate::inputs::rust::document(&path).ok()??;
     let channel = doc.get("toolchain")?.get("channel")?.as_str()?;
     (!channel.is_empty()
         && channel
@@ -110,12 +111,4 @@ fn pin(cwd: &Path) -> Option<String> {
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
-}
-
-fn toml_file(path: &Path) -> Result<toml::Value, String> {
-    let bytes = fastgate_home::regular::read(path, 1024 * 1024)
-        .map_err(|_| format!("could not read {}", path.display()))?
-        .ok_or_else(|| format!("missing {}", path.display()))?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| "Rust config is not UTF-8")?;
-    toml::from_str(text).map_err(|_| format!("could not parse {}", path.display()))
 }

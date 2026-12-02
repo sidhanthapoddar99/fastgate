@@ -1,13 +1,14 @@
 # When a pass is reused, and what invalidates it
 
-fastgate can reuse a stored pass instead of running a check again. It stores passes only: a whole test target that passed, or a whole typecheck unit that passed with zero findings. A failure is never stored. Lint and format units always run fresh.
+fastgate can reuse a stored pass instead of running a check again. It stores passes for whole test targets and eligible native units with zero findings. Clippy records package coverage. rustfmt also keys the selected file set.
 
 ## When reuse is on
 
 | Command | Reuse |
 |---|---|
-| `fastgate gate` | on for the test rung by default, and for typecheck units with `cache-inputs = "declared"`. `--rerun` turns both off |
+| `fastgate gate` | on for the test rung by default, and for eligible native units with `cache-inputs = "declared"`. `--rerun` or `CTL_MERGE=1` bypasses reuse across the gate |
 | `fastgate run` | on only with `--cache`, or `[project] deterministic-apart-from-traced-inputs = true`, or a selected target with `cache-inputs = "declared"`. `--no-cache` (alias `--rerun`), `--filter` and `--case` turn it off |
+| `fastgate lint` | on for Clippy and rustfmt with `cache-inputs = "declared"`. `--no-cache` turns it off |
 | `fastgate typecheck` | on for units with `cache-inputs = "declared"`. `--no-cache` turns it off |
 
 Reuse also needs the memory guard (`FASTGATE_GUARD=required`, the default), because a pass is only trusted from a run inside its systemd scope. A run with the guard off always runs fresh.
@@ -45,7 +46,7 @@ The branch and the commit are not in the key. Two commits with the same inputs s
 ## Reading the decisions
 
 - `fastgate run --why --verbose` prints a `cache <target> — <reason>` line for each target. `fastgate run --json` carries each decision as `decision` and `why`.
-- `fastgate gate --json` lists them in the test rung's `details.cache`: `target`, `decision` (such as `hit`, `miss` or `unkeyable`) and `why`.
+- `fastgate gate --json` lists them in each applicable rung’s `details.cache`: `target`, `decision` (such as `hit`, `miss` or `unkeyable`) and `why`.
 - `fastgate why <target> --run <id>` reads the explanation a past run kept.
 
 ## Making a target reusable

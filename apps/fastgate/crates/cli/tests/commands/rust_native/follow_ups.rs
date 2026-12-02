@@ -1,0 +1,84 @@
+use super::{LIB, code, fs, project, report};
+
+#[test]
+fn named_clippy_units_are_no_work_on_a_clean_tree() {
+    let sample = project();
+    for args in [["lint", "clippy"], ["typecheck", "rust-types"]] {
+        let doc = report(&sample, &args, 0);
+        assert_eq!(doc["outcome"], "no-work", "{doc:#}");
+        assert_eq!(doc["units"].as_array().unwrap().len(), 0, "{doc:#}");
+    }
+}
+
+#[test]
+fn failed_build_scripts_report_cargo_stderr_as_findings() {
+    let sample = project();
+    fs::write(
+        sample.dir.path().join("src/lib.rs"),
+        format!("{LIB}// failed-build-script\n"),
+    )
+    .unwrap();
+    let doc = report(&sample, &["lint", "clippy"], 1);
+    assert_eq!(doc["units"][0]["status"], "failed");
+    let findings = doc["units"][0]["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["message"] == "failed to run custom build command")
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["message"] == "fixture@0.0.0: native build warning")
+    );
+}
+
+#[test]
+fn refuses_a_clippy_config_created_during_the_check() {
+    let sample = project();
+    let shared = sample.home.path().join("clippy");
+    fs::create_dir(&shared).unwrap();
+    fs::write(
+        sample.dir.path().join("src/lib.rs"),
+        format!("{LIB}// create-clippy-config\n"),
+    )
+    .unwrap();
+    let (doc, out) = sample.json_env(
+        &["lint", "clippy", "--no-cache"],
+        &[
+            crate::common::LIGHT_JOBS,
+            ("CLIPPY_CONF_DIR", shared.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code(&out), 3, "{doc:#}");
+    assert!(shared.join("clippy.toml").is_file());
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG9013"),
+        "{doc:#}"
+    );
+}
+
+#[test]
+fn rustfmt_reads_target_edition_and_defers_to_its_config() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("src/lib.rs"), format!("{LIB}// edit\n")).unwrap();
+    for edition in ["2021", ""] {
+        if edition.is_empty() {
+            fs::write(root.join("rustfmt.toml"), "edition = '2018'\n").unwrap();
+        }
+        let (doc, out) = sample.json_env(
+            &["lint", "format", "--no-cache"],
+            &[
+                crate::common::LIGHT_JOBS,
+                ("FG_FIXTURE_CARGO_TARGET_EDITION", "2021"),
+                ("FG_FIXTURE_RUSTFMT_EDITION", edition),
+            ],
+        );
+        assert_eq!(code(&out), 0, "{doc:#}");
+    }
+}

@@ -1,28 +1,15 @@
 //! Cargo chooses the build targets. Only a finished build with per-package coverage can pass.
 
 use super::super::{Ctx, Watch, invoke};
+use super::metadata::{self, Package, Workspace};
 use crate::finding::{Finding, Level, Place};
 use crate::parse;
 use crate::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use crate::{Tool, Unit};
-use fastgate_home::{CacheShare, Home, ProjectId};
-use serde::Deserialize;
+use fastgate_home::{CacheShare, Home};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-
-#[derive(Deserialize)]
-struct Workspace {
-    workspace_root: PathBuf,
-    workspace_members: BTreeSet<String>,
-    packages: Vec<Package>,
-}
-
-#[derive(Deserialize)]
-struct Package {
-    id: String,
-    name: String,
-}
+use std::path::Path;
 
 pub(in super::super) fn run(
     unit: &Unit,
@@ -31,11 +18,25 @@ pub(in super::super) fn run(
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
     let argv = super::super::checked_args(unit, ctx)?;
-    let workspace = inventory(unit, ctx)?;
-    let selected = workspace.selected(unit)?;
+    let cwd = unit.cwd(ctx.root);
+    let workspace = metadata::read(unit, ctx, &cwd.join("Cargo.toml"))?;
+    let packages = workspace.selected(unit, &cwd)?;
+    let selected = packages.iter().map(|package| package.id.clone()).collect();
+    watch.require(
+        unit,
+        ctx,
+        &packages
+            .iter()
+            .map(|package| crate::inputs::configs::shown(ctx.root, &package.manifest_path))
+            .collect::<Vec<_>>(),
+    )?;
     let mut words = argv.words(&unit.args, &[]);
     if !unit.args.iter().any(|arg| arg.starts_with("--package=")) {
-        words.push("--workspace".into());
+        if cwd == workspace.workspace_root {
+            words.push("--workspace".into());
+        } else {
+            words.push(format!("--package={}", packages[0].name));
+        }
     }
     let environment = build_environment(unit, ctx, argv.env)?;
     let out = invoke::call(unit, ctx, &words, &environment)?;
@@ -45,12 +46,19 @@ pub(in super::super) fn run(
             root: ctx.root,
             cwd: &workspace.workspace_root,
         },
+        &selected,
     )
     .map_err(|why| invoke::unreadable(unit, &why))?;
+    report.findings.extend(stderr_warnings(&out.stderr));
     if out.code == Some(101) && !report.success {
-        return failed_build(unit, ctx, watch, result, report.findings);
+        return failed_build(unit, ctx, watch, result, report.findings, &out.stderr);
     }
-    if out.code != Some(0)
+    let denied_warnings = out.code == Some(101)
+        && report
+            .findings
+            .iter()
+            .any(|finding| finding.level == Level::Warning);
+    if (out.code != Some(0) && !denied_warnings)
         || !report.success
         || !selected.is_subset(&report.packages)
         || report
@@ -74,8 +82,15 @@ fn failed_build(
     watch: &Watch,
     result: &UnitResult,
     mut findings: Vec<Finding>,
+    stderr: &str,
 ) -> invoke::Result<Evidence> {
-    deny_warnings(&mut findings);
+    if !findings.iter().any(|finding| finding.level == Level::Error) {
+        let reason = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("error: "))
+            .unwrap_or("Cargo reported a failed build");
+        findings.push(Finding::new(Level::Error, reason));
+    }
     charge(unit, ctx, &findings)?;
     let reported_files: Vec<_> = findings
         .iter()
@@ -116,8 +131,13 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {
     let home = Home::open(&fastgate_home::locate()?)?;
     let digest = Sha256::digest(unit.cwd(ctx.root).as_os_str().as_encoded_bytes());
     let key = u128::from_be_bytes(digest[..16].try_into().expect("digest prefix"));
-    let id = ProjectId::explicit(&format!("rust-checkout-{key:032x}"))?;
-    let (dir, _) = home.cache_dir(CacheShare::Lint, &id)?;
+    let id = ctx
+        .control
+        .project
+        .ok_or_else(|| invoke::unreadable(unit, "has no project ID for its build directory"))?;
+    let (dir, _) = home.cache_dir(CacheShare::Lint, id)?;
+    let dir = dir.join(format!("rust-checkout-{key:032x}"));
+    let _ = fastgate_home::entry_dir(&dir)?;
     let dir = dir
         .canonicalize()
         .map_err(|_| invoke::unreadable(unit, "could not resolve its Cargo build directory"))?;
@@ -132,52 +152,42 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {
         .ok_or_else(|| invoke::unreadable(unit, "its Cargo build directory must be UTF-8"))
 }
 
-fn inventory(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Workspace> {
-    let words = ["metadata", "--locked", "--no-deps", "--format-version=1"].map(str::to_owned);
-    let out = invoke::call(unit, ctx, &words, &[])?;
-    if out.code != Some(0) {
-        return Err(invoke::unreadable(
-            unit,
-            "could not read its locked Cargo workspace",
-        ));
-    }
-    let workspace: Workspace = serde_json::from_str(&out.stdout)
-        .map_err(|_| invoke::unreadable(unit, "returned invalid Cargo metadata"))?;
-    if !workspace.workspace_root.starts_with(ctx.root) {
-        return Err(invoke::unreadable(
-            unit,
-            "the Cargo workspace is outside the project",
-        ));
-    }
-    Ok(workspace)
-}
-
 impl Workspace {
-    fn selected(&self, unit: &Unit) -> invoke::Result<BTreeSet<String>> {
+    fn selected(&self, unit: &Unit, cwd: &Path) -> invoke::Result<Vec<&Package>> {
         let mut names: BTreeSet<_> = unit
             .args
             .iter()
             .filter_map(|arg| arg.strip_prefix("--package="))
             .collect();
-        if names.is_empty() && !self.workspace_members.is_empty() {
-            return Ok(self.workspace_members.clone());
-        }
-        let ids: BTreeSet<_> = self
+        let explicit = !names.is_empty();
+        let manifest = cwd.join("Cargo.toml");
+        let packages: Vec<_> = self
             .packages
             .iter()
+            .filter(|package| self.workspace_members.contains(&package.id))
             .filter(|package| {
-                self.workspace_members.contains(&package.id) && names.remove(package.name.as_str())
+                if explicit {
+                    names.remove(package.name.as_str())
+                } else {
+                    cwd == self.workspace_root || package.manifest_path == manifest
+                }
             })
-            .map(|package| package.id.clone())
             .collect();
-        if ids.is_empty() || !names.is_empty() {
+        if packages.is_empty() || !names.is_empty() {
             return Err(invoke::unreadable(
                 unit,
                 "a selected package is missing from the Cargo workspace",
             ));
         }
-        Ok(ids)
+        Ok(packages)
     }
+}
+
+fn stderr_warnings(stderr: &str) -> impl Iterator<Item = Finding> + '_ {
+    stderr
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("warning: "))
+        .map(|warning| Finding::new(Level::Warning, warning))
 }
 
 fn charge(unit: &Unit, ctx: &Ctx<'_>, findings: &[Finding]) -> invoke::Result<()> {

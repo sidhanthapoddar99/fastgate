@@ -209,6 +209,8 @@ pub struct Plan {
     /// every name its `reaches` lead to, opt-in ones included, each target a `selects` group picks,
     /// and each target whose `reads` matched. A check rung's units follow these names.
     pub reached: BTreeMap<String, BTreeSet<String>>,
+    /// Native checker packages reached through Cargo dependencies.
+    pub cargo_checks: BTreeMap<String, Vec<Reason>>,
 }
 
 impl Plan {

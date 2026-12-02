@@ -273,7 +273,7 @@ impl Work<'_, '_> {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
             } else {
                 let (name, outcome) = match index {
-                    0 => ("lint", self.native(Kind::Lint, None)),
+                    0 => ("lint", self.native(Kind::Lint, bypass)),
                     1 => ("typecheck", self.native(Kind::Typecheck, bypass)),
                     2 => (
                         "run",

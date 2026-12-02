@@ -2,7 +2,7 @@
 set -eu
 case "$1" in
   metadata)
-    printf '{"workspace_root":"%s","workspace_members":["fixture"],"packages":[{"id":"fixture","name":"fixture"}]}\n' "$PWD"
+    printf '{"workspace_root":"%s","workspace_members":["fixture"],"packages":[{"id":"fixture","name":"fixture","manifest_path":"%s/Cargo.toml","edition":"2024","targets":[{"src_path":"%s/src/lib.rs","edition":"%s"}]}]}\n' "$PWD" "$PWD" "$PWD" "${FG_FIXTURE_CARGO_TARGET_EDITION:-2024}"
     ;;
   clippy)
     shift
@@ -11,6 +11,7 @@ case "$1" in
       exit 0
     fi
     test "$CARGO_BUILD_WARNINGS" = deny
+    test "${RUSTC_WRAPPER+x}:$RUSTC_WRAPPER" = x:
     test -n "$CARGO_TARGET_DIR"
     test "$CARGO_TARGET_DIR" != "$PWD/target"
     case " $* " in *' -j '*) ;; *) exit 2 ;; esac
@@ -19,6 +20,14 @@ case "$1" in
       printf '%s\n' '{"reason":"compiler-message","message":{"message":"mismatched types","code":{"code":"E0308"},"level":"error","spans":[{"file_name":"src/lib.rs","line_start":1,"column_start":1,"is_primary":true}]}}'
       printf '%s\n' '{"reason":"build-finished","success":false}'
       exit 101
+    fi
+    if grep -q 'failed-build-script' src/lib.rs; then
+      printf '%s\n' 'warning: fixture@0.0.0: native build warning' 'error: failed to run custom build command' >&2
+      printf '%s\n' '{"reason":"build-finished","success":false}'
+      exit 101
+    fi
+    if grep -q 'create-clippy-config' src/lib.rs; then
+      printf '# appeared during the command\n' > "$CLIPPY_CONF_DIR/clippy.toml"
     fi
     if grep -q 'warning-only' src/lib.rs; then
       printf '%s\n' '{"reason":"compiler-message","message":{"message":"function is unused","code":{"code":"dead_code"},"level":"warning","spans":[{"file_name":"src/lib.rs","line_start":1,"column_start":1,"is_primary":true}]}}'
