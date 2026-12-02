@@ -30,13 +30,12 @@ pub(crate) fn with_ordinary<T>(
     update: impl FnOnce(&Path) -> T,
 ) -> io::Result<T> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let folder = Folder::open(folder)?.ok_or(io::ErrorKind::NotFound)?;
     if !folder.lock(mode)? {
         return Err(io::ErrorKind::WouldBlock.into());
     }
-    let path = folder
-        .path()
-        .join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    let path = folder.path().join(name);
     let _lock = folder.locked();
     Ok(update(&path))
 }

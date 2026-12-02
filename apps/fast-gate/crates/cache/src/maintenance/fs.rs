@@ -21,6 +21,15 @@ const INSIDE: ResolveFlags = ResolveFlags::BENEATH
 #[derive(Debug)]
 pub(super) struct Folder(OwnedFd);
 
+pub(super) struct FolderLock<'a>(&'a Folder);
+
+impl Drop for FolderLock<'_> {
+    fn drop(&mut self) {
+        // A child can inherit the open file description before close-on-exec takes effect.
+        let _ = fs::flock(self.0, FlockOperation::Unlock);
+    }
+}
+
 impl AsFd for Folder {
     fn as_fd(&self) -> rustix::fd::BorrowedFd<'_> {
         self.0.as_fd()
@@ -68,6 +77,19 @@ impl Folder {
             Ok(()) => Ok(true),
             Err(Errno::WOULDBLOCK) => Ok(false),
             Err(error) => Err(error.into()),
+        }
+    }
+
+    pub(super) fn exclusive(&self) -> io::Result<FolderLock<'_>> {
+        self.lock_guard(FlockOperation::LockExclusive)?
+            .ok_or_else(|| io::ErrorKind::WouldBlock.into())
+    }
+
+    pub(super) fn lock_guard(&self, mode: FlockOperation) -> io::Result<Option<FolderLock<'_>>> {
+        if self.lock(mode)? {
+            Ok(Some(FolderLock(self)))
+        } else {
+            Ok(None)
         }
     }
 
@@ -133,5 +155,36 @@ pub(super) fn unlink(dir: impl AsFd, name: &CStr, flags: AtFlags) -> io::Result<
         Ok(()) => Ok(true),
         Err(Errno::NOENT) => Ok(false),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::io::{FdFlags, fcntl_getfd};
+
+    #[test]
+    fn directory_lock_is_released_while_an_inherited_description_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = Folder::open(root.path()).unwrap().unwrap();
+        fs::mkdirat(&parent, "cache", Mode::RWXU).unwrap();
+        let folder = parent.child("cache").unwrap().unwrap();
+        let contender = parent.child("cache").unwrap().unwrap();
+        for dir in [&parent, &folder] {
+            assert!(fcntl_getfd(dir).unwrap().contains(FdFlags::CLOEXEC));
+        }
+
+        let guard = folder.exclusive().unwrap();
+        let inherited = folder.as_fd().try_clone_to_owned().unwrap();
+        let try_lock = || {
+            contender
+                .lock_guard(FlockOperation::NonBlockingLockExclusive)
+                .unwrap()
+        };
+        assert!(try_lock().is_none());
+        drop(guard);
+        drop(folder);
+        assert!(try_lock().is_some());
+        drop(inherited);
     }
 }
