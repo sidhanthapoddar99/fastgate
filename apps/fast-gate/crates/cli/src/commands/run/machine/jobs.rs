@@ -432,7 +432,7 @@ impl Driver<'_, '_> {
             record_result: false,
             cache_artifacts: false,
         };
-        let cache = match plan {
+        let mut cache = match plan {
             cache::Plan::Hit(hit) => {
                 let work = Work {
                     run_id: run.as_str(),
@@ -455,6 +455,9 @@ impl Driver<'_, '_> {
                     .observe_in(self.queue, &prepared.run, target, verdict);
             })
             .map_err(queue_fault)?;
+        if let Some(hit) = cache.reuse_granted(self, target, &job) {
+            return self.reuse_granted(prepared, job, hit);
+        }
         let Launching::Started(active) = self.start(prepared, job)? else {
             return Err(
                 Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
@@ -465,6 +468,20 @@ impl Driver<'_, '_> {
             cache.settle(self, target, packet)?;
         }
         Ok(outcome)
+    }
+
+    fn reuse_granted(
+        &self,
+        prepared: Prepared,
+        job: fast_gate_queue::jobs::lifecycle::AdmittedJob,
+        hit: cache::Hit,
+    ) -> Result<LeafOutcome, Failure> {
+        job.finish_unstarted("a verified passing result matched this grant".into())?;
+        let work = Work {
+            run_id: prepared.run.as_str(),
+            ..*self.work
+        };
+        cache::hit(self, &work, &prepared.plan, hit)
     }
 
     fn draft(

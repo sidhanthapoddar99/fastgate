@@ -32,6 +32,7 @@ pub struct RunIdentity {
 pub enum InputKind {
     Content,
     Executable,
+    FileBytes,
     Metadata,
     DirectoryListing,
     WorkingDirectory,

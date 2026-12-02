@@ -1,3 +1,6 @@
+mod rust;
+pub(in crate::commands::run) use rust::RustInputs;
+
 use fast_gate_cache::{Unkeyable, declared};
 use fast_gate_config::Loaded;
 use fast_gate_observe::{ordinary::InputStamp, probe};
@@ -16,7 +19,13 @@ pub(in crate::commands::run) struct Declared {
     cwd: PathBuf,
     tools: Vec<String>,
     targets: Vec<String>,
-    extra: Vec<PathBuf>,
+    extra: ExtraInputs,
+}
+
+#[derive(Clone, Default)]
+pub(in crate::commands::run) struct ExtraInputs {
+    pub required: Vec<PathBuf>,
+    pub rust: Option<RustInputs>,
 }
 
 impl Declared {
@@ -27,7 +36,7 @@ impl Declared {
         tools: Vec<String>,
         environment: &[(OsString, OsString)],
         prior: Vec<InputStamp>,
-        extra: Vec<PathBuf>,
+        extra: ExtraInputs,
     ) -> Result<Self, Unkeyable> {
         let search = declared::search(environment);
         let targets: Vec<_> = targets.iter().map(|name| (*name).to_owned()).collect();
@@ -74,7 +83,7 @@ fn collect(
     tools: &[String],
     search: &std::ffi::OsStr,
     prior: Vec<InputStamp>,
-    extra: &[PathBuf],
+    extra: &ExtraInputs,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
     let until = Instant::now() + CHECK_BUDGET;
     let loaded = loaded.clone();
@@ -82,9 +91,9 @@ fn collect(
     let search = search.to_owned();
     let cwd = cwd.to_owned();
     let tools = tools.to_owned();
-    let extra = extra.to_owned();
+    let extra = extra.clone();
     probe::within(until, move || {
-        if extra.iter().any(|path| {
+        if extra.required.iter().any(|path| {
             fast_gate_observe::forbidden(path)
                 || !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
         }) {
@@ -92,13 +101,20 @@ fn collect(
                 "a needed prepare input is missing or is not a regular file".into(),
             ));
         }
+        let rust = extra
+            .rust
+            .as_ref()
+            .map(|rust| rust.paths(&cwd, until))
+            .transpose()?
+            .unwrap_or_default();
         let configs = loaded
             .consulted_files
             .keys()
             .cloned()
-            .chain(extra)
+            .chain(extra.required)
+            .chain(rust)
             .collect::<Vec<_>>();
-        declared::collect(
+        declared::collect_run(
             &declared::Request {
                 root: &loaded.root,
                 cwd: &cwd,

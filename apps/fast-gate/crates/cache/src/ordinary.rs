@@ -46,6 +46,8 @@ struct Receipt {
     artifacts: Vec<InputStamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     counts: Option<PassCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artifact_checkout: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -204,7 +206,13 @@ impl Results {
         let Some(receipt) = self.receipt(selector) else {
             return Lookup::Miss("no previous pass for this command, tools and environment");
         };
-        if !artifact_inputs_match(root, receipt.artifacts) || !verify(receipt.inputs) {
+        if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
+            root.canonicalize()
+                .ok()
+                .is_none_or(|root| checkout_id(&root) != *producer)
+        }) || !artifact_inputs_match(root, receipt.artifacts)
+            || !verify(receipt.inputs)
+        {
             return Lookup::Miss("a recorded input changed or could not be rechecked");
         }
         if sample.choose() {
@@ -298,13 +306,22 @@ impl Results {
                 .map(|input| input.relative_to(root).relative_to(&physical))
                 .collect()
         };
+        let artifacts: Vec<InputStamp> = relative(artifacts);
+        let artifact_checkout = artifacts
+            .iter()
+            .any(|stamp| {
+                let (path, kind) = stamp.key();
+                kind == fast_gate_observe::InputKind::FileBytes && path.is_absolute()
+            })
+            .then(|| checkout_id(&physical));
         let data = serde_json::to_vec(&Receipt {
             selector: selector.into(),
             run_id: run_id.into(),
             saved: SystemTime::now().max(UNIX_EPOCH),
             inputs: relative(inputs),
-            artifacts: relative(artifacts),
+            artifacts,
             counts,
+            artifact_checkout,
         })
         .map_err(unavailable)?;
         if data.len() > MAX_ENTRY {
@@ -337,6 +354,10 @@ impl Results {
         let name = hex(&Sha256::digest(target.as_bytes()));
         self.folder.join(format!("disabled-{name}"))
     }
+}
+
+fn checkout_id(root: &Path) -> String {
+    hex(&Sha256::digest(root.as_os_str().as_encoded_bytes()))
 }
 
 fn artifact_inputs_match(root: &Path, artifacts: Vec<InputStamp>) -> bool {

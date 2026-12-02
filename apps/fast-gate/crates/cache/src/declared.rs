@@ -1,5 +1,7 @@
 //! A declared inventory comes from the changed-path selector and the tools it is run with.
 
+mod explicit;
+
 use crate::{Unkeyable, inventory};
 use fast_gate_observe::{
     InputKind, forbidden,
@@ -31,6 +33,24 @@ pub fn collect(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
+    collect_inputs(request, prior, until, false)
+}
+
+/// Test declarations name files directly, including generated files ignored by Git.
+pub fn collect_run(
+    request: &Request<'_>,
+    prior: &[InputStamp],
+    until: Instant,
+) -> Result<Vec<InputStamp>, Unkeyable> {
+    collect_inputs(request, prior, until, true)
+}
+
+fn collect_inputs(
+    request: &Request<'_>,
+    prior: &[InputStamp],
+    until: Instant,
+    include_declared: bool,
+) -> Result<Vec<InputStamp>, Unkeyable> {
     let root = request
         .root
         .canonicalize()
@@ -42,6 +62,9 @@ pub fn collect(
         std::iter::empty(),
         inventory.clone(),
     )?;
+    if include_declared {
+        paths.extend(explicit::paths(request, &root, until)?);
+    }
     paths.extend(
         inventory
             .into_iter()

@@ -654,6 +654,18 @@ impl Driver<'_, '_> {
                     if job.grant().registration != batch.registrations[&id] {
                         return Err(fault("the queue granted a different job registration"));
                     }
+                    if let JobId::Target(target) = &id
+                        && let Some(cache) = batch.cache.get_mut(&id)
+                        && let Some(hit) = cache.reuse_granted(self, target, &job)
+                    {
+                        batch.cache.remove(&id);
+                        let result = self.reuse_granted(pending.plan, job, hit)?;
+                        let super::LeafOutcome::Report(packet) = result else {
+                            return Err(fault("the cached pass has no verified report"));
+                        };
+                        self.settle(batch, id, Settled::Judged(Box::new(packet)))?;
+                        continue;
+                    }
                     let writer = if let Some(stage) =
                         batch.stages.values_mut().find(|stage| stage.owns(&id))
                     {

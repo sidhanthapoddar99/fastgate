@@ -20,6 +20,7 @@ const MAX_PROGRAMS: usize = 1024;
 #[derive(Default)]
 pub(super) struct Capture {
     root: Option<PathBuf>,
+    refused: std::sync::atomic::AtomicBool,
     before: Mutex<Vec<InputStamp>>,
 }
 
@@ -31,6 +32,16 @@ impl Launcher {
 
     pub(crate) fn captures_artifacts(&self) -> bool {
         self.artifacts.root.is_some()
+            && !self
+                .artifacts
+                .refused
+                .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn refuse_artifacts(&self) {
+        self.artifacts
+            .refused
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn capture_executables(&self, paths: BTreeSet<PathBuf>) -> bool {
@@ -69,6 +80,9 @@ impl Launcher {
     }
 
     pub(crate) fn artifacts(&self) -> Vec<InputStamp> {
+        if !self.captures_artifacts() {
+            return Vec::new();
+        }
         let Some(root) = self.artifacts.root.clone() else {
             return Vec::new();
         };
@@ -98,22 +112,24 @@ pub(crate) fn executable_stamps(
     if paths.len() > MAX_PROGRAMS {
         return None;
     }
-    paths
-        .into_iter()
-        .map(|path| {
-            probe::remaining(until).ok()?;
-            if forbidden(&path) {
-                return None;
-            }
-            let canonical = path.canonicalize().ok()?;
-            if forbidden(&canonical) {
-                return None;
-            }
-            let meta = canonical.metadata().ok()?;
-            if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
-                return None;
-            }
-            declared_input(&root, path, InputKind::Executable).ok()
-        })
-        .collect()
+    let mut stamps = BTreeSet::new();
+    for path in paths {
+        probe::remaining(until).ok()?;
+        if forbidden(&path) {
+            return None;
+        }
+        let canonical = path.canonicalize().ok()?;
+        if forbidden(&canonical) {
+            return None;
+        }
+        let meta = canonical.metadata().ok()?;
+        if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+        if canonical != path {
+            stamps.insert(declared_input(&root, canonical, InputKind::FileBytes).ok()?);
+        }
+        stamps.insert(declared_input(&root, path, InputKind::FileBytes).ok()?);
+    }
+    Some(stamps.into_iter().collect())
 }

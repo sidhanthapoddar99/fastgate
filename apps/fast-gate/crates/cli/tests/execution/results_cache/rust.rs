@@ -7,29 +7,9 @@ use std::path::PathBuf;
 fn rust_cache_rechecks_the_test_program_and_its_declared_inputs() {
     let fixture = Sample::new();
     let root = fixture.dir.path();
-    let user_home = std::env::home_dir().unwrap();
-    let rustup = std::env::var_os("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user_home.join(".rustup"));
-    let cargo = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user_home.join(".cargo"));
-
     for runner in ["fast-gate", "nextest", "cargo-test"] {
         prepare(&fixture, runner);
-        let run = || {
-            fixture.json_env(
-                &["run", "--cache", "t"],
-                &[
-                    ("FASTGATE_GUARD", "required"),
-                    ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
-                    ("RUSTUP_HOME", rustup.to_str().unwrap()),
-                    ("CARGO_HOME", cargo.to_str().unwrap()),
-                    ("RUSTUP_TOOLCHAIN", "1.100.1"),
-                    common::LIGHT_JOBS,
-                ],
-            )
-        };
+        let run = || run(&fixture, "--cache", &[]);
         let (prime, out) = run();
         assert_eq!(common::code(&out), 0, "{runner}: {prime}");
         assert_eq!(
@@ -61,6 +41,30 @@ fn rust_cache_rechecks_the_test_program_and_its_declared_inputs() {
             "{runner}: {changed}"
         );
     }
+}
+
+fn run(
+    fixture: &Sample,
+    flag: &str,
+    extra: &[(&str, &str)],
+) -> (serde_json::Value, std::process::Output) {
+    let user_home = std::env::home_dir().unwrap();
+    let rustup = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user_home.join(".rustup"));
+    let cargo = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user_home.join(".cargo"));
+    let mut environment = vec![
+        ("FASTGATE_GUARD", "required"),
+        ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+        ("RUSTUP_HOME", rustup.to_str().unwrap()),
+        ("CARGO_HOME", cargo.to_str().unwrap()),
+        ("RUSTUP_TOOLCHAIN", "1.100.1"),
+        common::LIGHT_JOBS,
+    ];
+    environment.extend_from_slice(extra);
+    fixture.json_env(&["run", flag, "t"], &environment)
 }
 
 fn prepare(fixture: &Sample, runner: &str) {
@@ -116,3 +120,5 @@ fn test_program(dir: PathBuf) -> Option<PathBuf> {
     }
     None
 }
+
+mod review;

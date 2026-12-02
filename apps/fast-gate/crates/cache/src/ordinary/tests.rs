@@ -226,3 +226,53 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
         key("web/", root.join("bin").as_os_str())
     );
 }
+
+#[test]
+fn a_checkout_cannot_reuse_another_checkouts_external_test_program() {
+    use fast_gate_observe::{InputKind, ordinary::declared_input};
+    let fixture = Fixture::new();
+    let other = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let executable = external.path().join("program");
+    fs::write(&executable, b"green").unwrap();
+    let root = fixture.root.path().canonicalize().unwrap();
+    let key = fixture.selector("compiled", "stable");
+    let source = root.join("source");
+    fs::write(&source, b"unchanged").unwrap();
+    let inputs = vec![
+        declared_input(&root, source, InputKind::Content)
+            .unwrap()
+            .relative_to(&root),
+    ];
+    fixture
+        .results
+        .remember_run(
+            &root,
+            "t",
+            &key,
+            "first",
+            inputs.clone(),
+            (
+                vec![declared_input(&root, executable.clone(), InputKind::FileBytes).unwrap()],
+                PassCounts {
+                    passed: 1.try_into().unwrap(),
+                    skipped: 0,
+                },
+            ),
+        )
+        .unwrap();
+    let lookup = |root: &Path| {
+        fixture
+            .results
+            .lookup_declared(root, "t", &key, SampleRate(0), &inputs)
+    };
+    assert!(matches!(lookup(&root), Lookup::Hit(_)));
+    assert!(matches!(lookup(other.path()), Lookup::Miss(_)));
+
+    let mtime = executable.metadata().unwrap().modified().unwrap();
+    let file = fs::File::options().write(true).open(&executable).unwrap();
+    fs::write(&executable, b"amber").unwrap();
+    file.set_times(fs::FileTimes::new().set_modified(mtime))
+        .unwrap();
+    assert!(matches!(lookup(&root), Lookup::Miss(_)));
+}

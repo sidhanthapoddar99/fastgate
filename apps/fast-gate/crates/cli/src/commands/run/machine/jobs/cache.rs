@@ -1,18 +1,16 @@
 //! Look up an ordinary pass before admission and publish only after the exact job retires.
 
+mod grant;
+mod prepare;
 mod report;
 mod steps;
+pub(super) use prepare::can_prepare_in_leaf;
 
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
 use crate::commands::run::ordinary_cache::declared::Declared;
-use crate::{
-    commands::run::ordinary_cache::{ambient_environment, sample_rate},
-    runview::cache::{self, Decision, Note},
-};
+use crate::runview::cache::{self, Decision, Note};
 use fast_gate_cache::ordinary::{Lookup, PassCounts, Results};
-use fast_gate_config::RunKind;
-use fast_gate_run::session::CommandEnvironment;
-use std::{borrow::Cow, ffi::OsString, time::Duration};
+use std::{borrow::Cow, time::Duration};
 
 struct Recording {
     results: Results,
@@ -23,6 +21,7 @@ struct Recording {
     proof: Proof,
     part: Option<String>,
     needs: Vec<String>,
+    rate: fast_gate_cache::ordinary::SampleRate,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +62,15 @@ impl Pending {
         })
     }
 
+    pub(super) fn reuse_granted(
+        &mut self,
+        driver: &Driver<'_, '_>,
+        target: &str,
+        job: &fast_gate_queue::jobs::lifecycle::AdmittedJob,
+    ) -> Option<Hit> {
+        grant::resolve(self, driver, target, job)
+    }
+
     pub(super) fn settle(
         self,
         driver: &Driver<'_, '_>,
@@ -83,7 +91,7 @@ pub(super) fn plan(driver: &Driver<'_, '_>, target: &str, part: Option<&str>) ->
     if !driver.work.result_reuse || !driver.queue.scopes {
         return Plan::Run(Pending::default());
     }
-    match prepare(driver, target, part) {
+    match prepare::prepare(driver, target, part) {
         Ok((mut record, lookup)) => match lookup {
             Lookup::Hit(origin) => {
                 let Some(counts) = record.results.pass_counts(&record.selector, &origin) else {
@@ -129,144 +137,6 @@ impl Hit {
     pub(super) fn run_with_parts(self) -> Pending {
         self.fallthrough
     }
-}
-
-fn prepare(
-    driver: &Driver<'_, '_>,
-    target: &str,
-    part: Option<&str>,
-) -> Result<(Recording, Lookup), String> {
-    let work = driver.work;
-    let loaded = work.loaded;
-    let leaf = part.unwrap_or(target);
-    let run = &loaded.config.runs[leaf];
-    let parent = &loaded.config.runs[target];
-    let (proof, program) = match &run.kind {
-        RunKind::Command { argv, junit, .. } => {
-            let proof = if *junit { Proof::Junit } else { Proof::Command };
-            (proof, argv.first().map(String::as_str))
-        }
-        RunKind::Nextest(_) | RunKind::CargoTest(_) => (Proof::Compiled, Some("cargo")),
-        _ => return Err("this runner has no reusable whole-command verdict".into()),
-    };
-    let preparation = steps::inputs(loaded, parent, run)?;
-    let uses_declared = crate::commands::run::ordinary_cache::declared(loaded, target)
-        || crate::commands::run::ordinary_cache::declared(loaded, leaf);
-    if !preparation.needs.is_empty() && !uses_declared {
-        return Err("targets with needed prepare steps require declared inputs".into());
-    }
-    if matches!(proof, Proof::Compiled) && !uses_declared {
-        // A warm Cargo build does not reread every source that produced its existing binary.
-        return Err("compiled results require declared build and test inputs".into());
-    }
-    let environment = environment(loaded, leaf, part.is_none())?;
-    let rate = sample_rate()?;
-    let results =
-        Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
-    let repo = fast_gate_git::Repo::open(&loaded.root).map_err(|why| why.cause)?;
-    let settings = format!("{:?}", (part, run, parent, &preparation.recipes));
-    let traced = results.selector(
-        &loaded.root,
-        &repo.prefix,
-        target,
-        ["traced", &settings],
-        environment.clone(),
-    );
-    let (selector, declared, lookup) = if uses_declared || results.trace_incomplete(&traced) {
-        let selector = results.selector(
-            &loaded.root,
-            &repo.prefix,
-            target,
-            ["declared", &settings],
-            environment.clone(),
-        );
-        let prior = results.prior_inputs(&loaded.root, &selector);
-        let tools = program
-            .map(str::to_owned)
-            .into_iter()
-            .chain(run.wrap.first().cloned())
-            .chain(external_runner(run))
-            .chain(preparation.programs)
-            .collect();
-        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        let declared = Declared::start(
-            loaded,
-            &[target, leaf],
-            cwd,
-            tools,
-            &environment,
-            prior,
-            preparation.paths,
-        )
-        .map_err(|why| why.0)?;
-        let lookup =
-            results.lookup_declared(&loaded.root, target, &selector, rate, declared.inputs());
-        (selector, Some(Box::new(declared)), lookup)
-    } else {
-        let lookup = results.lookup(&loaded.root, target, &traced, rate);
-        (traced, None, lookup)
-    };
-    Ok((
-        Recording {
-            results,
-            selector,
-            sampled: None,
-            miss: None,
-            declared,
-            proof,
-            part: part.map(str::to_owned),
-            needs: preparation.needs.into_iter().map(str::to_owned).collect(),
-        },
-        lookup,
-    ))
-}
-
-pub(super) fn can_prepare_in_leaf(work: &Work<'_>) -> bool {
-    let [name] = work.picked.targets.as_slice() else {
-        return false;
-    };
-    let loaded = work.loaded;
-    let run = &loaded.config.runs[name];
-    work.result_reuse
-        && !work.prepare_audit
-        && run.prepare_output.is_none()
-        && !run.needs.is_empty()
-        && !matches!(run.kind, RunKind::Parts(_))
-        && crate::commands::run::ordinary_cache::declared(loaded, name)
-        && steps::inputs(loaded, run, run).is_ok()
-}
-
-fn external_runner(run: &fast_gate_config::Run) -> Option<String> {
-    matches!(&run.kind, RunKind::Nextest(settings) if !settings.embedded)
-        .then(|| "cargo-nextest".into())
-}
-
-fn environment(
-    loaded: &fast_gate_config::Loaded,
-    target: &str,
-    standalone: bool,
-) -> Result<Vec<(OsString, OsString)>, &'static str> {
-    if standalone
-        && let Some(declared) = CommandEnvironment::for_target(&loaded.config, target, &loaded.root)
-    {
-        return declared
-            .stable()
-            .map(|env| {
-                env.into_iter()
-                    .map(|(name, value)| (name.into(), value.into()))
-                    .collect()
-            })
-            .ok_or("the target has no stable cacheable command environment");
-    }
-    let mut environment: std::collections::BTreeMap<OsString, OsString> =
-        ambient_environment().collect();
-    environment.extend(
-        loaded.config.runs[target]
-            .env
-            .iter()
-            .map(|(name, value)| (OsString::from(name), OsString::from(value))),
-    );
-    Ok(environment.into_iter().collect())
 }
 
 fn unkeyable(why: String) -> Plan {

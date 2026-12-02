@@ -121,6 +121,7 @@ impl Runner for NextestRunner<'_> {
             match fork::execute(self, &pass, filter, phase, sink) {
                 fork::Attempt::Executed(result) => *result,
                 fork::Attempt::Unavailable(why) => {
+                    ctx.launcher.refuse_artifacts();
                     let mut external = self.judged(&pass, filter, phase, sink);
                     external.warnings.push(Diagnostic::warning(
                         &code::CANNOT_START,
@@ -409,7 +410,7 @@ impl NextestRunner<'_> {
         };
         #[cfg(not(test))]
         let run = ordinary();
-        let run = artifacts::prepare(ctx, self.settings, &configs, &files)
+        let run = artifacts::prepare(ctx, self.settings, &configs, &files)?
             .map(|inputs| {
                 args::run_with_inputs(
                     self.settings,

@@ -116,7 +116,11 @@ fn prepared(folder: &Folder, request: &wire::Request) -> Result<wire::Reply, Str
     if let Some(root) = &request.artifact_root {
         let paths = cases
             .iter()
-            .map(|suite| suite.binary_path.as_std_path().to_owned())
+            .flat_map(|suite| {
+                std::iter::once(&suite.binary_path)
+                    .chain(suite.non_test_binaries.iter().map(|(_, path)| path))
+            })
+            .map(|path| path.as_std_path().to_owned())
             .collect();
         if let Some(stamps) = crate::process::executable_stamps(root, paths, deadline) {
             let _ = wire::write(folder, wire::EXECUTABLES, &stamps);

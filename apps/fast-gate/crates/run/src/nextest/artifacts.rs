@@ -15,6 +15,21 @@ const METADATA_LIMIT: usize = 16 << 20;
 struct BinaryList {
     #[serde(rename = "rust-binaries")]
     binaries: super::list::Unique<Binary>,
+    #[serde(rename = "rust-build-meta")]
+    build: Build,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Build {
+    target_directory: PathBuf,
+    non_test_binaries: std::collections::BTreeMap<String, Vec<Helper>>,
+}
+
+#[derive(Deserialize)]
+struct Helper {
+    kind: String,
+    path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -28,9 +43,9 @@ pub(super) fn prepare(
     settings: &Nextest,
     configs: &args::Configs<'_>,
     files: &script::Files<'_>,
-) -> Option<Vec<String>> {
+) -> fast_gate_diag::Result<Option<Vec<String>>> {
     if !ctx.launcher.captures_artifacts() || !ctx.run.wrap.is_empty() {
-        return None;
+        return Ok(None);
     }
     let cargo_path = files.folder.path().join(CARGO);
     let binaries_path = files.folder.path().join(BINARIES);
@@ -42,32 +57,62 @@ pub(super) fn prepare(
         &ctx.cargo_command(list),
         &binaries_path,
     );
-    files.write(&files.list_script, &text).ok()?;
+    super::fault::write(files, &files.list_script, &text)?;
+    build(ctx, files)?;
+    let Some(paths) = paths(files) else {
+        ctx.launcher.refuse_artifacts();
+        return Ok(None);
+    };
+    ctx.launcher.capture_executables(paths);
+    Ok(match (cargo_path.to_str(), binaries_path.to_str()) {
+        (Some(cargo), Some(binaries)) => Some(vec![
+            "--cargo-metadata".into(),
+            cargo.into(),
+            "--binaries-metadata".into(),
+            binaries.into(),
+        ]),
+        _ => {
+            ctx.launcher.refuse_artifacts();
+            None
+        }
+    })
+}
+
+fn build(ctx: &RunCtx<'_>, files: &script::Files<'_>) -> fast_gate_diag::Result<()> {
     let ended = ctx.launcher.run(
         &super::sh(&files.list_script),
         &crate::rust_runner_env(),
         ctx.target_cap(),
         &mut |_| true,
     );
-    let retired = ctx.launcher.freeze().ok()?;
-    if retired != Retire::Clean || !ended.is_ok_and(|end| end.exit == Some(0) && !end.killed) {
-        return None;
+    let retired = ctx.launcher.freeze()?;
+    let ended = ended?;
+    if ended.exit == Some(super::BUILD_FAILED) && !ended.killed && retired == Retire::Clean {
+        return Err(super::fault::failed(
+            ctx,
+            "Cargo failed to build",
+            ended.exit,
+        ));
     }
+    if ended.exit != Some(0) || ended.killed || retired != Retire::Clean {
+        return Err(super::fault::unlisted(ctx, &ended));
+    }
+    Ok(())
+}
+
+fn paths(files: &script::Files<'_>) -> Option<BTreeSet<PathBuf>> {
     let bytes = files.folder.read_bounded(BINARIES, METADATA_LIMIT).ok()??;
     let metadata: BinaryList = serde_json::from_slice(&bytes).ok()?;
-    let paths: BTreeSet<_> = metadata
+    let mut paths: BTreeSet<_> = metadata
         .binaries
         .0
         .into_values()
         .map(|bin| bin.path)
         .collect();
-    if !ctx.launcher.capture_executables(paths) {
-        return None;
+    for helper in metadata.build.non_test_binaries.into_values().flatten() {
+        if helper.kind == "bin-exe" {
+            paths.insert(metadata.build.target_directory.join(helper.path));
+        }
     }
-    Some(vec![
-        "--cargo-metadata".into(),
-        cargo_path.to_str()?.into(),
-        "--binaries-metadata".into(),
-        binaries_path.to_str()?.into(),
-    ])
+    Some(paths)
 }

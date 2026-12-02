@@ -74,6 +74,11 @@ impl AdmittedJob {
             })
     }
 
+    /// The exact environment of this grant, before a payload starts.
+    pub fn environment(&self) -> Vec<(String, String)> {
+        self.0.env()
+    }
+
     pub fn grant(&self) -> OwnedGrant {
         let lease = self.0.record();
         OwnedGrant {
