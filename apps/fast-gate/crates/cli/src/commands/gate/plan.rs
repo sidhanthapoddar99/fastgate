@@ -12,6 +12,9 @@ use fast_gate_git::{Changed, Inventory, Repo};
 use fast_gate_lint::inputs::snapshot::Snapshot;
 use fast_gate_select::{Rung, SelectionKind};
 
+#[cfg(test)]
+mod tests;
+
 pub(super) enum Mode<'a> {
     Changed,
     Delta(&'a str),
@@ -54,10 +57,7 @@ pub(super) struct Inputs {
 
 enum Scope {
     Changed(Changed, Inventory),
-    All {
-        tracked: Vec<String>,
-        files: Vec<String>,
-    },
+    All { tracked: Vec<String> },
 }
 
 #[derive(serde::Serialize)]
@@ -80,7 +80,6 @@ impl Inputs {
             }
             None => Scope::All {
                 tracked: repo.tracked()?,
-                files: repo.files()?,
             },
         };
         Ok(Self {
@@ -96,7 +95,7 @@ impl Inputs {
             Scope::Changed(changed, inventory) => {
                 pick::pick(kind, &self.loaded, &self.repo, changed, inventory, None)
             }
-            Scope::All { tracked, files } => pick::full(kind, &self.loaded, files, tracked),
+            Scope::All { tracked } => pick::full(kind, &self.loaded, &self.repo.files()?, tracked),
         }
     }
 
@@ -139,13 +138,6 @@ impl Inputs {
         ))
     }
 
-    pub(super) fn tracked(&self) -> &[String] {
-        match &self.scope {
-            Scope::Changed(_, inventory) => &inventory.tracked,
-            Scope::All { tracked, .. } => tracked,
-        }
-    }
-
     pub(super) fn base(&self) -> Option<&str> {
         match &self.scope {
             Scope::Changed(changed, _) => Some(&changed.base),
@@ -154,18 +146,29 @@ impl Inputs {
     }
 
     pub(super) fn seal(&self, tests: Option<&Picked>) -> Result<String, Failure> {
-        let mut paths = self.watch_paths();
-        paths.sort();
-        paths.dedup();
-        let snapshot =
-            Snapshot::take(&self.loaded.root, &paths).map_err(super::supervisor::fault)?;
+        let head = self.repo.head()?;
+        let all_changes = match (&self.scope, &head) {
+            (Scope::All { .. }, Some(head)) => Some(self.repo.changed_since(head, |_| false)?),
+            _ => None,
+        };
+        let changed = match &self.scope {
+            Scope::Changed(changed, _) => Some(changed),
+            Scope::All { .. } => all_changes.as_ref(),
+        };
+        let snapshot = self.snapshot(changed)?;
+        let index = super::super::audit::digest(&self.repo.index_entries()?);
         let bytes = serde_json::to_vec(&(
             &self.loaded.root,
             &self.loaded.project,
-            self.repo.head()?,
+            head,
+            index,
             self.base(),
-            self.tracked(),
-            self.changes(),
+            changed.map(|changed| ChangedPaths {
+                inside: &changed.paths,
+                outside: &changed.outside,
+                tracked_link: changed.tracked_link.as_deref(),
+                skipped_untracked: changed.skipped_untracked,
+            }),
             snapshot,
             tests.map(|picked| &picked.targets),
         ))
@@ -173,38 +176,23 @@ impl Inputs {
         Ok(super::super::audit::digest(&bytes))
     }
 
-    fn changes(&self) -> Option<ChangedPaths<'_>> {
-        match &self.scope {
-            Scope::Changed(changed, _) => Some(ChangedPaths {
-                inside: &changed.paths,
-                outside: &changed.outside,
-                tracked_link: changed.tracked_link.as_deref(),
-                skipped_untracked: changed.skipped_untracked,
-            }),
-            Scope::All { .. } => None,
-        }
-    }
-
-    fn watch_paths(&self) -> Vec<String> {
-        let mut paths = self.tracked().to_vec();
-        match &self.scope {
-            Scope::Changed(changed, _) => {
-                paths.extend(changed.paths.iter().cloned());
-                paths.extend(
-                    changed
-                        .outside
-                        .iter()
-                        .map(|name| self.repo.top.join(name).display().to_string()),
-                );
-            }
-            Scope::All { files, .. } => paths.extend(files.iter().cloned()),
-        }
+    fn snapshot(&self, changed: Option<&Changed>) -> Result<Snapshot, Failure> {
+        let mut paths = if let Some(changed) = changed {
+            let outside = changed
+                .outside
+                .iter()
+                .map(|name| self.repo.top.join(name).display().to_string());
+            changed.paths.iter().cloned().chain(outside).collect()
+        } else {
+            // With no HEAD, no path has a committed baseline.
+            self.repo.file_candidates()?
+        };
         paths.extend(
             self.loaded
                 .consulted_files
                 .keys()
                 .map(|file| file.display().to_string()),
         );
-        paths
+        Snapshot::take(&self.loaded.root, &paths).map_err(super::supervisor::fault)
     }
 }

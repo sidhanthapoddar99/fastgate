@@ -25,13 +25,8 @@ pub(in crate::commands) fn gate_request(
         request.class = fast_gate_queue::Class::Edit;
         request.ask.threads_max = 1;
     } else {
-        if machine::selected_leaves(&loaded.config, &picked.targets)
-            .take(2)
-            .count()
-            > 1
-        {
-            request.ask.threads_max = u32::MAX;
-        }
+        // Test leaves keep their own widths. Native checks use the full ladder grant.
+        request.ask.threads_max = u32::MAX;
         // The worker stays resident while a test target uses its share.
         let ceiling = machine::memory_ceiling(queue, request.cap, request.checkout_cap)?;
         request.ask.memory = request.ask.memory.saturating_add(256 << 20).min(ceiling);

@@ -141,7 +141,7 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
 }
 
 #[test]
-fn one_explicit_test_thread_caps_the_ladder_grant() {
+fn native_checks_can_use_more_threads_than_the_explicit_test_leaf() {
     if guard_off() {
         return;
     }
@@ -150,9 +150,25 @@ fn one_explicit_test_thread_caps_the_ladder_grant() {
     let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nthreads = 1");
     fs::write(root.join("fast-gate.toml"), config).unwrap();
     let report = gate(&sample, &["--all", "--rerun"], 0);
-    assert_eq!(report["rungs"][0]["details"]["threads"], 1, "{report}");
-    assert_eq!(report["rungs"][1]["details"]["threads"], 1, "{report}");
+    assert_eq!(report["rungs"][0]["details"]["threads"], 2, "{report}");
+    assert_eq!(report["rungs"][1]["details"]["threads"], 2, "{report}");
     assert_eq!(report["rungs"][2]["details"]["width"], 1, "{report}");
+}
+
+#[test]
+fn the_check_rung_refuses_config_changed_by_a_test() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let config =
+        with_test_command(r#"printf '\n[step.new]\ncommand = [\"true\"]\n' >> fast-gate.toml"#);
+    fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
+    let report = gate(&sample, &["--all", "--rerun"], 3);
+    assert_eq!(
+        statuses(&report),
+        ["passed", "passed", "passed", "could-not-run"]
+    );
 }
 
 #[test]

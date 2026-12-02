@@ -2,6 +2,7 @@ use crate::common::{LIGHT_JOBS, Sample, code, git, guard_off};
 use serde_json::Value;
 use std::fs;
 
+mod prepared;
 mod review;
 
 const CONFIG: &str = r#"
@@ -38,7 +39,10 @@ project-file = "tsconfig.json"
 "#;
 
 pub(crate) fn fixture() -> Sample {
-    let sample = Sample::new();
+    configure(Sample::new())
+}
+
+fn configure(sample: Sample) -> Sample {
     let root = sample.dir.path();
     fs::create_dir(root.join("app")).unwrap();
     let ruff = include_str!("../../../lint/tests/fakes/ruff.sh")

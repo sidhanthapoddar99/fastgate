@@ -15,7 +15,7 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub(super) struct Parent {
     pub(super) registration: Registration,
-    grant: Grant,
+    pub(super) grant: Grant,
     pub(super) dir: PathBuf,
 }
 

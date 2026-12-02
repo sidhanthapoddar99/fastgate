@@ -57,7 +57,7 @@ pub(super) fn run(
             queue,
             lease: &lease,
         };
-        work.ladder(tests, report, &seal)?;
+        work.ladder(tests, report)?;
         return Ok(warnings);
     }
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
@@ -201,12 +201,7 @@ struct Work<'a, 'b> {
 }
 
 impl Work<'_, '_> {
-    fn ladder(
-        &self,
-        tests: Result<Picked, Failure>,
-        report: &mut Report,
-        seal: &str,
-    ) -> Result<(), Failure> {
+    fn ladder(&self, tests: Result<Picked, Failure>, report: &mut Report) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
         let reuse = !self.args.get_flag("rerun")
             && std::env::var_os("CTL_MERGE").as_deref() != Some(std::ffi::OsStr::new("1"));
@@ -223,7 +218,7 @@ impl Work<'_, '_> {
                     "lint" => self.native(Kind::Lint, false),
                     "typecheck" => self.native(Kind::Typecheck, reuse),
                     "test" => self.test(tests.take().expect("one test rung"), reuse),
-                    _ => Ok(check::gate(&self.inputs.loaded, self.inputs.tracked())),
+                    _ => self.check(),
                 };
                 Row::outcome(
                     if name == "test" { "run" } else { name },
@@ -238,11 +233,19 @@ impl Work<'_, '_> {
                 return Ok(());
             }
         }
-        let current = Inputs::load(self.args, self.mode)?;
-        if current.seal(current.tests(self.mode).as_ref().ok())? != seal {
-            return Err(fault("the gate inputs changed while the ladder ran"));
-        }
         Ok(())
+    }
+
+    fn check(&self) -> Result<Outcome, Failure> {
+        let current = crate::selection::load(self.args)?;
+        let initial = &self.inputs.loaded;
+        if current.root != initial.root
+            || current.project != initial.project
+            || current.consulted_files != initial.consulted_files
+        {
+            return Err(fault("the gate config changed while the ladder ran"));
+        }
+        Ok(check::gate(&current, &self.inputs.repo.tracked()?))
     }
 
     fn native(&self, kind: Kind, reuse: bool) -> Result<Outcome, Failure> {
