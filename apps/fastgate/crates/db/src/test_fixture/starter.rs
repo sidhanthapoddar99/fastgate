@@ -1,21 +1,32 @@
 //! Wait for the session command's first milestone while owning its starter.
 
 use super::{STARTUP_PREFIX, STARTUP_REPORT_ENV};
-use rustix::process::{Pid, Signal, kill_process_group};
+use fastgate_queue::machine::procs;
+use rustix::fd::{AsFd, OwnedFd};
+use rustix::io::Errno;
+use rustix::process::{
+    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, WaitIdStatus, kill_process_group, pidfd_open,
+    waitid,
+};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 // The broker can spend 90 s on PostgreSQL readiness alone, after Docker admission and start.
-const WAIT_LIMIT: Duration = Duration::from_secs(180);
+pub const WAIT_LIMIT: Duration = Duration::from_secs(180);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(15);
+const KILL_GRACE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(25);
+const OBSERVE_EXIT: WaitIdOptions = WaitIdOptions::EXITED
+    .union(WaitIdOptions::NOHANG)
+    .union(WaitIdOptions::NOWAIT);
 
 pub struct Starter {
     pub child: Child,
+    pidfd: OwnedFd,
     stderr: PathBuf,
 }
 
@@ -29,14 +40,26 @@ impl Starter {
             .mode(0o600)
             .open(&stderr)
             .expect("open fixture stderr log");
-        let child = command
+        let mut child = command
             .env(STARTUP_REPORT_ENV, "1")
             .process_group(0)
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
             .expect("could not run the database fixture starter");
-        Self { child, stderr }
+        let group = Pid::from_child(&child);
+        let pidfd = pidfd_open(group, PidfdFlags::empty()).unwrap_or_else(|e| {
+            let _ = kill_process_group(group, Signal::KILL);
+            let _ = child.wait();
+            panic!(
+                "could not run the database fixture because its starter could not be pinned: {e}"
+            );
+        });
+        Self {
+            child,
+            pidfd,
+            stderr,
+        }
     }
 
     pub fn wait_for(&mut self, marker: &Path, milestone: &str) {
@@ -48,27 +71,114 @@ impl Starter {
         milestone: &str,
         mut observe: impl FnMut() -> Option<T>,
     ) -> T {
-        let child = &mut self.child;
-        let log = &self.stderr;
         wait_until(
             || {
-                if let Some(status) = child.try_wait().expect("database starter status") {
-                    let why = format!("The starter exited with {status}.");
-                    panic!("{}", failure(log, milestone, &why));
+                if let Some(status) = self.exit_observed().expect("database starter status") {
+                    let why = match status.exit_status() {
+                        Some(code) => format!("The starter exited with exit status: {code}."),
+                        None => format!("The starter was terminated: {status:?}."),
+                    };
+                    panic!("{}", failure(&self.stderr, milestone, &why));
                 }
                 observe()
             },
-            || failure(log, milestone, "The starter was still running."),
+            || failure(&self.stderr, milestone, "The starter was still running."),
         )
     }
 
+    pub fn running(&self) -> bool {
+        self.exit_observed()
+            .expect("database starter status")
+            .is_none()
+    }
+
     pub fn finish(mut self) -> Output {
-        let status = self.child.wait().expect("wait for the database fixture");
+        wait_until(
+            || self.exit_observed().expect("database starter status"),
+            || {
+                failure(
+                    &self.stderr,
+                    "the database fixture to exit",
+                    "The starter was still running.",
+                )
+            },
+        );
+        let status = self
+            .reap_group()
+            .expect("retire the database fixture process group")
+            .expect("the starter has an unreaped exit");
         Output {
             status,
             stdout: Vec::new(),
             stderr: fs::read(&self.stderr).expect("read fixture stderr log"),
         }
+    }
+
+    fn exit_observed(&self) -> rustix::io::Result<Option<WaitIdStatus>> {
+        loop {
+            match waitid(WaitId::PidFd(self.pidfd.as_fd()), OBSERVE_EXIT) {
+                Err(Errno::INTR) => continue,
+                result => return result,
+            }
+        }
+    }
+
+    fn reap_group(&mut self) -> Result<Option<ExitStatus>, String> {
+        match self.exit_observed() {
+            Ok(_) => {}
+            Err(Errno::CHILD) => return Ok(None),
+            Err(e) => {
+                return Err(format!(
+                    "the database starter's identity could not be verified: {e}"
+                ));
+            }
+        }
+        // Keep the leader unreaped so the group ID cannot be reused during retirement.
+        let group = Pid::from_child(&self.child);
+        if !self.group_exited() {
+            // Fastgate retires its admitted scope on SIGINT. Before admission, Docker
+            // commands are in this process group and receive the same interrupt.
+            signal_group(group, Signal::INT)?;
+            if !self.wait_for_group_exit(INTERRUPT_GRACE) {
+                signal_group(group, Signal::KILL)?;
+                if !self.wait_for_group_exit(KILL_GRACE) {
+                    return Err(format!(
+                        "database fixture process group {group} was still live or unverified after SIGKILL"
+                    ));
+                }
+            }
+        }
+        self.child
+            .wait()
+            .map(Some)
+            .map_err(|e| format!("could not reap the database starter: {e}"))
+    }
+
+    fn group_exited(&self) -> bool {
+        matches!(self.exit_observed(), Ok(Some(_)))
+            && matches!(procs::group_has_live_members(self.child.id()), Ok(false))
+    }
+
+    fn wait_for_group_exit(&self, grace: Duration) -> bool {
+        let deadline = Instant::now() + grace;
+        loop {
+            if self.group_exited() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+fn signal_group(group: Pid, signal: Signal) -> Result<(), String> {
+    match kill_process_group(group, signal) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(e) => Err(format!(
+            "could not signal database fixture process group {group}: {e}"
+        )),
     }
 }
 
@@ -104,22 +214,12 @@ fn failure(path: &Path, milestone: &str, reason: &str) -> String {
 
 impl Drop for Starter {
     fn drop(&mut self) {
-        if self.child.try_wait().is_ok_and(|status| status.is_some()) {
-            return;
-        }
-        // Fastgate handles SIGINT by retiring its queue scope. Before admission, Docker CLI
-        // children are in the starter's own process group and receive the same interrupt.
-        let group = Pid::from_child(&self.child);
-        let _ = kill_process_group(group, Signal::INT);
-        let deadline = Instant::now() + INTERRUPT_GRACE;
-        while Instant::now() < deadline {
-            if self.child.try_wait().is_ok_and(|status| status.is_some()) {
-                return;
+        if let Err(why) = self.reap_group() {
+            if std::thread::panicking() {
+                eprintln!("{why}");
+            } else {
+                panic!("{why}");
             }
-            std::thread::sleep(POLL);
         }
-        // The unreaped starter still reserves this private group's ID.
-        let _ = kill_process_group(group, Signal::KILL);
-        let _ = self.child.wait();
     }
 }

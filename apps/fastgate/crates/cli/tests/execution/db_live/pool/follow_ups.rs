@@ -207,12 +207,16 @@ fn blocking_drop_hook(sample: &Sample) {
     );
     std::fs::write(
         sample.dir.path().join("drop.sh"),
-        r#"
+        format!(
+            r#"
 set -eu
+{}
 test ! -e drop-entered || exit 0
 touch drop-entered
-until test -e drop-release; do sleep .025; done
+wait_for_marker drop-release
 "#,
+            marker_wait_script()
+        ),
     )
     .unwrap();
 }

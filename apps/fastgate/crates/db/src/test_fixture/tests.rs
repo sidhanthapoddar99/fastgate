@@ -1,8 +1,62 @@
 use super::*;
 use crate::server::{self, Spec};
+use fastgate_queue::machine::procs;
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitOptions, pidfd_send_signal, waitpid};
 use std::process::Command;
+use std::time::Duration;
 
 const READY_PATH: &str = "FG_DB_FIXTURE_OWNER_READY";
+
+#[test]
+fn dropping_a_starter_reaps_it_and_stops_an_interrupt_ignoring_grandchild() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let ready = root.path().join("grandchild.pid");
+    let mut starter = Starter::spawn(&mut stubborn_grandchild(&ready), root.path());
+    starter.wait_for(
+        &ready,
+        "the interrupt-ignoring grandchild to publish its PID",
+    );
+    let leader = Pid::from_child(&starter.child);
+    let pid = fs::read_to_string(&ready).unwrap().parse().unwrap();
+    let grandchild = procs::pin(pid).expect("pin the fixture grandchild");
+    drop(starter);
+    let stopped = procs::exited_within(&grandchild, Duration::ZERO).expect("grandchild status");
+    if !stopped {
+        // Keep a failed regression from leaving the fixture running.
+        pidfd_send_signal(&grandchild, Signal::KILL).expect("stop the failed fixture");
+        assert!(procs::exited_within(&grandchild, Duration::from_secs(5)).unwrap());
+    }
+    assert_eq!(
+        waitpid(Some(leader), WaitOptions::NOHANG).unwrap_err(),
+        Errno::CHILD
+    );
+    assert!(
+        stopped,
+        "starter teardown returned with its grandchild still running"
+    );
+}
+
+fn stubborn_grandchild(ready: &Path) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-eu",
+            "-c",
+            r#"
+sh -eu -c '
+  trap "" INT
+  printf "%s" "$$" > "$1.tmp"
+  mv "$1.tmp" "$1"
+  exec sleep 60
+' sh "$1" &
+wait
+"#,
+            "sh",
+        ])
+        .arg(ready);
+    command
+}
 
 fn start(fixture: &Fixture) -> String {
     let spec = Spec {

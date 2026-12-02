@@ -55,6 +55,12 @@ pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
     }
 }
 
+/// Check a process group for live members. Callers must hold the group's identity across the
+/// check. An unreaped group leader keeps its ID reserved even after it exits.
+pub fn group_has_live_members(group: u32) -> Result<bool, String> {
+    super::group::has_live_members(group)
+}
+
 /// A pidfd for process `pid`, which names that process and no other for as long as it is open.
 pub fn pin(pid: u32) -> Result<rustix::fd::OwnedFd, String> {
     let p = rustix::process::Pid::from_raw(pid as i32).ok_or(format!("{pid} is no process ID"))?;

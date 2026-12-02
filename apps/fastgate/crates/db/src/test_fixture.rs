@@ -14,7 +14,7 @@ mod starter;
 #[cfg(test)]
 mod tests;
 
-pub use starter::{Starter, wait_until};
+pub use starter::{Starter, WAIT_LIMIT, wait_until};
 
 pub(crate) const LABEL: &str = "fastgate.db.fixture";
 const STARTUP_REPORT_ENV: &str = "FG_DB_FIXTURE_STARTUP_REPORT";

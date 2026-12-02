@@ -59,12 +59,12 @@ pub(crate) fn members(direct: u32) -> Result<BTreeMap<u32, u64>, String> {
     Ok(out)
 }
 
-/// Zombies cannot keep working or consuming memory. The group still holds its lease while
-/// they exist, but a group containing only zombies can finish a memory retirement.
+/// A group containing only zombies has stopped working. A zombie thread leader may still
+/// have other threads, so only a single-threaded zombie can be ignored.
 pub(crate) fn has_live_members(group: u32) -> Result<bool, String> {
     Ok(processes()?
         .values()
-        .any(|task| task.group == group as i32 && !task.zombie))
+        .any(|task| task.group == group as i32 && (!task.zombie || task.threads > 1)))
 }
 
 fn descends_from(task: &Task, root: u32, tasks: &BTreeMap<u32, Task>) -> bool {
@@ -151,6 +151,7 @@ struct Task {
     group: i32,
     started: u64,
     zombie: bool,
+    threads: u32,
 }
 
 fn processes() -> Result<BTreeMap<u32, Task>, String> {
@@ -201,8 +202,9 @@ fn task_with(
             zombie: matches!(fields.next()?, "Z" | "X"),
             parent: fields.next()?.parse().ok()?,
             group: fields.next()?.parse().ok()?,
-            // Fields 6-21 precede field 22, the start time.
-            started: fields.nth(16)?.parse().ok()?,
+            // Fields 6-19 precede the thread count. The start time follows field 21.
+            threads: fields.nth(14)?.parse().ok()?,
+            started: fields.nth(1)?.parse().ok()?,
         })
     };
     parse()
