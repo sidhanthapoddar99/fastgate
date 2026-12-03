@@ -41,6 +41,8 @@ pub enum Refused {
     PseudoFilesystem,
     /// A pseudo-file has more content than the host answer bound permits.
     PseudoTooLarge,
+    /// The real and effective credential checks disagree.
+    AccessContext,
 }
 
 impl fmt::Display for Refused {
@@ -65,6 +67,7 @@ impl fmt::Display for Refused {
                 f.write_str("the host pseudo-filesystem question could not be proved")
             }
             Self::PseudoTooLarge => f.write_str("host pseudo-file content exceeds 64 KiB"),
+            Self::AccessContext => f.write_str("real and effective access disagree"),
         }
     }
 }

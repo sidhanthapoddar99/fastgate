@@ -1,5 +1,8 @@
 //! The kernel opens script and ELF interpreters as part of exec, with no separate traced syscall.
 
+mod go_startup;
+pub use go_startup::static_go_cpu_startup;
+
 use crate::{Unkeyable, classify::forbidden};
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 use std::{

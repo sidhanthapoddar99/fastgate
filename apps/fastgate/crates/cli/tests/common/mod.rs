@@ -51,7 +51,11 @@ impl Sample {
     }
 
     pub fn on_disk() -> Self {
-        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        Self::on_disk_at(&std::env::current_dir().unwrap())
+    }
+
+    pub fn on_disk_at(parent: &std::path::Path) -> Self {
+        let dir = tempfile::tempdir_in(parent).unwrap();
         let sample = Self::at(dir, Self::tmp_home());
         fixture::configure_home(&sample.home.path().join("fastgate"));
         sample
@@ -63,16 +67,30 @@ impl Sample {
         sample
     }
 
+    pub fn in_target_dir() -> Self {
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(base).expect("fixture parent");
+        let temporary = || tempfile::tempdir_in(base).expect("slot-local fixture directory");
+        let sample = Self::initialize(temporary(), Self::tmp_home(), temporary());
+        fixture::configure_home(&sample.home.path().join("fastgate"));
+        sample
+    }
+
     fn tmp_home() -> tempfile::TempDir {
         tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home")
     }
 
     fn at(dir: tempfile::TempDir, home: tempfile::TempDir) -> Self {
-        let s = Self {
-            dir,
-            home,
-            views: tempfile::tempdir_in("/tmp").expect("fixture source mounts"),
-        };
+        let views = tempfile::tempdir_in("/tmp").expect("fixture source mounts");
+        Self::initialize(dir, home, views)
+    }
+
+    fn initialize(
+        dir: tempfile::TempDir,
+        home: tempfile::TempDir,
+        views: tempfile::TempDir,
+    ) -> Self {
+        let s = Self { dir, home, views };
         std::fs::create_dir(s.runtime()).expect("a runtime folder");
         std::fs::write(s.dir.path().join("fastgate.toml"), CONFIG).expect("write config");
         std::fs::write(

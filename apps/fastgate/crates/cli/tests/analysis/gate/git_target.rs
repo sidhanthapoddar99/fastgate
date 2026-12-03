@@ -135,6 +135,9 @@ fn a_worktree_gated_from_the_main_tree_gives_the_rows_from_inside_it() {
     // A gate restarts itself without `SHLVL`, so these forms cover the restart as well.
     let restarted = [("PATH", path.as_str()), ("SHLVL", "2")];
     s.json_in(&s.slot, &["gate", "--all"], &plain, 0);
+    let inside = s.json_in(&s.slot, &["gate", "--all"], &plain, 0);
+    assert_eq!(inside["root"], slot, "{inside}");
+    assert_eq!(statuses(&inside), ["passed"; 4], "{inside}");
     let relative = s.relative();
     let forms: [(&[&str], Env<'_>); 4] = [
         (&["gate", "--git", slot, "--all"], &plain),
@@ -143,12 +146,15 @@ fn a_worktree_gated_from_the_main_tree_gives_the_rows_from_inside_it() {
         (&["gate", "--git", &relative, "--all"], &restarted),
     ];
     for (form, env) in forms {
-        let inside = s.json_in(&s.slot, &["gate", "--all"], &plain, 0);
-        assert_eq!(inside["root"], slot, "{inside}");
-        assert_eq!(statuses(&inside), ["passed"; 4], "{inside}");
         let doc = s.json_in(s.main(), form, env, 0);
         assert_same_rows(&doc, &inside, &format!("{form:?} {env:?}"));
     }
+    let after = s.json_in(&s.slot, &["gate", "--all"], &plain, 0);
+    assert_same_rows(
+        &after,
+        &inside,
+        "gating from outside left the slot's rows intact",
+    );
     let listed = git_calls(calls.path())
         .into_iter()
         .filter(|call| call.starts_with("worktree list"))

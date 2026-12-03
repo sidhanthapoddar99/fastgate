@@ -42,9 +42,9 @@ pub(crate) enum Miss {
 }
 
 /// What `question` asked of where its lookup ended, when the walk gives it its logged outcome.
-pub(crate) fn ask(question: &Question, found: Found, null_device: bool) -> Result<Ask, Miss> {
+pub(crate) fn ask(question: &Question, found: Found, kernel_device: bool) -> Result<Ask, Miss> {
     match (&question.outcome, found) {
-        (Outcome::Ok, Found::Object(kind)) => succeeded(question, kind, null_device),
+        (Outcome::Ok, Found::Object(kind)) => succeeded(question, kind, kernel_device),
         (Outcome::Error(logged), Found::Error(Some(walked))) if logged == walked => Ok(Ask::EXISTS),
         (Outcome::Error(logged), Found::Object(kind)) => failed(question, logged, kind),
         (Outcome::Error(_), Found::Error(None)) => Err(Miss::Undecided),
@@ -54,9 +54,9 @@ pub(crate) fn ask(question: &Question, found: Found, null_device: bool) -> Resul
 
 /// A call that succeeded on an object of `kind`. Every open counts as reading, because a later
 /// `fstat` or read on its descriptor is not traced.
-fn succeeded(question: &Question, kind: Kind, null_device: bool) -> Result<Ask, Miss> {
+fn succeeded(question: &Question, kind: Kind, kernel_device: bool) -> Result<Ask, Miss> {
     let (ask, fits) = match question.act {
-        Act::Open => return opened(question, kind, null_device),
+        Act::Open => return opened(question, kind, kernel_device),
         Act::Stat if matches!(question.call, "access" | "faccessat" | "faccessat2") => {
             return Err(Miss::Unanswered);
         }
@@ -70,15 +70,18 @@ fn succeeded(question: &Question, kind: Kind, null_device: bool) -> Result<Ask, 
     if fits { Ok(ask) } else { Err(Miss::Mismatch) }
 }
 
-fn opened(question: &Question, kind: Kind, null_device: bool) -> Result<Ask, Miss> {
+fn opened(question: &Question, kind: Kind, kernel_device: bool) -> Result<Ask, Miss> {
     if question.flag("O_DIRECTORY") && kind != Kind::Directory {
         return Err(Miss::Mismatch);
+    }
+    if kernel_device {
+        return Ok(Ask::READ);
     }
     if question.flag("O_PATH") {
         // fstat can still read metadata through an O_PATH descriptor.
         return Ok(Ask::STAT);
     }
-    if matches!(kind, Kind::File | Kind::Directory) || null_device {
+    if matches!(kind, Kind::File | Kind::Directory) {
         Ok(Ask::READ)
     } else {
         Err(Miss::Unanswered)

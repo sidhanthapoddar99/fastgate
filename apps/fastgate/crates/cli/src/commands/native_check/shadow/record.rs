@@ -1,10 +1,10 @@
 //! A shape observation and its cost. A complete shape does not establish a reusable verdict.
 
-use super::fifo::FifoProof;
-use fastgate_lint::{Log, UnitRecord};
+use super::super::fifo::{self, FifoProof};
+use fastgate_lint::{Ctx, Log, UnitRecord};
 use fastgate_run::process::redact::Redactor;
 use fastgate_tree::{Label, Recipe};
-use fastgate_walk::{Certified, Roots, Walked};
+use fastgate_walk::{Certified, Refusal, Roots, Walked};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -29,23 +29,13 @@ pub(super) struct Record<'a> {
 impl<'a> Record<'a> {
     pub(super) fn of(
         unit: &'a str,
-        root: &Path,
-        captured: Option<UnitRecord>,
+        shape: Result<&Walked, String>,
         started: Instant,
-        fresh: bool,
-        proof: FifoProof,
+        analysis: Instant,
+        finalize: Duration,
+        evidence: Proof,
         redactor: &Redactor,
     ) -> Self {
-        let analysis = Instant::now();
-        let finalize = captured.as_ref().map_or(Duration::ZERO, |capture| {
-            capture.probe.cost.finish + capture.check.cost.finish
-        });
-        let launch_facts_digest = captured.as_ref().and_then(launch_digest);
-        let shape = if fresh {
-            shape(root, captured)
-        } else {
-            Err("the existing native cache supplied the verdict".into())
-        };
         let (shape_digest, label_count, label_digests, walk_refusal) = match shape {
             Ok(walked) => {
                 let shape = walked.shape();
@@ -61,17 +51,7 @@ impl<'a> Record<'a> {
             }
             Err(why) => (None, None, Vec::new(), Some(redactor.apply(&why))),
         };
-        let refusal = walk_refusal.or_else(|| {
-            let why = match proof {
-                FifoProof::Opened => "the native unit opened a FIFO",
-                FifoProof::Unproven => "the recorded opens could not exclude a FIFO",
-                FifoProof::Clear if launch_facts_digest.is_none() => {
-                    "the recorded launch facts could not be verified"
-                }
-                FifoProof::Clear => return None,
-            };
-            Some(why.to_owned())
-        });
+        let refusal = walk_refusal.or_else(|| evidence.refusal().map(str::to_owned));
         Self {
             format: 1,
             unit,
@@ -80,9 +60,34 @@ impl<'a> Record<'a> {
             shape_digest,
             label_count,
             label_digests,
-            launch_facts_digest,
+            launch_facts_digest: evidence.launch_facts_digest,
             elapsed_ms: millis(started.elapsed()),
             added_ms: millis(finalize + analysis.elapsed()),
+        }
+    }
+}
+
+pub(super) struct Proof {
+    pub(super) fifo: FifoProof,
+    launch_facts_digest: Option<String>,
+}
+
+impl Proof {
+    pub(super) fn measure(captured: Option<&UnitRecord>, ctx: Ctx<'_>) -> Self {
+        Self {
+            fifo: fifo::verify(captured, ctx.control.receipts, ctx.root),
+            launch_facts_digest: captured.and_then(launch_digest),
+        }
+    }
+
+    pub(super) fn refusal(&self) -> Option<&'static str> {
+        match self.fifo {
+            FifoProof::Opened => Some("the native unit opened a FIFO"),
+            FifoProof::Unproven => Some("the recorded opens could not exclude a FIFO"),
+            FifoProof::Clear if self.launch_facts_digest.is_none() => {
+                Some("the recorded launch facts could not be verified")
+            }
+            FifoProof::Clear => None,
         }
     }
 }
@@ -102,8 +107,7 @@ fn launch_digest(unit: &UnitRecord) -> Option<String> {
     Some(recipe.weak().hex())
 }
 
-fn shape(root: &Path, captured: Option<UnitRecord>) -> Result<Walked, String> {
-    let captured = captured.ok_or("the native unit started no recorded child")?;
+pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked, Refusal>, String> {
     let mut logs = Vec::new();
     for (part, record) in [("version probe", captured.probe), ("check", captured.check)] {
         match record.log {
@@ -111,11 +115,10 @@ fn shape(root: &Path, captured: Option<UnitRecord>) -> Result<Walked, String> {
             other => return Err(format!("{part}: {}", other.note())),
         }
     }
-    let roots = roots(root).map_err(|why| why.to_string())?;
-    fastgate_walk::walk(&logs, &roots, Certified::default()).map_err(|why| why.to_string())
+    Ok(fastgate_walk::walk(&logs, roots, Certified::default()))
 }
 
-fn roots(checkout: &Path) -> Result<Roots, fastgate_walk::Refusal> {
+pub(super) fn roots(checkout: &Path) -> Result<Roots, Refusal> {
     let roots = Roots::new(checkout)?;
     if let Some(home) =
         std::env::home_dir().filter(|home| home != checkout && home != Path::new("/"))

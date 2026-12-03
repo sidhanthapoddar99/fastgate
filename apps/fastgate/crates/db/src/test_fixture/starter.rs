@@ -26,6 +26,7 @@ const OBSERVE_EXIT: WaitIdOptions = WaitIdOptions::EXITED
 
 pub struct Starter {
     pub child: Child,
+    pub(super) interrupt_grace: Duration,
     pidfd: OwnedFd,
     stderr: PathBuf,
 }
@@ -57,6 +58,7 @@ impl Starter {
         });
         Self {
             child,
+            interrupt_grace: INTERRUPT_GRACE,
             pidfd,
             stderr,
         }
@@ -139,7 +141,7 @@ impl Starter {
             // Fastgate retires its admitted scope on SIGINT. Before admission, Docker
             // commands are in this process group and receive the same interrupt.
             signal_group(group, Signal::INT)?;
-            if !self.wait_for_group_exit(INTERRUPT_GRACE) {
+            if !self.wait_for_group_exit(self.interrupt_grace) {
                 signal_group(group, Signal::KILL)?;
                 if !self.wait_for_group_exit(KILL_GRACE) {
                     return Err(format!(

@@ -7,9 +7,14 @@ use super::Walker;
 use crate::Refusal;
 use crate::live::{Ending, Live, Spot};
 use fastgate_answer::{Kind, LastLink, Stamp};
-use fastgate_observe::{Unkeyable, executable_interpreter_file};
+use fastgate_observe::{
+    Act, Question, QuestionLog, Unkeyable, executable_interpreter_file, static_go_cpu_startup,
+};
 use fastgate_tree::Ask;
-use std::path::PathBuf;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
 /// The most interpreters one exec loads: the kernel nests four script interpreters, and the last
 /// program may name a loader.
@@ -67,4 +72,81 @@ fn interpreter(live: &Live, spot: &Spot, stamp: Stamp) -> Result<Option<PathBuf>
         path: spot.path.clone(),
         why: format!("{why:?}"),
     })
+}
+
+/// Pending startup opens, confirmed only by the ordinary exec lookup and the same stamped image
+/// that enters the shape.
+#[derive(Default)]
+pub(super) struct GoCpuProbes {
+    pending: BTreeMap<u64, u64>,
+    verified: BTreeSet<u64>,
+    images: BTreeMap<PathBuf, (Stamp, bool)>,
+}
+
+impl GoCpuProbes {
+    pub(super) fn of(log: &QuestionLog) -> Self {
+        let pending = log
+            .go_startup_probes()
+            .iter()
+            .filter_map(|&(exec, open)| {
+                let exec = at(log.questions(), exec)?;
+                let open = at(log.questions(), open)?;
+                matching_probe(exec, open).then_some((exec.order, open.order))
+            })
+            .collect();
+        Self {
+            pending,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn prove(
+        &mut self,
+        live: &Live,
+        exec: u64,
+        spot: &Spot,
+        stamp: Stamp,
+    ) -> Result<(), Refusal> {
+        let Some(open) = self.pending.remove(&exec) else {
+            return Ok(());
+        };
+        let cached = self.images.get(&spot.path).copied();
+        let accepted = match cached {
+            Some((seen, accepted)) if seen == stamp => accepted,
+            _ => go_runtime(live, spot, stamp)?,
+        };
+        self.images.insert(spot.path.clone(), (stamp, accepted));
+        if accepted {
+            self.verified.insert(open);
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_resource_open(&self, open: u64) -> bool {
+        self.verified.contains(&open)
+    }
+}
+
+fn matching_probe(exec: &Question, open: &Question) -> bool {
+    exec.order < open.order
+        && exec.act == Act::Exec
+        && exec.outcome.is_ok()
+        && exec.pid == open.pid
+        && open.act == Act::Open
+        && open.path == Path::new("/proc/self/mountinfo")
+        && open.outcome.is_ok()
+}
+
+fn at(questions: &[Question], order: u64) -> Option<&Question> {
+    questions
+        .binary_search_by_key(&order, |question| question.order)
+        .ok()
+        .map(|index| &questions[index])
+}
+
+fn go_runtime(live: &Live, spot: &Spot, stamp: Stamp) -> Result<bool, Refusal> {
+    if stamp.kind() != Kind::File {
+        return Ok(false);
+    }
+    live.inspect(spot, stamp, true, static_go_cpu_startup)
 }

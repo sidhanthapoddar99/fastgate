@@ -27,6 +27,7 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
             .with_launch_evidence(
                 (!joined.launch_unverified).then_some(joined.launches),
                 joined.projected_openings,
+                joined.go_startup_probes,
             ),
     )
 }
@@ -36,6 +37,7 @@ struct Joined {
     questions: Vec<Question>,
     outputs: Vec<Question>,
     projected_openings: Vec<Question>,
+    go_startup_probes: Vec<(u64, u64)>,
     groups: usize,
     launches: Vec<[u8; 32]>,
     launch_unverified: bool,
@@ -77,6 +79,12 @@ impl Joined {
                 next = next.max(question.order.checked_add(1).ok_or_else(overflow)?);
                 to.push(question);
             }
+        }
+        for &(exec, open) in log.go_startup_probes() {
+            self.go_startup_probes.push((
+                exec.checked_add(self.offset).ok_or_else(overflow)?,
+                open.checked_add(self.offset).ok_or_else(overflow)?,
+            ));
         }
         self.offset = next;
         self.groups = self

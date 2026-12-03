@@ -33,8 +33,10 @@ const PREFIX: &str = "fastgate_";
 #[cfg(test)]
 const OOMD_PRESSURE: &str = "40%";
 mod client;
+mod memory_high;
 mod oom;
 mod ownership;
+pub(crate) use memory_high::MemoryHigh;
 pub use oom::HeldUnit;
 pub(crate) use oom::{CapBaseline, FailedScope, LauncherOom, SliceMemory};
 pub(crate) use ownership::{SliceOwnership, description};
@@ -192,13 +194,14 @@ impl Slice {
             ));
         }
         verify_memory_cap(&dir, bytes)?;
-        verify_no_throttle(&dir)
+        MemoryHigh::Unlimited.verify(&dir)
     }
 
     /// Verify the manager's policy once, with the launcher in the direct child scope.
     pub(crate) fn hold_launcher_units(
         &self,
         owned: &SliceOwnership,
+        memory_high: MemoryHigh,
         deadline: Instant,
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<[HeldUnit; 2]>, String> {
@@ -210,7 +213,7 @@ impl Slice {
                 scope.display()
             ));
         }
-        verify_no_throttle(&self.dir)?;
+        memory_high.verify(&self.dir)?;
         oom::verify_monitor(&self.name)?;
         let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
@@ -245,18 +248,6 @@ pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<u64, String> {
         "{} does not enforce MemoryMax={bytes} and MemorySwapMax=0 (max {max}, swap {swap})",
         dir.display(),
     ))
-}
-
-fn verify_no_throttle(dir: &Path) -> Result<(), String> {
-    let high = read_memory_field(dir, "memory.high")?;
-    if high.trim() != "max" {
-        return Err(format!(
-            "{} applies a memory.high throttle of {}",
-            dir.display(),
-            high.trim()
-        ));
-    }
-    Ok(())
 }
 
 fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {

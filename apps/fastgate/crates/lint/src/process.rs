@@ -64,7 +64,10 @@ pub(crate) fn run(
 }
 
 /// The child's command, with the settings every tool takes and then the tool's own.
-fn command(launch: &Launch<'_>, configure: impl FnOnce(&mut Command)) -> Result<Command, Failed> {
+pub(crate) fn command(
+    launch: &Launch<'_>,
+    configure: impl FnOnce(&mut Command),
+) -> Result<Command, Failed> {
     let (program, args) = launch
         .argv
         .split_first()

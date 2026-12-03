@@ -84,7 +84,10 @@ fi
 for row in ${compiling[@]+"${compiling[@]}"}; do
   read -r name dir ecosystem <<< "$row"
   case "$ecosystem" in
-    rust) step "lint $dir (clippy)";        ( require_tools cargo && cd "$dir" && cargo clippy --all-targets -- -D warnings -D clippy::cognitive_complexity ) || rc=1 ;;
+    rust) step "lint $dir (clippy)"
+          if ( require_tools cargo && cd "$dir" && cargo clippy --workspace --all-targets -- -D warnings -D clippy::cognitive_complexity ) 3>&-; then
+            if [[ ${FG_GATE_RECORD_CLIPPY:-} == 1 ]]; then printf '%s\n' "$name" >&3 || rc=1; fi
+          else rc=1; fi ;;
     go)   step "lint $dir (golangci-lint)"; ( require_tools go golangci-lint && cd "$dir" && golangci-lint run ./... ) || rc=1 ;;
   esac
 done

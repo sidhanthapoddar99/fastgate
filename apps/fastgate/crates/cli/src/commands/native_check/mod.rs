@@ -6,6 +6,7 @@ mod gate;
 pub(super) mod pick;
 mod probe;
 mod shadow;
+mod tree;
 mod worker;
 
 pub(super) use gate::borrowed;
@@ -159,16 +160,11 @@ fn execute(
     let no_work = pick.no_work(&loaded);
     let mut observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let seal = observed.seal(&loaded, &pick, reference)?;
-    let eligible = !m.get_flag("no-cache")
-        && (kind != Kind::Typecheck || warm::mode(m).is_none())
-        && pick
-            .units
-            .iter()
-            .any(|unit| cache::declared(&loaded, &unit.name));
-    let fence = (ctx.run_worker.is_none() && eligible && !no_work && !ctx.landing)
+    let eligible = cache_access(ctx, m, &loaded, &pick);
+    let fence = (ctx.run_worker.is_none() && eligible.is_enabled() && !no_work)
         .then(|| checkout_lock(&repo.git_dir, true).ok())
         .flatten();
-    let cache_enabled = cache_mode(ctx, kind, &seal, eligible, fence.is_some())?;
+    let access = cache_mode(ctx, kind, &seal, eligible, fence.is_some())?;
     let job = if kind == Kind::Typecheck && ctx.run_worker.is_none() && !no_work {
         let jobs = pick.jobs(&loaded);
         if jobs.len() == 1 {
@@ -218,7 +214,8 @@ fn execute(
             &pick,
             &observed,
             &seal,
-            cache_enabled,
+            access,
+            || observed.confirm(m, reference, &loaded, &pick, true),
         )?
     };
     if report.exit_code(ctx.json) == Exit::Interrupted.code() {
@@ -284,24 +281,53 @@ fn warm_window(root: &std::path::Path) -> Option<FileReceipts> {
     receipts.legacy_can_reuse().then_some(receipts)
 }
 
+fn cache_access(
+    ctx: &Ctx<'_>,
+    m: &ArgMatches,
+    loaded: &Loaded,
+    pick: &pick::Pick,
+) -> cache::Access {
+    if ctx.landing
+        || m.get_flag("no-cache")
+        || (pick.kind == Kind::Typecheck && warm::mode(m).is_some())
+    {
+        return cache::Access::Disabled;
+    }
+    if loaded.cache_tree() == fastgate_config::global::CacheTree::Shadow {
+        cache::Access::Shadow
+    } else if pick
+        .units
+        .iter()
+        .any(|unit| cache::declared(loaded, &unit.name))
+    {
+        cache::Access::Ordinary
+    } else {
+        cache::Access::Disabled
+    }
+}
+
 fn cache_mode(
     ctx: &Ctx<'_>,
     kind: Kind,
     seal: &str,
-    eligible: bool,
+    eligible: cache::Access,
     locked: bool,
-) -> Result<bool, Failure> {
+) -> Result<cache::Access, Failure> {
     let Some(expected) = &ctx.run_worker else {
-        return Ok(locked);
+        return Ok(if locked {
+            eligible
+        } else {
+            cache::Access::Disabled
+        });
     };
     if expected.matches(&[seal.to_owned()]) && expected.target().is_none() {
-        return Ok(false);
+        return Ok(cache::Access::Disabled);
     }
-    if eligible
-        && expected.matches(&[seal.to_owned(), cache::ENABLED.to_owned()])
+    if let Some(binding) = eligible.binding()
+        && expected.matches(&[seal.to_owned(), binding.to_owned()])
         && expected.target().is_none()
     {
-        return Ok(true);
+        return Ok(eligible);
     }
     Err(probe::drift(format!(
         "the {} plan or its input baseline changed while it waited for a lease",

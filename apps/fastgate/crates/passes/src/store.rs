@@ -10,7 +10,7 @@ use fastgate_home::{Area, CacheShare, Home, PROJECT_ID_FILE, ProjectId};
 use fastgate_tree::Digest;
 use std::io::Read;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicU64};
 use std::time::Duration;
 
 /// How long a pass is believed after its run finished, unless the caller says otherwise: the
@@ -24,7 +24,7 @@ pub struct Store {
     pub(crate) live: Live,
     pub(crate) signer: Arc<dyn Signer>,
     keep_ms: u64,
-    pub(crate) results_bytes: u64,
+    pub(crate) results_bytes: AtomicU64,
 }
 
 /// The folders of the generation a handle opened.
@@ -78,7 +78,7 @@ impl Store {
             live,
             signer,
             keep_ms: millis(KEEP_PASSES),
-            results_bytes: 0,
+            results_bytes: AtomicU64::new(0),
         })
     }
 

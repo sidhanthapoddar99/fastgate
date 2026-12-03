@@ -4,6 +4,7 @@ mod by_file;
 mod invoke;
 mod launch;
 mod mypy;
+mod recipe;
 mod report_budget;
 pub(crate) mod rust;
 mod tsc;
@@ -39,7 +40,9 @@ pub struct Ctx<'a> {
 }
 
 pub use fastgate_process::process::capture::WorkCheck;
+pub use recipe::{RecipeCommands, recipe_commands};
 pub use report_budget::ReportBudget;
+pub use rust::{RustfmtEdition, RustfmtSource};
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]

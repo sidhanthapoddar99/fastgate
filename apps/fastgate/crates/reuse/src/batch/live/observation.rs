@@ -4,7 +4,9 @@ mod access;
 
 use access::AccessProof;
 use fastgate_answer::{Coarse, HostPseudo, Kind, NoLease, Refused, Root, Stamp, host_pseudo};
-use fastgate_tree::{Answer, Ask, Digest, Kind as TreeKind, Listing, Meta, Name, Object};
+use fastgate_tree::{
+    AccessAnswers, Answer, Ask, Digest, Kind as TreeKind, Listing, Meta, Name, Object,
+};
 use rustix::io::Errno;
 use std::fmt;
 use std::path::Path;
@@ -29,9 +31,9 @@ impl fmt::Display for Failure {
             Self::Refused(why) => why.fmt(f),
             Self::BadListing => f.write_str("the listing has an invalid name or unknown kind"),
             Self::MissingDetail => f.write_str("the collected answer lacks a requested field"),
-            Self::UnsupportedRead => {
-                f.write_str("the read target is neither a regular file nor the null device")
-            }
+            Self::UnsupportedRead => f.write_str(
+                "the read target is neither a regular file nor a supported kernel device",
+            ),
         }
     }
 }
@@ -76,8 +78,9 @@ struct Details {
     exec: Option<Result<u16, Failure>>,
     link: Option<Vec<u8>>,
     listing: Option<Result<Listing, Failure>>,
-    null: Option<Result<(), Failure>>,
+    device: Option<Result<(), Failure>>,
     access: AccessProof,
+    access_queries: AccessAnswers,
 }
 
 #[derive(Debug)]
@@ -101,6 +104,7 @@ impl Observation {
         };
         if let Presence::Present(stamp) = presence {
             details.access.check(root, path, ask, &stamp);
+            details.access_queries = root.access_queries(path, &stamp, ask)?;
         }
         let mount_strict = root.file_system().operational_reason().is_none();
         Ok(Self {
@@ -142,6 +146,10 @@ impl Observation {
         }
         if let Presence::Present(stamp) = self.presence {
             self.details.access.check(root, path, ask, &stamp);
+            self.details.check_device(root, path, ask, stamp);
+            if self.details.access_queries != root.access_queries(path, &stamp, ask)? {
+                return Err(Failure::Moved);
+            }
         }
         Ok(())
     }
@@ -192,25 +200,17 @@ impl Details {
             Kind::Directory if ask.contains(Ask::LIST) => {
                 details.listing = Some(list(root, path, stamp));
             }
-            Kind::CharDevice | Kind::BlockDevice | Kind::Fifo | Kind::Socket
-                if wants_contents(ask) =>
-            {
-                let checked = if root.path().join(path) == Path::new("/dev/null") {
-                    root.is_null_device(path, *stamp).map_err(Failure::from)
-                } else {
-                    Ok(false)
-                };
-                details.null = Some(checked.and_then(|ok| {
-                    if ok {
-                        Ok(())
-                    } else {
-                        Err(Failure::UnsupportedRead)
-                    }
-                }));
-            }
             _ => {}
         }
+        details.check_device(root, path, ask, *stamp);
         Ok(details)
+    }
+
+    fn check_device(&mut self, root: &Root, path: &Path, ask: Ask, stamp: Stamp) {
+        if wants_contents(ask) && special(stamp.kind()) {
+            let current = verify_device(root, path, ask, stamp);
+            self.device = Some(self.device.take().unwrap_or(Ok(())).and(current));
+        }
     }
 
     fn read_file(&mut self, root: &Root, path: &Path, ask: Ask, stamp: &Stamp) {
@@ -245,13 +245,15 @@ impl Details {
     fn answer(&self, ask: Ask, stamp: &Stamp) -> Result<Answer, Failure> {
         self.access.require(ask, stamp.kind())?;
         let mut object = Object::new(kind(stamp.kind()));
-        if wants_contents(ask)
-            && matches!(
-                stamp.kind(),
-                Kind::CharDevice | Kind::BlockDevice | Kind::Fifo | Kind::Socket
-            )
-        {
-            needed(&self.null)?;
+        for mode in ask.accesses() {
+            let result = self
+                .access_queries
+                .result(mode)
+                .ok_or(Failure::MissingDetail)?;
+            object.access.set(mode, result);
+        }
+        if wants_contents(ask) && special(stamp.kind()) {
+            needed(&self.device)?;
         }
         if wants_metadata(ask) {
             object.meta = Some(Meta {
@@ -299,6 +301,22 @@ fn same(expected: &Stamp, seen: &Stamp) -> Result<(), Failure> {
 
 fn wants_metadata(ask: Ask) -> bool {
     ask.intersects(Ask::STAT | Ask::READ | Ask::EXEC)
+}
+
+fn special(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::CharDevice | Kind::BlockDevice | Kind::Fifo | Kind::Socket
+    )
+}
+
+fn verify_device(root: &Root, path: &Path, ask: Ask, stamp: Stamp) -> Result<(), Failure> {
+    if ask.contains(Ask::EXEC) {
+        return Err(Failure::UnsupportedRead);
+    }
+    root.kernel_device(path, stamp)?
+        .ok_or(Failure::UnsupportedRead)
+        .map(|_| ())
 }
 
 fn wants_contents(ask: Ask) -> bool {

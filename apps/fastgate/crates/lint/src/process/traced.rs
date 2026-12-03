@@ -143,17 +143,14 @@ impl Attempt<'_> {
             );
             return Err(failed);
         }
-        let child = match log {
-            Ok(mut log) => {
-                if let Some(facts) = facts {
-                    log.bind_recorded_launch(
-                        facts.cgroup(),
-                        facts.digest(),
-                        Some(facts.helper_pid()),
-                    );
-                }
-                Child::Recorded(log)
+        let child = match log.and_then(|mut log| {
+            log.verify_access_context(facts.as_ref().map(RecordedLaunchFacts::identity))?;
+            if let Some(facts) = facts {
+                log.bind_recorded_launch(facts.cgroup(), facts.digest(), Some(facts.helper_pid()));
             }
+            Ok(log)
+        }) {
+            Ok(log) => Child::Recorded(log),
             Err(why) => Child::Refused(reason(&why)),
         };
         let cost = Cost::of(self.started, Some(ended));

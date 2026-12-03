@@ -1,9 +1,10 @@
 //! Hold the checkout while one worker in each lane runs and retires.
 
 use super::{
-    Lane,
+    Admission, Lane,
     capture::{self, Captured},
     check_hook,
+    limits,
     plan::{Inputs, Mode, Selection},
     report::{Report, Row, Status},
     reuse_switch::Reuse,
@@ -20,7 +21,7 @@ use fastgate_diag::{Diagnostic, codes};
 use fastgate_git::Repo;
 use fastgate_home::{Home, ProjectId, flock::FileLock};
 use fastgate_queue::{
-    Ended, Launch, Lease, Queue, RunId, Wait,
+    Cap, Ended, Launch, Lease, Queue, RunId, Wait,
     launch::{Interrupt, StartWait},
 };
 use std::{
@@ -38,7 +39,7 @@ pub(super) fn run(
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its lane workers.
-        let selection = Selection::make(loaded, repo, mode)?;
+        let selection = Selection::make(loaded, repo, mode, ctx.landing)?;
         return work(ctx, args, mode, worker, selection, report);
     }
     report.root = Some(loaded.root.clone());
@@ -47,7 +48,7 @@ pub(super) fn run(
     let checkout = run::ordinary_cache::checkout_lock(&repo.git_dir, true)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
     let locked = Locked {
-        selection: Selection::make(loaded, repo, mode)?,
+        selection: Selection::make(loaded, repo, mode, ctx.landing)?,
         _checkout: checkout,
     };
     supervise(ctx, args, &locked, report)
@@ -106,8 +107,13 @@ fn work(
         .enclosing_for_run(true)?
         .ok_or_else(|| fault("the gate worker has no verified lease"))?;
     report.lease = Some(lease.run().to_string());
-    let binding = reuse.bind(inputs.binding(tests.as_ref().ok())?);
-    verify_worker(&inputs, &machine, &lease, lane, worker, binding)?;
+    let cap = limits::read(args);
+    let binding = limits::bind(
+        reuse.bind(inputs.binding(tests.as_ref().ok())?),
+        cap,
+        ctx.landing,
+    );
+    verify_worker(&inputs, &machine, &lease, lane, worker, binding, cap)?;
     let work = Work {
         ctx,
         args,
@@ -130,9 +136,15 @@ fn verify_worker(
     lane: Lane,
     worker: &crate::frame::WorkerPlan,
     binding: String,
+    ceiling: Cap,
 ) -> Result<(), Failure> {
     let (cap, checkout) = queue::project::caps(&machine.queue, &inputs.loaded, &mut Vec::new())?;
-    lease.verify_share(machine.project.as_str(), &inputs.repo.top, cap, checkout)?;
+    lease.verify_share(
+        machine.project.as_str(),
+        &inputs.repo.top,
+        cap,
+        checkout.strictest(ceiling),
+    )?;
     let who = &lease.record().ticket.who;
     if who.target != lane.target()
         || who.class != lane.class()
@@ -167,6 +179,7 @@ fn supervise(
         inputs,
         project: &project,
         queue,
+        cap: limits::read(args),
     };
     let warnings = start(&coordinator, locked, reuse, report, warnings)?;
     if reuse == Reuse::On && report.ran_work() {
@@ -187,7 +200,11 @@ fn start(
 ) -> Result<Vec<Diagnostic>, Failure> {
     let Selection { inputs, tests } = &locked.selection;
     let tests = tests.as_ref().ok();
-    let binding = reuse.bind(inputs.binding(tests)?);
+    let binding = limits::bind(
+        reuse.bind(inputs.binding(tests)?),
+        coordinator.cap,
+        coordinator.ctx.landing,
+    );
     let empty = runview::named(&inputs.loaded, &[])?;
     let interrupt = Interrupt::catch().map_err(io_fault)?;
     for lane in Lane::ALL {
@@ -200,7 +217,7 @@ fn start(
             Lane::Suite => tests.unwrap_or(&empty),
         };
         coordinator.run_lane(lane, picked, &binding, &interrupt, report, &mut warnings)?;
-        if report.stops() {
+        if report.stops() && !(coordinator.ctx.landing && report.exit() == 1) {
             break;
         }
     }
@@ -212,6 +229,7 @@ struct Coordinator<'a, 'b> {
     inputs: &'a Inputs,
     project: &'a ProjectId,
     queue: Queue,
+    cap: Cap,
 }
 
 impl Coordinator<'_, '_> {
@@ -227,7 +245,13 @@ impl Coordinator<'_, '_> {
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
         let id = RunId::generate();
-        let request = run::gate_request(queue, loaded, self.project, picked, &id, lane, warnings)?;
+        let admission = Admission {
+            lane,
+            cap: self.cap,
+            landing: self.ctx.landing,
+        };
+        let request =
+            run::gate_request(queue, loaded, self.project, picked, &id, admission, warnings)?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &picked.targets);
         let admitted = queue.admit_observed(
             request,
@@ -264,7 +288,7 @@ fn launch_lane(
     let mut argv = crate::frame::worker_args(&[lane.target(), binding]).map_err(io_fault)?;
     argv.splice(1..1, super::git_target::handoff_args());
     let launched = lease
-        .launch_observed(&argv, StartWait::For(timeout), interrupt, |command| {
+        .launch_gate_observed(&argv, StartWait::For(timeout), interrupt, |command| {
             command.stdout(writer).stderr(std::process::Stdio::null());
         })
         .and_then(|launch| match launch {

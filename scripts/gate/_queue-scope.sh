@@ -30,3 +30,22 @@ fg_queue_scope() {
   fg_queue_limit_matches "$slice" "$memory" || return 1
   printf '%s\n%s\n%s\n%s\n' "$current" "$slice" "$memory" "$threads"
 }
+
+# Native command jobs enter their own target scopes beneath the queue job.
+# Locate the ancestor from kernel membership, never from a supplied path.
+fg_queue_payload_slice() {
+  local id=$1 memory=$2 ancestor claim
+  [[ $id =~ ^[A-Za-z0-9-]+$ && $memory =~ ^[1-9][0-9]{0,14}$ ]] || return 1
+  ancestor=$(fg_queue_cgroup) || return 1
+  while [[ -n $ancestor ]]; do
+    if [[ $ancestor == *.slice ]] && fg_queue_limit_matches "$ancestor" "$memory"; then
+      claim=$(fg_queue_unit_claim "$ancestor") || return 1
+      if [[ $claim == "fast-gate launch $id+"*.ack ]]; then
+        printf '%s\n' "$ancestor"
+        return 0
+      fi
+    fi
+    ancestor=${ancestor%/*}
+  done
+  return 1
+}

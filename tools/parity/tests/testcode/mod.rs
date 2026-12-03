@@ -1,6 +1,7 @@
 //! What the test-code reports share: Studio's test files read through the library, each with
 //! where its code comes from.
 
+use fastgate_parity::runtime::test_threads;
 use fastgate_parity::studio::Studio;
 use fastgate_testcode::{Checked, Lang, Policy, check_file};
 
@@ -81,7 +82,7 @@ pub fn read_all(studio: &Studio) -> Inventory {
         .filter_map(|f| Lang::of(&f).filter(|l| l.is_test_code(&f)).map(|l| (f, l)))
         .collect();
     let chunks: Vec<_> = candidates
-        .chunks(candidates.len().div_ceil(16).max(1))
+        .chunks(candidates.len().div_ceil(test_threads()).max(1))
         .collect();
     let read: Vec<Read> = std::thread::scope(|s| {
         let handles: Vec<_> = chunks

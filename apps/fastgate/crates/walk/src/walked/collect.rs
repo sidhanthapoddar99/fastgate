@@ -193,7 +193,8 @@ fn combine(held: &mut Seen, seen: Seen) -> Option<()> {
     match (held, seen) {
         (Seen::Present(held), Seen::Present(new)) if held.stamp == new.stamp => {
             extend(&mut held.link, new.link)?;
-            extend(&mut held.listing, new.listing)
+            extend(&mut held.listing, new.listing)?;
+            held.access.merge(&new.access)
         }
         (Seen::HostPseudo(held), Seen::HostPseudo(new)) => host(held, new),
         (held, seen) if *held == seen => Some(()),

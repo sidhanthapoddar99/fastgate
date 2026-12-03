@@ -135,11 +135,17 @@ fg_queue_auto() {
 }
 
 fg_queue_trial() {
-  local label=$1 worktree=$2
+  local label=$1 worktree=$2 source=trial pin
   shift 2
   fg_queue_admission_take
   fg_queue_profile "$1" "$2" "$3" || fg_queue_unavailable "the trial pin or resource profile is invalid"
-  fg_queue_run trial "$label" "$worktree" "${@:4}"
+  # A trial of the exact active pin in this checkout can measure the native
+  # suite without changing activation or admitting a new runner binary.
+  pin=$FG_QUEUE_BINARY
+  if [[ $worktree == "$CTL_ROOT" ]] && (fg_queue_active_pin && [[ $FG_QUEUE_BINARY == "$pin" ]]); then
+    source=active-trial
+  fi
+  fg_queue_run "$source" "$label" "$worktree" "${@:4}"
 }
 
 case "${1:-}" in

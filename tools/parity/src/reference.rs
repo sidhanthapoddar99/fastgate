@@ -1,6 +1,7 @@
 //! Capture a native reference command under a bounded deadline and require its exact exit.
 
-use fastgate_process::process::capture::{Failed, MAX_OUTPUT, Output, Session};
+use crate::runtime::capture_session;
+use fastgate_process::process::capture::{Failed, MAX_OUTPUT, Output};
 use std::process::Command;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ pub fn run(command: &mut Command, label: &str, expected: i32) -> Result<Output, 
 }
 
 pub fn capture(command: &mut Command, label: &str) -> Result<Output, String> {
-    Session::new()
+    capture_session()
         .and_then(|session| session.run(command, false, Vec::new(), DEADLINE, MAX_OUTPUT))
         .map_err(|error| {
             let reason = match error {

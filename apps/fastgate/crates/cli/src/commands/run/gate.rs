@@ -1,13 +1,13 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
 use super::{cache, machine};
-use crate::commands::gate::Lane;
+use crate::commands::gate::{Admission, Lane};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_config::Loaded;
 use fastgate_home::{Home, ProjectId};
-use fastgate_queue::{Lease, Queue, Request, RunId};
+use fastgate_queue::{Lease, Priority, Queue, Request, RunId};
 use std::ffi::OsString;
 use std::time::SystemTime;
 
@@ -17,13 +17,18 @@ pub(in crate::commands) fn gate_request(
     project: &ProjectId,
     picked: &Picked,
     run: &RunId,
-    lane: Lane,
+    admission: Admission,
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
 ) -> Result<Request, Failure> {
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
+    let Admission { lane, cap, landing } = admission;
     request.class = lane.class();
     request.target = lane.target().into();
+    request.checkout_cap = request.checkout_cap.strictest(cap);
+    if landing {
+        request.priority = Priority::Landing;
+    }
     if lane == Lane::Suite {
         size_suite(queue, &work, &mut request)?;
     }
@@ -41,16 +46,19 @@ fn size_suite(
         return Ok(());
     }
     machine::serial_width(work, &mut request.ask);
-    if machine::selected_leaves(&work.loaded.config, &work.picked.targets)
-        .take(2)
-        .count()
-        > 1
-    {
+    let leaves = machine::selected_leaves(&work.loaded.config, &work.picked.targets).count();
+    if leaves > 1 {
         request.ask.threads_max = u32::MAX;
     }
-    // The coordinator stays resident while a test target uses its share.
-    let ceiling = machine::memory_ceiling(queue, request.cap, request.checkout_cap)?;
-    request.ask.memory = request.ask.memory.saturating_add(256 << 20).min(ceiling);
+    let (threads, memory) = queue.stable_capacity(request)?;
+    let lanes = (leaves as u64).min(u64::from(threads)).max(1);
+    // The queue charges each running child against the lane grant, with room for the coordinator.
+    request.ask.memory = request
+        .ask
+        .memory
+        .saturating_mul(lanes)
+        .saturating_add(256 << 20)
+        .min(memory);
     Ok(())
 }
 
@@ -67,7 +75,7 @@ pub(in crate::commands) fn gate_tests(
     bypass: Option<&'static str>,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
-    let command = test_command(args, picked, bypass.is_none());
+    let command = test_command(args, picked, bypass.is_none(), ctx.landing);
     let m = ctx
         .root
         .clone()
@@ -86,6 +94,7 @@ pub(in crate::commands) fn gate_tests(
         matches: Some(run_args),
         cache_notes: &cache_notes,
         result_reuse,
+        fail_fast: !ctx.landing && loaded.config.fail_fast,
         // The gate's test rung has traced a target with no declared inputs from the start.
         trace_undeclared: true,
         worker_command: Some(&command),
@@ -119,10 +128,13 @@ fn reuse<'a>(
     Ok((notes, bypass.is_none() && off.is_none()))
 }
 
-fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool) -> Vec<OsString> {
+fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool, landing: bool) -> Vec<OsString> {
     let mut words = vec![OsString::from("run"), OsString::from("--json")];
     if !reuse {
         words.push("--no-cache".into());
+    }
+    if landing {
+        words.push("--no-fail-fast".into());
     }
     let config = args.get_one::<std::path::PathBuf>("config");
     if let Some(config) = config {

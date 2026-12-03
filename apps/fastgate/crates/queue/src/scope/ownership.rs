@@ -1,7 +1,7 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fastgate reads it as evidence or acts on it.
 
-use super::{Slice, client, user_command};
+use super::{MemoryHigh, Slice, client, user_command};
 use fastgate_process::cgroup;
 use fastgate_process::client::{
     Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
@@ -141,7 +141,7 @@ impl Slice {
         bytes: u64,
         weight: u32,
     ) -> Result<SliceOwnership, RunError> {
-        self.create_budgeted(cmd, ack, bytes, weight, None)
+        self.create_budgeted(cmd, ack, bytes, weight, None, MemoryHigh::Unlimited)
     }
 
     pub(crate) fn create_tool(
@@ -151,7 +151,30 @@ impl Slice {
         weight: u32,
         threads: u32,
     ) -> Result<SliceOwnership, RunError> {
-        self.create_budgeted(user_command("busctl"), ack, bytes, weight, Some(threads))
+        self.create_budgeted(
+            user_command("busctl"),
+            ack,
+            bytes,
+            weight,
+            Some(threads),
+            MemoryHigh::Unlimited,
+        )
+    }
+
+    pub(crate) fn create_gate(
+        &self,
+        ack: &str,
+        bytes: u64,
+        weight: u32,
+    ) -> Result<SliceOwnership, RunError> {
+        self.create_budgeted(
+            user_command("busctl"),
+            ack,
+            bytes,
+            weight,
+            None,
+            MemoryHigh::Gate,
+        )
     }
 
     fn create_budgeted(
@@ -161,13 +184,14 @@ impl Slice {
         bytes: u64,
         weight: u32,
         threads: Option<u32>,
+        memory_high: MemoryHigh,
     ) -> Result<SliceOwnership, RunError> {
         let deadline = client::deadline();
         let claim = description(ack);
         let quota = threads.map(|threads| (u64::from(threads) * 1_000_000).to_string());
         let weight = weight.to_string();
+        let memory_high = memory_high.property(bytes).to_string();
         let bytes = bytes.to_string();
-        let memory_high = u64::MAX.to_string();
         let pressure = pressure_scale().to_string();
         let mut properties = vec![
             ["Description", "s", &claim],

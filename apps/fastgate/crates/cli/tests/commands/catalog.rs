@@ -5,6 +5,7 @@
 use crate::common;
 use crate::common::Sample;
 use serde_json::Value;
+use std::collections::HashSet;
 
 fn commands(catalog: &Value) -> &Vec<Value> {
     catalog["commands"].as_array().expect("commands")
@@ -187,6 +188,7 @@ fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
     let (doc, _) = s.json(&["explain"]);
     let codes = doc["codes"].as_array().expect("codes");
     assert!(!codes.is_empty());
+    let mut checked = HashSet::new();
     for c in codes {
         let id = c["code"].as_str().expect("id");
         assert!(
@@ -198,7 +200,9 @@ fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
         let next = c["next"]
             .as_str()
             .unwrap_or_else(|| panic!("{id} has no next step"));
-        s.assert_runs(next, id);
+        if checked.insert(next) {
+            s.assert_runs(next, id);
+        }
     }
 }
 

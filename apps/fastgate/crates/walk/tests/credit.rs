@@ -131,6 +131,33 @@ fn folded(shape: &Shape, answers: &[fastgate_tree::Answer]) {
 }
 
 #[test]
+fn a_settled_existence_probe_earns_credit_without_reading_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = crate::walk::fixture();
+    let root = fixture.path();
+    let file = root.join("input");
+    std::fs::write(&file, b"opaque").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    settled(&snapshot(root, "input"));
+    let start = started(root);
+    let mut probe = question(1, &file, Act::Stat, "access");
+    probe.flags = "F_OK".into();
+    let walked = walk(
+        &[log(root, vec![probe])],
+        &Roots::new(root).unwrap(),
+        CERTIFIED,
+    )
+    .unwrap();
+    let credit = walked
+        .credit(proof(start, &BTreeMap::new()), &mut Memo::new(), &NoLease)
+        .unwrap();
+    let Credit::Credited { answers, .. } = credit else {
+        panic!("expected an existence answer: {credit:?}");
+    };
+    folded(walked.shape(), &answers);
+}
+
+#[test]
 fn a_host_setting_read_after_retirement_teaches_the_shape_without_earning_credit() {
     let fixture = crate::walk::fixture();
     let root = fixture.path();

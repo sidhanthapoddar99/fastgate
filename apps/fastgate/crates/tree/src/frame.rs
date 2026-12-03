@@ -154,10 +154,6 @@ impl<'a> Reader<'a> {
         self.field()?.try_into().map_err(|_| Error::BadField(what))
     }
 
-    pub fn u8(&mut self, what: &'static str) -> Result<u8> {
-        Ok(self.fixed::<1>(what)?[0])
-    }
-
     pub fn u32(&mut self, what: &'static str) -> Result<u32> {
         Ok(u32::from_le_bytes(self.fixed(what)?))
     }

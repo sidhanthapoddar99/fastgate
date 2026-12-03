@@ -121,8 +121,14 @@ pub fn isolated_fastgate(program: &str, home: &Path) -> Command {
 pub fn test_binary_child(home: &Path) -> Command {
     let exe = std::env::current_exe().expect("the test binary");
     let mut child = isolated_fastgate(exe.to_str().expect("a UTF-8 test binary path"), home);
-    if let Some(studio) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
-        child.env("FASTGATE_PARITY_STUDIO", studio);
+    if let Some(value) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
+        child.env("FASTGATE_PARITY_STUDIO", value);
+    }
+    if let Some(slice) = std::env::var_os("FASTGATE_PARITY_CAPTURE_SLICE") {
+        child.env("FASTGATE_PARITY_CAPTURE_SLICE", slice);
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+            child.env("XDG_RUNTIME_DIR", runtime);
+        }
     }
     child
 }

@@ -216,6 +216,12 @@ fn expected_answer(path: &Path, ask: Ask, raw: bool) -> Answer {
     } else {
         Kind::Regular
     });
+    if ask.accesses().next().is_some() {
+        let root = Pinned::pin(path.parent().unwrap()).unwrap();
+        let name = Path::new(path.file_name().unwrap());
+        let stamp = root.stat(name).unwrap();
+        object.access = root.access_queries(name, &stamp, ask).unwrap();
+    }
     if ask.intersects(Ask::READ | Ask::STAT | Ask::EXEC) {
         object.meta = Some(Meta {
             mode: (meta.mode() & 0o7777) as u16,

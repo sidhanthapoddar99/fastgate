@@ -8,7 +8,7 @@ mod question;
 mod start;
 mod stream;
 mod writes;
-pub use question::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
+pub use question::{AccessRequest, Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
 #[cfg(test)]
 pub(crate) use stream::read;
 pub(crate) use stream::{TRACE_LIMIT, decode, decode_narrow};
@@ -315,6 +315,7 @@ impl Parsed {
         if self.known_pid(child) {
             return None;
         }
+        question::startup_boundary(self, parent);
         self.spawned.insert(child);
         if !self.exited.contains(&child) {
             self.live.insert(child);

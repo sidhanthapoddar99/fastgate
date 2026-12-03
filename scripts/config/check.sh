@@ -4,6 +4,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../worktree/_git.sh"
+source "$CTL_ROOT/scripts/config/_source-checks.sh"
 
 usage() { print_help "check" "Conformance floor — layout, env contract, compose validity." \
   'check [-h]' \
@@ -65,21 +66,8 @@ is_help "${1:-}" && { usage; exit 0; }
 # only when nothing in that step failed, so an ok line is never printed under a failure.
 rc=0; sf=0
 fail() { err "$*"; rc=1; sf=1; }
-# exception_recorded <text> — 0 when a line under "## Exceptions to the standard layout" in AGENTS.md
-# holds <text>, because a recorded exception is a decision, not drift.
-exception_recorded() {
-  [[ -f AGENTS.md ]] && awk '/^## Exceptions to the standard layout/{f=1;next} /^## /{f=0} f' AGENTS.md | grep -qF -- "$1"
-}
-# repo_files <dir>… — every file git sees below the dirs, untracked ones included; outside git, every
-# file below them, build output left out.
-repo_files() {
-  if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
-    git ls-files -co --exclude-standard -- "$@" | sort -u
-  else
-    find "$@" \( -name node_modules -o -name .git -o -name .worktrees -o -name target -o -name .venv \) -prune -o -type f -print 2>/dev/null \
-      | sed 's|^\./||' | sort
-  fi
-}
+# Match the literal text inside the exceptions section, including any reason surrounding it.
+exception_recorded() { [[ $exception_notes == *"$1"* ]]; }
 pass() { (( sf )) || ok "$*"; }
 step() { sf=0; printf '%s▸%s %s\n' "$C_CYN" "$C_RESET" "$*"; }
 LOG_INDENT="  "
@@ -144,6 +132,10 @@ done
 pass "config.yaml \${VAR} keys ⊆ .env.template · unique keys and blank secrets"
 
 step "layout"
+exception_notes=''
+if [[ -f AGENTS.md ]] && ! exception_notes=$(awk '/^## Exceptions to the standard layout/{f=1;next} /^## /{f=0} f' AGENTS.md); then
+  fail "could not read layout exceptions in AGENTS.md"
+fi
 # The root-manifest exception: an open-source package repo whose root IS the published artifact
 # records `root-manifest` under "## Exceptions to the standard layout" in AGENTS.md. Only the
 # root rule is skipped for it; apps/ and group folders keep the rule.
@@ -241,29 +233,22 @@ step "source size"
 # generated/ folder or named *.gen.*), lock files and SQL migrations are not split by hand, so they do
 # not count. A file that stays long on purpose is recorded as 'size-cap <path>' under the exceptions,
 # which silences it.
-SOURCE_WARN_LINES=500 long=0
-while IFS= read -r f; do
-  [[ -f $f ]] || continue
-  case "$f" in */generated/*|*.gen.*|*.d.ts|*.min.js) continue ;; esac
-  lines=$(wc -l < "$f"); (( lines > SOURCE_WARN_LINES )) || continue
-  exception_recorded "size-cap $f" && continue
-  warn "$f has $lines lines — consider a split, or record 'size-cap $f' in AGENTS.md"; long=$(( long + 1 ))
-done < <(repo_files ctl apps scripts | grep -E '(^ctl$|\.(py|ts|tsx|js|jsx|mjs|rs|go|sh|css)$)')
-if (( long )); then say "  $long file(s) over $SOURCE_WARN_LINES lines (a warning; the check still passes)"
-else pass "no source file over $SOURCE_WARN_LINES lines"; fi
+source_inventory_ok=0
+if source_check_files > "$manifest_list"; then
+  source_check_candidates "$manifest_list"
+  source_inventory_ok=1
+  check_source_sizes
+else
+  fail "could not enumerate files for the source size check"
+fi
 
 step "doc pointers"
 # Documentation points at code, never the reverse: a skill page, a tracker issue or a plan moves and
 # renumbers, and no test reads a comment, so code that names one goes stale unnoticed. Markdown is the
 # documentation side and is not read here. A file whose code names such a path on purpose is recorded
 # as 'doc-pointer <path>' under the exceptions.
-DOC_POINTER='references/[0-9]{2}[a-z]?_[a-z0-9-]+\.md|data/(tasks|todo)/[0-9]{4}-'
-while IFS= read -r f; do
-  [[ -f $f ]] && ! exception_recorded "doc-pointer $f" || continue
-  while IFS= read -r line; do fail "$f:$line names a doc page or tracker issue — write the rule into the comment instead"; done \
-    < <(grep -nIE -- "$DOC_POINTER" "$f" | cut -d: -f1)
-done < <(repo_files ctl apps scripts docker | grep -vE '\.md$')
-pass "no code, script or compose file names a doc page or tracker issue"
+if (( source_inventory_ok )); then check_doc_pointers "$manifest_list"
+else fail "could not enumerate files for the doc pointer check"; fi
 
 step "migrations"
 # SQLx reads a migration's version from its file name, applies each file once in version order, and
