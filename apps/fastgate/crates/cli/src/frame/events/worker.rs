@@ -8,9 +8,10 @@ use rustix::net::{self, AddressFamily, SocketFlags, SocketType};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
+    net::Shutdown,
     os::linux::net::SocketAddrExt,
     os::unix::net::{SocketAddr, UnixListener, UnixStream},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The longest line one observation may take.
@@ -21,7 +22,7 @@ const ACCEPT_LIMIT: usize = 4;
 const PENDING_LIMIT: usize = 4 << 20;
 /// The most the foreground reads at one poll, so one busy worker cannot hold its wait loop.
 const READ_LIMIT: usize = 1 << 20;
-/// How long a finishing worker waits for the foreground to take what it still holds.
+/// How long a finishing worker waits for the foreground to take and accept its stream.
 const FLUSH_WAIT: Duration = Duration::from_secs(2);
 const VERSION: u32 = 2;
 
@@ -90,6 +91,8 @@ impl Channel {
             let (peer, _) = self.listener.accept().ok()?;
             if exact_peer(&peer, pid) && fastgate_queue::machine::procs::same_process(pid, birth) {
                 peer.set_nonblocking(true).ok()?;
+                // EOF on the unused direction releases the worker once its identity is proved.
+                let _ = peer.shutdown(Shutdown::Write);
                 return Some(peer);
             }
         }
@@ -218,12 +221,18 @@ impl Client {
             bytes.push(b'\n');
             self.pending.extend_from_slice(&bytes);
         }
-        self.flush();
+        self.flush(None);
     }
 
-    /// Writes what the socket takes now.
-    fn flush(&mut self) {
+    /// Writes what the socket takes now, or waits up to the finishing worker's deadline.
+    fn flush(&mut self, deadline: Option<Instant>) {
         while !self.pending.is_empty() {
+            if let Some(deadline) = deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() || self.stream.set_write_timeout(Some(remaining)).is_err() {
+                    return;
+                }
+            }
             match self.stream.write(&self.pending) {
                 Ok(0) => return self.pending.clear(),
                 Ok(n) => {
@@ -238,15 +247,25 @@ impl Client {
 }
 
 impl Drop for Client {
-    /// The last lines get a short wait, so the foreground sees how each target ended.
+    /// Keep the process alive while the foreground verifies the peer's birth tick. A
+    /// successful write alone can leave all events buffered on an unaccepted socket.
     fn drop(&mut self) {
-        if self.pending.is_empty()
-            || self.stream.set_nonblocking(false).is_err()
-            || self.stream.set_write_timeout(Some(FLUSH_WAIT)).is_err()
-        {
+        let deadline = Instant::now() + FLUSH_WAIT;
+        if self.stream.set_nonblocking(false).is_err() {
             return;
         }
-        let _ = self.stream.write_all(&self.pending);
+        self.flush(Some(deadline));
+        let _ = self.stream.shutdown(Shutdown::Write);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.stream.set_read_timeout(Some(remaining)).is_err() {
+                return;
+            }
+            match self.stream.read(&mut [0]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                _ => return,
+            }
+        }
     }
 }
 

@@ -6,8 +6,10 @@
 use fastgate_lint::Finding;
 use fastgate_parity::studio::Studio;
 use fastgate_testcode::wait::show;
-use fastgate_testcode::{Measured, Rule, Wait};
-use testcode::{File, Origin, read_all, write_report};
+use fastgate_testcode::{
+    Checked, Lang, Measured, Policy, Rule, Wait, check_file, shares_in_file, waits_in_file,
+};
+use testcode::{File, Origin, read_all, read_findings, write_report};
 
 mod testcode;
 use std::collections::BTreeMap;
@@ -32,6 +34,18 @@ const BUCKETS: [(usize, &str); 5] = [
 ];
 const RULES: [&str; 3] = ["test-length", "test-logic", "test-file-length"];
 
+type InventoryFile = File<Checked>;
+type WaitFile = File<Vec<Wait>>;
+
+fn inventory_file(path: &str, lang: Lang, text: &str) -> Result<Option<Checked>, String> {
+    let checked = check_file(path, lang, text, &Policy::default())?;
+    let keep = !checked.tests.is_empty()
+        || !checked.waits.is_empty()
+        || !checked.shares.is_empty()
+        || checked.broken.is_some();
+    Ok(keep.then_some(checked))
+}
+
 fn count(findings: &[Finding], rule: &str) -> usize {
     findings
         .iter()
@@ -39,17 +53,17 @@ fn count(findings: &[Finding], rule: &str) -> usize {
         .count()
 }
 
-fn rows(files: &[File]) -> BTreeMap<(Origin, &'static str), Row> {
+fn rows(files: &[InventoryFile]) -> BTreeMap<(Origin, &'static str), Row> {
     let mut rows: BTreeMap<(Origin, &'static str), Row> = BTreeMap::new();
     for f in files {
         let row = rows.entry((f.origin, f.lang.name())).or_default();
         row.files += 1;
-        row.partial += usize::from(f.checked.broken.is_some());
-        row.tests += f.checked.tests.len();
+        row.partial += usize::from(f.analysis.broken.is_some());
+        row.tests += f.analysis.tests.len();
         for (i, rule) in RULES.iter().enumerate() {
-            row.over[i] += count(&f.checked.findings, rule);
+            row.over[i] += count(&f.analysis.findings, rule);
         }
-        for t in &f.checked.tests {
+        for t in &f.analysis.tests {
             let b = BUCKETS
                 .iter()
                 .position(|(top, _)| t.lines.steps <= *top)
@@ -85,11 +99,15 @@ fn table(rows: &BTreeMap<(Origin, &'static str), Row>) -> String {
 
 /// Up to `per_lang` own tests per language whose steps lie in `range`, picked by a fixed hash of
 /// their place so the sample is spread and the same on every run.
-fn sample(files: &[File], range: std::ops::RangeInclusive<usize>, per_lang: usize) -> String {
-    let mut picked: BTreeMap<&str, Vec<(u64, &File, &Measured)>> = BTreeMap::new();
+fn sample(
+    files: &[InventoryFile],
+    range: std::ops::RangeInclusive<usize>,
+    per_lang: usize,
+) -> String {
+    let mut picked: BTreeMap<&str, Vec<(u64, &InventoryFile, &Measured)>> = BTreeMap::new();
     for f in files.iter().filter(|f| f.origin == Origin::Own) {
         for t in f
-            .checked
+            .analysis
             .tests
             .iter()
             .filter(|t| range.contains(&t.lines.steps))
@@ -120,9 +138,9 @@ fn sample(files: &[File], range: std::ops::RangeInclusive<usize>, per_lang: usiz
 #[test]
 fn studios_tests_through_the_test_code_rules() {
     let studio = Studio::locate();
-    let inventory = read_all(&studio);
+    let inventory = read_all(&studio, inventory_file);
     let files = &inventory.files;
-    let tests: usize = files.iter().map(|f| f.checked.tests.len()).sum();
+    let tests: usize = files.iter().map(|f| f.analysis.tests.len()).sum();
     assert!(
         tests > 0,
         "no recognized test declaration in {}",
@@ -130,12 +148,12 @@ fn studios_tests_through_the_test_code_rules() {
     );
     for f in files {
         let over = f
-            .checked
+            .analysis
             .tests
             .iter()
             .filter(|t| t.lines.steps > 40)
             .count();
-        let found = count(&f.checked.findings, "test-length");
+        let found = count(&f.analysis.findings, "test-length");
         assert!(
             found <= over,
             "{}: {found} findings for {over} tests over the limit",
@@ -166,12 +184,12 @@ struct WaitRow {
     millis: f64,
 }
 
-fn wait_rows(files: &[File]) -> BTreeMap<(Origin, &'static str), WaitRow> {
+fn wait_rows(files: &[WaitFile]) -> BTreeMap<(Origin, &'static str), WaitRow> {
     let mut rows: BTreeMap<(Origin, &'static str), WaitRow> = BTreeMap::new();
-    for f in files.iter().filter(|f| !f.checked.waits.is_empty()) {
+    for f in files {
         let row = rows.entry((f.origin, f.lang.name())).or_default();
         row.files += 1;
-        for w in &f.checked.waits {
+        for w in &f.analysis {
             let reported = !w.faked;
             row.sleeps += usize::from(reported && w.rule == Rule::TestSleep);
             row.real_clock += usize::from(reported && w.rule == Rule::TestRealClock);
@@ -184,7 +202,7 @@ fn wait_rows(files: &[File]) -> BTreeMap<(Origin, &'static str), WaitRow> {
     rows
 }
 
-fn wait_table(files: &[File]) -> String {
+fn wait_table(files: &[WaitFile]) -> String {
     let mut out = String::from(
         "| Origin | Language | Files with a wait | `test-sleep` | `test-real-clock` | Free under a fake clock in force | In a callback or task | No literal duration | Literal total |\n|---|---|---|---|---|---|---|---|---|\n",
     );
@@ -205,10 +223,10 @@ fn wait_table(files: &[File]) -> String {
     out
 }
 
-fn by_call(files: &[File]) -> String {
+fn by_call(files: &[WaitFile]) -> String {
     let mut calls: BTreeMap<(&str, &str), (usize, f64)> = BTreeMap::new();
     for f in files {
-        for w in f.checked.waits.iter().filter(|w| !w.faked) {
+        for w in f.analysis.iter().filter(|w| !w.faked) {
             let e = calls.entry((f.lang.name(), w.call.as_str())).or_default();
             e.0 += 1;
             e.1 += w.millis.unwrap_or(0.0);
@@ -223,10 +241,10 @@ fn by_call(files: &[File]) -> String {
 }
 
 /// The `n` reported waits with the longest literal durations, inside a callback or not.
-fn costliest(files: &[File], n: usize, callback: bool) -> String {
-    let mut all: Vec<(&File, &Wait, f64)> = files
+fn costliest(files: &[WaitFile], n: usize, callback: bool) -> String {
+    let mut all: Vec<(&WaitFile, &Wait, f64)> = files
         .iter()
-        .flat_map(|f| f.checked.waits.iter().map(move |w| (f, w)))
+        .flat_map(|f| f.analysis.iter().map(move |w| (f, w)))
         .filter(|(_, w)| !w.faked && w.in_callback == callback)
         .filter_map(|(f, w)| w.millis.map(|ms| (f, w, ms)))
         .collect();
@@ -251,10 +269,10 @@ fn costliest(files: &[File], n: usize, callback: bool) -> String {
 #[test]
 fn studios_waits_through_the_test_code_rules() {
     let studio = Studio::locate();
-    let inventory = read_all(&studio);
+    let inventory = read_findings(&studio, waits_in_file);
     let files = &inventory.files;
     let deadline = "the_ordinary_outer_deadline_interrupts_work_before_its_next_segment_check";
-    let found = files.iter().flat_map(|f| &f.checked.waits).any(|w| {
+    let found = files.iter().flat_map(|f| &f.analysis).any(|w| {
         w.rule == Rule::TestRealClock
             && w.test.as_deref() == Some(deadline)
             && w.millis == Some(84_000.0)
@@ -305,10 +323,18 @@ fn an_unreadable_test_file_is_listed_and_marks_the_coverage_incomplete() {
     let studio = Studio {
         root: root.to_path_buf(),
     };
-    let inventory = read_all(&studio);
+    let inventory = read_all(&studio, inventory_file);
     assert_eq!(inventory.files.len(), 1);
     assert_eq!(inventory.unread.len(), 1, "{:?}", inventory.unread);
     assert_eq!(inventory.unread[0].0, "tests/test_bad.py");
+    assert_eq!(
+        read_findings(&studio, waits_in_file).unread,
+        inventory.unread
+    );
+    assert_eq!(
+        read_findings(&studio, shares_in_file).unread,
+        inventory.unread
+    );
     let coverage = inventory.coverage();
     assert!(
         coverage.contains("Coverage incomplete") && coverage.contains("tests/test_bad.py"),

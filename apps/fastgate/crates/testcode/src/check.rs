@@ -5,7 +5,7 @@ use crate::allow::Allows;
 use crate::complexity::Complexity;
 use crate::find::{Test, TestModule, find};
 use crate::lang::Lang;
-use crate::measure::{Lines, code_rows};
+use crate::measure::{Lines, first_code_row};
 use crate::policy::{ALLOW, Policy, Rule};
 use crate::shared::{self, Share};
 use crate::wait::{self, Wait};
@@ -39,39 +39,66 @@ pub struct Checked {
 /// Measures and judges one file's tests with a valid policy.
 pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result<Checked, String> {
     policy.validate().map_err(|d| d.cause.clone())?;
-    let tree = lang.parse(text)?;
     let src = text.as_bytes();
+    inspect(path, lang, text, |root, tests, modules| {
+        let allows = Allows::for_file(root, text);
+        let mut out = Checked {
+            broken: root.has_error().then(|| first_error(root)),
+            ..Checked::default()
+        };
+        let file = Place {
+            path,
+            allows: &allows,
+            policy,
+        };
+        for test in tests {
+            let measured = measure(test, lang, src);
+            file.judge_test(test, &measured, &mut out.findings);
+            out.tests.push(measured);
+        }
+        for part in &parts(lang, path, root, tests, modules) {
+            file.judge_part(part, lang, src, &mut out.findings);
+        }
+        let code = test_code(lang, path, root, tests, modules);
+        out.waits = wait::find(lang, src, &code, tests);
+        out.shares = shared::find(lang, path, src, &code, tests);
+        file.judge_found(&mut out);
+        out
+    })
+}
+
+/// Read each wait on the real clock in a file's test code, including waits made free by a fake clock.
+pub fn waits_in_file(path: &str, lang: Lang, text: &str) -> Result<Vec<Wait>, String> {
+    inspect(path, lang, text, |root, tests, modules| {
+        let code = test_code(lang, path, root, tests, modules);
+        wait::find(lang, text.as_bytes(), &code, tests)
+    })
+}
+
+/// Read each use of state shared between runs in a file's test code.
+pub fn shares_in_file(path: &str, lang: Lang, text: &str) -> Result<Vec<Share>, String> {
+    inspect(path, lang, text, |root, tests, modules| {
+        let code = test_code(lang, path, root, tests, modules);
+        shared::find(lang, path, text.as_bytes(), &code, tests)
+    })
+}
+
+fn inspect<T>(
+    path: &str,
+    lang: Lang,
+    text: &str,
+    analyze: impl for<'t> FnOnce(Node<'t>, &[Test<'t>], &[TestModule<'t>]) -> T,
+) -> Result<T, String> {
+    let tree = lang.parse(text)?;
     let root = tree.root_node();
     within_depth(root)?;
     // A helper the runner does not collect holds no test, whatever its functions are named.
     let (tests, modules) = if lang.may_hold_tests(path) {
-        find(lang, &tree, src)
+        find(lang, &tree, text.as_bytes())
     } else {
         (Vec::new(), Vec::new())
     };
-    let allows = Allows::new(root, src, &code_rows(root));
-    let mut out = Checked {
-        broken: root.has_error().then(|| first_error(root)),
-        ..Checked::default()
-    };
-    let file = Place {
-        path,
-        allows: &allows,
-        policy,
-    };
-    for test in &tests {
-        let measured = measure(test, lang, src);
-        file.judge_test(test, &measured, &mut out.findings);
-        out.tests.push(measured);
-    }
-    for part in &parts(lang, path, root, &tests, &modules) {
-        file.judge_part(part, lang, src, &mut out.findings);
-    }
-    let code = test_code(lang, path, root, &tests, &modules);
-    out.waits = wait::find(lang, src, &code, &tests);
-    out.shares = shared::find(lang, path, src, &code, &tests);
-    file.judge_found(&mut out);
-    Ok(out)
+    Ok(analyze(root, &tests, &modules))
 }
 
 /// The stretches measured whole: the file, when all of it is tests and it holds one, or each test
@@ -84,13 +111,15 @@ fn parts<'t>(
     modules: &[TestModule<'t>],
 ) -> Vec<Part<'t>> {
     if lang.whole_file_is_tests(path) {
-        let whole = Part {
-            what: "test file".to_owned(),
-            node: root,
-            head: 0,
-            body: first_code_row(root),
-        };
-        return (!tests.is_empty()).then_some(whole).into_iter().collect();
+        return (!tests.is_empty())
+            .then(|| Part {
+                what: "test file".to_owned(),
+                node: root,
+                head: 0,
+                body: first_code_row(root).unwrap_or(0),
+            })
+            .into_iter()
+            .collect();
     }
     modules
         .iter()
@@ -185,10 +214,6 @@ fn first_error(node: Node<'_>) -> (u32, u32) {
         .into_iter()
         .find(|c| c.has_error())
         .map_or((row(node), 1), first_error)
-}
-
-fn first_code_row(root: Node<'_>) -> usize {
-    code_rows(root).first().copied().unwrap_or(0)
 }
 
 /// A stretch of test code measured whole: a test file, or a Rust `#[cfg(test)]` module.
@@ -318,5 +343,41 @@ impl Place<'_> {
             f.fix = Fix::None;
             out.push(f);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focused_scans_keep_the_full_checks_scope_and_attribution() {
+        let text = "import os
+import time
+
+def helper():
+    time.sleep(0.25)
+
+def test_state():
+    os.environ['MODE'] = 'x'
+";
+        for (path, test) in [
+            ("tests/test_state.py", Some("test_state")),
+            ("tests/helper.py", None),
+        ] {
+            let full = check_file(path, Lang::Python, text, &Policy::default()).unwrap();
+            assert_eq!(full.waits.len(), 1);
+            assert_eq!(full.waits[0].test, None);
+            assert_eq!(full.shares.len(), 1);
+            assert_eq!(full.shares[0].test.as_deref(), test);
+            assert_eq!(waits_in_file(path, Lang::Python, text).unwrap(), full.waits);
+            assert_eq!(
+                shares_in_file(path, Lang::Python, text).unwrap(),
+                full.shares
+            );
+        }
+        let path = "app/helper.py";
+        assert!(waits_in_file(path, Lang::Python, text).unwrap().is_empty());
+        assert!(shares_in_file(path, Lang::Python, text).unwrap().is_empty());
     }
 }

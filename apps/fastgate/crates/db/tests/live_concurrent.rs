@@ -69,10 +69,7 @@ fn database(root: &Path, marks: &Path) -> Database {
         build: std::iter::once(me())
             .chain(helper_args().iter().map(|a| a.to_string_lossy().into()))
             .collect(),
-        build_env: BTreeMap::from([
-            ("FG_HELPER".into(), "build".into()),
-            ("FG_MARKS_BUILD".into(), marks.display().to_string()),
-        ]),
+        build_env: BTreeMap::from([("FG_HELPER".into(), "build".into())]),
         env: BTreeMap::from([
             ("FG_HELPER".into(), "case".into()),
             ("TEST_SCHEMA".into(), "{schema}".into()),
@@ -670,7 +667,13 @@ fn sized_runs_reserve_capacity_until_cleanup(root: &Path) {
         ..SessionOptions::default()
     };
     let a = common::open_with(&db_dir, &db, &width(2, 23)).expect("48 connections with headroom");
-    let b = common::open_with(&db_dir, &db, &width(1, 7)).expect("8 more connections");
+    let peer_db = database(root, &home().marks());
+    let b = common::open_with(&db_dir, &peer_db, &width(1, 7)).expect("8 more connections");
+    assert_eq!(a.opened.template, b.opened.template);
+    assert!(
+        b.opened.built_ms.iter().all(Option::is_none),
+        "a new case marks directory leaves the sealed template reusable"
+    );
     let queue = common::queue_store(&db_dir);
     let slot = fastgate_queue::connection_pool(&a.opened.identity);
     let granted = |run: &fastgate_queue::RunId| {
@@ -752,7 +755,10 @@ fn unsized_copies_reserve_capacity_before_opening_connections(root: &Path) {
 
 fn two_runs_at_once_build_the_template_once(root: &Path) {
     let marks = home().marks();
-    let db = database(root, &marks);
+    let mut db = database(root, &marks);
+    // Only this scenario needs a fresh template key and a build counter.
+    db.build_env
+        .insert("FG_MARKS_BUILD".into(), marks.display().to_string());
     std::fs::write(marks.join("hold-build"), "").expect("hold the template build");
     let open = || {
         let db = db.clone();
@@ -916,18 +922,22 @@ fn helper() {
 
 /// Builds the template, waiting for the other caller when the fixture asks to hold it.
 fn build() {
-    let marks = PathBuf::from(var("FG_MARKS_BUILD"));
+    let marks = std::env::var_os("FG_MARKS_BUILD").map(PathBuf::from);
     let mut c = connect(&var("FASTGATE_DB_BASE_URL"));
     let schema = var("FASTGATE_DB_SCHEMAS");
-    if marks.join("hold-build").is_file() {
+    if let Some(marks) = &marks
+        && marks.join("hold-build").is_file()
+    {
         std::fs::write(marks.join("building"), "").expect("signal template build");
         wait_for(&marks.join("release-build"));
     }
     c.execute(&format!("CREATE TABLE {schema}.items (id int)"))
         .expect("built");
-    let mut builds = std::fs::read_to_string(marks.join("builds")).unwrap_or_default();
-    builds.push_str("built\n");
-    std::fs::write(marks.join("builds"), builds).expect("counted");
+    if let Some(marks) = marks {
+        let mut builds = std::fs::read_to_string(marks.join("builds")).unwrap_or_default();
+        builds.push_str("built\n");
+        std::fs::write(marks.join("builds"), builds).expect("counted");
+    }
 }
 
 /// Writes a row and finds it alone, so no other case shares its copy. With `hold` in the marks

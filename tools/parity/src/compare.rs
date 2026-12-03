@@ -295,10 +295,20 @@ fn compare_using(
                 .collect()
         })
         .collect();
-    let answers = ask(&paths);
+    compare_answers(name, studio, compiled, cases, &ask(&paths))
+}
+
+/// Compare with complete oracle answers already collected in case order.
+pub fn compare_answers(
+    name: &str,
+    studio: &Studio,
+    compiled: &Compiled,
+    cases: &[Case],
+    answers: &[Answer],
+) -> Report {
     assert_eq!(answers.len(), cases.len(), "one oracle answer per case");
     let mut report = Report::new(name, studio);
-    for (case, oracle) in cases.iter().zip(&answers) {
+    for (case, oracle) in cases.iter().zip(answers) {
         let (fastgate, plan) = side::answer(compiled, &case.changes);
         report.add(case, oracle, &fastgate, &plan);
     }
