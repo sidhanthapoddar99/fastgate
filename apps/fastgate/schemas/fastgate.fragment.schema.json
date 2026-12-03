@@ -157,7 +157,7 @@
         },
         "deterministic-apart-from-traced-inputs": {
           "type": "boolean",
-          "description": "Declare that results do not depend on untraced native state such as entropy."
+          "description": "Declare that results do not depend on untraced native state such as entropy. `fastgate run`\nthen traces targets with no `cache-inputs`, as `--cache` does, so their passes can be\nreused. With `result-cache-clock-ttl`, a `./` command target runs with only the environment\nit declares, which keys its pass."
         },
         "result-cache-clock-ttl": {
           "type": "string",

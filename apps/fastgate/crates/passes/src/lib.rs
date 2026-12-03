@@ -27,15 +27,21 @@
 //!   publishes into the old generation, where no new reader looks.
 //! - A hit only reads.
 
+mod cap;
+mod compact;
 mod disk;
 mod error;
 mod key;
 mod marks;
 mod miss;
+mod reset;
 mod seal;
 mod segments;
 mod store;
+mod sweep;
 
+pub use cap::{MAX_SEGMENTS, PROJECT_CAP_BYTES};
+pub use compact::{Maintained, Maintenance};
 pub use disk::file::Step;
 pub use key::{Domain, Signer, strong_key};
 pub use marks::{Attempt, Attempts, MarkCut};

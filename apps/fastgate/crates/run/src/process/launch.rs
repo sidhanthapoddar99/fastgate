@@ -214,45 +214,56 @@ impl Launcher {
         })
     }
 
-    pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) {
+    /// Ends the trace. True only when the trace proves the command's own program never started.
+    pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) -> bool {
         if let Some(boundary) = &self.writes
             && let Some(audit) = &boundary.audit
         {
             if let Some(trace) = trace {
-                let diagnostic = trace.finish_write_diagnostics(ended.and_then(|ended| ended.exit));
-                match diagnostic {
-                    Ok(report) if report.complete && report.read_only_denials == 0 => {
-                        if let Err(why) = audit.folder.remove(&audit.name) {
-                            self.note(&format!(
-                                "Could not remove the diagnostic write trace: {why}"
-                            ));
-                        }
-                    }
-                    result => {
-                        let path = audit.folder.path().join(&audit.name);
-                        self.note(&format!("Raw write trace: {}", path.display()));
-                        match result {
-                            Ok(report) => {
-                                self.note(&format!(
-                                    "Prepare trace recorded {} read-only write denials",
-                                    report.read_only_denials
-                                ));
-                                if !report.complete {
-                                    self.note("The prepare write trace is incomplete");
-                                }
-                            }
-                            Err(why) => self.note(&format!("Prepare write tracing stopped: {why}")),
-                        }
-                    }
+                self.stop_write_trace(audit, trace, ended);
+            }
+            return false;
+        }
+        let mut recorder = lock(&self.recorder);
+        let (Some(trace), Some(recorder)) = (trace, recorder.as_mut()) else {
+            return false;
+        };
+        match ended {
+            Some(ended) => recorder.ended(trace, ended.exit, ended.killed),
+            None => {
+                recorder.refuse(Unkeyable::IncompleteTrace);
+                false
+            }
+        }
+    }
+
+    /// Ends a prepare step's write trace: removes it when it is complete and saw no denial, and
+    /// otherwise keeps it and notes why.
+    fn stop_write_trace(&self, audit: &WriteAudit, trace: Trace, ended: Option<&Ended>) {
+        let diagnostic = trace.finish_write_diagnostics(ended.and_then(|ended| ended.exit));
+        match diagnostic {
+            Ok(report) if report.complete && report.read_only_denials == 0 => {
+                if let Err(why) = audit.folder.remove(&audit.name) {
+                    self.note(&format!(
+                        "Could not remove the diagnostic write trace: {why}"
+                    ));
                 }
             }
-            return;
-        }
-        if let (Some(trace), Some(recorder)) = (trace, lock(&self.recorder).as_mut()) {
-            if let Some(ended) = ended {
-                recorder.ended(trace, ended.exit, ended.killed);
-            } else {
-                recorder.refuse(Unkeyable::IncompleteTrace);
+            result => {
+                let path = audit.folder.path().join(&audit.name);
+                self.note(&format!("Raw write trace: {}", path.display()));
+                match result {
+                    Ok(report) => {
+                        self.note(&format!(
+                            "Prepare trace recorded {} read-only write denials",
+                            report.read_only_denials
+                        ));
+                        if !report.complete {
+                            self.note("The prepare write trace is incomplete");
+                        }
+                    }
+                    Err(why) => self.note(&format!("Prepare write tracing stopped: {why}")),
+                }
             }
         }
     }

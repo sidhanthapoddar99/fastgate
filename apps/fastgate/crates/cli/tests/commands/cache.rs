@@ -5,6 +5,8 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+mod tree;
+
 struct Fixture {
     sample: Sample,
     home: Home,

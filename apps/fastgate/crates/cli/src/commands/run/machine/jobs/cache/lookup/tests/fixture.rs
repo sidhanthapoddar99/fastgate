@@ -145,6 +145,8 @@ impl Fixture {
             commit: None,
             rerun: "fastgate run",
             result_reuse: true,
+            trace_undeclared: true,
+            checkout: None,
             matches: None,
             fail_fast: false,
             quiet: false,

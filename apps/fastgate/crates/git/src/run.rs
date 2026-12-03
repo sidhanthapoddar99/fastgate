@@ -2,8 +2,9 @@
 
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_process::process::reaper;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 /// An error with this code and cause, boxed: a diagnostic is large, and it travels only on the cold
@@ -81,12 +82,45 @@ pub fn git_with(
     allowed: &[i32],
     index: Option<&Path>,
 ) -> fastgate_diag::Result<Ran> {
-    let shown = format!("git {}", args.join(" "));
     let mut c = command(dir)?;
     if let Some(index) = index {
         c.env("GIT_INDEX_FILE", index);
     }
-    let out: Output = reaper::output(c.args(args)).map_err(|e| {
+    settle(args, allowed, reaper::output(c.args(args)))
+}
+
+/// As [`git`], with `input` written to git's standard input, for a batch command that reads its
+/// questions there. git may stop reading early and exit with an error, which its status reports.
+pub fn git_input(
+    dir: &Path,
+    args: &[&str],
+    allowed: &[i32],
+    input: &[u8],
+) -> fastgate_diag::Result<Ran> {
+    let mut c = command(dir)?;
+    c.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = reaper::spawn(&mut c).and_then(|mut child| {
+        let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
+        let out = child.wait_with_output()?;
+        match written {
+            Some(Err(e)) if e.kind() != ErrorKind::BrokenPipe => Err(e),
+            _ => Ok(out),
+        }
+    });
+    settle(args, allowed, out)
+}
+
+/// A finished git command as [`Ran`], or the error naming the command and git's own message.
+fn settle(
+    args: &[&str],
+    allowed: &[i32],
+    out: std::io::Result<Output>,
+) -> fastgate_diag::Result<Ran> {
+    let shown = format!("git {}", args.join(" "));
+    let out = out.map_err(|e| {
         fail(
             &codes::git::GIT_FAILED,
             format!("`{shown}` could not start: {e}"),

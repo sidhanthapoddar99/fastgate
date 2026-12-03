@@ -674,7 +674,9 @@ impl<'a> TestRunnerInner<'a> {
                     .iter()
                     .map(|(name, config)| (name, config.max_threads.compute()));
                 let filtered = resp_tx.clone();
-                let tests = self.test_list.to_priority_queue(self.profile, &self.history_order);
+                let tests = self
+                    .test_list
+                    .to_priority_queue(self.profile, &self.history_order);
                 futures::stream::iter(tests)
                     .filter_map(move |test| {
                         let filtered = filtered.clone();

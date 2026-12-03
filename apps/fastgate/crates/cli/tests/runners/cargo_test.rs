@@ -112,6 +112,12 @@ fn native_cargo_uses_disk_when_the_configured_ram_budget_is_zero() {
             target["build_placement_reason"],
             "the configured machine RAM build budget is zero"
         );
+        // Reuse is on by default, and a Cargo target with no declared inputs says why it is out.
+        assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
+        assert_eq!(
+            doc["cache"][0]["why"], "compiled results require declared build and test inputs",
+            "{doc}"
+        );
     }
     assert!(sample.dir.path().join("target/debug").is_dir());
 }

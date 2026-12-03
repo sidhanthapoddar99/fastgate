@@ -9,6 +9,7 @@ use crate::disk::layout::segment_name;
 use crate::error::{At, not_stored};
 use crate::{Attempt, Store};
 use fastgate_segment::{SegmentId, SegmentWriter};
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufWriter};
@@ -24,7 +25,7 @@ pub struct Published {
 }
 
 impl Store {
-    /// Publishes `batch` as one new segment. An empty batch writes nothing.
+    /// Publishes `batch` as one new segment when there is room. Empty batches and pressure skip it.
     ///
     /// Begin each attempt before running the work. Each pass in `batch` must have a matching
     /// active attempt from this store. Borrowing the attempts keeps them open through publication.
@@ -51,22 +52,37 @@ impl Store {
             return Ok(None);
         }
         self.check_attempts(batch, attempts)?;
-        let entries = batch.entries(self.signer())?;
+        if !self.segment_fits(1)? {
+            return Ok(None);
+        }
+        self.publish_entries(&batch.entries(self.signer())?, step)
+    }
+
+    fn publish_entries(
+        &self,
+        entries: &[Entry],
+        step: &mut dyn FnMut(Step),
+    ) -> fastgate_diag::Result<Option<Published>> {
         let folder = &self.live.segments;
         let random = ids::random_id().at(folder.path(), "given a segment ID")?;
         let id = SegmentId(random);
         let name = || segment_name(ids::now_ms(), &random);
-        let mut bytes = 0;
+        let bytes = Cell::new(0);
         let fill = |file: &mut File| {
-            bytes = write_segment(file, id, self.generation(), &entries)?;
+            bytes.set(write_segment(file, id, self.generation(), entries)?);
             Ok(())
         };
-        let name = file::publish_new(folder, name, fill, step).at(folder.path(), "published to")?;
-        Ok(Some(Published {
+        let admit = || {
+            self.segment_fits(bytes.get())
+                .map_err(|error| io::Error::other(error.cause))
+        };
+        let name = file::publish_new_if(folder, name, fill, admit, step)
+            .at(folder.path(), "published to")?;
+        Ok(name.map(|name| Published {
             id,
             name,
             records: entries.len() as u64,
-            bytes,
+            bytes: bytes.get(),
         }))
     }
 

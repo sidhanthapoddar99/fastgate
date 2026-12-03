@@ -4,16 +4,22 @@
 //! checkout. Changed paths are the union of three sets, from the merge base of the ref and HEAD: to
 //! the index, to the working tree, and the untracked files, with both ends of a rename. A union can
 //! only select more, and a staged file whose working copy is gone is still in the commit.
+//!
+//! It also lists the repository's worktrees and says what a `--git` name means among them, the
+//! local branches and the commits: [`Target::resolve`].
 
 mod diff;
 mod inherited;
 mod run;
+mod shallow;
+mod worktree;
 
 use fastgate_diag::codes;
 pub use inherited::Inherited;
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+pub use worktree::{Target, Worktree};
 
 /// A project root inside a git work tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,18 +97,6 @@ impl Repo {
         })
     }
 
-    /// Worktree paths registered with this repository. Git's nul format preserves unusual paths.
-    pub fn worktrees(&self) -> fastgate_diag::Result<Vec<PathBuf>> {
-        use std::os::unix::ffi::OsStrExt;
-        let ran = git(&self.top, &["worktree", "list", "--porcelain", "-z"], &[])?;
-        Ok(ran
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter_map(|field| field.strip_prefix(b"worktree "))
-            .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
-            .collect())
-    }
-
     /// The commit checked out, or `None` on a branch with no commit yet.
     pub fn head(&self) -> fastgate_diag::Result<Option<String>> {
         let ran = git(
@@ -121,10 +115,7 @@ impl Repo {
         let commit = self.resolve_commit(reference)?;
         let base = self.git(&["merge-base", &commit, "HEAD"], &[1])?;
         if base.code != Some(0) {
-            return Err(fail(
-                &codes::git::NO_MERGE_BASE,
-                format!("`{reference}` and HEAD share no commit"),
-            ));
+            return Err(self.no_merge_base(reference));
         }
         Ok(line(&base.stdout))
     }
@@ -141,10 +132,7 @@ impl Repo {
         // With `--quiet`, a name that resolves to no commit exits 1; any other failure is git's.
         let resolved = self.git(&args, &[1])?;
         if resolved.code != Some(0) {
-            return Err(fail(
-                &codes::git::UNKNOWN_REF,
-                format!("`{reference}` names no commit here"),
-            ));
+            return Err(self.unknown_ref(reference));
         }
         Ok(line(&resolved.stdout))
     }

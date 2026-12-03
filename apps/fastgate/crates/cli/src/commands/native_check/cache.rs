@@ -7,7 +7,7 @@ use preflight::Launches;
 pub(super) use settle::finish;
 
 use super::{pick::Pick, probe::Observation};
-use crate::commands::run::ordinary_cache::{ambient_environment, checkout_lock, sample_rate};
+use crate::commands::run::ordinary_cache::{ambient_environment, sample_rate};
 use crate::runview::cache::Decision;
 use fastgate_cache::{
     declared::{CheckInputs, CheckStamps},
@@ -15,7 +15,7 @@ use fastgate_cache::{
 };
 use fastgate_config::Loaded;
 use fastgate_git::Repo;
-use fastgate_home::{Home, ProjectId, flock::FileLock};
+use fastgate_home::{Home, ProjectId};
 use fastgate_lint::{
     Ctx, Job, Scope, Status, Tool, Unit, UnitResult,
     run::{CacheLaunch, RuntimeCheck},
@@ -56,13 +56,6 @@ fn cache_name<'a>(loaded: &'a Loaded, name: &'a str) -> &'a str {
     matching_clippy(loaded, name)
         .find(|alias| loaded.compiled.model().targets[*alias].rung == fastgate_select::Rung::Lint)
         .unwrap_or(name)
-}
-
-pub(super) fn fence(repo: &Repo) -> Option<FileLock> {
-    if std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1") {
-        return None;
-    }
-    checkout_lock(&repo.git_dir, true).ok()
 }
 
 #[derive(Deserialize, Serialize)]

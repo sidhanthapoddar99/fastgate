@@ -22,10 +22,15 @@ pub(super) enum Mode<'a> {
 }
 
 impl<'a> Mode<'a> {
+    /// `--delta-git REF` selects exactly as `--delta REF`; only its reuse differs, and the reuse
+    /// switch decides that.
     pub(super) fn from(args: &'a ArgMatches) -> Self {
         if args.get_flag("all") {
             Self::All
-        } else if let Some(base) = args.get_one::<String>("delta") {
+        } else if let Some(base) = ["delta", "delta-git"]
+            .into_iter()
+            .find_map(|id| args.get_one::<String>(id))
+        {
             Self::Delta(base)
         } else {
             Self::Changed
@@ -68,13 +73,34 @@ struct ChangedPaths<'a> {
     skipped_untracked: usize,
 }
 
+/// One gate's selection: its inputs and the test plan made from them. The supervisor makes it while
+/// it holds the checkout lock and keeps it for the whole gate; each lane worker makes its own.
+pub(super) struct Selection {
+    pub(super) inputs: Inputs,
+    pub(super) tests: Result<Picked, Failure>,
+}
+
+impl Selection {
+    /// Select in a repository that is already open. Opening asks Git only where the repository is;
+    /// the changed paths, the inventory and the test plan are all read here.
+    pub(super) fn make(loaded: Loaded, repo: Repo, mode: &Mode<'_>) -> Result<Self, Failure> {
+        let inputs = Inputs::select(loaded, repo, mode)?;
+        let tests = inputs.tests(mode);
+        Ok(Self { inputs, tests })
+    }
+}
+
 impl Inputs {
     pub(super) fn load(args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
-        Self::from_loaded(crate::selection::load(args)?, mode)
+        let loaded = crate::selection::load(args)?;
+        let repo = Repo::open(&loaded.root)?;
+        Self::select(loaded, repo, mode)
     }
 
-    pub(super) fn from_loaded(loaded: Loaded, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let repo = Repo::open(&loaded.root)?;
+    /// The scope step: the changed paths and the inventory from one Git comparison, or every
+    /// tracked file. Opening the repository asks Git only where it is, so a caller can lock the
+    /// checkout between the two and select under the lock.
+    pub(super) fn select(loaded: Loaded, repo: Repo, mode: &Mode<'_>) -> Result<Self, Failure> {
         let scope = match mode.reference() {
             Some(reference) => {
                 let (changed, inventory) = repo
@@ -149,7 +175,9 @@ impl Inputs {
         }
     }
 
-    pub(super) fn seal(&self, tests: Option<&Picked>) -> Result<String, Failure> {
+    /// The digest a lane worker must reproduce before it runs its lane: the checkout, its HEAD and
+    /// index, the selection and the bytes of every changed and config file.
+    pub(super) fn binding(&self, tests: Option<&Picked>) -> Result<String, Failure> {
         let head = self.repo.head()?;
         let all_changes = match (&self.scope, &head) {
             (Scope::All { .. }, Some(head)) => Some(self.repo.changed_since(head, |_| false)?),

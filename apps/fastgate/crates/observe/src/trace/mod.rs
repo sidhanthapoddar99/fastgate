@@ -5,6 +5,7 @@ mod early;
 mod fields;
 mod launch;
 mod question;
+mod start;
 mod stream;
 mod writes;
 pub use question::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
@@ -60,6 +61,7 @@ pub(crate) struct Parsed {
     at: usize,
     /// The private stream reached EOF without yielding a byte.
     pub(super) empty_stream: bool,
+    start: start::Start,
 }
 
 struct Pending {
@@ -162,6 +164,16 @@ impl Parsed {
 
     pub fn matches_exit(&self, exit: Option<i32>) -> bool {
         self.primary_exit == Some(exit)
+    }
+
+    /// The audited or ordinary command's own program never started.
+    pub(super) fn never_executed(&self, exit: Option<i32>) -> bool {
+        exit.is_some_and(|code| code != 0)
+            && (self.empty_stream
+                || (self.matches_exit(exit)
+                    && !self.faults.contains(&Unkeyable::IncompleteTrace)
+                    && self.spawned.is_empty()
+                    && self.start.failed()))
     }
 
     fn incomplete(&mut self) {
@@ -351,6 +363,9 @@ impl Parsed {
         let result = result.trim();
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
         let args = fields::split(args)?;
+        if self.primary == Some(pid) {
+            self.start.root_call(name, result);
+        }
         let entering = self.boundary.is_some();
         if entering && !self.enter_payload(pid, name, &args, result)? {
             return Some(());

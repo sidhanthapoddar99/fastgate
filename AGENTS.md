@@ -66,7 +66,7 @@ These bind every agent on every change.
 | `cli` | `fastgate` (binary `fastgate`) | the binary: commands, help, JSON output, exit codes |
 | `diag` | `fastgate-diag` | one error type: stable code, cause, location, next command, exit class |
 | `config` | `fastgate-config` | project and global config into the typed model, with precedence and sources |
-| `git` | `fastgate-git` | changed paths, merge bases, blob IDs |
+| `git` | `fastgate-git` | changed paths, merge bases, blob IDs, worktrees and `--git` names, shallow history |
 | `select` | `fastgate-select` | pure: the rule model, the path matcher, selection with reasons |
 | `db` | `fastgate-db` | the test PostgreSQL broker. It gives a queue-funded run a copy per test case. Cleanup checks the borrower’s retirement and the database’s ownership marker. |
 | `cache` | `fastgate-cache` | verifies pass keys from observed or declared inputs. JUnit command passes require proof of zero retries. Checkout locks cover validation and execution. Failed samples disable reuse until reset. Prune applies project retention. |
@@ -85,7 +85,7 @@ These bind every agent on every change.
 | `segment` | `fastgate-segment` | the pass store's byte layouts, segments and seals, read by bounds-checked positioned reads |
 | `answer` | `fastgate-answer` | reads the live tree: stamps, roots, path, content, link, listing and exec answers, the dated memo |
 | `walk` | `fastgate-walk` | turns a recorded question log into a shape and credits its answers across the run |
-| `passes` | `fastgate-passes` | the shared pass store at `cache/<project>/tree/`: generations, segments, refusals, quarantines, pending marks, seals |
+| `passes` | `fastgate-passes` | the shared pass store at `cache/<project>/tree/`: generations, segments, refusals, quarantines, pending marks, seals, non-blocking compaction and targeted recipe resets. The CLI budgets tree and results passes together. |
 | `reuse` | `fastgate-reuse` | the one reuse protocol for every unit kind: a hit at one instant and the attempt lifecycle |
 | `cut` | `fastgate-cut` | the pure per-test index and subset decision. It uses `segment` for the seal's case records and postings. The caller supplies the inventory, changed labels, marks, dirty-class lookup and hedge randomness. |
 

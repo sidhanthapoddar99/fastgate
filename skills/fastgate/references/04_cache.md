@@ -6,18 +6,26 @@ fastgate can reuse a stored pass instead of running a check again. It stores pas
 
 | Command | Reuse |
 |---|---|
-| `fastgate gate` | on for the test rung by default, and for eligible native units with `cache-inputs = "declared"`. `--rerun` or `CTL_MERGE=1` bypasses reuse across the gate |
-| `fastgate run` | on only with `--cache`, or `[project] deterministic-apart-from-traced-inputs = true`, or a selected target with `cache-inputs = "declared"`. `--no-cache` (alias `--rerun`), `--filter` and `--case` turn it off |
+| `fastgate gate` | on by default for the test rung, and for eligible native units with `cache-inputs = "declared"`. `--no-cache` (alias `--rerun`), `--delta-git <ref>` or `CTL_MERGE=1` bypasses reuse across the gate. `--git <worktree>` reuses as a gate inside that worktree does, from the same passes |
+| `fastgate run` | on by default for targets with `cache-inputs = "declared"`. A target without it is traced, and so reused, only with `--cache` or `[project] deterministic-apart-from-traced-inputs = true`. `--no-cache` (alias `--rerun`), `--filter`, `--case` and `CTL_MERGE=1` turn it off. `--verify-warm-tools` and `--use-warm-tools` also run fresh |
 | `fastgate lint` | on for Clippy and rustfmt with `cache-inputs = "declared"`. `--no-cache` turns it off |
 | `fastgate typecheck` | on for units with `cache-inputs = "declared"`. `--no-cache` turns it off |
 
-Reuse also needs the memory guard (`FASTGATE_GUARD=required`, the default), because a pass is only trusted from a run inside its systemd scope. A run with the guard off always runs fresh.
+Reuse also needs the memory guard (`FASTGATE_GUARD=required`, the default), because a pass is only trusted from a run inside its systemd scope. A run with the guard off always runs fresh. A run also runs fresh when the project is not in a Git checkout. Each target's `why` names the reason.
+
+A `fastgate run` that may reuse a pass, because some selected target's settings allow it, holds its checkout's lock exclusively while it looks passes up, so nothing changes the checkout while its inputs are checked. It shares the lock from the moment it starts a command, because the command may take the lock too, as CTL's test scripts do. Each pass it stores is still checked against its inputs before and after its command, and a changed input refuses the pass. Any other run shares the lock from the start.
+
+- A run that finds the lock held exclusively waits for the holder to end and prints `another run holds this checkout; waiting for it to end`.
+- A run that finds it shared, such as a run beside another run's command, runs fresh at once with "another process holds this checkout, so reuse could not lock it".
+- A run started inside a process that holds the lock exclusively, such as a script that took it, would wait on itself, so it takes no lock and runs fresh.
+
+`--no-cache` reads no stored verdict, stores none and prunes nothing: `fastgate run --no-cache` skips the automatic prune on exit. Build caches, such as Go's build cache and Cargo's `target/`, are not verdict stores, so they still fill.
 
 ## How fastgate knows a pass's inputs
 
 A pass is valid only while its inputs are unchanged, so fastgate must know every input. It learns them in one of two ways.
 
-**Traced.** Without `cache-inputs`, fastgate records the files the command read, with strace, and rechecks those files on the next lookup. When the trace cannot prove the inputs, the target is `unkeyable` and runs fresh every time, for example when the command writes to a file it also read. Traced reuse needs strace on the machine.
+**Traced.** Without `cache-inputs`, fastgate records the files the command read, with strace, and rechecks those files on the next lookup. When the trace cannot prove the inputs, the target is `unkeyable` and runs fresh every time, for example when the command writes to a file it also read. It stays `unkeyable` after such a trace until it declares its inputs, because the declared key covers only the files its rules select. Traced reuse needs strace on the machine. `fastgate run` traces only with `--cache` or `deterministic-apart-from-traced-inputs`, because a trace changes how a program that uses ptrace runs: LeakSanitizer fails or spins, and a test that starts a debugger fails. Declare the inputs of such a target. The gate's test rung traces a target without declared inputs by default.
 
 **Declared.** `cache-inputs = "declared"` on a target is a promise that its selection rules name every checkout file it reads. The inputs are then the paths the rules select for the target, the lockfiles and toolchain files, the config files fastgate read, and the tool programs found on `PATH`. Set it only when the promise holds: a file the target reads but no rule selects for it can change without invalidating the pass. Rust and Go targets are reused only through declared inputs, because a warm build does not reread every source behind an existing binary.
 

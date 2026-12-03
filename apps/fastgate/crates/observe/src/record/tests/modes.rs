@@ -47,7 +47,7 @@ fn words(head: &[&str], filter: &str) -> Vec<String> {
 
 #[test]
 fn the_earlier_modes_keep_their_tracer_words() {
-    let seccomp = ["/usr/bin/strace", "-f", "--seccomp-bpf"];
+    let seccomp = ["/usr/bin/strace", "-f", "-D", "--seccomp-bpf"];
     let abbreviated = [&seccomp[..], &["-e", "abbrev=!pipe,pipe2"]].concat();
     let cases = [
         (Mode::Audit, words(&seccomp, &format!("trace={SYSCALLS}"))),
@@ -75,6 +75,7 @@ fn the_earlier_modes_keep_their_tracer_words() {
 #[test]
 fn the_narrow_filter_leaves_out_reads_and_keeps_fchdir() {
     let argv = Mode::Narrow.argv(STRACE, "OUT");
+    assert!(!argv.iter().any(|word| word == "-D"));
     let filter = argv
         .iter()
         .find_map(|word| word.strip_prefix("trace="))

@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "attempt/capacity.rs"]
+mod capacity;
 #[path = "attempt/evidence.rs"]
 mod evidence;
 

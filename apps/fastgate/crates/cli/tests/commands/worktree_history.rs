@@ -105,7 +105,8 @@ command = ["true"]
     assert_eq!(code(&output), 0, "{status}");
     assert!(status["worktree"]["targets"]["t"].is_null(), "{status}");
 
-    let (_, output) = sample.json_env(&["run", "t"], &settings);
+    // A reused pass records no run, so this run executes `t` to record one.
+    let (_, output) = sample.json_env(&["run", "t", "--no-cache"], &settings);
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let (status, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{status}");

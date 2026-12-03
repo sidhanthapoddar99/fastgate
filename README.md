@@ -10,8 +10,9 @@ test and check under one suite-lane grant. The default checks uncommitted change
 Pass `--delta <ref>` to
 check changes since a Git merge base, or `--all` for all default and affected
 targets. A failed rung stops the ladder. A rung that could not run leaves the
-ladder incomplete and allows later checks to run. Use `--rerun` to bypass test
-and typecheck verdict reuse, or `--json` for the result of each rung.
+ladder incomplete and allows later checks to run. Use `--no-cache` (alias
+`--rerun`) to bypass lint, typecheck and test verdict reuse, or `--json` for
+the result of each rung.
 
 Set `gate-check = ["./scripts/check-project"]` at the top level of
 `fastgate.toml` to add repository-specific checks to the final rung. Fastgate
@@ -149,20 +150,25 @@ directory under the checkout's ignored `target/`. Inspect its disk use with
 incremental state. Run `fastgate builds sweep --worktrees` for a preview, and
 add `--apply` to remove the identified state.
 
-`fastgate cache status` lists stored pass, trace and run bytes by project.
-It gives the reason and time of each target or warm tool disable. Add `--json`
-for a structured report. After investigating a mismatch, run
+`fastgate cache status` lists pass bytes in `results/` and `tree/` against their
+shared 512 MiB project cap. It also lists trace and run bytes and gives the reason
+and time of each target or warm tool disable. Add `--json` for a structured
+report. After investigating a mismatch, run
 `fastgate cache enable NAME` from the project, or pass `--project ID`.
 Use `target:NAME`, `tool:NAME` or the exact selector from status when needed.
+Enabling a target in an existing tree store also gives its recipes new cache keys.
 An older target marker may show only its hash.
 
-`fastgate cache prune` previews what can be removed. Add `--apply` to
-remove those entries. By default it covers every project in the home.
-A completed `fastgate run` with selected work gives retention a 75 ms
-budget for its project, at most once an hour. Run `cache prune --apply`
-for a full sweep. Pruning keeps disable markers and skips active run folders.
+`fastgate cache prune` previews retention. Add `--apply` to merge tree segments,
+retire stale seals and remove expired artifacts. By default it covers every
+project in the home. A foreground gate with reuse enabled gives maintenance a
+75 ms budget for its project after running fresh work, at most once an hour.
+Run `cache prune --apply` for a full sweep. Pruning keeps refusal and disable
+markers and skips active run folders.
+The prune report shows how many bytes remain above the shared pass cap after retention.
 
-Set the limits in `fastgate.toml` in the fastgate home. These are the defaults.
+Set the run, results and trace retention limits in `fastgate.toml` in the
+fastgate home. These are the defaults.
 
 ```toml
 [cache]
@@ -178,8 +184,13 @@ follow that path's own retention.
 
 ### Command result cache configuration
 
-Result reuse is opt-in for eligible runs of a single command target with a
-statically linked x86-64 Linux executable in the checkout. Enable it with
+Result reuse is on by default for a target with `cache-inputs = "declared"`;
+`fastgate run --no-cache` turns it off. A target without declared inputs is
+traced, and so reused, only with `--cache` or
+`project.deterministic-apart-from-traced-inputs = true`, because a program that
+uses ptrace, such as a leak checker, fails or hangs under the trace. A single
+command target with a statically linked x86-64 Linux executable in the checkout
+can also run with a strict environment. Enable it with
 `project.deterministic-apart-from-traced-inputs = true` and a positive
 `project.result-cache-clock-ttl`. Set `strict = true` and an explicit
 `environment` list under `[target.<name>.audit]`. The command then receives

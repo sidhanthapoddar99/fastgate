@@ -70,10 +70,10 @@ pub(super) fn prune(
     policy: Policy,
     mode: Mode,
     pruned: &mut Pruned,
-) -> io::Result<()> {
+) -> io::Result<u64> {
     mode.checkpoint()?;
     let Some(results) = results(project)? else {
-        return Ok(());
+        return Ok(0);
     };
     let ordinary = results.child(ORDINARY)?;
     let mut entries = inventory(&results, ordinary.as_ref(), mode)?;
@@ -101,7 +101,7 @@ pub(super) fn prune(
             }
         }
     }
-    Ok(())
+    Ok(passes)
 }
 
 fn remove(

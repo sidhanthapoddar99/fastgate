@@ -4,8 +4,9 @@ use super::{
     Lane,
     capture::{self, Captured},
     check_hook,
-    plan::{Inputs, Mode},
+    plan::{Inputs, Mode, Selection},
     report::{Report, Row, Status},
+    reuse_switch::Reuse,
 };
 use crate::commands::{
     check,
@@ -16,7 +17,8 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::{self, EmptyPlan, Picked};
 use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_home::{Home, ProjectId};
+use fastgate_git::Repo;
+use fastgate_home::{Home, ProjectId, flock::FileLock};
 use fastgate_queue::{
     Ended, Launch, Lease, Queue, RunId, Wait,
     launch::{Interrupt, StartWait},
@@ -32,95 +34,162 @@ pub(super) fn run(
     mode: &Mode<'_>,
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
-    let inputs = Inputs::from_loaded(run::session_environment::load(args)?, mode)?;
-    let tests = inputs.tests(mode);
+    let loaded = run::session_environment::load(args)?;
+    let repo = Repo::open(&loaded.root)?;
+    if let Some(worker) = &ctx.run_worker {
+        // The supervisor holds the checkout lock for its lane workers.
+        let selection = Selection::make(loaded, repo, mode)?;
+        return work(ctx, args, mode, worker, selection, report);
+    }
+    report.root = Some(loaded.root.clone());
+    // Lock before any Git selection: a second gate in this checkout is refused before it selects,
+    // and the lanes run the selection made under this lock.
+    let checkout = run::ordinary_cache::checkout_lock(&repo.git_dir, true)
+        .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
+    let locked = Locked {
+        selection: Selection::make(loaded, repo, mode)?,
+        _checkout: checkout,
+    };
+    supervise(ctx, args, &locked, report)
+}
+
+/// The supervisor's selection, made while it holds the checkout lock. The lock lives as long as
+/// this value, so every lane of the gate runs against the selection made under it.
+struct Locked {
+    selection: Selection,
+    _checkout: FileLock,
+}
+
+/// What both roles open after their selection: the home, the project, and the machine queue,
+/// which must be able to start each lane in its own user systemd scope.
+struct Machine {
+    home: Home,
+    project: ProjectId,
+    queue: Queue,
+    warnings: Vec<Diagnostic>,
+}
+
+impl Machine {
+    fn open(inputs: &Inputs) -> Result<Self, Failure> {
+        let home = Home::open(&fastgate_home::locate()?)?;
+        let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
+        let (queue, warnings) = queue::open_for(&home)?;
+        if !queue.scopes || !fastgate_queue::scope::available() {
+            return Err(fault("the ladder needs a user systemd scope"));
+        }
+        Ok(Self {
+            home,
+            project,
+            queue,
+            warnings,
+        })
+    }
+}
+
+fn work(
+    ctx: &Ctx<'_>,
+    args: &ArgMatches,
+    mode: &Mode<'_>,
+    worker: &crate::frame::WorkerPlan,
+    selection: Selection,
+    report: &mut Report,
+) -> Result<Vec<Diagnostic>, Failure> {
+    let Selection { inputs, tests } = selection;
+    let reuse = Reuse::decide(args, ctx.landing);
     report.root = Some(inputs.loaded.root.clone());
     report.base = inputs.base().map(str::to_owned);
-    let home = Home::open(&fastgate_home::locate()?)?;
-    let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
-    let (mut queue, warnings) = queue::open_for(&home)?;
-    if !queue.scopes || !fastgate_queue::scope::available() {
-        return Err(fault("the ladder needs a user systemd scope"));
-    }
-    if let Some(worker) = &ctx.run_worker {
-        let lane = Lane::from_worker(worker)?;
-        report.lane = Some(lane);
-        let lease = queue
-            .enclosing_for_run(true)?
-            .ok_or_else(|| fault("the gate worker has no verified lease"))?;
-        report.lease = Some(lease.run().to_string());
-        let seal = inputs.seal(tests.as_ref().ok())?;
-        verify_worker(&inputs, &project, &queue, &lease, lane, worker, seal)?;
-        let work = Work {
-            ctx,
-            args,
-            mode,
-            inputs: &inputs,
-            home: &home,
-            project: &project,
-            queue,
-            lease: &lease,
-        };
-        work.run_lane(lane, tests, report)?;
-        return Ok(warnings);
-    }
-    if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
-        return Err(fault("a gate needs its own machine admission"));
-    }
-    start(
+    let mut machine = Machine::open(&inputs)?;
+    let lane = Lane::from_worker(worker)?;
+    report.lane = Some(lane);
+    let lease = machine
+        .queue
+        .enclosing_for_run(true)?
+        .ok_or_else(|| fault("the gate worker has no verified lease"))?;
+    report.lease = Some(lease.run().to_string());
+    let binding = reuse.bind(inputs.binding(tests.as_ref().ok())?);
+    verify_worker(&inputs, &machine, &lease, lane, worker, binding)?;
+    let work = Work {
         ctx,
-        &inputs,
-        &project,
-        queue,
-        tests.as_ref().ok(),
-        report,
-        warnings,
-    )
+        args,
+        mode,
+        inputs: &inputs,
+        home: &machine.home,
+        project: &machine.project,
+        queue: machine.queue,
+        lease: &lease,
+        reuse,
+    };
+    work.run_lane(lane, tests, report)?;
+    Ok(machine.warnings)
 }
 
 fn verify_worker(
     inputs: &Inputs,
-    project: &ProjectId,
-    queue: &Queue,
+    machine: &Machine,
     lease: &Lease,
     lane: Lane,
     worker: &crate::frame::WorkerPlan,
-    seal: String,
+    binding: String,
 ) -> Result<(), Failure> {
-    let (cap, checkout) = queue::project::caps(queue, &inputs.loaded, &mut Vec::new())?;
-    lease.verify_share(project.as_str(), &inputs.repo.top, cap, checkout)?;
+    let (cap, checkout) = queue::project::caps(&machine.queue, &inputs.loaded, &mut Vec::new())?;
+    lease.verify_share(machine.project.as_str(), &inputs.repo.top, cap, checkout)?;
     let who = &lease.record().ticket.who;
     if who.target != lane.target()
         || who.class != lane.class()
-        || !worker.matches(&[lane.target().to_owned(), seal])
+        || !worker.matches(&[lane.target().to_owned(), binding])
     {
         return Err(fault("the gate plan changed while waiting for its lease"));
     }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn start(
+fn supervise(
     ctx: &Ctx<'_>,
-    inputs: &Inputs,
-    project: &ProjectId,
-    mut queue: Queue,
-    tests: Option<&Picked>,
+    args: &ArgMatches,
+    locked: &Locked,
     report: &mut Report,
-    mut warnings: Vec<Diagnostic>,
 ) -> Result<Vec<Diagnostic>, Failure> {
-    let _lock = run::ordinary_cache::checkout_lock(&inputs.repo.git_dir, true)
-        .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
-    let seal = inputs.seal(tests)?;
-    let empty = runview::named(&inputs.loaded, &[])?;
-    let interrupt = Interrupt::catch().map_err(io_fault)?;
+    let inputs = &locked.selection.inputs;
+    let reuse = Reuse::decide(args, ctx.landing);
+    report.base = inputs.base().map(str::to_owned);
+    let Machine {
+        home,
+        project,
+        mut queue,
+        warnings,
+    } = Machine::open(inputs)?;
+    if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
+        return Err(fault("a gate needs its own machine admission"));
+    }
     queue.disk_paths.push(inputs.loaded.root.clone());
     let coordinator = Coordinator {
         ctx,
         inputs,
-        project,
+        project: &project,
         queue,
     };
+    let warnings = start(&coordinator, locked, reuse, report, warnings)?;
+    if reuse == Reuse::On && report.ran_work() {
+        let _ = ctx
+            .cache_activity
+            .set(crate::commands::cache::Activity::after_gate(&home, &project));
+    }
+    Ok(warnings)
+}
+
+/// Run the edit lane, then the suite lane, each in its own grant, against the locked selection.
+fn start(
+    coordinator: &Coordinator<'_, '_>,
+    locked: &Locked,
+    reuse: Reuse,
+    report: &mut Report,
+    mut warnings: Vec<Diagnostic>,
+) -> Result<Vec<Diagnostic>, Failure> {
+    let Selection { inputs, tests } = &locked.selection;
+    let tests = tests.as_ref().ok();
+    let binding = reuse.bind(inputs.binding(tests)?);
+    let empty = runview::named(&inputs.loaded, &[])?;
+    let interrupt = Interrupt::catch().map_err(io_fault)?;
     for lane in Lane::ALL {
         if interrupt.requested() {
             report.interrupt_worker();
@@ -130,7 +199,7 @@ fn start(
             Lane::Edit => &empty,
             Lane::Suite => tests.unwrap_or(&empty),
         };
-        coordinator.run_lane(lane, picked, &seal, &interrupt, report, &mut warnings)?;
+        coordinator.run_lane(lane, picked, &binding, &interrupt, report, &mut warnings)?;
         if report.stops() {
             break;
         }
@@ -150,7 +219,7 @@ impl Coordinator<'_, '_> {
         &self,
         lane: Lane,
         picked: &Picked,
-        seal: &str,
+        binding: &str,
         interrupt: &Interrupt,
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
@@ -176,14 +245,14 @@ impl Coordinator<'_, '_> {
         }
         let mut lease = admitted?;
         report.lease = Some(id.to_string());
-        launch_lane(&mut lease, lane, seal, timeout, interrupt, report)
+        launch_lane(&mut lease, lane, binding, timeout, interrupt, report)
     }
 }
 
 fn launch_lane(
     lease: &mut Lease,
     lane: Lane,
-    seal: &str,
+    binding: &str,
     timeout: Duration,
     interrupt: &Interrupt,
     report: &mut Report,
@@ -192,7 +261,8 @@ fn launch_lane(
         .map(File::from)
         .map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let argv = crate::frame::worker_args(&[lane.target(), seal]).map_err(io_fault)?;
+    let mut argv = crate::frame::worker_args(&[lane.target(), binding]).map_err(io_fault)?;
+    argv.splice(1..1, super::git_target::handoff_args());
     let launched = lease
         .launch_observed(&argv, StartWait::For(timeout), interrupt, |command| {
             command.stdout(writer).stderr(std::process::Stdio::null());
@@ -250,6 +320,7 @@ struct Work<'a, 'b> {
     project: &'a ProjectId,
     queue: Queue,
     lease: &'a Lease,
+    reuse: Reuse,
 }
 
 impl Work<'_, '_> {
@@ -260,13 +331,7 @@ impl Work<'_, '_> {
         report: &mut Report,
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
-        let bypass = if self.args.get_flag("rerun") {
-            Some("reuse was bypassed by request")
-        } else if std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1") {
-            Some("landing checks use the full selection")
-        } else {
-            None
-        };
+        let bypass = self.reuse.bypass();
         let mut tests = Some(tests);
         for index in lane.rungs() {
             let start = Instant::now();
@@ -278,7 +343,7 @@ impl Work<'_, '_> {
                     1 => ("typecheck", self.native(Kind::Typecheck, bypass)),
                     2 => (
                         "run",
-                        self.test(tests.take().expect("one test rung"), bypass.is_none()),
+                        self.test(tests.take().expect("one test rung"), bypass),
                     ),
                     _ => ("check", self.check()),
                 };
@@ -334,7 +399,11 @@ impl Work<'_, '_> {
         )
     }
 
-    fn test(&self, picked: Result<Picked, Failure>, reuse: bool) -> Result<Outcome, Failure> {
+    fn test(
+        &self,
+        picked: Result<Picked, Failure>,
+        bypass: Option<&'static str>,
+    ) -> Result<Outcome, Failure> {
         let picked = picked?;
         match runview::nothing_to_run(&picked) {
             Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
@@ -352,7 +421,7 @@ impl Work<'_, '_> {
                 self.project,
                 self.queue.clone(),
                 self.lease,
-                reuse,
+                bypass,
             ),
         }
     }

@@ -4,7 +4,8 @@ use fastgate_queue::{Class, Store, model::Lease, store::Scan};
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::DirBuilderExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::Path,
     process::{Command, Output},
     time::{Duration, Instant},
 };
@@ -102,6 +103,105 @@ fn the_gate_takes_one_edit_and_one_suite_grant_and_retires_both() {
     assert_eq!(doc["rungs"][1]["details"]["lease"], edit.as_str());
     assert_eq!(doc["lease"], suite.as_str());
     assert!(store(&sample).scan().unwrap().leases.is_empty());
+}
+
+/// A `PATH` whose `git` writes each call's arguments as one line of `calls/git.calls`, then runs
+/// the real git.
+pub(super) fn recording_git(calls: &Path) -> String {
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|folder| folder.join("git"))
+        .find(|path| path.is_file())
+        .expect("a git on PATH");
+    let log = calls.join("git.calls");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        log.display(),
+        real.display()
+    );
+    let git = calls.join("git");
+    fs::write(&git, script).unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    format!("{}:{path}", calls.display())
+}
+
+/// Each recorded call's arguments, past `-C <folder>`.
+pub(super) fn git_calls(calls: &Path) -> Vec<String> {
+    fs::read_to_string(calls.join("git.calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| match line.strip_prefix("-C ") {
+            Some(rest) => rest.split_once(' ').map_or("", |(_, args)| args).to_owned(),
+            None => line.to_owned(),
+        })
+        .collect()
+}
+
+/// The Git commands that select what a gate checks. Opening the repository may run before the
+/// lock; none of these may.
+const SELECTING: [&str; 5] = ["merge-base", "diff", "ls-files", "status", "cat-file"];
+
+/// The Git command a recorded call runs, past options such as `-c <name>=<value>`.
+fn subcommand(call: &str) -> &str {
+    let mut words = call.split_whitespace();
+    while let Some(word) = words.next() {
+        match word {
+            "-c" => {
+                let _value = words.next();
+            }
+            option if option.starts_with('-') => {}
+            command => return command,
+        }
+    }
+    ""
+}
+
+#[test]
+fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    park_both_lanes(&sample);
+    let mut seconds = Vec::new();
+    let out = interrupt::interrupt_after_inspecting_barrier(
+        &mut gate_command(&sample),
+        &root.join(".git/edit.ready"),
+        || {
+            for mode in ["--changed", "--all"] {
+                let calls = tempfile::tempdir().unwrap();
+                let second = sample
+                    .command()
+                    .args(["gate", mode, "--json"])
+                    .env("PATH", recording_git(calls.path()))
+                    .output()
+                    .unwrap();
+                seconds.push((mode, second, git_calls(calls.path())));
+            }
+            fs::write(root.join(".git/edit.release"), []).unwrap();
+            wait_for(|| root.join(".git/suite.ready").exists(), "suite");
+        },
+    );
+    interrupted(&out);
+    assert!(store(&sample).scan().unwrap().leases.is_empty());
+    for (mode, second, calls) in seconds {
+        assert!(!calls.is_empty(), "{mode}: the recording git was not used");
+        assert!(
+            !calls
+                .iter()
+                .any(|call| SELECTING.contains(&subcommand(call))),
+            "{mode}: a selection ran before the lock: {calls:#?}"
+        );
+        let doc: Value = serde_json::from_slice(&second.stdout).unwrap();
+        assert_eq!(code(&second), 3, "{doc}");
+        assert!(
+            doc.to_string().contains("could not lock the checkout"),
+            "{doc}"
+        );
+        assert_eq!(statuses(&doc), ["not-run"; 4], "{doc}");
+        assert!(doc["base"].is_null(), "{mode}: no base was resolved: {doc}");
+    }
 }
 
 #[test]

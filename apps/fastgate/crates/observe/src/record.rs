@@ -216,19 +216,39 @@ impl Recorder {
         }
     }
 
-    /// Called with the exit of the strace producer after its command and all output drained.
-    pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) {
-        self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET);
+    /// Called after the command and all its output drained. Returns whether the trace proves
+    /// the audited or ordinary command's own program never started.
+    pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) -> bool {
+        self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET)
     }
 
-    pub fn ended_before(&mut self, trace: Trace, exit: Option<i32>, killed: bool, until: Instant) {
-        let mut parsed = match trace.finish(until) {
+    pub fn ended_before(
+        &mut self,
+        trace: Trace,
+        exit: Option<i32>,
+        killed: bool,
+        until: Instant,
+    ) -> bool {
+        let reports_start = matches!(trace.mode, Mode::Audit | Mode::Ordinary);
+        let parsed = match trace.finish(until) {
             Ok(parsed) => parsed,
             Err(why) => {
                 self.finalization_failed(why);
-                return;
+                return false;
             }
         };
+        let never_executed = reports_start && !killed && parsed.never_executed(exit);
+        self.collect_ended(parsed, exit, killed, until);
+        never_executed
+    }
+
+    fn collect_ended(
+        &mut self,
+        mut parsed: trace::Parsed,
+        exit: Option<i32>,
+        killed: bool,
+        until: Instant,
+    ) {
         if killed || !parsed.matches_exit(exit) {
             self.refuse(Unkeyable::IncompleteTrace);
         }

@@ -62,6 +62,7 @@ fn gate_followup_reports_cache_decisions_for_parallel_targets_and_parts() {
         (&["--all"][..], "miss"),
         (&["--all"][..], "hit"),
         (&["--all", "--rerun"][..], "bypassed"),
+        (&["--all", "--no-cache"][..], "bypassed"),
     ] {
         let report = gate(&sample, args, 0);
         assert_cache(&report, expected);

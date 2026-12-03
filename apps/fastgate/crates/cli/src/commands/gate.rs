@@ -2,9 +2,13 @@
 
 mod capture;
 mod check_hook;
+mod git_target;
 mod plan;
 mod report;
+mod reuse_switch;
 mod supervisor;
+
+pub(crate) use git_target::{handoff_args, replay_args};
 
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
@@ -68,7 +72,7 @@ pub const SPEC: Spec = Spec {
                 does: "Check the uncommitted changes using the edit and suite lanes",
             },
             Example {
-                run: "fastgate gate --all --rerun --config fastgate.toml --tier heavy --budget 1m",
+                run: "fastgate gate --all --no-cache --config fastgate.toml --tier heavy --budget 1m",
                 does: "Run all configured default and affected targets without verdict reuse",
             },
             Example {
@@ -76,10 +80,16 @@ pub const SPEC: Spec = Spec {
                 does: "Check changes from the previous commit to the working tree",
             },
         ],
-        failing: &[Example {
-            run: "fastgate gate --delta no-such-ref",
-            does: "Exit 3: the comparison base could not be resolved",
-        }],
+        failing: &[
+            Example {
+                run: "fastgate gate --delta-git no-such-ref",
+                does: "Exit 3: the comparison base could not be resolved",
+            },
+            Example {
+                run: "fastgate gate --git main --all",
+                does: "Exit 3: a branch is answered from stored passes alone, and none is stored",
+            },
+        ],
         related: &["lint", "typecheck", "run", "check"],
         exit_codes: &[
             (0, "the ladder passed, including its full config check"),
@@ -128,12 +138,27 @@ fn command() -> Command {
                 .value_name("REF")
                 .help("Check changes since the merge base of REF and HEAD"),
         )
+        .arg(
+            Arg::new("delta-git")
+                .long("delta-git")
+                .value_name("REF")
+                .help("Check changes since the merge base of REF and HEAD with reuse off: --delta REF --no-cache"),
+        )
         .arg(toggle("all", "Check every default and affected target"))
-        .group(ArgGroup::new("selection").args(["changed", "delta", "all"]))
-        .arg(toggle(
-            "rerun",
-            "Run selected lint, format, typecheck and test units without verdict reuse",
-        ))
+        .arg(
+            Arg::new("git")
+                .long("git")
+                .value_name("NAME")
+                .help("Gate this repository's worktree NAME, by path or as `git worktree list` names it, as if run inside it; a branch or commit (branch:NAME, commit:ID) is answered from stored passes only"),
+        )
+        .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all"]))
+        .arg(
+            toggle(
+                "no-cache",
+                "Run selected lint, format, typecheck and test units fresh: read and store no verdict",
+            )
+            .visible_alias("rerun"),
+        )
         .args(load_args())
 }
 
@@ -147,8 +172,19 @@ fn toggle(name: &'static str, help: &'static str) -> Arg {
 fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let mode = plan::Mode::from(args);
     let mut report = Report::new(&mode);
-    let result = supervisor::run(ctx, args, &mode, &mut report);
-    if ctx.run_worker.is_some() {
+    let worker = ctx.run_worker.is_some();
+    let result = match git_target::enter(args, worker) {
+        Ok(git_target::Place::Here) => supervisor::run(ctx, args, &mode, &mut report),
+        Ok(git_target::Place::Stored(unanswered)) => {
+            report = report.unanswered(unanswered);
+            Ok(Vec::new())
+        }
+        // A `--git` name that is ambiguous, names nothing, or names a branch for a selection that
+        // needs files is the command line's fault, so it keeps its exit 2.
+        Err(usage) if !worker && fastgate_diag::exit_code(&usage.0) == 2 => return Err(usage),
+        Err(fault) => Err(fault),
+    };
+    if worker {
         return match result {
             Ok(warnings) => report.worker(warnings),
             Err(fault) => report.refused(fault).worker(Vec::new()),

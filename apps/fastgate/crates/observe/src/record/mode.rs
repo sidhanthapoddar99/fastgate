@@ -71,6 +71,11 @@ impl Mode {
     pub(super) fn argv(self, tracer: &str, output: &str) -> Vec<String> {
         let filter = self.filter();
         let mut argv = vec![tracer, "-f"];
+        if matches!(self, Self::Audit | Self::Ordinary | Self::Writes) {
+            // With a detached tracer, the launcher waits on the command itself. Any
+            // descendants still running when it exits reach the usual drain and kill.
+            argv.push("-D");
+        }
         // A seccomp ERRNO rejection takes precedence over strace's seccomp event.
         // The protected producer must see those rejected calls as well.
         if self != Self::Protected {

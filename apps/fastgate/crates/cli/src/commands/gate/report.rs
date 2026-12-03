@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
 
+#[cfg(test)]
+mod tests;
+
 pub(super) const REPORT_LIMIT: usize = 4 * emit::JOB_REPORT_LIMIT;
 const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
 
@@ -132,6 +135,16 @@ impl Row {
             text: String::new(),
         }
     }
+
+    fn ran_fresh(&self, group: &str) -> bool {
+        let Some(details) = &self.details else { return false };
+        details[group].as_array().into_iter().flatten().any(|item| {
+            matches!(item["status"].as_str(), Some("passed" | "failed"))
+                && !details["cache"].as_array().into_iter().flatten().any(|note| {
+                    note["target"] == item["name"] && note["decision"] == "hit"
+                })
+        })
+    }
 }
 
 fn test_failure(details: &Value, text: &mut String) {
@@ -199,6 +212,21 @@ impl Report {
         self.failure = Some(3);
         self.add(error.0);
         self
+    }
+
+    /// Every rung could not run, each for the same reason: the gate had no checkout to run in.
+    pub(super) fn unanswered(mut self, unanswered: super::git_target::Unanswered) -> Self {
+        let details = json!({ "why": unanswered.why });
+        for row in &mut self.rungs {
+            let text = format!("  {}\n", unanswered.why);
+            *row = Row::new(
+                Status::CouldNotRun,
+                Duration::ZERO,
+                Some(details.clone()),
+                text,
+            );
+        }
+        self.refused(unanswered.diagnostic.into())
     }
 
     pub(super) fn interrupted(&mut self) {
@@ -270,6 +298,23 @@ impl Report {
 
     pub(super) fn stops(&self) -> bool {
         self.failure.is_some() || self.rungs.iter().any(|rung| rung.status.stops())
+    }
+
+    /// Whether any verified worker result describes work beyond cached credit and config checks.
+    pub(super) fn ran_work(&self) -> bool {
+        let [lint, typecheck, test, check] = &self.rungs;
+        [lint, typecheck]
+            .iter()
+            .any(|row| row.ran_fresh("units"))
+            || test.ran_fresh("targets")
+            || test.details.as_ref().is_some_and(|details| {
+                details["steps"].as_array().is_some_and(|steps| {
+                    steps.iter().any(|step| {
+                        step["passed"] == true || step["wall_ms"].as_f64().is_some_and(|ms| ms > 0.0)
+                    })
+                })
+            })
+            || check.details.as_ref().is_some_and(|details| details["hook_body_ms"].is_u64())
     }
 
     fn valid_order(&self, lane: Lane) -> bool {

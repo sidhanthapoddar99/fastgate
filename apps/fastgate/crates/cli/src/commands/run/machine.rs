@@ -6,6 +6,7 @@ use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 mod jobs;
+pub(super) use jobs::{any_eligible, ineligible};
 
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -183,6 +184,12 @@ pub(super) struct Work<'a> {
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub result_reuse: bool,
+    /// Whether a target that declares no inputs may be traced to key its pass. A trace changes how
+    /// a program runs, and one that uses ptrace, as a leak checker or a debugger test does, then
+    /// fails or hangs, so only a run that asks for it traces.
+    pub trace_undeclared: bool,
+    /// The checkout's hold, shared before the first command starts. `None` keeps the hold as it is.
+    pub checkout: Option<&'a super::ordinary_cache::Hold>,
     pub matches: Option<&'a clap::ArgMatches>,
     pub fail_fast: bool,
     pub quiet: bool,
@@ -193,6 +200,15 @@ pub(super) struct Work<'a> {
 }
 
 impl Work<'_> {
+    /// Shares the checkout before a command starts, because the command may take its lock too.
+    fn share_checkout(&self) -> Result<(), Failure> {
+        self.checkout.map_or(Ok(()), |hold| hold.share()).map_err(|why| {
+            fault(format!(
+                "the checkout's lock could not be shared before a command started ({why})"
+            ))
+        })
+    }
+
     fn worker_args(
         &self,
         plan: &(impl serde::Serialize + ?Sized),
@@ -549,6 +565,7 @@ fn supervised(
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
+    work.share_checkout()?;
     let finished = lease
         .launch_observed(&args, StartWait::For(timeout), &interrupt, |cmd| {
             cmd.stdout(out);

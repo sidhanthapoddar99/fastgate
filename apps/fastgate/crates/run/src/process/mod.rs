@@ -377,8 +377,12 @@ impl Launcher {
             lock(&self.charges).retired(None, false);
         }
         let ended = self.ended(&drained, started);
-        self.stop_trace(trace, Some(&ended));
+        let never_executed = self.stop_trace(trace, Some(&ended));
         self.started(&marker, exec)?;
+        if never_executed {
+            // The guard execs the tracer, which then looks the program up itself.
+            return Err(self.not_executed(exec));
+        }
         if drained.termination == drain::Termination::StartupCap {
             return Err(Box::new(Diagnostic::error(
                 &code::CANNOT_START,
@@ -552,10 +556,7 @@ impl Launcher {
                     marker.display()
                 ))
             }),
-            Ok(_) => Err(error(format!(
-                "`{program}` could not be executed; see {}",
-                self.log_path.display()
-            ))),
+            Ok(_) => Err(self.not_executed(program)),
             Err(why) if self.scoped() => Err(crate::guard::unavailable(&format!(
                 "the child did not reach the start of its command inside the slice with swap off ({why}); see {}",
                 self.log_path.display()
@@ -565,6 +566,14 @@ impl Launcher {
                 self.log_path.display()
             ))),
         }
+    }
+
+    fn not_executed(&self, program: &str) -> Box<Diagnostic> {
+        let why = format!(
+            "`{program}` could not be executed; see {}",
+            self.log_path.display()
+        );
+        Box::new(Diagnostic::error(&code::CANNOT_START, self.redact(&why)))
     }
 
     /// Whether the children run in a measured cgroup slice.

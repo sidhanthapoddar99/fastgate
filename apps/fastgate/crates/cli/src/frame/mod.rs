@@ -12,6 +12,7 @@ mod flood;
 mod outcome;
 mod panic;
 mod path;
+mod shorthand;
 pub(crate) mod skill;
 pub mod spec;
 pub mod suggest;
@@ -39,7 +40,7 @@ pub(crate) fn worker_args_with(
     plan: &(impl serde::Serialize + ?Sized),
     live: Option<&events::worker::Address>,
 ) -> std::io::Result<Vec<OsString>> {
-    worker_args_for(plan, live, std::env::args_os().skip(1))
+    worker_args_for(plan, live, crate::commands::gate::replay_args())
 }
 
 pub(crate) fn worker_args_for(
@@ -63,7 +64,10 @@ pub(crate) fn worker_args_for(
 
 /// Runs fastgate with this process's arguments and returns its exit code.
 pub fn main() -> std::process::ExitCode {
-    let mut args: Vec<OsString> = std::env::args_os().collect();
+    let mut args: Vec<OsString> = std::env::args_os()
+        .take(1)
+        .chain(crate::commands::gate::replay_args())
+        .collect();
     // The queue's launcher replaces itself with a run's command, so it prints nothing of its own and
     // runs before the parser, which would read the command's own arguments as fastgate's.
     if args.get(1).is_some_and(|a| a == fastgate_queue::LAUNCHER) {
@@ -174,11 +178,14 @@ fn invoke(
         return emit::result(false, output_view::VERIFY, output_view::verify(&args[2..]));
     }
     let root = tree::tree();
+    // A root shorthand such as `fastgate --delta-git REF` becomes its command here, before the
+    // parser, so a worker that runs this process's arguments again parses the same command.
+    let args = shorthand::expand(&root, args);
     let words: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    match root.clone().try_get_matches_from(args) {
+    match root.clone().try_get_matches_from(&args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
             if m.get_flag(skill::NAME) {
@@ -301,6 +308,7 @@ fn dispatch(
         live: stream.map(|stream| &stream.live),
         run_config: run_config.as_ref(),
         event_address: address,
+        landing: std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1"),
         run_worker,
         path: leaf_path(name, sub),
         root,

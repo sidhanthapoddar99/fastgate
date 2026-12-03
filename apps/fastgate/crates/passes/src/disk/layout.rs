@@ -8,6 +8,8 @@ pub(crate) const POINTER: &str = "generation";
 /// The file a reset locks, so two resets never both raise the pointer from one value. A look-up and
 /// a publish never take it.
 pub(crate) const RESET_LOCK: &str = "reset.lock";
+/// Reset tokens for selected recipe families. An absent token preserves existing keys.
+pub(crate) const TARGET_RESETS: &str = "target-resets";
 /// The start of a generation's folder name; its number follows.
 pub(crate) const GENERATION_PREFIX: &str = "gen-";
 /// Immutable segments, one per publishing writer.
@@ -38,6 +40,7 @@ const END_SUFFIX: &str = ".end";
 const TIME_DIGITS: usize = 20;
 /// Hex digits of a 16-byte ID.
 const ID_DIGITS: usize = 32;
+pub(crate) const SEGMENT_NAME_BYTES: usize = TIME_DIGITS + 1 + ID_DIGITS + SEGMENT_SUFFIX.len();
 
 pub(crate) fn generation_folder(number: u64) -> String {
     format!("{GENERATION_PREFIX}{number}")
@@ -68,6 +71,12 @@ pub(crate) fn is_segment_name(name: &str) -> bool {
 /// A seal's file name for a checkout named by `digest`.
 pub(crate) fn seal_name(digest: &[u8; 32]) -> String {
     format!("{}{SEAL_SUFFIX}", hex(digest))
+}
+
+/// Whether `name` is a seal's file name.
+pub(crate) fn is_seal_name(name: &str) -> bool {
+    name.strip_suffix(SEAL_SUFFIX)
+        .is_some_and(|stem| is_hex(stem, 64))
 }
 
 /// An attempt's ID: its start time and a random part.

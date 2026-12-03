@@ -22,6 +22,7 @@ pub struct Writer<'s> {
     batch: Batch,
     ends: Vec<Pending<'s>>,
     seals: Vec<SealedUnit>,
+    refused: Vec<Digest>,
 }
 
 /// One begun run. Dropping it leaves a pending mark, because no outcome was made durable.
@@ -104,10 +105,12 @@ impl<'s> Writer<'s> {
             batch: Batch::new(),
             ends: Vec::new(),
             seals: Vec::new(),
+            refused: Vec::new(),
         }
     }
 
     /// Enrols the likely inputs, writes the pending mark and dates this attempt before launch.
+    /// For test targets, pass the W from [`Store::weak_for_target`].
     pub fn begin(
         &self,
         weak: &Digest,
@@ -183,6 +186,9 @@ impl<'s> Writer<'s> {
                 self.batch.shape(attempt.pending.weak(), &shape)?;
             }
         }
+        if matches!(settlement.disposition, Disposition::Refused(_)) {
+            self.refused.push(*attempt.pending.weak());
+        }
         self.ends.push(attempt.pending);
         Ok(settlement.disposition)
     }
@@ -191,10 +197,17 @@ impl<'s> Writer<'s> {
     pub fn publish(self) -> fastgate_diag::Result<Option<Published>> {
         let borrowed = self.ends.iter().collect::<Vec<_>>();
         let written = self.store.publish(&self.batch, &borrowed)?;
+        if written.is_none() {
+            for weak in self.refused {
+                // An older shape may not derive the refused key on its own.
+                self.store
+                    .quarantine(&weak, "the failed run's question tree could not be stored")?;
+            }
+        }
         for pending in self.ends {
             pending.end()?;
         }
-        if !self.seals.is_empty() {
+        if written.is_some() && !self.seals.is_empty() {
             seal::write(self.store, self.checkout, self.seals)?;
         }
         Ok(written)

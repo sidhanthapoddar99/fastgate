@@ -189,7 +189,10 @@ pub struct ProjectSection {
     /// lists join, this file's rules first.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,
-    /// Declare that results do not depend on untraced native state such as entropy.
+    /// Declare that results do not depend on untraced native state such as entropy. `fastgate run`
+    /// then traces targets with no `cache-inputs`, as `--cache` does, so their passes can be
+    /// reused. With `result-cache-clock-ttl`, a `./` command target runs with only the environment
+    /// it declares, which keys its pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deterministic_apart_from_traced_inputs: Option<Sourced<bool>>,
     /// Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.

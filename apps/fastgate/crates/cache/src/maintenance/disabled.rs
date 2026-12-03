@@ -159,8 +159,13 @@ fn target_description(
     ("target", name, selector, "sampled verdict disagreed")
 }
 
-pub(super) fn enable(cache: Option<&Folder>, request: &str) -> io::Result<Enable> {
+pub(super) fn enable(
+    cache: Option<&Folder>,
+    request: &str,
+    prepare: impl FnOnce(Option<&Disable>) -> io::Result<()>,
+) -> io::Result<Enable> {
     let Some(cache) = cache else {
+        prepare(None)?;
         return Ok(Enable::Absent);
     };
     let ordinary = ordinary(cache)?;
@@ -179,6 +184,7 @@ pub(super) fn enable(cache: Option<&Folder>, request: &str) -> io::Result<Enable
     match (target, tool) {
         (Some(_), Some(_)) => Ok(Enable::Ambiguous),
         (Some((dir, name, disabled)), None) | (None, Some((dir, name, disabled))) => {
+            prepare(Some(&disabled))?;
             let path = dir.path().join(&name);
             let random = tempfile::Builder::new().tempfile_in(dir.path())?;
             require_durable(
@@ -199,7 +205,10 @@ pub(super) fn enable(cache: Option<&Folder>, request: &str) -> io::Result<Enable
             rustix::fs::fsync(dir)?;
             Ok(Enable::Cleared { disabled })
         }
-        (None, None) => Ok(Enable::Absent),
+        (None, None) => {
+            prepare(None)?;
+            Ok(Enable::Absent)
+        }
     }
 }
 

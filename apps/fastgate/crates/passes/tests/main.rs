@@ -2,6 +2,8 @@
 //! binary again with `child_process` selected and a role in the environment, so many processes
 //! publish, look up, reset and die against one store with no extra binary.
 
+#[path = "cases/capacity.rs"]
+mod capacity;
 mod cases;
 mod common;
 

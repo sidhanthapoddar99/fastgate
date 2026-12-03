@@ -4,11 +4,13 @@
 //! folder, and a reader refuses a seal that names another checkout.
 
 use crate::Store;
+use crate::compact::try_lock;
 use crate::disk::file;
 use crate::disk::layout::seal_name;
 use crate::error::At;
 use crate::key::Domain;
 use fastgate_segment::{Seal, Unsealed};
+use rustix::fs::FlockOperation;
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsStr;
 use std::io;
@@ -94,13 +96,20 @@ impl Checkout {
     pub fn exists(&self) -> io::Result<bool> {
         match std::fs::symlink_metadata(&self.path) {
             Ok(meta) => Ok(meta.is_dir() && meta.dev() == self.dev && meta.ino() == self.ino),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
             Err(e) => Err(e),
         }
     }
 
     /// The seal's file name.
-    fn file_name(&self) -> String {
+    pub(crate) fn file_name(&self) -> String {
         seal_name(&Sha256::digest(self.identity()).into())
     }
 }
@@ -112,7 +121,17 @@ impl Store {
         let bytes = seal.seal(&code);
         let folder = &self.live.seals;
         let name = checkout.file_name();
-        file::replace(folder, &name, &bytes).at(&folder.join(&name), "replaced")
+        let path = folder.join(&name);
+        let Some(_lock) = try_lock(folder, FlockOperation::NonBlockingLockShared)
+            .at(&path, "locked for replacement")?
+        else {
+            return Ok(());
+        };
+        let previous = folder.file_size(&name).at(&path, "measured")?.unwrap_or(0);
+        if self.seal_fits(previous, bytes.len() as u64)? {
+            file::replace(folder, &name, &bytes).at(&path, "replaced")?;
+        }
+        Ok(())
     }
 
     /// Reads the checkout's seal whole, in one read, and checks its code and its identity.
