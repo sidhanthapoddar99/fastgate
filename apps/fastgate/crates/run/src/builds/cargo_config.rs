@@ -165,7 +165,11 @@ impl Config {
     }
 
     pub(super) fn seed_supported(&self) -> bool {
-        self.build.is_none() && !self.platform && !self.seed_override
+        self.build.is_none() && self.direct_compiler_supported()
+    }
+
+    pub(super) fn direct_compiler_supported(&self) -> bool {
+        !self.platform && !self.seed_override
     }
 
     pub(super) fn paths(

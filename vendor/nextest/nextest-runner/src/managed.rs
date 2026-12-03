@@ -12,6 +12,17 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+type CaseCapture = dyn Fn(
+        &CaseGroups,
+        &str,
+        Command,
+        Instant,
+        Duration,
+        ByteBudget,
+    ) -> Result<RawOutput, Failed>
+    + Send
+    + Sync;
+
 /// Shares the capture deadline and output allowance among scheduler tasks.
 #[derive(Clone)]
 pub struct Managed {
@@ -20,7 +31,8 @@ pub struct Managed {
     bytes: ByteBudget,
     active: Arc<Active>,
     lease: Option<Arc<str>>,
-    groups: Arc<CaseGroups>,
+    groups: Option<Arc<CaseGroups>>,
+    case_capture: Option<Arc<CaseCapture>>,
     capacity: Option<Capacity>,
 }
 
@@ -32,19 +44,51 @@ impl Managed {
         lease: Option<String>,
         groups: CaseGroups,
     ) -> Self {
+        let mut managed = Self::for_discovery(deadline, case_cap, bytes, lease);
+        managed.groups = Some(Arc::new(groups));
+        managed
+    }
+
+    /// Prepare an inventory without allocating case cgroups in the recorded discovery process.
+    pub fn for_discovery(
+        deadline: Instant,
+        case_cap: Duration,
+        bytes: usize,
+        lease: Option<String>,
+    ) -> Self {
         Self {
             deadline,
             case_cap,
             bytes: ByteBudget::new(bytes),
             active: Arc::default(),
             lease: lease.map(Arc::from),
-            groups: Arc::new(groups),
+            groups: None,
+            case_capture: None,
             capacity: None,
         }
     }
 
     pub fn deadline(&self) -> Instant {
         self.deadline
+    }
+
+    /// A capture adapter for real cases, after nextest has assembled the final command.
+    pub fn with_case_capture(
+        mut self,
+        capture: impl Fn(
+            &CaseGroups,
+            &str,
+            Command,
+            Instant,
+            Duration,
+            ByteBudget,
+        ) -> Result<RawOutput, Failed>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.case_capture = Some(Arc::new(capture));
+        self
     }
 
     /// A smaller initial case budget backed by a read-only source of released gate capacity.
@@ -69,9 +113,29 @@ impl Managed {
 
     pub(crate) async fn run(
         &self,
+        command: Command,
+        settings_cap: Option<Duration>,
+        leak_grace: Option<Duration>,
+    ) -> Result<RawOutput, Failed> {
+        self.capture(command, settings_cap, leak_grace, None).await
+    }
+
+    pub(crate) async fn run_case(
+        &self,
+        id: String,
+        command: Command,
+        settings_cap: Option<Duration>,
+        leak_grace: Duration,
+    ) -> Result<RawOutput, Failed> {
+        self.capture(command, settings_cap, Some(leak_grace), Some(id)).await
+    }
+
+    async fn capture(
+        &self,
         mut command: Command,
         settings_cap: Option<Duration>,
         leak_grace: Option<Duration>,
+        id: Option<String>,
     ) -> Result<RawOutput, Failed> {
         let limit = self.case_cap.min(settings_cap.unwrap_or(self.case_cap));
         let deadline = Instant::now()
@@ -83,14 +147,21 @@ impl Managed {
         }
         let bytes = self.bytes.clone();
         let active = Arc::clone(&self.active);
-        let groups = Arc::clone(&self.groups);
+        let groups = self.groups.clone();
+        let capture = self.case_capture.clone();
         tokio::task::spawn_blocking(move || {
             let _claim = active.enter()?;
             let Some(grace) = leak_grace else {
                 // Discovery runs in the guarded target before any test is scheduled.
                 return capture_case(command, deadline, Duration::from_secs(2), bytes);
             };
-            let result = groups.capture(command, deadline, grace, bytes);
+            let groups = groups.ok_or_else(|| {
+                Failed::Incomplete("case execution requires a guarded case cgroup".into())
+            })?;
+            let result = match (capture, id) {
+                (Some(capture), Some(id)) => capture(&groups, &id, command, deadline, grace, bytes),
+                _ => groups.capture(command, deadline, grace, bytes),
+            };
             if matches!(result, Err(Failed::Incomplete(_))) {
                 active.refuse();
             }

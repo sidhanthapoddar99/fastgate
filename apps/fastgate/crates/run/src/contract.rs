@@ -245,8 +245,23 @@ pub struct Executed {
     /// The runner's tool and version, when it has one.
     pub tool: ToolObservation,
     pub prior_attempts: Vec<PriorityRefusal>,
+    /// Optional observations from one guarded Rust producer and its individually retired cases.
+    pub rust_cases: Option<Box<RustCaseEvidence>>,
     /// Things the target's output should say that do not change its verdict.
     pub warnings: Vec<fastgate_diag::Diagnostic>,
+}
+
+pub use crate::nextest::{CaseRecord, Observation};
+
+/// Retired Rust observations. The judge still decides the verdict and later credit checks the
+/// producer's inputs over its whole lifetime before reusing any case.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RustCaseEvidence {
+    pub started_unix_ns: i64,
+    pub producer: Observation,
+    pub executables: Vec<fastgate_observe::ordinary::InputStamp>,
+    pub cases: Vec<CaseRecord>,
 }
 
 impl Executed {
@@ -258,6 +273,7 @@ impl Executed {
             faults: Vec::new(),
             tool: ToolObservation::NotApplicable,
             prior_attempts: Vec::new(),
+            rust_cases: None,
             warnings: Vec::new(),
         }
     }

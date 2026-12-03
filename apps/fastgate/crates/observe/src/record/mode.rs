@@ -112,6 +112,11 @@ pub(super) enum Setup {
         scratch: Vec<PathBuf>,
         cargo: Option<Box<crate::CargoBookkeeping>>,
     },
+    Case {
+        root: PathBuf,
+        helper: PathBuf,
+        program: PathBuf,
+    },
     /// The launcher authenticates `helper` before it lets it exec `payload`.
     Protected {
         helper: PathBuf,
@@ -126,7 +131,7 @@ impl Setup {
         match self {
             Self::Audit => Mode::Audit,
             Self::Ordinary(_) => Mode::Ordinary,
-            Self::Narrow { .. } => Mode::Narrow,
+            Self::Narrow { .. } | Self::Case { .. } => Mode::Narrow,
             Self::Protected { .. } => Mode::Protected,
             Self::Writes(_) => Mode::Writes,
         }

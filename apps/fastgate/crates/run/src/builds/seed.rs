@@ -26,6 +26,14 @@ pub(super) fn compiler_override(key: &str) -> bool {
     )
 }
 
+/// A run that needs fresh compiler evidence cannot let an external compiler or wrapper supply
+/// an artifact while Cargo merely reports that its own unit was rebuilt.
+pub(crate) fn direct_compiler_supported(cwd: &Path) -> Result<bool, String> {
+    let environment = Default::default();
+    let config = cargo_config::Config::read(cwd, &environment)?;
+    Ok(config.direct_compiler_supported() && !matching::compiler_overridden(&environment))
+}
+
 pub(crate) fn prepare(
     root: &Path,
     run: &Run,

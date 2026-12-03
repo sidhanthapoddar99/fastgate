@@ -1,36 +1,30 @@
 //! The scheduler process. Its caller owns one scope around this process and every case.
 
-use super::super::{args, capacity};
-use super::{profile, results, wire};
+mod inventory;
+
+pub(super) use inventory::discover;
+use inventory::{Build, Setup, with_setup};
+
+use super::super::capacity;
+use super::{collector::Collector, producer, results, wire};
 use crate::{contract::CasePriority, folder::Folder};
-use fastgate_config::project::RunIgnored;
 use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT};
-use nextest_runner::cargo_config::{CargoConfigs, EnvironmentMap, TargetTriple};
+use nextest_runner::ReportUuid;
 use nextest_runner::config::core::EvaluatableProfile;
 use nextest_runner::config::elements::{
     FlakyResult, MaxFail, RetryPolicy, TestThreads, ThreadsRequired,
 };
-use nextest_runner::double_spawn::DoubleSpawnInfo;
-use nextest_runner::filtering::{Filterset, FiltersetKind, KnownGroups, ParseContext};
 use nextest_runner::helpers::force_or_new_run_id;
 use nextest_runner::input::InputHandlerKind;
-use nextest_runner::list::{
-    BinaryList, HistoryOrder, RustTestArtifact, TestExecuteContext, TestList,
-};
+use nextest_runner::list::{HistoryOrder, TestExecuteContext, TestList};
 use nextest_runner::managed::Managed;
-use nextest_runner::path_map::PathMapper;
-use nextest_runner::platform::BuildPlatforms;
-use nextest_runner::run_mode::NextestRunMode;
 use nextest_runner::runner::{TestRunner, TestRunnerBuilder};
 use nextest_runner::signal::SignalHandlerKind;
-use nextest_runner::target_runner::TargetRunner;
-use nextest_runner::test_filter::{FilterBound, TestFilter, TestFilterPatterns};
-use nextest_runner::{PackageGraph, Utf8Path};
-use std::io::Cursor;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
 
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
@@ -38,10 +32,13 @@ pub fn dispatch() -> Option<ExitCode> {
     if command == capacity::PROBE {
         return Some(capacity::capability(args));
     }
-    if command != wire::COMMAND {
+    if command != wire::COMMAND && command != producer::COMMAND {
         return None;
     }
     let result = match (args.next(), args.next()) {
+        (Some(folder), None) if command == producer::COMMAND => {
+            producer::dispatch(Path::new(&folder))
+        }
         (Some(folder), None) => launch(Path::new(&folder)),
         _ => Err("the native runner needs one private input folder".into()),
     };
@@ -91,29 +88,46 @@ fn prepared(
     if request.width == 0 || request.deadline.expired() {
         return Err("the native runner has no available capacity or time".into());
     }
-    let cwd = std::env::current_dir().map_err(|why| why.to_string())?;
-    let cwd = Utf8Path::from_path(&cwd).ok_or("the Cargo working directory is not UTF-8")?;
-    let cargo =
-        CargoConfigs::from_cwd(cwd, std::iter::empty::<&str>()).map_err(|why| why.to_string())?;
-    let platforms = platforms(&cargo)?;
-    let metadata =
-        String::from_utf8(request.cargo.metadata(deadline)?).map_err(|why| why.to_string())?;
-    let graph = PackageGraph::from_json(&metadata).map_err(|why| why.to_string())?;
-    let parse = ParseContext::new(&graph);
-    let (config, version_env_vars, warning) =
-        profile::load(folder, graph.workspace().root(), &parse)?;
-    let profile = config
-        .profile(args::PROFILE)
-        .map_err(|why| why.to_string())?;
-    let filter = test_filter(request, &parse, &profile.known_groups())?;
-    let profile = profile.apply_build_platforms(&platforms);
-    let launch = TestExecuteContext {
-        run_id: force_or_new_run_id(),
-        version_env_vars: &version_env_vars,
-        profile_name: args::PROFILE,
-        double_spawn: &DoubleSpawnInfo::disabled(),
-        target_runner: &TargetRunner::new(&cargo, &platforms).map_err(|why| why.to_string())?,
+    let run_id = force_or_new_run_id();
+    let product = request
+        .case_recording
+        .as_ref()
+        .and_then(|root| recorded(folder, root, run_id, deadline));
+    let metadata = match &product {
+        Some(product) => product.prepared.metadata.clone(),
+        None => {
+            String::from_utf8(request.cargo.metadata(deadline)?).map_err(|why| why.to_string())?
+        }
     };
+    with_setup(folder, request, &metadata, run_id, |setup| {
+        execute(folder, request, groups, setup, product, deadline)
+    })
+}
+
+fn recorded(
+    folder: &Folder,
+    root: &Path,
+    run_id: ReportUuid,
+    until: Instant,
+) -> Option<Arc<producer::Product>> {
+    let cwd = std::env::current_dir().ok()?;
+    match producer::record(folder, root, &cwd, run_id, until) {
+        Ok(product) => Some(Arc::new(product)),
+        Err(why) => {
+            eprintln!("Rust producer evidence unavailable: {why}");
+            None
+        }
+    }
+}
+
+fn execute(
+    folder: &Folder,
+    request: &wire::Request,
+    groups: CaseGroups,
+    setup: Setup<'_>,
+    product: Option<Arc<producer::Product>>,
+    deadline: Instant,
+) -> Result<wire::Reply, String> {
     let managed = Managed::new(
         deadline,
         request.case_cap,
@@ -121,24 +135,30 @@ fn prepared(
         std::env::var(fastgate_queue::LEASE_ENV).ok(),
         groups,
     );
-    let binaries = match request.cargo.binaries(deadline) {
-        Ok(binaries) => binaries,
-        Err(reply) => return Ok(reply),
-    };
-    let binaries = BinaryList::from_messages(Cursor::new(binaries), &graph, platforms)
-        .map_err(|why| why.to_string())?;
     let (managed, listing_width) = resizable(managed, request)?;
-    let mut cases = list(
-        binaries,
-        &graph,
-        &profile,
-        &launch,
-        &filter,
-        &cargo,
-        listing_width,
-        &managed,
-    )?;
-    if let Some(root) = &request.artifact_root {
+    let retained = product
+        .is_none()
+        .then_some(request.artifact_root.as_ref())
+        .flatten();
+    let (mut cases, managed, collector) = if let Some(product) = product {
+        let cases = Build::from_messages(&product.prepared.messages, &setup)?
+            .replay(&setup, &product.prepared.inventory)?;
+        let root = request
+            .case_recording
+            .clone()
+            .ok_or("missing Rust producer root")?;
+        let (managed, collector) = Collector::attach(managed, root, product);
+        (cases, managed, collector)
+    } else {
+        let binaries = match request.cargo.binaries(deadline) {
+            Ok(binaries) => binaries,
+            Err(reply) => return Ok(reply),
+        };
+        let cases =
+            Build::from_messages(binaries, &setup)?.list(&setup, listing_width, &managed)?;
+        (cases, managed, None)
+    };
+    if let Some(root) = retained {
         let paths = cases
             .iter()
             .flat_map(|suite| {
@@ -169,23 +189,33 @@ fn prepared(
     });
     let history = case_order(folder);
     if request.capacity.is_some() {
-        verify_case_widths(&cases, &profile, listing_width)?;
+        verify_case_widths(&cases, setup.profile, listing_width)?;
     }
-    let runner = runner(&profile, &launch, &cases, request, managed.clone(), history)?;
+    let runner = runner(
+        setup.profile,
+        setup.launch,
+        &cases,
+        request,
+        managed.clone(),
+        history,
+    )?;
     // Reap orphans during execution, since a case can wait for a detached child to disappear.
     let _reaper = fastgate_process::process::reaper::Reaper::start()?;
-    Ok(results::run(runner, &profile, managed, selected, warning))
+    Ok(results::run(
+        runner,
+        setup.profile,
+        managed,
+        selected,
+        setup.warning,
+        collector.as_deref().map(|collector| (collector, folder)),
+    ))
 }
 
 fn resizable(managed: Managed, request: &wire::Request) -> Result<(Managed, usize), String> {
     let Some(plan) = request.capacity.clone() else {
         return Ok((managed, request.width));
     };
-    let width = u32::try_from(request.width).map_err(|_| "invalid gate worker width")?;
-    let (initial, maximum) = plan.limits(width)?;
-    if width != maximum {
-        return Err("the gate worker plan does not match the native scheduler's width".into());
-    }
+    let (maximum, initial) = width_plan(request)?;
     eprintln!("Rust case slots: {initial} reserved, up to {maximum} as gate lanes retire");
     let last = AtomicU32::new(initial);
     let managed = managed.with_case_capacity(initial, maximum, move || {
@@ -197,6 +227,18 @@ fn resizable(managed: Managed, request: &wire::Request) -> Result<(Managed, usiz
         Some(next)
     });
     Ok((managed, initial as usize))
+}
+
+fn width_plan(request: &wire::Request) -> Result<(u32, u32), String> {
+    let width = u32::try_from(request.width).map_err(|_| "invalid gate worker width")?;
+    if let Some(plan) = &request.capacity {
+        let (initial, maximum) = plan.limits(width)?;
+        if width != maximum {
+            return Err("the gate worker plan does not match the native scheduler's width".into());
+        }
+        return Ok((maximum, initial));
+    }
+    Ok((width, width))
 }
 
 fn case_order(folder: &Folder) -> HistoryOrder {
@@ -211,41 +253,6 @@ fn case_order(folder: &Folder) -> HistoryOrder {
         .into_iter()
         .map(|entry| (entry.case.0, (entry.last_failed, entry.p95)))
         .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn list<'a>(
-    binaries: BinaryList,
-    graph: &'a PackageGraph,
-    profile: &EvaluatableProfile<'_>,
-    launch: &TestExecuteContext<'_>,
-    filter: &TestFilter,
-    cargo: &CargoConfigs,
-    width: usize,
-    managed: &Managed,
-) -> Result<TestList<'a>, String> {
-    let binaries = Arc::new(binaries);
-    let map = PathMapper::noop();
-    let meta = binaries.rust_build_meta.map_paths(&map);
-    let artifacts = RustTestArtifact::from_binary_list(graph, binaries, &meta, &map, None)
-        .map_err(|why| why.to_string())?;
-    TestList::new(
-        launch,
-        artifacts,
-        meta,
-        filter,
-        None,
-        graph.workspace().root().to_owned(),
-        EnvironmentMap::new(cargo),
-        profile,
-        FilterBound::DefaultSet,
-        width,
-        managed,
-    )
-    .map_err(|why| match std::error::Error::source(&why) {
-        Some(detail) => format!("could not list native test cases: {why} ({detail})"),
-        None => format!("could not list native test cases: {why}"),
-    })
 }
 
 fn runner<'a>(
@@ -306,39 +313,4 @@ fn verify_case_widths(
         }
     }
     Ok(())
-}
-
-fn platforms(cargo: &CargoConfigs) -> Result<BuildPlatforms, String> {
-    let platforms = BuildPlatforms::new_with_no_target()
-        .map_err(|why| format!("could not find the host platform: {why}"))?;
-    if TargetTriple::find(cargo, None, &platforms.host.platform)
-        .map_err(|why| format!("could not discover Cargo's target platform: {why}"))?
-        .is_some()
-    {
-        return Err("the bundled runner requires a native Cargo build without build.target".into());
-    }
-    Ok(platforms)
-}
-
-fn test_filter(
-    request: &wire::Request,
-    parse: &ParseContext<'_>,
-    groups: &KnownGroups,
-) -> Result<TestFilter, String> {
-    use nextest_runner::test_filter::RunIgnored as Vendored;
-    let pattern = args::expression(request.config_filter.as_deref(), None);
-    let expression = Filterset::parse(pattern, parse, FiltersetKind::Test, groups)
-        .map_err(|why| format!("invalid nextest filterset: {why:?}"))?;
-    let ignored = match request.run_ignored {
-        RunIgnored::Default => Vendored::Default,
-        RunIgnored::Only => Vendored::Only,
-        RunIgnored::All => Vendored::All,
-    };
-    TestFilter::new(
-        NextestRunMode::Test,
-        ignored,
-        TestFilterPatterns::default(),
-        vec![expression],
-    )
-    .map_err(|why| why.to_string())
 }

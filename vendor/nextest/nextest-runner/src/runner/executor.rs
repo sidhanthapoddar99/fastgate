@@ -428,7 +428,12 @@ impl<'a> ExecutorContext<'a> {
         let leak = test.settings.leak_timeout();
         let captured = self
             .managed
-            .run(cmd.into_command(), cap, Some(leak.period))
+            .run_case(
+                test.test_instance.id().to_string(),
+                cmd.into_command(),
+                cap,
+                leak.period,
+            )
             .await;
         let (result, output) = match captured {
             Ok(output) => {
