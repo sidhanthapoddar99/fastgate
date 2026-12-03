@@ -1,5 +1,6 @@
 //! `config show` names the source of every value, and what each value overrides.
 
+use crate::common::every_key_position;
 use fastgate_config::show::{effective, set_values};
 use fastgate_config::{Find, FlagValue, LoadOptions, Source, load};
 use std::collections::BTreeMap;
@@ -27,7 +28,11 @@ fn every_value_set_in_the_sample_names_its_file_and_line() {
         .find(|r| r.key == "rule[2].except[0]")
         .expect("row");
     assert_eq!(except.value, serde_json::json!("apps/**"));
-    assert_eq!(except.source.to_string(), "fastgate.toml:27:11");
+    let (line, column) = every_key_position(r#"except = ["apps/**"]"#, r#""apps/**""#);
+    assert_eq!(
+        except.source.to_string(),
+        format!("fastgate.toml:{line}:{column}")
+    );
 }
 
 #[test]
@@ -55,7 +60,11 @@ fn the_effective_view_adds_defaults_and_inherited_values() {
     // Not set: taken from defaults.tier, with that key's source.
     let tier = get("target.agent-protocol.tier");
     assert_eq!(tier.from_key.as_deref(), Some("defaults.tier"));
-    assert_eq!(tier.source.to_string(), "fastgate.toml:10:8");
+    let (line, column) = every_key_position(r#"tier = "fast""#, r#""fast""#);
+    assert_eq!(
+        tier.source.to_string(),
+        format!("fastgate.toml:{line}:{column}")
+    );
     // Every key of every target appears, set or not.
     for key in [
         "rung",

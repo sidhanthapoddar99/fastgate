@@ -10,6 +10,24 @@ use std::time::Duration;
 
 pub const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
+/// The source position of a token within a unique excerpt of the every-key sample.
+pub fn every_key_position(excerpt: &str, token: &str) -> (u32, u32) {
+    let sample = include_str!("../fixtures/every-key/fastgate.toml");
+    let mut matches = sample.match_indices(excerpt);
+    let (start, _) = matches.next().expect("excerpt is in the every-key sample");
+    assert!(
+        matches.next().is_none(),
+        "ambiguous sample excerpt: {excerpt}"
+    );
+    let before = &sample[..start + excerpt.find(token).expect("token is in the excerpt")];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().expect("prefix").chars().count() + 1;
+    (
+        line.try_into().expect("line"),
+        column.try_into().expect("column"),
+    )
+}
+
 pub fn write(dir: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = dir.join(name);

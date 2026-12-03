@@ -1,6 +1,7 @@
 //! Loading whole project configs from disk: finding the file, the model it builds, and the
 //! file, line and key of every fault.
 
+use crate::common::every_key_position;
 use fastgate_config::{Find, LoadOptions, Loaded, RunKind};
 use fastgate_diag::Diagnostic;
 use fastgate_select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
@@ -370,9 +371,17 @@ fn explicit_rules_come_in_file_order_then_one_rule_per_owns() {
 fn every_rule_and_pattern_knows_its_place() {
     let m = sample().model;
     let first = &m.rules[0];
+    let path = r#""apps/packages/agent-protocol/README.md""#;
+    let rule = format!("[[rule]]\npaths = [{path}]");
     assert_eq!(first.source.file, Path::new("fastgate.toml"));
-    assert_eq!(first.source.line, Some(17));
-    assert_eq!(first.paths[0].source.line, Some(18));
+    assert_eq!(
+        first.source.line,
+        Some(every_key_position(&rule, "[[rule]]").0)
+    );
+    assert_eq!(
+        first.paths[0].source.line,
+        Some(every_key_position(path, path).0)
+    );
     assert_eq!(
         first.paths[0].source.key.as_deref(),
         Some("rule[0].paths[0]")
@@ -381,7 +390,11 @@ fn every_rule_and_pattern_knows_its_place() {
         m.rules[5].source.key.as_deref(),
         Some("target.platform-api.owns")
     );
-    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(51));
+    let read = r#""apps/packages/web-shared/api/fixtures/project-events.json""#;
+    assert_eq!(
+        m.targets["platform-api"].reads[0].source.line,
+        Some(every_key_position(read, read).0)
+    );
 }
 
 fn names(list: &[Name]) -> Vec<&str> {
