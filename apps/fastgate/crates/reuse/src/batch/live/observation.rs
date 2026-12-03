@@ -1,0 +1,309 @@
+//! A live answer and the stamp or lookup result that pass B must repeat.
+
+mod access;
+
+use access::AccessProof;
+use fastgate_answer::{Coarse, Kind, NoLease, Refused, Root, Stamp};
+use fastgate_tree::{Answer, Ask, Digest, Kind as TreeKind, Listing, Meta, Name, Object};
+use rustix::io::Errno;
+use std::fmt;
+use std::path::Path;
+
+pub(super) type Stat = Result<Stamp, Refused>;
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::batch) enum Failure {
+    Root,
+    Moved,
+    Refused(Refused),
+    BadListing,
+    MissingDetail,
+    UnsupportedRead,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Root => f.write_str("the root could not be pinned or is a different checkout"),
+            Self::Moved => f.write_str("the object changed between the two passes"),
+            Self::Refused(why) => why.fmt(f),
+            Self::BadListing => f.write_str("the listing has an invalid name or unknown kind"),
+            Self::MissingDetail => f.write_str("the collected answer lacks a requested field"),
+            Self::UnsupportedRead => {
+                f.write_str("the read target is neither a regular file nor the null device")
+            }
+        }
+    }
+}
+
+impl From<Refused> for Failure {
+    fn from(why: Refused) -> Self {
+        Self::Refused(why)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Presence {
+    Present(Stamp),
+    Absent,
+    Denied(Errno),
+}
+
+impl Presence {
+    fn collect(stat: Stat) -> Result<Self, Failure> {
+        match stat {
+            Ok(stamp) => Ok(Self::Present(stamp)),
+            Err(Refused::Errno(Errno::NOENT)) => Ok(Self::Absent),
+            Err(Refused::Errno(errno @ (Errno::ACCESS | Errno::NOTDIR | Errno::NAMETOOLONG))) => {
+                Ok(Self::Denied(errno))
+            }
+            Err(why) => Err(why.into()),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(in crate::batch) struct Observation {
+    presence: Presence,
+    mount_strict: bool,
+    details: Details,
+}
+
+#[derive(Debug, Default)]
+struct Details {
+    file: Option<Result<FileData, Failure>>,
+    exec: Option<Result<u16, Failure>>,
+    link: Option<Vec<u8>>,
+    listing: Option<Result<Listing, Failure>>,
+    null: Option<Result<(), Failure>>,
+    access: AccessProof,
+}
+
+#[derive(Debug)]
+struct FileData {
+    digest: Digest,
+    lease_reason: Option<&'static str>,
+}
+
+impl Observation {
+    pub fn read(
+        root: &Root,
+        path: &Path,
+        ask: Ask,
+        stat: Stat,
+        sampled: Coarse,
+    ) -> Result<Self, Failure> {
+        let presence = Presence::collect(stat)?;
+        let mut details = match presence {
+            Presence::Present(stamp) => Details::read(root, path, ask, &stamp, sampled)?,
+            Presence::Absent | Presence::Denied(_) => Details::default(),
+        };
+        if let Presence::Present(stamp) = presence {
+            details.access.check(root, path, ask, &stamp);
+        }
+        let mount_strict = root.file_system().operational_reason().is_none();
+        Ok(Self {
+            presence,
+            mount_strict,
+            details,
+        })
+    }
+
+    pub fn confirm(
+        &mut self,
+        root: &Root,
+        path: &Path,
+        ask: Ask,
+        stat: Stat,
+    ) -> Result<(), Failure> {
+        if self.presence != Presence::collect(stat)? {
+            return Err(Failure::Moved);
+        }
+        if let Presence::Present(stamp) = self.presence {
+            self.details.access.check(root, path, ask, &stamp);
+        }
+        Ok(())
+    }
+
+    pub fn answer(&self, ask: Ask) -> Result<Answer, Failure> {
+        match self.presence {
+            Presence::Present(stamp) => self.details.answer(ask, &stamp),
+            Presence::Absent => Ok(Answer::Absent),
+            Presence::Denied(errno) => {
+                Answer::denied(errno.raw_os_error()).map_err(|_| Failure::MissingDetail)
+            }
+        }
+    }
+
+    pub fn operational_mount(&self) -> bool {
+        !self.mount_strict
+    }
+
+    pub fn no_lease(&self, ask: Ask) -> bool {
+        wants_metadata(ask)
+            && matches!(&self.details.file, Some(Ok(file)) if file.lease_reason.is_some())
+    }
+}
+
+impl Details {
+    fn read(
+        root: &Root,
+        path: &Path,
+        ask: Ask,
+        stamp: &Stamp,
+        sampled: Coarse,
+    ) -> Result<Self, Failure> {
+        if !stamp.settled(sampled) {
+            return Err(Refused::Unsettled.into());
+        }
+        let mut details = Self::default();
+        match stamp.kind() {
+            Kind::File if wants_metadata(ask) => details.read_file(root, path, ask, stamp),
+            Kind::Link => {
+                let (seen, bytes) = root.link(path)?;
+                same(stamp, &seen)?;
+                details.link = Some(bytes);
+            }
+            Kind::Directory if ask.contains(Ask::LIST) => {
+                details.listing = Some(list(root, path, stamp));
+            }
+            Kind::CharDevice | Kind::BlockDevice | Kind::Fifo | Kind::Socket
+                if wants_contents(ask) =>
+            {
+                let checked = if root.path().join(path) == Path::new("/dev/null") {
+                    root.is_null_device(path, *stamp).map_err(Failure::from)
+                } else {
+                    Ok(false)
+                };
+                details.null = Some(checked.and_then(|ok| {
+                    if ok {
+                        Ok(())
+                    } else {
+                        Err(Failure::UnsupportedRead)
+                    }
+                }));
+            }
+            _ => {}
+        }
+        Ok(details)
+    }
+
+    fn read_file(&mut self, root: &Root, path: &Path, ask: Ask, stamp: &Stamp) {
+        if ask.contains(Ask::EXEC) {
+            let exec = root
+                .read_exec(path, &NoLease)
+                .map_err(Failure::from)
+                .and_then(|read| {
+                    same(stamp, read.stamp())?;
+                    Ok(read)
+                });
+            self.exec = Some(exec.and_then(|read| {
+                read.exec_bits()
+                    .map(|bits| bits as u16)
+                    .ok_or(Failure::MissingDetail)
+            }));
+            if let Ok(read) = exec {
+                self.file = Some(Ok(file_data(&read)));
+                return;
+            }
+        }
+        self.file = Some(
+            root.read(path, &NoLease)
+                .map_err(Failure::from)
+                .and_then(|read| {
+                    same(stamp, read.stamp())?;
+                    Ok(file_data(&read))
+                }),
+        );
+    }
+
+    fn answer(&self, ask: Ask, stamp: &Stamp) -> Result<Answer, Failure> {
+        self.access.require(ask, stamp.kind())?;
+        let mut object = Object::new(kind(stamp.kind()));
+        if wants_contents(ask)
+            && matches!(
+                stamp.kind(),
+                Kind::CharDevice | Kind::BlockDevice | Kind::Fifo | Kind::Socket
+            )
+        {
+            needed(&self.null)?;
+        }
+        if wants_metadata(ask) {
+            object.meta = Some(Meta {
+                mode: stamp.mode() as u16,
+                uid: stamp.uid(),
+                gid: stamp.gid(),
+            });
+            if stamp.kind() == Kind::File {
+                object.content = Some(needed(&self.file)?.digest);
+            }
+        }
+        if ask.contains(Ask::EXEC) && stamp.kind() == Kind::File {
+            object.exec = Some(*needed(&self.exec)?);
+        }
+        if ask.contains(Ask::LIST) && stamp.kind() == Kind::Directory {
+            object.listing = Some(needed(&self.listing)?.clone());
+        }
+        object.link.clone_from(&self.link);
+        Ok(Answer::present(object))
+    }
+}
+
+fn file_data(read: &fastgate_answer::GuardedRead) -> FileData {
+    FileData {
+        digest: Digest(*read.digest()),
+        lease_reason: read.lease().operational_reason(),
+    }
+}
+
+fn needed<T>(field: &Option<Result<T, Failure>>) -> Result<&T, Failure> {
+    field
+        .as_ref()
+        .ok_or(Failure::MissingDetail)?
+        .as_ref()
+        .map_err(|why| *why)
+}
+
+fn same(expected: &Stamp, seen: &Stamp) -> Result<(), Failure> {
+    if seen == expected {
+        Ok(())
+    } else {
+        Err(Failure::Moved)
+    }
+}
+
+fn wants_metadata(ask: Ask) -> bool {
+    ask.intersects(Ask::STAT | Ask::READ | Ask::EXEC)
+}
+
+fn wants_contents(ask: Ask) -> bool {
+    ask.intersects(Ask::READ | Ask::EXEC)
+}
+
+fn list(root: &Root, path: &Path, expected: &Stamp) -> Result<Listing, Failure> {
+    let current = root.list(path)?;
+    same(expected, current.stamp())?;
+    let entries = current
+        .portable()
+        .into_iter()
+        .map(|(name, ty)| {
+            Ok((
+                Name::new(name).map_err(|_| Failure::BadListing)?,
+                kind(ty.ok_or(Failure::BadListing)?),
+            ))
+        })
+        .collect::<Result<_, Failure>>()?;
+    Listing::new(entries).map_err(|_| Failure::BadListing)
+}
+
+fn kind(kind: Kind) -> TreeKind {
+    match kind {
+        Kind::File => TreeKind::Regular,
+        Kind::Directory => TreeKind::Directory,
+        Kind::Link => TreeKind::Symlink,
+        Kind::Fifo => TreeKind::Fifo,
+        Kind::Socket => TreeKind::Socket,
+        Kind::CharDevice => TreeKind::CharDevice,
+        Kind::BlockDevice => TreeKind::BlockDevice,
+    }
+}

@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "fastgate"
-version = "0.1.135"
+version = "0.1.136"
 dependencies = [
  "clap",
  "fastgate-answer",
@@ -916,10 +916,12 @@ dependencies = [
  "fastgate-answer",
  "fastgate-diag",
  "fastgate-home",
+ "fastgate-observe",
  "fastgate-passes",
  "fastgate-segment",
  "fastgate-tree",
  "fastgate-walk",
+ "rustix",
  "tempfile",
 ]
 

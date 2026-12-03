@@ -7,38 +7,24 @@
 //! run, then a credited publication or a refusal, then the end mark, and a new seal only after a
 //! run. Whether to sample a hit stays with the caller.
 
-// Each dependency the crate declares but no code calls yet is held here, so Cargo's
-// unused-dependency lint stays quiet. Remove a line once code uses the crate.
-use fastgate_answer as _;
-use fastgate_diag as _;
-use fastgate_home as _;
-use fastgate_passes as _;
-use fastgate_segment as _;
-use fastgate_tree as _;
-use fastgate_walk as _;
+mod attempt;
+mod batch;
+mod candidates;
+mod seal;
+mod signer;
 
-#[cfg(test)]
-mod tests {
-    use fastgate_home::{CaseKeys, Home, Located, Source};
-    use std::path::Path;
+pub use attempt::{
+    Attempt, Completed, Disposition, Finished, Outcome, PassDetails, Verdict, Writer,
+};
+pub use batch::{Batch, BatchTiming, Hit, Lookup, Miss, Unit, validate_batch};
+pub use signer::{TreeSigner, open_store};
 
-    /// The key that signs a pass is the home's own, and a fault reading it is the home's error,
-    /// which this crate passes on as its own.
-    fn keys(home: &Path) -> fastgate_diag::Result<CaseKeys> {
-        Home::open(&Located {
-            path: home.to_path_buf(),
-            source: Source::Variable,
-        })?
-        .case_keys()
-    }
+use fastgate_passes::Checkout;
+use fastgate_tree::Facts;
 
-    #[test]
-    fn a_pass_signed_in_one_home_is_never_valid_in_another() {
-        let place = tempfile::tempdir().expect("place");
-        let (one, other) = (place.path().join("one"), place.path().join("other"));
-        let digest = [7; 32];
-        let first = keys(&one).expect("case key").for_result(&digest);
-        assert_eq!(keys(&one).expect("case key").for_result(&digest), first);
-        assert_ne!(keys(&other).expect("case key").for_result(&digest), first);
-    }
+/// Adds a checkout's identity to X when artifact evidence is local to that checkout.
+fn checkout_facts(facts: &Facts, checkout: &Checkout) -> fastgate_tree::Result<Facts> {
+    let mut bound = facts.clone();
+    bound.insert("fastgate.checkout-binding", &checkout.identity())?;
+    Ok(bound)
 }
