@@ -2,6 +2,7 @@
 
 mod access;
 mod device;
+mod filesystem_kind;
 mod label;
 mod mounts;
 mod parents;

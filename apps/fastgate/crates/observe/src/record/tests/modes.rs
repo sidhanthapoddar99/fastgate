@@ -102,6 +102,8 @@ fn the_narrow_filter_leaves_out_reads_and_keeps_fchdir() {
         "%network",
         "%ipc",
         "fchdir",
+        "?fstatfs",
+        "?fstatfs64",
         "getdents64",
         "pipe2",
         "mq_open",

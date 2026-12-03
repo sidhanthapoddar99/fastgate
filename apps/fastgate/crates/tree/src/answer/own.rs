@@ -2,7 +2,8 @@
 //!
 //! `absent` and `denied` carry no object. A present object is its kind, then each field its
 //! question asks for, each under its own tag: `meta` (mode, owner, group), `content`, `exec`,
-//! `link`, `names` (the listing's digest) and, under the raw projection only, `raw`. A symbolic
+//! `link`, `names` (the listing's digest), `filesystem-kind`, and, under the raw projection
+//! only, `raw`. A symbolic
 //! link always holds its target, whatever was asked, because a link the walk recorded without LINK
 //! would otherwise keep its X when it is pointed somewhere else.
 
@@ -50,6 +51,11 @@ fn check(object: &Object, ask: Ask, raw: bool) -> Result<(), &'static str> {
     )?;
     fits(object.link.is_some(), wants_link, "link target")?;
     fits(object.listing.is_some(), wants_listing, "listing")?;
+    fits(
+        object.filesystem_kind.is_some(),
+        ask.contains(Ask::FILESYSTEM_KIND),
+        "filesystem kind",
+    )?;
     if !ask
         .accesses()
         .eq(object.access.entries().map(|(mode, _)| mode))
@@ -106,6 +112,11 @@ fn object_digest(object: &Object, raw: bool) -> Digest {
     }
     if let Some(listing) = &object.listing {
         hash.field(b"names").digest(&listing.digest(raw));
+    }
+    if let Some(filesystem) = object.filesystem_kind {
+        hash.field(b"filesystem-kind")
+            .u64(filesystem.magic)
+            .u64(filesystem.flags);
     }
     for (mode, errno) in object.access.entries() {
         hash.field(b"access").u8(mode.bits()).u32(errno.into());

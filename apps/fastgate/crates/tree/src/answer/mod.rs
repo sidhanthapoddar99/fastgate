@@ -124,6 +124,13 @@ pub struct Meta {
     pub gid: u32,
 }
 
+/// The filesystem type and flags returned by a filesystem-kind question.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FileSystemKind {
+    pub magic: u64,
+    pub flags: u64,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Time {
     pub sec: i64,
@@ -154,6 +161,7 @@ pub struct RawMeta {
 ///   no set-id bit;
 /// - `link`, the raw target, whenever the object is a symbolic link, whatever was asked of it;
 /// - `listing` when a directory was listed;
+/// - `filesystem_kind` when the filesystem type and mount flags were asked for;
 /// - `raw` for the raw projection, which refuses a present object without it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Object {
@@ -163,6 +171,7 @@ pub struct Object {
     pub exec: Option<u16>,
     pub link: Option<Vec<u8>>,
     pub listing: Option<Listing>,
+    pub filesystem_kind: Option<FileSystemKind>,
     pub raw: Option<RawMeta>,
     pub access: AccessAnswers,
 }
@@ -176,6 +185,7 @@ impl Object {
             exec: None,
             link: None,
             listing: None,
+            filesystem_kind: None,
             raw: None,
             access: AccessAnswers::default(),
         }

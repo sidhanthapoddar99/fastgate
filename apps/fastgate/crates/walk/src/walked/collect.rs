@@ -219,6 +219,7 @@ fn combine(held: &mut Seen, seen: Seen) -> Option<()> {
         (Seen::Present(held), Seen::Present(new)) if held.stamp == new.stamp => {
             extend(&mut held.link, new.link)?;
             extend(&mut held.listing, new.listing)?;
+            extend(&mut held.filesystem_kind, new.filesystem_kind)?;
             held.access.merge(&new.access)
         }
         (Seen::HostPseudo(held), Seen::HostPseudo(new)) => host(held, new),

@@ -61,7 +61,7 @@ fn both_with_limit(
         cores: 1,
         limit,
         checker_arg: None,
-        cargo_bookkeeping: false,
+        cargo: None,
         target: Target {
             unit: "unit",
             root: dir,

@@ -4,6 +4,8 @@ use crate::cargo::NAMES;
 use std::fs;
 use std::os::unix::fs::symlink;
 
+mod filesystem;
+
 struct Setup {
     _directory: tempfile::TempDir,
     home: PathBuf,

@@ -46,8 +46,10 @@ impl Ask {
     pub const ENTER: Self = Self(1 << 5);
     /// Enumerated a directory. Answered by the digest of every name and type, sorted.
     pub const LIST: Self = Self(1 << 6);
+    /// Read the filesystem type and mount flags of a named object.
+    pub const FILESYSTEM_KIND: Self = Self(1 << 7);
 
-    const KNOWN: u16 = 0x7f7f;
+    const KNOWN: u16 = 0x7fff;
 
     /// A permission probe does not open or execute the checked object. Each mask has its own
     /// bit so a conjunction cannot be confused with separately observed permissions.
@@ -127,8 +129,17 @@ impl BitOrAssign for Ask {
 
 impl fmt::Debug for Ask {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const NAMES: [&str; 7] = ["EXISTS", "STAT", "READ", "EXEC", "LINK", "ENTER", "LIST"];
-        let mut set: Vec<_> = (0..7)
+        const NAMES: [&str; 8] = [
+            "EXISTS",
+            "STAT",
+            "READ",
+            "EXEC",
+            "LINK",
+            "ENTER",
+            "LIST",
+            "FILESYSTEM_KIND",
+        ];
+        let mut set: Vec<_> = (0..NAMES.len())
             .filter(|bit| self.0 & (1 << bit) != 0)
             .map(|bit| NAMES[bit].to_owned())
             .collect();

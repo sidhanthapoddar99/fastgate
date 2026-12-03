@@ -151,3 +151,77 @@ fn a_dev_link_into_a_processs_own_descriptors_is_placed_like_its_proc_link() {
         );
     }
 }
+
+#[test]
+fn a_child_can_reopen_the_inherited_jobserver_pipe_without_a_file_input() {
+    let questions = asked(concat!(
+        "1 pipe2([3<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n",
+        "1 vfork() = 2\n",
+        "2 execve(\"/usr/bin/rustc\", [\"rustc\"], 0x0) = 0\n",
+        "2 openat(AT_FDCWD</p>, \"/dev/fd/3\", O_RDONLY|O_CLOEXEC) = 7<pipe:[17]>\n",
+        "2 openat(AT_FDCWD</p>, \"/dev/fd/5\", O_WRONLY|O_CLOEXEC) = 8<pipe:[17]>\n",
+        "2 openat(AT_FDCWD</p>, \"input.rs\", O_RDONLY|O_CLOEXEC) = 9</p/input.rs>\n",
+        "2 +++ exited with 0 +++\n",
+    ));
+    let opens: Vec<_> = questions.iter().filter(|q| q.act == Act::Open).collect();
+    assert_eq!(opens.len(), 1, "{questions:?}");
+    assert_eq!(opens[0].path, Path::new("input.rs"));
+    let aliases: Vec<_> = questions
+        .iter()
+        .filter(|q| q.act == Act::ReadLink)
+        .collect();
+    assert_eq!(aliases.len(), 1, "{questions:?}");
+    let alias = aliases[0];
+    assert_eq!(
+        (&alias.base, alias.path.as_path()),
+        (&Base::Root, Path::new("/dev/fd"))
+    );
+    assert_eq!(alias.follow, Follow::NoFollow);
+    assert_eq!(alias.outcome, Outcome::Ok);
+}
+
+#[test]
+fn a_jobserver_reopen_still_requires_an_observed_pipe_and_the_callers_own_fd() {
+    for events in [
+        "1 openat(AT_FDCWD</p>, \"/dev/fd/3\", O_RDONLY|O_CLOEXEC) = 7<pipe:[17]>\n",
+        "1 pipe2([3<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n1 openat(AT_FDCWD</p>, \"/dev/fd/3\", O_RDONLY|O_CLOEXEC) = 7<pipe:[21]>\n",
+        "1 pipe2([3<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n1 openat(AT_FDCWD</p>, \"/dev/fd/3\", O_RDONLY|O_CLOEXEC) = 7<anon_inode:[eventfd]>\n",
+        "1 pipe2([3<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n1 openat(AT_FDCWD</p>, \"/dev/fd/3\", O_PATH|O_CLOEXEC) = 7<pipe:[17]>\n",
+        "1 pipe2([3<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n1 openat(AT_FDCWD</p>, \"/dev/fd/3\", O_RDWR|O_CLOEXEC) = 7<pipe:[17]>\n",
+        "1 pipe2([0<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n1 openat(AT_FDCWD</p>, \"/dev/stdin\", O_RDONLY|O_CLOEXEC) = 7<pipe:[17]>\n",
+    ] {
+        assert_eq!(
+            refusal(events),
+            unsupported("a /proc link the log cannot place"),
+        );
+    }
+    assert_eq!(
+        refusal(concat!(
+            "1 pipe2([3<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n",
+            "1 fork() = 2\n",
+            "2 openat(AT_FDCWD</p>, \"/proc/1/fd/3\", O_RDONLY|O_CLOEXEC) = 7<pipe:[17]>\n",
+            "2 +++ exited with 0 +++\n",
+        )),
+        unsupported("a path in the /proc directory of another process"),
+    );
+}
+
+#[test]
+fn a_direct_own_proc_pipe_does_not_ask_about_dev_fd() {
+    let questions = asked(concat!(
+        "1 pipe2([3<pipe:[17]>, 5<pipe:[17]>], 0) = 0\n",
+        "1 openat(AT_FDCWD</p>, \"/proc/self/fd/3\", O_RDONLY|O_CLOEXEC) = 7<pipe:[17]>\n",
+    ));
+    assert!(questions.is_empty(), "{questions:?}");
+}
+
+#[test]
+fn reopening_a_named_fifo_stays_a_path_question() {
+    let questions = asked(concat!(
+        "1 openat(AT_FDCWD</p>, \"control.fifo\", O_RDONLY|O_NONBLOCK) = 3</p/control.fifo>\n",
+        "1 openat(AT_FDCWD</p>, \"/dev/fd/3\", O_RDONLY|O_NONBLOCK) = 7</p/control.fifo>\n",
+    ));
+    assert_eq!(questions.len(), 2, "{questions:?}");
+    assert_eq!(questions[1].act, Act::Open);
+    assert_eq!(questions[1].path, Path::new("/p/control.fifo"));
+}

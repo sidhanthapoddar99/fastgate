@@ -8,6 +8,7 @@ use crate::result::InvocationExit;
 use crate::tool::{Argv, Exit, meaning, version_in};
 use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
+use std::path::Path;
 use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -16,7 +17,7 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 /// own unit, with its own log and the version it printed.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
     let words = version_words(unit);
-    let out = call_with(unit, ctx, &words, &[], None, None, Role::Probe)?;
+    let out = call_with(unit, ctx, &words, &[], Call::Probe)?;
 
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
@@ -59,20 +60,31 @@ pub fn call(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Output> {
-    call_with(unit, ctx, words, env, None, None, Role::Check)
+    call_with(unit, ctx, words, env, Call::Check)
+}
+
+/// The pinned Cargo check, with the workspace already determined by Cargo metadata.
+pub(super) fn cargo_check(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    words: &[String],
+    env: &[(String, String)],
+    workspace: &Path,
+) -> Result<Output> {
+    call_with(unit, ctx, words, env, Call::CargoCheck(workspace))
 }
 
 /// Metadata uses Cargo from the same pinned toolchain as the check.
 pub(super) fn cargo_metadata(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Output> {
-    call_with(
-        unit,
-        ctx,
-        words,
-        &[],
-        None,
-        Some(crate::Tool::Clippy),
-        Role::Check,
-    )
+    call_with(unit, ctx, words, &[], Call::CargoMetadata)
+}
+
+enum Call<'a> {
+    Probe,
+    Check,
+    Compiler(usize),
+    CargoCheck(&'a Path),
+    CargoMetadata,
 }
 
 fn call_with(
@@ -80,10 +92,15 @@ fn call_with(
     ctx: &Ctx<'_>,
     words: &[String],
     env: &[(String, String)],
-    checker_arg: Option<usize>,
-    program: Option<crate::Tool>,
-    role: Role,
+    call: Call<'_>,
 ) -> Result<Output> {
+    let (role, program, checker_arg, workspace) = match call {
+        Call::Probe => (Role::Probe, None, None, None),
+        Call::Check => (Role::Check, None, None, None),
+        Call::Compiler(arg) => (Role::Check, None, Some(arg), None),
+        Call::CargoCheck(workspace) => (Role::Check, None, None, Some(workspace)),
+        Call::CargoMetadata => (Role::Check, Some(crate::Tool::Clippy), None, None),
+    };
     let rust = unit
         .tool
         .rust()
@@ -97,10 +114,11 @@ fn call_with(
         cores: ctx.threads,
         limit: ctx.limit,
         checker_arg: checker_arg.map(|arg| arg + unit.launcher.len() + 1),
-        cargo_bookkeeping: unit.tool == crate::Tool::Clippy
+        cargo: (unit.tool == crate::Tool::Clippy
             && rust.is_some()
             && unit.launcher.is_empty()
-            && unit.executable.is_none(),
+            && unit.executable.is_none())
+        .then_some(process::CargoLaunch { workspace }),
         target: process::Target {
             unit: &unit.name,
             root: ctx.root,
@@ -202,7 +220,7 @@ pub(super) fn with_compiler_loan(
         .rposition(|word| word == "--checkers")
         .map(|option| option + 1)
         .ok_or_else(|| unreadable(unit, "has no compiler width argument"))?;
-    call_with(unit, ctx, words, env, Some(checker_arg), None, Role::Check)
+    call_with(unit, ctx, words, env, Call::Compiler(checker_arg))
 }
 
 pub(super) fn check_with_policy(

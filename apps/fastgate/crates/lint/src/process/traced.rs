@@ -48,7 +48,7 @@ pub(super) fn run(
     {
         return attempt.unrecorded(why);
     }
-    match Places::of(capture.command, target.root, capture.cargo_bookkeeping) {
+    match Places::of(capture.command, target.root, capture.cargo) {
         Ok(places) => attempt.traced(&places),
         Err(why) => attempt.unrecorded(why),
     }
@@ -229,7 +229,11 @@ struct Places {
 }
 
 impl Places {
-    fn of(command: &Command, root: &Path, cargo: bool) -> Result<Self, String> {
+    fn of(
+        command: &Command,
+        root: &Path,
+        cargo: Option<super::CargoLaunch<'_>>,
+    ) -> Result<Self, String> {
         let real = |path: &Path, what: &str| {
             path.canonicalize()
                 .map_err(|why| format!("could not resolve {what}: {why}"))
@@ -253,7 +257,10 @@ impl Places {
         )?;
         Ok(Self {
             root: real(root, "the checkout")?,
-            cargo: cargo.then(|| cargo_bookkeeping(command, &cwd)).flatten(),
+            cargo: cargo.and_then(|launch| {
+                cargo_bookkeeping(command, &cwd)
+                    .map(|proof| proof.with_filesystem_paths(launch.workspace, &scratch))
+            }),
             cwd,
             scratch,
         })

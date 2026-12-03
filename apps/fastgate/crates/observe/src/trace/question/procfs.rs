@@ -21,8 +21,8 @@
 
 mod own;
 
-use super::{Act, Base, Follow, Kernel, Question, cwd};
-use crate::trace::Parsed;
+use super::{Act, Base, Follow, Kernel, Outcome, Question, cwd};
+use crate::trace::{Parsed, calls};
 use std::path::{Component, Path, PathBuf};
 
 /// What a question becomes once its `/proc` links are followed.
@@ -37,6 +37,8 @@ pub(super) enum Mapped {
 
 const FOREIGN: &str = "a path in the /proc directory of another process";
 const UNPLACED: &str = "a /proc link the log cannot place";
+const DEV_FD: &str = "/dev/fd";
+const PROC_SELF_FD: &str = "/proc/self/fd";
 
 pub(super) fn map(trace: &mut Parsed, question: &mut Question) -> Mapped {
     let named = question.base.directory().join(&question.path);
@@ -76,7 +78,7 @@ fn through_dev(named: &Path, follow: Follow) -> Option<PathBuf> {
         return None;
     }
     let target = match link.to_str()? {
-        "fd" => "/proc/self/fd",
+        "fd" => PROC_SELF_FD,
         "stdin" => "/proc/self/fd/0",
         "stdout" => "/proc/self/fd/1",
         "stderr" => "/proc/self/fd/2",
@@ -166,11 +168,11 @@ fn entry(trace: &mut Parsed, question: &mut Question, pid: u32, tail: &[Componen
             Some(directory) => through(question, Base::Cwd(directory), Path::new(""), rest),
             None => Mapped::Refused(UNPLACED),
         },
-        (Some("exe"), []) => opened(question, false),
+        (Some("exe"), []) => opened(trace, question, false),
         (Some("fd"), [Component::Normal(number)])
             if number.to_str().and_then(process_number).is_some() =>
         {
-            opened(question, true)
+            opened(trace, question, true)
         }
         (Some("fd"), []) => Mapped::Kept,
         (Some("exe" | "fd" | "map_files" | "ns"), _) => Mapped::Refused(UNPLACED),
@@ -192,7 +194,7 @@ fn through(question: &mut Question, base: Base, start: &Path, rest: &[Component]
 
 /// A path that ends at a link to an open file: it names what the returned descriptor names.
 /// A file with no name left cannot be answered after the process tree retires.
-fn opened(question: &mut Question, descriptor: bool) -> Mapped {
+fn opened(trace: &mut Parsed, question: &mut Question, descriptor: bool) -> Mapped {
     if question.follow == Follow::NoFollow {
         return alias_reply(question);
     }
@@ -203,8 +205,56 @@ fn opened(question: &mut Question, descriptor: bool) -> Mapped {
             Mapped::Kept
         }
         Some(Kernel::Object(_)) if descriptor && question.flag("O_WRONLY") => Mapped::Nothing,
-        Some(Kernel::Object(_) | Kernel::Deleted(_)) | None => Mapped::Refused(UNPLACED),
+        Some(Kernel::Object(name)) if descriptor && reads_own_pipe(trace, question, name) => {
+            pipe_alias(trace, question)
+        }
+        Some(Kernel::Object(_) | Kernel::Deleted(_) | Kernel::FileSystem { .. }) | None => {
+            Mapped::Refused(UNPLACED)
+        }
     }
+}
+
+fn pipe_alias(trace: &mut Parsed, question: &Question) -> Mapped {
+    let spelled = super::target(question);
+    if !spelled.starts_with("/dev") {
+        return Mapped::Nothing;
+    }
+    let link = Path::new(DEV_FD);
+    // The trace refuses mount namespace changes. Bind the link on the shared namespace before
+    // leaving out the anonymous pipe itself. Do not assume the separate /dev/std* spellings.
+    if !spelled.starts_with(link)
+        || !std::fs::read_link(link).is_ok_and(|target| target.as_os_str() == PROC_SELF_FD)
+    {
+        return Mapped::Refused(UNPLACED);
+    }
+    let Some(asked) = trace.questions.as_mut() else {
+        return Mapped::Refused(UNPLACED);
+    };
+    asked.push(Question {
+        order: question.order,
+        pid: question.pid,
+        call: "readlink",
+        act: Act::ReadLink,
+        base: Base::Root,
+        path: link.to_owned(),
+        follow: Follow::NoFollow,
+        flags: String::new(),
+        outcome: Outcome::Ok,
+        kernel: None,
+    });
+    Mapped::Nothing
+}
+
+/// A pipe created in this trace may be inherited by a child and reopened for reading.
+fn reads_own_pipe(trace: &Parsed, question: &Question, name: &str) -> bool {
+    question.act == Act::Open
+        && question.outcome.is_ok()
+        && question.flag("O_RDONLY")
+        && question
+            .flags
+            .split('|')
+            .all(|flag| matches!(flag, "O_RDONLY" | "O_CLOEXEC" | "O_NONBLOCK"))
+        && calls::pipe_name(name).is_some_and(|id| trace.pipes.contains(&id))
 }
 
 fn alias_reply(question: &Question) -> Mapped {
