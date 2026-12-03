@@ -48,7 +48,7 @@ These bind every agent on every change.
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases, pinned through mise; `publish = false` for crates.io |
 | CI and releases | none yet; the `project-release` skill adds them |
-| Versioned parts | `fastgate`, the version in `apps/fastgate/Cargo.toml` `[workspace.package]` (`VERSION_PARTS` in `scripts/release/versions.sh`). Only the `cli` crate takes it; the 23 library crates keep version `0.0.0`, so a landing's raise recompiles one crate and the other programs keep their builds and cached results. Code that reports the product's version reads it in the `cli` crate |
+| Versioned parts | `fastgate`, the version in `apps/fastgate/Cargo.toml` `[workspace.package]` (`VERSION_PARTS` in `scripts/release/versions.sh`). Only the `cli` crate takes it; the 24 library crates keep version `0.0.0`, so a landing's raise recompiles one crate and the other programs keep their builds and cached results. Code that reports the product's version reads it in the `cli` crate |
 | Licence | MIT OR Apache-2.0: `LICENSE-MIT` and `LICENSE-APACHE` at the root, `license` in the workspace |
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
@@ -87,6 +87,7 @@ These bind every agent on every change.
 | `walk` | `fastgate-walk` | turns a recorded question log into a shape and credits its answers across the run |
 | `passes` | `fastgate-passes` | the shared pass store at `cache/<project>/tree/`: generations, segments, refusals, quarantines, pending marks, seals |
 | `reuse` | `fastgate-reuse` | the one reuse protocol for every unit kind: a hit at one instant and the attempt lifecycle |
+| `cut` | `fastgate-cut` | the pure per-test index and subset decision. It uses `segment` for the seal's case records and postings. The caller supplies the inventory, changed labels, marks, dirty-class lookup and hedge randomness. |
 
 The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
 

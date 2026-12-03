@@ -24,6 +24,7 @@ pub(crate) mod temp;
 mod worker;
 pub use ack::HandoffWait;
 pub use temp::{TempDirectories, TempUsage};
+mod timing;
 mod wait;
 mod watch;
 
@@ -31,6 +32,7 @@ use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use job::RetiredJob;
 pub use job_interrupt::InvocationInterrupt;
 pub use launcher::launcher;
+pub use timing::PayloadTiming;
 pub(crate) use watch::start_block;
 use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
@@ -145,6 +147,8 @@ pub enum Ended {
 pub struct Finished {
     pub ended: Ended,
     pub wall_ms: u64,
+    /// From payload authorization to observed exit. Older launchers do not report this.
+    pub payload_timing: Option<PayloadTiming>,
     /// What the run's slice measured; `None` without a slice of its own.
     pub measured: Option<Measured>,
     /// Processes still in the slice after the grace, which were stopped.
@@ -301,7 +305,7 @@ impl Lease {
         job_input: Option<&'gate str>,
     ) -> fastgate_diag::Result<Launch> {
         let wait = match wait {
-            StartWait::For(_) | StartWait::Until(_) => wait,
+            StartWait::For(_) | StartWait::Until(_) | StartWait::LiveUntil(_) => wait,
             StartWait::No | StartWait::Unlimited => StartWait::For(handoff::SPAWN_TIMEOUT),
         };
         self.launch_configured(
@@ -329,6 +333,13 @@ impl Lease {
             return Ok(Launch::Cancelled);
         }
         let wait = wait.begin()?;
+        if wait.live_cutoff().is_some() && !self.has_owned_scope() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "a live deadline requires an owned systemd scope",
+            )
+            .into());
+        }
         let wait = if binding.lane_gate.is_some() {
             wait.for_lane()?
         } else {

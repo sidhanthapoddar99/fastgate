@@ -370,11 +370,12 @@ fn a_redirected_capture_cannot_start_closed() {
         isolated: false,
         words: Vec::new(),
     };
+    let wall = std::cell::Cell::new(None);
     let result = session.run_with_gate(
         &command,
         launch,
         Duration::from_secs(15),
-        CaptureOutput::Redirected([Stdio::null(), Stdio::null()]),
+        CaptureOutput::Redirected([Stdio::null(), Stdio::null()], &wall),
         Gate::Standard(None),
     );
     assert!(

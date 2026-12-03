@@ -130,6 +130,11 @@ impl Lease {
         self.file.is_none()
     }
 
+    /// Whether starting this grant will create an owned scope.
+    pub fn has_owned_scope(&self) -> bool {
+        !self.is_inherited() && self.slice.is_some()
+    }
+
     /// A native case can request the lease it already holds. The caller still has to
     /// verify the nearest scoped grant and check the nested request's limits.
     pub(crate) fn case_shares_grant(&self) -> bool {
