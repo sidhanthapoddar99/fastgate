@@ -17,26 +17,47 @@ fg_queue_diagnostics() {
 
 # After the exact pin exits, or under the exclusive mode lock during recovery,
 # check the ledger and manager for any work still registered for this ID.
-fg_queue_no_launch() {
+# Returns 1 for an unreadable request, 2 for an unreadable or damaged queue,
+# 3 when the queue lists the run, 4 for an unreadable unit list and 5 when a
+# launch unit for the run is still loaded.
+fg_queue_no_live_work() {
   local session=$1 id=${1##*/} worktree binary key snapshot units
-  [[ ! -e $session/payload-start && ! -L $session/payload-start ]] || return 1
   fg_queue_file "$session/request" || return 1
   { IFS= read -r worktree && IFS= read -r binary; } < "$session/request" || return 1
   key=${binary%/binary}; key=${key##*/}
   [[ $worktree == /* && $binary == "$FG_QUEUE_STATE/pins/$key/binary" ]] || return 1
   (
     fg_queue_pin "$key" && cd -- "$worktree" && timeout 5s "$binary" queue --json
-  ) > "$session/settle-queue.json" || return 1
+  ) > "$session/settle-queue.json" || return 2
   snapshot="$session/settle-queue.json"
-  jq -e --arg id "$id" '
+  jq -e '
     .ok and (.queue | (.running | type) == "array" and
-      (.waiting | type) == "array" and .damaged == [] and
-      all(.running[], .waiting[]; .run != $id))
-  ' "$snapshot" >/dev/null || return 1
+      (.waiting | type) == "array" and .damaged == [])
+  ' "$snapshot" >/dev/null || return 2
+  jq -e --arg id "$id" '
+    all(.queue.running[], .queue.waiting[]; .run != $id)
+  ' "$snapshot" >/dev/null || return 3
   units=$(timeout 5s systemctl --user list-units --all --plain --no-pager --no-legend --type=scope,slice) ||
-    return 1
-  [[ $units != *"fast-gate launch $id+"* &&
-     ! -e $session/payload-start && ! -L $session/payload-start ]]
+    return 4
+  [[ $units != *"fast-gate launch $id+"* ]] || return 5
+}
+
+fg_queue_no_launch() {
+  local session=$1
+  [[ ! -e $session/payload-start && ! -L $session/payload-start ]] || return 1
+  fg_queue_no_live_work "$session" || return 1
+  [[ ! -e $session/payload-start && ! -L $session/payload-start ]]
+}
+
+# Sets the caller's rc from the pin's recorded exit, or keeps its default.
+# A recorded zero contradicts a missing verdict, because a pin that exits 0
+# has written its whole receipt first.
+fg_queue_read_pin_exit() {
+  local session=$1 id=${1##*/}
+  fg_queue_file "$session/pin-exit" || return 0
+  IFS= read -r rc < "$session/pin-exit" || fg_queue_unavailable "run $id has an incomplete pin exit record"
+  [[ $rc =~ ^[1-9][0-9]{0,2}$ ]] && (( rc <= 255 )) ||
+    fg_queue_unavailable "run $id has a contradictory pin exit record"
 }
 
 fg_queue_never_launched() {
@@ -131,24 +152,56 @@ fg_queue_receipt() {
   exit "$rc"
 }
 
+# A launched run whose wrapper died before writing its receipt, for example
+# after an OOM kill, has no verdict to settle and cannot prove it never
+# launched. Settle holds the exclusive mode lock, and every wrapper holds the
+# shared mode lock until it settles, with its pin inheriting that lock, so no
+# wrapper or pin of the run is alive. Every payload process runs inside the
+# run's launch unit, so the manager check covers the payload. A process scan
+# by command line is not used: the settle command itself carries the same ID,
+# and a payload that rewrote its arguments would escape the scan.
+fg_queue_retired() {
+  local session=$1 id=${1##*/} receipt="$1/exec.json" rc=3 why
+  if [[ -e $receipt || -L $receipt ]]; then
+    fg_queue_file "$receipt" || fg_queue_unavailable "run $id has an untrusted queue receipt"
+    if jq -e '.exit_code | type == "number"' "$receipt" >/dev/null 2>&1; then
+      fg_queue_unavailable "run $id has a terminal verdict. Use settle $id"
+    fi
+  fi
+  fg_queue_read_pin_exit "$session"
+  fg_queue_diagnostics "$receipt"
+  fg_queue_no_live_work "$session" || {
+    case $? in
+      1) why="its registration request could not be read" ;;
+      2) why="the pinned queue could not be read or reports damaged entries" ;;
+      3) why="the queue still lists it" ;;
+      4) why="the user manager's units could not be listed" ;;
+      *) why="its launch unit is still loaded" ;;
+    esac
+    fg_queue_unavailable "could not prove run $id retired: $why. Keep its registration until retirement is proved"
+  }
+  printf '3\n' > "$session/retired"
+  fg_queue_archive "$session"
+  say "· gate queue: run $id retired without a verdict; nothing from it is still running" >&2
+  exit 3
+}
+
 fg_queue_settle() {
-  local no_launch=0 session rc
-  if [[ ${1:-} == --not-launched ]]; then no_launch=1; shift; fi
+  local mode="" session rc
+  case ${1:-} in --not-launched|--retired) mode=$1; shift ;; esac
   [[ $# == 1 && $1 =~ ^ctl-[a-zA-Z0-9]{8}$ ]] ||
     fg_queue_unavailable "settle needs one exact gate queue run ID"
   session="$FG_QUEUE_STATE/pending/$1"
   fg_queue_private_dir "$session" || fg_queue_unavailable "no owned registration for $1"
-  if (( no_launch )); then
-    rc=3
-    if fg_queue_file "$session/pin-exit"; then
-      IFS= read -r rc < "$session/pin-exit" || fg_queue_unavailable "run $1 has an incomplete pin exit record"
-      [[ $rc =~ ^[1-9][0-9]{0,2}$ ]] && (( rc <= 255 )) ||
-        fg_queue_unavailable "run $1 has a contradictory pin exit record"
-    fi
-    fg_queue_never_launched "$session" "$rc"
-  fi
+  case $mode in
+    --not-launched)
+      rc=3
+      fg_queue_read_pin_exit "$session"
+      fg_queue_never_launched "$session" "$rc" ;;
+    --retired) fg_queue_retired "$session" ;;
+  esac
   fg_queue_file "$session/exec.json" || fg_queue_unavailable "run $1 has no owned terminal receipt to settle"
   rc=$(jq -er '.exit_code | select(type == "number" and . >= 0 and . <= 255 and floor == .)' "$session/exec.json") ||
-    fg_queue_unavailable "run $1 has no terminal verdict. Use settle --not-launched $1 to check that it never started"
+    fg_queue_unavailable "run $1 has no terminal verdict. Use settle --not-launched $1 to check that it never started, or settle --retired $1 when it started"
   fg_queue_receipt "$session" "$rc"
 }

@@ -13,7 +13,7 @@ usage() { print_help "gate-queue" "run heavy work under the local pin or the leg
   gate-queue pin LANDED_COMMIT
   gate-queue activate PIN THREADS MEMORY_MIB
   gate-queue deactivate
-  gate-queue settle [--not-launched] RUN
+  gate-queue settle [--not-launched|--retired] RUN
   gate-queue status' \
   "run     use the active installed pin. With no activation, use the legacy lock and lid.
 legacy  explicitly run once under the old lock and lid after checking other heavy work is retired.
@@ -24,6 +24,8 @@ activate    the lead enables a staged pin after the guards and pending-run check
 deactivate  pause new queued runs and wait for admitted work to settle before returning to legacy.
 settle  archive the exact run after verifying its terminal receipt. For an incomplete receipt,
         use --not-launched to check the payload marker, queue snapshot and systemd units for that ID.
+        For a run that launched but left no verdict, --retired checks the queue snapshot and
+        systemd units, archives it as could-not-run and exits 3.
 status  print the current route and any unresolved run IDs." \
   "Workers in a verified enclosing scope reuse it. A red run, interrupt, or unresolved launch never replays automatically."; }
 
