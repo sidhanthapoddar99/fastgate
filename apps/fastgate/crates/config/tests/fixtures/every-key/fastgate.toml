@@ -11,6 +11,7 @@ id = "sample"
 include = []
 deterministic-apart-from-traced-inputs = true
 result-cache-clock-ttl = "5m"
+show-insights = true
 
 [defaults]
 tier = "fast"

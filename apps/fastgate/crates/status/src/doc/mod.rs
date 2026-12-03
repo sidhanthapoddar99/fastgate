@@ -3,6 +3,7 @@
 //! part or a number that could not be read says so, never 0 or idle.
 
 mod history;
+mod insights;
 mod machine;
 mod project;
 mod queue;
@@ -10,6 +11,7 @@ mod queue;
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };
+pub use insights::{InsightProject, ProjectInsights};
 pub use machine::{Capability, Machine, Point, Pressure, Remote, Share, ShareRow, Switch};
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
@@ -44,6 +46,9 @@ pub struct Status {
     pub history: Part<History>,
     pub timings: Part<Timings>,
     pub analytics: Part<Analytics>,
+    /// Older status documents have no insight part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insights: Option<Part<ProjectInsights>>,
     pub config: Part<ConfigView>,
     /// What fastgate can use on this machine, and the command that turns each on.
     pub capabilities: Vec<Capability>,

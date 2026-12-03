@@ -1008,8 +1008,17 @@ impl Leaf {
                     Ok(packet)
                 });
                 let measured = fastgate_queue::history::MeasuredRun::exited(receipt);
+                let sample = fastgate_status::insights::MemorySample::from_finished(
+                    self.part.as_deref().unwrap_or(&self.target),
+                    fastgate_status::insights::UnitKind::Test,
+                    self.grant_memory,
+                    receipt,
+                );
                 let job = self.retired.finish(reports::verdict(&packet))?;
-                let packet = packet?;
+                let mut packet = packet?;
+                if let Some((timing, _)) = &mut packet.timing {
+                    timing.memory = sample;
+                }
                 packet.observe(ctx);
                 super::record_verified(self.history, self.whole_command, measured, &job, &packet);
                 return Ok(Settled::Judged(Box::new(packet)));

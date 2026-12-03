@@ -5,6 +5,8 @@
 //! run. The frame's own documents (a parser error, a bare `fastgate`, a crash, `--version`) are
 //! checked against the envelope and the version schema.
 
+mod insights;
+
 use crate::common;
 use crate::common::{Sample, code, split};
 use serde_json::Value;
@@ -562,6 +564,7 @@ fn a_status_document_says_why_each_part_is_missing() {
         "history",
         "timings",
         "analytics",
+        "insights",
         "config",
     ] {
         let state = status[part]["state"].as_str().expect("a state");
@@ -580,6 +583,7 @@ fn a_status_document_says_why_each_part_is_missing() {
         status["history"]["state"], "none",
         "a fresh home has no runs"
     );
+    assert_eq!(status["insights"]["state"], "none");
     assert_eq!(
         status["analytics"]["builds"]["state"], "none",
         "build folders are measured only with --disk"

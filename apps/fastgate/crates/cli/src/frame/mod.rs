@@ -307,6 +307,7 @@ fn dispatch(
         json,
         live: stream.map(|stream| &stream.live),
         run_config: run_config.as_ref(),
+        insight_receipts: None,
         event_address: address,
         landing: std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1"),
         run_worker,

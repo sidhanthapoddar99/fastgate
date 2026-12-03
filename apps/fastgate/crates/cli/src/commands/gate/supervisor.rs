@@ -182,6 +182,7 @@ fn supervise(
         cap: limits::read(args),
     };
     let warnings = start(&coordinator, locked, reuse, report, warnings)?;
+    report.refresh_insights(&home, &project, &inputs.loaded);
     if reuse == Reuse::On && report.ran_work() {
         let _ = ctx
             .cache_activity
@@ -297,7 +298,7 @@ fn launch_lane(
             Launch::Started(started) => started.wait_observed(interrupt, |_| {}).map(Some),
             Launch::Cancelled => Ok(None),
         });
-    settle(report, lane, capture, launched, interrupt)
+    settle(report, lane, capture, launched, interrupt, lease.memory())
 }
 
 fn settle(
@@ -306,6 +307,7 @@ fn settle(
     capture: File,
     launched: fastgate_diag::Result<Option<fastgate_queue::Finished>>,
     interrupt: &Interrupt,
+    grant: u64,
 ) -> Result<(), Failure> {
     if interrupt.requested() {
         if let Ok(captured) = Captured::read(capture) {
@@ -331,6 +333,7 @@ fn settle(
         return Err(fault(format!("the gate worker did not settle ({status})")));
     };
     report.complete_lane(Captured::read(capture)?.final_report()?, lane, exit)?;
+    report.observe_insight_memory(lane, grant, &finished);
     if interrupt.requested() && exit != 130 {
         report.interrupt_worker();
     }
@@ -369,7 +372,7 @@ impl Work<'_, '_> {
                     1 => ("typecheck", self.native(Kind::Typecheck, bypass)),
                     2 => (
                         "run",
-                        self.test(tests.take().expect("one test rung"), bypass),
+                        self.test(tests.take().expect("one test rung"), bypass, &mut report.leaf_insight_memory),
                     ),
                     _ => ("check", self.check()),
                 };
@@ -429,6 +432,7 @@ impl Work<'_, '_> {
         &self,
         picked: Result<Picked, Failure>,
         bypass: Option<&'static str>,
+        memory: &mut Vec<fastgate_status::insights::MemorySample>,
     ) -> Result<Outcome, Failure> {
         let picked = picked?;
         match runview::nothing_to_run(&picked) {
@@ -438,17 +442,23 @@ impl Work<'_, '_> {
             Some(EmptyPlan::NoTargets) => {
                 Err(fault("the changes selected no runnable test target"))
             }
-            None => run::gate_tests(
-                self.ctx,
-                self.args,
-                &self.inputs.loaded,
-                &picked,
-                self.home,
-                self.project,
-                self.queue.clone(),
-                self.lease,
-                bypass,
-            ),
+            None => {
+                let receipts = std::sync::Mutex::new(Vec::new());
+                let ctx = Ctx { insight_receipts: Some(&receipts), ..self.ctx.clone() };
+                let outcome = run::gate_tests(
+                    &ctx,
+                    self.args,
+                    &self.inputs.loaded,
+                    &picked,
+                    self.home,
+                    self.project,
+                    self.queue.clone(),
+                    self.lease,
+                    bypass,
+                )?;
+                *memory = receipts.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+                Ok(outcome)
+            }
         }
     }
 }

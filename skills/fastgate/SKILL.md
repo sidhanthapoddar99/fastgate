@@ -137,7 +137,7 @@ Stop and ask the user before:
 | When is a pass reused, and what invalidates it? | `references/04_cache.md` |
 | What do the worktrees of one repository share, and what do they not? | `references/05_worktrees.md` |
 | Why does my run wait, and what does `fastgate status` show? | `references/06_queue-and-status.md` |
-| A test is flaky or too slow. What does fastgate do, and how do I fix it? | `references/07_flaky-and-slow.md` |
+| How do I read performance insights or fix a flaky or slow test? | `references/07_flaky-and-slow.md` |
 | How do I read `--json` output, the event stream and the exit codes? | `references/08_json-and-exit-codes.md` |
 | How do I call fastgate from a project's own gate script or CI? | `references/09_wiring.md` |
 | How do I fix a run from the FG code it printed? | `references/10_fg-codes.md` |

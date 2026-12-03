@@ -7,7 +7,9 @@
 //! process, and again on a refresh; the build folders rarely, on a thread of their own. So a
 //! view that asks once a second costs little, and each slow part carries the time it was read.
 
-use crate::doc::{Builds, Capability, CaseLists, ConfigView, FORMAT, Part, Point, Remote, Status};
+mod insights;
+
+use crate::doc::{Builds, Capability, CaseLists, FORMAT, Part, Point, Remote, Status};
 use crate::read::{self, history, millis};
 use crate::stored::{Stored, stamp};
 use fastgate_config::LoadOptions;
@@ -77,6 +79,7 @@ pub struct Gatherer {
     failures: fastgate_timings::KnownFailures,
     cases: Option<Stored<CaseLists>>,
     cases_wanted: bool,
+    insights: insights::Reader,
     builds: Arc<Mutex<Option<Part<Builds>>>>,
     builds_started: Option<Instant>,
     /// Set while a walk of the build folders runs on its thread, so only one runs at a time and
@@ -91,7 +94,7 @@ pub struct Gatherer {
 struct Slow {
     at: Instant,
     limits: Result<Limits, String>,
-    config: Part<ConfigView>,
+    config: read::config::Read,
 }
 
 impl Gatherer {
@@ -107,6 +110,7 @@ impl Gatherer {
             store: None,
             failures: fastgate_timings::KnownFailures::default(),
             cases: None,
+            insights: insights::Reader::default(),
             builds: Arc::new(Mutex::new(None)),
             builds_started: None,
             walking: Arc::new(AtomicBool::new(false)),
@@ -122,6 +126,7 @@ impl Gatherer {
         self.store = None;
         self.failures = fastgate_timings::KnownFailures::default();
         self.cases = None;
+        self.insights = insights::Reader::default();
         // A walk already running answers this ask too.
         if !self.walking.load(Ordering::Acquire) {
             self.builds_started = None;
@@ -145,7 +150,7 @@ impl Gatherer {
         let machine = Part::from_result(read::machine::read(look.busy_threads));
         let builds = self.builds(&look.queue, at_ms);
         let parts = StoreParts::of(self.store.as_ref().map(|s| &s.read), self.cases_part());
-        let slow = self.slow.as_ref();
+        let config = self.slow.as_ref().map(|s| &s.config);
         let status = Status {
             format: FORMAT,
             at_ms,
@@ -158,15 +163,16 @@ impl Gatherer {
                 }
                 Err(why) => Part::Unknown { why },
             },
+            insights: Some(self.insights.get(&self.setup.home, config, now, at_ms)),
             capabilities: self
                 .capabilities
                 .get_or_insert_with(read::capabilities::read)
                 .clone(),
-            config: slow.map_or_else(
+            config: config.map_or_else(
                 || Part::Unknown {
                     why: "not read yet".into(),
                 },
-                |s| s.config.clone(),
+                |c| c.view.clone(),
             ),
             remote: Remote::none_configured(),
             recent: Vec::new(),
@@ -265,9 +271,9 @@ impl Gatherer {
         });
         let config = match &self.setup.config {
             Some(options) => read::config::read(options, at_ms),
-            None => Part::None {
+            None => read::config::Read::from_view(Part::None {
                 why: "no config was asked for".into(),
-            },
+            }),
         };
         self.slow = Some(Slow {
             at: now,

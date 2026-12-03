@@ -148,6 +148,8 @@ pub struct Ctx<'a> {
     pub(crate) admission: &'a super::admission::Waits,
     pub(crate) live: Option<&'a super::events::Live>,
     pub(crate) run_config: Option<&'a Result<crate::commands::run::Prepared, Failure>>,
+    pub(crate) insight_receipts:
+        Option<&'a std::sync::Mutex<Vec<fastgate_status::insights::MemorySample>>>,
     pub(crate) event_address: Option<&'a super::events::worker::Address>,
     /// `ctl merge` is landing a branch, so its checks must run fresh.
     pub(crate) landing: bool,

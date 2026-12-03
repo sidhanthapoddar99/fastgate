@@ -272,6 +272,7 @@ fn render(
         status: status.into(),
         completion: if merged.untouched.is_empty()
             && !merged.incomplete
+            && !merged.has_cached_parts()
             && (stopped.is_null() || stopped["not_run"].as_array().is_some_and(Vec::is_empty))
         {
             Completion::Complete
@@ -304,12 +305,15 @@ fn render(
                 .apply(filter.text())
         }),
     };
-    driver.keep_timings([record::Pending {
-        id: history_id.to_owned(),
-        timing,
-        targets: vec![target_row],
-        cases: std::mem::take(&mut merged.cases),
-    }]);
+    if !wall.is_zero() {
+        driver.keep_timings([record::Pending {
+            id: history_id.to_owned(),
+            timing,
+            targets: vec![target_row],
+            cases: std::mem::take(&mut merged.cases),
+            memory: None,
+        }]);
+    }
     if let Some(rerun) = document["stopped"]["rerun"].as_str().map(str::to_owned) {
         document["next"] = json!([rerun]);
     } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
@@ -392,6 +396,10 @@ struct Merge {
 }
 
 impl Merge {
+    fn has_cached_parts(&self) -> bool {
+        self.packets.iter().any(|packet| packet.worker.document["cache"][0]["decision"] == "hit")
+    }
+
     fn add(
         &mut self,
         name: &str,

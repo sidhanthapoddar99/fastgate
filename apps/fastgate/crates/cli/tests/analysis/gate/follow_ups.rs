@@ -58,6 +58,7 @@ fn gate_followup_reports_cache_decisions_for_parallel_targets_and_parts() {
     for file in ["one.txt", "two.txt", "solo.txt"] {
         fs::write(root.join(file), "pass\n").unwrap();
     }
+    let mut after_prime = 0;
     for (args, expected) in [
         (&["--all"][..], "miss"),
         (&["--all"][..], "hit"),
@@ -65,7 +66,25 @@ fn gate_followup_reports_cache_decisions_for_parallel_targets_and_parts() {
     ] {
         let report = gate(&sample, args, 0);
         assert_cache(&report, expected);
+        if expected == "miss" {
+            after_prime = retained_runs(&sample);
+            assert!(after_prime > 0, "fresh gate recorded no measured runs");
+        }
+        if expected == "hit" {
+            assert_eq!(
+                retained_runs(&sample),
+                after_prime,
+                "cache hits wrote timing rows"
+            );
+            assert!(report.get("insights").is_none());
+        }
     }
+}
+
+fn retained_runs(sample: &Sample) -> usize {
+    let home = sample.home.path().join("fastgate");
+    let reader = fastgate_timings::open_reader_at(&home).unwrap().unwrap();
+    fastgate_timings::recent_runs(&reader, 20).unwrap().len()
 }
 
 fn assert_cache(report: &Value, expected: &str) {
@@ -267,4 +286,40 @@ fn published_lease(watch: &rustix::fd::OwnedFd, lease: &Path) -> bool {
             Err(why) => panic!("cannot read the fixture lease watcher: {why}"),
         }
     }
+}
+
+#[test]
+fn fresh_gate_insights_are_structured_and_schema_checked() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let mut config = CONFIG.to_owned();
+    config.push_str(
+        r#"
+[target.noisy]
+runner = "command"
+cache-inputs = "declared"
+command = ["/bin/cat", "noise.txt"]
+owns = ["noise.txt"]
+"#,
+    );
+    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    fs::write(
+        sample.dir.path().join("noise.txt"),
+        "output from the test\n".repeat(60_000),
+    )
+    .unwrap();
+    let doc = gate(&sample, &["--all"], 0);
+    assert!(
+        doc["insights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| { item["code"] == "FG6916" && item["target"] == "noisy" }),
+        "{doc}"
+    );
+    let (schema, out) = sample.json(&["schema", "gate"]);
+    assert_eq!(code(&out), 0);
+    jsonschema::validate(&schema["schema"], &doc).unwrap();
 }
