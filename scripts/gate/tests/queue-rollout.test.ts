@@ -289,6 +289,71 @@ test("settle rejects live, started or unreadable evidence before archiving a mis
   await checkNeverLaunched(fixture, 2);
 }));
 
+async function startedWithoutVerdict(fixture: Fixture, id: string) {
+  const session = join(fixture.state, "pending", id);
+  await mkdir(session, { mode: 0o700 });
+  await writeFile(join(session, "request"), `${root}\n${fixture.binary}\n`, { mode: 0o600 });
+  await writeFile(join(session, "exec.json"), "", { mode: 0o600 });
+  await writeFile(join(session, "payload-start"), "", { mode: 0o600 });
+  return session;
+}
+
+const exists = (path: string) => access(path).then(() => true, () => false);
+
+test("settle --retired archives a started run with no verdict and reopens legacy", () => withFixture(async (fixture) => {
+  const id = "ctl-Ret01234";
+  await startedWithoutVerdict(fixture, id);
+  expect((await outcome(spawn(fixture, [ctl, "test", "fastgate"]))).err).toContain(`${id} has unsettled evidence`);
+  expect((await outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--not-launched", id]))).err)
+    .toContain("could not prove");
+
+  const result = await outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--retired", id]));
+  expect(result.code, result.err).toBe(3);
+  expect(result.err).toContain(`run ${id} retired without a verdict; nothing from it is still running`);
+  expect(await readdir(join(fixture.state, "pending"))).toEqual([]);
+  expect(await readFile(join(fixture.state, "receipts", id, "retired"), "utf8")).toBe("3\n");
+  expect(await exists(join(fixture.state, "receipts", id, "never-launched"))).toBe(false);
+
+  const legacy = await outcome(spawn(fixture, [ctl, "test", "fastgate"]));
+  expect(legacy.err).not.toContain("unsettled evidence");
+  expect(await exists(join(fixture.home, "cargo-ran"))).toBe(true);
+}));
+
+test("settle --retired keeps a run that is still queued, still loaded or already judged", () => withFixture(async (fixture) => {
+  const id = "ctl-Ret56789";
+  const session = await startedWithoutVerdict(fixture, id);
+  const units = join(fixture.home, "units");
+  const queue = join(fixture.home, "queue.json");
+  const retire = () => outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--retired", id]));
+  const kept = async (message: string) => {
+    const result = await retire();
+    expect(result.code, result.err).toBe(3);
+    expect(result.err).toContain(message);
+    expect(result.err).not.toContain("retired without a verdict");
+    expect(await readdir(join(fixture.state, "pending"))).toEqual([id]);
+  };
+
+  for (const snapshot of [
+    { ok: true, queue: { running: [{ run: id }], waiting: [], damaged: [] } },
+    { ok: true, queue: { running: [], waiting: [{ run: id }], damaged: [] } },
+  ]) {
+    await writeFile(queue, JSON.stringify(snapshot));
+    await kept("the queue still lists it");
+  }
+  await writeFile(queue, JSON.stringify({ ok: true, queue: { running: [], waiting: [], damaged: [{ run: id }] } }));
+  await kept("could not be read or reports damaged entries");
+  await writeFile(queue, idle);
+  await writeFile(units, `fixture.slice loaded active active fast-gate launch ${id}+handle.ack\n`);
+  await kept("its launch unit is still loaded");
+  await writeFile(units, "");
+  await writeFile(join(session, "pin-exit"), "0\n", { mode: 0o600 });
+  await kept("contradictory pin exit record");
+  await rm(join(session, "pin-exit"));
+  await writeFile(join(session, "exec.json"), JSON.stringify({ exit_code: 1, exec: { run: id } }), { mode: 0o600 });
+  await kept(`has a terminal verdict. Use settle ${id}`);
+  expect(await exists(join(fixture.state, "receipts", id))).toBe(false);
+}));
+
 test("the launcher records refusals before a payload reaches the scope check", () => withFixture(async (fixture) => {
   const result = await outcome(spawn(fixture, [
     "bash", "scripts/gate/queue-enter.sh", fixture.home, "/wrong/path", "268435456", "1", "1", "1", "--", "false",
