@@ -57,6 +57,8 @@ pub(crate) struct Parsed {
     pub(crate) gap: Option<String>,
     /// The stream position of the line being read, which orders the narrow log.
     at: usize,
+    /// The private stream reached EOF without yielding a byte.
+    pub(super) empty_stream: bool,
 }
 
 struct Pending {

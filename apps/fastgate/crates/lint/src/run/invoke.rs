@@ -3,7 +3,7 @@
 use super::Ctx;
 use crate::finding::Place;
 use crate::parse::{self, Output, Report, Warnings};
-use crate::process::{self, Failed};
+use crate::process::{self, Failed, Role};
 use crate::result::InvocationExit;
 use crate::tool::{Argv, Exit, meaning, version_in};
 use crate::unit::Unit;
@@ -12,20 +12,24 @@ use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
-/// The tool's version, which must be the one the unit pins.
+/// The tool's version, which must be the one the unit pins. A recording keeps the probe as its
+/// own unit, with its own log and the version it printed.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
     let mut words = Vec::new();
     if unit.tool == crate::Tool::Clippy {
         words.push("clippy".into());
     }
     words.push("--version".into());
-    let out = call(unit, ctx, &words, &[])?;
+    let out = call_with(unit, ctx, &words, &[], None, None, Role::Probe)?;
 
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
         Some(0) => Err("unexpected version output on stderr".to_owned()),
         c => Err(format!("it exited {c:?}")),
     };
+    if let (Some(recording), Ok(version)) = (ctx.control.recording, &found) {
+        recording.version(&unit.name, version);
+    }
     let tool = unit.tool.name();
     match found {
         Ok(v) if v == unit.version => Ok(v),
@@ -50,12 +54,20 @@ pub fn call(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Output> {
-    call_with(unit, ctx, words, env, None, None)
+    call_with(unit, ctx, words, env, None, None, Role::Check)
 }
 
 /// Metadata uses Cargo from the same pinned toolchain as the check.
 pub(super) fn cargo_metadata(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Output> {
-    call_with(unit, ctx, words, &[], None, Some(crate::Tool::Clippy))
+    call_with(
+        unit,
+        ctx,
+        words,
+        &[],
+        None,
+        Some(crate::Tool::Clippy),
+        Role::Check,
+    )
 }
 
 fn call_with(
@@ -65,16 +77,49 @@ fn call_with(
     env: &[(String, String)],
     checker_arg: Option<usize>,
     program: Option<crate::Tool>,
+    role: Role,
 ) -> Result<Output> {
     let rust = unit
         .tool
         .rust()
         .then(|| super::rust::launch(unit, ctx.root))
         .transpose()?;
+    let argv = command_line(unit, rust.as_ref(), program, words);
+    let cwd = unit.cwd(ctx.root);
+    let launch = process::Launch {
+        argv: &argv,
+        cwd: &cwd,
+        cores: ctx.threads,
+        limit: ctx.limit,
+        checker_arg: checker_arg.map(|arg| arg + unit.launcher.len() + 1),
+        target: process::Target {
+            unit: &unit.name,
+            root: ctx.root,
+            role,
+        },
+    };
+    process::run(
+        launch,
+        |command| {
+            configure_environment(command, unit.tool, ctx, env);
+            if let Some(rust) = &rust {
+                rust.apply(command);
+            }
+        },
+        ctx.control,
+    )
+    .map_err(|f| failed(unit, f))
+}
+
+/// The unit's launcher, its program, from the pinned Rust toolchain when it has one, and `words`.
+fn command_line(
+    unit: &Unit,
+    rust: Option<&super::rust::Launch>,
+    program: Option<crate::Tool>,
+    words: &[String],
+) -> Vec<String> {
     let mut argv = unit.launcher.clone();
-    let pinned = rust
-        .as_ref()
-        .map(|rust| rust.program(program.unwrap_or(unit.tool)));
+    let pinned = rust.map(|rust| rust.program(program.unwrap_or(unit.tool)));
     argv.push(
         unit.executable
             .as_deref()
@@ -83,21 +128,7 @@ fn call_with(
             .into(),
     );
     argv.extend(words.iter().cloned());
-    process::run(
-        &argv,
-        |command| {
-            configure_environment(command, unit.tool, ctx, env);
-            if let Some(rust) = &rust {
-                rust.apply(command);
-            }
-        },
-        &unit.cwd(ctx.root),
-        ctx.threads,
-        ctx.limit,
-        ctx.control,
-        checker_arg.map(|arg| arg + unit.launcher.len() + 1),
-    )
-    .map_err(|f| failed(unit, f))
+    argv
 }
 
 fn configure_environment(
@@ -153,7 +184,7 @@ pub(super) fn with_compiler_loan(
         .rposition(|word| word == "--checkers")
         .map(|option| option + 1)
         .ok_or_else(|| unreadable(unit, "has no compiler width argument"))?;
-    call_with(unit, ctx, words, env, Some(checker_arg), None)
+    call_with(unit, ctx, words, env, Some(checker_arg), None, Role::Check)
 }
 
 pub(super) fn check_with_policy(

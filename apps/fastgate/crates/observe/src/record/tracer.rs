@@ -17,6 +17,17 @@ pub struct WriteTraceDiagnostics {
     pub read_only_denials: usize,
 }
 
+/// Launch evidence from strace's private narrow stream, independent of captured tool output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NarrowStart {
+    /// A complete trace of a rejected initial exec, with no executed payload image.
+    FailedExec,
+    /// Strace supplied no bytes. This alone does not establish what ran.
+    Empty,
+    /// The payload may have run. This includes incomplete or refused recordings.
+    Unproven,
+}
+
 pub struct Trace {
     pub(super) mode: Mode,
     pub(super) writer: OwnedFd,
@@ -104,12 +115,30 @@ impl Trace {
         exit: Option<i32>,
         deadline: Instant,
     ) -> Result<QuestionLog, Unkeyable> {
+        self.finish_narrow_with_start(exit, deadline).0
+    }
+
+    /// Finishes the narrow log and distinguishes a proved exec failure from a lost record.
+    pub fn finish_narrow_with_start(
+        self,
+        exit: Option<i32>,
+        deadline: Instant,
+    ) -> (Result<QuestionLog, Unkeyable>, NarrowStart) {
         if self.mode != Mode::Narrow {
-            return Err(Unkeyable::IncompleteTrace);
+            return (Err(Unkeyable::IncompleteTrace), NarrowStart::Unproven);
         }
-        self.finish(deadline)
-            .map_err(|why| finalization_reason(&why))?
-            .into_questions(exit)
+        let parsed = match self.finish(deadline) {
+            Ok(parsed) => parsed,
+            Err(why) => return (Err(finalization_reason(&why)), NarrowStart::Unproven),
+        };
+        let start = if parsed.only_failed_exec(exit) {
+            NarrowStart::FailedExec
+        } else if parsed.empty_stream {
+            NarrowStart::Empty
+        } else {
+            NarrowStart::Unproven
+        };
+        (parsed.into_questions(exit), start)
     }
 
     pub fn writes(cwd: PathBuf, deadline: Option<Instant>, raw: File) -> io::Result<Self> {
@@ -132,13 +161,15 @@ impl Trace {
     }
 
     pub fn prefix(&self) -> Vec<String> {
-        self.mode.argv(
-            STRACE,
-            &format!(
-                "/proc/{}/fd/{}",
-                std::process::id(),
-                self.writer.as_raw_fd()
-            ),
+        self.mode.argv(STRACE, &self.output_name())
+    }
+
+    /// The private output sink given to strace. A startup diagnostic can name this exact sink.
+    pub fn output_name(&self) -> String {
+        format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            self.writer.as_raw_fd()
         )
     }
 

@@ -6,7 +6,7 @@ mod mode;
 mod tracer;
 mod version;
 
-pub use tracer::{Trace, WriteTraceDiagnostics};
+pub use tracer::{NarrowStart, Trace, WriteTraceDiagnostics};
 
 use crate::{Evidence, Policy, Presence, QuestionLog, RunIdentity, Unkeyable, probe, trace};
 use classification::Classifier;
