@@ -212,6 +212,42 @@ were saved for the named target.",
     next: Some("fastgate status"),
 };
 
+pub const PASS_STORE_IO: Code = Code {
+    id: "FG5020",
+    exit: ExitClass::CouldNotRun,
+    title: "the shared pass store could not be read or written",
+    explain: "Every worktree of a project shares one pass store, `cache/<project>/tree/` in the home. \
+A file or folder there could not be opened, listed, read, written or flushed. The message names the \
+path and the operating system's reason, such as a full disk or a missing permission. No pass was \
+credited from it and nothing half written was left for a later look-up to read, so the units run \
+as if nothing were cached.",
+    next: Some("fastgate cache status"),
+};
+
+pub const PASS_STORE_DAMAGED: Code = Code {
+    id: "FG5021",
+    exit: ExitClass::CouldNotRun,
+    title: "the shared pass store's folders are not as fastgate made them",
+    explain: "The pass store, `cache/<project>/tree/` in the home, names its live generation in the \
+file `generation` and keeps the passes and the marks that refuse them in `gen-<n>/`. The pointer \
+does not hold a generation number, the generation it names is missing, or one of its folders is \
+missing, a link or not a folder. A store missing some of its refusals could credit a pass it \
+should refuse, so fastgate reads nothing from it. Move the project's entire `tree` folder aside \
+to keep its files together. The next gate starts a fresh store.",
+    next: Some("fastgate help home-folder"),
+};
+
+pub const PASS_NOT_STORED: Code = Code {
+    id: "FG5022",
+    exit: ExitClass::CouldNotRun,
+    title: "a pass was not stored",
+    explain: "A pass is stored with the question tree it asked and the coverage it claims, and its \
+strong key must be the home key's code of its recipe and answers. Its publisher also needs an \
+active attempt for every recipe whose pass it writes, from the same store handle. The error names \
+the part that failed a check. The run's own result stands, and the next run cannot reuse it.",
+    next: Some("fastgate help home-folder"),
+};
+
 pub const ALL: &[&Code] = &[
     &EMPTY_HOME,
     &RELATIVE_HOME,
@@ -232,4 +268,7 @@ pub const ALL: &[&Code] = &[
     &NOT_DURABLE,
     &TUI_SETTINGS,
     &TIMINGS_OMITTED,
+    &PASS_STORE_IO,
+    &PASS_STORE_DAMAGED,
+    &PASS_NOT_STORED,
 ];
