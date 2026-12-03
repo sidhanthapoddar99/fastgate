@@ -10,7 +10,7 @@ use fastgate_observe::{QuestionLog, TRACER, tracer_supported};
 use retention::Retention;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,8 @@ pub struct UnitRecord {
 pub struct Record {
     pub log: Log,
     pub cost: Cost,
+    /// The first executable path of each completely traced child, before logs are joined.
+    pub initial_execs: Vec<PathBuf>,
 }
 
 #[derive(Debug)]

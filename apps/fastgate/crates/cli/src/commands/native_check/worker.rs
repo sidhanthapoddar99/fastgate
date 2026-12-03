@@ -1,7 +1,7 @@
 //! Run the selected checks inside the queue's owned process tree.
 
 pub(super) mod report;
-mod schedule;
+pub(super) mod schedule;
 
 use super::super::queue;
 use super::probe::Observation;
@@ -32,7 +32,8 @@ pub(super) fn run(
     pick: &Pick,
     observed: &Observation,
     seal: &str,
-    cache_enabled: bool,
+    access: cache::Access,
+    confirm: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<Outcome, Failure> {
     let home = fastgate_home::Home::open(&fastgate_home::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
@@ -52,7 +53,9 @@ pub(super) fn run(
                 &lease,
                 &home,
                 &project,
-                cache_enabled.into(),
+                (access == cache::Access::Ordinary).into(),
+                access == cache::Access::Shadow,
+                confirm,
             )?
             .diagnostics(loaded.warnings.iter().cloned())
             .diagnostics(warnings))
@@ -111,7 +114,7 @@ pub(super) fn run(
                 .unwrap_or(fastgate_config::DEFAULT_TIMEOUT);
             let plan = [seal]
                 .into_iter()
-                .chain(cache_enabled.then_some(cache::ENABLED))
+                .chain(access.binding())
                 .collect::<Vec<_>>();
             let (report, receipt) = start(ctx, reference, pick, &queue, request, wait, &plan)?;
             observed
@@ -153,6 +156,8 @@ pub(super) fn check(
     home: &fastgate_home::Home,
     project: &fastgate_home::ProjectId,
     reuse: cache::Reuse,
+    tree: bool,
+    confirm: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<Outcome, Failure> {
     let mut cache = cache::Cache::new(
         loaded,
@@ -211,8 +216,28 @@ pub(super) fn check(
         .start_scan(&loaded.root, threads)
         .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
     let shadow = shadow::Run::new(loaded, home, project, lease.run(), pick.kind);
-    let (results, skipped, warnings) =
-        schedule::run(&jobs, ctx, home, project, &mut cache, shadow.as_ref());
+    let (results, skipped, warnings) = shadow::schedule(
+        shadow.as_ref(),
+        &jobs,
+        ctx,
+        &mut cache,
+        shadow::Scope {
+            loaded,
+            pick,
+            home,
+            project,
+            lease,
+            tree,
+        },
+        || {
+            confirm()?;
+            observed.receipts.verify_publication().map_err(|why| {
+                super::probe::drift(format!(
+                    "native tree publication could not verify its inputs: {why}"
+                ))
+            })
+        },
+    )?;
     observed.cache_records.replace(cache.batch.records);
     let report = super::outcome(
         json,

@@ -5,10 +5,6 @@ mod frame;
 mod runview;
 mod selection;
 
-// Each declared dependency that no command calls yet is held here, so Cargo's unused-dependency
-// lint stays quiet. Remove a line once a command uses the crate.
-use fastgate_answer as _;
-
 fn main() -> std::process::ExitCode {
     fastgate_process::sandbox::launch::dispatch()
         .or_else(fastgate_process::process::capture::dispatch_case)

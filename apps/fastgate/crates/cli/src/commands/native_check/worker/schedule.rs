@@ -1,19 +1,16 @@
 //! Dispatch one checker at a time while keeping the report in selection order.
 
-use super::super::shadow;
 use fastgate_diag::Diagnostic;
 use fastgate_home::{Home, ProjectId, Store};
-use fastgate_lint::{Ctx, Job, UnitResult};
+use fastgate_lint::{Job, UnitResult};
 use std::cmp::Reverse;
 use std::time::Duration;
 
-pub(super) fn run(
+pub(in super::super) fn run(
     jobs: &[Job<'_>],
-    ctx: Ctx<'_>,
     home: &Home,
     project: &ProjectId,
-    cache: &mut super::super::cache::Cache<'_>,
-    shadow: Option<&shadow::Run>,
+    mut check: impl FnMut(&Job<'_>) -> (Option<UnitResult>, bool),
 ) -> (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>) {
     let mut warnings = Vec::new();
     let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
@@ -27,11 +24,7 @@ pub(super) fn run(
     let mut timings = Vec::new();
     for index in order(&history) {
         let job = &jobs[index];
-        let (result, fresh) = if let Some(shadow) = shadow {
-            shadow.observe(job, ctx, cache)
-        } else {
-            cache.run(job, ctx)
-        };
+        let (result, fresh) = check(job);
         if fresh
             && let Some(unit) = &result
             && unit.status() != fastgate_lint::Status::NotRun

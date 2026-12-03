@@ -108,6 +108,14 @@ impl FileReceipt {
 pub struct FileReceipts(Mutex<FileReceipt>);
 
 impl FileReceipts {
+    /// Check the accumulated receipt while the owning lane still holds its checkout lock.
+    pub fn verify_publication(&self) -> io::Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| invalid("native input receipts were interrupted"))?
+            .verify_publication()
+    }
+
     pub fn start_scan(&self, root: &Path, threads: usize) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());

@@ -26,7 +26,10 @@ owns = ["peer/**"]
 "#;
 
 fn fixture(extra: &str) -> Sample {
-    let sample = Sample::new();
+    configure(Sample::new(), extra)
+}
+
+fn configure(sample: Sample, extra: &str) -> Sample {
     let dir = sample.dir.path();
     let mut config = TARGETS.to_owned();
     for name in ["app", "peer"] {

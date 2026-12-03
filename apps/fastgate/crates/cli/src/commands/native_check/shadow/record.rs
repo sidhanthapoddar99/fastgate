@@ -1,9 +1,9 @@
 //! A shape observation and its cost. A complete shape does not establish a reusable verdict.
 
-use fastgate_lint::{Log, UnitRecord};
+use fastgate_lint::UnitRecord;
 use fastgate_run::process::redact::Redactor;
 use fastgate_tree::Label;
-use fastgate_walk::{Certified, Roots, Walked};
+use fastgate_walk::{Certified, Refusal, Roots, Walked};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -27,21 +27,12 @@ pub(super) struct Record<'a> {
 impl<'a> Record<'a> {
     pub(super) fn of(
         unit: &'a str,
-        root: &Path,
-        captured: Option<UnitRecord>,
+        shape: Result<&Walked, String>,
         started: Instant,
-        fresh: bool,
+        analysis: Instant,
+        finalize: Duration,
         redactor: &Redactor,
     ) -> Self {
-        let analysis = Instant::now();
-        let finalize = captured.as_ref().map_or(Duration::ZERO, |capture| {
-            capture.probe.cost.finish + capture.check.cost.finish
-        });
-        let shape = if fresh {
-            shape(root, captured)
-        } else {
-            Err("the existing native cache supplied the verdict".into())
-        };
         let (shape_digest, label_count, label_digests, refusal) = match shape {
             Ok(walked) => {
                 let shape = walked.shape();
@@ -71,20 +62,18 @@ impl<'a> Record<'a> {
     }
 }
 
-fn shape(root: &Path, captured: Option<UnitRecord>) -> Result<Walked, String> {
-    let captured = captured.ok_or("the native unit started no recorded child")?;
+pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked, Refusal>, String> {
     let mut logs = Vec::new();
     for (part, record) in [("version probe", captured.probe), ("check", captured.check)] {
         match record.log {
-            Log::Recorded(log) => logs.push(log),
+            fastgate_lint::Log::Recorded(log) => logs.push(log),
             other => return Err(format!("{part}: {}", other.note())),
         }
     }
-    let roots = roots(root).map_err(|why| why.to_string())?;
-    fastgate_walk::walk(&logs, &roots, Certified::default()).map_err(|why| why.to_string())
+    Ok(fastgate_walk::walk(&logs, roots, Certified::default()))
 }
 
-fn roots(checkout: &Path) -> Result<Roots, fastgate_walk::Refusal> {
+pub(super) fn roots(checkout: &Path) -> Result<Roots, Refusal> {
     let roots = Roots::new(checkout)?;
     if let Some(home) =
         std::env::home_dir().filter(|home| home != checkout && home != Path::new("/"))
