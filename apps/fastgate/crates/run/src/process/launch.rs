@@ -1,6 +1,10 @@
 //! Composes and starts one workload under the launcher, with the recorder inside its guard.
 
-use super::{Ended, Launcher, lock, owned, recording::{Capture, ChildArgs}, scope};
+use super::{
+    Ended, Launcher, lock, owned,
+    recording::{Capture, ChildArgs},
+    scope,
+};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_observe::{Evidence, Recorder, Trace, Unkeyable};

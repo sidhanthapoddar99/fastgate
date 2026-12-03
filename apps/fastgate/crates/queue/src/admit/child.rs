@@ -44,7 +44,10 @@ impl Queue {
             return Ok(false);
         }
         let own = crate::machine::cgroup::own()?;
-        if !own.ancestors().any(|dir| crate::scope::Slice::from_dir(dir).is_some()) {
+        if !own
+            .ancestors()
+            .any(|dir| crate::scope::Slice::from_dir(dir).is_some())
+        {
             return Ok(true);
         }
         if Store::uses_private_fixture() {

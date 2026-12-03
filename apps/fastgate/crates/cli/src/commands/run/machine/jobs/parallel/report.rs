@@ -398,7 +398,9 @@ struct Merge {
 
 impl Merge {
     fn has_cached_parts(&self) -> bool {
-        self.packets.iter().any(|packet| packet.worker.document["cache"][0]["decision"] == "hit")
+        self.packets
+            .iter()
+            .any(|packet| packet.worker.document["cache"][0]["decision"] == "hit")
     }
 
     fn add(

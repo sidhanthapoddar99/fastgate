@@ -19,10 +19,6 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
-    pub(super) fn is_empty(&self) -> bool {
-        self.root.is_none() && self.targets.is_empty() && self.starts.is_empty()
-    }
-
     pub(super) fn retained_bytes(&self) -> Option<usize> {
         let targets = self.targets.values().try_fold(0_usize, |bytes, target| {
             bytes
@@ -91,12 +87,13 @@ pub(super) fn call(
 impl QuestionLog {
     /// The exact queue-owned TMPDIR established empty at this producer's launch.
     pub fn private_scratch(&self) -> Option<&Path> {
-        self.scratch_evidence.root.as_deref()
+        self.scratch_evidence.as_ref()?.root.as_deref()
     }
 
     /// Link text, before path resolution, of a successful symlink in the private scratch.
     pub fn scratch_symlink(&self, order: u64) -> Option<&Path> {
         self.scratch_evidence
+            .as_ref()?
             .targets
             .get(&order)
             .map(PathBuf::as_path)
@@ -105,9 +102,8 @@ impl QuestionLog {
     /// The start of a path call, in the same order space as the call's end.
     pub fn scratch_call_start(&self, order: u64) -> u64 {
         self.scratch_evidence
-            .starts
-            .get(&order)
-            .copied()
+            .as_ref()
+            .and_then(|proof| proof.starts.get(&order).copied())
             .unwrap_or(order)
     }
 
@@ -119,11 +115,11 @@ impl QuestionLog {
         symlinks: BTreeMap<u64, PathBuf>,
         starts: BTreeMap<u64, u64>,
     ) -> Self {
-        self.scratch_evidence = Evidence {
+        self.scratch_evidence = Some(Box::new(Evidence {
             root: Some(root),
             targets: symlinks,
             starts,
-        };
+        }));
         self
     }
 }

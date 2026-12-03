@@ -38,8 +38,8 @@ pub struct QuestionLog {
     recorded_launches: Option<Vec<[u8; 32]>>,
     launch_payload: Option<u64>,
     launch_events: Vec<launch::Event>,
-    #[serde(default, skip_serializing_if = "scratch::Evidence::is_empty")]
-    scratch_evidence: scratch::Evidence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scratch_evidence: Option<Box<scratch::Evidence>>,
 }
 
 impl QuestionLog {
@@ -64,7 +64,7 @@ impl QuestionLog {
             recorded_launches: None,
             launch_payload: None,
             launch_events: Vec::new(),
-            scratch_evidence: scratch::Evidence::default(),
+            scratch_evidence: None,
         }
     }
 
@@ -119,7 +119,9 @@ impl QuestionLog {
             self.launch_events
                 .capacity()
                 .checked_mul(size_of::<launch::Event>())?,
-            self.scratch_evidence.retained_bytes()?,
+            self.scratch_evidence
+                .as_ref()
+                .map_or(Some(0), |proof| proof.retained_bytes())?,
         ]
         .into_iter()
         .try_fold(0_usize, usize::checked_add)
@@ -444,7 +446,10 @@ impl Asked {
         for event in &mut self.launch_events {
             event.order = lines.partition_point(|&line| line < event.order) as u64;
         }
-        self.scratch_evidence.renumber(&lines);
+        let scratch_evidence = self.scratch_evidence.root.is_some().then(|| {
+            self.scratch_evidence.renumber(&lines);
+            Box::new(self.scratch_evidence)
+        });
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
@@ -456,7 +461,7 @@ impl Asked {
             recorded_launches: None,
             launch_payload: None,
             launch_events: self.launch_events,
-            scratch_evidence: self.scratch_evidence,
+            scratch_evidence,
         }
     }
 }

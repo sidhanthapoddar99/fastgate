@@ -42,11 +42,13 @@ mod tests {
     fn an_invalid_or_oversized_trace_does_not_replace_the_worker_verdict() {
         let verdict = br#"{"document":{"ok":true,"exit_code":0},"text":"passed","diagnostics":""}"#;
         for oversized in [false, true] {
-            let mut file = File::from(memfd_create(c"fastgate-test-report", MemfdFlags::CLOEXEC).unwrap());
+            let mut file =
+                File::from(memfd_create(c"fastgate-test-report", MemfdFlags::CLOEXEC).unwrap());
             file.write_all(verdict).unwrap();
             file.write_all(&[SEPARATOR]).unwrap();
             if oversized {
-                file.set_len((verdict.len() + 1 + MAX_TREE_BYTES + 1) as u64).unwrap();
+                file.set_len((verdict.len() + 1 + MAX_TREE_BYTES + 1) as u64)
+                    .unwrap();
             } else {
                 file.write_all(b"malformed evidence").unwrap();
             }

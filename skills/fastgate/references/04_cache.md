@@ -33,6 +33,8 @@ A tree key binds proof rules, effective launch settings and recorded inputs. Fas
 
 With global `[cache] tree = "on"`, eligible whole command targets record the files they consult under the closed recorder. The first run can teach the question shape. A later complete run can store the passing result. Revisiting earlier input bytes can reuse their own pass even after a different input state has run. An all-hit run can report the saved counts without taking a test grant or refreshing its records.
 
+A command can create and remove files in its verified private lease TMPDIR. To reuse the pass, the recorder must prove how the command made those files. Files read through generated symlinks still count as inputs when they live outside that directory. An entry imported by rename or hard link from outside the directory prevents reuse.
+
 A JUnit command also needs its fresh report to prove zero retries before it can store a pass. An incomplete trace, a socket the command did not bind, and a report with unknown retry counts leave the target fresh. An authenticated sampled failure refuses its proved key or quarantines the recipe if the key cannot be proved.
 
 Rust and Go tests run fresh with `tree = "on"` until their recorded builds can prove the link from source inputs to the exact test executable. Targets with shared preparation, parts, or a configured result-cache clock TTL also run fresh in this mode while their proofs are unavailable. CTL’s internal test-binary cache still uses the earlier store.
