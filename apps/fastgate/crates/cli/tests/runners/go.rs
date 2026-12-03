@@ -1,10 +1,12 @@
 //! Real Go test inventory and results through the guarded CLI.
 
 use crate::common::{Sample, code, fixture, git, stdout};
+use fastgate_home::{CacheShare, Home, Located, ProjectId, Source};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+mod seed;
 
 const CONFIG: &str = "
 [target.go]
@@ -33,7 +35,7 @@ fn project(test: &str) -> Sample {
 }
 
 fn run(sample: &Sample, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
-    run_with_cache(sample, dir, args, env, seeded_cache().as_deref())
+    run_with_cache(sample, dir, args, env, seed::suite_cache().as_deref())
 }
 
 fn run_with_cache(
@@ -65,28 +67,6 @@ fn run_with_cache(
     (doc, code(&out))
 }
 
-fn seeded_cache() -> Option<PathBuf> {
-    let cache = PathBuf::from(std::env::var_os("FG_TEST_GO_CACHE")?);
-    assert!(
-        cache.is_absolute() && cache.is_dir(),
-        "private Go fixture cache"
-    );
-    let lock = fs::File::options()
-        .create(true)
-        .append(true)
-        .open(cache.join("seed.lock"))
-        .expect("open the Go fixture cache seed lock");
-    lock.lock().expect("lock the Go fixture cache seed");
-    let ready = cache.join("seeded");
-    if !ready.is_file() {
-        // Go gives trimmed and ordinary standard-library archives different build keys.
-        seed_stdlib(&cache, &["-trimpath"]);
-        seed_stdlib(&cache, &[]);
-        fs::write(&ready, []).expect("publish the completed Go fixture seed");
-    }
-    Some(cache)
-}
-
 #[test]
 fn go_failure_output_keeps_stderr_and_reports_capture_overflow() {
     let sample = project(
@@ -111,26 +91,6 @@ func TestBroken(t *testing.T) {
     assert!(log.contains(&format!("{dropped} bytes dropped")));
 }
 
-fn seed_stdlib(cache: &Path, flags: &[&str]) {
-    let out = Command::new("go")
-        .args(["build", "-p=2"])
-        .args(flags)
-        .arg("testing")
-        .env("HOME", cache)
-        .env("XDG_CONFIG_HOME", cache.join("config"))
-        .env("GOPATH", cache.join("gopath"))
-        .env("GOCACHE", cache)
-        .env_remove("GOCACHEPROG")
-        .env("GOENV", "off")
-        .env("GOFLAGS", "")
-        .env("GOTOOLCHAIN", "local")
-        .env("GOWORK", "off")
-        .current_dir(cache)
-        .output()
-        .expect("Go fixture seed runs");
-    assert!(out.status.success(), "{}", crate::common::stderr(&out));
-}
-
 #[test]
 fn discovers_go_and_selects_an_exact_case_in_one_package() {
     let sample = project(
@@ -149,12 +109,12 @@ fn discovers_go_and_selects_an_exact_case_in_one_package() {
     let checked = sample.run(&["check", "--json"]);
     assert_eq!(code(&checked), 0, "{}", stdout(&checked));
     let name = "example.test/fixture TestSame";
+    seed::prepare_private(|| initialise_project_cache(&sample));
     let (doc, exit) = run_with_cache(&sample, dir, &["--case", name], &[], None);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 1);
     assert!(cache_reason(&doc).contains("shared fastgate home cache"));
-    let cache = project_cache(&sample);
-    assert!(cache.join("README").is_file());
+    assert!(project_cache(&sample).join("README").is_file());
     let (times, out) = sample.json(&["times", "go"]);
     assert_eq!(code(&out), 0, "{times}");
     assert_eq!(times["cases"][0]["case_id"], name);
@@ -164,9 +124,9 @@ fn cache_reason(doc: &Value) -> &str {
     doc["cache"][0]["why"].as_str().expect("cache explanation")
 }
 
-fn project_cache(sample: &Sample) -> std::path::PathBuf {
-    let cache_root = sample.home.path().join("fastgate/cache");
-    fs::read_dir(cache_root)
+fn project_cache(sample: &Sample) -> PathBuf {
+    let cache = sample.home.path().join("fastgate/cache");
+    fs::read_dir(cache)
         .unwrap()
         .next()
         .unwrap()
@@ -175,12 +135,24 @@ fn project_cache(sample: &Sample) -> std::path::PathBuf {
         .join("go")
 }
 
+fn initialise_project_cache(sample: &Sample) -> PathBuf {
+    let git = sample.dir.path().join(".git").canonicalize().unwrap();
+    let project = ProjectId::from_git_common_dir(&git);
+    let home = Home::open(&Located {
+        path: sample.home.path().join("fastgate"),
+        source: Source::Variable,
+    })
+    .expect("initialise the private Go fixture home");
+    home.cache_dir(CacheShare::Go, &project).unwrap().0
+}
+
 #[test]
 fn go_respects_the_inherited_cache_and_filters_by_substring() {
     let sample = project(
         "package fixture\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestDrop(t *testing.T) { t.Fatal(\"excluded test ran\") }\n",
     );
     let cache = sample.home.path().join("custom-go-cache");
+    seed::prepare_private(|| cache.clone());
     let (doc, exit) = run_with_cache(
         &sample,
         sample.dir.path(),

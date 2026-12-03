@@ -28,21 +28,31 @@ fn db_dir() -> PathBuf {
     home().db_dir()
 }
 
+fn spec() -> Spec {
+    Spec {
+        image: IMAGE.into(),
+        initdb_args: vec!["--no-data-checksums".into()],
+        settings: vec![],
+        shards: 1,
+        max_connections: 50,
+        memory: "512m".into(),
+        tmpfs: "256m".into(),
+    }
+}
+
 fn database(root: &Path, helper: &str, schemas: &[&str]) -> Database {
     let me = std::env::current_exe().expect("exe").display().to_string();
+    let mut build_env = BTreeMap::from([("FG_HELPER".into(), helper.into())]);
+    // Only the builders that edit a migration need its absolute path in their key.
+    if matches!(helper, "edits" | "edits-reverted") {
+        let input = root.join("migrations/1.sql").display().to_string();
+        build_env.insert("FG_INPUT".into(), input);
+    }
     Database {
         project_id: "template-fixture".into(),
         name: helper.into(),
         project_root: root.to_owned(),
-        server: Spec {
-            image: IMAGE.into(),
-            initdb_args: vec!["--no-data-checksums".into()],
-            settings: vec![],
-            shards: 1,
-            max_connections: 50,
-            memory: "512m".into(),
-            tmpfs: "256m".into(),
-        },
+        server: spec(),
         schemas: schemas.iter().map(|s| s.to_string()).collect(),
         inputs: vec!["migrations/*.sql".into()],
         build: vec![
@@ -52,13 +62,7 @@ fn database(root: &Path, helper: &str, schemas: &[&str]) -> Database {
             "--ignored".into(),
             "--nocapture".into(),
         ],
-        build_env: BTreeMap::from([
-            ("FG_HELPER".into(), helper.into()),
-            (
-                "FG_INPUT".into(),
-                root.join("migrations/1.sql").display().to_string(),
-            ),
-        ]),
+        build_env,
         env: BTreeMap::new(),
         after_copy: None,
         before_drop: None,
@@ -73,18 +77,14 @@ fn project() -> tempfile::TempDir {
     root
 }
 
-/// Build the template of `db` on a server, returning the server and the template's name.
+/// Each scenario supplies its own inputs. The fixture shares one verified server.
 fn build(
+    server: &server::Server,
     db: &Database,
-) -> (
-    server::Server,
-    String,
-    fastgate_diag::Result<template::Ready>,
-) {
-    let s = server::ensure(&db_dir(), &db.server).expect("a server");
-    let name = ident::template_name(&template::key(db, &s.identity).expect("a key"));
-    let ready = template::ensure(&s, 0, db, &name);
-    (s, name, ready)
+) -> (String, fastgate_diag::Result<template::Ready>) {
+    let name = ident::template_name(&template::key(db, &server.identity).expect("a key"));
+    let ready = template::ensure(server, 0, db, &name);
+    (name, ready)
 }
 
 #[test]
@@ -92,16 +92,17 @@ fn templates_live() {
     if !crate::common::in_fixture_queue("live_template::templates_live") {
         return;
     }
-    every_kind_of_stored_text_is_found();
-    references_across_schemas_pass_and_a_pinned_procedure_is_repinned();
-    an_input_edited_during_the_build_drops_it();
-    a_transient_input_edit_prevents_publication();
-    a_warm_template_rechecks_the_inputs_after_waiting();
-    an_unmarked_final_name_is_preserved();
-    build_lock::a_long_build_lock_outlasts_the_socket_timeout();
-    a_taken_copy_name_is_left_alone_and_another_is_drawn();
-    a_case_signs_in_as_its_own_role_and_reaches_only_its_copy();
-    the_trial_rejects_a_role_from_another_run();
+    let server = server::ensure(&db_dir(), &spec()).expect("a server");
+    every_kind_of_stored_text_is_found(&server);
+    references_across_schemas_pass_and_a_pinned_procedure_is_repinned(&server);
+    an_input_edited_during_the_build_drops_it(&server);
+    a_transient_input_edit_prevents_publication(&server);
+    a_warm_template_rechecks_the_inputs_after_waiting(&server);
+    an_unmarked_final_name_is_preserved(&server);
+    build_lock::a_long_build_lock_outlasts_the_socket_timeout(&server);
+    a_taken_copy_name_is_left_alone_and_another_is_drawn(&server);
+    a_case_signs_in_as_its_own_role_and_reaches_only_its_copy(&server);
+    the_trial_rejects_a_role_from_another_run(&server);
 }
 
 #[test]
@@ -141,10 +142,10 @@ fn gc_keeps_an_unmarked_build_and_the_shard_that_holds_it() {
     connection.execute("DROP DATABASE fgb_unmarked").unwrap();
 }
 
-fn a_transient_input_edit_prevents_publication() {
+fn a_transient_input_edit_prevents_publication(s: &server::Server) {
     let root = project();
     let db = database(root.path(), "edits-reverted", &["test_one"]);
-    let (_server, _name, ready) = build(&db);
+    let (_name, ready) = build(s, &db);
     let error = ready.expect_err("the migration was briefly different");
     assert!(error.cause.contains("changed while the build"));
     assert_eq!(
@@ -153,16 +154,15 @@ fn a_transient_input_edit_prevents_publication() {
     );
 }
 
-fn a_warm_template_rechecks_the_inputs_after_waiting() {
+fn a_warm_template_rechecks_the_inputs_after_waiting(server: &server::Server) {
     let root = project();
     let db = database(root.path(), "clean", &["test_one"]);
-    let (server, name, ready) = build(&db);
+    let (name, ready) = build(server, &db);
     ready.unwrap();
     let mut holder = server.management(0).unwrap();
     template::wait_build_lock(&mut holder, &name, Duration::from_secs(5)).unwrap();
     std::thread::scope(|threads| {
         let (entered, starting) = std::sync::mpsc::channel();
-        let server = &server;
         let db = &db;
         let name = &name;
         let waiting = threads.spawn(move || {
@@ -184,22 +184,21 @@ fn a_warm_template_rechecks_the_inputs_after_waiting() {
     });
 }
 
-fn the_trial_rejects_a_role_from_another_run() {
+fn the_trial_rejects_a_role_from_another_run(server: &server::Server) {
     let root = project();
     let db = database(root.path(), "trial-fence", &["test_fence"]);
-    let server = server::ensure(&db_dir(), &db.server).unwrap();
     let mut management = server.management(0).unwrap();
     management
         .execute("CREATE ROLE fixture_fence_probe LOGIN")
         .unwrap();
-    let name = ident::template_name(&template::key(&db, &server.identity).unwrap());
-    template::ensure(&server, 0, &db, &name).expect("the trial must be fenced at its first DDL");
+    let (_, ready) = build(server, &db);
+    ready.expect("the trial must be fenced at its first DDL");
     management.execute("DROP ROLE fixture_fence_probe").unwrap();
 }
 
-fn every_kind_of_stored_text_is_found() {
+fn every_kind_of_stored_text_is_found(s: &server::Server) {
     let root = project();
-    let (_s, _name, ready) = build(&database(root.path(), "literals", &["test_lit"]));
+    let (_name, ready) = build(s, &database(root.path(), "literals", &["test_lit"]));
     let e = ready.expect_err("refused");
     let notes = e.notes.join("\n");
     for kind in [
@@ -220,11 +219,15 @@ fn every_kind_of_stored_text_is_found() {
     );
 }
 
-fn references_across_schemas_pass_and_a_pinned_procedure_is_repinned() {
+fn references_across_schemas_pass_and_a_pinned_procedure_is_repinned(s: &server::Server) {
     let root = project();
     let db = database(root.path(), "clean", &["test_one", "test_two"]);
-    let (s, name, ready) = build(&db);
-    ready.expect("references by OID are not text");
+    let (name, ready) = build(s, &db);
+    let ready = ready.expect("references by OID are not text");
+    assert!(
+        ready.built_ms.is_some(),
+        "the first scenario builds the template"
+    );
     let mut mgmt = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
     let made = copy::make(
         &mut mgmt,
@@ -254,9 +257,9 @@ fn references_across_schemas_pass_and_a_pinned_procedure_is_repinned() {
     copy::drop_copy(&mut mgmt, &made).expect("dropped");
 }
 
-fn an_input_edited_during_the_build_drops_it() {
+fn an_input_edited_during_the_build_drops_it(s: &server::Server) {
     let root = project();
-    let (s, name, ready) = build(&database(root.path(), "edits", &["test_edit"]));
+    let (name, ready) = build(s, &database(root.path(), "edits", &["test_edit"]));
     let e = ready.expect_err("refused");
     assert!(e.cause.contains("changed while"), "{}", e.cause);
     let mut mgmt = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
@@ -273,16 +276,16 @@ fn an_input_edited_during_the_build_drops_it() {
     );
 }
 
-fn an_unmarked_final_name_is_preserved() {
+fn an_unmarked_final_name_is_preserved(s: &server::Server) {
     let root = project();
-    let db = database(root.path(), "clean", &["test_one", "test_two"]);
-    let s = server::ensure(&db_dir(), &db.server).expect("a server");
+    let mut db = database(root.path(), "clean", &["test_one", "test_two"]);
+    db.project_id.push_str("-unmarked");
     let name = ident::template_name(&template::key(&db, &s.identity).expect("a key"));
     let mut mgmt = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
     template::drop_database(&mut mgmt, &name, &s.password).expect("cleared");
     mgmt.execute(&format!("CREATE DATABASE \"{name}\""))
         .expect("an unmarked final name, as a crash between rename and mark left one");
-    assert!(template::ensure(&s, 0, &db, &name).is_err());
+    assert!(template::ensure(s, 0, &db, &name).is_err());
     assert!(
         Conn::connect(&s.target(0, &name)).is_ok(),
         "kept the lookalike"
@@ -291,11 +294,11 @@ fn an_unmarked_final_name_is_preserved() {
         .expect("fixture cleanup");
 }
 
-fn a_taken_copy_name_is_left_alone_and_another_is_drawn() {
+fn a_taken_copy_name_is_left_alone_and_another_is_drawn(s: &server::Server) {
     let root = project();
     let db = database(root.path(), "clean", &["test_one", "test_two"]);
-    let (s, template, ready) = build(&db);
-    ready.expect("built");
+    let (template, ready) = build(s, &db);
+    assert!(ready.expect("the sealed template").built_ms.is_none());
     let run = "0123456789abcdef";
     let mut planned = copy::plan(run, db.schemas.len()).expect("a plan");
     let taken = planned.name.clone();
@@ -324,11 +327,11 @@ fn a_taken_copy_name_is_left_alone_and_another_is_drawn() {
     .unwrap();
 }
 
-fn a_case_signs_in_as_its_own_role_and_reaches_only_its_copy() {
+fn a_case_signs_in_as_its_own_role_and_reaches_only_its_copy(s: &server::Server) {
     let root = project();
     let db = database(root.path(), "clean", &["test_one", "test_two"]);
-    let (s, template, ready) = build(&db);
-    ready.expect("built");
+    let (template, ready) = build(s, &db);
+    assert!(ready.expect("the sealed template").built_ms.is_none());
     let port = s.record.shards[0].port;
     let mut mgmt = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
     let make = |mgmt: &mut Conn| {

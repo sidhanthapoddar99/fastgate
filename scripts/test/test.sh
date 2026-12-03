@@ -9,6 +9,8 @@ source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 source "$CTL_ROOT/scripts/gate/_schedule.sh"
 source "$CTL_ROOT/scripts/gate/_batch.sh"
+source "$CTL_ROOT/scripts/gate/_lanes.sh"
+source "$CTL_ROOT/scripts/gate/_rust-width.sh"
 
 usage() { print_help "test" "Run test suites across the apps." \
   "test [$(gate_target_names test)]… [-h]" \
@@ -54,6 +56,7 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   worker_rows=$(( worker_rows + 1 ))
 done
 fg_gate_worker test "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+unset FG_CTL_RUST_WIDTH_PLAN FG_CTL_RUST_WIDTH_MAX
 has_postgres() { [[ " ${DATA_SVCS[*]} " == *" postgres "* ]]; }
 # One worker prints nothing, so a serial run reads as it always did.
 (( worker_rows == 0 || TEST_DB_WORKERS == 1 )) || ! has_postgres || say "· $TEST_DB_WORKERS db test workers ($TEST_DB_WORKERS_WORDS)"
@@ -108,7 +111,7 @@ run_test_row() {
     step "$dir (scripts/test/$name.sh)"
     if [[ -n ${FG_GATE_THREADS:-} && -n ${FG_GATE_MEMORY:-} ]]; then
       FG_CTL_WORKER_THREADS=$FG_GATE_THREADS FG_CTL_WORKER_MEMORY=$FG_GATE_MEMORY \
-        bash "$CTL_ROOT/scripts/test/$name.sh"
+        fg_lane_run "${FG_CTL_LANE_MARKER:-}" bash "$CTL_ROOT/scripts/test/$name.sh"
     else bash "$CTL_ROOT/scripts/test/$name.sh"; fi
     return
   fi
@@ -152,7 +155,7 @@ run_serial_suites() {
 }
 
 plan_parallel_suites() {
-  local row name rust=0 parity=0 wrapper=0
+  local row name binary rust=0 parity=0 wrapper=0
   for row in "${GATE_SELECTED[@]}"; do
     read -r name _ <<< "$row"
     gate_target_needs_db "$name" && return 1
@@ -163,7 +166,13 @@ plan_parallel_suites() {
       *) return 1 ;;
     esac
   done
-  (( rust )) && fg_gate_suite_plan "$parity" "$wrapper"
+  (( rust )) || return 1
+  FG_RUST_ADAPTIVE=0
+  if [[ -n ${FG_CTL_LADDER_DIR:-} ]] &&
+      binary=$(fg_gate_native_binary) && fg_gate_native_capacity "$binary"; then
+    FG_RUST_ADAPTIVE=1
+  fi
+  fg_gate_suite_plan "$parity" "$wrapper" "$FG_RUST_ADAPTIVE"
 }
 
 run_suite_in_lane() {
@@ -171,20 +180,41 @@ run_suite_in_lane() {
   run_test_row "$1"
 }
 
+run_rust_lane() {
+  local FG_CTL_RUST_WIDTH_PLAN="" FG_CTL_RUST_WIDTH_MAX=""
+  if [[ -n ${FG_RUST_PLAN:-} ]]; then
+    if (( FG_RUST_ADAPTIVE )); then
+      fg_rust_budget_now || fg_queue_unavailable "could not size the Rust lane"
+      export FG_CTL_RUST_WIDTH_PLAN=$FG_RUST_PLAN FG_CTL_RUST_WIDTH_MAX=$FG_RUST_MAX
+    else
+      fg_rust_lane_budget || fg_queue_unavailable "could not size the Rust lane"
+    fi
+    fg_queue_verify_inner
+    say "· test fastgate: $FG_CTL_WORKER_THREADS worker slot(s), $FG_CTL_WORKER_MEMORY MiB currently available"
+  fi
+  run_suite_in_lane "$1"
+}
+
 run_parallel_suites() {
-  local row name threads memory
+  local row name threads memory marker rust_row FG_RUST_PLAN="" FG_RUST_MAX=""
   fg_batch_open || die "cannot create test worker logs"
+  fg_rust_width_plan || FG_RUST_PLAN=""
   for row in "${GATE_SELECTED[@]}"; do
     read -r name _ <<< "$row"
     case $name in
-      fastgate) threads=$RUST_LANE_THREADS memory=$RUST_LANE_MEMORY ;;
+      fastgate) rust_row=$row; continue ;;
       parity) threads=$PARITY_LANE_THREADS memory=$PARITY_LANE_MEMORY ;;
       gate-queue) threads=1 memory=$WRAPPER_LANE_MEMORY ;;
     esac
     say "· test $name: $threads worker slot(s), $memory MiB planned"
+    marker=""
+    if [[ -n $FG_RUST_PLAN ]]; then marker="$FG_BATCH_DIR/$name.retired"; fi
     FG_CTL_WORKER_THREADS=$threads FG_CTL_WORKER_MEMORY=$memory \
+      FG_CTL_LANE_MARKER=$marker \
       fg_batch_start "$name" run_suite_in_lane "$row"
   done
+  FG_CTL_WORKER_THREADS=$RUST_LANE_THREADS FG_CTL_WORKER_MEMORY=$RUST_LANE_MEMORY \
+    fg_batch_start fastgate run_rust_lane "$rust_row"
   for row in "${GATE_SELECTED[@]}"; do
     read -r name _ <<< "$row"
     fg_batch_collect "$name"

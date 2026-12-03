@@ -6,6 +6,7 @@ mod profile;
 mod results;
 mod wire;
 
+use super::capacity::Plan;
 use super::{BUILD_FAILED, NextestRunner, Pass, Schedule};
 use crate::contract::{Executed, Filter, Listing, ResultSink, RunCtx, RunEnd, ToolObservation};
 use crate::folder::{Folder, Producer};
@@ -26,6 +27,7 @@ pub(super) fn execute(
     filter: Option<&Filter>,
     phase: &mut Phase,
     sink: &mut dyn ResultSink,
+    capacity: Option<Plan>,
 ) -> Attempt {
     if !pass.ctx.launcher.scoped() {
         return Attempt::Unavailable("the target has no verified cgroup".into());
@@ -46,7 +48,7 @@ pub(super) fn execute(
             );
         }
     };
-    match supervised(runner, pass, filter, phase, sink, exe) {
+    match supervised(runner, pass, filter, phase, sink, exe, capacity) {
         Ok(attempt) => attempt,
         Err(fault) => Attempt::Executed(Box::new(Executed::stopped(*fault))),
     }
@@ -59,13 +61,14 @@ fn supervised(
     phase: &mut Phase,
     sink: &mut dyn ResultSink,
     exe: String,
+    capacity: Option<Plan>,
 ) -> Result<Attempt> {
     let ctx = pass.ctx;
     let deadline = Instant::now()
         .checked_add(ctx.run.timeout)
         .ok_or_else(|| failed(ctx, "the target deadline overflowed"))?;
     let producer = Producer::create(ctx.scratch, ctx.launcher)?;
-    stage(runner, pass, filter, &producer.folder, deadline)?;
+    stage(runner, pass, filter, &producer.folder, deadline, capacity)?;
     let path = producer
         .folder
         .path()
@@ -124,8 +127,14 @@ fn stage(
     filter: Option<&Filter>,
     folder: &Folder,
     deadline: Instant,
+    capacity: Option<Plan>,
 ) -> Result<()> {
     let ctx = pass.ctx;
+    let mut width = crate::test_width(runner.settings.threads, ctx.width);
+    if let Some(plan) = &capacity {
+        let (_, maximum) = plan.limits(width).map_err(|why| failed(ctx, why))?;
+        width = maximum;
+    }
     let request = wire::Request {
         cargo: build::Cargo::new(ctx, runner.settings),
         artifact_root: ctx
@@ -135,7 +144,8 @@ fn stage(
         deadline: MonotonicDeadline::from_instant(deadline)
             .ok_or_else(|| failed(ctx, "the native runner deadline could not be shared"))?,
         case_cap: ctx.case_cap().unwrap_or(ctx.run.timeout),
-        width: crate::test_width(runner.settings.threads, ctx.width) as usize,
+        width: width as usize,
+        capacity,
         config_filter: runner.settings.filter.clone(),
         filter: filter.cloned(),
         run_ignored: runner.settings.run_ignored,

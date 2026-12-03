@@ -1,4 +1,3 @@
-use super::{database, db_dir, project};
 use fastgate_db::test_fixture::wait_until;
 use fastgate_db::wire::Conn;
 use fastgate_db::{ident, server, template};
@@ -8,10 +7,7 @@ use std::time::Duration;
 const LOCK: &str = "fgt_lockcheck";
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(750);
 
-pub(super) fn a_long_build_lock_outlasts_the_socket_timeout() {
-    let root = project();
-    let db = database(root.path(), "clean", &["test_one", "test_two"]);
-    let s = server::ensure(&db_dir(), &db.server).expect("a server");
+pub(super) fn a_long_build_lock_outlasts_the_socket_timeout(s: &server::Server) {
     let mut holder = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
     holder
         .execute(&format!(

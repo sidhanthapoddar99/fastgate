@@ -39,12 +39,26 @@ fg_queue_limit_matches() {
   [[ $cap == "$2" && $swap == 0 ]]
 }
 
+fg_queue_verify_member() {
+  local current=$1 scope=$2 slice=$3 lane=${1%/*} stem unit
+  [[ $current == "$scope" ]] && return 0
+  stem=${slice##*/}
+  stem="${stem%.slice}-ladder"
+  [[ $current == "${FG_CTL_LANE_SCOPE:-}" && ${lane%/*} == "$slice" &&
+     ${lane##*/} == "$stem"*.slice ]] || return 1
+  unit=${lane##*/}
+  unit=${unit#"$stem"}
+  unit=${unit%.slice}
+  [[ $unit =~ ^[[:alnum:]]{8}(lint|typecheck|check|parity|gatequeue)$ &&
+     ${current##*/} == "ctl-ladder-$unit.scope" ]]
+}
+
 fg_queue_verify_inner() {
-  local session="$FG_CTL_QUEUE_SESSION" current slice memory threads build_jobs test_threads checkout
+  local session="$FG_CTL_QUEUE_SESSION" scope slice memory threads build_jobs test_threads checkout current
   [[ -d $session && -O $session && ! -L $session && -f $session/scope && ! -L $session/scope ]] ||
     fg_queue_unavailable "the enclosing job has no verified scope record"
   {
-    IFS= read -r current
+    IFS= read -r scope
     IFS= read -r slice
     IFS= read -r memory
     IFS= read -r threads
@@ -54,9 +68,10 @@ fg_queue_verify_inner() {
   [[ -f $session/checkout && ! -L $session/checkout ]] &&
     IFS= read -r checkout < "$session/checkout" && [[ $checkout == "$CTL_ROOT" ]] ||
       fg_queue_unavailable "the nested worker belongs to a different checkout"
-  [[ $(fg_queue_cgroup) == "$current" && $current == "$slice/"* &&
+  current=$(fg_queue_cgroup) || fg_queue_unavailable "could not locate the enclosing scope"
+  [[ $scope == "$slice/"* &&
     ${FASTGATE_LEASE:-} == "${session##*/}" && $memory == "${FASTGATE_LEASE_MEMORY:-}" &&
-    $threads == "${FASTGATE_LEASE_THREADS:-}" ]] &&
+    $threads == "${FASTGATE_LEASE_THREADS:-}" ]] && fg_queue_verify_member "$current" "$scope" "$slice" &&
     fg_queue_limit_matches "$slice" "$memory" ||
       fg_queue_unavailable "the worker is outside its verified lease or the memory limit changed"
   test_settings_apply_grant "$threads" "$memory" "$build_jobs" "$test_threads" ||
@@ -189,10 +204,20 @@ fg_gate_go_fixture() (
   FG_TEST_GO_CACHE="$cache" "$@"
 )
 
+fg_gate_native_capacity() {
+  [[ $("$1" __ctl-suite-capacity 2>/dev/null) == 2 ]]
+}
+
 fg_gate_native_test() (
-  local config
+  local config threads=$RUST_TEST_THREADS
   [[ $RUST_TEST_THREADS =~ ^[1-9][0-9]*$ && $CARGO_BUILD_JOBS =~ ^[1-9][0-9]*$ ]] ||
     die "the fastgate test runner needs positive compiler and test worker limits"
+  if [[ ${FG_CTL_RUST_WIDTH_MAX:-} =~ ^[1-9][0-9]{0,4}$ &&
+        -n ${FG_CTL_RUST_WIDTH_PLAN:-} ]] && fg_gate_native_capacity "$1"; then
+    threads=$FG_CTL_RUST_WIDTH_MAX
+  else
+    unset FG_CTL_RUST_WIDTH_PLAN
+  fi
   config=$(mktemp --suffix=.toml "$CTL_ROOT/.fastgate-tests-XXXXXXXX") || return
   trap 'rm -f -- "$config"' EXIT
   cat > "$config" <<EOF || return
@@ -205,7 +230,7 @@ cwd = "apps/fastgate"
 manifest = "apps/fastgate/Cargo.toml"
 budget = "2m"
 timeout = "15m"
-threads = $RUST_TEST_THREADS
+threads = $threads
 
 [target.fastgate.env]
 CARGO_BUILD_JOBS = "$CARGO_BUILD_JOBS"

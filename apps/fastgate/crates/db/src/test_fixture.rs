@@ -70,8 +70,9 @@ impl Fixture {
                 &std::io::Error::other("fixture Docker engine changed"),
             ));
         }
-        let _registry = locked(&registry.join(REGISTRY), Mode::Exclusive)?;
-        retire(&self.path, &self.token)
+        retire(&self.path, Some(&registry), || {
+            remove_containers(&self.token)
+        })
     }
 }
 
@@ -150,14 +151,24 @@ fn sweep(registry: &Path) -> Result<()> {
         if entry.file_type().map_err(|e| state(&path, &e))?.is_dir()
             && let Some(_owner) = unheld(&path)?
         {
-            retire(&path, token)?;
+            retire(&path, None, || remove_containers(token))?;
         }
     }
     Ok(())
 }
 
-fn retire(path: &Path, token: &str) -> Result<()> {
+fn retire(path: &Path, registry: Option<&Path>, remove: impl FnOnce() -> Result<()>) -> Result<()> {
     let _in_flight = locked(&path.join(LAUNCH), Mode::Exclusive)?;
+    remove()?;
+    // The live owner keeps the sweep away while Docker runs. Only directory removal
+    // needs the registry lock. The orphan sweep already holds it before calling here.
+    let _registry = registry
+        .map(|registry| locked(&registry.join(REGISTRY), Mode::Exclusive))
+        .transpose()?;
+    fs::remove_dir_all(path).map_err(|e| state(path, &e))
+}
+
+fn remove_containers(token: &str) -> Result<()> {
     let mut errors: Option<Box<fastgate_diag::Diagnostic>> = None;
     for container in docker::list_with_label(LABEL, token)? {
         if let Err(error) = docker::remove_fixture(&container.id, token) {
@@ -167,10 +178,7 @@ fn retire(path: &Path, token: &str) -> Result<()> {
             }
         }
     }
-    if let Some(error) = errors {
-        return Err(error);
-    }
-    fs::remove_dir_all(path).map_err(|e| state(path, &e))
+    errors.map_or(Ok(()), Err)
 }
 
 fn unheld(path: &Path) -> Result<Option<Held>> {

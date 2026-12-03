@@ -49,6 +49,7 @@ source "$CTL_ROOT/scripts/gate/_changed.sh"
 source "$CTL_ROOT/scripts/gate/_receipt.sh"
 source "$CTL_ROOT/scripts/gate/_schedule.sh"
 source "$CTL_ROOT/scripts/gate/_batch.sh"
+source "$CTL_ROOT/scripts/gate/_lanes.sh"
 source "$CTL_ROOT/scripts/gate/_ladder.sh"
 
 LADDER=(lint typecheck dead audit test check build e2e)   # the full order. Never edited.
@@ -275,6 +276,7 @@ fi
 ran=() not_run=() ladder_rc=0
 declare -A green_rungs=()
 unset FG_CTL_WORKER_THREADS FG_CTL_WORKER_MEMORY
+unset FG_CTL_LANE_MARKER FG_CTL_LADDER_DIR FG_CTL_LADDER_THREADS
 fg_batch_open || die "cannot create gate worker logs"
 if [[ $FG_GATE_ROUTE == queued && ${RUNGS[*]} == "lint typecheck test check" ]] &&
    fg_gate_limits && fg_gate_ladder_plan; then

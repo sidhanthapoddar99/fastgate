@@ -1,13 +1,15 @@
 //! The scheduler process. Its caller owns one scope around this process and every case.
 
-use super::super::args;
+use super::super::{args, capacity};
 use super::{profile, results, wire};
 use crate::{contract::CasePriority, folder::Folder};
 use fastgate_config::project::RunIgnored;
 use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT};
 use nextest_runner::cargo_config::{CargoConfigs, EnvironmentMap, TargetTriple};
 use nextest_runner::config::core::EvaluatableProfile;
-use nextest_runner::config::elements::{FlakyResult, MaxFail, RetryPolicy, TestThreads};
+use nextest_runner::config::elements::{
+    FlakyResult, MaxFail, RetryPolicy, TestThreads, ThreadsRequired,
+};
 use nextest_runner::double_spawn::DoubleSpawnInfo;
 use nextest_runner::filtering::{Filterset, FiltersetKind, KnownGroups, ParseContext};
 use nextest_runner::helpers::force_or_new_run_id;
@@ -28,10 +30,15 @@ use std::io::Cursor;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
-    if args.next()? != wire::COMMAND {
+    let command = args.next()?;
+    if command == capacity::PROBE {
+        return Some(capacity::capability(args));
+    }
+    if command != wire::COMMAND {
         return None;
     }
     let result = match (args.next(), args.next()) {
@@ -120,8 +127,16 @@ fn prepared(
     };
     let binaries = BinaryList::from_messages(Cursor::new(binaries), &graph, platforms)
         .map_err(|why| why.to_string())?;
+    let (managed, listing_width) = resizable(managed, request)?;
     let mut cases = list(
-        binaries, &graph, &profile, &launch, &filter, &cargo, request, &managed,
+        binaries,
+        &graph,
+        &profile,
+        &launch,
+        &filter,
+        &cargo,
+        listing_width,
+        &managed,
     )?;
     if let Some(root) = &request.artifact_root {
         let paths = cases
@@ -153,10 +168,35 @@ fn prepared(
                 .is_none_or(|cases| cases.contains(&id))
     });
     let history = case_order(folder);
+    if request.capacity.is_some() {
+        verify_case_widths(&cases, &profile, listing_width)?;
+    }
     let runner = runner(&profile, &launch, &cases, request, managed.clone(), history)?;
     // Reap orphans during execution, since a case can wait for a detached child to disappear.
     let _reaper = fastgate_process::process::reaper::Reaper::start()?;
     Ok(results::run(runner, &profile, managed, selected, warning))
+}
+
+fn resizable(managed: Managed, request: &wire::Request) -> Result<(Managed, usize), String> {
+    let Some(plan) = request.capacity.clone() else {
+        return Ok((managed, request.width));
+    };
+    let width = u32::try_from(request.width).map_err(|_| "invalid gate worker width")?;
+    let (initial, maximum) = plan.limits(width)?;
+    if width != maximum {
+        return Err("the gate worker plan does not match the native scheduler's width".into());
+    }
+    eprintln!("Rust case slots: {initial} reserved, up to {maximum} as gate lanes retire");
+    let last = AtomicU32::new(initial);
+    let managed = managed.with_case_capacity(initial, maximum, move || {
+        let next = plan.capacity()?;
+        let previous = last.fetch_max(next, Ordering::Relaxed);
+        if next > previous {
+            eprintln!("Rust case slots: {previous} -> {next} after gate lane retirement");
+        }
+        Some(next)
+    });
+    Ok((managed, initial as usize))
 }
 
 fn case_order(folder: &Folder) -> HistoryOrder {
@@ -181,7 +221,7 @@ fn list<'a>(
     launch: &TestExecuteContext<'_>,
     filter: &TestFilter,
     cargo: &CargoConfigs,
-    request: &wire::Request,
+    width: usize,
     managed: &Managed,
 ) -> Result<TestList<'a>, String> {
     let binaries = Arc::new(binaries);
@@ -199,7 +239,7 @@ fn list<'a>(
         EnvironmentMap::new(cargo),
         profile,
         FilterBound::DefaultSet,
-        request.width,
+        width,
         managed,
     )
     .map_err(|why| match std::error::Error::source(&why) {
@@ -240,6 +280,32 @@ fn runner<'a>(
             managed,
         )
         .map_err(|why| why.to_string())
+}
+
+fn verify_case_widths(
+    cases: &TestList<'_>,
+    profile: &EvaluatableProfile<'_>,
+    width: usize,
+) -> Result<(), String> {
+    for test in cases
+        .iter_tests()
+        .filter(|t| t.test_info.filter_match.is_match())
+    {
+        let required = profile
+            .settings_for(cases.mode(), &test.to_test_query())
+            .threads_required();
+        if required == ThreadsRequired::NumTestThreads {
+            continue;
+        }
+        let need = required.compute(width);
+        if need > width {
+            return Err(format!(
+                "{} needs {need} slots, above the guaranteed Rust gate width of {width}",
+                test.id()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn platforms(cargo: &CargoConfigs) -> Result<BuildPlatforms, String> {

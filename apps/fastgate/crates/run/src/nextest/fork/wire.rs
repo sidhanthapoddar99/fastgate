@@ -24,6 +24,7 @@ pub(super) struct Request {
     pub deadline: MonotonicDeadline,
     pub case_cap: Duration,
     pub width: usize,
+    pub capacity: Option<crate::nextest::capacity::Plan>,
     pub config_filter: Option<String>,
     pub filter: Option<Filter>,
     pub run_ignored: RunIgnored,
