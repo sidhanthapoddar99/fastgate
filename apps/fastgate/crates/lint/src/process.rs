@@ -27,6 +27,8 @@ pub(crate) struct Launch<'a> {
     pub limit: Duration,
     /// The index of the compiler's width argument, counted from the program.
     pub checker_arg: Option<usize>,
+    /// The pinned Cargo binary is the child program, without a configured launcher.
+    pub cargo_bookkeeping: bool,
     /// The recorded unit the child belongs to, when the context records.
     pub target: Target<'a>,
 }
@@ -51,6 +53,7 @@ pub(crate) fn run(
         limit: launch.limit,
         control,
         checker_arg: launch.checker_arg,
+        cargo_bookkeeping: launch.cargo_bookkeeping,
     };
     let run = || match control.recording {
         Some(recording) => traced::run(&capture, recording, launch.target),
@@ -90,6 +93,7 @@ struct Capture<'a> {
     limit: Duration,
     control: Control<'a>,
     checker_arg: Option<usize>,
+    cargo_bookkeeping: bool,
 }
 
 struct ClosedOutput {
@@ -177,6 +181,7 @@ mod tests {
             cores: 1,
             limit,
             checker_arg: None,
+            cargo_bookkeeping: false,
             target: Target {
                 unit: "unit",
                 root: Path::new("."),

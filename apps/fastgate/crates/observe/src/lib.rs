@@ -1,5 +1,6 @@
 //! Observes one guarded execution. Only the recorder produces in-memory execution evidence.
 
+mod cargo;
 mod classify;
 mod dep_info;
 mod executable;
@@ -13,6 +14,7 @@ mod readonly;
 mod record;
 mod trace;
 
+pub use cargo::CargoBookkeeping;
 pub use classify::{External, Policy, forbidden};
 pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};
 pub use readonly::{ReadOnlyRoot, RootIdentity};

@@ -77,7 +77,11 @@ fn decode(
         Setup::Ordinary(observing) => {
             trace::decode(source, cwd, scratch, None, false, Some(observing))
         }
-        Setup::Narrow { root, scratch } => trace::decode_narrow(source, cwd, root, scratch),
+        Setup::Narrow {
+            root,
+            scratch,
+            cargo,
+        } => trace::decode_narrow(source, cwd, root, scratch, cargo.map(|proof| *proof)),
         Setup::Protected { helper, payload } => {
             trace::decode(source, cwd, scratch, Some((helper, payload)), false, None)
         }

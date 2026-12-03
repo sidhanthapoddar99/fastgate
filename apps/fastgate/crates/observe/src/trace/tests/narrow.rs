@@ -14,6 +14,7 @@ pub(super) fn narrow_in(events: &str, scratch: &[&str]) -> Parsed {
         Path::new("/p"),
         "/checkout".into(),
         scratch.iter().map(PathBuf::from).collect(),
+        None,
     )
 }
 
@@ -181,6 +182,25 @@ fn a_directory_descriptor_and_at_fdcwd_give_the_kernel_name_as_the_base() {
     assert_eq!(questions[2].kernel, None);
     assert_eq!(questions[3].base, Base::Root);
     assert_eq!(questions[3].base.directory(), Path::new("/"));
+}
+
+#[test]
+fn statx_rejecting_an_empty_path_asks_nothing_about_the_base_directory() {
+    let questions = asked(concat!(
+        "1 statx(AT_FDCWD</p>, \"\", AT_STATX_SYNC_AS_STAT, STATX_BASIC_STATS, 0x1) = -1 ENOENT (No such file or directory)\n",
+        "1 statx(4</p/sub>, \"\", AT_STATX_SYNC_AS_STAT, STATX_BASIC_STATS, 0x1) = -1 ENOENT (No such file or directory)\n",
+        "1 statx(4</p/sub>, \"\", AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH, STATX_BASIC_STATS, 0x1) = 0\n",
+        "1 statx(AT_FDCWD</p>, \"absent\", AT_STATX_SYNC_AS_STAT, STATX_BASIC_STATS, 0x1) = -1 ENOENT (No such file or directory)\n",
+    ));
+    let [descriptor, missing] = questions.as_slice() else {
+        panic!("expected a descriptor query and a nonempty path lookup: {questions:?}");
+    };
+    assert_eq!(descriptor.base, Base::Descriptor("/p/sub".into()));
+    assert!(descriptor.path.as_os_str().is_empty());
+    assert!(descriptor.flag("AT_EMPTY_PATH"));
+    assert!(descriptor.outcome.is_ok());
+    assert_eq!(missing.path, Path::new("absent"));
+    assert_eq!(missing.outcome.errno(), Some("ENOENT"));
 }
 
 #[test]
@@ -388,6 +408,7 @@ fn a_narrow_log_needs_the_whole_tree_and_its_exit() {
         Path::new("/p"),
         "/p".into(),
         Vec::new(),
+        None,
     );
     assert!(matches!(
         unfinished.into_questions(Some(0)),

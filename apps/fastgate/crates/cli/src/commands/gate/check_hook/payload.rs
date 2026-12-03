@@ -3,11 +3,6 @@
 //! ends its whole tree on a cancel. The wait proves that the tree retired before the end is
 //! judged, so the hook keeps the lane worker's time limit, log, redaction and exit mapping.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the supervisor's all-hit gate is its caller")
-)]
-
 use super::super::{plan::Mode, supervisor::fault};
 use super::{
     Hook, log,

@@ -110,6 +110,7 @@ pub(super) enum Setup {
     Narrow {
         root: PathBuf,
         scratch: Vec<PathBuf>,
+        cargo: Option<Box<crate::CargoBookkeeping>>,
     },
     /// The launcher authenticates `helper` before it lets it exec `payload`.
     Protected {

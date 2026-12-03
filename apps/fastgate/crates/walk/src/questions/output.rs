@@ -3,7 +3,7 @@
 use super::{Walker, changes, check_names};
 use crate::Refusal;
 use crate::live::Ending;
-use fastgate_answer::{Kind, LastLink};
+use fastgate_answer::{Kind, LastLink, shared_temp_path};
 use fastgate_observe::{Kernel, Question};
 use fastgate_tree::Ask;
 
@@ -36,7 +36,13 @@ impl Walker<'_, '_> {
         }
         if !roots.above_checkout(folder) {
             let (label, _) = self.end(&trail)?;
-            self.collect.ask(&label, Ask::ENTER)?;
+            let ask = if shared_temp_path(folder) {
+                // A new direct entry depends on the shared directory's namespace.
+                Ask::ENTER | Ask::EXISTS
+            } else {
+                Ask::ENTER
+            };
+            self.collect.ask(&label, ask)?;
         }
         Ok(())
     }

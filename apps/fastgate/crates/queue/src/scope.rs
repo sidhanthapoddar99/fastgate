@@ -366,6 +366,11 @@ fn keep_runtime(cmd: &mut Command) {
     }
 }
 
+/// A native scope runs with this runtime path, including when the caller has none set.
+pub fn payload_runtime() -> OsString {
+    std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| manager_dir().into_os_string())
+}
+
 /// The runtime folder of this user's systemd manager: `XDG_RUNTIME_DIR` when the manager's socket
 /// is there, and systemd's own place for this user otherwise.
 fn manager_dir() -> PathBuf {

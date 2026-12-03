@@ -80,13 +80,22 @@ pub(super) fn weak(
     job: &Job<'_>,
     ctx: Ctx<'_>,
 ) -> Result<Prepared, String> {
+    weak_with(store, loaded, job, ctx, &std::env::vars_os().collect())
+}
+
+fn weak_with(
+    store: &Store,
+    loaded: &Loaded,
+    job: &Job<'_>,
+    ctx: Ctx<'_>,
+    inherited: &environment::Variables,
+) -> Result<Prepared, String> {
     let subjects = Subjects::of(loaded, job)?;
     let commands = recipe_commands(job.unit, ctx, job.scope)?;
     let mut recipe = identity(&subjects, job)?;
     let root = ctx.root;
-    let inherited = std::env::vars_os().collect();
     for (role, command) in [("probe", &commands.probe), ("check", &commands.check)] {
-        command_fields(&mut recipe, role, command, ctx, &inherited, job.unit.tool)?;
+        command_fields(&mut recipe, role, command, ctx, inherited, job.unit.tool)?;
     }
     recipe
         .set("operands", list(&commands.operands))

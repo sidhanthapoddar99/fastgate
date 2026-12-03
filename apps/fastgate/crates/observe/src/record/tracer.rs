@@ -76,13 +76,32 @@ impl Trace {
         scratch: Vec<PathBuf>,
         launch: ClosedLaunch,
     ) -> io::Result<Self> {
+        Self::narrow_with_cargo(root, cwd, scratch, None, launch)
+    }
+
+    /// A narrow launch with a verified selection of Cargo's bookkeeping files.
+    pub fn narrow_with_cargo(
+        root: PathBuf,
+        cwd: PathBuf,
+        scratch: Vec<PathBuf>,
+        cargo: Option<crate::CargoBookkeeping>,
+        launch: ClosedLaunch,
+    ) -> io::Result<Self> {
         drop(launch);
         if !tracer_supported()? {
             return Err(io::Error::other(
                 "the supported strace recorder is unavailable",
             ));
         }
-        Self::start(cwd, None, Setup::Narrow { root, scratch })
+        Self::start(
+            cwd,
+            None,
+            Setup::Narrow {
+                root,
+                scratch,
+                cargo: cargo.map(Box::new),
+            },
+        )
     }
 
     pub fn finish_ordinary(

@@ -52,7 +52,7 @@ impl<'a> Record<'a> {
             }
             Err(why) => (None, None, Vec::new(), Some(redactor.apply(&why))),
         };
-        let refusal = walk_refusal.or_else(|| evidence.refusal().map(str::to_owned));
+        let refusal = walk_refusal.or_else(|| evidence.refusal().map(|why| redactor.apply(why)));
         Self {
             format: 1,
             unit,
@@ -70,21 +70,29 @@ impl<'a> Record<'a> {
 
 pub(super) struct Proof {
     pub(super) fifo: FifoProof,
+    fifo_why: Option<String>,
     launch_facts_digest: Option<String>,
 }
 
 impl Proof {
     pub(super) fn measure(captured: Option<&UnitRecord>, ctx: Ctx<'_>) -> Self {
+        let (fifo, why) = fifo::verify(captured, ctx.control.receipts, ctx.root);
         Self {
-            fifo: fifo::verify(captured, ctx.control.receipts, ctx.root),
+            fifo,
+            fifo_why: why
+                .map(|why| format!("the recorded opens could not exclude a FIFO at {why}")),
             launch_facts_digest: captured.and_then(launch_digest),
         }
     }
 
-    pub(super) fn refusal(&self) -> Option<&'static str> {
+    pub(super) fn refusal(&self) -> Option<&str> {
         match self.fifo {
             FifoProof::Opened => Some("the native unit opened a FIFO"),
-            FifoProof::Unproven => Some("the recorded opens could not exclude a FIFO"),
+            FifoProof::Unproven => Some(
+                self.fifo_why
+                    .as_deref()
+                    .unwrap_or("the recorded opens could not exclude a FIFO"),
+            ),
             FifoProof::Clear if self.launch_facts_digest.is_none() => {
                 Some("the recorded launch facts could not be verified")
             }
@@ -117,8 +125,7 @@ pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked,
         }
     }
     let artifacts = BTreeMap::new();
-    let cargo_root = Root::artifact("cargo").expect("valid Cargo artifact root");
-    let cargo = roots.place(&cargo_root).map(|_| CargoScratch {
+    let cargo = roots.has_artifacts().then_some(CargoScratch {
         workspace: roots.checkout(),
         artifacts: &artifacts,
     });
@@ -151,7 +158,24 @@ pub(in crate::commands::native_check) fn cargo_roots(
         return Ok(roots.clone());
     }
     let target = clippy_target_dir(home, project, &unit.cwd(roots.checkout()));
-    roots.clone().with_artifacts("cargo", &target)
+    let class = cargo_class(&target);
+    if roots.place(&class) == Some(target.as_path()) {
+        return Ok(roots.clone());
+    }
+    let Root::Artifact(name) = class else {
+        unreachable!("a Cargo build directory is an artifact root");
+    };
+    roots.clone().with_artifacts(name.as_str(), &target)
+}
+
+/// Cargo keeps one build directory per working directory. Its existing directory name also
+/// distinguishes these artifact namespaces when a batch credits multiple Cargo workspaces.
+pub(in crate::commands::native_check) fn cargo_class(target: &Path) -> Root {
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a native Cargo target directory has a generated name");
+    Root::artifact(name).expect("the generated name is an artifact identifier")
 }
 
 fn label_digest(label: &Label) -> String {

@@ -1,5 +1,6 @@
 //! Run the project's native checks and test suite in their queue lanes.
 
+mod all_hit;
 mod capture;
 mod check_hook;
 mod git_target;
@@ -57,7 +58,7 @@ impl Lane {
 
     fn from_worker(worker: &crate::frame::WorkerPlan) -> Result<Self, Failure> {
         if let crate::frame::WorkerPlan::Whole(plan) = worker
-            && let [target, _] = plan.as_slice()
+            && let [target, _, ..] = plan.as_slice()
             && let Some(lane) = Self::ALL.into_iter().find(|lane| lane.target() == target)
         {
             return Ok(lane);

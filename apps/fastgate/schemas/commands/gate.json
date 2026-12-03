@@ -13,7 +13,8 @@
         "base_ref": { "type": ["string", "null"] },
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },
-        "lease": { "type": ["string", "null"], "description": "The most recently admitted gate lane's lease." },
+        "lease": { "type": ["string", "null"], "description": "The latest admitted lane or check-hook lease, or null when the gate needed no grant." },
+        "phases": { "$ref": "#/$defs/phases" },
         "rungs": {
           "type": "array",
           "minItems": 4,
@@ -31,6 +32,30 @@
     }
   ],
   "$defs": {
+    "phases": {
+      "type": "object",
+      "description": "Elapsed milliseconds when the supervisor credited the whole ladder. Hook phases are null when there was no hook.",
+      "properties": {
+        "start_and_lock_ms": { "type": "integer", "minimum": 0 },
+        "git_selection_ms": { "type": "integer", "minimum": 0 },
+        "seal_and_candidates_ms": { "type": "integer", "minimum": 0 },
+        "pass_a_ms": { "type": "integer", "minimum": 0 },
+        "pass_b_ms": { "type": "integer", "minimum": 0 },
+        "marks_ms": { "type": "integer", "minimum": 0 },
+        "lookups_ms": { "type": "integer", "minimum": 0 },
+        "coverage_ms": { "type": "integer", "minimum": 0 },
+        "built_in_check_ms": { "type": "integer", "minimum": 0 },
+        "hook_grant_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "hook_body_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "report_ms": { "type": "integer", "minimum": 0 }
+      },
+      "required": [
+        "start_and_lock_ms", "git_selection_ms", "seal_and_candidates_ms", "pass_a_ms",
+        "pass_b_ms", "marks_ms", "lookups_ms", "coverage_ms",
+        "built_in_check_ms", "hook_grant_ms", "hook_body_ms", "report_ms"
+      ],
+      "additionalProperties": false
+    },
     "testDetails": {
       "type": ["object", "null"],
       "properties": {
@@ -42,7 +67,9 @@
             "properties": {
               "target": { "type": "string" },
               "decision": { "enum": ["hit", "miss", "unkeyable", "bypassed"] },
-              "why": { "type": "string" }
+              "why": { "type": "string" },
+              "lane": { "type": "string", "description": "The proof lane credited by this cache hit." },
+              "validate_ms": { "type": "integer", "minimum": 0 }
             },
             "required": ["target", "decision", "why"]
           }

@@ -29,6 +29,8 @@ Set `tree = "on"` under `[cache]` in the global `fastgate.toml` to reuse verifie
 
 The native tree key binds proof rules, effective launch settings and recorded inputs. Fastgate versions can share passes under the same proof version. The earlier store still binds the fastgate binary. A sampled native tree hit runs fresh and quarantines its recipe if the new result disagrees.
 
+A gate can credit all selected native units at one validation cut in its supervisor. It checks each eligible test pass from the earlier store at its own turn. The supervisor runs the built-in check in process, starts the declared hook in its own grant if present, and writes no pass records. If any selected unit or test needs work, the gate uses its usual lanes. A gate can credit declared command test targets this way when their proof needs no grant.
+
 ## How fastgate knows a pass's inputs
 
 A pass is valid only while its inputs are unchanged, so fastgate must know every input. It learns them in one of two ways.

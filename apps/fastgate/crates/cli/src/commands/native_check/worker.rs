@@ -17,7 +17,7 @@ use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Queue, Request, RunId, Wait};
 pub(super) use report::publish;
 
-pub(super) use check::check;
+pub(super) use check::{check, hit_report};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -51,6 +51,7 @@ pub(super) fn run(
                 &project,
                 (access == cache::Access::Ordinary).into(),
                 access,
+                None,
                 confirm,
             )?
             .diagnostics(loaded.warnings.iter().cloned())

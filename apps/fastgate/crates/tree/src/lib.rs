@@ -51,7 +51,7 @@ pub use shape::{LabelId, NodeId, Shape, ShapeBuilder};
 pub const FORMAT: u32 = 1;
 
 /// The meaning of a stored pass. Raise it when key, recording or verdict rules change.
-pub const PROOF_VERSION: u32 = 4;
+pub const PROOF_VERSION: u32 = 5;
 /// The deepest path, in directories below its root.
 pub const MAX_DEPTH: usize = 64;
 /// The largest encoded node.
