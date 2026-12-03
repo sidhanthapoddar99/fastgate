@@ -15,11 +15,7 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 /// The tool's version, which must be the one the unit pins. A recording keeps the probe as its
 /// own unit, with its own log and the version it printed.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
-    let mut words = Vec::new();
-    if unit.tool == crate::Tool::Clippy {
-        words.push("clippy".into());
-    }
-    words.push("--version".into());
+    let words = version_words(unit);
     let out = call_with(unit, ctx, &words, &[], None, None, Role::Probe)?;
 
     let found = match out.code {
@@ -45,6 +41,15 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
             ),
         )),
     }
+}
+
+pub(super) fn version_words(unit: &Unit) -> Vec<String> {
+    let mut words = Vec::new();
+    if unit.tool == crate::Tool::Clippy {
+        words.push("clippy".into());
+    }
+    words.push("--version".into());
+    words
 }
 
 /// The tool run over `paths` with `words` before them, and its output, unread.
@@ -100,19 +105,14 @@ fn call_with(
     };
     process::run(
         launch,
-        |command| {
-            configure_environment(command, unit.tool, ctx, env);
-            if let Some(rust) = &rust {
-                rust.apply(command);
-            }
-        },
+        environment(unit, ctx, env, rust.as_ref()),
         ctx.control,
     )
     .map_err(|f| failed(unit, f))
 }
 
 /// The unit's launcher, its program, from the pinned Rust toolchain when it has one, and `words`.
-fn command_line(
+pub(super) fn command_line(
     unit: &Unit,
     rust: Option<&super::rust::Launch>,
     program: Option<crate::Tool>,
@@ -129,6 +129,20 @@ fn command_line(
     );
     argv.extend(words.iter().cloned());
     argv
+}
+
+pub(super) fn environment<'a>(
+    unit: &'a Unit,
+    ctx: &'a Ctx<'a>,
+    env: &'a [(String, String)],
+    rust: Option<&'a super::rust::Launch>,
+) -> impl FnOnce(&mut Command) + 'a {
+    move |command| {
+        configure_environment(command, unit.tool, ctx, env);
+        if let Some(rust) = rust {
+            rust.apply(command);
+        }
+    }
 }
 
 fn configure_environment(

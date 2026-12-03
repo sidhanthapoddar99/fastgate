@@ -28,8 +28,29 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::path::Path;
 
-pub(super) const ENABLED: &str = "native-typecheck-cache-v3";
 type NativeLookup = Lookup<(String, Coverage)>;
+const ENABLED: &str = "native-typecheck-cache-v3";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Disabled,
+    Ordinary,
+    Shadow,
+}
+
+impl Access {
+    pub(super) fn binding(self) -> Option<&'static str> {
+        match self {
+            Self::Disabled => None,
+            Self::Ordinary => Some(ENABLED),
+            Self::Shadow => Some("native-tree-shadow-v1"),
+        }
+    }
+
+    pub(super) fn is_enabled(self) -> bool {
+        self != Self::Disabled
+    }
+}
 
 pub(super) fn declared(loaded: &Loaded, unit: &str) -> bool {
     loaded.project.target[unit].value.cache_inputs.is_some()
@@ -89,6 +110,8 @@ pub(super) struct Note {
     pub target: String,
     pub decision: Decision,
     pub why: String,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<super::shadow::Note>,
 }
 
 pub(super) enum Reuse {
@@ -290,6 +313,7 @@ impl<'a> Cache<'a> {
             target: unit.name.clone(),
             decision,
             why: self.redactor.apply(&why),
+            shadow: None,
         });
     }
 
@@ -393,7 +417,7 @@ fn recipe(job: &Job<'_>, canonical: &fastgate_config::Check) -> Result<String, S
     Ok(recipe)
 }
 
-fn fresh(job: &Job<'_>, ctx: Ctx<'_>) -> Option<UnitResult> {
+pub(super) fn fresh(job: &Job<'_>, ctx: Ctx<'_>) -> Option<UnitResult> {
     run_jobs(std::slice::from_ref(job), ctx, ctx.threads).remove(0)
 }
 

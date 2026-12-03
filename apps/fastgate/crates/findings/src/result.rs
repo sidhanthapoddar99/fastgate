@@ -33,6 +33,8 @@ pub struct UnitResult {
     #[serde(skip)]
     covered_paths: BTreeSet<String>,
     #[serde(skip)]
+    input_witness: BTreeSet<String>,
+    #[serde(skip)]
     problems: Vec<Diagnostic>,
 }
 
@@ -85,6 +87,7 @@ impl UnitResult {
             checked: 0,
             millis: 0,
             covered_paths: BTreeSet::new(),
+            input_witness: BTreeSet::new(),
             problems: Vec::new(),
         }
     }
@@ -123,6 +126,11 @@ impl UnitResult {
     /// checked. A pass stored with counts only supplies none.
     pub fn covered_paths(&self) -> &BTreeSet<String> {
         &self.covered_paths
+    }
+
+    /// Inputs independently reported by the checker, including files outside source coverage.
+    pub fn input_witness(&self) -> &BTreeSet<String> {
+        &self.input_witness
     }
 
     pub fn problems(&self) -> &[Diagnostic] {
@@ -315,6 +323,10 @@ impl Evidence {
 
     pub fn problem(&mut self, problem: Diagnostic) {
         self.problems.push(problem);
+    }
+
+    pub fn witness(&mut self, paths: impl IntoIterator<Item = String>) {
+        self.unit.input_witness.extend(paths);
     }
 
     pub fn finish(self) -> UnitResult {

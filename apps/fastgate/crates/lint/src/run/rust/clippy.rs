@@ -231,5 +231,11 @@ fn record(
             findings,
         })
         .map_err(|why| invoke::unreadable(unit, why))?;
+    evidence.witness(
+        inputs
+            .witness
+            .iter()
+            .map(|path| crate::finding::slashed(path)),
+    );
     Ok(evidence)
 }

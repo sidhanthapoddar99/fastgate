@@ -60,6 +60,18 @@ fn a_segment_checks_its_projected_size_against_both_stores() {
 }
 
 #[test]
+fn a_new_results_measurement_limits_an_attempt_already_in_progress() {
+    let place = temp();
+    let store = open(&store_dir(place.path())).with_results_bytes(0);
+    let unit = Unit::new(1, 0);
+    let attempt = store.begin(&unit.weak).unwrap();
+    store.set_results_bytes(PROJECT_CAP_BYTES);
+    assert!(store.publish(&unit.batch(), &[&attempt]).unwrap().is_none());
+    assert!(segment_files(&store).is_empty());
+    attempt.end().unwrap();
+}
+
+#[test]
 fn reset_changes_only_the_selected_targets_new_keys() {
     let place = temp();
     let dir = store_dir(place.path());
