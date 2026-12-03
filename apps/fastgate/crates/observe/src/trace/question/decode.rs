@@ -1,0 +1,247 @@
+//! The narrow reading of one call. A path call gives one question per path it names, with its
+//! exact outcome. The calls that name no path of the file tree but can still reach outside the
+//! run have rules of their own. Every other call goes to the rules the other modes share.
+//!
+//! A call on a descriptor that names no path, which the tree made itself, asks nothing of the file
+//! tree, and the log leaves it out. An exec is the exception: the kernel reads the file's first
+//! bytes for the interpreter it loads from the tree, and a walk cannot, so it refuses the log.
+
+use super::procfs::{self, Mapped};
+use super::start::{self, Start, named};
+use super::table::{Asks, CLONE_IOCTLS, CREAT_FLAGS, DESCRIPTOR_IOCTLS, ON_DESCRIPTOR, PATH_CALLS};
+use super::{Act, Base, Kernel, Outcome, Question, cwd, output, rules};
+use crate::trace::{Parsed, calls, fields};
+use crate::{Unkeyable, forbidden};
+use std::path::{Path, PathBuf};
+
+const NAMELESS_EXEC: &str = "an exec of a file with no name";
+
+pub(in crate::trace) fn record(
+    trace: &mut Parsed,
+    pid: u32,
+    name: &str,
+    args: &[&str],
+    result: &str,
+) -> Option<()> {
+    let Some(&(name, asks)) = PATH_CALLS.iter().find(|(call, _)| *call == name) else {
+        return other(trace, pid, name, args, result);
+    };
+    if name == "openat2" && !plain_resolution(args.get(2)?)? {
+        trace.faults.insert(Unkeyable::UnsupportedOperation(
+            "openat2 with resolution flags".into(),
+        ));
+        return Some(());
+    }
+    let call = Call {
+        pid,
+        name,
+        args,
+        result,
+        outcome: Outcome::parse(result)?,
+    };
+    let mut names = Vec::with_capacity(asks.len());
+    for &asks in asks {
+        names.push(call.ask(trace, asks)?);
+    }
+    let target = names.last().cloned().flatten();
+    match asks[0].act {
+        Act::Chdir if call.outcome.is_ok() => cwd::changed(trace, pid, target),
+        // A docker client's inputs live in its daemon, out of the trace's sight.
+        Act::Exec if target.as_deref().and_then(Path::file_name) == Some("docker".as_ref()) => {
+            trace.faults.insert(Unkeyable::Docker);
+        }
+        Act::Change if call.outcome.is_ok() => output::renamed(trace, name, args, &names),
+        _ => {}
+    }
+    Some(())
+}
+
+/// A call that is not a path call: `ioctl`, a call with a narrow rule, or one the other modes'
+/// rules read.
+fn other(trace: &mut Parsed, pid: u32, name: &str, args: &[&str], result: &str) -> Option<()> {
+    if name == "ioctl" {
+        return ioctl(trace, pid, args, result);
+    }
+    match rules::rule(name) {
+        Some(rule) => rule(trace, pid, name, args, result),
+        None => calls::record(trace, pid, name, args, result),
+    }
+}
+
+fn ioctl(trace: &mut Parsed, pid: u32, args: &[&str], result: &str) -> Option<()> {
+    let request = *args.get(1)?;
+    let outcome = Outcome::parse(result)?;
+    if CLONE_IOCTLS.contains(&request) {
+        if outcome.is_ok() {
+            let call = Call {
+                pid,
+                name: "ioctl",
+                args,
+                result,
+                outcome,
+            };
+            call.ask(trace, ON_DESCRIPTOR)?;
+        }
+        return Some(());
+    }
+    if !DESCRIPTOR_IOCTLS.contains(&request) && outcome.errno() != Some("ENOTTY") {
+        trace
+            .faults
+            .insert(Unkeyable::UnsupportedOperation("ioctl".into()));
+    }
+    Some(())
+}
+
+struct Call<'a> {
+    pid: u32,
+    name: &'static str,
+    args: &'a [&'a str],
+    result: &'a str,
+    outcome: Outcome,
+}
+
+impl Call<'_> {
+    /// Logs one path of the call. Gives the absolute path it names, or `None` inside when it
+    /// asks nothing of the file tree, and `None` outside when the line cannot be read.
+    fn ask(&self, trace: &mut Parsed, asks: Asks) -> Option<Option<PathBuf>> {
+        let Some(path) = self.path(asks)? else {
+            return Some(None);
+        };
+        let base = match self.start(trace, asks, &path)? {
+            Start::At(base) => base,
+            Start::Pathless if asks.act == Act::Exec => {
+                trace
+                    .faults
+                    .insert(Unkeyable::UnsupportedOperation(NAMELESS_EXEC.into()));
+                return Some(None);
+            }
+            Start::Pathless => return Some(None),
+        };
+        let flags = self.flags(asks)?;
+        let question = Question {
+            order: trace.at as u64,
+            pid: self.pid,
+            call: self.name,
+            act: asks.act,
+            base,
+            path,
+            follow: asks.follow(&flags),
+            outcome: self.outcome.clone(),
+            kernel: self.returned(asks),
+            flags,
+        };
+        admit(trace, question)
+    }
+
+    fn start(&self, trace: &mut Parsed, asks: Asks, path: &Path) -> Option<Start> {
+        if path.is_absolute() {
+            return Some(Start::At(Base::Root));
+        }
+        let dir = match asks.dir {
+            Some(index) => Some(*self.args.get(index)?),
+            None => None,
+        };
+        start::locate(trace, self.pid, dir, path)
+    }
+
+    /// The path argument. `None` inside when a `NULL` path made the call fail before any lookup.
+    fn path(&self, asks: Asks) -> Option<Option<PathBuf>> {
+        let Some(index) = asks.path else {
+            return Some(Some(PathBuf::new()));
+        };
+        match *self.args.get(index)? {
+            "NULL" if self.outcome.errno() == Some("EFAULT") => Some(None),
+            // With a descriptor, a NULL path names the descriptor itself.
+            "NULL" if asks.dir.is_some() => Some(Some(PathBuf::new())),
+            "NULL" => None,
+            text => fields::quoted(text).map(|path| Some(PathBuf::from(path))),
+        }
+    }
+
+    fn flags(&self, asks: Asks) -> Option<String> {
+        if self.name == "creat" {
+            return Some(CREAT_FLAGS.into());
+        }
+        if self.name == "ioctl" {
+            return self.args.get(1).map(|request| (*request).to_owned());
+        }
+        let Some(index) = asks.flags else {
+            return Some(String::new());
+        };
+        let text = *self.args.get(index)?;
+        if self.name == "openat2" {
+            return open_how(text, "flags").map(str::to_owned);
+        }
+        Some(if text == "0" {
+            String::new()
+        } else {
+            text.to_owned()
+        })
+    }
+
+    /// strace's name for the descriptor an open returned.
+    fn returned(&self, asks: Asks) -> Option<Kernel> {
+        (asks.act == Act::Open && self.outcome.is_ok())
+            .then(|| named(self.result))
+            .flatten()
+    }
+}
+
+/// Logs one question once its call is read. A path through a traced process's own `/proc` link
+/// is first mapped to where the link leads. A question that names a credential path refuses the
+/// log, and an exclusive create the run had not asked about becomes an output. Gives the absolute
+/// path the question names, or `None` inside when it asks nothing of the file tree, and `None`
+/// outside when the trace is not narrow.
+pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option<PathBuf>> {
+    match procfs::map(trace, &mut question) {
+        Mapped::Kept => {}
+        Mapped::Nothing => return Some(None),
+        Mapped::Refused(why) => {
+            trace
+                .faults
+                .insert(Unkeyable::UnsupportedOperation(why.into()));
+            return Some(None);
+        }
+    }
+    let target = if question.path.as_os_str().is_empty() {
+        question.base.directory().to_owned()
+    } else {
+        question.base.directory().join(&question.path)
+    };
+    if private(&question) {
+        trace.faults.insert(Unkeyable::ForbiddenPath);
+        return Some(Some(target));
+    }
+    let made = output::classify(trace, &question);
+    let asked = trace.questions.as_mut()?;
+    match made {
+        output::Made::Question => asked.push(question),
+        output::Made::Output => asked.outputs.push(question),
+    }
+    Some(Some(target))
+}
+
+/// One field of `openat2`'s `open_how`, as strace prints it: `{flags=O_RDONLY, resolve=0}`.
+fn open_how<'a>(text: &'a str, field: &str) -> Option<&'a str> {
+    text.strip_prefix('{')?
+        .strip_suffix('}')?
+        .split(", ")
+        .find_map(|part| part.strip_prefix(field)?.strip_prefix('='))
+}
+
+/// Whether `openat2` resolves its path the ordinary way. Its resolution flags change how links,
+/// mounts and `..` are crossed, which the log does not model.
+fn plain_resolution(how: &str) -> Option<bool> {
+    how.strip_prefix('{')?;
+    Some(open_how(how, "resolve").is_none_or(|resolve| resolve == "0"))
+}
+
+/// A question that names a credential path, by how it was spelled or by the kernel's name.
+fn private(question: &Question) -> bool {
+    forbidden(question.base.directory())
+        || forbidden(&question.path)
+        || question.kernel.as_ref().is_some_and(|kernel| match kernel {
+            Kernel::Path(path) | Kernel::Deleted(path) => forbidden(path),
+            Kernel::Object(_) => false,
+        })
+}
