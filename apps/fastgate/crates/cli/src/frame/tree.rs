@@ -3,7 +3,7 @@
 //! commands.
 
 use super::spec::{Doc, EnvVar, Group, Spec};
-use super::{crash, exits, flood};
+use super::{crash, exits, flood, shorthand};
 use crate::commands;
 use clap::{Arg, ArgAction, Command};
 use std::fmt::Write;
@@ -91,7 +91,10 @@ fn groups(long: bool) -> String {
             out.push('\n');
         }
     }
+    // `-h` stays within one screen, so the shorthands are in the long help only.
     if long {
+        out.push_str(&shorthand::help());
+        out.push('\n');
         out.push_str("Topics (fastgate help <topic>):\n");
         for topic in commands::help::topics::ALL {
             let _ = writeln!(out, "  {:<12}  {}", topic.name, topic.summary);

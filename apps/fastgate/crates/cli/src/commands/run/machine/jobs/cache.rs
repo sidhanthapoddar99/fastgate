@@ -1,9 +1,11 @@
 //! Look up an ordinary pass before admission and publish only after the exact job retires.
 
+mod eligible;
 mod grant;
 mod prepare;
 mod report;
 mod steps;
+pub(in crate::commands::run) use eligible::{any as any_eligible, why_not as ineligible};
 pub(super) use prepare::can_prepare_locally;
 
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
@@ -91,11 +93,23 @@ impl Pending {
         target: &str,
         packet: &mut reports::Packet,
     ) -> Result<(), Failure> {
+        // A decision made here replaces the coordinator's note, so it carries the same detail.
+        let detailed = |why: String| {
+            let runs = &driver.work.loaded.config.runs;
+            match driver.work.matches.and_then(|m| cache::detail(m, target, runs)) {
+                Some(detail) => format!("{why}. {detail}"),
+                None => why,
+            }
+        };
         if let Some(record) = self.record {
             let (decision, why) = record.finish(driver, target, packet);
-            apply(driver, target, packet, decision, why)?;
+            apply(driver, target, packet, decision, detailed(why))?;
         } else if let Some(why) = self.note {
-            apply(driver, target, packet, Decision::Unkeyable, why)?;
+            apply(driver, target, packet, Decision::Unkeyable, detailed(why))?;
+        } else if let Some(note) = driver.work.cache_notes.iter().find(|n| n.target == target) {
+            // A job names no reason of its own, because only the coordinator knows why it planned
+            // no reuse, such as a checkout it could not lock.
+            apply(driver, target, packet, note.decision, note.why.to_string())?;
         }
         Ok(())
     }
@@ -354,8 +368,9 @@ impl Recording {
                     .remember_trace_gap(&self.traced)
                     .map_err(|why| why.0)?;
                 return Err(format!(
-                    "{}. The next run will use declared inputs",
-                    why.why
+                    "{}. Reuse stays off for it from now on: {}",
+                    why.why,
+                    prepare::UNTRACEABLE
                 ));
             }
             Err(why) => return Err(why.why.clone()),

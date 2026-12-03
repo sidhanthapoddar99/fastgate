@@ -2,6 +2,9 @@
 
 pub(crate) mod ctl;
 pub(super) mod declared;
+mod enclosing;
+mod hold;
+pub(super) use hold::{Hold, take as hold};
 use fastgate_cache::ordinary::SampleRate;
 use fastgate_home::flock::FileLock;
 use rustix::fs::{self, CWD, Mode, OFlags};
@@ -31,9 +34,11 @@ fn environment_with_guarded_temp(
         !name.is_some_and(|name| {
             name != fastgate_queue::SLOTS_ENV && fastgate_queue::LEASE_ENV_NAMES.contains(&name)
         })
+            // The `--git` worktree's handover names a process, not an input of a check, so a gate
+            // run with `--git` keys exactly as one run inside the worktree.
             && !matches!(
                 name,
-                Some("FG_CTL_QUEUE_SESSION" | "_" | RATE)
+                Some("FG_CTL_QUEUE_SESSION" | "_" | RATE | crate::commands::gate::RESOLVED)
             )
             && !(guarded_temp && matches!(name, Some("FG_TEMP_CONTROL" | "TMPDIR")))
     })
@@ -51,29 +56,19 @@ pub(crate) fn sample_rate() -> Result<SampleRate, &'static str> {
     }
 }
 
-pub(super) fn checkout(
-    root: &Path,
-    reuse: bool,
-) -> Result<(Option<FileLock>, bool), crate::frame::spec::Failure> {
-    let Ok(repo) = fastgate_git::Repo::open(root) else {
-        return Ok((None, false));
-    };
-    if reuse && let Ok(lock) = checkout_lock(&repo.git_dir, true) {
-        return Ok((Some(lock), true));
-    }
-    let lock = checkout_lock(&repo.git_dir, false).map_err(|_| {
-        fastgate_diag::Diagnostic::error(
-            &fastgate_diag::codes::run::CANNOT_START,
-            "the checkout lock could not be shared with this run",
-        )
-    })?;
-    Ok((Some(lock), false))
-}
+/// The checkout lock's name in its Git folder, shared with CTL's scripts and worktree commands.
+const LOCK: &str = "ctl-gate.lock";
 
 pub(crate) fn checkout_lock(git_dir: &Path, exclusive: bool) -> io::Result<FileLock> {
+    open_lock(&git_dir.join(LOCK), exclusive, false)
+}
+
+/// Takes the lock at `path`. Without `wait`, a lock another holder keeps fails at once with
+/// `WouldBlock`, so a nested run inside CTL never waits on CTL's own lock.
+fn open_lock(path: &Path, exclusive: bool, wait: bool) -> io::Result<FileLock> {
     let file = fs::openat(
         CWD,
-        git_dir.join("ctl-gate.lock"),
+        path,
         OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
         Mode::RUSR | Mode::WUSR,
     )
@@ -81,12 +76,17 @@ pub(crate) fn checkout_lock(git_dir: &Path, exclusive: bool) -> io::Result<FileL
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("the checkout lock is not a regular file"));
     }
-    if exclusive {
-        // A nested run inside CTL must not wait on CTL's own lock.
-        FileLock::try_exclusive(file).map_err(io::Error::from)
-    } else {
-        file.try_lock_shared().map_err(io::Error::from)?;
-        Ok(FileLock::from_locked(file))
+    match (exclusive, wait) {
+        (true, false) => FileLock::try_exclusive(file).map_err(io::Error::from),
+        (true, true) => FileLock::exclusive(file),
+        (false, false) => {
+            file.try_lock_shared().map_err(io::Error::from)?;
+            Ok(FileLock::from_locked(file))
+        }
+        (false, true) => {
+            file.lock_shared()?;
+            Ok(FileLock::from_locked(file))
+        }
     }
 }
 

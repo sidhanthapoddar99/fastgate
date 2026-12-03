@@ -1458,11 +1458,11 @@ impl RustTestArtifact<'_> {
             true => String::from_utf8(output.stdout)
                 .map_err(|error| unsupported(io::Error::new(io::ErrorKind::InvalidData, error))),
             false => Err(CreateTestListError::CommandFail {
-                    binary_id: self.binary_id.clone(),
-                    command: cli.to_owned_cli(),
-                    exit_status: output.status,
-                    stdout: output.stdout,
-                    stderr: output.stderr,
+                binary_id: self.binary_id.clone(),
+                command: cli.to_owned_cli(),
+                exit_status: output.status,
+                stdout: output.stdout,
+                stderr: output.stderr,
             }),
         }
     }

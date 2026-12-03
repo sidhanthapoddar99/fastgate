@@ -10,8 +10,9 @@ test and check under one suite-lane grant. The default checks uncommitted change
 Pass `--delta <ref>` to
 check changes since a Git merge base, or `--all` for all default and affected
 targets. A failed rung stops the ladder. A rung that could not run leaves the
-ladder incomplete and allows later checks to run. Use `--rerun` to bypass test
-and typecheck verdict reuse, or `--json` for the result of each rung.
+ladder incomplete and allows later checks to run. Use `--no-cache` (alias
+`--rerun`) to bypass lint, typecheck and test verdict reuse, or `--json` for
+the result of each rung.
 
 Set `gate-check = ["./scripts/check-project"]` at the top level of
 `fastgate.toml` to add repository-specific checks to the final rung. Fastgate
@@ -178,8 +179,13 @@ follow that path's own retention.
 
 ### Command result cache configuration
 
-Result reuse is opt-in for eligible runs of a single command target with a
-statically linked x86-64 Linux executable in the checkout. Enable it with
+Result reuse is on by default for a target with `cache-inputs = "declared"`;
+`fastgate run --no-cache` turns it off. A target without declared inputs is
+traced, and so reused, only with `--cache` or
+`project.deterministic-apart-from-traced-inputs = true`, because a program that
+uses ptrace, such as a leak checker, fails or hangs under the trace. A single
+command target with a statically linked x86-64 Linux executable in the checkout
+can also run with a strict environment. Enable it with
 `project.deterministic-apart-from-traced-inputs = true` and a positive
 `project.result-cache-clock-ttl`. Set `strict = true` and an explicit
 `environment` list under `[target.<name>.audit]`. The command then receives

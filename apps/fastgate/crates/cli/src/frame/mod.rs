@@ -12,6 +12,7 @@ mod flood;
 mod outcome;
 mod panic;
 mod path;
+mod shorthand;
 pub(crate) mod skill;
 pub mod spec;
 pub mod suggest;
@@ -174,11 +175,14 @@ fn invoke(
         return emit::result(false, output_view::VERIFY, output_view::verify(&args[2..]));
     }
     let root = tree::tree();
+    // A root shorthand such as `fastgate --delta-git REF` becomes its command here, before the
+    // parser, so a worker that runs this process's arguments again parses the same command.
+    let args = shorthand::expand(&root, args);
     let words: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    match root.clone().try_get_matches_from(args) {
+    match root.clone().try_get_matches_from(&args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
             if m.get_flag(skill::NAME) {

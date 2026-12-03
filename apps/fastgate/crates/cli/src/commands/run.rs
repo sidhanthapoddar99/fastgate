@@ -22,6 +22,8 @@ mod gate;
 mod machine;
 pub(super) use gate::{gate_request, gate_tests};
 pub(crate) mod ordinary_cache;
+#[cfg(test)]
+mod reuse_tests;
 pub(crate) mod session_environment;
 pub(crate) mod warm;
 use fastgate_run::session::{self, Report, Request};
@@ -37,7 +39,7 @@ pub const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate run --events --cache",
-                does: "Stream JSON Lines with ordinary results caching enabled",
+                does: "Stream JSON Lines, and trace targets with no declared inputs so their passes can be reused",
             },
             Example {
                 run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --verbose --headless --use-warm-tools --log logs/run.log",
@@ -127,7 +129,10 @@ fn command() -> Command {
              with no result is never a pass. Each case's time goes into the home's store for \
              `plan`, `times` and slowest-first order. By default a failure stops new work and \
              fastgate runs the unrun cases in its module. The full output of each target is in its log. \
-             --delta selects from the supplied base, like --changed. Use --why to see cache decisions and Cargo build seeds.",
+             --delta selects from the supplied base, like --changed. A stored pass is reused by default \
+             when the memory guard is required and the target declares cache-inputs; --cache also traces \
+             the other targets to key theirs; --no-cache runs every selected target fresh. Use --why to see \
+             cache decisions and Cargo build seeds.",
         )
         .arg(
             Arg::new("targets")
@@ -164,14 +169,13 @@ fn command() -> Command {
             Arg::new("verify-warm-tools")
                 .long("verify-warm-tools")
                 .action(ArgAction::SetTrue)
-                .conflicts_with("cache")
                 .help("Compare an eligible command with its warm tool in a separate queue scope"),
         )
         .arg(
             Arg::new("use-warm-tools")
                 .long("use-warm-tools")
                 .action(ArgAction::SetTrue)
-                .conflicts_with_all(["verify-warm-tools", "cache", "events"])
+                .conflicts_with_all(["verify-warm-tools", "events"])
                 .help("Use a passing warm verdict after three agreements on the same declared inputs"),
         )
         .args(load_args())
@@ -217,16 +221,17 @@ fn mode_args() -> [Arg; 5] {
 
 fn cache_args() -> [Arg; 3] {
     [
+        // Reuse is on by default for declared inputs. A trace changes how a program that uses
+        // ptrace runs, so only this flag, or the project's setting, traces the other targets.
         Arg::new("cache")
             .long("cache")
-            .conflicts_with("no-cache")
             .action(ArgAction::SetTrue)
-            .help("Enable ordinary results caching for this invocation"),
+            .help("Also trace targets with no cache-inputs, so their passes can be reused"),
         Arg::new("no-cache")
             .long("no-cache")
             .visible_alias("rerun")
             .action(ArgAction::SetTrue)
-            .help("Run the selection with results reuse bypassed"),
+            .help("Run the selection fresh: read no stored pass, store none, and prune nothing"),
         Arg::new("why")
             .long("why")
             .action(ArgAction::SetTrue)
@@ -289,6 +294,13 @@ fn result_reuse(m: &ArgMatches, audit: bool, guard: &Guard) -> bool {
     !audit && matches!(guard, Guard::Required) && cache::bypass(m).is_none()
 }
 
+/// Whether a run may trace a target that declares no inputs, to key its pass: only on request,
+/// with `--cache` or the project's `deterministic-apart-from-traced-inputs`, because a trace
+/// changes how a program that uses ptrace runs. Asked only of a run that is not an audit.
+fn trace_undeclared(m: &ArgMatches, loaded: &Loaded) -> bool {
+    m.get_flag("cache") || loaded.config.deterministic_apart_from_traced_inputs
+}
+
 fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
     let guard = *guard;
     let mut picked = runview::pick(loaded, m)?;
@@ -341,7 +353,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
     };
     let (home, project) = runview::home_and_project(loaded)?;
     let nothing = runview::nothing_to_run(&picked);
-    let automatic = !audit && ctx.run_worker.is_none() && nothing.is_none();
+    // `--no-cache` touches no verdict store, so it also skips the prune on exit.
+    let automatic =
+        !audit && !m.get_flag("no-cache") && ctx.run_worker.is_none() && nothing.is_none();
     let activity = super::cache::Activity::start(&home, &project, automatic)?;
     let _ = ctx.cache_activity.set(activity);
     // The run's start, kept from here to its history row, because a queue run's ID does not say it.
@@ -405,19 +419,16 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                 )?)
             }
             None => {
-                let reuse = result_reuse(m, audit, &guard)
-                    && (m.get_flag("cache")
-                        || loaded.config.deterministic_apart_from_traced_inputs
-                        || picked
-                            .targets
-                            .iter()
-                            .any(|target| ordinary_cache::declared(loaded, target)));
+                let reuse = result_reuse(m, audit, &guard);
+                let trace = reuse && trace_undeclared(m, loaded);
                 let verify_warm = warm::requested(m, guard, audit);
-                let (_checkout, exclusive) =
-                    ordinary_cache::checkout(&loaded.root, reuse || verify_warm.is_some())?;
+                // Only a run that may reuse a pass keeps every other run out of its checkout.
+                let eligible = reuse && machine::any_eligible(loaded, &picked.targets, trace);
+                let hold = ordinary_cache::hold(&loaded.root, eligible || verify_warm.is_some())?;
+                let off = reuse_off(guard, verify_warm, &hold, eligible);
                 let _pressure = fastgate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
-                    .map(|args| cache::notes(args, &picked, &loaded.config.runs))
+                    .map(|args| reuse_notes(args, &picked, loaded, off, (eligible, trace)))
                     .unwrap_or_default();
                 let commit = head_of(&loaded.root);
                 let work = machine::Work {
@@ -429,7 +440,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                     started,
                     commit: commit.as_deref(),
                     rerun: &rerun,
-                    result_reuse: reuse && exclusive && verify_warm.is_none(),
+                    result_reuse: eligible && off.is_none(),
+                    trace_undeclared: trace,
+                    // A warm comparison keeps the checkout exclusive through its fresh runs.
+                    checkout: verify_warm.is_none().then_some(&hold),
                     matches: (!audit).then_some(m),
                     fail_fast,
                     quiet,
@@ -444,7 +458,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                     &queue,
                     warnings,
                     work,
-                    verify_warm.filter(|_| exclusive),
+                    verify_warm.filter(|_| hold.exclusive()),
                 );
             }
         }
@@ -525,8 +539,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
         )?
         .diagnostics(diags));
     }
+    let off = leased_reuse(ctx, machine.is_some(), guard);
     let cache_notes = cache_args
-        .map(|args| cache::notes(args, &picked, &loaded.config.runs))
+        .filter(|_| target_job.is_none())
+        .map(|args| cache::notes(args, &picked, &loaded.config.runs, off))
         .unwrap_or_default();
     if !target_job.is_some_and(|job| !matches!(job.logs, crate::frame::LogDirectory::Private)) {
         diags.extend(cache::retain(&run_dir, &cache_notes));
@@ -555,6 +571,55 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
         outcome,
         timing,
     ))
+}
+
+/// The first reason a run in its own grant reuses no pass, or `None` when it may reuse, or, when
+/// no target's settings allow reuse (`eligible` false), when each target gives its own reason.
+fn reuse_off(
+    guard: Guard,
+    warm: Option<warm::Mode>,
+    hold: &ordinary_cache::Hold,
+    eligible: bool,
+) -> Option<cache::Off> {
+    cache::Off::first([
+        (!matches!(guard, Guard::Required), cache::Off::Guard),
+        (warm == Some(warm::Mode::Verify), cache::Off::WarmVerify),
+        (warm == Some(warm::Mode::Credit), cache::Off::WarmCredit),
+    ])
+    .or_else(|| hold.off().filter(|off| eligible || *off != cache::Off::CheckoutBusy))
+}
+
+/// Each target's note before the run: the reason reuse is off for the whole run, or, when no
+/// target's settings allow reuse, each target's own reason. `trace` says whether the run may
+/// trace a target that declares no inputs.
+fn reuse_notes<'a>(
+    args: &ArgMatches,
+    picked: &'a Picked,
+    loaded: &Loaded,
+    off: Option<cache::Off>,
+    (eligible, trace): (bool, bool),
+) -> Vec<cache::Note<'a>> {
+    let runs = &loaded.config.runs;
+    match off {
+        None if !eligible => cache::notes_each(args, picked, runs, |target| {
+            machine::ineligible(loaded, target, trace)
+        }),
+        off => cache::notes(args, picked, runs, off),
+    }
+}
+
+/// Why a run that started inside a lease reuses no pass. A queue job gives no notes at all,
+/// because its coordinator decides reuse and settles the job with its own note.
+fn leased_reuse(ctx: &Ctx<'_>, ran: bool, guard: Guard) -> Option<cache::Off> {
+    let why = match &ctx.run_worker {
+        Some(crate::frame::WorkerPlan::Whole(_)) => cache::Off::Serial,
+        None if ran => cache::Off::Enclosed,
+        _ => return None,
+    };
+    Some(match guard {
+        Guard::Required => why,
+        Guard::Off => cache::Off::Guard,
+    })
 }
 
 fn with_timings(

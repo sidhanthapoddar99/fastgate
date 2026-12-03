@@ -2,6 +2,7 @@
 
 mod cache;
 mod parallel;
+pub(in crate::commands::run) use cache::{any_eligible, ineligible};
 mod reports;
 mod staging;
 
@@ -688,6 +689,7 @@ impl Driver<'_, '_> {
             )
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
+        self.work.share_checkout()?;
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);
             if self.ctx.json {

@@ -27,6 +27,8 @@ fn enter(config: &Config) -> Result<(), Failure> {
     for name in names {
         command.env_remove(name);
     }
+    // A gate that entered a `--git` worktree restarts in it, and must not resolve the name again.
+    crate::commands::gate::carry(&mut command);
     let why = command.exec();
     Err(Diagnostic::error(
         &CANNOT_START,

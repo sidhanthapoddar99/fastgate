@@ -4,6 +4,7 @@ mod calls;
 mod early;
 mod fields;
 mod launch;
+mod start;
 mod writes;
 pub use writes::WriteEvidence;
 
@@ -51,6 +52,7 @@ pub(crate) struct Parsed {
     protected: bool,
     pub(super) ordinary: Option<crate::ordinary::Observing>,
     pub(crate) ordinary_gap: Option<String>,
+    start: start::Start,
 }
 
 struct Pending {
@@ -148,11 +150,18 @@ impl Parsed {
         self.primary_exit == Some(exit)
     }
 
+    /// The trace proves the command's own program never started, so its exit is not a result.
+    pub fn never_executed(&self) -> bool {
+        self.start
+            .never_executed(self.primary, self.primary_exit.is_some())
+    }
+
     fn incomplete(&mut self) {
         self.faults.insert(Unkeyable::IncompleteTrace);
     }
 
     fn line(&mut self, line: &str, position: usize, root: &Path) -> Option<()> {
+        self.start.line();
         if self.writes.is_some()
             && line
                 .rsplit_once(" = ")
@@ -329,6 +338,9 @@ impl Parsed {
         let (call, result) = text.rsplit_once(" = ")?;
         let result = result.trim();
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
+        if self.primary == Some(pid) {
+            self.start.root_call(name, result);
+        }
         let args = fields::split(args)?;
         let entering = self.boundary.is_some();
         if entering && !self.enter_payload(pid, name, &args, result)? {
@@ -408,6 +420,9 @@ pub(crate) fn decode(
         ..Parsed::default()
     };
     let read_failed = consume(&mut source, root, &mut parsed).is_err();
+    if !read_failed {
+        parsed.start.read_to_end();
+    }
     if read_failed
         || parsed.primary_exit.is_none()
         || parsed.boundary.is_some()

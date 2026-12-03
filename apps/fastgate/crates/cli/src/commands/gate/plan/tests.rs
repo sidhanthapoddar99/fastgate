@@ -1,4 +1,6 @@
-use super::{Inputs, Mode};
+use super::{Inputs, Mode, Scope, Selection};
+use clap::ArgMatches;
+use fastgate_git::Repo;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -24,7 +26,7 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "{args:?}");
 }
 
-fn seal(root: &Path, mode: &Mode<'_>) -> String {
+fn args(root: &Path) -> ArgMatches {
     let mut matches = crate::frame::tree::tree()
         .try_get_matches_from([
             "fastgate",
@@ -33,8 +35,21 @@ fn seal(root: &Path, mode: &Mode<'_>) -> String {
             root.join("project/fastgate.toml").to_str().unwrap(),
         ])
         .unwrap();
-    let (_, args) = matches.remove_subcommand().unwrap();
-    Inputs::load(&args, mode).unwrap().seal(None).unwrap()
+    matches.remove_subcommand().unwrap().1
+}
+
+fn binding(root: &Path, mode: &Mode<'_>) -> String {
+    Inputs::load(&args(root), mode)
+        .unwrap()
+        .binding(None)
+        .unwrap()
+}
+
+/// The repository opened first, as the supervisor does before it locks the checkout.
+fn opened(root: &Path) -> (fastgate_config::Loaded, Repo) {
+    let loaded = crate::selection::load(&args(root)).unwrap();
+    let repo = Repo::open(&loaded.root).unwrap();
+    (loaded, repo)
 }
 
 fn fixture() -> tempfile::TempDir {
@@ -52,10 +67,10 @@ fn fixture() -> tempfile::TempDir {
 }
 
 #[test]
-fn clean_file_metadata_and_index_refresh_leave_the_handoff_seal_unchanged() {
+fn clean_file_metadata_and_index_refresh_leave_the_handoff_binding_unchanged() {
     let dir = fixture();
     let root = dir.path();
-    let before = seal(root, &Mode::Changed);
+    let before = binding(root, &Mode::Changed);
     fs::File::options()
         .write(true)
         .open(root.join("project/inside"))
@@ -63,34 +78,97 @@ fn clean_file_metadata_and_index_refresh_leave_the_handoff_seal_unchanged() {
         .set_modified(UNIX_EPOCH + Duration::from_secs(1))
         .unwrap();
     git(root, &["update-index", "--refresh"]);
-    assert_eq!(seal(root, &Mode::Changed), before);
+    assert_eq!(binding(root, &Mode::Changed), before);
 }
 
 #[test]
-fn the_handoff_seal_binds_dirty_files_outside_paths_config_index_and_head() {
+fn the_handoff_binding_covers_dirty_files_outside_paths_config_index_and_head() {
     for mode in [Mode::Changed, Mode::All] {
         let dir = fixture();
         let root = dir.path();
         let path = |name| root.join(name);
-        let clean = seal(root, &mode);
+        let clean = binding(root, &mode);
         git(root, &["commit", "--allow-empty", "-qm", "advance HEAD"]);
-        let head = seal(root, &mode);
+        let head = binding(root, &mode);
         assert_ne!(head, clean);
         fs::write(path("project/inside"), "dirty").unwrap();
-        let before = seal(root, &mode);
+        let before = binding(root, &mode);
         assert_ne!(before, head);
         git(root, &["add", "project/inside"]);
-        let staged = seal(root, &mode);
+        let staged = binding(root, &mode);
         assert_ne!(staged, before, "the working file did not change");
         fs::write(path("outside"), "outside edit").unwrap();
-        let outside = seal(root, &mode);
+        let outside = binding(root, &mode);
         assert_ne!(outside, staged);
         fs::write(
             path("project/fastgate.toml"),
             format!("{CONFIG}# config edit\n"),
         )
         .unwrap();
-        let config = seal(root, &mode);
+        let config = binding(root, &mode);
         assert_ne!(config, outside, "Git ignores the config");
+    }
+}
+
+#[test]
+fn opening_then_selecting_binds_the_same_as_loading_at_once() {
+    for mode in [Mode::Changed, Mode::All] {
+        let dir = fixture();
+        let root = dir.path();
+        fs::write(root.join("project/inside"), "dirty").unwrap();
+        let (loaded, repo) = opened(root);
+        let selection = Selection::make(loaded, repo, &mode).unwrap();
+        let tests = selection.tests.as_ref().ok();
+        assert!(tests.is_some(), "the test plan is kept with its inputs");
+        let at_once = Inputs::load(&args(root), &mode).unwrap();
+        assert_eq!(
+            selection.inputs.binding(tests).unwrap(),
+            at_once.binding(at_once.tests(&mode).as_ref().ok()).unwrap()
+        );
+        assert_eq!(selection.inputs.base(), at_once.base());
+    }
+}
+
+#[test]
+fn the_scope_step_selects_the_tree_as_it_is_when_the_step_runs() {
+    let dir = fixture();
+    let root = dir.path();
+    let (loaded, repo) = opened(root);
+    let before = binding(root, &Mode::Changed);
+    fs::write(root.join("project/inside"), "edited after opening").unwrap();
+    let selection = Selection::make(loaded, repo, &Mode::Changed).unwrap();
+    let Scope::Changed(changed, _) = &selection.inputs.scope else {
+        panic!("a changed gate compares against its base");
+    };
+    assert_eq!(changed.paths, ["inside"]);
+    let after = selection.inputs.binding(None).unwrap();
+    assert_ne!(after, before);
+    assert_eq!(after, binding(root, &Mode::Changed));
+}
+
+#[test]
+fn an_all_gate_selects_every_tracked_file_and_no_base() {
+    let dir = fixture();
+    let root = dir.path();
+    let (loaded, repo) = opened(root);
+    let selection = Selection::make(loaded, repo, &Mode::All).unwrap();
+    let Scope::All { tracked } = &selection.inputs.scope else {
+        panic!("an all gate lists the tracked files");
+    };
+    assert_eq!(tracked, &["inside"]);
+    assert_eq!(selection.inputs.base(), None);
+    assert_eq!(selection.tests.unwrap().targets, ["t"]);
+}
+
+#[test]
+fn delta_git_selects_as_delta_and_keeps_its_mode_name() {
+    for words in [["--delta", "HEAD~1"], ["--delta-git", "HEAD~1"]] {
+        let matches = super::super::command()
+            .try_get_matches_from(std::iter::once("gate").chain(words))
+            .unwrap();
+        let mode = Mode::from(&matches);
+        assert!(matches!(mode, Mode::Delta("HEAD~1")), "{words:?}");
+        assert_eq!(mode.name(), "delta", "the JSON mode and the hook's mode stay `delta`");
+        assert_eq!(mode.reference(), Some("HEAD~1"));
     }
 }

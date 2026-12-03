@@ -64,10 +64,10 @@ pub(in crate::commands) fn gate_tests(
     project: &ProjectId,
     mut queue: Queue,
     lease: &Lease,
-    reuse: bool,
+    bypass: Option<&'static str>,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
-    let command = test_command(args, picked, reuse);
+    let command = test_command(args, picked, bypass.is_none());
     let m = ctx
         .root
         .clone()
@@ -79,16 +79,15 @@ pub(in crate::commands) fn gate_tests(
         .subcommand_matches("run")
         .expect("the test rung runs `run`");
     let run = RunId::generate();
-    let guard = fastgate_run::guard::Guard::from_env()?;
     let commit = super::head_of(&loaded.root);
-    let cache_notes = cache::notes(run_args, picked, &loaded.config.runs);
+    let (cache_notes, result_reuse) = reuse(bypass, run_args, picked, loaded)?;
     let work = machine::Work {
         commit: commit.as_deref(),
         matches: Some(run_args),
         cache_notes: &cache_notes,
-        result_reuse: reuse
-            && matches!(guard, fastgate_run::guard::Guard::Required)
-            && cache::bypass(run_args).is_none(),
+        result_reuse,
+        // The gate's test rung has traced a target with no declared inputs from the start.
+        trace_undeclared: true,
         worker_command: Some(&command),
         ..work(loaded, project, picked, &run)
     };
@@ -99,6 +98,24 @@ pub(in crate::commands) fn gate_tests(
         ..ctx.clone()
     };
     machine::launch(&coordinator, home, &queue, Vec::new(), work)
+}
+
+/// The test rung's cache notes, and whether it may reuse a pass. The gate's own reason wins, because
+/// the inner run's `--no-cache` would only say that reuse was bypassed by request.
+fn reuse<'a>(
+    bypass: Option<&'static str>,
+    run_args: &ArgMatches,
+    picked: &'a Picked,
+    loaded: &Loaded,
+) -> Result<(Vec<cache::Note<'a>>, bool), Failure> {
+    let guard = fastgate_run::guard::Guard::from_env()?;
+    let off = cache::Off::first([(
+        !matches!(guard, fastgate_run::guard::Guard::Required),
+        cache::Off::Guard,
+    )]);
+    let bypass = bypass.or_else(|| cache::bypass(run_args));
+    let notes = cache::notes_with(bypass, run_args, picked, &loaded.config.runs, off);
+    Ok((notes, bypass.is_none() && off.is_none()))
 }
 
 fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool) -> Vec<OsString> {
@@ -136,6 +153,9 @@ fn work<'a>(
         started: SystemTime::now(),
         rerun: "fastgate gate",
         result_reuse: false,
+        trace_undeclared: false,
+        // The gate's supervisor holds the checkout for its lanes.
+        checkout: None,
         matches: None,
         fail_fast: loaded.config.fail_fast,
         quiet: false,

@@ -1,6 +1,6 @@
 //! The help catalog, read from `fastgate help --json`: every command and flag has help text, every
-//! command has two or three examples that together use each of its flags, and every next command an
-//! error code names is a real command.
+//! command has two or three examples that together with its failing examples use each of its flags,
+//! and every next command an error code names is a real command.
 
 use crate::common;
 use crate::common::Sample;
@@ -64,11 +64,13 @@ fn every_flag_and_argument_has_help() {
     }
 }
 
+/// The command lines of a command's examples and failing examples. A failing example shows a flag
+/// in use too, and a command whose selection flags exclude each other, such as the gate's four,
+/// cannot show every one of them in three examples.
 fn runs_of(c: &Value) -> Vec<String> {
-    c["examples"]
-        .as_array()
+    ["examples", "failing"]
         .into_iter()
-        .flatten()
+        .flat_map(|key| c[key].as_array().into_iter().flatten())
         .filter_map(|e| e["run"].as_str().map(str::to_owned))
         .collect()
 }

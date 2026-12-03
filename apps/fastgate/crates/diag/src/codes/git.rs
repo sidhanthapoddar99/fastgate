@@ -80,6 +80,77 @@ entries. Stage their resolutions before retrying.",
     next: Some("git ls-files --unmerged"),
 };
 
+pub const AMBIGUOUS_TARGET: Code = Code {
+    id: "FG3009",
+    exit: ExitClass::Usage,
+    title: "the `--git` name means more than one thing",
+    explain: "`--git` takes a worktree, a branch or a commit. A worktree is gated with its files as they are \
+now, and a branch or a commit with its committed tree only, so a guess between them could gate other code \
+than the one meant. The name matches more than one of them: a worktree and a branch, a worktree and a tag \
+or commit, two worktrees whose paths end the same way, a branch and a tag at different commits, or a short \
+commit ID that several objects share. Write `worktree:<name>`, `branch:<name>` or `commit:<id>`, give a \
+worktree by its path, or give more of the ID.",
+    next: Some("git worktree list"),
+};
+
+pub const UNKNOWN_TARGET: Code = Code {
+    id: "FG3010",
+    exit: ExitClass::Usage,
+    title: "the `--git` name names no worktree, branch or commit here",
+    explain: "`--git` takes one of this repository's worktrees, by its path or by the last parts of its \
+path as `git worktree list` shows it, a local branch, or a commit. The name matches none of them here, a \
+prefix asked for a kind the name is not, or the worktree is still listed but its folder is gone. Check the \
+spelling, list the worktrees, fetch the branch first, or remove a gone worktree with `git worktree prune`.",
+    next: Some("git worktree list"),
+};
+
+pub const FOREIGN_WORKTREE: Code = Code {
+    id: "FG3011",
+    exit: ExitClass::Usage,
+    title: "the `--git` path is not a worktree of this repository",
+    explain: "A `--git` path must be the top folder of one of this repository's worktrees, as `git worktree \
+list` shows them, because gating it must be the same as running fastgate from inside it. A Git work tree \
+of another repository would gate another project, and a folder inside a worktree or outside Git is not a \
+worktree's top. Run fastgate from inside that checkout, or name one of this repository's worktrees.",
+    next: Some("git worktree list"),
+};
+
+pub const SHALLOW_HISTORY: Code = Code {
+    id: "FG3012",
+    exit: ExitClass::CouldNotRun,
+    title: "the shallow clone stops before the merge base",
+    explain: "Changed paths are counted from the merge base of the ref and HEAD, the newest commit both \
+histories share. This clone is shallow: its history was cut at a depth, and the commits it holds for the \
+ref and HEAD meet in none. Their merge base, if they have one, was never fetched, so the changes cannot be \
+known, and a guess could leave a changed target out. Fetch more history and retry: `git fetch --unshallow` \
+fetches all of it, and `git fetch --deepen=<n>` fetches n more commits behind each shallow end.",
+    next: Some("git fetch --unshallow"),
+};
+
+pub const NEEDS_A_WORKTREE: Code = Code {
+    id: "FG3013",
+    exit: ExitClass::Usage,
+    title: "the `--git` branch or commit has no files for this selection",
+    explain: "`--git` with a branch or a commit is answered from stored passes alone: fastgate creates no \
+checkout for it and reads none, so nothing runs. `--changed`, the gate's default, compares a working tree \
+with HEAD, and `--no-cache` and `--delta-git` run every selected unit on real files, so each needs a \
+worktree. Give `--all` or `--delta <base>` with the branch or commit, or name a worktree that has the code \
+checked out.",
+    next: Some("git worktree list"),
+};
+
+pub const NO_STORED_ANSWER: Code = Code {
+    id: "FG3014",
+    exit: ExitClass::CouldNotRun,
+    title: "the `--git` branch or commit has no stored answer",
+    explain: "A branch or a commit named by `--git` is answered from stored passes alone, and only when \
+every selected unit has a pass under its key. This version keeps no pass that can be read without a \
+checkout, so no unit has an answer and the gate could not run. Exit 1 is never given from the store \
+alone, because no check ran. Gate a worktree that has the code checked out; its units then run there or \
+reuse their passes.",
+    next: Some("git worktree list"),
+};
+
 pub const ALL: &[&Code] = &[
     &NOT_A_REPO,
     &UNKNOWN_REF,
@@ -89,4 +160,10 @@ pub const ALL: &[&Code] = &[
     &FOREIGN_CHECKOUT,
     &HIDDEN_PATH,
     &UNMERGED_PATHS,
+    &AMBIGUOUS_TARGET,
+    &UNKNOWN_TARGET,
+    &FOREIGN_WORKTREE,
+    &SHALLOW_HISTORY,
+    &NEEDS_A_WORKTREE,
+    &NO_STORED_ANSWER,
 ];

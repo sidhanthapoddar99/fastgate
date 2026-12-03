@@ -1,12 +1,15 @@
 //! Select the recipe and the evidence that can verify a pass.
 
+use super::eligible::{self, Eligible};
 use super::{Driver, Proof, Recording, Work, steps};
-use crate::commands::run::ordinary_cache::{ambient_environment, declared, sample_rate};
+use crate::commands::run::ordinary_cache::{declared, sample_rate};
 use declared::{Declared, ExtraInputs, RustInputs};
 use fastgate_cache::ordinary::{Lookup, Results};
 use fastgate_config::RunKind;
-use fastgate_run::session::CommandEnvironment;
-use std::ffi::OsString;
+
+/// Why a target with no declared inputs reuses nothing after a trace that could not be completed.
+pub(super) const UNTRACEABLE: &str = "an earlier trace of this target was incomplete, and it \
+     declares no inputs; set cache-inputs to reuse its pass";
 
 pub(super) fn prepare(
     driver: &Driver<'_, '_>,
@@ -18,37 +21,14 @@ pub(super) fn prepare(
     let leaf = part.unwrap_or(target);
     let run = &loaded.config.runs[leaf];
     let parent = &loaded.config.runs[target];
-    let (proof, program) = match &run.kind {
-        RunKind::Command { argv, junit, .. } => {
-            let proof = if *junit { Proof::Junit } else { Proof::Command };
-            (proof, argv.first().map(String::as_str))
-        }
-        RunKind::Nextest(_) | RunKind::CargoTest(_) => (Proof::Compiled, Some("cargo")),
-        RunKind::Go(_) => (Proof::Go, Some("go")),
-        _ => return Err("this runner has no reusable whole-command verdict".into()),
-    };
-    let preparation = steps::inputs(loaded, parent, run)?;
-    let uses_declared = declared(loaded, target) || declared(loaded, leaf);
-    if !preparation.needs.is_empty() && !uses_declared {
-        return Err("targets with needed prepare steps require declared inputs".into());
-    }
-    if proof.needs_artifacts() && !run.wrap.is_empty() {
-        return Err("a custom wrapper controls the effective compiler environment".into());
-    }
-    let needs_grant = proof.needs_grant() || !preparation.needs.is_empty();
-    if needs_grant && part.is_some() {
-        return Err("a part requires a grant before its passing result can be verified".into());
-    }
-    if proof.needs_artifacts() && !uses_declared {
-        // A warm Cargo build does not reread every source that produced its existing binary.
-        return Err("compiled results require declared build and test inputs".into());
-    }
-    let environment = environment(loaded, leaf, part.is_none())?;
-    if matches!(proof, Proof::Go) && !go_environment(&environment) {
-        return Err(
-            "Go reuse requires GOENV=off, GOTOOLCHAIN=local and no GOFLAGS executor".into(),
-        );
-    }
+    let Eligible {
+        proof,
+        program,
+        preparation,
+        uses_declared,
+        needs_grant,
+        environment,
+    } = eligible::check(loaded, target, part, work.trace_undeclared)?;
     let rate = sample_rate()?;
     let results =
         Results::open(driver.home, work.project).map_err(|_| "the results cache is unavailable")?;
@@ -77,7 +57,12 @@ pub(super) fn prepare(
         ["traced", &settings],
         environment.clone(),
     );
-    let (selector, declared) = if uses_declared || results.trace_incomplete(&traced) {
+    if !uses_declared && results.trace_incomplete(&traced) {
+        // The implicit declared set covers tracked files only. A target that reads an ignored
+        // file or the network would then reuse a pass that no longer holds, so it stays out.
+        return Err(UNTRACEABLE.into());
+    }
+    let (selector, declared) = if uses_declared {
         let selector = results.selector(
             &loaded.root,
             &repo.prefix,
@@ -184,51 +169,4 @@ pub(in crate::commands::run::machine::jobs) fn can_prepare_locally(work: &Work<'
 fn external_runner(run: &fastgate_config::Run) -> Option<String> {
     matches!(&run.kind, RunKind::Nextest(settings) if !settings.embedded)
         .then(|| "cargo-nextest".into())
-}
-
-fn go_environment(environment: &[(OsString, OsString)]) -> bool {
-    let get = |name| {
-        environment
-            .iter()
-            .find(|(key, _)| key == name)
-            .and_then(|(_, value)| value.to_str())
-    };
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        _ => return false,
-    };
-    get("GOENV") == Some("off")
-        && get("GOTOOLCHAIN") == Some("local")
-        && get("GOFLAGS").is_none_or(|flags| !flags.contains("-exec"))
-        && get("GOOS").is_none_or(|os| os.is_empty() || os == std::env::consts::OS)
-        && get("GOARCH").is_none_or(|target| target.is_empty() || target == arch)
-}
-
-fn environment(
-    loaded: &fastgate_config::Loaded,
-    target: &str,
-    standalone: bool,
-) -> Result<Vec<(OsString, OsString)>, &'static str> {
-    if standalone
-        && let Some(declared) = CommandEnvironment::for_target(&loaded.config, target, &loaded.root)
-    {
-        return declared
-            .stable()
-            .map(|env| {
-                env.into_iter()
-                    .map(|(name, value)| (name.into(), value.into()))
-                    .collect()
-            })
-            .ok_or("the target has no stable cacheable command environment");
-    }
-    let mut environment: std::collections::BTreeMap<OsString, OsString> =
-        ambient_environment().collect();
-    environment.extend(
-        loaded.config.runs[target]
-            .env
-            .iter()
-            .map(|(name, value)| (OsString::from(name), OsString::from(value))),
-    );
-    Ok(environment.into_iter().collect())
 }

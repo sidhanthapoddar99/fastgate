@@ -57,7 +57,7 @@ fn cache_name<'a>(loaded: &'a Loaded, name: &'a str) -> &'a str {
 }
 
 pub(super) fn fence(repo: &Repo) -> Option<FileLock> {
-    if std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1") {
+    if crate::runview::cache::landing() {
         return None;
     }
     checkout_lock(&repo.git_dir, true).ok()

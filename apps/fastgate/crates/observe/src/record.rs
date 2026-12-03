@@ -145,19 +145,27 @@ impl Recorder {
         }
     }
 
-    /// Called with the exit of the strace producer after its command and all output drained.
-    pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) {
-        self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET);
+    /// Called with the exit of the traced command after it and all output drained. True only when
+    /// the trace proves the command's own program never started, so its exit is no check result.
+    pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) -> bool {
+        self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET)
     }
 
-    pub fn ended_before(&mut self, trace: Trace, exit: Option<i32>, killed: bool, until: Instant) {
+    pub fn ended_before(
+        &mut self,
+        trace: Trace,
+        exit: Option<i32>,
+        killed: bool,
+        until: Instant,
+    ) -> bool {
         let parsed = match trace.finish(until) {
             Ok(parsed) => parsed,
             Err(why) => {
                 self.finalization_failed(why);
-                return;
+                return false;
             }
         };
+        let never_executed = !killed && exit.is_some() && parsed.never_executed();
         if killed || !parsed.matches_exit(exit) {
             self.refuse(Unkeyable::IncompleteTrace);
         }
@@ -175,26 +183,32 @@ impl Recorder {
                 Ok(Err(why)) => self.refuse(why),
                 Err(why) => self.finalization_failed(why),
             }
-            return;
+            return never_executed;
         }
         if let Some(mask) = parsed.affinity {
-            if self
-                .evidence
-                .affinity
-                .as_ref()
-                .is_some_and(|known| known != &mask)
-            {
-                self.refuse(Unkeyable::UnsupportedOperation(
-                    "changing cpu affinity".into(),
-                ));
-            }
-            self.evidence.affinity = Some(mask);
+            self.affinity(mask);
         }
         let classifier = self.classifier.clone();
         let evidence = Evidence::new(self.evidence.identity.clone());
         self.collect(until, move || {
             classifier.run(evidence, parsed.accesses, until)
         });
+        never_executed
+    }
+
+    /// Every traced command of one run must see the same CPU set.
+    fn affinity(&mut self, mask: Vec<u32>) {
+        if self
+            .evidence
+            .affinity
+            .as_ref()
+            .is_some_and(|known| known != &mask)
+        {
+            self.refuse(Unkeyable::UnsupportedOperation(
+                "changing cpu affinity".into(),
+            ));
+        }
+        self.evidence.affinity = Some(mask);
     }
 
     fn collect_ordinary(&mut self, inputs: Vec<crate::ordinary::InputStamp>) {
@@ -410,7 +424,11 @@ impl Trace {
         // The protected producer must see those rejected calls as well.
         let mut prefix = vec![STRACE, "-f"];
         if !protected {
-            prefix.push("--seccomp-bpf");
+            // The command keeps strace's process and strace runs as its grandchild, so the
+            // launcher waits on the command itself, as it does with no tracer. A traced process
+            // left running after the command ends then meets the same grace and kill, instead of
+            // keeping the producer alive until it ends.
+            prefix.extend(["-D", "--seccomp-bpf"]);
         }
         if self.ordinary {
             prefix.extend(["-e", "abbrev=!pipe,pipe2"]);
