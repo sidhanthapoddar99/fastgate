@@ -67,7 +67,11 @@ impl Reserved {
         }
         // A supervisor can receive its own grant through the same inheritance handshake.
         let borrowed = !worker || lease.is_child_allocation() || lease.is_explicit_share();
-        Ok(Self { lease, slice, borrowed })
+        Ok(Self {
+            lease,
+            slice,
+            borrowed,
+        })
     }
 
     pub(super) fn borrows_enclosing_grant(&self) -> bool {
@@ -202,11 +206,13 @@ pub(super) struct Work<'a> {
 impl Work<'_> {
     /// Shares the checkout before a command starts, because the command may take its lock too.
     fn share_checkout(&self) -> Result<(), Failure> {
-        self.checkout.map_or(Ok(()), |hold| hold.share()).map_err(|why| {
-            fault(format!(
-                "the checkout's lock could not be shared before a command started ({why})"
-            ))
-        })
+        self.checkout
+            .map_or(Ok(()), |hold| hold.share())
+            .map_err(|why| {
+                fault(format!(
+                    "the checkout's lock could not be shared before a command started ({why})"
+                ))
+            })
     }
 
     fn worker_args(
@@ -341,13 +347,20 @@ fn serial(
     if matches!(finished.0.ended, Ended::Retired(_)) {
         fastgate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let (outcome, timings) = finish(
+    let (outcome, mut timings) = finish(
         ctx,
         output,
         (&finished.0, finished.1),
         warnings,
         work.picked.targets.iter().zip(peaks),
     )?;
+    if let Some(timing) = &mut timings
+        && let [target] = work.picked.targets.as_slice()
+    {
+        timing.memory = fastgate_status::insights::MemorySample::from_finished(
+            target, fastgate_status::insights::UnitKind::Test, lease.memory(), &finished.0,
+        );
+    }
     let waits = finished
         .0
         .handoff_wait
@@ -359,16 +372,36 @@ fn serial(
         })
         .collect();
     let outcome = with_handoff_waits(ctx, outcome, waits)?;
-    if let Some(timings) = timings {
-        crate::runview::record::defer(
-            ctx.live,
-            home,
-            work.project,
-            &work.loaded.root,
-            vec![timings],
-        );
-    }
+    keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
     Ok(outcome)
+}
+
+fn keep_timings(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    work: &Work<'_>,
+    outcome: &Outcome,
+    rows: Vec<crate::runview::record::Pending>,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    use crate::runview::record::{self, History};
+    if ctx.live.is_none() && work.worker_command.is_some() {
+        if let Some(receipts) = ctx.insight_receipts {
+            let mut receipts = receipts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            receipts.extend(rows.iter().filter_map(|row| row.memory.clone()).take(128));
+        }
+        // The native ladder consumes this verified run before its outer report is written.
+        History {
+            home: home.clone(),
+            project: work.project.clone(),
+            root: work.loaded.root.clone(),
+            rows,
+        }.settle(outcome.exit_code(true));
+    } else {
+        record::defer(ctx.live, home, work.project, &work.loaded.root, rows);
+    }
 }
 
 fn reserve_prepare_cache(
@@ -785,8 +818,7 @@ fn relay(
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
         for warning in &warnings {
             entries.push(
-                serde_json::to_value(fastgate_diag::render::json(warning))
-                    .map_err(output_fault)?,
+                serde_json::to_value(fastgate_diag::render::json(warning)).map_err(output_fault)?,
             );
         }
     }
@@ -812,8 +844,8 @@ fn with_handoff_waits(
         let mut doc: serde_json::Value =
             serde_json::from_str(&printed.stdout).map_err(output_fault)?;
         doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
-        printed.stdout = emit::bounded_run_json(&mut doc, emit::JOB_REPORT_LIMIT)
-            .map_err(output_fault)?;
+        printed.stdout =
+            emit::bounded_run_json(&mut doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
     } else {
         if let Some(doc) = &mut printed.run_document {
             doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;

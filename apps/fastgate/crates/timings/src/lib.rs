@@ -6,6 +6,7 @@
 //! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
 
 mod count;
+pub mod insights;
 mod native;
 mod read;
 mod recent;

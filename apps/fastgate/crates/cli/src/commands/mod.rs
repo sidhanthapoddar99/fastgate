@@ -44,5 +44,6 @@ commands! {
     queue,
 }
 
+pub(crate) mod insights;
 pub(crate) mod load_args;
 mod native_check;

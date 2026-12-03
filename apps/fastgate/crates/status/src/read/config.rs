@@ -3,9 +3,23 @@
 use crate::doc::{ConfigRow, ConfigView, Part};
 use fastgate_config::{LoadOptions, show};
 
+pub(crate) struct Read {
+    pub(crate) view: Part<ConfigView>,
+    pub(crate) explicit_project: Option<String>,
+}
+
+impl Read {
+    pub(crate) fn from_view(view: Part<ConfigView>) -> Self {
+        Self {
+            view,
+            explicit_project: None,
+        }
+    }
+}
+
 /// Every value in force, set or not, with its source. A folder with no project file is `none`;
 /// a config that does not load is unknown, with the loader's own messages.
-pub fn read(options: &LoadOptions, now_ms: u64) -> Part<ConfigView> {
+pub(crate) fn read(options: &LoadOptions, now_ms: u64) -> Read {
     let loaded = match fastgate_config::load(options) {
         Ok(loaded) => loaded,
         Err(faults) => {
@@ -17,14 +31,18 @@ pub fn read(options: &LoadOptions, now_ms: u64) -> Part<ConfigView> {
             let missing = faults
                 .iter()
                 .any(|d| d.code.id == fastgate_diag::codes::config::NOT_FOUND.id);
-            return if missing {
+            return Read::from_view(if missing {
                 Part::None { why }
             } else {
                 Part::Unknown { why }
-            };
+            });
         }
     };
-    let rows = show::effective(&loaded)
+    config_view(&loaded, now_ms)
+}
+
+fn config_view(loaded: &fastgate_config::Loaded, now_ms: u64) -> Read {
+    let rows = show::effective(loaded)
         .into_iter()
         .map(|row| ConfigRow {
             value: match &row.value {
@@ -36,11 +54,14 @@ pub fn read(options: &LoadOptions, now_ms: u64) -> Part<ConfigView> {
             key: row.key,
         })
         .collect();
-    Part::Read(ConfigView {
-        root: loaded.root.clone(),
-        file: loaded.file.clone(),
-        rows,
-        warnings: loaded.warnings.iter().map(|d| d.cause.clone()).collect(),
-        read_at_ms: now_ms,
-    })
+    Read {
+        view: Part::Read(ConfigView {
+            root: loaded.root.clone(),
+            file: loaded.file.clone(),
+            rows,
+            warnings: loaded.warnings.iter().map(|d| d.cause.clone()).collect(),
+            read_at_ms: now_ms,
+        }),
+        explicit_project: loaded.config.project_id.clone(),
+    }
 }

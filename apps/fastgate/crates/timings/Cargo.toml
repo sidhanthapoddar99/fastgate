@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 fastgate-diag.workspace = true
 fastgate-home.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 serde.workspace = true
 
 [dev-dependencies]

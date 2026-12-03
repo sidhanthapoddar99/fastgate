@@ -9,6 +9,7 @@
 pub mod builds;
 pub mod doc;
 mod gather;
+pub mod insights;
 mod read;
 mod stored;
 pub mod wait;

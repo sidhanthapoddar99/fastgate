@@ -2,8 +2,11 @@
 
 use crate::live::{Ending, Live};
 
-use crate::{Refusal, Seen, Walked, walked::Present};
-use fastgate_answer::{Coarse, Kind, LastLink, Lease, Memo, Moment, Stamp};
+use crate::{HostBefore, Refusal, Seen, Walked, walked::Present};
+use fastgate_answer::{
+    Coarse, HostPseudo, Kind, LastLink, Lease, LeaseProof, Memo, Moment, Refused, Stamp,
+    host_pseudo,
+};
 use fastgate_tree::{Answer, Ask, Digest, Label, LabelId, Lane};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +37,7 @@ impl RunStart {
 pub struct RunCredit<'a> {
     pub start: RunStart,
     pub sealed_before: &'a BTreeMap<Label, Stamp>,
+    pub host_before: Option<&'a HostBefore>,
     pub allow_old_external: bool,
 }
 
@@ -116,9 +120,7 @@ impl Check<'_> {
         let ask = self.walk.shape().ask(id);
         let present = match self.walk.seen_at(id).ok_or_else(unobserved)? {
             Seen::Present(present) => present,
-            // A post-retirement re-read supplies the shape and answer but cannot prove that
-            // a mutable kernel setting held those bytes while the unit ran.
-            Seen::HostPseudo(_) => return Ok(None),
+            Seen::HostPseudo(value) => return self.host(&path, label, ask, *value),
             missing => return self.missing(&path, missing),
         };
         let stamp = present.stamp();
@@ -138,6 +140,32 @@ impl Check<'_> {
             return Ok(None);
         };
         Ok(Some(crate::walked::answer::present(present, ask, content)))
+    }
+
+    fn host(
+        &mut self,
+        path: &Path,
+        label: &Label,
+        ask: Ask,
+        walked: HostPseudo,
+    ) -> Result<Option<Answer>, Refusal> {
+        let before = self
+            .proof
+            .host_before
+            .and_then(|host| host.value(label, ask));
+        if !unchanged_host(before, walked, || host_pseudo(path, ask)) {
+            return Ok(None);
+        }
+        // Kernel settings have no lease spanning the run. Matching observations do not
+        // rule out a transient change that reverted between observations.
+        self.lease_reason(LeaseProof::Unavailable)?;
+        walked
+            .answer(ask)
+            .map(Some)
+            .map_err(|why| Refusal::NoAnswer {
+                path: path.to_owned(),
+                why,
+            })
     }
 
     fn access(&mut self, path: &Path, ask: Ask, present: &Present) -> Result<bool, Refusal> {
@@ -245,5 +273,56 @@ impl Check<'_> {
             self.lane = self.lane.clone().weaken(reason)?;
         }
         Ok(())
+    }
+}
+
+fn unchanged_host(
+    before: Option<HostPseudo>,
+    walked: HostPseudo,
+    reread: impl FnOnce() -> Result<HostPseudo, Refused>,
+) -> bool {
+    before == Some(walked) && reread().is_ok_and(|current| current == walked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_tree::Meta;
+    use rustix::io::Errno;
+
+    fn setting(bytes: &[u8]) -> HostPseudo {
+        HostPseudo::Present {
+            kind: fastgate_tree::Kind::Regular,
+            meta: Meta {
+                mode: 0o644,
+                uid: 0,
+                gid: 0,
+            },
+            digest: Some(Digest::of(bytes)),
+        }
+    }
+
+    #[test]
+    fn a_host_value_must_match_the_prelaunch_sample_and_the_retired_reread() {
+        let first = setting(b"first\n");
+        let changed = setting(b"changed\n");
+        assert!(unchanged_host(Some(first), first, || Ok(first)));
+        assert!(!unchanged_host(None, first, || Ok(first)));
+        assert!(!unchanged_host(Some(first), changed, || Ok(changed)));
+        assert!(!unchanged_host(Some(first), first, || Ok(changed)));
+        assert!(!unchanged_host(Some(first), first, || Err(Refused::Errno(
+            Errno::ACCESS
+        ))));
+    }
+
+    #[test]
+    fn a_negative_host_lookup_must_keep_the_same_errno() {
+        let absent = HostPseudo::Missing(Errno::NOENT);
+        let changed = HostPseudo::Missing(Errno::NOTDIR);
+        let present = setting(b"present\n");
+        assert!(unchanged_host(Some(absent), absent, || Ok(absent)));
+        assert!(!unchanged_host(Some(absent), absent, || Ok(changed)));
+        assert!(!unchanged_host(Some(absent), absent, || Ok(present)));
+        assert!(!unchanged_host(Some(present), present, || Ok(absent)));
     }
 }

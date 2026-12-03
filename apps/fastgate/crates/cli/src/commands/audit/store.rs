@@ -141,8 +141,7 @@ fn publish(
     if bytes.len() > RECORD_LIMIT {
         return Err("the observed-input inventory exceeds its size limit".to_owned());
     }
-    let written =
-        fastgate_home::atomic::write_before(&path, &bytes, until).map_err(|d| d.cause)?;
+    let written = fastgate_home::atomic::write_before(&path, &bytes, until).map_err(|d| d.cause)?;
     if let fastgate_home::atomic::Written::DurabilityUnknown(reason) = written {
         return Err(format!("the audit record could not be synced: {reason}"));
     }

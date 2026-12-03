@@ -155,6 +155,31 @@
     }
   },
   "$defs": {
+    "insight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
+      "properties": {
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917"]},
+        "target": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
+        "subject": {"type": ["string", "null"]},
+        "evidence": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "message": {"type": "string", "minLength": 1},
+        "next": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [{"const": "fastgate"}],
+          "items": {"type": "string"},
+          "description": "The suggested command and its arguments."
+        },
+        "strength": {"type": "integer", "minimum": 0, "description": "Magnitude for this detector, used to compare the same finding over time."}
+      }
+    },
     "warm-tool": {
       "type": "object",
       "required": ["tool", "target", "cold_ms", "comparison"],

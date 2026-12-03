@@ -23,7 +23,10 @@ fn a_cold_success_teaches_the_shape_without_a_pass_or_seal() {
             &NoLease,
         )
         .unwrap();
-    assert_eq!(writer.push(finished).unwrap(), Disposition::ShapeOnly);
+    assert!(matches!(
+        writer.push(finished).unwrap(),
+        Disposition::ShapeOnly(why) if why.contains("checkout/input")
+    ));
     writer.publish().unwrap();
     assert_eq!(
         fixture.store.segments().unwrap().candidates(&weak).unwrap(),
@@ -65,7 +68,10 @@ fn a_fresh_writer_enrols_the_known_candidate_before_the_second_run() {
             &NoLease,
         )
         .unwrap();
-    assert_eq!(first.push(finished).unwrap(), Disposition::ShapeOnly);
+    assert!(matches!(
+        first.push(finished).unwrap(),
+        Disposition::ShapeOnly(_)
+    ));
     first.publish().unwrap();
 
     let second = fixture.writer();
@@ -93,6 +99,47 @@ fn a_fresh_writer_enrols_the_known_candidate_before_the_second_run() {
     let mut second = second;
     second.push(prepared).unwrap();
     second.publish().unwrap();
+}
+
+#[test]
+fn a_known_unchanged_host_setting_can_earn_a_pass() {
+    let fixture = Fixture::new();
+    let weak = Digest::of(b"host setting");
+    let coverage = Coverage::new();
+    let facts = Facts::new();
+    let run = || {
+        let mut writer = fixture.writer();
+        let mut memo = Memo::new();
+        let attempt = fixture.begin(&writer, &weak, &mut memo);
+        let walked = read_walk(&fixture.roots, "/proc/sys/vm/overcommit_memory".into());
+        let complete = complete(&walked, &facts, passed(&coverage));
+        let finished = attempt.prepare(complete, &mut memo, &NoLease).unwrap();
+        let disposition = writer.push(finished).unwrap();
+        writer.publish().unwrap();
+        disposition
+    };
+    assert!(matches!(run(), Disposition::ShapeOnly(_)));
+    let Disposition::Pass(key) = run() else {
+        panic!("the candidate's unchanged host setting should earn a pass");
+    };
+    let store = fixture.store.segments().unwrap();
+    let Found::Pass(pass) = store.pass(&key).unwrap() else {
+        panic!("the credited pass should be stored");
+    };
+    assert!(!pass.record.lane.is_strict());
+    let units = [fastgate_reuse::Unit {
+        weak,
+        facts: &facts,
+    }];
+    let batch = fastgate_reuse::validate_batch(
+        &fixture.store,
+        &fixture.checkout,
+        &fixture.roots,
+        &units,
+        1,
+    )
+    .unwrap();
+    assert!(matches!(&batch.units[0], fastgate_reuse::Lookup::Hit(hit) if hit.record.key == key));
 }
 
 #[test]

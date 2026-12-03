@@ -2,7 +2,7 @@
 
 use super::{cache, outcome, pick::Pick, probe::Observation, settle, worker};
 use crate::frame::spec::{Failure, Outcome};
-use fastgate_config::Loaded;
+use fastgate_config::{Loaded, global::CacheTree};
 use fastgate_git::Repo;
 use fastgate_home::{Home, ProjectId};
 use fastgate_queue::Lease;
@@ -35,14 +35,21 @@ pub(in crate::commands) fn borrowed(
         outcome(false, reference, loaded, pick, &[], &[], &[])
     } else {
         let (lease, home, project) = scope;
-        let tree =
-            bypass.is_none() && loaded.cache_tree() == fastgate_config::global::CacheTree::Shadow;
-        let eligible = !tree && !observed.cache_paths.is_empty();
-        let bypass = bypass.or_else(|| {
-            (!pick.gate_sources.is_empty())
-                .then_some("stored native passes do not prove which source files were checked")
-        });
-        let reuse = bypass.map_or(cache::Reuse::from(eligible), cache::Reuse::Bypassed);
+        let (access, reuse) = match (bypass, loaded.cache_tree()) {
+            (Some(why), _) => (cache::Access::Disabled, cache::Reuse::Bypassed(why)),
+            (None, CacheTree::On) => (cache::Access::Tree, cache::Reuse::Unavailable),
+            (None, CacheTree::Shadow) => (cache::Access::Shadow, cache::Reuse::Unavailable),
+            (None, CacheTree::Off) if !pick.gate_sources.is_empty() => (
+                cache::Access::Disabled,
+                cache::Reuse::Bypassed(
+                    "stored native passes do not prove which source files were checked",
+                ),
+            ),
+            (None, CacheTree::Off) => (
+                cache::Access::Ordinary,
+                cache::Reuse::from(!observed.cache_paths.is_empty()),
+            ),
+        };
         worker::check(
             false,
             reference,
@@ -54,7 +61,7 @@ pub(in crate::commands) fn borrowed(
             home,
             project,
             reuse,
-            tree,
+            access,
             || {
                 confirm
                     .take()

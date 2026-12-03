@@ -17,7 +17,7 @@ mod case;
 mod case_exec;
 mod case_group;
 mod facts;
-pub use facts::RecordedLaunchFacts;
+pub use facts::{RecordedLaunchFacts, expected_recorded_launch_digest, with_recorded_timer_slack};
 mod launch;
 mod pipe;
 pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};

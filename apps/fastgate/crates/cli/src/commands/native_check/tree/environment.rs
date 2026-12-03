@@ -83,7 +83,7 @@ impl Projection<'_> {
         if self.cargo_build && matches!(name, "CARGO_TARGET_DIR" | "CARGO_BUILD_BUILD_DIR") {
             return vec![2];
         }
-        if ctx.control.session.is_some() && self.queue_resource(name, value) {
+        if self.queue_resource(name, value) {
             // Grant widths, lease IDs and a lease's scratch spelling vary across otherwise
             // equal runs. This projection applies only inside the verified native scope.
             return vec![3];

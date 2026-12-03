@@ -5,7 +5,10 @@ use crate::frame::spec::Failure;
 use fastgate_cache::maintenance::{self, RunActivity};
 use fastgate_home::{Home, ProjectId};
 use fastgate_passes::Maintenance;
-use std::{io, time::{Instant, SystemTime}};
+use std::{
+    io,
+    time::{Instant, SystemTime},
+};
 
 #[derive(Debug)]
 enum Work {
@@ -21,7 +24,11 @@ pub(crate) struct Activity {
 }
 
 impl Activity {
-    pub(crate) fn start(home: &Home, project: &ProjectId, automatic: bool) -> Result<Self, Failure> {
+    pub(crate) fn start(
+        home: &Home,
+        project: &ProjectId,
+        automatic: bool,
+    ) -> Result<Self, Failure> {
         let live = RunActivity::start(home, project).map_err(|error| fault("run lock", error))?;
         Ok(Self {
             home: home.clone(),
@@ -40,7 +47,11 @@ impl Activity {
     }
 
     pub(crate) fn finish(self) -> io::Result<()> {
-        let Self { home, project, work } = self;
+        let Self {
+            home,
+            project,
+            work,
+        } = self;
         let tree = match work {
             Work::Run { live, automatic } => {
                 drop(live);
@@ -61,7 +72,7 @@ impl Activity {
                     maintain_tree(home.clone(), project.clone(), results_bytes, until, now)?;
                 }
                 Ok(())
-            }
+            },
         )
     }
 }
@@ -83,9 +94,11 @@ fn maintain_tree(
 ) -> io::Result<()> {
     let store = fastgate_observe::probe::within(until, move || {
         fastgate_reuse::open_existing_store(&home, &project)
-    })?.map_err(io::Error::other)?;
+    })?
+    .map_err(io::Error::other)?;
     if let Some(store) = store {
-        store.maintain(results_bytes, Maintenance::Automatic(until), now)
+        store
+            .maintain(results_bytes, Maintenance::Automatic(until), now)
             .map_err(io::Error::other)?;
     }
     Ok(())

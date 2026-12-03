@@ -1,5 +1,7 @@
 //! Analytics: per project, its runs and their trend, its cache hits and the time they saved, its
-//! use now, and the disk its worktrees' builds hold against the whole.
+//! use now, the disk its worktrees' builds hold against the whole, and its cached suggestions.
+
+mod insights;
 
 use crate::app::App;
 use crate::fmt;
@@ -29,7 +31,17 @@ pub fn rows(app: &App) -> usize {
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
-    let [top, bottom] = Layout::vertical([Constraint::Min(6), Constraint::Length(10)]).areas(area);
+    let insights_height = s
+        .insights
+        .as_ref()
+        .map_or(0, |_| (area.height / 3).clamp(6, 9));
+    let disk_height = area.height.saturating_sub(insights_height + 4).clamp(4, 10);
+    let [top, middle, bottom] = Layout::vertical([
+        Constraint::Min(4),
+        Constraint::Length(insights_height),
+        Constraint::Length(disk_height),
+    ])
+    .areas(area);
     // Runs and times count the newest runs on the machine, hits every hit the store kept, so the
     // title says which window each column reads.
     let title = format!(
@@ -37,12 +49,14 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         fastgate_status::HISTORY_RUNS
     );
     let inner = card(f, top, &title, t);
-    let Some(a) = widgets::part(f, inner, &s.analytics, t) else {
-        return;
-    };
-    projects_table(f, inner, app);
-    let inner = card(f, bottom, "Build disk by worktree", t);
-    builds(f, inner, a, app);
+    if let Some(a) = widgets::part(f, inner, &s.analytics, t) {
+        projects_table(f, inner, app);
+        let inner = card(f, bottom, "Build disk by worktree", t);
+        builds(f, inner, a, app);
+    }
+    if let Some(part) = &s.insights {
+        insights::draw(f, middle, part, app);
+    }
 }
 
 const HEADER: [&str; 9] = [

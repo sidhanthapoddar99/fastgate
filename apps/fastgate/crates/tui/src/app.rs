@@ -110,6 +110,9 @@ impl App {
         if let Some(a) = s.analytics.read() {
             all.extend(a.projects.iter().map(|p| p.project.clone()));
         }
+        if let Some(insights) = s.insights.as_ref().and_then(|part| part.read()) {
+            all.extend(insights.projects.iter().map(|p| p.project.clone()));
+        }
         all.into_iter().collect()
     }
 

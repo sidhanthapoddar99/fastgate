@@ -66,7 +66,7 @@ impl Page {
             Self::Machine => "CPU, memory and pressure, and fastgate's share",
             Self::History => "finished runs; Enter opens a run's log and failures",
             Self::Timings => "the slowest targets and cases, and the ones getting slower",
-            Self::Analytics => "per project: runs, times, cache hits and build disk",
+            Self::Analytics => "per project: runs, cache hits, build disk and suggestions",
             Self::Config => "the config in force here, with each value's source",
             Self::Remote => "the hosts fastgate can run on",
             Self::Settings => "what fastgate can use here, and the colour theme",

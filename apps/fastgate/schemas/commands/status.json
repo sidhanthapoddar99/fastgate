@@ -212,6 +212,9 @@
         "analytics": {
           "$ref": "#/$defs/part_analytics"
         },
+        "insights": {
+          "$ref": "#/$defs/part_insights"
+        },
         "config": {
           "$ref": "#/$defs/part_config"
         },
@@ -1375,6 +1378,31 @@
           "minimum": 0
         }
       }
+    },
+    "part_insights": {
+      "oneOf": [
+        {"$ref": "#/$defs/not_read"},
+        {
+          "type": "object",
+          "required": ["state", "projects", "read_at_ms"],
+          "properties": {
+            "state": {"const": "read"},
+            "read_at_ms": {"$ref": "#/$defs/count"},
+            "projects": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["project", "read_at_ms", "suggestions"],
+                "properties": {
+                  "project": {"type": "string"},
+                  "read_at_ms": {"$ref": "#/$defs/count"},
+                  "suggestions": {"type": "array", "items": {"$ref": "envelope.json#/$defs/insight"}}
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "config_row": {
       "type": "object",

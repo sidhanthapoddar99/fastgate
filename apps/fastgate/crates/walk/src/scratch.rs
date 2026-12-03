@@ -41,6 +41,8 @@ pub(crate) fn expand(
         };
         if let Some(inputs) = inputs {
             recover_inputs(live, collect, &path, inputs)?;
+        } else if cargo.is_some() {
+            collect.uncredited_scratch(&path);
         } else {
             collect.bind_checkout(NO_ARTIFACT_PROOF);
             questions::input(live, collect, &artifact.path)?;
@@ -62,12 +64,10 @@ fn recover_inputs(
     for input in inputs.paths {
         let resolved = questions::input(live, collect, &input)?;
         let label = collect.roots().label(&resolved)?;
-        if collect.stamp(&label).is_none() {
+        if collect.stamp(&label).is_none() || collect.roots().in_artifacts(&resolved) {
             // Absence records a lookup but does not establish the bytes used by the build.
+            // A generated input has its own producer, which this sidecar cannot prove.
             collect.uncredited_scratch(artifact);
-        } else if collect.roots().in_artifacts(&resolved) {
-            // A generated input has its own producer; this sidecar does not prove it.
-            collect.bind_checkout(NO_ARTIFACT_PROOF);
         }
     }
     Ok(())

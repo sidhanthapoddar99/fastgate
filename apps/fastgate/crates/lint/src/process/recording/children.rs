@@ -93,10 +93,10 @@ impl Children {
 }
 
 fn initial_exec(log: &QuestionLog) -> Option<PathBuf> {
-    // Binding the measured helper removes its exec from the trace. Its loader questions
-    // can still precede the first remaining exec, which belongs to the requested tool.
+    // Failed PATH candidates remain input questions. Only the successful measured payload
+    // can identify the launcher chosen for this producer.
     let question = if log.recorded_launches().is_some() {
-        log.questions().iter().find(|entry| entry.act == Act::Exec)
+        log.recorded_payload_exec()
     } else {
         log.questions().first()
     }?;

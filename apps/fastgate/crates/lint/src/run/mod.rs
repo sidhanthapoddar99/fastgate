@@ -42,7 +42,7 @@ pub struct Ctx<'a> {
 pub use fastgate_process::process::capture::WorkCheck;
 pub use recipe::{RecipeCommands, recipe_commands};
 pub use report_budget::ReportBudget;
-pub use rust::{RustfmtEdition, RustfmtSource};
+pub use rust::{RustfmtEdition, RustfmtSource, clippy_target_dir};
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]

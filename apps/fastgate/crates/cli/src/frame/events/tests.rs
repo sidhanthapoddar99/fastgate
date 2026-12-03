@@ -159,3 +159,22 @@ fn a_target_that_ran_unmeasured_makes_the_run_unknown_and_one_that_never_ran_doe
     let doc = ran(json!([measured, never, cached, timed_out]), hit);
     assert_eq!(observe::run_busy(&doc, 4_000), (None, None));
 }
+
+#[test]
+fn oversized_advice_never_changes_the_event_verdict() {
+    let mut doc = says_green();
+    doc["padding"] = json!("x".repeat(emit::JOB_REPORT_LIMIT + 63 * 1024));
+    doc["insights"] = json!([{"message": "a".repeat(2048)}]);
+    let mut printed = Printed {
+        run_document: None,
+        stdout: String::new(),
+        stderr: String::new(),
+        exit: 0,
+        signal: None,
+    };
+    event_summary(&mut printed, &mut doc, 0, 0);
+    let event: Value = serde_json::from_str(&printed.stdout).unwrap();
+    assert_eq!(printed.exit, 0);
+    assert_eq!(event["report"]["ok"], true);
+    assert!(event["report"].get("insights").is_none());
+}

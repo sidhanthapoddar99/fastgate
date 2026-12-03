@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
 
+mod insights;
+
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +57,16 @@ pub(super) struct Report {
     pub(super) lane: Option<Lane>,
     failure: Option<u8>,
     diagnostics: Vec<Value>,
+    #[serde(skip)]
+    insights: Option<fastgate_status::insights::Snapshot>,
+    #[serde(skip)]
+    insight_memory: Vec<fastgate_status::insights::MemorySample>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) leaf_insight_memory: Vec<fastgate_status::insights::MemorySample>,
+    #[serde(skip)]
+    show_insights: bool,
+    #[serde(skip)]
+    measured_insight_work: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -137,13 +149,7 @@ impl Row {
     }
 
     fn ran_fresh(&self, group: &str) -> bool {
-        let Some(details) = &self.details else { return false };
-        details[group].as_array().into_iter().flatten().any(|item| {
-            matches!(item["status"].as_str(), Some("passed" | "failed"))
-                && !details["cache"].as_array().into_iter().flatten().any(|note| {
-                    note["target"] == item["name"] && note["decision"] == "hit"
-                })
-        })
+        insights::fresh(self, group).next().is_some()
     }
 }
 
@@ -205,6 +211,11 @@ impl Report {
             lane: None,
             failure: None,
             diagnostics: Vec::new(),
+            insights: None,
+            insight_memory: Vec::new(),
+            leaf_insight_memory: Vec::new(),
+            show_insights: false,
+            measured_insight_work: false,
         }
     }
 
@@ -292,6 +303,9 @@ impl Report {
             }
         }
         self.diagnostics.extend(worker.diagnostics);
+        if lane == Lane::Suite {
+            self.insight_memory.extend(worker.leaf_insight_memory.into_iter().take(128));
+        }
         self.failure = worker.failure;
         Ok(())
     }
@@ -303,18 +317,20 @@ impl Report {
     /// Whether any verified worker result describes work beyond cached credit and config checks.
     pub(super) fn ran_work(&self) -> bool {
         let [lint, typecheck, test, check] = &self.rungs;
-        [lint, typecheck]
-            .iter()
-            .any(|row| row.ran_fresh("units"))
+        [lint, typecheck].iter().any(|row| row.ran_fresh("units"))
             || test.ran_fresh("targets")
             || test.details.as_ref().is_some_and(|details| {
                 details["steps"].as_array().is_some_and(|steps| {
                     steps.iter().any(|step| {
-                        step["passed"] == true || step["wall_ms"].as_f64().is_some_and(|ms| ms > 0.0)
+                        step["passed"] == true
+                            || step["wall_ms"].as_f64().is_some_and(|ms| ms > 0.0)
                     })
                 })
             })
-            || check.details.as_ref().is_some_and(|details| details["hook_body_ms"].is_u64())
+            || check
+                .details
+                .as_ref()
+                .is_some_and(|details| details["hook_body_ms"].is_u64())
     }
 
     fn valid_order(&self, lane: Lane) -> bool {
@@ -346,9 +362,16 @@ impl Report {
 
     pub(super) fn worker(mut self, warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
         self.add(warnings);
-        let value = serde_json::to_value(&self).map_err(|error| fault(error.to_string()))?;
-        let stdout =
-            emit::bounded_json(&value, REPORT_LIMIT).map_err(|error| fault(error.to_string()))?;
+        let encode = |report: &Self| serde_json::to_value(report)
+            .map_err(std::io::Error::other)
+            .and_then(|value| emit::bounded_json(&value, REPORT_LIMIT));
+        let stdout = match encode(&self) {
+            Err(_) if !self.leaf_insight_memory.is_empty() => {
+                self.leaf_insight_memory.clear();
+                encode(&self)
+            }
+            result => result,
+        }.map_err(|error| fault(error.to_string()))?;
         Ok(printed(self.exit(), stdout, String::new()))
     }
 
@@ -376,6 +399,9 @@ impl Report {
             document["root"] = json!(self.root);
             document["lease"] = json!(self.lease);
             document["rungs"] = json!(rungs);
+            if let Some(suggestions) = self.insights.as_ref().and_then(crate::commands::insights::suggestions) {
+                document["insights"] = json!(suggestions);
+            }
             return printed(
                 exit,
                 serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n",
@@ -400,6 +426,9 @@ impl Report {
             _ => "could not run in full",
         };
         let _ = writeln!(text, "fastgate gate {verdict} (exit {exit})");
+        if self.show_insights && let Some(snapshot) = &self.insights {
+            text.push_str(&crate::commands::insights::text(snapshot));
+        }
         let errors = self
             .diagnostics
             .iter()

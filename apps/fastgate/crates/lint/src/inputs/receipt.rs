@@ -77,7 +77,9 @@ impl FileReceipt {
         }
         for (name, stamp) in &self.files {
             if identify(Path::new(name), stamp.kind)? != stamp.digest {
-                return Err(invalid("a native input changed after it was observed"));
+                return Err(super::recent::changed(
+                    "a native input changed after it was observed",
+                ));
             }
         }
         Ok(())
@@ -126,6 +128,14 @@ impl FileReceipts {
             .lock()
             .map_err(|_| invalid("native input receipts were interrupted"))?
             .verify_publication()
+    }
+
+    /// Checks the receipt window and reports incidental FIFOs separately from verification errors.
+    pub fn publication_has_fifo(&self) -> io::Result<bool> {
+        self.0
+            .lock()
+            .map_err(|_| invalid("native input receipts were interrupted"))?
+            .publication_has_fifo()
     }
 
     pub fn start_scan(&self, root: &Path, threads: usize) -> io::Result<()> {

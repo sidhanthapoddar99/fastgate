@@ -62,8 +62,8 @@ impl Window {
         }
         for entry in &roots.entries {
             let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
-            let meta = statat(CWD, entry, AtFlags::SYMLINK_NOFOLLOW)?;
-            self.check(&meta)?;
+            let meta = at(&entry, statat(CWD, &entry, AtFlags::SYMLINK_NOFOLLOW))?;
+            at(&entry, self.check(&meta))?;
             if FileType::from_raw_mode(meta.st_mode) == FileType::Fifo {
                 scanner.fifo.store(true, Ordering::Relaxed);
             }
@@ -106,15 +106,18 @@ impl Scanner<'_> {
         if !may_list || !path.is_absolute() {
             return Err(invalid());
         }
-        let fd = openat2(
-            CWD,
+        let fd = at(
             path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+            openat2(
+                CWD,
+                path,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+            ),
         )?;
-        let meta = fstat(&fd)?;
-        self.window.check(&meta)?;
+        let meta = at(path, fstat(&fd))?;
+        at(path, self.window.check(&meta))?;
         if !self
             .visited
             .lock()
@@ -123,8 +126,8 @@ impl Scanner<'_> {
         {
             return Ok(());
         }
-        for entry in Dir::read_from(&fd)? {
-            let entry = entry?;
+        for entry in at(path, Dir::read_from(&fd))? {
+            let entry = at(path, entry)?;
             let name = entry.file_name();
             if matches!(name.to_bytes(), b"." | b".." | b".git") {
                 continue;
@@ -133,8 +136,8 @@ impl Scanner<'_> {
                 return Err(invalid());
             }
             let child = path.join(OsStr::from_bytes(name.to_bytes()));
-            let meta = statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW)?;
-            self.window.check(&meta)?;
+            let meta = at(&child, statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW))?;
+            at(&child, self.window.check(&meta))?;
             match FileType::from_raw_mode(meta.st_mode) {
                 FileType::Directory => todo.push(child),
                 FileType::Symlink => self.link(&child, todo)?,
@@ -143,15 +146,15 @@ impl Scanner<'_> {
                 _ => return Err(invalid()),
             }
         }
-        self.window.check(&fstat(&fd)?)
+        at(path, self.window.check(&at(path, fstat(&fd))?))
     }
 
     fn link(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
         let Some(target) = self.resolve(path, 0)? else {
             return Ok(());
         };
-        let meta = statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW)?;
-        self.window.check(&meta)?;
+        let meta = at(&target, statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW))?;
+        at(&target, self.window.check(&meta))?;
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),
             FileType::RegularFile => {}
@@ -212,13 +215,24 @@ fn unchanged(meta: &Stat, not_before: (i64, i64)) -> io::Result<()> {
     if (meta.st_ctime, meta.st_ctime_nsec as i64) >= not_before
         || (meta.st_mtime, meta.st_mtime_nsec as i64) >= not_before
     {
-        return Err(io::Error::other("a native input changed during the check"));
+        return Err(changed("a native input changed during the check"));
     }
     Ok(())
 }
 
 fn invalid() -> io::Error {
     io::Error::other("a native input root could not be verified")
+}
+
+pub(super) fn changed(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> {
+    result.map_err(|why| {
+        let why = why.into();
+        io::Error::new(why.kind(), format!("{}: {why}", path.display()))
+    })
 }
 
 #[cfg(test)]

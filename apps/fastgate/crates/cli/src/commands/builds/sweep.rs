@@ -87,8 +87,7 @@ pub(super) fn run(args: &ArgMatches) -> Result<Outcome, Failure> {
     };
     let report = if args.get_flag("owned") {
         let home = fastgate_home::locate()?;
-        let store =
-            fastgate_queue::Store::existing(&fastgate_home::Area::Queue.path(&home.path))?;
+        let store = fastgate_queue::Store::existing(&fastgate_home::Area::Queue.path(&home.path))?;
         sweep::sweep_owned(store.as_ref(), options)
             .map_err(|error| Diagnostic::error(&cli::BUILDS_PRUNE, error.to_string()))?
     } else if let Some(paths) = args.get_many::<PathBuf>("target") {

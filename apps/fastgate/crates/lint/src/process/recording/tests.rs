@@ -189,9 +189,13 @@ fn a_new_job_cannot_claim_a_finished_record_with_the_same_name() {
 }
 
 fn large_log() -> QuestionLog {
+    large_log_from(7)
+}
+
+fn large_log_from(pid: u32) -> QuestionLog {
     let question = Question {
         order: 0,
-        pid: 7,
+        pid,
         call: "openat",
         act: Act::Open,
         base: Base::Root,
@@ -203,6 +207,23 @@ fn large_log() -> QuestionLog {
     };
     let questions = vec![question; 40 * 1024 * 1024 / (4 * size_of::<Question>())];
     QuestionLog::from_parts("/p".into(), "/p".into(), questions, Vec::new(), 0)
+}
+
+#[test]
+fn a_large_native_unit_keeps_every_child_within_its_funded_allowance() {
+    let recording = Recording::with_workload(Ok(true), 1500, 1 << 30);
+    let child = target(Role::Check);
+    let writer = recording.begin(child.unit);
+    let first = large_log_from(1);
+    let second = large_log_from(2);
+    let expected = first.questions().len() + second.questions().len();
+    recording.add(child, Child::Recorded(first), child_cost());
+    recording.add(child, Child::Recorded(second), child_cost());
+    drop(writer);
+    let record = recording.take(child.unit).unwrap();
+    let log = record.check.log.recorded().expect("the complete large log");
+    assert_eq!(log.questions().len(), expected);
+    assert_eq!(log.questions().last().map(|question| question.pid), Some(2));
 }
 
 #[test]

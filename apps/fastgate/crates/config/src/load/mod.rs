@@ -128,6 +128,14 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    pub fn show_insights(&self) -> bool {
+        self.project
+            .project
+            .show_insights
+            .as_ref()
+            .is_none_or(|show| show.value)
+    }
+
     /// Could a changed project-relative path belong to an include, even if it was deleted?
     pub fn declares_include(&self, path: &Path) -> fastgate_diag::Result<bool> {
         for declared in &self.project.project.include {

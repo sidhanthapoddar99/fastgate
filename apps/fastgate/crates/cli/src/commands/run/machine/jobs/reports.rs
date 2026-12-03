@@ -424,8 +424,7 @@ impl<'a> Reports<'a> {
                 run_document: None,
                 exit,
                 stderr: String::new(),
-                stdout: emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT)
-                    .map_err(output_fault)?,
+                stdout: emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT).map_err(output_fault)?,
             }
         } else {
             for packet in &self.packets {
@@ -764,8 +763,8 @@ pub(super) fn not_green(
         doc["ok"] = false.into();
         doc["exit_code"] = exit.into();
         append_warnings(&mut doc, &mut printed.stderr, diags)?;
-        printed.stdout = emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT)
-            .map_err(output_fault)?;
+        printed.stdout =
+            emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT).map_err(output_fault)?;
         printed.stderr.clear();
         return Ok(());
     }

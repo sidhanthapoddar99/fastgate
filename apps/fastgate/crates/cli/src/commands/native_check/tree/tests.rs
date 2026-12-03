@@ -114,6 +114,8 @@ fn clippy_only_predicts_a_pass_for_the_owner_of_its_build_directory() {
 fn each_child_must_prove_the_recipe_chose_its_launcher() {
     let recipe = Prepared {
         weak: Recipe::new().weak(),
+        operands: Vec::new(),
+        launch_facts: [7; 32],
         launch: vec!["/tools/rustfmt".into(), "/tools/cargo".into()],
     };
     let probe = || recorded(&["/tools/rustfmt"], 1);
@@ -137,6 +139,18 @@ fn each_child_must_prove_the_recipe_chose_its_launcher() {
             .verify_launches(&record(recorded(&["/tools/rustfmt"], 2)))
             .is_err()
     );
+    let mut different = recorded(&["/tools/rustfmt", "/tools/cargo"], 2);
+    let Log::Recorded(log) = different.log else {
+        unreachable!()
+    };
+    different.log =
+        Log::Recorded(log.with_launch_evidence(Some(vec![[7; 32], [8; 32]]), vec![], vec![]));
+    assert!(
+        recipe
+            .verify_launches(&record(different))
+            .unwrap_err()
+            .contains("launch facts")
+    );
 }
 
 fn recorded(paths: &[&str], children: usize) -> Record {
@@ -146,13 +160,10 @@ fn recorded(paths: &[&str], children: usize) -> Record {
             children,
             ..Cost::default()
         },
-        log: Log::Recorded(QuestionLog::from_parts(
-            "/worktree".into(),
-            "/worktree".into(),
-            vec![],
-            vec![],
-            0,
-        )),
+        log: Log::Recorded(
+            QuestionLog::from_parts("/worktree".into(), "/worktree".into(), vec![], vec![], 0)
+                .with_launch_evidence(Some(vec![[7; 32]; children]), vec![], vec![]),
+        ),
     }
 }
 

@@ -9,6 +9,7 @@
 //! folders above it, which say where the checkout is and not what the run asked.
 
 mod access;
+mod cargo;
 mod changes;
 mod exec;
 mod host;
@@ -33,6 +34,7 @@ pub(crate) struct Walker<'w, 'r> {
     changes: Changes,
     certified: Certified,
     go_cpu: exec::GoCpuProbes,
+    cargo: Option<cargo::Outputs>,
 }
 
 /// Walks every call of `log` and the folders of the run's outputs.
@@ -41,6 +43,7 @@ pub(crate) fn walk(
     live: &mut Live,
     collect: &mut Collect,
     certified: Certified,
+    cargo: bool,
 ) -> Result<(), Refusal> {
     if log.root() != collect.roots().checkout() {
         let log = log.root().to_owned();
@@ -50,12 +53,14 @@ pub(crate) fn walk(
     for name in changes.made() {
         collect.made(name);
     }
+    let cargo = cargo.then(|| cargo::Outputs::of(log, collect.roots()));
     let mut walker = Walker {
         live,
         collect,
         changes,
         certified,
         go_cpu: exec::GoCpuProbes::of(log),
+        cargo,
     };
     let questions = log.questions();
     for (index, question) in questions.iter().enumerate() {
@@ -81,6 +86,7 @@ pub(crate) fn input(
         changes: Changes::default(),
         certified: Certified::default(),
         go_cpu: exec::GoCpuProbes::default(),
+        cargo: None,
     };
     let trail = walker.live.resolve(path, LastLink::Follow)?;
     walker.steps(&trail)?;
@@ -111,6 +117,7 @@ impl Walker<'_, '_> {
             && question.act == Act::Open
             && question.outcome.is_ok()
             && spelled == kernel
+            && (self.cargo.is_none() || !self.collect.roots().in_artifacts(kernel))
             && self.changes.own(kernel, question.order, false)
         {
             Self::refuse_fifo(
@@ -119,9 +126,12 @@ impl Walker<'_, '_> {
             )?;
             return Ok(());
         }
+        if self.own_cargo_read(question, role, &path)? {
+            return Ok(());
+        }
         if self.set_aside(question, role, &names)? {
             self.collect.defer(&names[0]);
-            if role != Role::Makes {
+            if self.prior_scratch_input(question, role, &names[0]) {
                 self.collect.scratch_input(&names[0]);
             }
             return Ok(());
@@ -132,6 +142,46 @@ impl Walker<'_, '_> {
             Role::Makes => self.folder_of(question),
             Role::Changes => Err(refuse_change(question, &names[0])),
         }
+    }
+
+    fn own_cargo_read(
+        &mut self,
+        question: &Question,
+        role: Role,
+        path: &Path,
+    ) -> Result<bool, Refusal> {
+        if role != Role::Asks
+            || question.act != Act::Open
+            || !question.outcome.is_ok()
+            || question.flag("O_PATH")
+            || question.flag("O_DIRECTORY")
+            || !matches!(&question.kernel, Some(Kernel::Path(actual)) if actual == path)
+            || !self
+                .cargo
+                .as_ref()
+                .is_some_and(|cargo| cargo.owns(path, question))
+        {
+            return Ok(false);
+        }
+        let trail = self.live.resolve(path, last_link(question.follow))?;
+        Self::refuse_fifo(question, &trail.end)?;
+        if let Ending::Found { spot, stamp } = &trail.end
+            && spot.path == path
+            && stamp.kind() == Kind::File
+            && stamp.links() == 1
+        {
+            self.collect.generated(path, *stamp);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn prior_scratch_input(&self, question: &Question, role: Role, path: &Path) -> bool {
+        self.cargo.as_ref().map_or(role != Role::Makes, |cargo| {
+            role == Role::Writes
+                && !cargo::makes_bytes(question, path)
+                && !cargo.owns(path, question)
+        })
     }
 
     /// Whether this successful mutation belongs to a build lane's artifacts.
@@ -171,6 +221,7 @@ impl Walker<'_, '_> {
         self.collect.ask(&label, ask)?;
         if matches!(found, Found::Object(Kind::File))
             && self.collect.roots().in_artifacts(trail.end.path())
+            && (self.cargo.is_none() || ask.intersects(Ask::READ | Ask::EXEC))
         {
             self.collect.scratch_input(trail.end.path());
         }
