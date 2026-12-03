@@ -43,6 +43,31 @@ fn oversized_event_retains_the_refused_verdict() {
     assert_eq!(report["verdict"]["state"], "could_not_run");
 }
 
+#[test]
+fn failure_output_can_be_omitted_to_fit_the_final_event() {
+    let mut doc = says_green();
+    doc["exit_code"] = json!(1);
+    doc["ok"] = json!(false);
+    doc["verdict"] = json!({"state": "red"});
+    doc["padding"] = json!("x".repeat(emit::JOB_REPORT_LIMIT + 63 * 1024));
+    doc["failure_output"] = json!({
+        "cases": [{"case": "case", "target": "target", "text": "a".repeat(2048)}],
+        "bytes_dropped": 12,
+    });
+    let mut printed = Printed {
+        run_document: None,
+        stdout: String::new(),
+        stderr: String::new(),
+        exit: 1,
+        signal: None,
+    };
+    event_summary(&mut printed, &mut doc, 0, 0);
+    let event: Value = serde_json::from_str(&printed.stdout).unwrap();
+    assert_eq!(printed.exit, 1);
+    assert_eq!(event["report"]["verdict"]["state"], "red");
+    assert_eq!(event["report"]["failure_output"]["bytes_dropped"], 2060);
+}
+
 /// A run in `mode` whose document says green but whose process returns 3: the report the log
 /// keeps, and the printed document, say what the process returns.
 #[test]

@@ -11,38 +11,52 @@ const LIMIT: u64 = 64 * 1024;
 pub(super) fn captured(home: &Path) -> String {
     let mut output = String::new();
     let mut left = LIMIT;
-    for root in [home.join("runs"), home.join("fastgate/runs")] {
-        walk(&root, 4, &mut output, &mut left);
+    let mut dropped = 0u64;
+    for root in ["runs", "fastgate/runs", ".fastgate/runs"] {
+        dropped = dropped.saturating_add(walk(&home.join(root), 4, &mut output, &mut left));
+    }
+    if dropped != 0 {
+        let _ = writeln!(
+            output,
+            "\n[fixture step log limit: {dropped} bytes dropped]"
+        );
     }
     output
 }
 
-fn walk(dir: &Path, depth: usize, output: &mut String, left: &mut u64) {
+fn walk(dir: &Path, depth: usize, output: &mut String, left: &mut u64) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else {
-        return;
+        return 0;
     };
+    let mut dropped = 0u64;
     for entry in entries.flatten() {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         if kind.is_dir() && depth > 0 {
-            walk(&entry.path(), depth - 1, output, left);
+            dropped = dropped.saturating_add(walk(&entry.path(), depth - 1, output, left));
         } else if kind.is_file()
             && entry
                 .file_name()
                 .to_str()
                 .is_some_and(|name| name.starts_with("step.") && name.ends_with(".log"))
         {
-            let path = entry.path();
-            let _ = writeln!(output, "\n---- fixture step log {} ----", path.display());
-            if let Err(error) = append(&path, output, left) {
-                let _ = writeln!(output, "[could not copy step log: {error}]");
+            match append(&entry.path(), output, left) {
+                Ok(omitted) => dropped = dropped.saturating_add(omitted),
+                Err(error) => {
+                    let _ = writeln!(
+                        output,
+                        "[could not copy step log {}: {error}]",
+                        entry.path().display()
+                    );
+                }
             }
         }
     }
+    dropped
 }
 
-fn append(path: &Path, output: &mut String, left: &mut u64) -> std::io::Result<()> {
+fn append(path: &Path, output: &mut String, left: &mut u64) -> std::io::Result<u64> {
     let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
     let file = fs::File::options()
         .read(true)
@@ -54,29 +68,32 @@ fn append(path: &Path, output: &mut String, left: &mut u64) -> std::io::Result<(
             "the step log is no longer a regular file",
         ));
     }
+    if *left == 0 {
+        return Ok(metadata.len());
+    }
     let mut bytes = Vec::new();
     file.take(*left).read_to_end(&mut bytes)?;
     let read = bytes.len() as u64;
     *left -= read;
+    let _ = writeln!(output, "\n---- fixture step log {} ----", path.display());
     output.push_str(&String::from_utf8_lossy(&bytes));
-    if metadata.len() > read {
-        let _ = writeln!(
-            output,
-            "\n[fixture step log limit: {} bytes dropped]",
-            metadata.len() - read
-        );
-    }
-    Ok(())
+    Ok(metadata.len().saturating_sub(read))
 }
 
 #[test]
 fn failure_output_copies_fixture_step_logs_with_a_byte_limit() {
     let home = tempfile::tempdir().unwrap();
+    let default_runs = home.path().join(".fastgate/runs/project/run");
+    fs::create_dir_all(&default_runs).unwrap();
+    fs::write(default_runs.join("step.other.log"), "text").unwrap();
+    assert!(captured(home.path()).contains("step.other.log"));
+
     let run = home.path().join("fastgate/runs/project/run/part");
     fs::create_dir_all(&run).unwrap();
     fs::write(run.join("step.prepare.log"), "a".repeat(LIMIT as usize + 7)).unwrap();
     let output = captured(home.path());
     assert!(output.contains("step.prepare.log"));
     assert!(output.contains(&"a".repeat(LIMIT as usize)));
-    assert!(output.contains("7 bytes dropped"));
+    assert!(output.contains("11 bytes dropped"));
+    assert!(!output.contains("step.other.log"));
 }

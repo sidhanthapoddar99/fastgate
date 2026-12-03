@@ -189,7 +189,7 @@
             },
             "bytes_dropped": { "type": "integer", "minimum": 0 }
           },
-          "description": "Captured case messages and output with secrets masked. The byte count records case text omitted from this document."
+          "description": "Captured case messages and output with secrets masked. The byte count includes text dropped at capture and report limits."
         },
         "effective_width": {
           "type": ["number", "null"],

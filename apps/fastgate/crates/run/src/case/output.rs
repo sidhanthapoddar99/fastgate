@@ -17,20 +17,8 @@ impl<const LIMIT: usize> Output<LIMIT> {
         self.dropped = self.dropped.saturating_add(text.len() - kept);
     }
 
-    pub fn line(&mut self, line: &str) {
-        self.push(line);
-        self.push("\n");
-    }
-
-    pub fn finish(mut self) -> String {
-        if self.dropped != 0 {
-            use std::fmt::Write as _;
-            if !self.text.is_empty() && !self.text.ends_with('\n') {
-                self.text.push('\n');
-            }
-            let _ = writeln!(self.text, "[capture limit: {} bytes dropped]", self.dropped);
-        }
-        self.text
+    pub fn finish(self) -> (String, usize) {
+        (self.text, self.dropped)
     }
 }
 
@@ -43,6 +31,6 @@ mod tests {
         let mut output = Output::<4>::default();
         output.push("abcé");
         output.push("d");
-        assert_eq!(output.finish(), "abc\n[capture limit: 3 bytes dropped]\n");
+        assert_eq!(output.finish(), ("abc".to_owned(), 3));
     }
 }

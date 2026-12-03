@@ -117,24 +117,22 @@ fn pack_job(
 }
 
 fn encode_job(packet: &mut JobPacket) -> io::Result<String> {
-    if let Ok(encoded) = bounded_json(packet, JOB_REPORT_LIMIT) {
-        return Ok(encoded);
-    }
-    let timings_omitted = matches!(packet.timings, JobTimings::Pending(_));
-    if timings_omitted {
-        packet.timings = JobTimings::None;
-    }
     let bounded = match bounded_json(packet, JOB_REPORT_LIMIT) {
         Err(_) if crate::runview::failure_output::omit(&mut packet.document) > 0 => {
             bounded_json(packet, JOB_REPORT_LIMIT)
         }
         result => result,
-    }?;
-    if timings_omitted {
+    };
+    if let Ok(encoded) = bounded {
+        return Ok(encoded);
+    }
+    if matches!(packet.timings, JobTimings::Pending(_)) {
+        packet.timings = JobTimings::None;
+        let _ = bounded_json(packet, JOB_REPORT_LIMIT)?;
         packet.timings = JobTimings::Omitted;
         return bounded_json(packet, JOB_PACKET_LIMIT);
     }
-    Ok(bounded)
+    bounded
 }
 
 /// An oversized optional failure transcript must not replace a judged result with an I/O fault.

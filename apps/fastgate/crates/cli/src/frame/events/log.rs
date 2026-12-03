@@ -164,6 +164,7 @@ pub fn report_text(doc: &Value) -> String {
     ));
     for t in doc["targets"].as_array().into_iter().flatten() {
         out.push_str(&target_text(t));
+        failed_part_logs(&mut out, t);
     }
     let warm = &doc["warm_tool"];
     if warm["comparison"]["state"] == "used"
@@ -191,6 +192,20 @@ pub fn report_text(doc: &Value) -> String {
         out.push('\n');
     }
     out
+}
+
+fn failed_part_logs(out: &mut String, target: &Value) {
+    use std::fmt::Write as _;
+    for part in target["parts"].as_array().into_iter().flatten() {
+        if matches!(
+            part["status"].as_str(),
+            Some("failed" | "not_run" | "unjudged" | "stopped")
+        ) && let Some(path) = part["log"].as_str()
+        {
+            let path = crate::runview::verdict::single_line(path);
+            let _ = writeln!(out, "  part log: {path}");
+        }
+    }
 }
 
 /// `target unit failed · 3 cases, 2 passed, 1 failed, 0 not run · 0.2s · log <path>`, with no

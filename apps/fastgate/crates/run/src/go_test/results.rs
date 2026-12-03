@@ -77,7 +77,7 @@ impl Results {
         let output = self.output.remove(&row.id);
         if reported == Reported::Failed {
             self.failed.insert(event.package);
-            row.output = output.unwrap_or_default().finish();
+            (row.output, row.output_bytes_dropped) = output.unwrap_or_default().finish();
         }
         Ok(Some(row))
     }

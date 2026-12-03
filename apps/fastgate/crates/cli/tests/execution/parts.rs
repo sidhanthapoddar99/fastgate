@@ -41,6 +41,33 @@ fn order(sample: &Sample) -> String {
 }
 
 #[test]
+fn failure_output_names_the_part_log_when_only_capture_is_clipped() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        r#"
+[target.suite]
+runner = "parts"
+parts = ["leaf"]
+
+[target.leaf]
+runner = "command"
+selection = "opt-in"
+command = ["sh", "-c", "printf 'panicked at foo.rs:1:\\nboom\\nstack backtrace:\\n'; head -c 140000 /dev/zero | tr '\\0' x; printf '\\n'; exit 1"]
+"#,
+    );
+    let (doc, out) = sample.json(&["run", "suite"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    let report = &doc["targets"][0]["parts"][0];
+    let part_log = report["log"].as_str().unwrap();
+    let run_log = fs::read_to_string(doc["log"]["path"].as_str().unwrap()).unwrap();
+    assert!(
+        run_log.contains(&format!("part log: {part_log}")),
+        "run log never named {part_log}"
+    );
+}
+
+#[test]
 fn a_red_part_stops_by_default_and_both_opt_outs_preserve_order_and_shared_steps() {
     for mode in ["default", "--no-fail-fast", "config"] {
         let sample = Sample::new();

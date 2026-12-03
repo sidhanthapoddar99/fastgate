@@ -76,9 +76,6 @@ fn read_lines(stream: impl Read, tx: &Sender<Msg>, wrap: fn(String) -> Msg) {
                 break;
             }
             Ok(_) => {
-                while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
-                    buf.pop();
-                }
                 let _ = tx.send(wrap(String::from_utf8_lossy(&buf).into_owned()));
             }
         }

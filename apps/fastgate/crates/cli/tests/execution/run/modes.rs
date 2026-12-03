@@ -124,6 +124,54 @@ fn command_failure_output_keeps_an_error_written_only_to_stderr() {
     assert!(full.contains("stderr-only"), "{saved}");
 }
 
+fn command_failure(script: &str) -> (Sample, Value) {
+    let sample = Sample::new();
+    let argv = serde_json::json!(["sh", "-c", script]);
+    std::fs::write(
+        sample.dir.path().join("fastgate.toml"),
+        format!("[target.t]\nrunner = 'command'\ncommand = {argv}\n"),
+    )
+    .expect("config");
+    let (doc, out) = sample.json(&["run", "t"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    (sample, doc)
+}
+
+#[test]
+fn failure_output_counts_both_streams_when_capture_and_report_limits_clip() {
+    let (_sample, doc) = command_failure(
+        r#"head -c 200000 /dev/zero | tr '\0' a; printf '\n'; head -c 200000 /dev/zero | tr '\0' b >&2; printf '\n' >&2; exit 1"#,
+    );
+    let details = &doc["failure_output"];
+    let text = details["cases"][0]["text"].as_str().unwrap();
+    let kept = text.strip_prefix("the command exited 1\n").unwrap();
+    assert!(
+        kept.bytes().all(|byte| matches!(byte, b'a' | b'b' | b'\n')),
+        "a limit marker entered the captured text"
+    );
+    assert_eq!(details["bytes_dropped"], 400_002 - kept.len());
+    assert!(details["bytes_dropped"].as_u64().unwrap() > 137_858);
+}
+
+#[test]
+fn failure_output_does_not_charge_a_missing_final_newline() {
+    for (written, ending, dropped) in [
+        (131_072, "", 0),
+        (131_073, "", 1),
+        (131_072, "printf '\\n';", 1),
+    ] {
+        let (_sample, doc) = command_failure(&format!(
+            r#"head -c {written} /dev/zero | tr '\0' a; {ending} exit 1"#,
+        ));
+        let details = &doc["failure_output"];
+        let text = details["cases"][0]["text"].as_str().unwrap();
+        let kept = text.strip_prefix("the command exited 1\n").unwrap();
+        assert_eq!(kept.len(), 131_072);
+        assert!(kept.bytes().all(|byte| byte == b'a'));
+        assert_eq!(details["bytes_dropped"], dropped);
+    }
+}
+
 #[test]
 fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
     let s = Sample::new();

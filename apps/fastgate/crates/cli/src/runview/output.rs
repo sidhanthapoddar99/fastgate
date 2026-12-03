@@ -449,6 +449,7 @@ pub(crate) fn whole_pass(
                 reported: Reported::Passed,
                 duration: (!wall.is_zero()).then_some(wall),
                 output: String::new(),
+                output_bytes_dropped: 0,
                 message: None,
                 earlier: Vec::new(),
                 retries: None,

@@ -72,17 +72,9 @@ pub(super) struct Event {
 
 impl Event {
     pub fn case(self) -> CaseResult {
-        CaseResult {
-            id: self.id,
-            reported: self.reported,
-            duration: self.duration,
-            output: String::new(),
-            message: self.message,
-            earlier: Vec::new(),
-            retries: None,
-            retry_count_unknown: false,
-            whole: false,
-        }
+        let mut result = CaseResult::new(self.id, self.reported, self.duration);
+        result.message = self.message;
+        result
     }
 }
 

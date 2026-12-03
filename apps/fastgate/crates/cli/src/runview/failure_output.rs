@@ -8,8 +8,10 @@ use std::fmt::Write as _;
 
 /// Space for encoded case rows within the worker's larger report limit.
 const LIMIT: usize = 256 * 1024;
-// Object fields, brackets and a decimal byte count.
-const DOCUMENT_OVERHEAD: usize = 64;
+// The enclosing report fields, brackets and a decimal byte count.
+const DOCUMENT_OVERHEAD: usize = 128;
+// The root, failure_output object and cases array each indent the row by two spaces.
+const CASE_INDENT: usize = 6;
 
 #[derive(Deserialize, Serialize)]
 struct Case {
@@ -36,6 +38,7 @@ impl Details {
                 .filter(|case| case.status != CaseStatus::Passed)
             {
                 let result = &case.result;
+                details.add_dropped(result.output_bytes_dropped);
                 let message = result.message.as_deref().unwrap_or_default();
                 let text = if message.is_empty() || result.output.is_empty() {
                     [message, &result.output].concat()
@@ -50,10 +53,14 @@ impl Details {
 
     pub fn merge(&mut self, doc: &Value) {
         let Some(details) = read(doc) else { return };
-        self.bytes_dropped = self.bytes_dropped.saturating_add(details.bytes_dropped);
+        self.add_dropped(details.bytes_dropped);
         for case in details.cases {
             self.push(case.target, case.case, &case.text);
         }
+    }
+
+    fn add_dropped(&mut self, bytes: usize) {
+        self.bytes_dropped = self.bytes_dropped.saturating_add(bytes);
     }
 
     pub fn field(self) -> Option<Value> {
@@ -72,13 +79,12 @@ impl Details {
             case,
             text: String::new(),
         };
-        let overhead = serde_json::to_vec(&row)
-            .expect("case output serializes")
-            .len()
-            + 1;
+        let empty_row = serde_json::to_vec_pretty(&row).expect("case output serializes");
+        let lines = empty_row.split(|&byte| byte == b'\n').count();
+        let overhead = empty_row.len() + CASE_INDENT * lines + 2;
         let room = (LIMIT - DOCUMENT_OVERHEAD).saturating_sub(self.used.saturating_add(overhead));
         let (kept, encoded) = prefix(text, room);
-        self.bytes_dropped = self.bytes_dropped.saturating_add(text.len() - kept);
+        self.add_dropped(text.len() - kept);
         if kept > 0 {
             row.text = text[..kept].to_owned();
             self.cases.push(row);
@@ -102,8 +108,8 @@ pub fn omit(doc: &mut Value) -> usize {
             .len()
     };
     let old = size(&doc["failure_output"]);
-    for case in details.cases.drain(..) {
-        details.bytes_dropped = details.bytes_dropped.saturating_add(case.text.len());
+    for case in std::mem::take(&mut details.cases) {
+        details.add_dropped(case.text.len());
     }
     let marker = details.field().expect("omitted text has a byte count");
     let freed = old.saturating_sub(size(&marker));
@@ -146,18 +152,9 @@ pub fn write_log(out: &mut String, doc: &Value) {
     if details.bytes_dropped > 0 {
         let _ = writeln!(
             out,
-            "[failure output limit: {} bytes dropped from this report. See the target logs.]",
+            "[failure output limits: {} bytes dropped during capture or reporting. See the target logs.]",
             details.bytes_dropped
         );
-        for target in doc["targets"].as_array().into_iter().flatten() {
-            for part in target["parts"].as_array().into_iter().flatten() {
-                if part["status"] != "passed"
-                    && let Some(path) = part["log"].as_str()
-                {
-                    let _ = writeln!(out, "  part log: {}", super::verdict::single_line(path));
-                }
-            }
-        }
     }
 }
 
@@ -169,8 +166,10 @@ mod tests {
     #[test]
     fn failure_output_counts_bytes_omitted_when_merged() {
         let text = "é\n\0".repeat(LIMIT / 12);
+        let capture_dropped = 19;
         let leaf = || {
             let mut details = Details::default();
+            details.add_dropped(capture_dropped);
             details.push("target".into(), "failed".into(), &text);
             json!({"failure_output": details.field()})
         };
@@ -182,10 +181,15 @@ mod tests {
             .iter()
             .map(|case| case.text.len())
             .sum::<usize>();
-        assert!(serde_json::to_vec(&combined).unwrap().len() <= LIMIT);
-        assert_eq!(combined.bytes_dropped, 2 * text.len() - kept);
+        let total = 2 * (text.len() + capture_dropped);
+        assert_eq!(combined.bytes_dropped, total - kept);
+        let mut report = json!({"failure_output": combined.field()});
+        assert!(serde_json::to_vec_pretty(&report).unwrap().len() <= LIMIT);
         let mut log = String::new();
-        write_log(&mut log, &json!({"failure_output": combined.field()}));
-        assert!(log.contains(&format!("{} bytes dropped", 2 * text.len() - kept)));
+        write_log(&mut log, &report);
+        assert!(log.contains(&format!("{} bytes dropped", total - kept)));
+        assert!(omit(&mut report) > 0);
+        assert_eq!(report["failure_output"]["bytes_dropped"], total);
+        assert_eq!(report["failure_output"]["cases"], json!([]));
     }
 }

@@ -170,23 +170,22 @@ fn run_whole(
     const STREAM_LIMIT: usize = 128 * 1024;
     let mut stdout = Output::<STREAM_LIMIT>::default();
     let mut stderr = Output::<STREAM_LIMIT>::default();
-    let ended = ctx.launcher.run_observed(
+    let ended = ctx.launcher.run_capturing(
         argv,
-        &[],
         ctx.case_cap(),
-        &mut |line| {
-            stdout.line(&ctx.launcher.redact(line));
-            true
-        },
-        &mut |line| stderr.line(&ctx.launcher.redact(line)),
+        &mut |line| stdout.push(&ctx.launcher.redact(line)),
+        &mut |line| stderr.push(&ctx.launcher.redact(line)),
     )?;
     let mut end = whole_end(ctx.target, &ended);
     if let Report::Read(rows) = &mut end.report
         && let Some(row) = rows.first_mut()
     {
         if row.reported != Reported::Passed {
-            row.output = stdout.finish();
-            row.output.push_str(&stderr.finish());
+            let (out, out_dropped) = stdout.finish();
+            let (err, err_dropped) = stderr.finish();
+            row.output = out;
+            row.output.push_str(&err);
+            row.output_bytes_dropped = out_dropped.saturating_add(err_dropped);
         }
         sink.case(row.clone());
     }
