@@ -203,6 +203,7 @@ pub(super) fn check(
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
             cache_runtime: None,
+            recording: None,
         },
     };
     observed

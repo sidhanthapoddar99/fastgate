@@ -336,6 +336,19 @@ fn plain(path: &Path) -> bool {
 }
 
 impl Parsed {
+    /// The private trace proves that the initial exec failed and its process exited before it
+    /// opened a payload image. An incomplete or undecodable trace cannot make that claim.
+    pub(crate) fn only_failed_exec(&self, exit: Option<i32>) -> bool {
+        self.gap.is_none()
+            && self.faults.is_empty()
+            && self.matches_exit(exit)
+            && self.questions.as_ref().is_some_and(|asked| {
+                asked.outputs.is_empty()
+                    && matches!(asked.questions.as_slice(), [question]
+                        if question.act == Act::Exec && question.outcome.errno().is_some())
+            })
+    }
+
     /// The finished log of a narrow trace whose first process exited with `exit`, or the first
     /// reason it cannot give one.
     pub(crate) fn into_questions(self, exit: Option<i32>) -> Result<QuestionLog, Unkeyable> {

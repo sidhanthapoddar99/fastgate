@@ -225,7 +225,11 @@ fn readers(
     let mode = |index, wrap| match &bytes {
         Some(bytes) => Reading::Bytes {
             index,
-            budget: bytes.clone(),
+            budget: if index == 0 {
+                bytes.without_diagnostics()
+            } else {
+                bytes.clone()
+            },
         },
         None => Reading::Lines(wrap),
     };

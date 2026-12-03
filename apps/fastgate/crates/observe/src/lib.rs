@@ -13,7 +13,7 @@ mod trace;
 pub use classify::{External, Policy, forbidden};
 pub use dep_info::rustc_dep_info_paths;
 pub use readonly::{ReadOnlyRoot, RootIdentity};
-pub use record::{Recorder, TRACER, Trace, WriteTraceDiagnostics, tracer_supported};
+pub use record::{NarrowStart, Recorder, TRACER, Trace, WriteTraceDiagnostics, tracer_supported};
 pub use trace::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog, WriteEvidence};
 
 use serde::{Deserialize, Serialize};

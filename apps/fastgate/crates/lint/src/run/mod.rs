@@ -57,6 +57,9 @@ pub struct Control<'a> {
     pub receipts: Option<&'a inputs::receipt::FileReceipts>,
     /// A declared cache pass also accounts for runtime roots reported during the check.
     pub cache_runtime: Option<&'a RuntimeCheck<'a>>,
+    /// Records every child of each unit, closed behind the narrow tracer, in shadow: what the
+    /// children asked is kept beside the verdict, which it does not change.
+    pub recording: Option<&'a crate::Recording>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.
@@ -99,6 +102,10 @@ pub fn run(unit: &Unit, ctx: Ctx<'_>) -> UnitResult {
 /// A partial unit can establish that none of the changed paths is eligible.
 pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<UnitResult> {
     let start = Instant::now();
+    let _record = ctx
+        .control
+        .recording
+        .map(|recording| recording.begin(&unit.name));
     if let Some(fault) = unit.validate().into_iter().next() {
         let code = if fault.key == "version" {
             &code::TOOL_VERSION
@@ -493,6 +500,10 @@ pub use launch::{CacheLaunch, RuntimeCheck, cache_launch};
 
 /// Check the installed version under the same lease and launch guard used by a full check.
 pub fn cache_version(unit: &Unit, ctx: Ctx<'_>) -> invoke::Result<String> {
+    let _record = ctx
+        .control
+        .recording
+        .map(|recording| recording.begin(&unit.name));
     let unit = normalized(unit, ctx.root).map_err(|why| invoke::unreadable(unit, &why))?;
     let launch = launch::Inputs::take(&unit, &ctx)?;
     let watch = Watch::default();

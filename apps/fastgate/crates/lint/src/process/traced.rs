@@ -1,0 +1,247 @@
+//! A child started closed behind the narrow tracer, its log added to its unit's record.
+//!
+//! A retry needs positive evidence that the tool did not run. A failed exec in the private
+//! trace or a known tracer startup refusal corroborated by an empty stream provides that proof.
+
+mod startup;
+
+use super::Capture;
+use super::recording::{Child, Cost, Recording, Target};
+use fastgate_observe::{Trace, Unkeyable};
+use fastgate_process::ClosedLaunch;
+use fastgate_process::process::capture::{DiagnosticBudget, Failed, Output};
+use startup::Failure;
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// How long the tracer's stream may take to drain once its child has ended. The stream is read
+/// while the child runs, so only its tail is left by then.
+const FINISH: Duration = Duration::from_secs(5);
+
+/// Where Cargo keeps its build: a child that names one may rewrite what an earlier run left there.
+const BUILD_DIRECTORIES: [&str; 2] = ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"];
+
+pub(super) fn run(
+    capture: &Capture<'_>,
+    recording: &Recording,
+    target: Target<'_>,
+) -> Result<Output, Failed> {
+    let attempt = Attempt {
+        capture,
+        recording,
+        target,
+        started: Instant::now(),
+    };
+    if let Some(why) = recording.unavailable() {
+        return attempt.unrecorded(why.to_owned());
+    }
+    match Places::of(capture.command, target.root) {
+        Ok(places) => attempt.traced(&places),
+        Err(why) => attempt.unrecorded(why),
+    }
+}
+
+/// One child's run under the recorder, from its launch.
+struct Attempt<'a> {
+    capture: &'a Capture<'a>,
+    recording: &'a Recording,
+    target: Target<'a>,
+    started: Instant,
+}
+
+impl Attempt<'_> {
+    /// Starts the child closed behind a trace placed at `places`.
+    fn traced(&self, places: &Places) -> Result<Output, Failed> {
+        let budget = self.capture.bytes().diagnostic_attempt();
+        let mut trace = None;
+        let mut fault = None;
+        let output = {
+            let mut recorder = |launch: ClosedLaunch| match places.trace(launch) {
+                Ok(started) => {
+                    let words = started.prefix();
+                    trace = Some(started);
+                    Ok(words)
+                }
+                Err(why) => {
+                    let why = format!("the tracer could not start: {why}");
+                    fault = Some(why.clone());
+                    Err(why)
+                }
+            };
+            self.capture.closed(&mut recorder, budget.capture())
+        };
+        match fault {
+            Some(why) => {
+                let _ = budget.discard();
+                self.unrecorded(why)
+            }
+            None => self.settle(trace, output, budget),
+        }
+    }
+
+    /// What the closed capture gave, with the child's log, or the reason for none, noted.
+    fn settle(
+        &self,
+        trace: Option<Trace>,
+        output: Result<Output, Failed>,
+        budget: DiagnosticBudget,
+    ) -> Result<Output, Failed> {
+        match (trace, output) {
+            (Some(trace), Ok(output)) => self.finished(trace, output, budget),
+            (None, output) => {
+                self.refused("the closed launch asked the recorder for no trace", None);
+                budget.commit()?;
+                output
+            }
+            (Some(_), Err(failed)) => {
+                self.refused("the child did not complete, so its trace has no end", None);
+                budget.commit()?;
+                Err(failed)
+            }
+        }
+    }
+
+    /// Reads the log of a child that completed, or the reason it gives none.
+    fn finished(
+        &self,
+        trace: Trace,
+        output: Output,
+        budget: DiagnosticBudget,
+    ) -> Result<Output, Failed> {
+        let ended = Instant::now();
+        let sink = trace.output_name();
+        let (log, start) = trace.finish_narrow_with_start(output.code, ended + FINISH);
+        let budget = match Failure::from_output(&output, start, &sink) {
+            Some(failure) => match budget.discard() {
+                Ok(()) => return self.startup_failure(failure, ended),
+                Err(budget) => budget,
+            },
+            None => budget,
+        };
+        if let Err(failed) = budget.commit() {
+            self.refused(
+                "the child's report exceeded the combined byte limit",
+                Some(ended),
+            );
+            return Err(failed);
+        }
+        let child = match log {
+            Ok(log) => Child::Recorded(log),
+            Err(why) => Child::Refused(reason(&why)),
+        };
+        let cost = Cost::of(self.started, Some(ended));
+        self.recording.add(self.target, child, cost);
+        Ok(output)
+    }
+
+    fn startup_failure(&self, failure: Failure, ended: Instant) -> Result<Output, Failed> {
+        match failure {
+            Failure::Fallback(why) => self.fallback(why, Some(ended)),
+            Failure::Missing(why) => {
+                let cost = Cost::of(self.started, Some(ended));
+                self.recording
+                    .add(self.target, Child::NotRecorded(why), cost);
+                Err(Failed::Start("could not start the launcher".into()))
+            }
+        }
+    }
+
+    fn refused(&self, why: &str, ended: Option<Instant>) {
+        let cost = Cost::of(self.started, ended);
+        self.recording
+            .add(self.target, Child::Refused(why.to_owned()), cost);
+    }
+
+    /// Runs the child as it would run without the recorder, and notes why it was not recorded.
+    fn unrecorded(&self, why: String) -> Result<Output, Failed> {
+        self.fallback(why, None)
+    }
+
+    fn fallback(&self, why: String, ended: Option<Instant>) -> Result<Output, Failed> {
+        let finish = ended.map_or(Duration::ZERO, |ended| ended.elapsed());
+        let output = if ended.is_some() {
+            let limit = self.capture.limit.saturating_sub(self.started.elapsed());
+            if limit.is_zero() {
+                Err(Failed::Timeout(self.capture.limit))
+            } else {
+                self.capture.plain_with_limit(limit)
+            }
+        } else {
+            self.capture.plain()
+        };
+        let cost = Cost {
+            finish,
+            ..Cost::of(self.started, None)
+        };
+        self.recording
+            .add(self.target, Child::NotRecorded(why), cost);
+        output
+    }
+}
+
+/// A refusal in words, such as `incomplete trace` or `unsupported operation: ioctl`.
+fn reason(why: &Unkeyable) -> String {
+    let words = |name: &str| name.replace('-', " ");
+    match serde_json::to_value(why) {
+        Ok(serde_json::Value::String(name)) => words(&name),
+        Ok(serde_json::Value::Object(fields)) => match fields.into_iter().next() {
+            Some((name, serde_json::Value::String(detail))) => {
+                format!("{}: {detail}", words(&name))
+            }
+            Some((name, detail)) => format!("{}: {detail}", words(&name)),
+            None => format!("{why:?}"),
+        },
+        _ => format!("{why:?}"),
+    }
+}
+
+/// Where a child's trace is placed, by real paths: the checkout, the directory the child starts
+/// in, and Cargo's build directory when the child names one.
+struct Places {
+    root: PathBuf,
+    cwd: PathBuf,
+    scratch: Vec<PathBuf>,
+}
+
+impl Places {
+    fn of(command: &Command, root: &Path) -> Result<Self, String> {
+        let real = |path: &Path, what: &str| {
+            path.canonicalize()
+                .map_err(|why| format!("could not resolve {what}: {why}"))
+        };
+        let mut scratch = Vec::new();
+        for (name, value) in command.get_envs() {
+            if let Some(value) = value
+                && BUILD_DIRECTORIES
+                    .iter()
+                    .any(|known| name == OsStr::new(known))
+            {
+                let directory = real(Path::new(value), "Cargo's build directory")?;
+                if !scratch.contains(&directory) {
+                    scratch.push(directory);
+                }
+            }
+        }
+        let cwd = command.get_current_dir().unwrap_or(Path::new("."));
+        Ok(Self {
+            root: real(root, "the checkout")?,
+            cwd: real(cwd, "the child's directory")?,
+            scratch,
+        })
+    }
+
+    fn trace(&self, launch: ClosedLaunch) -> io::Result<Trace> {
+        Trace::narrow_with_scratch(
+            self.root.clone(),
+            self.cwd.clone(),
+            self.scratch.clone(),
+            launch,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -7,17 +7,18 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod budget;
 mod case;
 mod case_exec;
 mod case_group;
 mod launch;
 mod pipe;
+pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
 pub use case_exec::dispatch_case;
 pub use case_group::CaseGroups;
@@ -25,32 +26,7 @@ use launch::Launch;
 pub use launch::{Recorded, Recorder};
 pub use pipe::OutputPipes;
 
-pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(2);
-
-/// A cumulative allowance charged before any reader retains a chunk.
-#[derive(Clone)]
-pub struct ByteBudget(Arc<AtomicUsize>);
-
-impl ByteBudget {
-    pub fn new(bytes: usize) -> Self {
-        Self(Arc::new(AtomicUsize::new(bytes.min(MAX_OUTPUT))))
-    }
-
-    pub(super) fn charge(&self, bytes: usize) -> bool {
-        self.0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(bytes)
-            })
-            .is_ok()
-    }
-}
-
-impl From<usize> for ByteBudget {
-    fn from(bytes: usize) -> Self {
-        Self::new(bytes)
-    }
-}
 
 #[derive(Debug)]
 pub enum Failed {

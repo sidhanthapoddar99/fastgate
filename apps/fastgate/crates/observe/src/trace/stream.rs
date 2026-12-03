@@ -53,7 +53,8 @@ pub(crate) fn decode_narrow(
 }
 
 fn settle(mut source: impl BufRead, root: &Path, mut parsed: Parsed) -> Parsed {
-    let read_failed = consume(&mut source, root, &mut parsed).is_err();
+    let read = consume(&mut source, root, &mut parsed);
+    let read_failed = read.is_err();
     if read_failed
         || parsed.primary_exit.is_none()
         || parsed.boundary.is_some()
@@ -78,13 +79,15 @@ fn settle(mut source: impl BufRead, root: &Path, mut parsed: Parsed) -> Parsed {
         }
     }
     // Keep draining even on overflow so recording does not stop the workload.
-    if io::copy(&mut source, &mut io::sink()).is_err() {
-        parsed.incomplete();
+    match (read, io::copy(&mut source, &mut io::sink())) {
+        (Ok(0), Ok(0)) => parsed.empty_stream = true,
+        (_, Err(_)) => parsed.incomplete(),
+        _ => {}
     }
     parsed
 }
 
-fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::Result<()> {
+fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::Result<usize> {
     let mut total = 0;
     let mut line = Vec::new();
     loop {
@@ -93,14 +96,14 @@ fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::R
             if !line.is_empty() {
                 parsed.incomplete();
             }
-            return Ok(());
+            return Ok(total);
         }
         let newline = available.iter().position(|&b| b == b'\n');
         let count = newline.map_or(available.len(), |i| i + 1);
         total += count;
         if total > TRACE_LIMIT || line.len() + count > LINE_LIMIT {
             parsed.incomplete();
-            return Ok(());
+            return Ok(total);
         }
         line.extend_from_slice(&available[..count]);
         source.consume(count);
@@ -114,7 +117,7 @@ fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::R
             }
             if over_limit(parsed) {
                 parsed.incomplete();
-                return Ok(());
+                return Ok(total);
             }
             line.clear();
         }
