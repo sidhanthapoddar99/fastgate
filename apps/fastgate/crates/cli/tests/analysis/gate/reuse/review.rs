@@ -20,7 +20,8 @@ fn prepare(sample: &Sample, shadow: bool) {
 
     fx_shadow::enable_reuse(sample);
     until_hit(
-        3,
+        sample,
+        &[],
         || invoke(sample, false, 0),
         |doc| {
             native_cache_matches(doc, |_, note| note["decision"] == "hit")

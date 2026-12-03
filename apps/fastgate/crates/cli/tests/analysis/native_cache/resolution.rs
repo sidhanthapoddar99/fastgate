@@ -1,7 +1,10 @@
 //! TypeScript's checker and inventory commands can consult inputs outside the reported program.
 
 use super::{clone, decision, fixture, git, run};
-use crate::common::{Sample, code, fx_shadow, warm::until_hit};
+use crate::common::{
+    Sample, code, fx_shadow,
+    warm::{settle_inputs, until_hit},
+};
 use fastgate_tree::Root;
 use serde_json::Value;
 use std::{
@@ -143,10 +146,11 @@ fn with_resolution(sample: &Sample, resolver: &str, inventory: &str) {
     with_tool(sample, &tool);
 }
 
-fn warm(mut check: impl FnMut(i32) -> Value) {
+fn warm(sample: &Sample, extra: &[&Path], mut check: impl FnMut(i32) -> Value) {
     // A fresh run can teach the shape, then a later run can credit the pass.
     until_hit(
-        6,
+        sample,
+        extra,
         || check(0),
         |doc| match decision(doc, "app-types") {
             "hit" => true,
@@ -196,7 +200,9 @@ fn package_manifest_changes(shadow: bool) {
         recorded_check(&sample, 0, COLD, &[]);
     } else {
         fx_shadow::enable_reuse(&sample);
-        warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
+        warm(&sample, &[], |exit| {
+            recorded_check(&sample, exit, NAMED, &[])
+        });
     }
     fs::write(&manifest, r#"{"types":"../../types/string.d.ts"}"#).unwrap();
     let doc = recorded_check(&sample, 1, COLD, &[]);
@@ -258,7 +264,7 @@ fn preferred_candidate_appears(shadow: bool) {
         Some(recorded_check(&sample, 0, COLD, &env))
     } else {
         fx_shadow::enable_reuse(&sample);
-        warm(check);
+        warm(&sample, &[external.path()], check);
         None
     };
     fs::write(
@@ -330,7 +336,9 @@ fn a_literal_version_probe_in_a_clone_stays_bound_to_its_original_path() {
     with_tool(&sample, &tool);
     let copy = clone(&sample);
     fs::copy(root.join("app/a.ts"), copy.path().join("app/a.ts")).unwrap();
-    warm(|exit| run(&sample, root, "0", exit, NAMED));
+    warm(&sample, &[copy.path()], |exit| {
+        run(&sample, root, "0", exit, NAMED)
+    });
     let shared = run(&sample, copy.path(), "0", 0, NAMED);
     assert_eq!(decision(&shared, "app-types"), "hit", "{shared}");
     fs::write(marker, "").unwrap();
@@ -344,7 +352,9 @@ fn an_unsampled_repeat_checks_a_semantic_command_only_marker() {
     let sample = fixture("");
     fx_shadow::enable_reuse(&sample);
     let root = sample.dir.path();
-    warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
+    warm(&sample, &[], |exit| {
+        recorded_check(&sample, exit, NAMED, &[])
+    });
     fs::write(root.join(BAD_CHECK), "").unwrap();
     let cold = recorded_check(&sample, 3, COLD, &[]);
     assert_eq!(cold["units"][0]["status"], "not-run", "{cold}");
@@ -375,11 +385,16 @@ fn refreshing_a_pass_preserves_a_dependency_read_only_by_the_semantic_check() {
         fi
         printf '%s\n' "$PWD/node_modules/model/index.d.ts""#,
     );
-    warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
+    warm(&sample, &[], |exit| {
+        recorded_check(&sample, exit, NAMED, &[])
+    });
     fs::write(app.join("tsconfig.json"), r#"{"fixtureInventory":"named"}"#).unwrap();
+    settle_inputs(&sample, &[]);
     let refreshed = recorded_check(&sample, 0, NAMED, &[]);
     assert_eq!(decision(&refreshed, "app-types"), "miss", "{refreshed}");
-    warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
+    warm(&sample, &[], |exit| {
+        recorded_check(&sample, exit, NAMED, &[])
+    });
     fs::write(&dependency, "export declare const value: string;").unwrap();
     type_error(&recorded_check(&sample, 1, COLD, &[]));
     missed_with_type_error(&recorded_check(&sample, 1, NAMED, &[]));

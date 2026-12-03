@@ -73,7 +73,8 @@ fn installed_mypy_site_packages_invalidate_an_identical_console_script() {
     let stub = root.join("app/.venv/lib/python3.14/site-packages/dep.pyi");
     fs::write(&stub, "def f(x: int) -> int: ...").unwrap();
     until_hit(
-        2,
+        &sample,
+        &[],
         || run(&sample, root, "0", 0, &[]),
         |doc| decision(doc, "app-types") == "hit",
     );
@@ -95,7 +96,8 @@ fn each_external_mypy_import_root_can_invalidate_the_pass() {
         let stub = search.path().join("dep.pyi");
         fs::write(&stub, "def f(x: int) -> int: ...").unwrap();
         until_hit(
-            2,
+            &sample,
+            &[search.path()],
             || invoke(&sample, root, "0", 0, &[], &env),
             |doc| decision(doc, "app-types") == "hit",
         );
@@ -152,7 +154,8 @@ log "INFO Indexed $((1+shared)) file(s) in 0.001s"
     );
     fs::write(root.join("app/pkg/b.py"), "x: int = 'broken'\n").unwrap();
     until_hit(
-        2,
+        &sample,
+        &[global.path()],
         || run(&sample, root, "0", 0, &[]),
         |doc| decision(doc, "app-types") == "hit",
     );

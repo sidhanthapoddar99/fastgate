@@ -152,6 +152,7 @@ fn rust_native_rustfmt_checks_only_the_changed_file_and_binds_that_scope() {
     fs::write(root.join("src/child.rs"), "// formatter-fault\n").unwrap();
     git(root, &["commit", "-qam", "pre-existing format issue"]);
     fs::write(root.join("src/lib.rs"), format!("{LIB}// edit\n")).unwrap();
+    crate::common::warm::settle_inputs(&sample, &[]);
     let first = report(&sample, &["lint", "format"], 0);
     assert_eq!(first["units"][0]["checked"], 1);
     let second = report(&sample, &["lint", "format"], 0);
@@ -202,6 +203,7 @@ fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
 #[test]
 fn rust_native_gate_bypasses_lint_cache_for_rerun_and_merge() {
     let sample = project();
+    crate::common::warm::settle_inputs(&sample, &[]);
     report(&sample, &["gate", "--all"], 0);
     let cached = report(&sample, &["gate", "--all"], 0);
     let decisions = |doc: &Value| {

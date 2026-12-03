@@ -1,5 +1,8 @@
 use super::{decision, fixture, recorded_tsc, resolution, run};
-use crate::common::{Sample, code, warm::until_hit};
+use crate::common::{
+    Sample, code,
+    warm::{assert_hit, settle_inputs},
+};
 use rustix::fs::{CWD, Mode, mkfifoat};
 use std::fs;
 
@@ -8,15 +11,14 @@ fn an_incidental_fifo_bypasses_a_warm_legacy_pass_before_the_hit() {
     let sample = fixture("");
     let root = sample.dir.path();
     let target = &["app-types"];
+    settle_inputs(&sample, &[]);
     assert_eq!(
         decision(&run(&sample, root, "0", 0, target), "app-types"),
         "miss"
     );
-    until_hit(
-        1,
-        || run(&sample, root, "0", 0, target),
-        |doc| decision(doc, "app-types") == "hit",
-    );
+    assert_hit(run(&sample, root, "0", 0, target), |doc| {
+        decision(doc, "app-types") == "hit"
+    });
     let saved = pass_bytes(&sample);
     assert!(saved > 0, "the test needs an existing passing result");
     let previous = resolution::checks(&sample, root);

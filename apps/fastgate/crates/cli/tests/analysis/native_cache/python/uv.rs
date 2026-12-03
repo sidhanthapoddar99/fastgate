@@ -130,7 +130,8 @@ fn uv_dispatch_overrides_force_fresh_checks_with_named_reasons() {
     executable(&root.join("api/.venv/bin/mypy"), &mypy);
     let default = [("PATH", path.as_path()), ("MYPYPATH", imports.path())];
     until_hit(
-        2,
+        &sample,
+        &[bin.path(), imports.path()],
         || invoke(&sample, root, "0", 0, &[], &default),
         |doc| decision(doc, "api-types") == "hit",
     );

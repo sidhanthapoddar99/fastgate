@@ -7,7 +7,8 @@ fn a_legacy_typecheck_hit_does_not_choose_the_shadow_verdict() {
     let sample = configure(Sample::in_target_dir(), "");
     let root = sample.dir.path();
     until_hit(
-        2,
+        &sample,
+        &[],
         || check(&sample),
         |doc| decision(doc, "app-types") == "hit",
     );

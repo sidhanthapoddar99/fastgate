@@ -60,7 +60,8 @@ fn warm(sample: &Sample) {
     fx_shadow::enable_reuse(sample);
     fx_shadow::prepare_compiler_outputs(sample);
     until_hit(
-        5,
+        sample,
+        &[],
         || recorded_report(sample, FULL_GATE, 0),
         |doc| decision(doc) == Some("hit"),
     );

@@ -1,6 +1,9 @@
 use super::{prepare, run};
-use crate::common::{Sample, code, warm::until_hit};
-use std::fs;
+use crate::common::{
+    Sample, code,
+    warm::{assert_hit, settle_inputs},
+};
+use std::{fs, path::Path};
 
 #[test]
 #[ignore = "requires the user systemd manager and the Rust toolchain"]
@@ -70,7 +73,7 @@ fn check() {
     )
     .unwrap();
     fs::write(&settings, "[env]\nCACHE_TEST_SETTING = 'green'\n").unwrap();
-    assert_hit_after_prime(&fixture, &env);
+    assert_hit_after_prime_with_inputs(&fixture, &env, &[home.path()]);
 
     fs::write(settings, "[env]\nCACHE_TEST_SETTING = 'amber'\n").unwrap();
     assert_failure(&fixture, &env);
@@ -147,6 +150,11 @@ pub(in crate::execution::results_cache) fn assert_hit_after_prime(
     fixture: &Sample,
     env: &[(&str, &str)],
 ) {
+    assert_hit_after_prime_with_inputs(fixture, env, &[]);
+}
+
+fn assert_hit_after_prime_with_inputs(fixture: &Sample, env: &[(&str, &str)], inputs: &[&Path]) {
+    settle_inputs(fixture, inputs);
     let check = || {
         let (doc, out) = run(fixture, "--cache", env);
         assert_eq!(
@@ -162,7 +170,7 @@ pub(in crate::execution::results_cache) fn assert_hit_after_prime(
     };
     let prime = check();
     assert_eq!(prime["cache"][0]["decision"], "miss", "{prime}");
-    until_hit(1, check, |doc| doc["cache"][0]["decision"] == "hit");
+    assert_hit(check(), |doc| doc["cache"][0]["decision"] == "hit");
 }
 
 pub(in crate::execution::results_cache) fn assert_failure(fixture: &Sample, env: &[(&str, &str)]) {

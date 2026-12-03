@@ -3,7 +3,10 @@
 mod review;
 
 use super::{gate, git, guard_off};
-use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow, warm::until_hit};
+use crate::common::{
+    LIGHT_JOBS, Sample, code, fx_shadow,
+    warm::{assert_hit, settle_inputs, until_hit},
+};
 use serde_json::Value;
 use std::{fmt::Write, fs, path::Path, process::Command};
 
@@ -194,7 +197,8 @@ fn cached_native_units_keep_coverage_and_an_edit_misses_only_its_units() {
     let sample = fixture(|_, _| {});
     fx_shadow::enable_reuse(&sample);
     until_hit(
-        2,
+        &sample,
+        &[],
         || recorded_gate(&sample, RUN, 0),
         |doc| {
             native_cache_matches(doc, |_, note| {
@@ -226,10 +230,10 @@ fn a_cached_typecheck_cannot_credit_an_unchecked_declared_input() {
         return;
     }
     let sample = fixture(|_, _| {});
+    settle_inputs(&sample, &[]);
     gate(&sample, RUN, 0);
-    until_hit(
-        1,
-        || {
+    assert_hit(
+        {
             let (warm, output) = sample.json_env(
                 &["typecheck", "--changed", "HEAD~1", "app-types"],
                 &[("FASTGATE_CACHE_SAMPLE_BPS", "0")],
