@@ -13,7 +13,7 @@ use fastgate_run::process::redact::Redactor;
 use fastgate_tree::Facts;
 use fastgate_walk::{Enrolment, Roots};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) struct Resources {
     store: Store,
@@ -45,9 +45,10 @@ impl Resources {
         })
     }
 
-    pub(super) fn writer<'s>(&'s self, scope: &Scope<'s>) -> Writer<'s> {
+    pub(super) fn writer<'s>(&'s self, scope: &Scope<'s>, active: bool) -> Writer<'s> {
         Writer {
             resources: self,
+            active,
             loaded: scope.loaded,
             home: scope.home,
             project: scope.project,
@@ -64,6 +65,7 @@ impl Resources {
 
 pub(super) struct Writer<'s> {
     resources: &'s Resources,
+    active: bool,
     loaded: &'s fastgate_config::Loaded,
     home: &'s Home,
     project: &'s ProjectId,
@@ -76,10 +78,17 @@ pub(super) struct Writer<'s> {
     staged: Vec<settle::Staged<'s>>,
 }
 
+pub(super) struct Sample {
+    pub prediction: Box<Hit>,
+    pub generation: u64,
+}
+
 pub(super) struct Begun<'s> {
     recipe: tree::Prepared,
     attempt: Result<Attempt<'s>, String>,
     prediction: Prediction,
+    sampled: bool,
+    validate: Duration,
     facts: Facts,
     started_ms: u64,
 }
@@ -91,19 +100,48 @@ enum Prediction {
 }
 
 impl<'s> Writer<'s> {
-    pub(super) fn roots(&self) -> &Roots {
-        &self.resources.roots
+    pub(super) fn roots_for(&self, job: &Job<'_>) -> Result<Roots, String> {
+        record::cargo_roots(&self.resources.roots, self.home, self.project, job.unit)
+            .map_err(|why| why.to_string())
     }
 
-    pub(super) fn begin(&mut self, job: &Job<'_>, ctx: Ctx<'_>) -> Result<Begun<'s>, String> {
+    pub(super) fn begin(
+        &mut self,
+        job: &Job<'_>,
+        ctx: Ctx<'_>,
+        sample: Option<Sample>,
+    ) -> Result<Begun<'s>, String> {
         let Resources {
             store,
             checkout,
-            roots,
+            roots: base,
         } = self.resources;
+        let cargo = self.roots_for(job).ok();
+        let roots = cargo.as_ref().unwrap_or(base);
         let recipe = tree::weak(store, self.loaded, job, ctx)?;
         let facts = tree::facts(job.unit.tool, checkout).map_err(|why| why.to_string())?;
-        let prediction = predict(store, checkout, roots, recipe.weak, &facts, ctx.threads);
+        let validation_started = Instant::now();
+        let (prediction, sampled) = match sample {
+            Some(sample)
+                if sample.generation == store.generation()
+                    && sample.prediction.record.weak == recipe.weak =>
+            {
+                (Prediction::Hit(sample.prediction), true)
+            }
+            Some(_) => (
+                Prediction::Unavailable("the sampled recipe or store generation changed".into()),
+                false,
+            ),
+            None if self.active => (
+                Prediction::Miss("the active native lookup missed".into()),
+                false,
+            ),
+            None => (
+                predict(store, checkout, roots, recipe.weak, &facts, ctx.threads),
+                false,
+            ),
+        };
+        let validate = validation_started.elapsed();
         let launch = [&self.config[..], &recipe.launch].concat();
         let attempt = self
             .writer
@@ -124,6 +162,8 @@ impl<'s> Writer<'s> {
             recipe,
             attempt,
             prediction,
+            sampled,
+            validate,
             facts,
             started_ms: now_ms(),
         })
@@ -147,8 +187,14 @@ impl<'s> Writer<'s> {
         ));
     }
 
-    pub(super) fn finish(self, verified: bool, cache: &mut cache::Cache<'_>, redactor: &Redactor) {
-        settle::finish(self, verified, cache, redactor);
+    pub(super) fn finish(
+        self,
+        verified: bool,
+        cache: &mut cache::Cache<'_>,
+        redactor: &Redactor,
+        active: bool,
+    ) {
+        settle::finish(self, verified, cache, redactor, active);
     }
 }
 

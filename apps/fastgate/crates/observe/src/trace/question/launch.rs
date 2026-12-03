@@ -7,7 +7,7 @@ use crate::{
     Unkeyable,
     trace::{Parsed, writes},
 };
-use sha2::{Digest, Sha256};
+use fastgate_process::process::capture::with_recorded_timer_slack;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +105,7 @@ impl QuestionLog {
             }
             !covered
         });
+        self.launch_payload = helper_execs.map(|(_, payload)| payload);
         self.recorded_launches = Some(vec![attributes]);
     }
 
@@ -124,14 +125,10 @@ impl QuestionLog {
                 _ => None,
             });
         let nanos = slack.next()?;
-        (slack.next().is_none()).then(|| {
-            Sha256::new()
-                .chain_update(b"fastgate-recorded-timer-slack-v1\0")
-                .chain_update(attrs)
-                .chain_update(nanos.to_le_bytes())
-                .finalize()
-                .into()
-        })
+        slack
+            .next()
+            .is_none()
+            .then(|| with_recorded_timer_slack(attrs, nanos))
     }
 
     fn attributes_stayed(&self, bootstrap: Option<(u32, (u64, u64))>) -> bool {

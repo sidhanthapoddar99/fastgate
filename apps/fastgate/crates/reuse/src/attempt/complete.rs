@@ -28,6 +28,7 @@ impl Attempt<'_> {
         let proof = RunCredit {
             start: self.start,
             sealed_before: &BTreeMap::new(),
+            host_before: Some(&self.host_before),
             allow_old_external: run.allow_old_external,
         };
         match walked.credit(proof, memo, lease).map_err(not_stored)? {

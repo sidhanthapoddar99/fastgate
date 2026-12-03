@@ -87,6 +87,7 @@ pub struct Walked {
     checkout: PathBuf,
     checkout_bound: bool,
     uncredited_scratch: Vec<PathBuf>,
+    generated: BTreeMap<PathBuf, Stamp>,
     walk_entry: Moment,
 }
 
@@ -137,6 +138,10 @@ impl Walked {
 
     pub(crate) fn uncredited_scratch(&self) -> &[PathBuf] {
         &self.uncredited_scratch
+    }
+
+    pub(crate) fn generated(&self, path: &Path, stamp: &Stamp) -> bool {
+        self.generated.get(path) == Some(stamp)
     }
 
     pub(crate) fn walk_entry(&self) -> &Moment {

@@ -1,9 +1,10 @@
 //! Observe both the fresh native verdict and the question-tree result.
 
 mod credit;
-mod record;
+pub(super) mod record;
+mod sample;
 
-use super::{Kind, cache, fifo::FifoProof, pick::Pick, worker::schedule};
+use super::{Kind, cache, fifo::FifoProof, pick::Pick, tree::lookup, worker::schedule};
 use crate::frame::spec::Failure;
 use fastgate_config::{Loaded, global::CacheTree};
 use fastgate_diag::Diagnostic;
@@ -38,6 +39,12 @@ pub(super) struct Note {
 }
 
 type Scheduled = (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>, FifoProof);
+type ActiveResult = (
+    Option<UnitResult>,
+    bool,
+    FifoProof,
+    Option<sample::Unrecorded>,
+);
 
 pub(super) fn schedule(
     shadow: Option<&Run>,
@@ -45,7 +52,8 @@ pub(super) fn schedule(
     ctx: Ctx<'_>,
     cache: &mut cache::Cache<'_>,
     scope: Scope<'_>,
-    confirm: impl FnOnce() -> Result<(), Failure>,
+    mut lookup: Option<lookup::Plan>,
+    confirm: impl FnOnce(FifoProof) -> Result<(), Failure>,
 ) -> Result<Scheduled, Failure> {
     let Some(shadow) = shadow else {
         return Ok(schedule::run(jobs, scope.home, scope.project, |job| {
@@ -53,31 +61,43 @@ pub(super) fn schedule(
             (result, fresh, FifoProof::Unproven)
         }));
     };
+    let active = lookup.is_some();
     let state = credit::Resources::open(&scope, &shadow.recording);
     let mut writer = state
         .as_ref()
         .ok()
-        .map(|resources| resources.writer(&scope));
-    let results = schedule::run(jobs, scope.home, scope.project, |job| match &mut writer {
-        Some(writer) => {
-            let (result, proof) = shadow.credit(writer, job, ctx);
-            (result, true, proof)
+        .map(|resources| resources.writer(&scope, active));
+    let unavailable = state.as_ref().err().and_then(|why| why.as_deref());
+    let mut unrecorded = Vec::new();
+    let results = schedule::run(jobs, scope.home, scope.project, |job| {
+        if let Some(plan) = &mut lookup {
+            let (result, fresh, proof, dissent) =
+                shadow.active_unit(plan, job, ctx, cache, writer.as_mut(), unavailable);
+            unrecorded.extend(dissent);
+            return (result, fresh, proof);
         }
-        None => shadow.observe(
-            job,
-            ctx,
-            cache,
-            state.as_ref().err().and_then(|why| why.as_deref()),
-        ),
+        match &mut writer {
+            Some(writer) => {
+                let (result, proof) = shadow.credit(writer, job, ctx, None);
+                (result, true, proof)
+            }
+            None => shadow.observe(job, ctx, cache, unavailable),
+        }
     });
     if let Some(writer) = writer {
-        let verified = confirm();
+        let verified = confirm(results.3);
         writer.finish(
             verified.is_ok() && results.3 != FifoProof::Opened,
             cache,
             &shadow.redactor,
+            active,
         );
         verified?;
+    } else if !unrecorded.is_empty() {
+        confirm(results.3)?;
+        if results.3 != FifoProof::Opened {
+            sample::finish(&scope, unrecorded, cache);
+        }
     }
     Ok(results)
 }
@@ -85,16 +105,78 @@ pub(super) fn schedule(
 impl Run {
     pub(super) fn new(
         loaded: &Loaded,
+        pick: &Pick,
         home: &Home,
         project: &ProjectId,
-        lease: &RunId,
-        kind: Kind,
+        lease: &Lease,
+        active: bool,
     ) -> Option<Self> {
-        (loaded.cache_tree() == CacheTree::Shadow).then(|| Self {
-            recording: Recording::shadow(),
-            dir: artifact_dir(home, project, lease, kind),
+        let shadow = loaded.cache_tree() == CacheTree::Shadow;
+        (shadow || active).then(|| Self {
+            recording: Recording::shadow_with_budget(pick.files.len(), lease.memory()),
+            dir: shadow
+                .then(|| artifact_dir(home, project, lease.run(), pick.kind))
+                .flatten(),
             redactor: fastgate_run::session::run_redactor(&loaded.config, None),
         })
+    }
+
+    fn active_unit(
+        &self,
+        plan: &mut lookup::Plan,
+        job: &Job<'_>,
+        ctx: Ctx<'_>,
+        cache: &mut cache::Cache<'_>,
+        writer: Option<&mut credit::Writer<'_>>,
+        unavailable: Option<&str>,
+    ) -> ActiveResult {
+        let choice = plan.take(job);
+        let mut note = plan.note(job, &choice);
+        if let Some(why) = unavailable
+            && !matches!(&choice, lookup::Choice::Hit(hit) if !hit.sample)
+        {
+            note.why
+                .push_str(&format!(". Recording unavailable: {why}"));
+        }
+        cache.tree_note(note);
+        let (scope, sample) = match choice {
+            lookup::Choice::Hit(hit) if !hit.sample => {
+                return (Some(hit.result), false, FifoProof::Clear, None);
+            }
+            lookup::Choice::Hit(hit) => {
+                let scope = if hit.full {
+                    fastgate_lint::Scope::Full
+                } else {
+                    job.scope
+                };
+                let sample = plan.generation.map(|generation| credit::Sample {
+                    prediction: hit.proof,
+                    generation,
+                });
+                (scope, sample)
+            }
+            lookup::Choice::Fresh { .. } => (job.scope, None),
+        };
+        let job = Job {
+            unit: job.unit,
+            limit: job.limit,
+            scope,
+        };
+        match writer {
+            Some(writer) => {
+                let (result, proof) = self.credit(writer, &job, ctx, sample);
+                (result, true, proof, None)
+            }
+            None => {
+                let result = cache::fresh(&job, self.context(ctx));
+                let capture = self.recording.take(&job.unit.name);
+                let proof = record::Proof::measure(capture.as_ref(), ctx).fifo;
+                let dissent = sample.and_then(|sample| {
+                    sample::Unrecorded::of(&job.unit.name, result.as_ref(), sample, cache)
+                });
+                (result, true, proof, dissent)
+            }
+        }
     }
 
     fn context<'a>(&'a self, ctx: Ctx<'a>) -> Ctx<'a> {
@@ -146,9 +228,10 @@ impl Run {
         writer: &mut credit::Writer<'_>,
         job: &Job<'_>,
         ctx: Ctx<'_>,
+        sample: Option<credit::Sample>,
     ) -> (Option<UnitResult>, FifoProof) {
         let started = Instant::now();
-        let attempt = writer.begin(job, ctx);
+        let attempt = writer.begin(job, ctx, sample);
         let result = cache::fresh(job, self.context(ctx));
         let captured = self.recording.take(&job.unit.name);
         let analysis = Instant::now();
@@ -160,7 +243,9 @@ impl Run {
             .ok()
             .zip(captured.as_ref())
             .map(|(begun, logs)| verify_credit(begun, logs, &evidence));
-        let walk = walk(captured, writer.roots());
+        let walk = writer
+            .roots_for(job)
+            .and_then(|roots| walk(captured, &roots));
         self.artifact(job, &walk, started, analysis, finalize, evidence);
         writer.stage(job, attempt, result.as_ref(), walk, launch);
         (result, proof)
@@ -204,23 +289,7 @@ fn verify_credit(
     if let Some(why) = evidence.refusal() {
         return Err(why.to_owned());
     }
-    // A retired launch sample is diagnostic until the lookup can independently measure
-    // the same facts. A projection must not be stored under the unmeasured recipe.
-    if needs_lookup_facts(logs) {
-        return Err("the projected openings require launch facts in the lookup recipe".into());
-    }
     begun.verify_launches(logs)
-}
-
-fn needs_lookup_facts(logs: &UnitRecord) -> bool {
-    [&logs.probe, &logs.check]
-        .into_iter()
-        .filter_map(|part| part.log.recorded())
-        .flat_map(fastgate_observe::QuestionLog::projected_openings)
-        .any(|question| {
-            let path = question.base.directory().join(&question.path);
-            path.starts_with("/proc") && path != Path::new("/proc/self/cgroup")
-        })
 }
 
 type Walk = Result<Result<Walked, Refusal>, String>;
@@ -268,54 +337,8 @@ fn named_note(
         target: target.to_owned(),
         decision: crate::runview::cache::Decision::Miss,
         why: redactor.apply(why),
+        lane: "tree, shadow".into(),
+        validate_ms: 0,
         shadow: Some(Note { tree, comparison }),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_lint::{Log, Record};
-    use fastgate_observe::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
-
-    #[test]
-    fn projected_launch_attributes_need_a_lookup_sample_and_resources_do_not() {
-        let record = |paths: &[&str]| {
-            let cwd = PathBuf::from("/checkout");
-            let openings = paths
-                .iter()
-                .map(|path| Question {
-                    order: 0,
-                    pid: 1,
-                    call: "openat",
-                    act: Act::Open,
-                    base: Base::Root,
-                    path: path.into(),
-                    follow: Follow::Follow,
-                    flags: "O_RDONLY".into(),
-                    outcome: Outcome::Ok,
-                    kernel: Some(Kernel::Path(path.into())),
-                })
-                .collect();
-            Record {
-                log: Log::Recorded(
-                    QuestionLog::from_parts(cwd.clone(), cwd, vec![], vec![], 0)
-                        // The fixture projects openings with no exec or Go startup sequence.
-                        .with_launch_evidence(Some(vec![[1; 32]]), openings, Vec::new()),
-                ),
-                cost: Default::default(),
-                initial_execs: vec![],
-            }
-        };
-        let unit = |check| UnitRecord {
-            probe: record(&[]),
-            version: None,
-            check,
-        };
-        assert!(needs_lookup_facts(&unit(record(&["/proc/self/status"]))));
-        assert!(!needs_lookup_facts(&unit(record(&[
-            "/proc/self/cgroup",
-            "/sys/fs/cgroup/cpu.max"
-        ]))));
     }
 }

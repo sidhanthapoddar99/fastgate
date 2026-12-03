@@ -8,10 +8,10 @@ use crate::finding::{Finding, Level, Place};
 use crate::parse;
 use crate::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use crate::{Tool, Unit};
-use fastgate_home::{CacheShare, Home};
+use fastgate_home::{Area, CacheShare, Home, ProjectId};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(in super::super) fn run(
     unit: &Unit,
@@ -130,14 +130,12 @@ fn deny_warnings(findings: &mut Vec<Finding>) {
 fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {
     // Cargo is allowed to write its artifacts. The checkout scan must see only inputs.
     let home = Home::open(&fastgate_home::locate()?)?;
-    let digest = Sha256::digest(unit.cwd(ctx.root).as_os_str().as_encoded_bytes());
-    let key = u128::from_be_bytes(digest[..16].try_into().expect("digest prefix"));
     let id = ctx
         .control
         .project
         .ok_or_else(|| invoke::unreadable(unit, "has no project ID for its build directory"))?;
-    let (dir, _) = home.cache_dir(CacheShare::Lint, id)?;
-    let dir = dir.join(format!("rust-checkout-{key:032x}"));
+    let (_, _written) = home.cache_dir(CacheShare::Lint, id)?;
+    let dir = target_dir(&home, id, &unit.cwd(ctx.root));
     let _ = fastgate_home::entry_dir(&dir)?;
     let dir = dir
         .canonicalize()
@@ -151,6 +149,16 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {
     dir.to_str()
         .map(str::to_owned)
         .ok_or_else(|| invoke::unreadable(unit, "its Cargo build directory must be UTF-8"))
+}
+
+/// The checkout-local build directory used by native Clippy. Resolving this path creates nothing.
+pub fn target_dir(home: &Home, project: &ProjectId, cwd: &Path) -> PathBuf {
+    let digest = Sha256::digest(cwd.as_os_str().as_encoded_bytes());
+    let key = u128::from_be_bytes(digest[..16].try_into().expect("digest prefix"));
+    home.path(Area::Cache)
+        .join(project.folder_name())
+        .join(CacheShare::Lint.name())
+        .join(format!("rust-checkout-{key:032x}"))
 }
 
 impl Workspace {

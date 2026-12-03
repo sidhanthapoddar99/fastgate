@@ -172,7 +172,9 @@ fn supervise(
     if reuse == Reuse::On && report.ran_work() {
         let _ = ctx
             .cache_activity
-            .set(crate::commands::cache::Activity::after_gate(&home, &project));
+            .set(crate::commands::cache::Activity::after_gate(
+                &home, &project,
+            ));
     }
     Ok(warnings)
 }

@@ -91,7 +91,11 @@ impl Pending {
         // A decision made here replaces the coordinator's note, so it carries the same detail.
         let detailed = |why: String| {
             let runs = &driver.work.loaded.config.runs;
-            match driver.work.matches.and_then(|m| cache::detail(m, target, runs)) {
+            match driver
+                .work
+                .matches
+                .and_then(|m| cache::detail(m, target, runs))
+            {
                 Some(detail) => format!("{why}. {detail}"),
                 None => why,
             }

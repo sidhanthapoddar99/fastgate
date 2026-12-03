@@ -168,7 +168,11 @@ fn delta_git_selects_as_delta_and_keeps_its_mode_name() {
             .unwrap();
         let mode = Mode::from(&matches);
         assert!(matches!(mode, Mode::Delta("HEAD~1")), "{words:?}");
-        assert_eq!(mode.name(), "delta", "the JSON mode and the hook's mode stay `delta`");
+        assert_eq!(
+            mode.name(),
+            "delta",
+            "the JSON mode and the hook's mode stay `delta`"
+        );
         assert_eq!(mode.reference(), Some("HEAD~1"));
     }
 }

@@ -23,7 +23,7 @@ enum Link {
     UnlessNoFollow,
     /// Follows only when the flags hold `AT_SYMLINK_FOLLOW`.
     IfFollow,
-    /// Follows unless the open flags hold `O_NOFOLLOW`, or `O_CREAT` with `O_EXCL`.
+    /// Follows unless the effective open flags request no following or an exclusive create.
     Open,
 }
 
@@ -207,7 +207,9 @@ impl Asks {
             Link::NoFollow => false,
             Link::UnlessNoFollow => !has("AT_SYMLINK_NOFOLLOW"),
             Link::IfFollow => has("AT_SYMLINK_FOLLOW"),
-            Link::Open => !has("O_NOFOLLOW") && !(has("O_CREAT") && has("O_EXCL")),
+            Link::Open => {
+                !has("O_NOFOLLOW") && (has("O_PATH") || !(has("O_CREAT") && has("O_EXCL")))
+            }
         };
         if follows {
             Follow::Follow

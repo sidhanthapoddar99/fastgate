@@ -2,6 +2,7 @@
 
 mod coverage;
 mod environment;
+pub(super) mod lookup;
 mod rustfmt;
 
 pub(super) use coverage::coverage;
@@ -30,6 +31,8 @@ pub(super) fn facts(tool: Tool, checkout: &Checkout) -> fastgate_tree::Result<Fa
 pub(super) struct Prepared {
     pub weak: Digest,
     pub launch: Vec<PathBuf>,
+    pub operands: Vec<String>,
+    launch_facts: [u8; 32],
 }
 
 impl Prepared {
@@ -38,21 +41,39 @@ impl Prepared {
     pub(super) fn verify_launches(&self, record: &UnitRecord) -> Result<(), String> {
         let first = self.launch.get(..1).ok_or("the recipe has no launcher")?;
         for (part, expected) in [(&record.probe, first), (&record.check, &self.launch)] {
-            if !matches!(part.log, Log::Recorded(_))
-                || part.initial_execs.is_empty()
-                || part.initial_execs.len() != part.cost.children
-                || part
-                    .initial_execs
-                    .iter()
-                    .any(|path| !expected.contains(path))
-            {
-                return Err("a traced child did not prove the recipe's launcher selection".into());
-            }
+            self.verify_part(part, expected)?;
+        }
+        Ok(())
+    }
+
+    fn verify_part(
+        &self,
+        part: &fastgate_lint::Record,
+        expected: &[PathBuf],
+    ) -> Result<(), String> {
+        let Log::Recorded(log) = &part.log else {
+            return Err("a child did not supply a recorded launch".into());
+        };
+        if part.initial_execs.is_empty()
+            || part.initial_execs.len() != part.cost.children
+            || part
+                .initial_execs
+                .iter()
+                .any(|path| !expected.contains(path))
+        {
+            return Err("a traced child did not prove the recipe's launcher selection".into());
+        }
+        if !log.recorded_launches().is_some_and(|samples| {
+            samples.len() == part.cost.children
+                && samples.iter().all(|sample| *sample == self.launch_facts)
+        }) {
+            return Err("a traced child did not match the recipe's launch facts".into());
         }
         Ok(())
     }
 }
 
+/// Reconstructs the recipe inside the verified worker's grant, before creating any capture.
 pub(super) fn weak(
     store: &Store,
     loaded: &Loaded,
@@ -90,11 +111,15 @@ pub(super) fn weak(
             ),
         )
         .map_err(error)?;
-    ambient_facts(&mut recipe)?;
+    let launch_facts = fastgate_process::process::capture::expected_recorded_launch_digest()
+        .map_err(|why| format!("the native launch facts could not be measured: {why}"))?;
+    ambient_facts(&mut recipe, launch_facts)?;
     let weak = subjects.weak(store, recipe)?;
     Ok(Prepared {
         weak,
         launch: commands.launches,
+        operands: commands.operands,
+        launch_facts,
     })
 }
 
@@ -166,7 +191,7 @@ fn command_fields(
     Ok(())
 }
 
-fn ambient_facts(recipe: &mut Recipe) -> Result<(), String> {
+fn ambient_facts(recipe: &mut Recipe, launch_facts: [u8; 32]) -> Result<(), String> {
     let kernel = rustix::system::uname();
     let machine = [
         kernel.sysname(),
@@ -179,8 +204,9 @@ fn ambient_facts(recipe: &mut Recipe) -> Result<(), String> {
     recipe
         .set("machine-facts", list(machine.map(|field| field.to_bytes())))
         .map_err(error)?;
-    // The closed launch will supply its measured stable attributes when it can bind them.
-    recipe.set("launch-facts", Value::Unset).map_err(error)
+    recipe
+        .set("launch-facts", bytes(launch_facts))
+        .map_err(error)
 }
 
 struct Subjects<'a> {

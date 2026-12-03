@@ -128,6 +128,14 @@ impl FileReceipts {
             .verify_publication()
     }
 
+    /// Checks the receipt window and reports incidental FIFOs separately from verification errors.
+    pub fn publication_has_fifo(&self) -> io::Result<bool> {
+        self.0
+            .lock()
+            .map_err(|_| invalid("native input receipts were interrupted"))?
+            .publication_has_fifo()
+    }
+
     pub fn start_scan(&self, root: &Path, threads: usize) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());

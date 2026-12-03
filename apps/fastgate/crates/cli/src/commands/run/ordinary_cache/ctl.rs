@@ -1,8 +1,6 @@
 //! Runs the existing CTL test command inside the envelope CTL already holds.
 
-use super::{
-    checkout_lock, environment_with_guarded_temp, observation_fault, reused, sample_rate,
-};
+use super::{checkout_lock, environment_with_guarded_temp, observation_fault, reused, sample_rate};
 use fastgate_cache::ordinary::{
     Attempt, Lookup, Results, SampleRate, TraceDecision, TraceHistory, TraceObservation,
 };

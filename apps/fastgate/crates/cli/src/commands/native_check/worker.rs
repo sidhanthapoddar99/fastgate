@@ -1,27 +1,23 @@
 //! Run the selected checks inside the queue's owned process tree.
 
+mod check;
 pub(super) mod report;
 pub(super) mod schedule;
 
 use super::super::queue;
 use super::probe::Observation;
-use super::{Kind, cache, header, pick::Pick, shadow};
+use super::{Kind, cache, header, pick::Pick};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_git::Repo;
-use fastgate_lint::{Control, Mode, ReportBudget, Tool, Unit};
-use fastgate_process::process::capture::{CompilerCpu, Session};
-use fastgate_process::process::owned::WorkPhase;
+use fastgate_lint::{Tool, Unit};
 use fastgate_queue::launch::{Interrupt, StartWait};
-use fastgate_queue::{
-    Ask, Class, Ended, Finished, Launch, Lease, Priority, Queue, Request, RunId, Wait,
-};
+use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Queue, Request, RunId, Wait};
 pub(super) use report::publish;
 
-const NATIVE_BYTES: usize = 8 * 1024 * 1024;
-const NATIVE_FINDINGS: usize = 20_000;
+pub(super) use check::check;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -31,7 +27,7 @@ pub(super) fn run(
     repo: &Repo,
     pick: &Pick,
     observed: &Observation,
-    seal: &str,
+    binding: &str,
     access: cache::Access,
     confirm: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<Outcome, Failure> {
@@ -54,7 +50,7 @@ pub(super) fn run(
                 &home,
                 &project,
                 (access == cache::Access::Ordinary).into(),
-                access == cache::Access::Shadow,
+                access,
                 confirm,
             )?
             .diagnostics(loaded.warnings.iter().cloned())
@@ -112,7 +108,7 @@ pub(super) fn run(
                 .map(|job| job.limit)
                 .min()
                 .unwrap_or(fastgate_config::DEFAULT_TIMEOUT);
-            let plan = [seal]
+            let plan = [binding]
                 .into_iter()
                 .chain(access.binding())
                 .collect::<Vec<_>>();
@@ -123,6 +119,14 @@ pub(super) fn run(
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
             observed.cache_records.replace(receipt.cache);
             observed.fifo.set(receipt.fifo);
+            if receipt.defer_warm
+                && (access != cache::Access::TreeProbe || report.exit_code(ctx.json) != 0)
+            {
+                return Err(fault(
+                    "a native worker deferred without a warm lookup request",
+                ));
+            }
+            observed.defer_warm.set(receipt.defer_warm);
             Ok(report)
         }
     }
@@ -143,119 +147,6 @@ fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32)
         lanes = lanes.max(width);
     }
     lanes.max(1)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn check(
-    json: bool,
-    reference: &str,
-    loaded: &Loaded,
-    repo: &Repo,
-    pick: &Pick,
-    observed: &Observation,
-    lease: &Lease,
-    home: &fastgate_home::Home,
-    project: &fastgate_home::ProjectId,
-    reuse: cache::Reuse,
-    tree: bool,
-    confirm: impl FnOnce() -> Result<(), Failure>,
-) -> Result<Outcome, Failure> {
-    let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
-    let jobs = pick.jobs(loaded);
-    let serial = pick.short_capture_batch(&jobs);
-    let session = if serial {
-        lease.verify_capture_scope()?;
-        Session::in_lease_tree(register)
-    } else {
-        let slice = lease.enclosing_slice()?;
-        Session::under(slice.as_deref(), register)
-    }
-    .map_err(|error| {
-        fault(format!(
-            "the {} supervisor could not start: {error:?}",
-            pick.kind.name()
-        ))
-    })?;
-    let check = lease.capture_check(serial);
-    let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-        check(phase == WorkPhase::Preflight, deadline, allow)
-    };
-    let compiler = lease.compiler_cpu();
-    let report_budget = ReportBudget::new(NATIVE_BYTES, NATIVE_FINDINGS);
-    let threads = lease.threads() as usize;
-    let ctx = fastgate_lint::Ctx {
-        root: &loaded.root,
-        project_files: &pick.files,
-        tracked_files: &pick.tracked,
-        mode: Mode::Check,
-        threads,
-        limit: fastgate_config::DEFAULT_TIMEOUT,
-        control: Control {
-            project: Some(project),
-            session: Some(&session),
-            before_child: Some(&work_check),
-            compiler_cpu: compiler.as_ref().map(|cpu| cpu as &dyn CompilerCpu),
-            report_budget: Some(&report_budget),
-            inherit_affinity: lease.is_child_allocation(),
-            publication_baseline: Some(observed.baseline()),
-            receipts: Some(&observed.receipts),
-            cache_runtime: None,
-            recording: None,
-        },
-    };
-    observed
-        .receipts
-        .start_scan(&loaded.root, threads)
-        .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
-    let mut cache = cache::Cache::new(
-        loaded,
-        observed,
-        repo,
-        (pick, &jobs),
-        (home, project),
-        reuse,
-        lease.run().to_string(),
-    );
-    let shadow = shadow::Run::new(loaded, home, project, lease.run(), pick.kind);
-    let (results, skipped, warnings, fifo) = shadow::schedule(
-        shadow.as_ref(),
-        &jobs,
-        ctx,
-        &mut cache,
-        shadow::Scope {
-            loaded,
-            pick,
-            home,
-            project,
-            lease,
-            tree,
-        },
-        || {
-            confirm()?;
-            observed
-                .receipts
-                .verify_publication()
-                .map_err(|why| super::probe::drift(why.to_string()))
-        },
-    )?;
-    observed.cache_records.replace(cache.batch.records);
-    observed.fifo.set(fifo);
-    let report = super::outcome(
-        json,
-        reference,
-        loaded,
-        pick,
-        &results,
-        &skipped,
-        &cache.batch.notes,
-    )
-    .diagnostics(warnings)
-    .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
-    let report = report
-        .field("lease", lease.run().to_string())
-        .field("threads", lease.threads())
-        .field("memory_bytes", lease.memory());
-    Ok(report)
 }
 
 fn start(

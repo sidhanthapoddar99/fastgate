@@ -24,7 +24,7 @@ mod walked;
 mod witness;
 
 pub use credit::{Credit, RunCredit, RunStart};
-pub use enrol::{Enrolment, enrol, enrol_reads};
+pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
 pub use scratch::{ArtifactProof, CargoScratch};
@@ -57,7 +57,7 @@ pub fn walk_with_scratch(
     let mut live = Live::new()?;
     let mut collect = Collect::new(roots);
     for log in logs {
-        questions::walk(log, &mut live, &mut collect, certified)?;
+        questions::walk(log, &mut live, &mut collect, certified, cargo.is_some())?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;
     collect.finish(&live, certified, walk_entry)

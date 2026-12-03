@@ -44,7 +44,9 @@ pub const SPEC: Spec = Spec {
                 does: "Exit 2: FASTGATE_HOME is set but empty",
             }],
             related: &["help home-folder"],
-            schema: Some(include_str!("../../../../schemas/commands/home-status.json")),
+            schema: Some(include_str!(
+                "../../../../schemas/commands/home-status.json"
+            )),
             ..Doc::EMPTY
         },
     ],
@@ -73,7 +75,11 @@ fn command() -> Command {
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("status", _)) => status(),
-        _ => Err(Diagnostic::error(&cli_code::MISSING_COMMAND, "`fastgate home` needs a subcommand").into()),
+        _ => Err(Diagnostic::error(
+            &cli_code::MISSING_COMMAND,
+            "`fastgate home` needs a subcommand",
+        )
+        .into()),
     }
 }
 
@@ -128,7 +134,11 @@ fn text(s: &Status) -> String {
             State::Unreadable => "UNREADABLE",
             State::NotChecked => "not checked",
         };
-        let _ = writeln!(out, "  {:<13} {:<11} {:<17} {}", e.name, mark, e.owner, e.holds);
+        let _ = writeln!(
+            out,
+            "  {:<13} {:<11} {:<17} {}",
+            e.name, mark, e.owner, e.holds
+        );
     }
     out
 }

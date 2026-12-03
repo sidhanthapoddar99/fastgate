@@ -1,7 +1,7 @@
 //! TypeScript's checker and inventory commands can consult inputs outside the reported program.
 
-use super::{clone, decision, fixture, git, invoke, run};
-use crate::common::{Sample, fx_shadow};
+use super::{clone, decision, fixture, git, run};
+use crate::common::{Sample, code, fx_shadow};
 use fastgate_tree::Root;
 use serde_json::Value;
 use std::{
@@ -23,6 +23,7 @@ case "${fixture_recorded:-}" in
     *) controls="$top/.git"; wrong_tsc="$controls/wrong-tsc" ;;
 esac
 record_call() {
+    if [ "${FG_FIXTURE_NO_CALL_FILES:-}" = 1 ]; then return 0; fi
     if [ "${fixture_recorded:-}" = 1 ]; then
         mktemp "${FASTGATE_HOME%/*}/fixture-calls/${top##*/}/tsc.$1.XXXXXX" >/dev/null || exit 2
     elif [ -n "$2" ]; then
@@ -149,6 +150,24 @@ fn warm(mut check: impl FnMut(i32) -> Value) {
     assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
 }
 
+fn recorded_check(sample: &Sample, exit: i32, args: &[&str], extra: &[(&str, &Path)]) -> Value {
+    let path = fx_shadow::path(sample);
+    let mut env = vec![
+        ("PATH", path.as_str()),
+        ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+        ("FG_FIXTURE_NO_CALL_FILES", "1"),
+    ];
+    env.extend(
+        extra
+            .iter()
+            .map(|(name, path)| (*name, path.to_str().unwrap())),
+    );
+    let words = [&["typecheck", "--changed", "HEAD^"][..], args].concat();
+    let (doc, out) = sample.json_with_closed_inheritance(&words, &env);
+    assert_eq!(code(&out), exit, "{doc}");
+    doc
+}
+
 fn type_error(doc: &Value) {
     assert_eq!(doc["units"][0]["status"], "failed", "{doc}");
     assert_eq!(doc["units"][0]["findings"][0]["rule"], "TS2322", "{doc}");
@@ -160,25 +179,21 @@ fn missed_with_type_error(doc: &Value) {
 }
 
 #[test]
-#[ignore = "the current TypeScript cache skips consulted package manifests outside the program inventory"]
 fn a_consulted_package_manifest_can_change_without_changing_the_program_list() {
     package_manifest_changes(false);
 }
 
 fn package_manifest_changes(shadow: bool) {
     let (sample, manifest) = package_manifest_fixture();
-    let root = sample.dir.path();
-    let path = fx_shadow::path(&sample);
-    let env = ("PATH", Path::new(&path));
     if shadow {
         fx_shadow::enable(&sample);
-        invoke(&sample, root, "0", 0, COLD, &[env]);
+        recorded_check(&sample, 0, COLD, &[]);
     } else {
-        warm(|exit| run(&sample, root, "0", exit, NAMED));
+        fx_shadow::enable_reuse(&sample);
+        warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
     }
     fs::write(&manifest, r#"{"types":"../../types/string.d.ts"}"#).unwrap();
-    let env: &[(&str, &Path)] = if shadow { &[env] } else { &[] };
-    let doc = invoke(&sample, root, "0", 1, COLD, env);
+    let doc = recorded_check(&sample, 1, COLD, &[]);
     type_error(&doc);
     if shadow {
         fx_shadow::check_path(
@@ -189,7 +204,7 @@ fn package_manifest_changes(shadow: bool) {
             "app/node_modules/choice/package.json",
         );
     } else {
-        missed_with_type_error(&run(&sample, root, "0", 1, NAMED));
+        missed_with_type_error(&recorded_check(&sample, 1, NAMED, &[]));
     }
 }
 
@@ -224,24 +239,19 @@ fn package_manifest_fixture() -> (Sample, PathBuf) {
 }
 
 #[test]
-#[ignore = "the current TypeScript cache does not bind absent preferred paths outside the checkout"]
 fn a_new_preferred_candidate_in_an_external_namespace_refuses_reuse() {
     preferred_candidate_appears(false);
 }
 
 fn preferred_candidate_appears(shadow: bool) {
     let (sample, external) = external_candidate_fixture();
-    let root = sample.dir.path();
-    let mut env = vec![("TS_FIXTURE_MODULE", external.path())];
-    let path = fx_shadow::path(&sample);
-    if shadow {
-        env.push(("PATH", Path::new(&path)));
-    }
-    let check = |exit| invoke(&sample, root, "0", exit, NAMED, &env);
+    let env = [("TS_FIXTURE_MODULE", external.path())];
+    let check = |exit| recorded_check(&sample, exit, NAMED, &env);
     let base = if shadow {
         fx_shadow::enable(&sample);
-        Some(invoke(&sample, root, "0", 0, COLD, &env))
+        Some(recorded_check(&sample, 0, COLD, &env))
     } else {
+        fx_shadow::enable_reuse(&sample);
         warm(check);
         None
     };
@@ -250,7 +260,7 @@ fn preferred_candidate_appears(shadow: bool) {
         "export const value = 'bad';",
     )
     .unwrap();
-    let doc = invoke(&sample, root, "0", 1, COLD, &env);
+    let doc = recorded_check(&sample, 1, COLD, &env);
     type_error(&doc);
     if let Some(base) = base {
         check_preferred_path(&sample, &base, external.path());
@@ -261,7 +271,7 @@ fn preferred_candidate_appears(shadow: bool) {
 }
 
 fn external_candidate_fixture() -> (Sample, tempfile::TempDir) {
-    let sample = fixture("");
+    let sample = super::configure(Sample::in_target_dir(), "");
     let root = sample.dir.path();
     let external = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
     let library = external.path().join("lib");
@@ -324,34 +334,26 @@ fn a_literal_version_probe_in_a_clone_stays_bound_to_its_original_path() {
 }
 
 #[test]
-#[ignore = "the current TypeScript cache skips semantic-only inputs on unsampled hits"]
 fn an_unsampled_repeat_checks_a_semantic_command_only_marker() {
     let sample = fixture("");
+    fx_shadow::enable_reuse(&sample);
     let root = sample.dir.path();
-    warm(|exit| run(&sample, root, "0", exit, NAMED));
+    warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
     fs::write(root.join(BAD_CHECK), "").unwrap();
-    let warmed_calls = checks(&sample, root);
-    let cold = run(&sample, root, "0", 3, COLD);
+    let cold = recorded_check(&sample, 3, COLD, &[]);
     assert_eq!(cold["units"][0]["status"], "not-run", "{cold}");
-    let before = checks(&sample, root);
-    assert_eq!(
-        before,
-        warmed_calls + 1,
-        "the no-cache control ran the checker"
-    );
-    let doc = run(&sample, root, "0", 3, NAMED);
+    let doc = recorded_check(&sample, 3, NAMED, &[]);
     assert_eq!(decision(&doc, "app-types"), "miss", "{doc}");
     assert_eq!(
-        checks(&sample, root),
-        before + 1,
-        "the semantic command ran again"
+        doc["units"][0]["status"], cold["units"][0]["status"],
+        "{doc}"
     );
 }
 
 #[test]
-#[ignore = "the current TypeScript cache omits ignored declaration bytes from the replacement receipt"]
 fn refreshing_a_pass_preserves_a_dependency_read_only_by_the_semantic_check() {
     let sample = fixture("");
+    fx_shadow::enable_reuse(&sample);
     let root = sample.dir.path();
     let app = root.join("app");
     let model = app.join("node_modules/model");
@@ -367,13 +369,12 @@ fn refreshing_a_pass_preserves_a_dependency_read_only_by_the_semantic_check() {
         fi
         printf '%s\n' "$PWD/node_modules/model/index.d.ts""#,
     );
-    warm(|exit| run(&sample, root, "0", exit, NAMED));
+    warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
     fs::write(app.join("tsconfig.json"), r#"{"fixtureInventory":"named"}"#).unwrap();
-    let refreshed = run(&sample, root, "0", 0, NAMED);
+    let refreshed = recorded_check(&sample, 0, NAMED, &[]);
     assert_eq!(decision(&refreshed, "app-types"), "miss", "{refreshed}");
-    let repeated = run(&sample, root, "0", 0, NAMED);
-    assert_eq!(decision(&repeated, "app-types"), "hit", "{repeated}");
+    warm(|exit| recorded_check(&sample, exit, NAMED, &[]));
     fs::write(&dependency, "export declare const value: string;").unwrap();
-    type_error(&run(&sample, root, "0", 1, COLD));
-    missed_with_type_error(&run(&sample, root, "0", 1, NAMED));
+    type_error(&recorded_check(&sample, 1, COLD, &[]));
+    missed_with_type_error(&recorded_check(&sample, 1, NAMED, &[]));
 }

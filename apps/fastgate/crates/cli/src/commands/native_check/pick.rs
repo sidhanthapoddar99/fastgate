@@ -228,7 +228,7 @@ impl Pick {
     }
 
     /// A queue handoff checks its original plan. This value is never kept or used to reuse results.
-    pub(super) fn seal(
+    pub(super) fn binding(
         &self,
         loaded: &Loaded,
         baseline: &fastgate_lint::run::CommandBaseline,
@@ -238,16 +238,16 @@ impl Pick {
             serde_json::to_vec(&(&loaded.root, &loaded.project, reference, self, baseline))
                 .map_err(|error| {
                     failure(format!(
-                        "could not seal the {} selection: {error}",
+                        "could not bind the {} selection: {error}",
                         self.kind.name()
                     ))
                 })?;
         use std::fmt::Write as _;
-        let mut seal = String::with_capacity(64);
+        let mut binding = String::with_capacity(64);
         for byte in Sha256::digest(content) {
-            write!(seal, "{byte:02x}").expect("writing to a string");
+            write!(binding, "{byte:02x}").expect("writing to a string");
         }
-        Ok(seal)
+        Ok(binding)
     }
 }
 

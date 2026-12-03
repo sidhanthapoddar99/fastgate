@@ -104,7 +104,9 @@ impl Execution<'_> {
         let checked = client.result()?;
         let offer = client.offer.take().expect("qualified offer");
         evidence.verify(self)?;
-        if disabled(&marker)? || fastgate_cache::maintenance::reset_generation(&marker)? != generation {
+        if disabled(&marker)?
+            || fastgate_cache::maintenance::reset_generation(&marker)? != generation
+        {
             return Ok(Attempt::Cold(None));
         }
         if !verify_pass(&checked, &offer.proof)? {

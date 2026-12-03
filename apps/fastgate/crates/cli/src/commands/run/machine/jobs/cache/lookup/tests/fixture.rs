@@ -245,7 +245,8 @@ impl Fixture {
     pub(super) fn home_files(&self) -> Files {
         let root = self.storage.path();
         let meta = fs::symlink_metadata(root).unwrap();
-        let mut found = BTreeMap::from([(root.into(), (true, Vec::new(), meta.modified().unwrap()))]);
+        let mut found =
+            BTreeMap::from([(root.into(), (true, Vec::new(), meta.modified().unwrap()))]);
         walk(root, &mut found);
         found
     }

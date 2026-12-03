@@ -203,6 +203,14 @@ impl Recording {
         }
     }
 
+    /// Observe a native check with a retention allowance sized to its workload and grant.
+    pub fn shadow_with_budget(file_count: usize, memory_bytes: u64) -> Self {
+        Self {
+            preserve_inheritance: true,
+            ..Self::with_workload(tracer_supported(), file_count, memory_bytes)
+        }
+    }
+
     pub(super) fn preserve_inheritance(&self) -> bool {
         self.preserve_inheritance
     }
@@ -210,6 +218,14 @@ impl Recording {
     /// A recording for the given answer of the tracer check. Without the tracer, each unit runs
     /// as it would unrecorded and its record says why it was not recorded.
     pub fn probed(supported: io::Result<bool>) -> Self {
+        Self::with_retention(supported, Retention::default())
+    }
+
+    fn with_workload(supported: io::Result<bool>, file_count: usize, memory_bytes: u64) -> Self {
+        Self::with_retention(supported, Retention::for_workload(file_count, memory_bytes))
+    }
+
+    fn with_retention(supported: io::Result<bool>, retention: Retention) -> Self {
         let unavailable = match supported {
             Ok(true) => None,
             Ok(false) => Some(format!("{TRACER} is missing or is not strace 7.0")),
@@ -218,7 +234,10 @@ impl Recording {
         Self {
             unavailable,
             preserve_inheritance: false,
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                retention,
+                ..State::default()
+            }),
         }
     }
 

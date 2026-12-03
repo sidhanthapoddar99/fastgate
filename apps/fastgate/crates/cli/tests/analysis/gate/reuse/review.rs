@@ -1,6 +1,6 @@
 //! Native tool reads and directory walks that change the gate's verdict.
 
-use super::{RUN, fixture, gate, git, guard_off};
+use super::{RUN, fixture, gate, git, guard_off, recorded_gate};
 use crate::common::{Sample, code, fx_shadow};
 use serde_json::Value;
 use std::{fs, path::Path};
@@ -8,11 +8,7 @@ use std::{fs, path::Path};
 const FRESH: &[&str] = &["--all", "--rerun"];
 
 fn invoke(sample: &Sample, shadow: bool, exit: i32) -> Value {
-    if shadow {
-        super::super::gate_with_env(sample, FRESH, exit, &[("PATH", &fx_shadow::path(sample))])
-    } else {
-        gate(sample, RUN, exit)
-    }
+    recorded_gate(sample, if shadow { FRESH } else { RUN }, exit)
 }
 
 fn warm(sample: &Sample) {
@@ -25,15 +21,27 @@ fn prepare(sample: &Sample, shadow: bool) {
         fx_shadow::enable(sample);
         invoke(sample, true, 0);
     } else {
-        warm(sample);
+        fx_shadow::enable_reuse(sample);
+        invoke(sample, false, 0);
+        invoke(sample, false, 0);
+        let repeat = invoke(sample, false, 0);
+        super::assert_decisions(&repeat, "hit", "hit");
     }
 }
 
 fn shape(sample: &Sample, shadow: bool, doc: &Value, paths: &[(&str, &str)]) {
-    if shadow {
-        let details = &doc["rungs"][0]["details"];
-        for (unit, path) in paths {
+    let details = &doc["rungs"][0]["details"];
+    for (unit, path) in paths {
+        if shadow {
             fx_shadow::check_path(sample, details, "lint", unit, path);
+        } else {
+            let notes = details["cache"].as_array().unwrap();
+            assert!(
+                notes
+                    .iter()
+                    .any(|note| note["target"] == *unit && note["decision"] == "miss"),
+                "expected a miss for {unit}: {notes:?}"
+            );
         }
     }
 }

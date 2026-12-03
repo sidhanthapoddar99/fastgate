@@ -5,9 +5,9 @@ use crate::commands::native_check::{cache, shadow, tree};
 use fastgate_answer::{Memo, NoLease};
 use fastgate_config::Loaded;
 use fastgate_lint::{Job, Status, UnitResult};
-use fastgate_reuse::{Completed, Disposition, Outcome, PassDetails, Verdict};
+use fastgate_reuse::{Attempt, Completed, Disposition, Outcome, PassDetails, Verdict};
 use fastgate_run::process::redact::Redactor;
-use fastgate_tree::{Counts, Coverage};
+use fastgate_tree::{Counts, Coverage, Digest};
 use std::path::PathBuf;
 
 pub(super) struct Staged<'s> {
@@ -38,6 +38,7 @@ struct Note {
     tree: &'static str,
     comparison: &'static str,
     why: String,
+    validate_ms: u64,
 }
 
 impl<'s> Staged<'s> {
@@ -81,13 +82,15 @@ impl<'s> Staged<'s> {
         writer: &mut fastgate_reuse::Writer<'s>,
         memo: &mut Memo,
         run: &str,
+        store: &fastgate_passes::Store,
     ) -> (String, Note) {
         let note = match self.begun {
-            Ok(begun) => settle_one(begun, self.observed, verified, writer, memo, run),
+            Ok(begun) => settle_one(begun, self.observed, verified, writer, memo, run, store),
             Err(why) => Note {
                 tree: "unkeyable",
                 comparison: "unavailable",
                 why,
+                validate_ms: 0,
             },
         };
         (self.target, note)
@@ -138,31 +141,58 @@ fn settle_one<'s>(
     writer: &mut fastgate_reuse::Writer<'s>,
     memo: &mut Memo,
     run: &str,
+    store: &fastgate_passes::Store,
 ) -> Note {
     let (comparison, prediction) = compare(&begun.prediction, &observed.verdict, verified);
-    let result = begun.attempt.and_then(|attempt| {
-        let (outcome, reason) = outcome(
-            &observed,
-            &begun.facts,
-            run,
-            begun.started_ms,
-            verified,
-            comparison,
-        );
-        let prepared = attempt
-            .prepare(outcome, memo, &NoLease)
-            .map_err(|why| why.cause)?;
-        writer
-            .push(prepared)
-            .map(|disposition| describe(disposition, reason))
-            .map_err(|why| why.cause)
-    });
+    let disagreed = begun.sampled
+        && comparison == "disagreed"
+        && !matches!(observed.verdict, Fresh::Incomplete);
+    let result = if disagreed {
+        quarantine_sample(store, &begun.recipe.weak, begun.attempt, writer, memo)
+    } else {
+        begun.attempt.and_then(|attempt| {
+            let (outcome, reason) = outcome(
+                &observed,
+                &begun.facts,
+                run,
+                begun.started_ms,
+                verified,
+                comparison,
+            );
+            let prepared = attempt
+                .prepare(outcome, memo, &NoLease)
+                .map_err(|why| why.cause)?;
+            writer
+                .push(prepared)
+                .map(|disposition| describe(disposition, reason))
+                .map_err(|why| why.cause)
+        })
+    };
     let (tree, credit) = result.unwrap_or_else(|why| ("not-stored", why));
     Note {
         tree,
         comparison,
+        validate_ms: begun.validate.as_millis().try_into().unwrap_or(u64::MAX),
         why: format!("shadow {comparison} ({prediction}). {credit}"),
     }
+}
+
+fn quarantine_sample<'s>(
+    store: &fastgate_passes::Store,
+    weak: &Digest,
+    attempt: Result<Attempt<'s>, String>,
+    writer: &mut fastgate_reuse::Writer<'s>,
+    memo: &mut Memo,
+) -> Result<(&'static str, String), String> {
+    let why = shadow::sample::DISAGREED;
+    store.quarantine(weak, why).map_err(|why| why.cause)?;
+    if let Ok(attempt) = attempt {
+        let end = attempt
+            .prepare(Outcome::Partial, memo, &NoLease)
+            .map_err(|why| why.cause)?;
+        writer.push(end).map_err(|why| why.cause)?;
+    }
+    Ok(("quarantined", why.into()))
 }
 
 fn compare(prediction: &Prediction, fresh: &Fresh, verified: bool) -> (&'static str, String) {
@@ -189,6 +219,7 @@ fn compare(prediction: &Prediction, fresh: &Fresh, verified: bool) -> (&'static 
             Fresh::Passed {
                 coverage: Err(why), ..
             } => ("unavailable", why.clone()),
+            Fresh::Incomplete => ("unavailable", "the sampled checker did not complete".into()),
             _ => dissent(),
         },
     }
@@ -285,11 +316,20 @@ pub(super) fn finish(
     verified: bool,
     cache: &mut cache::Cache<'_>,
     redactor: &Redactor,
+    active: bool,
 ) {
     let notes: Vec<_> = run
         .staged
         .into_iter()
-        .map(|unit| unit.settle(verified, &mut run.writer, &mut run.memo, &run.run))
+        .map(|unit| {
+            unit.settle(
+                verified,
+                &mut run.writer,
+                &mut run.memo,
+                &run.run,
+                &run.resources.store,
+            )
+        })
         .collect();
     let results_bytes = fastgate_cache::maintenance::results_bytes(run.home, run.project);
     run.resources.store.set_results_bytes(
@@ -311,12 +351,46 @@ pub(super) fn finish(
                 Ok(Some(_)) => unreachable!("the segment was published"),
             };
         }
-        cache.batch.notes.push(shadow::named_note(
-            &unit,
-            note.tree,
-            note.comparison,
-            &note.why,
-            redactor,
-        ));
+        if active {
+            cache.tree_settled(&unit, note.tree, &note.why);
+            continue;
+        }
+        let mut public = shadow::named_note(&unit, note.tree, note.comparison, &note.why, redactor);
+        public.validate_ms = note.validate_ms;
+        cache.batch.notes.push(public);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_home::{Home, Located, ProjectId, Source};
+    use fastgate_passes::Checkout;
+
+    #[test]
+    fn a_verified_sample_disagreement_quarantines_even_if_enrolment_failed() {
+        let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let fixture = tempfile::tempdir_in(scratch.canonicalize().unwrap()).unwrap();
+        let checkout = Checkout::of(fixture.path()).unwrap();
+        let home = Home::open(&Located {
+            path: fixture.path().join("home"),
+            source: Source::Variable,
+        })
+        .unwrap();
+        let project = ProjectId::explicit("sample-enrolment").unwrap();
+        let store = fastgate_reuse::open_store(&home, &project).unwrap();
+        let mut writer = fastgate_reuse::Writer::new(&store, &checkout);
+        let weak = Digest::of(b"sampled recipe");
+        let note = quarantine_sample(
+            &store,
+            &weak,
+            Err("the inputs could not be enrolled".into()),
+            &mut writer,
+            &mut Memo::new(),
+        )
+        .unwrap();
+        assert_eq!(note.0, "quarantined");
+        assert!(store.is_quarantined(&weak).unwrap());
     }
 }

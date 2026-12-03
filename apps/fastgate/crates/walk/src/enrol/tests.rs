@@ -81,6 +81,31 @@ fn only_ignored_directories_entered_by_shapes_are_enumerated_without_following_l
     );
 }
 
+#[test]
+fn host_enrolment_keeps_only_permitted_exact_candidate_asks() {
+    let fixture = fixture();
+    let roots = Roots::new(fixture.path()).unwrap();
+    let allowed = b"proc/sys/vm/overcommit_memory";
+    let denied = b"proc/self/status";
+    let allowed_shape = shape(Root::Host, allowed, Ask::READ);
+    let denied_shape = shape(Root::Host, denied, Ask::READ);
+    let before = enrol_reads(
+        &roots,
+        Enrolment {
+            candidates: &[&allowed_shape, &denied_shape],
+            ..Enrolment::default()
+        },
+        &mut Memo::new(),
+        &fastgate_answer::NoLease,
+    )
+    .unwrap();
+    let label = Label::new(Root::Host, allowed).unwrap();
+    assert!(before.value(&label, Ask::READ).is_some());
+    assert!(before.value(&label, Ask::EXISTS).is_none());
+    let label = Label::new(Root::Host, denied).unwrap();
+    assert!(before.value(&label, Ask::READ).is_none());
+}
+
 fn settle(root: &Pinned, label: &Path) {
     let stamp = root.stat(label).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);

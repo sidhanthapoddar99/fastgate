@@ -3,9 +3,9 @@
 mod review;
 
 use super::{gate, git, guard_off};
-use crate::common::Sample;
+use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow};
 use serde_json::Value;
-use std::{fmt::Write, fs, path::Path};
+use std::{fmt::Write, fs, path::Path, process::Command};
 
 const RUN: &[&str] = &["--all"];
 
@@ -54,7 +54,7 @@ fn recorded_ox(script: &str, tool: &str) -> String {
         .split_once(LOG_CALL)
         .expect("the fake tool logs each call");
     format!(
-        "{before}fixture_recorded=1\ntop=${{PWD%/*}}\nmktemp \"${{FASTGATE_HOME%/*}}/fixture-calls/${{top##*/}}/{tool}.XXXXXX\" >/dev/null || exit 2\n{after}"
+        "{before}fixture_recorded=1\ntop=${{PWD%/*}}\nif [ \"${{FG_FIXTURE_NO_CALL_FILES:-}}\" != 1 ]; then\n  mktemp \"${{FASTGATE_HOME%/*}}/fixture-calls/${{top##*/}}/{tool}.XXXXXX\" >/dev/null || exit 2\nfi\n{after}"
     )
 }
 
@@ -100,6 +100,65 @@ owns = ["{name}/**"]
     .unwrap();
 }
 
+fn recorded_gate(sample: &Sample, flags: &[&str], expected: i32) -> Value {
+    let args = [&["gate"][..], flags].concat();
+    let path = fx_shadow::path(sample);
+    let (doc, out) = sample.json_with_closed_inheritance(&args, &tree_environment(&path));
+    assert_eq!(code(&out), expected, "{doc}");
+    doc
+}
+
+fn tree_environment(path: &str) -> [(&str, &str); 4] {
+    [
+        LIGHT_JOBS,
+        ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+        ("PATH", path),
+        ("FG_FIXTURE_NO_CALL_FILES", "1"),
+    ]
+}
+
+fn traced_repeat(sample: &Sample) -> Value {
+    let trace = sample.views.path().join("native-execve");
+    let fixture = sample.command();
+    let path = fx_shadow::path(sample);
+    let out = Command::new("/usr/bin/python3")
+        .args([
+            "-c",
+            "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:], close_fds=True))",
+            "/usr/bin/strace",
+            "-f",
+            "-e",
+            "trace=execve",
+            "-o",
+        ])
+        .arg(&trace)
+        .arg(fixture.get_program())
+        .args(["gate", "--all", "--json"])
+        .current_dir(sample.dir.path())
+        .env_clear()
+        .envs(
+            fixture
+                .get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
+        .envs(tree_environment(&path))
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let doc = serde_json::from_slice(&out.stdout).unwrap();
+    assert_decisions(&doc, "hit", "hit");
+    let calls = fs::read_to_string(trace).unwrap();
+    assert!(calls.contains("execve("));
+    for tool in ["oxlint", "oxfmt", "tsc"] {
+        let argument = format!(r#""./{tool}""#);
+        assert!(
+            !calls.lines().any(|line| line.contains(&argument)),
+            "the warmed gate ran {tool}: {doc}"
+        );
+    }
+    doc
+}
+
 fn assert_decisions(doc: &Value, app: &str, peer: &str) {
     for (rung, suffixes) in [(0, &["lint", "format"][..]), (1, &["types"][..])] {
         let notes = doc["rungs"][rung]["details"]["cache"].as_array().unwrap();
@@ -118,22 +177,26 @@ fn assert_decisions(doc: &Value, app: &str, peer: &str) {
 }
 
 #[test]
-#[ignore = "the current gate has no Oxlint or Oxfmt results cache"]
 fn cached_native_units_keep_coverage_and_an_edit_misses_only_its_units() {
     if guard_off() {
         return;
     }
     let sample = fixture(|_, _| {});
-    gate(&sample, RUN, 0);
-    gate(&sample, RUN, 0);
-    let repeat = gate(&sample, RUN, 0);
+    fx_shadow::enable_reuse(&sample);
+    recorded_gate(&sample, RUN, 0);
+    recorded_gate(&sample, RUN, 0);
+    let repeat = traced_repeat(&sample);
     assert_decisions(&repeat, "hit", "hit");
+
+    fs::write(sample.dir.path().join("unused.txt"), "unread fixture").unwrap();
+    let unrelated = recorded_gate(&sample, RUN, 0);
+    assert_decisions(&unrelated, "hit", "hit");
     fs::write(
         sample.dir.path().join("app/a.ts"),
         "export const value = 3;\n",
     )
     .unwrap();
-    let edited = gate(&sample, RUN, 0);
+    let edited = recorded_gate(&sample, RUN, 0);
     assert_decisions(&edited, "miss", "hit");
 }
 

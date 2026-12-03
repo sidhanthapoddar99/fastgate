@@ -17,8 +17,12 @@ pub(in crate::commands::run) enum Hold {
     /// The project is not in a Git checkout.
     Outside,
     /// Taken exclusively, and held until the hold is dropped, shared after [`Hold::share`].
-    Exclusive { lock: FileLock },
-    Shared { _lock: FileLock },
+    Exclusive {
+        lock: FileLock,
+    },
+    Shared {
+        _lock: FileLock,
+    },
     /// A process this run runs inside holds the checkout exclusively.
     Enclosed,
 }
@@ -90,7 +94,10 @@ fn wrap(lock: FileLock, exclusive: bool) -> Hold {
 fn unlockable(path: &Path, why: &io::Error) -> Failure {
     Diagnostic::error(
         &code::CANNOT_START,
-        format!("the checkout's lock {} could not be taken: {why}", path.display()),
+        format!(
+            "the checkout's lock {} could not be taken: {why}",
+            path.display()
+        ),
     )
     .next(format!("ls -l {}", path.display()))
     .into()

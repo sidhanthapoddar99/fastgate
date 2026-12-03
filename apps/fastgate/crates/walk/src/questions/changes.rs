@@ -38,6 +38,13 @@ const PAIRS: [&str; 5] = ["link", "linkat", "rename", "renameat", "renameat2"];
 
 const WRITE_FLAGS: [&str; 5] = ["O_WRONLY", "O_RDWR", "O_TRUNC", "O_APPEND", "O_CREAT"];
 
+pub(super) fn writes_bytes(question: &Question) -> bool {
+    !question.flag("O_PATH")
+        && ["O_WRONLY", "O_RDWR", "O_TRUNC", "O_APPEND"]
+            .into_iter()
+            .any(|flag| question.flag(flag))
+}
+
 /// The role of the call at `index`.
 pub(crate) fn role(questions: &[Question], index: usize) -> Role {
     let question = &questions[index];
@@ -46,6 +53,7 @@ pub(crate) fn role(questions: &[Question], index: usize) -> Role {
     }
     match question.act {
         Act::Change => change(questions, index),
+        Act::Open if question.flag("O_PATH") => Role::Asks,
         Act::Open if question.flag("O_CREAT") && question.flag("O_EXCL") => Role::Makes,
         Act::Open if WRITE_FLAGS.iter().any(|flag| question.flag(flag)) => Role::Writes,
         _ => Role::Asks,

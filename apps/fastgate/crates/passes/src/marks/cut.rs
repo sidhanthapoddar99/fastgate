@@ -68,6 +68,16 @@ impl MarkCut {
     /// Whether a unit of recipe `weak` with strong key `key` may be credited at an instant between
     /// this cut, the first, and `later`, the second.
     pub fn admits(&self, later: &MarkCut, weak: &Digest, key: &Digest) -> Result<(), Miss> {
+        self.admits_recipe(later, weak)?;
+        match (self.keys.get(key), later.keys.get(key)) {
+            (_, None) => Err(Miss::Unread),
+            (Some(true), _) | (_, Some(true)) => Err(Miss::Refused),
+            (_, Some(false)) => Ok(()),
+        }
+    }
+
+    /// Whether the two cuts leave this recipe clear, even when no strong key could be computed.
+    pub fn admits_recipe(&self, later: &MarkCut, weak: &Digest) -> Result<(), Miss> {
         if self.identity != later.identity {
             return Err(Miss::Unread);
         }
@@ -87,11 +97,7 @@ impl MarkCut {
         if first.quarantined || second.quarantined {
             return Err(Miss::Quarantined);
         }
-        match (self.keys.get(key), later.keys.get(key)) {
-            (_, None) => Err(Miss::Unread),
-            (Some(true), _) | (_, Some(true)) => Err(Miss::Refused),
-            (_, Some(false)) => Ok(()),
-        }
+        Ok(())
     }
 
     /// The generation the pointer named when the cut was taken.

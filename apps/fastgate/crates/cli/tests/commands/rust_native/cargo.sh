@@ -18,15 +18,17 @@ emit_artifact() {
     cat -- "$input" >/dev/null
   done
   if [ "${FG_FIXTURE_EXCLUSIVE_ARTIFACTS:-}" = 1 ]; then
-    # A shell's noclobber redirection can inspect the old name before it opens it.
-    "${FASTGATE_HOME%/*}/fixture-tools/fixture-create-artifacts" "$artifact_output" "$artifact_sidecar"
+    dep_info=$(printf '%s:' "$artifact_output"; printf ' %s' "$@")
+    "$PWD/.fastgate-settings/fixture-tools/fixture-create-artifacts" "$artifact_output" "" "$artifact_sidecar" "$dep_info
+"
+  else
+    : > "$artifact_output"
+    {
+      printf '%s:' "$artifact_output"
+      printf ' %s' "$@"
+      printf '\n'
+    } > "$artifact_sidecar"
   fi
-  : > "$artifact_output"
-  {
-    printf '%s:' "$artifact_output"
-    printf ' %s' "$@"
-    printf '\n'
-  } > "$artifact_sidecar"
   printf '{"reason":"compiler-artifact","package_id":"%s","target":{"src_path":"%s/%s","kind":["%s"]},"filenames":["%s"]}\n' \
     "$artifact_package" "$PWD" "$artifact_source" "$artifact_kind" "$artifact_output"
 }
@@ -38,7 +40,7 @@ type_error() {
 }
 
 run_build_script() {
-  build_script="$CARGO_TARGET_DIR/build_script_build"
+  build_script="$CARGO_TARGET_DIR/build_script_build$suffix"
   emit_artifact "$package" custom-build build.rs "$build_script" "$build_script.d" build.rs
   if grep -q 'cargo::rerun-if-changed=generator.mode' build.rs && [ "$(cat generator.mode)" != ready ]; then
     printf '%s\n' 'error: generator.mode must contain ready' >&2
@@ -46,7 +48,7 @@ run_build_script() {
     exit 101
   fi
   if grep -q 'banner.txt' build.rs; then
-    out_dir="$CARGO_TARGET_DIR/build/fixture/out"
+    out_dir="$CARGO_TARGET_DIR/build/fixture$suffix/out"
     mkdir -p "$out_dir"
     generated="$out_dir/banner.txt"
     printf 'generated banner\n' > "$generated"
@@ -59,8 +61,8 @@ compile_model() {
   if [ "$(wc -c < model/src/flag.bin)" -ne 1 ]; then
     type_error model/src/lib.rs
   fi
-  emit_artifact model lib model/src/lib.rs "$CARGO_TARGET_DIR/libmodel-model.rmeta" \
-    "$CARGO_TARGET_DIR/model-model.d" model/src/lib.rs model/src/flag.bin
+  emit_artifact model lib model/src/lib.rs "$CARGO_TARGET_DIR/libmodel-model$suffix.rmeta" \
+    "$CARGO_TARGET_DIR/model-model$suffix.d" model/src/lib.rs model/src/flag.bin
 }
 
 case "$1" in
@@ -110,6 +112,11 @@ case "$1" in
     fi
     if ! grep -q 'no-package' src/lib.rs; then
       package=$(package_name)
+      suffix=
+      if [ "${FG_FIXTURE_EXCLUSIVE_ARTIFACTS:-}" = 1 ]; then
+        # Give this invocation only its own output files.
+        suffix="-$$"
+      fi
       if [ "$package" = app ]; then compile_model "$@"; fi
       generated=
       if [ -f build.rs ]; then run_build_script; fi
@@ -121,11 +128,6 @@ case "$1" in
       if grep -q 'env!("OUT_DIR")' src/lib.rs; then
         test -n "$generated"
         set -- "$@" "$generated"
-      fi
-      suffix=
-      if [ "${FG_FIXTURE_EXCLUSIVE_ARTIFACTS:-}" = 1 ]; then
-        # Give this invocation only its own output files.
-        suffix="-$$"
       fi
       emit_artifact "$package" lib src/lib.rs "$CARGO_TARGET_DIR/libfixture-fixture$suffix.rmeta" \
         "$CARGO_TARGET_DIR/fixture-fixture$suffix.d" "$@"

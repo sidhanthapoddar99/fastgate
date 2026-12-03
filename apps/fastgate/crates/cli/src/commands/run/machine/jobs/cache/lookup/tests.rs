@@ -3,9 +3,9 @@ mod fixture;
 use super::{Caller, answer, lookup};
 use crate::commands::run::machine::Work;
 use crate::commands::run::machine::jobs::cache::Plan;
-use fixture::{COMMAND, FILES, Fixture, GRANTED, GRANTED_FILES, hit, miss};
 use crate::commands::run::ordinary_cache::keyed_environment;
 use fastgate_queue::SLOTS_ENV;
+use fixture::{COMMAND, FILES, Fixture, GRANTED, GRANTED_FILES, hit, miss};
 use std::{ffi::OsString, fs};
 
 /// A hit writes nothing whether the home already knows this fastgate's digest or not, as after a
@@ -65,7 +65,10 @@ fn a_batch_keys_with_the_lane_workers_environment_and_not_its_own() {
     let slots = (OsString::from(SLOTS_ENV), OsString::from("gpu=1"));
     let shared = || {
         std::env::vars_os().filter(|(name, _)| {
-            !matches!(name.to_str(), Some("TMPDIR" | "FG_TEMP_CONTROL" | SLOTS_ENV))
+            !matches!(
+                name.to_str(),
+                Some("TMPDIR" | "FG_TEMP_CONTROL" | SLOTS_ENV)
+            )
         })
     };
     let launched = [("TMPDIR", "/run/job/data"), ("FG_TEMP_CONTROL", "/run/job")];

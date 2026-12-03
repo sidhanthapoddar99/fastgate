@@ -1,7 +1,7 @@
 //! Inputs that affect a Clippy verdict independently of the Rust files it checked.
 
-use super::{CONFIG, LIB, git, project, report, report_with_env};
-use crate::common::{Sample, fx_shadow};
+use super::{CONFIG, LIB, git, project, report};
+use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -35,19 +35,30 @@ fn lint(doc: &Value) -> &Value {
     &doc["rungs"][0]
 }
 
-fn clippy_decision(doc: &Value, expected: &str) {
-    let cache = lint(doc)["details"]["cache"].as_array().unwrap();
-    let decision = cache
+fn decision(doc: &Value) -> Option<&str> {
+    lint(doc)["details"]["cache"]
+        .as_array()
+        .unwrap()
         .iter()
         .find(|entry| entry["target"] == "clippy")
-        .and_then(|entry| entry["decision"].as_str());
-    assert_eq!(decision, Some(expected), "{doc:#}");
+        .and_then(|entry| entry["decision"].as_str())
+}
+
+fn clippy_decision(doc: &Value, expected: &str) {
+    assert_eq!(decision(doc), Some(expected), "{doc:#}");
 }
 
 fn warm(sample: &Sample) {
-    report(sample, FULL_GATE, 0);
-    report(sample, FULL_GATE, 0);
-    clippy_decision(&report(sample, FULL_GATE, 0), "hit");
+    fx_shadow::enable_reuse(sample);
+    fx_shadow::prepare_compiler_outputs(sample);
+    // Wait for a verified hit. A newly encountered path can teach the next fresh run.
+    for _ in 0..4 {
+        let report = recorded_report(sample, FULL_GATE, 0);
+        if decision(&report) == Some("hit") {
+            return;
+        }
+    }
+    clippy_decision(&recorded_report(sample, FULL_GATE, 0), "hit");
 }
 
 fn assert_lint_failure(doc: &Value, finding: &str) {
@@ -58,14 +69,13 @@ fn assert_lint_failure(doc: &Value, finding: &str) {
 }
 
 fn requires_fresh_failure(sample: &Sample, finding: &str) {
-    assert_lint_failure(&report(sample, BYPASS_GATE, 1), finding);
-    let doc = report(sample, FULL_GATE, 1);
+    assert_lint_failure(&recorded_report(sample, BYPASS_GATE, 1), finding);
+    let doc = recorded_report(sample, FULL_GATE, 1);
     assert_lint_failure(&doc, finding);
     clippy_decision(&doc, "miss");
 }
 
 #[test]
-#[ignore = "requires reuse to bind recorded reads of Git-ignored compiler data"]
 fn ignored_non_rust_dependency_invalidates_a_clippy_hit() {
     ignored_compiler_input(false);
 }
@@ -83,7 +93,7 @@ fn ignored_compiler_input(shadow: bool) {
 
     fs::write(root.join(flag), b"xx").unwrap();
     if shadow {
-        let doc = shadow_report(&sample, BYPASS_GATE, 1);
+        let doc = recorded_report(&sample, BYPASS_GATE, 1);
         assert_lint_failure(&doc, "E0308");
         fx_shadow::check_path(&sample, &lint(&doc)["details"], "lint", "clippy", flag);
     } else {
@@ -112,9 +122,9 @@ fn text_input_coverage(shadow: bool) {
 
     fs::write(root.join("src/sample.rs"), "fn broken( {\n").unwrap();
     let doc = if shadow {
-        shadow_report(&sample, &["gate", "--changed", "--rerun"], 3)
+        recorded_report(&sample, &["gate", "--changed", "--rerun"], 3)
     } else {
-        report(&sample, &["gate", "--changed"], 3)
+        recorded_report(&sample, &["gate", "--changed"], 3)
     };
     for rung in &doc["rungs"].as_array().unwrap()[..2] {
         assert_eq!(rung["status"], "could-not-run", "{rung:#}");
@@ -126,7 +136,7 @@ fn text_input_coverage(shadow: bool) {
         );
     }
     if shadow {
-        let doc = shadow_report(&sample, BYPASS_GATE, 0);
+        let doc = recorded_report(&sample, BYPASS_GATE, 0);
         fx_shadow::check_path(
             &sample,
             &lint(&doc)["details"],
@@ -141,22 +151,24 @@ fn prepare(sample: &Sample, shadow: bool) {
     if shadow {
         fx_shadow::enable(sample);
         fx_shadow::prepare_compiler_outputs(sample);
-        shadow_report(sample, BYPASS_GATE, 0);
+        recorded_report(sample, BYPASS_GATE, 0);
     } else {
         warm(sample);
     }
 }
 
-fn shadow_report(sample: &Sample, args: &[&str], expected: i32) -> Value {
-    report_with_env(
-        sample,
-        args,
-        expected,
-        &[
-            ("PATH", &fx_shadow::path(sample)),
-            ("FG_FIXTURE_EXCLUSIVE_ARTIFACTS", "1"),
-        ],
-    )
+fn recorded_report(sample: &Sample, args: &[&str], expected: i32) -> Value {
+    let rustup = fx_shadow::rustup_home(sample);
+    let env = [
+        LIGHT_JOBS,
+        ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+        ("PATH", &fx_shadow::path(sample)),
+        ("FG_FIXTURE_EXCLUSIVE_ARTIFACTS", "1"),
+        ("RUSTUP_HOME", rustup.to_str().unwrap()),
+    ];
+    let (doc, out) = sample.json_with_closed_inheritance(args, &env);
+    assert_eq!(code(&out), expected, "{doc}");
+    doc
 }
 
 #[test]
@@ -197,7 +209,6 @@ fn add_path_dependency(root: &Path) {
 }
 
 #[test]
-#[ignore = "requires reuse to bind reads by an unselected path dependency"]
 fn ignored_dep_info_input_of_an_unselected_path_dependency_invalidates_a_hit() {
     let sample = project();
     let root = sample.dir.path();
@@ -214,7 +225,6 @@ fn ignored_dep_info_input_of_an_unselected_path_dependency_invalidates_a_hit() {
 }
 
 #[test]
-#[ignore = "requires reuse to bind reads made when a Cargo build script executes"]
 fn ignored_build_script_execution_input_invalidates_a_clippy_hit() {
     let sample = project();
     let root = sample.dir.path();

@@ -49,6 +49,9 @@ impl Walked {
         let Ending::Found { spot, stamp } = trail.end else {
             return Err(fault(path, "the witness path could not be resolved"));
         };
+        if spot.path == path && self.generated(path, &stamp) {
+            return Ok(());
+        }
         let ask = if stamp.kind() == Kind::File {
             Ask::STAT | Ask::READ | Ask::EXEC
         } else {

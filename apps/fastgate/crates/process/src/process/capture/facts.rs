@@ -63,12 +63,7 @@ impl RecordedLaunchFacts {
                 "the traced helper's launch facts changed during the sample",
             ));
         }
-        let bytes = serde_json::to_vec(&bound).map_err(io::Error::other)?;
-        let digest = Sha256::new()
-            .chain_update(b"fastgate-recorded-launch-facts-v1\0")
-            .chain_update(bytes)
-            .finalize()
-            .into();
+        let digest = bound.digest()?;
         Ok(Self {
             digest,
             cgroup,
@@ -77,6 +72,33 @@ impl RecordedLaunchFacts {
             identity,
         })
     }
+}
+
+/// Expected stop-point evidence for a child launched by the closed recorder from this thread.
+/// A recording is reusable only when its actual, independently measured samples match this.
+pub fn expected_recorded_launch_digest() -> io::Result<[u8; 32]> {
+    let task = Path::new("/proc/thread-self");
+    let read = || {
+        let status = status::Snapshot::read(task)?.expected_recorded()?;
+        let digest = Fingerprint::read(task, &status)?.digest()?;
+        let slack = rustix::thread::current_timer_slack()?;
+        Ok::<_, io::Error>((with_recorded_timer_slack(digest, slack), status.tracer))
+    };
+    let expected = read()?;
+    if expected != read()? {
+        return Err(invalid("the worker launch facts changed during the sample"));
+    }
+    Ok(expected.0)
+}
+
+/// Gives the stopped-helper sample its inherited timer-slack attribute.
+pub fn with_recorded_timer_slack(attributes: [u8; 32], nanos: u64) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(b"fastgate-recorded-timer-slack-v1\0")
+        .chain_update(attributes)
+        .chain_update(nanos.to_le_bytes())
+        .finalize()
+        .into()
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -88,6 +110,15 @@ struct Fingerprint<'a> {
 }
 
 impl<'a> Fingerprint<'a> {
+    fn digest(&self) -> io::Result<[u8; 32]> {
+        let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
+        Ok(Sha256::new()
+            .chain_update(b"fastgate-recorded-launch-facts-v1\0")
+            .chain_update(bytes)
+            .finalize()
+            .into())
+    }
+
     fn read(task: &Path, status: &'a status::Snapshot) -> io::Result<Self> {
         let personality = u32::from_str_radix(bounded(&task.join("personality"), 64)?.trim(), 16)
             .map_err(|_| invalid("unrecognised process personality"))?;

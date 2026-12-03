@@ -137,12 +137,16 @@ impl Row {
     }
 
     fn ran_fresh(&self, group: &str) -> bool {
-        let Some(details) = &self.details else { return false };
+        let Some(details) = &self.details else {
+            return false;
+        };
         details[group].as_array().into_iter().flatten().any(|item| {
             matches!(item["status"].as_str(), Some("passed" | "failed"))
-                && !details["cache"].as_array().into_iter().flatten().any(|note| {
-                    note["target"] == item["name"] && note["decision"] == "hit"
-                })
+                && !details["cache"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|note| note["target"] == item["name"] && note["decision"] == "hit")
         })
     }
 }
@@ -303,18 +307,20 @@ impl Report {
     /// Whether any verified worker result describes work beyond cached credit and config checks.
     pub(super) fn ran_work(&self) -> bool {
         let [lint, typecheck, test, check] = &self.rungs;
-        [lint, typecheck]
-            .iter()
-            .any(|row| row.ran_fresh("units"))
+        [lint, typecheck].iter().any(|row| row.ran_fresh("units"))
             || test.ran_fresh("targets")
             || test.details.as_ref().is_some_and(|details| {
                 details["steps"].as_array().is_some_and(|steps| {
                     steps.iter().any(|step| {
-                        step["passed"] == true || step["wall_ms"].as_f64().is_some_and(|ms| ms > 0.0)
+                        step["passed"] == true
+                            || step["wall_ms"].as_f64().is_some_and(|ms| ms > 0.0)
                     })
                 })
             })
-            || check.details.as_ref().is_some_and(|details| details["hook_body_ms"].is_u64())
+            || check
+                .details
+                .as_ref()
+                .is_some_and(|details| details["hook_body_ms"].is_u64())
     }
 
     fn valid_order(&self, lane: Lane) -> bool {

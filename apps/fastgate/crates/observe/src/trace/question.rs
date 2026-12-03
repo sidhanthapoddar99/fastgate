@@ -33,6 +33,7 @@ pub struct QuestionLog {
     go_startup_probes: Vec<(u64, u64)>,
     unmarked_groups: usize,
     recorded_launches: Option<Vec<[u8; 32]>>,
+    launch_payload: Option<u64>,
     launch_events: Vec<launch::Event>,
 }
 
@@ -56,6 +57,7 @@ impl QuestionLog {
             go_startup_probes: Vec::new(),
             unmarked_groups,
             recorded_launches: None,
+            launch_payload: None,
             launch_events: Vec::new(),
         }
     }
@@ -90,6 +92,32 @@ impl QuestionLog {
         &self.projected_openings
     }
 
+    /// Heap storage reserved by the vectors themselves, apart from each question's strings.
+    pub fn retained_vector_bytes(&self) -> Option<usize> {
+        let questions = [
+            self.questions.capacity(),
+            self.outputs.capacity(),
+            self.projected_openings.capacity(),
+        ]
+        .into_iter()
+        .try_fold(0_usize, usize::checked_add)?;
+        [
+            questions.checked_mul(size_of::<Question>())?,
+            self.go_startup_probes
+                .capacity()
+                .checked_mul(size_of::<(u64, u64)>())?,
+            self.recorded_launches
+                .as_ref()
+                .map_or(0, Vec::capacity)
+                .checked_mul(size_of::<[u8; 32]>())?,
+            self.launch_events
+                .capacity()
+                .checked_mul(size_of::<launch::Event>())?,
+        ]
+        .into_iter()
+        .try_fold(0_usize, usize::checked_add)
+    }
+
     /// Successful exec and mountinfo open orders from matching Go CPU startup sequences.
     /// The walker must still prove the executable uses the matching Go runtime.
     pub fn go_startup_probes(&self) -> &[(u64, u64)] {
@@ -106,6 +134,14 @@ impl QuestionLog {
     /// one producer did not prove its recorded context.
     pub fn recorded_launches(&self) -> Option<&[[u8; 32]]> {
         self.recorded_launches.as_deref()
+    }
+
+    /// The successful exec made by the measured helper after its own startup.
+    pub fn recorded_payload_exec(&self) -> Option<&Question> {
+        let order = self.launch_payload?;
+        self.questions
+            .iter()
+            .find(|q| q.order == order && q.act == Act::Exec && q.outcome.is_ok())
     }
 
     /// Preserves already measured launch proofs when concatenating retired producer logs.
@@ -399,6 +435,7 @@ impl Asked {
             go_startup_probes: Vec::new(),
             unmarked_groups: self.groups,
             recorded_launches: None,
+            launch_payload: None,
             launch_events: self.launch_events,
         }
     }

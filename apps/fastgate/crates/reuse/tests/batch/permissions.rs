@@ -51,9 +51,18 @@ fn an_exec_record_requires_effective_execute_access() {
 #[test]
 fn a_directory_read_record_requires_effective_read_access() {
     let fixture = Fixture::new();
+    let fixture_root = fixture.dir.path().to_owned();
     let dir = fixture.tree.root.join("sub");
     fs::create_dir(&dir).unwrap();
-    fs::set_permissions(&dir, Permissions::from_mode(0o300)).unwrap();
+    let directory = fs::File::open(&dir).unwrap();
+    let restore = RestoreAccess {
+        saved: directory.metadata().unwrap().permissions(),
+        directory,
+    };
+    restore
+        .directory
+        .set_permissions(Permissions::from_mode(0o300))
+        .unwrap();
     fixture.tree.settled(Path::new("sub"));
     let facts = Facts::new();
     let units = [unit("open folder", &facts)];
@@ -64,6 +73,23 @@ fn a_directory_read_record_requires_effective_read_access() {
         matches!(fixture.validate(&units).units[0], Lookup::Hit(_)),
         can_read
     );
+    drop(restore);
+    drop(fixture);
+    assert!(
+        !fixture_root.exists(),
+        "the fixture directory should be removed"
+    );
+}
+
+struct RestoreAccess {
+    directory: fs::File,
+    saved: Permissions,
+}
+
+impl Drop for RestoreAccess {
+    fn drop(&mut self) {
+        let _ = self.directory.set_permissions(self.saved.clone());
+    }
 }
 
 fn available<T>(result: std::io::Result<T>) -> bool {

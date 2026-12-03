@@ -9,19 +9,28 @@ use std::{fmt::Write, fs, os::unix::fs::symlink, path::Path, process::Command};
 const APPLETS: &[&str] = &["cat", "find", "grep", "mktemp", "sed", "sort", "wc"];
 
 pub fn path(sample: &Sample) -> String {
-    format!(
-        "{}/fixture-tools:/usr/bin:/bin",
-        sample.home.path().display()
-    )
+    format!("{}:/usr/bin:/bin", tools(sample).display())
+}
+
+fn tools(sample: &Sample) -> std::path::PathBuf {
+    sample.dir.path().join(".fastgate-settings/fixture-tools")
 }
 
 pub fn enable(sample: &Sample) {
+    configure(sample, "shadow");
+}
+
+pub fn enable_reuse(sample: &Sample) {
+    configure(sample, "on");
+}
+
+fn configure(sample: &Sample, mode: &str) {
     let config = sample.home.path().join("fastgate/fastgate.toml");
     let base = fs::read_to_string(&config).unwrap();
-    fs::write(config, format!("{base}\n[cache]\ntree = 'shadow'\n")).unwrap();
+    fs::write(config, format!("{base}\n[cache]\ntree = '{mode}'\n")).unwrap();
     // Use the same common shell operations without unrelated procfs or sysfs input.
     let busybox = Path::new("/usr/bin/busybox");
-    let tools = sample.home.path().join("fixture-tools");
+    let tools = tools(sample);
     fs::create_dir(&tools).unwrap();
     if busybox.is_file() {
         for name in APPLETS {
@@ -30,20 +39,40 @@ pub fn enable(sample: &Sample) {
     }
 }
 
+pub fn rustup_home(sample: &Sample) -> std::path::PathBuf {
+    sample.dir.path().join(".fastgate-settings/rustup")
+}
+
+fn copy_fixture_toolchain(sample: &Sample) {
+    let bin = "toolchains/1.100.1-test-fixture/bin";
+    let source = sample.home.path().join(".rustup").join(bin);
+    let target = rustup_home(sample).join(bin);
+    fs::create_dir_all(&target).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+    }
+}
+
 pub fn prepare_compiler_outputs(sample: &Sample) {
+    copy_fixture_toolchain(sample);
     const CREATE: &str = r#"
 #include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
-    for (int i = 1; i < argc; ++i) {
+    if (argc != 5) return 1;
+    for (int i = 1; i < argc; i += 2) {
         int fd = open(argv[i], O_WRONLY | O_CREAT | O_EXCL, 0600);
-        if (fd < 0 || close(fd) != 0) return 1;
+        if (fd < 0) return 1;
+        size_t size = strlen(argv[i + 1]);
+        if (write(fd, argv[i + 1], size) != (ssize_t)size || close(fd) != 0) return 1;
     }
     return 0;
 }
 "#;
-    let tools = sample.home.path().join("fixture-tools");
+    let tools = tools(sample);
     let source = tools.join("fixture-create-artifacts.c");
     fs::write(&source, CREATE).unwrap();
     let output = Command::new("cc")
