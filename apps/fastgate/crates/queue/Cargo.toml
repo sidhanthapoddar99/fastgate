@@ -26,7 +26,7 @@ fastgate-home.workspace = true
 fastgate-observe.workspace = true
 fastgate-process.workspace = true
 fuser.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["param"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

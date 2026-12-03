@@ -149,6 +149,8 @@ pub enum Reason {
         limit: u64,
         #[serde(skip)]
         reserved: u64,
+        #[serde(skip)]
+        committed: u64,
     },
     /// A filesystem this run writes to is below its free-space floor.
     DiskFloor {

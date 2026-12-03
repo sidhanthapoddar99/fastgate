@@ -26,12 +26,12 @@ impl Capped {
     }
 
     fn with_env(&self, s: &Sample, max: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
-        let mut cmd = self.payload(s, max, env);
+        let mut cmd = self.payload(s, max, env, &[]);
         cmd.arg(env!("CARGO_BIN_EXE_fastgate")).args(args);
         cmd
     }
 
-    fn payload(&self, s: &Sample, max: &str, env: &[(&str, &str)]) -> Command {
+    fn payload(&self, s: &Sample, max: &str, env: &[(&str, &str)], properties: &[&str]) -> Command {
         let mut cmd = Command::new("systemd-run");
         cmd.args([
             "--user",
@@ -41,7 +41,13 @@ impl Capped {
             "--expand-environment=no",
         ])
         .arg(format!("--unit={}", self.0))
-        .args(["-p", &format!("MemoryMax={max}"), "--", "env", "-i"])
+        .arg(format!("--property=MemoryMax={max}"))
+        .args(
+            properties
+                .iter()
+                .map(|property| format!("--property={property}")),
+        )
+        .args(["--", "env", "-i"])
         .arg(format!(
             "PATH={}",
             std::env::var("PATH").unwrap_or_default()

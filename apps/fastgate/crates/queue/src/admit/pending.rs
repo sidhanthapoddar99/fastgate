@@ -4,7 +4,7 @@ use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
 use crate::model::{self, Grant, Registration, Ticket, now_ms};
-use crate::schedule::Verdict;
+use crate::schedule::{Reason, Verdict};
 use crate::store::{Admission, TicketFile};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::{
@@ -33,6 +33,25 @@ pub(super) enum Step {
 enum Planned {
     Grant(Box<Offer>),
     Wait(Verdict),
+}
+
+/// Each reclaim path gets at most one replan before the caller must wait or refuse.
+#[derive(Default)]
+struct ReclaimPass {
+    replanned_cgroup: bool,
+    tried_ram_cache: bool,
+}
+
+impl Pending {
+    fn cgroup_wait(&mut self, cause: &Reason, pass: &mut ReclaimPass) -> Result<(String, bool)> {
+        if !pass.replanned_cgroup && matches!(cause, Reason::Cgroup { .. }) {
+            self.file.touch()?;
+        }
+        let (why, replan) = self.reclaims.describe(cause, !pass.replanned_cgroup);
+        self.last_wait = Some(why.clone());
+        pass.replanned_cgroup |= replan;
+        Ok((why, replan))
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -288,14 +307,14 @@ impl Queue {
         disk: &crate::disk::ProbeSet,
     ) -> Result<Step> {
         let run = pending.ticket.run.clone();
-        let mut tried_reclaim = false;
+        let mut reclaims = ReclaimPass::default();
         loop {
             let a = waiting_for.admission(&self.store, &run)?;
             let offer = match self.plan_step(&a, pending, waiting_for, disk)? {
                 Planned::Grant(offer) => offer,
                 Planned::Wait(reason) => {
                     if let Some(step) =
-                        self.after_wait(a, pending, waiting_for, reason, &mut tried_reclaim)?
+                        self.after_wait(a, pending, waiting_for, reason, &mut reclaims)?
                     {
                         return Ok(step);
                     }
@@ -321,13 +340,9 @@ impl Queue {
                     let a = waiting_for.admission(&self.store, &run)?;
                     match self.plan_step(&a, pending, waiting_for, &disk)? {
                         Planned::Wait(reason) => {
-                            if let Some(step) = self.after_wait(
-                                a,
-                                pending,
-                                waiting_for,
-                                reason,
-                                &mut tried_reclaim,
-                            )? {
+                            if let Some(step) =
+                                self.after_wait(a, pending, waiting_for, reason, &mut reclaims)?
+                            {
                                 return Ok(step);
                             }
                             continue;
@@ -357,13 +372,11 @@ impl Queue {
         pending: &mut Pending,
         waiting_for: WaitFor<'_>,
         reason: Verdict,
-        tried_reclaim: &mut bool,
+        reclaims: &mut ReclaimPass,
     ) -> Result<Option<Step>> {
         admission
             .release()
             .map_err(|error| internal(&error.to_string()))?;
-        let run = &pending.ticket.run;
-        waiting_for.check(run)?;
         let Verdict::Waits {
             reason: cause,
             place,
@@ -371,8 +384,9 @@ impl Queue {
         else {
             return Err(internal("the waiting plan has no refusal"));
         };
-        let (why, replan) = pending.reclaims.describe(cause);
-        pending.last_wait = Some(why.clone());
+        pending.last_wait = Some(crate::view::reason_text(cause));
+        waiting_for.check(&pending.ticket.run)?;
+        let (why, replan) = pending.cgroup_wait(cause, reclaims)?;
         if replan {
             return Ok(None);
         }
@@ -381,12 +395,14 @@ impl Queue {
         } else {
             0
         };
-        if short > 0 && !*tried_reclaim {
-            *tried_reclaim = true;
+        if short > 0 && !reclaims.tried_ram_cache {
+            pending.file.touch()?;
+            reclaims.tried_ram_cache = true;
             if crate::builds::idle_for_admission(&self.store, short) {
                 return Ok(None);
             }
         }
+        let run = &pending.ticket.run;
         waiting_for.check(run)?;
         let poll = waiting_for
             .mode()

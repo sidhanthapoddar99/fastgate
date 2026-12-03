@@ -60,7 +60,11 @@ impl Sample {
             return None;
         }
         let goal = limit.checked_sub(required)?;
-        let short = self.used.checked_sub(goal)?;
+        // The kernel truncates byte counts to whole pages.
+        let short = self
+            .used
+            .checked_sub(goal)?
+            .checked_next_multiple_of(rustix::param::page_size() as u64)?;
         let read = |name| parse::keyed(&self.stats, name);
         let clean = read("file")?
             .saturating_sub(read("shmem")?)
@@ -95,5 +99,25 @@ impl Sample {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shortfall_rounds_up_to_whole_host_pages_before_checking_clean_cache() {
+        let dir = tempfile::tempdir().expect("cgroup directory");
+        let page = rustix::param::page_size() as u64;
+        let sample = Sample {
+            dir: open(dir.path()).expect("pin cgroup"),
+            limit: Some(8 * page),
+            used: 4 * page,
+            stats: format!("file {}\nshmem 0\nfile_dirty 0\nfile_writeback 0\n", page),
+        };
+        assert_eq!(sample.shortfall(8 * page, 4 * page + 1), Some(page));
+        assert_eq!(sample.shortfall(8 * page, 5 * page), Some(page));
+        assert_eq!(sample.shortfall(8 * page, 5 * page + 1), None);
     }
 }

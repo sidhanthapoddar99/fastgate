@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Budget {
     limit: u64,
-    required: u64,
+    committed: u64,
 }
 
 struct Attempt {
@@ -28,13 +28,14 @@ enum Outcome<'a> {
 }
 
 impl Attempts {
-    pub(super) fn describe(&mut self, reason: &Reason) -> (String, bool) {
+    pub(super) fn describe(&mut self, reason: &Reason, may_reclaim: bool) -> (String, bool) {
         let mut why = crate::view::reason_text(reason);
         let Reason::Cgroup {
             dir,
             need,
             limit,
             reserved,
+            committed,
             ..
         } = reason
         else {
@@ -47,10 +48,13 @@ impl Attempts {
         let mut report = reading.report();
         let budget = Budget {
             limit: *limit,
-            required: need.saturating_add(*reserved),
+            committed: *committed,
         };
         let outcome = self.try_once(dir, budget, || {
-            let short = reading.shortfall(budget.limit, budget.required)?;
+            if !may_reclaim {
+                return None;
+            }
+            let short = reading.shortfall(budget.limit, need.checked_add(*reserved)?)?;
             let result = reading.reclaim(short);
             if result.is_err()
                 && let Ok(after) = reclaim::sample(dir)
@@ -96,7 +100,7 @@ mod tests {
     const LIMIT: u64 = 160;
     const INITIAL: Budget = Budget {
         limit: LIMIT,
-        required: 112,
+        committed: 0,
     };
 
     #[test]
@@ -117,7 +121,7 @@ mod tests {
             Outcome::Replan
         );
         let changed = Budget {
-            required: 128,
+            committed: 16,
             ..INITIAL
         };
         assert_eq!(
