@@ -30,13 +30,27 @@ files=$(for p in $paths; do
 done | sed 's|^\./||' | sort)
 if [ $list = 1 ]; then for f in $files; do echo "$f"; done; exit 0; fi
 out="" errors=0 warnings=0 n=0
+fixture_lint() {
+  [ "${fixture_recorded:-}" = 1 ] || return 1
+  if grep -Fqs '"jsPlugins"' .oxlintrc.json && grep -Fqs "'reject'" generated/plugin.cjs; then
+    return 0
+  fi
+  if grep -Fqs "noDebugger: 'error'" oxlint.config.mts ||
+    { grep -Fqs '"./config/lint.rules"' .oxlintrc.json &&
+      grep -Fqs '"./policy.json"' config/lint.rules &&
+      grep -Fqs '"no-debugger":"error"' config/policy.json; }; then
+    grep -Fq 'debugger;' "$1"
+  else
+    return 1
+  fi
+}
 add() {
   item="{\"message\":\"m\",\"code\":\"eslint(x)\",\"severity\":\"$1\",\"filename\":\"$2\",\"labels\":[{\"span\":{\"line\":1,\"column\":1}}]}"
   if [ -z "$out" ]; then out="$item"; else out="$out,$item"; fi
 }
 for f in $files; do
   n=$((n + 1))
-  if grep -q bad "$f"; then add error "$f"; errors=$((errors + 1)); fi
+  if grep -q bad "$f" || fixture_lint "$f"; then add error "$f"; errors=$((errors + 1)); fi
   if grep -q warn "$f"; then add warning "$f"; warnings=$((warnings + 1)); fi
 done
 echo "{\"diagnostics\":[$out],\"number_of_files\":$n}"

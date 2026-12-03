@@ -95,6 +95,7 @@ fn external_cargo_source_cannot_certify_a_warm_handoff() {
     let finished = Finished {
         ended: Ended::Exited(result.status),
         wall_ms: 0,
+        payload_timing: None,
         measured: None,
         left: 0,
         warnings: Vec::new(),

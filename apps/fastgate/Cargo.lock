@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "fastgate"
-version = "0.1.130"
+version = "0.1.133"
 dependencies = [
  "clap",
  "fastgate-answer",
@@ -757,6 +757,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "fastgate-cut"
+version = "0.0.0"
+dependencies = [
+ "fastgate-segment",
 ]
 
 [[package]]

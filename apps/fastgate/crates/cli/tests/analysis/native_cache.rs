@@ -1,6 +1,9 @@
 //! Declared typecheck passes through the Git selection, tools and checkout fence.
 
 mod python;
+mod resolution;
+
+pub(super) use resolution::{TSC, probe_controls, recorded_tsc};
 
 use crate::common::{Sample, code, git, stdout};
 use serde_json::Value;
@@ -21,30 +24,6 @@ command = ["true"]
 owns = ["peer/**"]
 "#;
 
-pub(super) const TSC: &str = r#"
-case "$PWD" in */app|*/peer) prefix=; top=.. ;; *) prefix=app/; top=. ;; esac
-if [ "$1" = "--version" ]; then
-    echo version >> "$top/.git/tsc.versions"
-    if [ -f "$top/.git/wrong-tsc" ]; then echo 'Version 8.0.0'; else echo 'Version 7.0.2'; fi
-    exit 0
-fi
-if [ -f "$top/.git/broken-tsc" ]; then exit 2; fi
-case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
-files() {
-    printf '%s\n' "$PWD/${prefix}a.ts"
-    if [ -f "${prefix}b.ts" ]; then printf '%s\n' "$PWD/${prefix}b.ts"; fi
-    if [ -f "$top/shared/value.ts" ]; then realpath "$top/shared/value.ts"; fi
-}
-case "$*" in *--listFilesOnly*) files; exit 0 ;; esac
-echo check >> "$top/.git/tsc.checks"
-if grep -qs broken "${prefix}a.ts" "${prefix}b.ts" "$top/shared/value.ts"; then
-    printf '%sa.ts(1,1): error TS2322: imported value has the wrong type\n' "$prefix"
-    files
-    exit 1
-fi
-files
-"#;
-
 fn fixture(extra: &str) -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
@@ -58,6 +37,7 @@ fn fixture(extra: &str) -> Sample {
         );
     }
     fs::write(dir.join("fastgate.toml"), config).unwrap();
+    probe_controls(&sample, dir);
     commit(dir);
     sample
 }
@@ -79,6 +59,7 @@ fn clone(sample: &Sample) -> tempfile::TempDir {
         copy.path().join(".git/info/exclude"),
     )
     .unwrap();
+    probe_controls(sample, copy.path());
     copy
 }
 
@@ -86,8 +67,8 @@ fn write_unit(root: &Path, name: &str, config: &mut String, extra: &str) {
     use std::fmt::Write;
     let dir = root.join(name);
     fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("tsc"), recorded_tsc()).unwrap();
     for (file, data) in [
-        ("tsc", TSC),
         ("a.ts", "export const value = 1;\n"),
         ("tsconfig.json", "{}"),
         (".gitignore", "b.ts\n"),
@@ -179,7 +160,7 @@ fn neon_native_check_redacts_a_secret_in_a_changed_input_path() {
 }
 
 #[test]
-fn crosses_clones_after_reprobing_version_and_catches_a_local_type_error() {
+fn crosses_clones_and_catches_a_local_type_error() {
     let sample = fixture("");
     let copy = clone(&sample);
     let first = run(&sample, sample.dir.path(), "0", 0, &[]);
@@ -187,8 +168,7 @@ fn crosses_clones_after_reprobing_version_and_catches_a_local_type_error() {
     let repeat = run(&sample, copy.path(), "0", 0, &[]);
     assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
     assert_eq!(decision(&repeat, "peer-types"), "hit", "{repeat}");
-    assert!(copy.path().join(".git/tsc.versions").exists());
-    assert!(!copy.path().join(".git/tsc.checks").exists());
+    assert_eq!(resolution::checks(&sample, copy.path()), 0);
 
     fs::write(copy.path().join("app/a.ts"), "broken").unwrap();
     let edited = run(&sample, copy.path(), "0", 1, &[]);
@@ -266,7 +246,7 @@ fn a_version_change_behind_unchanged_launcher_bytes_refuses_the_pass() {
     let root = sample.dir.path();
     let named = &["app-types"];
     run(&sample, root, "0", 0, named);
-    fs::write(root.join(".git/wrong-tsc"), "").unwrap();
+    fs::write(root.join(resolution::BAD_VERSION), "").unwrap();
     let changed = run(&sample, root, "0", 3, named);
     assert_eq!(decision(&changed, "app-types"), "miss", "{changed}");
     assert!(
@@ -296,7 +276,7 @@ fn managed_shim_is_fresh_even_when_its_version_matches() {
         decision(&run(&sample, root, "0", 0, named), "app-types"),
         "unkeyable"
     );
-    fs::write(root.join(".git/broken-tsc"), "").unwrap();
+    fs::write(root.join(resolution::BAD_CHECK), "").unwrap();
     assert_eq!(
         decision(&run(&sample, root, "0", 3, named), "app-types"),
         "unkeyable"
@@ -309,7 +289,7 @@ fn a_sampled_not_run_disables_the_old_pass() {
     let root = sample.dir.path();
     let named = &["app-types"];
     run(&sample, root, "0", 0, named);
-    let marker = root.join(".git/broken-tsc");
+    let marker = root.join(resolution::BAD_CHECK);
     fs::write(&marker, "").unwrap();
     let sample_run = run(&sample, root, "10000", 3, named);
     assert_eq!(decision(&sample_run, "app-types"), "miss", "{sample_run}");

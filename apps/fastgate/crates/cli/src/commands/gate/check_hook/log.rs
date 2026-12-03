@@ -1,3 +1,6 @@
+//! The hook's log: a new private file that receives its redacted output, and the excerpt a
+//! finding quotes from it.
+
 use crate::commands::queue::capture::Capture;
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::queue};
@@ -30,6 +33,12 @@ pub(super) fn start(path: &Path, argv: &[String]) -> Result<(Capture, [Stdio; 2]
             )
         })?;
     Ok((capture, [out, err]))
+}
+
+/// Drains the capture once the hook and everything it started have let go of its output, and
+/// says what went wrong while the log was written.
+pub(super) fn finish(capture: Capture) -> Vec<io::Error> {
+    crate::commands::queue::capture::finish_all(vec![capture])
 }
 
 pub(super) fn excerpt(path: &Path) -> io::Result<String> {

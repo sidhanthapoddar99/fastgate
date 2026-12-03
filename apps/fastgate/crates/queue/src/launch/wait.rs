@@ -15,6 +15,8 @@ use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod cutoff;
+
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A memory receipt can extend startup while memory is unsafe. Once the launcher moves on, the
@@ -65,9 +67,10 @@ impl Startup {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ReceiptOwner {
     Waiter,
+    Observed,
     Job,
 }
 
@@ -156,13 +159,13 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(self) -> fastgate_diag::Result<Finished> {
-        self.wait_with(None, || false, |_| {}, ReceiptOwner::Waiter)
+        self.wait_with(|| None, || false, |_| {}, ReceiptOwner::Waiter)
     }
 
     /// Ask the supervisor to retire on deadline and keep the registration when retirement is not
     /// established. Only a settled, clean return can supply a completion receipt.
     pub fn wait_until(self, cutoff: MonotonicDeadline) -> fastgate_diag::Result<Finished> {
-        self.wait_with(Some(cutoff), || false, |_| {}, ReceiptOwner::Waiter)
+        self.wait_with(|| Some(cutoff), || false, |_| {}, ReceiptOwner::Waiter)
     }
 
     /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
@@ -172,7 +175,7 @@ impl Started {
         observe: impl FnMut(&std::path::Path),
     ) -> fastgate_diag::Result<Finished> {
         self.wait_with(
-            None,
+            || None,
             || interrupt.requested(),
             observe,
             ReceiptOwner::Waiter,
@@ -186,7 +189,7 @@ impl Started {
         observe: impl FnMut(&Path),
     ) -> fastgate_diag::Result<Finished> {
         self.wait_with(
-            cutoff,
+            || cutoff,
             || interrupt.is_some_and(super::Interrupt::requested),
             observe,
             ReceiptOwner::Job,
@@ -195,22 +198,28 @@ impl Started {
 
     fn wait_with(
         mut self,
-        cutoff: Option<MonotonicDeadline>,
+        cutoff: impl Fn() -> Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),
         receipt: ReceiptOwner,
     ) -> fastgate_diag::Result<Finished> {
-        let (status, sampled, startup_end) = match self.poll(cutoff, &interrupted, observe) {
+        let (status, sampled, startup_end) = match self.poll(&cutoff, &interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
                 return Err(d);
             }
         };
+        let cutoff = cutoff();
+        let cutoff = if receipt == ReceiptOwner::Observed {
+            cutoff.map(cutoff::cap_retirement)
+        } else {
+            cutoff
+        };
         let ack = bounded_io::within_cutoff(cutoff, || read_ack(&self.ack, self.registration.seq))
             .map_err(|why| self.unknown(&why))?;
-        let startup_deadline = match ack.as_ref().map(|ack| &ack.start) {
-            Some(Start::Started(..)) => None,
+        let startup_deadline = match (receipt, ack.as_ref().map(|ack| &ack.start)) {
+            (ReceiptOwner::Observed, _) | (_, Some(Start::Started(..))) => None,
             _ => Some(startup_end),
         };
         if startup_deadline.is_some_and(|end| Instant::now() >= end) {
@@ -261,7 +270,7 @@ impl Started {
             }
         }
         drop(a);
-        if receipt == ReceiptOwner::Waiter {
+        if receipt != ReceiptOwner::Job {
             remove_receipt(&self.ack, self.owns && self.slice.is_none());
         }
         if let Some(failed_scope) = failed_scope {
@@ -317,6 +326,7 @@ impl Started {
         Finished {
             ended,
             wall_ms,
+            payload_timing: ack.as_ref().and_then(|a| a.payload_timing),
             measured,
             left: ack.as_ref().map_or(0, |a| a.left),
             handoff_wait: ack.as_ref().and_then(|a| a.handoff_wait.clone()),
@@ -335,12 +345,12 @@ impl Started {
     /// acknowledged its command by the startup deadline cannot keep the caller waiting.
     fn poll(
         &mut self,
-        cutoff: Option<MonotonicDeadline>,
+        cutoff: impl Fn() -> Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&Path),
     ) -> fastgate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
-        let result = bounded_io::within_cutoff(cutoff, || {
+        let result = bounded_io::within_cutoff(cutoff(), || {
             self.poll_launcher(&pidfd, cutoff, interrupted, observe)
         });
         result.map_err(|fault| {
@@ -356,7 +366,7 @@ impl Started {
     fn poll_launcher(
         &mut self,
         pidfd: &OwnedFd,
-        cutoff: Option<MonotonicDeadline>,
+        cutoff: impl Fn() -> Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&Path),
     ) -> fastgate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
@@ -367,43 +377,30 @@ impl Started {
         let mut asked = false;
         let mut command = None;
         loop {
-            self.check_poll_cutoff(cutoff)?;
-            if let Some(foreground) = &self.foreground
-                && foreground
-                    .answer(self.child.id())
-                    .map_err(|e| self.unknown(&format!("foreground authorization failed: {e}")))?
-            {
-                self.foreground = None;
-            }
-            if !asked && interrupted() {
-                if self.foreground.is_none() {
-                    self.request_interrupt(pidfd)?;
-                    asked = true;
-                } else if super::ack::launcher_ready(&self.ack, self.registration.seq)
-                    .map_err(|why| self.unknown(&why))?
-                {
-                    // The ready receipt proves the child has installed its signal handler.
-                    // It may already hold admission while preparing its foreground request.
-                    self.signal_launcher(pidfd)?;
-                    asked = true;
+            let end = cutoff();
+            let polled = bounded_io::within_cutoff(end, || -> fastgate_diag::Result<_> {
+                self.check_poll_cutoff(end)?;
+                self.answer_foreground()?;
+                if !asked && interrupted() {
+                    asked = self.ask_retirement(pidfd, cutoff())?;
                 }
-            }
-            if self.foreground.is_none()
-                && let Some(slice) = &self.slice
-            {
-                observe(&slice.dir());
-                self.sample_slice(slice, startup, &mut sampled);
-            }
-            self.poll_command(command);
-            self.check_poll_cutoff(cutoff)?;
-            let wait = cutoff.map_or(POLL, |end| end.remaining().min(POLL));
-            let exited = match &self.foreground {
-                Some(foreground) => foreground
-                    .exited_within(pidfd, wait)
-                    .map_err(|e| e.to_string()),
-                None => machine::procs::exited_within(pidfd, wait),
-            };
-            if exited.map_err(|why| self.unknown(&why))? {
+                if self.foreground.is_none()
+                    && let Some(slice) = &self.slice
+                {
+                    observe(&slice.dir());
+                    self.sample_slice(slice, startup, &mut sampled);
+                }
+                self.poll_command(command);
+                if self.launcher_exited(pidfd, cutoff())? {
+                    return Ok(true);
+                }
+                self.check_poll_cutoff(cutoff())?;
+                if !matches!(startup, Startup::Executed) {
+                    (startup, command) = self.observe_startup(startup, memory, cutoff())?;
+                }
+                Ok(false)
+            })?;
+            if polled {
                 self.poll_command(command);
                 let status = self
                     .child
@@ -416,22 +413,77 @@ impl Started {
                     memory.map_or(watchdog, |end| end.min(watchdog)),
                 ));
             }
-            self.check_poll_cutoff(cutoff)?;
-            if !matches!(startup, Startup::Executed) {
-                let watchdog = startup.deadline().and_then(MonotonicDeadline::from_instant);
-                let ack = bounded_io::within_cutoff(watchdog, || {
-                    read_ack(&self.ack, self.registration.seq)
-                })
-                .map_err(|why| self.unknown(&why))?;
-                self.check_poll_cutoff(cutoff)?;
-                let start = ack.as_ref().map(|a| &a.start);
-                command = start.and_then(command_of);
-                startup = startup.observe(start, memory, Instant::now());
-                if let Some(why) = startup.overdue(Instant::now()) {
-                    return Err(self.unknown(why));
-                }
-            }
         }
+    }
+
+    fn answer_foreground(&mut self) -> fastgate_diag::Result<()> {
+        if let Some(foreground) = &self.foreground
+            && foreground
+                .answer(self.child.id())
+                .map_err(|e| self.unknown(&format!("foreground authorization failed: {e}")))?
+        {
+            self.foreground = None;
+        }
+        Ok(())
+    }
+
+    fn ask_retirement(
+        &self,
+        pidfd: &OwnedFd,
+        cutoff: Option<MonotonicDeadline>,
+    ) -> fastgate_diag::Result<bool> {
+        bounded_io::within_cutoff(cutoff, || {
+            if self.foreground.is_none() {
+                self.request_interrupt(pidfd, cutoff.and_then(MonotonicDeadline::instant))?;
+                return Ok(true);
+            }
+            if super::ack::launcher_ready(&self.ack, self.registration.seq)
+                .map_err(|why| self.unknown(&why))?
+            {
+                // The ready receipt proves the launcher installed its signal handler before
+                // holding admission to prepare the foreground request.
+                self.signal_launcher(pidfd)?;
+                return Ok(true);
+            }
+            Ok(false)
+        })
+    }
+
+    fn launcher_exited(
+        &self,
+        pidfd: &OwnedFd,
+        cutoff: Option<MonotonicDeadline>,
+    ) -> fastgate_diag::Result<bool> {
+        self.check_poll_cutoff(cutoff)?;
+        let wait = cutoff.map_or(POLL, |end| end.remaining().min(POLL));
+        let exited = match &self.foreground {
+            Some(foreground) => foreground
+                .exited_within(pidfd, wait)
+                .map_err(|e| e.to_string()),
+            None => machine::procs::exited_within(pidfd, wait),
+        };
+        exited.map_err(|why| self.unknown(&why))
+    }
+
+    fn observe_startup(
+        &self,
+        startup: Startup,
+        memory: Option<Instant>,
+        cutoff: Option<MonotonicDeadline>,
+    ) -> fastgate_diag::Result<(Startup, Option<(u32, u64)>)> {
+        let watchdog = startup.deadline().and_then(MonotonicDeadline::from_instant);
+        let ack = bounded_io::within_cutoff(cutoff, || {
+            bounded_io::within_cutoff(watchdog, || read_ack(&self.ack, self.registration.seq))
+        })
+        .map_err(|why| self.unknown(&why))?;
+        self.check_poll_cutoff(cutoff)?;
+        let start = ack.as_ref().map(|a| &a.start);
+        let now = Instant::now();
+        let startup = startup.observe(start, memory, now);
+        if let Some(why) = startup.overdue(now) {
+            return Err(self.unknown(why));
+        }
+        Ok((startup, start.and_then(command_of)))
     }
 
     fn sample_slice(&self, slice: &Slice, startup: Startup, sampled: &mut Option<SampledSlice>) {
@@ -452,12 +504,16 @@ impl Started {
         }
     }
 
-    fn request_interrupt(&self, pidfd: &OwnedFd) -> fastgate_diag::Result<()> {
+    fn request_interrupt(
+        &self,
+        pidfd: &OwnedFd,
+        deadline: Option<Instant>,
+    ) -> fastgate_diag::Result<()> {
         if !self.owns {
             // An inherited command has its own launcher but shares the parent's registration.
             return self.signal_launcher(pidfd);
         }
-        let _admission = self.store.admission()?;
+        let _admission = self.store.admission_for_start(deadline)?;
         self.store.registered_launch(&self.registration)?;
         if !self.store.cancelled(&self.registration)? {
             self.store
@@ -755,7 +811,7 @@ mod tests {
         let mut receipt = AckFile::claim(path, seq, None).expect("claim terminal receipt");
         receipt.line("started 7 12").expect("record start");
         receipt
-            .end(ExitStatus::from_raw(0), evidence)
+            .end(ExitStatus::from_raw(0), evidence, None)
             .expect("record end");
         drop(receipt);
         read_ack(path, seq).expect("read receipt").expect("started")
@@ -990,6 +1046,7 @@ mod tests {
             trouble: Some("tree unavailable".to_owned()),
             left: 0,
             end: Some(zero),
+            payload_timing: None,
             memory: None,
         };
         let unknown = |why: &str| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
