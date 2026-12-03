@@ -1,0 +1,146 @@
+//! Answers: what each asked name is now, and the fold that hashes them into X.
+//!
+//! An answer holds both the portable fields every lane binds and the raw fields only the raw
+//! projection binds: device and inode numbers, link counts, sizes, times, a listing's native order
+//! and, through the fold, each root's absolute path. Which fields an answer must hold follows from
+//! the label's ask bits and the object's kind; an answer that lacks one, or holds one its question
+//! did not ask for, is refused, because hashing less than was asked would let a change go unseen.
+
+mod fold;
+mod listing;
+mod own;
+
+pub use fold::{Fold, Projection};
+pub use listing::{Listing, RawEntry};
+
+use crate::{Digest, Error, Result};
+
+/// One label's answer.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Answer {
+    /// The name does not exist: the lookup failed with ENOENT.
+    Absent,
+    /// The lookup failed with another error, such as EACCES or ENOTDIR.
+    Denied(Errno),
+    /// Boxed, because an object is far larger than the other answers.
+    Present(Box<Object>),
+}
+
+impl Answer {
+    pub fn present(object: Object) -> Self {
+        Self::Present(Box::new(object))
+    }
+
+    pub fn denied(errno: i32) -> Result<Self> {
+        Ok(Self::Denied(Errno::new(errno)?))
+    }
+}
+
+/// A Linux error number other than ENOENT, which is [`Answer::Absent`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Errno(u16);
+
+impl Errno {
+    const ENOENT: i32 = 2;
+
+    pub fn new(errno: i32) -> Result<Self> {
+        match u16::try_from(errno) {
+            Ok(value @ 1..=4095) if errno != Self::ENOENT => Ok(Self(value)),
+            _ => Err(Error::BadField("errno")),
+        }
+    }
+
+    pub fn get(self) -> i32 {
+        i32::from(self.0)
+    }
+}
+
+/// An object's kind, as `statx` or a directory listing gives it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    Regular,
+    Directory,
+    Symlink,
+    Fifo,
+    Socket,
+    CharDevice,
+    BlockDevice,
+}
+
+impl Kind {
+    pub(crate) fn code(self) -> u8 {
+        match self {
+            Self::Regular => 1,
+            Self::Directory => 2,
+            Self::Symlink => 3,
+            Self::Fifo => 4,
+            Self::Socket => 5,
+            Self::CharDevice => 6,
+            Self::BlockDevice => 7,
+        }
+    }
+}
+
+/// The permission bits (at most `0o7777`), owner and group.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Meta {
+    pub mode: u16,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Time {
+    pub sec: i64,
+    pub nsec: u32,
+}
+
+/// The metadata only the raw projection binds.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct RawMeta {
+    pub dev: u64,
+    pub rdev: u64,
+    pub mount_id: u64,
+    pub ino: u64,
+    pub nlink: u64,
+    pub size: u64,
+    pub blocks: u64,
+    pub atime: Time,
+    pub btime: Time,
+    pub ctime: Time,
+    pub mtime: Time,
+}
+
+/// A present object. Build one with [`Object::new`] and fill the fields its question asks for:
+///
+/// - `meta` when the label was stat'd, read or executed;
+/// - `content`, the SHA-256 of the bytes, when such a label is a regular file;
+/// - `exec`, the exec bits (within `0o111`), when a regular file was executed. Its mode may hold
+///   no set-id bit;
+/// - `link`, the raw target, whenever the object is a symbolic link, whatever was asked of it;
+/// - `listing` when a directory was listed;
+/// - `raw` for the raw projection, which refuses a present object without it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Object {
+    pub kind: Kind,
+    pub meta: Option<Meta>,
+    pub content: Option<Digest>,
+    pub exec: Option<u16>,
+    pub link: Option<Vec<u8>>,
+    pub listing: Option<Listing>,
+    pub raw: Option<RawMeta>,
+}
+
+impl Object {
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            meta: None,
+            content: None,
+            exec: None,
+            link: None,
+            listing: None,
+            raw: None,
+        }
+    }
+}
