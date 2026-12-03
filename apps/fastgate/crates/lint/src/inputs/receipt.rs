@@ -77,7 +77,9 @@ impl FileReceipt {
         }
         for (name, stamp) in &self.files {
             if identify(Path::new(name), stamp.kind)? != stamp.digest {
-                return Err(invalid("a native input changed after it was observed"));
+                return Err(super::recent::changed(
+                    "a native input changed after it was observed",
+                ));
             }
         }
         Ok(())

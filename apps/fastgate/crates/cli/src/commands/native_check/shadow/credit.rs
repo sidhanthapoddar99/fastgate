@@ -189,12 +189,12 @@ impl<'s> Writer<'s> {
 
     pub(super) fn finish(
         self,
-        verified: bool,
+        refusal: Option<&str>,
         cache: &mut cache::Cache<'_>,
         redactor: &Redactor,
         active: bool,
     ) {
-        settle::finish(self, verified, cache, redactor, active);
+        settle::finish(self, refusal, cache, redactor, active);
     }
 }
 

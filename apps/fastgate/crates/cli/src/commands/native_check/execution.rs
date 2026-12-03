@@ -124,10 +124,10 @@ pub(super) fn execute(
     let cache_paths = std::mem::take(&mut observed.cache_paths);
     let mut receipt = observed.finish()?;
     if ctx.run_worker.is_none() {
-        let (warnings, has_fifo) = settle(&mut receipt, &loaded, &repo, &cache_paths)?;
+        let (warnings, publication_refused) = settle(&mut receipt, &loaded, &repo, &cache_paths)?;
         report = worker::warnings(report, ctx.json, warnings)?;
-        if has_fifo {
-            // This verdict is fresh. The warm lane cannot prove its own FIFO use.
+        if publication_refused {
+            // Comparing a warm verdict requires a complete publication proof.
             return Ok((report, receipt));
         }
         if let Some(qualified) = qualified {

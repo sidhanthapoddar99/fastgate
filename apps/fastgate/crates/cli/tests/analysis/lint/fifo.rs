@@ -20,7 +20,7 @@ fn an_unopened_fifo_and_its_alias_do_not_block_publication() {
 }
 
 #[test]
-fn a_shadow_unit_that_opens_a_fifo_with_o_path_cannot_publish() {
+fn a_shadow_unit_that_opens_a_fifo_with_o_path_cannot_publish_a_pass() {
     let sample = fixture();
     pipe(&sample);
     let root = sample.dir.path();
@@ -31,11 +31,12 @@ fn a_shadow_unit_that_opens_a_fifo_with_o_path_cannot_publish() {
     );
     fs::write(root.join("app/ruff"), tool).unwrap();
     let (doc, output) = shadow(&sample, &[]);
-    assert_eq!(code(&output), 3, "{doc}");
+    assert_eq!(code(&output), 0, "{doc}");
+    assert_eq!(doc["units"][0]["status"], "passed", "{doc}");
+    let record = shadow_record(&sample);
     assert!(
-        doc.to_string().contains("opened a FIFO"),
-        "{doc}\n{}",
-        shadow_record(&sample)
+        record.contains("\"keyable\":false") && doc.to_string().contains("opened a FIFO"),
+        "{doc}\n{record}",
     );
 }
 

@@ -53,7 +53,7 @@ pub(super) fn schedule(
     cache: &mut cache::Cache<'_>,
     scope: Scope<'_>,
     mut lookup: Option<lookup::Plan>,
-    confirm: impl FnOnce(FifoProof) -> Result<(), Failure>,
+    confirm: impl FnOnce(FifoProof) -> Result<Option<String>, Failure>,
 ) -> Result<Scheduled, Failure> {
     let Some(shadow) = shadow else {
         return Ok(schedule::run(jobs, scope.home, scope.project, |job| {
@@ -85,19 +85,15 @@ pub(super) fn schedule(
         }
     });
     if let Some(writer) = writer {
-        let verified = confirm(results.3);
-        writer.finish(
-            verified.is_ok() && results.3 != FifoProof::Opened,
-            cache,
-            &shadow.redactor,
-            active,
-        );
-        verified?;
-    } else if !unrecorded.is_empty() {
-        confirm(results.3)?;
-        if results.3 != FifoProof::Opened {
-            sample::finish(&scope, unrecorded, cache);
-        }
+        let checked = confirm(results.3);
+        let refusal = match &checked {
+            Ok(refusal) => refusal.as_deref(),
+            Err(_) => Some("the native inputs changed during the check"),
+        };
+        writer.finish(refusal, cache, &shadow.redactor, active);
+        checked?;
+    } else if !unrecorded.is_empty() && confirm(results.3)?.is_none() {
+        sample::finish(&scope, unrecorded, cache);
     }
     Ok(results)
 }

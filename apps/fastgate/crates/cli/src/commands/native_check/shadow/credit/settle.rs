@@ -78,14 +78,14 @@ impl<'s> Staged<'s> {
 
     fn settle(
         self,
-        verified: bool,
+        refusal: Option<&str>,
         writer: &mut fastgate_reuse::Writer<'s>,
         memo: &mut Memo,
         run: &str,
         store: &fastgate_passes::Store,
     ) -> (String, Note) {
         let note = match self.begun {
-            Ok(begun) => settle_one(begun, self.observed, verified, writer, memo, run, store),
+            Ok(begun) => settle_one(begun, self.observed, refusal, writer, memo, run, store),
             Err(why) => Note {
                 tree: "unkeyable",
                 comparison: "unavailable",
@@ -137,13 +137,13 @@ impl Fresh {
 fn settle_one<'s>(
     begun: Begun<'s>,
     observed: Observed,
-    verified: bool,
+    refusal: Option<&str>,
     writer: &mut fastgate_reuse::Writer<'s>,
     memo: &mut Memo,
     run: &str,
     store: &fastgate_passes::Store,
 ) -> Note {
-    let (comparison, prediction) = compare(&begun.prediction, &observed.verdict, verified);
+    let (comparison, prediction) = compare(&begun.prediction, &observed.verdict, refusal.is_none());
     let disagreed = begun.sampled
         && comparison == "disagreed"
         && !matches!(observed.verdict, Fresh::Incomplete);
@@ -156,7 +156,7 @@ fn settle_one<'s>(
                 &begun.facts,
                 run,
                 begun.started_ms,
-                verified,
+                refusal,
                 comparison,
             );
             let prepared = attempt
@@ -237,15 +237,12 @@ fn outcome<'a>(
     facts: &'a fastgate_tree::Facts,
     run: &'a str,
     started_ms: u64,
-    verified: bool,
+    refusal: Option<&str>,
     comparison: &str,
 ) -> (Outcome<'a>, (&'static str, String)) {
     let partial = |tree, why| (Outcome::Partial, (tree, why));
-    if !verified {
-        return partial(
-            "not-stored",
-            "the native publication checks did not pass".into(),
-        );
+    if let Some(why) = refusal {
+        return partial("not-stored", why.into());
     }
     let walk = match &observed.walk {
         Ok(walk) => walk.as_ref(),
@@ -313,7 +310,7 @@ fn describe(disposition: Disposition, partial: (&'static str, String)) -> (&'sta
 
 pub(super) fn finish(
     mut run: Writer<'_>,
-    verified: bool,
+    refusal: Option<&str>,
     cache: &mut cache::Cache<'_>,
     redactor: &Redactor,
     active: bool,
@@ -323,7 +320,7 @@ pub(super) fn finish(
         .into_iter()
         .map(|unit| {
             unit.settle(
-                verified,
+                refusal,
                 &mut run.writer,
                 &mut run.memo,
                 &run.run,

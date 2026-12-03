@@ -151,30 +151,62 @@ fn settle(
     repo: &Repo,
     cache_paths: &std::collections::BTreeMap<String, fastgate_lint::run::CacheWatch>,
 ) -> Result<(Vec<Diagnostic>, bool), Failure> {
-    if receipt.fifo == fifo::FifoProof::Opened {
-        return Err(probe::drift("a native checker opened a FIFO"));
-    }
     if receipt.live.is_empty() && receipt.cache.is_empty() {
         return Ok((Vec::new(), false));
     }
-    let has_fifo = receipt.live.publication_has_fifo().map_err(|why| {
-        probe::drift(format!(
-            "the native inputs could not be verified at publication. {why}"
-        ))
-    })?;
     let records = std::mem::take(&mut receipt.cache);
+    let reused = records
+        .iter()
+        .any(|record| matches!(record, cache::Pending::Hit(_)));
+    let has_fifo = match receipt.live.publication_has_fifo() {
+        Ok(has_fifo) => has_fifo,
+        Err(why) if reused || input_changed(&why) => return Err(probe::drift(scan_refusal(&why))),
+        Err(why) => return Ok((vec![publication_warning(loaded, &scan_refusal(&why))], true)),
+    };
+    if receipt.fifo == fifo::FifoProof::Opened {
+        let why = "a native checker opened a FIFO";
+        if reused {
+            return Err(probe::drift(why));
+        }
+        return Ok((vec![publication_warning(loaded, why)], true));
+    }
     if has_fifo {
-        if records
-            .iter()
-            .any(|record| matches!(record, cache::Pending::Hit(_)))
-        {
+        if reused {
             return Err(probe::drift(
                 "a FIFO was found after legacy reuse chose a verdict",
             ));
         }
         return Ok((Vec::new(), true));
     }
-    Ok((cache::finish(records, loaded, repo, cache_paths)?, false))
+    match cache::finish(records, loaded, repo, cache_paths) {
+        Ok(warnings) => Ok((warnings, false)),
+        Err(failure) if reused => Err(failure),
+        Err(failure) => Ok((
+            failure
+                .0
+                .iter()
+                .map(|why| publication_warning(loaded, &why.cause))
+                .collect(),
+            true,
+        )),
+    }
+}
+
+fn input_changed(why: &std::io::Error) -> bool {
+    why.kind() == std::io::ErrorKind::InvalidData
+}
+
+fn scan_refusal(why: &std::io::Error) -> String {
+    if why.kind() == std::io::ErrorKind::PermissionDenied {
+        format!("scan refused: permission denied at {why}")
+    } else {
+        format!("scan refused: {why}")
+    }
+}
+
+fn publication_warning(loaded: &Loaded, why: &str) -> Diagnostic {
+    let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+    Diagnostic::warning(&fastgate_diag::codes::home::HOME_IO, redactor.apply(why))
 }
 
 fn load_pick(

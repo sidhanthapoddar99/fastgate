@@ -106,10 +106,7 @@ pub(in crate::commands::native_check) fn check(
         },
         ..recipe_ctx
     };
-    observed
-        .receipts
-        .start_scan(&loaded.root, threads)
-        .map_err(|_| probe::drift("the native input scan could not be started"))?;
+    let scan_start = observed.receipts.start_scan(&loaded.root, threads).err();
     let mut cache = cache::Cache::new(
         loaded,
         observed,
@@ -136,7 +133,7 @@ pub(in crate::commands::native_check) fn check(
         lookup,
         |fifo| {
             confirm()?;
-            recorded_publication(observed, fifo)
+            recorded_publication(observed, fifo, scan_start.as_ref())
         },
     )?;
     observed.cache_records.replace(cache.batch.records);
@@ -151,21 +148,33 @@ pub(in crate::commands::native_check) fn check(
         &cache.batch.notes,
     )
     .diagnostics(warnings)
+    .diagnostics(
+        scan_start
+            .iter()
+            .map(|why| super::super::publication_warning(loaded, &super::super::scan_refusal(why))),
+    )
     .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
     Ok(lease_report(report, lease))
 }
 
-fn recorded_publication(observed: &Observation, fifo: FifoProof) -> Result<(), Failure> {
-    let has_fifo = observed
-        .receipts
-        .publication_has_fifo()
-        .map_err(|why| probe::drift(why.to_string()))?;
-    match (fifo, has_fifo) {
-        (FifoProof::Opened, _) => Err(probe::drift("a native checker opened a FIFO")),
-        (FifoProof::Unproven, true) => Err(probe::drift(
-            "a native input root contains a FIFO without an open proof",
+fn recorded_publication(
+    observed: &Observation,
+    fifo: FifoProof,
+    scan_start: Option<&std::io::Error>,
+) -> Result<Option<String>, Failure> {
+    use super::super::{input_changed, scan_refusal};
+
+    if let Some(why) = scan_start {
+        return Ok(Some(scan_refusal(why)));
+    }
+    match observed.receipts.publication_has_fifo() {
+        Err(why) if input_changed(&why) => Err(probe::drift(scan_refusal(&why))),
+        Err(why) => Ok(Some(scan_refusal(&why))),
+        Ok(_) if fifo == FifoProof::Opened => Ok(Some("a native checker opened a FIFO".into())),
+        Ok(true) if fifo == FifoProof::Unproven => Ok(Some(
+            "a native input root contains a FIFO without an open proof".into(),
         )),
-        _ => Ok(()),
+        Ok(_) => Ok(None),
     }
 }
 

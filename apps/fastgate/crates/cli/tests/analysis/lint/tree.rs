@@ -478,3 +478,44 @@ fn an_unopened_fifo_does_not_block_a_proved_native_pass() {
     let repeat = lint(&sample, 0);
     assert_eq!(note(&repeat)["decision"], "hit", "{repeat}");
 }
+
+#[test]
+fn an_unreadable_publication_folder_keeps_the_checkers_verdict() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = configured_sample(true);
+    fx_shadow::enable_reuse(&sample);
+    let root = sample.dir.path();
+    let blocked = root.join("unreadable-publication");
+    fs::create_dir(&blocked).unwrap();
+    let directory = fs::File::open(&blocked).unwrap();
+    let original = directory.metadata().unwrap().permissions();
+
+    for (source, exit, status) in [("clean\n", 0, "passed"), ("bad\n", 1, "failed")] {
+        fs::write(root.join(SOURCES[1]), source).unwrap();
+        directory
+            .set_permissions(fs::Permissions::from_mode(0o300))
+            .unwrap();
+        let (doc, output) = sample.json_with_closed_inheritance(
+            &["lint", "python"],
+            &[
+                ("PATH", "/usr/bin:/bin"),
+                ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+            ],
+        );
+        directory.set_permissions(original.clone()).unwrap();
+
+        assert_eq!(code(&output), exit, "{doc}");
+        assert_eq!(doc["units"][0]["status"], status, "{doc}");
+        let why = note(&doc)["why"].as_str().unwrap();
+        assert!(
+            why.contains("scan refused") && why.contains("permission"),
+            "{doc}"
+        );
+        assert!(why.contains("unreadable-publication"), "{doc}");
+        assert!(
+            store(&sample).unwrap().segments().unwrap().is_empty(),
+            "{doc}"
+        );
+    }
+}

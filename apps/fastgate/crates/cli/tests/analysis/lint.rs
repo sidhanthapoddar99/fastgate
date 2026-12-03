@@ -902,7 +902,7 @@ exec sh "$@"
 }
 
 #[test]
-fn a_stably_unreadable_regular_file_or_link_target_refuses_publication() {
+fn a_stably_unreadable_scan_leaf_preserves_the_lint_verdict() {
     use std::os::unix::fs::PermissionsExt;
 
     for linked in [false, true] {
@@ -921,11 +921,12 @@ fn a_stably_unreadable_regular_file_or_link_target_refuses_publication() {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
         fs::write(root.join("app/a.py"), "edited\n").unwrap();
         let (doc, out) = sample.json(&["lint", "python"]);
-        assert_eq!(code(&out), 3, "{doc}");
+        assert_eq!(code(&out), 1, "{doc}");
+        assert_eq!(doc["units"][0]["status"], "failed", "{doc}");
         assert!(
-            doc.to_string()
-                .contains("mode denies the worker read access"),
+            doc.to_string().contains("scan refused: permission denied"),
             "{doc}"
         );
+        assert!(doc.to_string().contains(target.to_str().unwrap()), "{doc}");
     }
 }
