@@ -3,6 +3,7 @@
 use super::{
     Lane,
     capture::{self, Captured},
+    check_hook,
     plan::{Inputs, Mode},
     report::{Report, Row, Status},
 };
@@ -302,7 +303,11 @@ impl Work<'_, '_> {
         {
             return Err(fault("the gate config changed while the ladder ran"));
         }
-        Ok(check::gate(&current, &self.inputs.repo.tracked()?))
+        let outcome = check::gate(&current, &self.inputs.repo.tracked()?);
+        if outcome.exit_code(true) != 0 {
+            return Ok(outcome);
+        }
+        check_hook::run(outcome, &current, self.lease, self.mode, self.inputs.base())
     }
 
     fn native(&self, kind: Kind, bypass: Option<&'static str>) -> Result<Outcome, Failure> {

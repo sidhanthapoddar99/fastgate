@@ -43,6 +43,11 @@ pub struct ProjectFile {
     /// its worktrees. Without it, a project may use the whole budget.
     #[serde(default)]
     pub share: ShareSection,
+    /// Optional command, run from the project root in the final gate rung after
+    /// fastgate's own check. The command runs even when the diff selects no work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub gate_check: Option<Sourced<Vec<String>>>,
     /// Ownership rules, tried in order: a changed path takes the owner of the first rule whose
     /// `paths` match it and whose `except` does not. A path no rule matches runs every default
     /// target. Each target's `owns` adds a rule after all of these.
@@ -83,6 +88,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "log",
     "external",
     "share",
+    "gate-check",
     "rule",
     "group",
     "target",

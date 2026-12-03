@@ -13,6 +13,16 @@ targets. A failed rung stops the ladder. A rung that could not run leaves the
 ladder incomplete and allows later checks to run. Use `--rerun` to bypass test
 and typecheck verdict reuse, or `--json` for the result of each rung.
 
+Set `gate-check = ["./scripts/check-project"]` at the top level of
+`fastgate.toml` to add repository-specific checks to the final rung. Fastgate
+runs the command from the project root in the suite lease, after its own
+configuration checks pass, even when no changes select earlier rungs. The
+command receives `FASTGATE_GATE_MODE` and `FASTGATE_GATE_BASE`. The base is
+the resolved commit for `changed` or `delta` and is empty for `all`.
+Exit 0 passes, 3 reports that the check could not run, and other nonzero
+statuses fail the check (130 reports interruption). Each gate runs the hook
+fresh.
+
 ## Languages and tools
 
 - Rust targets use fastgate's runner by default and can also use `cargo test`.

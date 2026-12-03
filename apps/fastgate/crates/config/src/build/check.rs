@@ -33,6 +33,11 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "project" => check_fields::<ProjectSection>(node, name, &sink),
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
+            "gate-check" => {
+                if let Some(argv) = read::<Sourced<Vec<String>>>(node, name, &sink) {
+                    faults.extend(command_fault(&argv));
+                }
+            }
             "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),
             "cache" => {
                 check_fields::<CacheSection>(node, name, &sink);

@@ -73,6 +73,14 @@
       "description": "The most of fastgate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
       "default": {}
     },
+    "gate-check": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Optional command, run from the project root in the final gate rung after\nfastgate's own check. The command runs even when the diff selects no work.",
+      "minItems": 1
+    },
     "rule": {
       "type": "array",
       "items": {

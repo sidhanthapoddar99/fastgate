@@ -1,6 +1,7 @@
 //! Run the project's native checks and test suite in their queue lanes.
 
 mod capture;
+mod check_hook;
 mod plan;
 mod report;
 mod supervisor;
