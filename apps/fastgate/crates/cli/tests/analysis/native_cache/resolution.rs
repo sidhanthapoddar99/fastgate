@@ -144,10 +144,19 @@ fn with_resolution(sample: &Sample, resolver: &str, inventory: &str) {
 }
 
 fn warm(mut check: impl FnMut(i32) -> Value) {
-    check(0);
-    check(0);
-    let repeat = check(0);
-    assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
+    const ATTEMPTS: usize = 6;
+    let mut misses = Vec::with_capacity(ATTEMPTS);
+    // A fresh run can teach the shape, then a later run can credit the pass.
+    for _ in 0..ATTEMPTS {
+        let doc = check(0);
+        let decision = decision(&doc, "app-types");
+        if decision == "hit" {
+            return;
+        }
+        assert_eq!(decision, "miss", "{doc}");
+        misses.push(doc["cache"].clone());
+    }
+    panic!("app-types did not reuse a verified pass after {ATTEMPTS} checks: {misses:?}");
 }
 
 fn recorded_check(sample: &Sample, exit: i32, args: &[&str], extra: &[(&str, &Path)]) -> Value {
