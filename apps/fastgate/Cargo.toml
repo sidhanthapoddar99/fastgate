@@ -25,7 +25,7 @@ members = [
 # the raise at each landing recompiles one crate and leaves the other programs' builds and their
 # cached results alone. Code that reports the product's version reads it in the binary crate.
 [workspace.package]
-version = "0.1.122"
+version = "0.1.123"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
