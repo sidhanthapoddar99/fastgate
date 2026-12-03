@@ -42,7 +42,7 @@ use crate::bounded_io::MonotonicDeadline;
 use crate::history::Measured;
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
-use crate::scope::{self, Slice, SliceOwnership};
+use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_process::client::RunError;
@@ -173,6 +173,7 @@ struct LaunchBinding<'a> {
     job_input: Option<&'a str>,
     lane_gate: Option<&'a mut LaneGate<'a>>,
     interrupt: Option<&'a Interrupt>,
+    memory_high: MemoryHigh,
 }
 
 fn bind_lane_scope(
@@ -264,13 +265,46 @@ impl Lease {
         interrupt: &Interrupt,
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
+        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Unlimited)
+    }
+
+    /// Start a native gate lane with a high watermark below its verified hard memory limit.
+    pub fn launch_gate_observed(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        interrupt: &Interrupt,
+        setup: impl FnOnce(&mut Command),
+    ) -> fastgate_diag::Result<Launch> {
+        if !self.has_owned_scope() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "a gate lane requires its own systemd scope",
+            )
+            .into());
+        }
+        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Gate)
+    }
+
+    fn launch_observed_with(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        interrupt: &Interrupt,
+        setup: impl FnOnce(&mut Command),
+        memory_high: MemoryHigh,
+    ) -> fastgate_diag::Result<Launch> {
         self.launch_configured(
             argv,
             wait,
             setup,
-            Slice::create,
+            |slice, ack, bytes, weight| match memory_high {
+                MemoryHigh::Unlimited => slice.create(ack, bytes, weight),
+                MemoryHigh::Gate => slice.create_gate(ack, bytes, weight),
+            },
             LaunchBinding {
                 interrupt: Some(interrupt),
+                memory_high,
                 ..LaunchBinding::default()
             },
         )
@@ -362,6 +396,7 @@ impl Lease {
             job_input,
             lane_gate,
             interrupt,
+            memory_high,
         } = binding;
         let interrupted = || interrupt.is_some_and(Interrupt::requested);
         let registration = self.record().ticket.registration();
@@ -470,7 +505,7 @@ impl Lease {
             cap,
             &ack,
             argv,
-            startup,
+            (startup, memory_high),
             foreground.as_ref(),
         )?;
         setup(&mut cmd);
@@ -676,7 +711,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        startup: StartTimers,
+        (startup, memory_high): (StartTimers, MemoryHigh),
         foreground: Option<&handoff::Foreground>,
     ) -> fastgate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
@@ -693,6 +728,9 @@ impl Lease {
             self.record().ticket.registration(),
             startup,
         );
+        if memory_high == MemoryHigh::Gate {
+            tail.insert(0, launcher::GATE_MEMORY_HIGH.into());
+        }
         if let Some(foreground) = foreground {
             tail.splice(
                 ..0,

@@ -7,6 +7,8 @@ source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
+source "$CTL_ROOT/scripts/gate/_schedule.sh"
+source "$CTL_ROOT/scripts/gate/_batch.sh"
 
 usage() { print_help "test" "Run test suites across the apps." \
   "test [$(gate_target_names test)]… [-h]" \
@@ -97,35 +99,105 @@ rc=0 ran=0 empty=() not_run=()
 # warning, so keep the names. cargo test and go test pass an empty suite on their own.
 has_tests() { [[ -n $(find "$1" -path '*/node_modules' -prune -o -path '*/e2e' -prune -o -path '*/.venv' -prune -o \( -name 'test_*.py' -o -name '*_test.py' -o -name '*.test.*' -o -name '*.spec.*' \) -print -quit 2>/dev/null) ]]; }
 no_tests_yet() { warn "$1: no test file yet — nothing ran here"; empty+=("$1"); }
-# run_worker <name> <dir> — a row marked `worker` runs scripts/test/<name>.sh, the one implementation
-# `ctl <name>` runs too. Exit 3 means it could not run: named, and never counted as a pass.
-run_worker() {
-  local code=0
-  step "$2 (scripts/test/$1.sh)"
-  bash "$CTL_ROOT/scripts/test/$1.sh" || code=$?
-  case $code in
-    0) ran=$(( ran + 1 )) ;;
-    3) not_run+=("$1") ;;
-    *) rc=1 ;;
-  esac
-}
-for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
-  read -r name dir ecosystem <<< "$row"
-  if gate_target_marked "$name" worker; then run_worker "$name" "$dir"; continue; fi
+# Execute the same suite in serial and parallel plans. Worker rows preserve
+# their documented status 3, and the native Rust runner can also be unjudged.
+run_test_row() {
+  local name dir ecosystem
+  read -r name dir ecosystem <<< "$1"
+  if gate_target_marked "$name" worker; then
+    step "$dir (scripts/test/$name.sh)"
+    if [[ -n ${FG_GATE_THREADS:-} && -n ${FG_GATE_MEMORY:-} ]]; then
+      FG_CTL_WORKER_THREADS=$FG_GATE_THREADS FG_CTL_WORKER_MEMORY=$FG_GATE_MEMORY \
+        bash "$CTL_ROOT/scripts/test/$name.sh"
+    else bash "$CTL_ROOT/scripts/test/$name.sh"; fi
+    return
+  fi
+  need_database "$name"
   case "$ecosystem" in
-    python) step "$dir (pytest)";      has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
-            set_pytest_args "$name"
-            ( require_tools uv && cd "$dir" && with_suite_env uv run pytest ${pytest_args[@]+"${pytest_args[@]}"} ) || rc=1 ;;
-    rust)   step "$dir (Rust tests)";  need_database "$name"; ( require_tools cargo && cd "$dir" && with_suite_env fg_gate_rust_test "$name" ) || rc=1 ;;
-    bun)    step "$dir (bun run test)"; has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
-            ( require_tools bun && cd "$dir" && with_suite_env bun run test ) || rc=1 ;;
-    # -race always: a data race is cheapest to find here. It needs cgo, so a machine without a
-    # C compiler fails by name instead of skipping the race detector quietly.
-    go)     step "$dir (go test -race)"; need_database "$name"; ( require_tools go && cd "$dir" && with_suite_env go test -race ./... ) || rc=1 ;;
+    python) step "$dir (pytest)"; set_pytest_args "$name"
+            ( require_tools uv && cd "$dir" && with_suite_env uv run pytest ${pytest_args[@]+"${pytest_args[@]}"} ) ;;
+    rust)   step "$dir (Rust tests)"
+            ( require_tools cargo && cd "$dir" && with_suite_env fg_gate_rust_test "$name" ) ;;
+    bun)    step "$dir (bun run test)"
+            ( require_tools bun && cd "$dir" && with_suite_env bun run test ) ;;
+    # The race detector requires cgo and a working C compiler.
+    go)     step "$dir (go test -race)"
+            ( require_tools go && cd "$dir" && with_suite_env go test -race ./... ) ;;
     *)      die "scripts/gate/_targets.sh gives $name the ecosystem '$ecosystem'; ctl test knows python, rust, bun and go" ;;
   esac
-  ran=$(( ran + 1 ))
-done
+}
+
+suite_result() {
+  local name=$1 code=$2 took=$3
+  case $code in
+    0) ok "test $name green — ${took}s"; ran=$(( ran + 1 )) ;;
+    3) err "test $name could NOT RUN — ${took}s"; not_run+=("$name") ;;
+    *) err "test $name is RED (exit $code) — ${took}s"; rc=1 ;;
+  esac
+}
+
+run_serial_suites() {
+  local row name dir ecosystem code started
+  for row in "${GATE_SELECTED[@]}"; do
+    read -r name dir ecosystem <<< "$row"
+    if ! gate_target_marked "$name" worker && [[ $ecosystem == python || $ecosystem == bun ]] &&
+       ! has_tests "$dir"; then
+      no_tests_yet "$dir"
+      continue
+    fi
+    code=0 started=$SECONDS
+    run_test_row "$row" || code=$?
+    suite_result "$name" "$code" "$(( SECONDS - started ))"
+  done
+}
+
+plan_parallel_suites() {
+  local row name rust=0 parity=0 wrapper=0
+  for row in "${GATE_SELECTED[@]}"; do
+    read -r name _ <<< "$row"
+    gate_target_needs_db "$name" && return 1
+    case "$name" in
+      fastgate) rust=1 ;;
+      parity) parity=1 ;;
+      gate-queue) wrapper=1 ;;
+      *) return 1 ;;
+    esac
+  done
+  (( rust )) && fg_gate_suite_plan "$parity" "$wrapper"
+}
+
+run_suite_in_lane() {
+  fg_gate_narrow_worker || fg_queue_unavailable "the test worker's budget exceeds its grant"
+  run_test_row "$1"
+}
+
+run_parallel_suites() {
+  local row name threads memory
+  fg_batch_open || die "cannot create test worker logs"
+  for row in "${GATE_SELECTED[@]}"; do
+    read -r name _ <<< "$row"
+    case $name in
+      fastgate) threads=$RUST_LANE_THREADS memory=$RUST_LANE_MEMORY ;;
+      parity) threads=$PARITY_LANE_THREADS memory=$PARITY_LANE_MEMORY ;;
+      gate-queue) threads=1 memory=$WRAPPER_LANE_MEMORY ;;
+    esac
+    say "· test $name: $threads worker slot(s), $memory MiB planned"
+    FG_CTL_WORKER_THREADS=$threads FG_CTL_WORKER_MEMORY=$memory \
+      fg_batch_start "$name" run_suite_in_lane "$row"
+  done
+  for row in "${GATE_SELECTED[@]}"; do
+    read -r name _ <<< "$row"
+    fg_batch_collect "$name"
+    suite_result "$name" "$FG_BATCH_RC" "$FG_BATCH_TOOK"
+  done
+}
+
+if [[ -z ${FG_GATE_THREADS:-} ]]; then fg_gate_limits || die "cannot read the test worker's resource budget"; fi
+if [[ $FG_GATE_ROUTE == queued ]] && plan_parallel_suites; then
+  run_parallel_suites
+else
+  run_serial_suites
+fi
 # The closing line says what ran. "tests passed" is printed only when a suite executed; an empty
 # run says so in its own words, because a green line over nothing is how a gate stops being read.
 # A suite that could not run makes the whole run exit 3, so no caller can read it as a pass.

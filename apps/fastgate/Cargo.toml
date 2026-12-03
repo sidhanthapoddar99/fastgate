@@ -44,6 +44,7 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+cognitive_complexity = "deny"
 
 # One entry per dependency a crate needs, pinned here and taken with `<name>.workspace = true`.
 [workspace.dependencies]
@@ -52,7 +53,6 @@ clap = "4.6.10"
 fastgate-answer = { path = "crates/answer" }
 fastgate-cache = { path = "crates/cache" }
 fastgate-config = { path = "crates/config" }
-fastgate-cut = { path = "crates/cut" }
 fastgate-db = { path = "crates/db" }
 fastgate-diag = { path = "crates/diag" }
 fastgate-findings = { path = "crates/findings" }

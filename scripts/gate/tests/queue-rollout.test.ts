@@ -99,7 +99,7 @@ test("a refused queued gate cannot cache the green ladder it ran", () => withFix
   for (const rung of ["lint", "typecheck", "test", "check"]) {
     await writeFile(join(hooks, rung + ".sh"), `printf '%s\\n' ${rung} >> "$FG_FIXTURE/ran"\n`);
   }
-  await appendFile(join(hooks, "_queue.sh"), "\nfg_queue_verify_inner() { :; }\n");
+  await appendFile(join(hooks, "_queue.sh"), "\nfg_queue_verify_inner() { :; }\nfg_gate_memory_high() { :; }\n");
   await writeFile(join(hooks, "queue-enter.sh"), [
     'export FG_CTL_QUEUE_SESSION="$1"',
     ': > "$1/payload-start"',
@@ -130,6 +130,53 @@ test("a refused queued gate cannot cache the green ladder it ran", () => withFix
   const reuse = await outcome(spawn(fixture, [join(repo, "ctl"), "gate", "--all"], "", repo));
   expect(reuse.out).toContain("already green on this tree");
 }), 20_000);
+
+test("parallel rungs keep separate verdicts and exact Clippy coverage", () => withFixture(async (fixture) => {
+  const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
+  const hooks = join(repo, "scripts", "gate");
+  await Promise.all(["apps/fastgate", "tools/parity"].map(dir => mkdir(join(repo, dir), { recursive: true })));
+  await appendFile(join(hooks, "_queue.sh"), `
+fg_queue_verify_inner() { export FASTGATE_LEASE_THREADS=8 RUST_TEST_THREADS=8 TEST_MEMORY=16G; }
+fg_gate_memory_high() { :; }
+test_allowed_cores() { echo 0-7; }
+`);
+  await writeFile(join(hooks, "queue-enter.sh"), [
+    'export FG_CTL_QUEUE_SESSION="$1"',
+    ': > "$1/payload-start"',
+    'shift 7',
+    'exec "$@"',
+  ].join("\n") + "\n");
+  const fifo = (name: string) => join(fixture.home, name);
+  await outcome(spawn(fixture, ["mkfifo", fifo("test-started"), fifo("check-started")]));
+  await writeFile(join(hooks, "lint.sh"), [
+    'set -eu',
+    'read -r ready < "$FG_FIXTURE/test-started"',
+    'read -r ready < "$FG_FIXTURE/check-started"',
+    'test "$FG_CTL_WORKER_THREADS" -eq 1',
+    'printf "fastgate\\n" >&3',
+  ].join("\n"));
+  await writeFile(join(hooks, "typecheck.sh"), 'test "$*" = parity && echo "typechecked parity directly"\n');
+  await writeFile(join(hooks, "test.sh"), 'echo ready > "$FG_FIXTURE/test-started"\nexit "$(cat "$FG_FIXTURE/test-code")"\n');
+  await writeFile(join(hooks, "check.sh"), 'echo ready > "$FG_FIXTURE/check-started"\necho "check ran"\n');
+  const gate = () => outcome(spawn(fixture, [
+    "timeout", "10s", "env", "TEST_CPUS=", "TEST_MEMORY=16G", "CTL_MERGE=1", join(repo, "ctl"),
+    "gate-queue", "trial", key, "8", "16384", "--", "./ctl", "gate", "--all",
+  ], "gate-green", repo));
+  const receipts = join(repo, ".git", "ctl-gate-green");
+  for (const code of [1, 3, 0]) {
+    await writeFile(fifo("test-code"), String(code));
+    const result = await gate();
+    expect(result.code, result.err + result.out).toBe(code);
+    expect(result.out).toContain("covered by successful Clippy");
+    expect(result.out).toContain("typechecked parity directly");
+    expect(result.out).toContain("check ran");
+    expect(await readdir(receipts).catch(() => [])).toHaveLength(code === 0 ? 5 : 0);
+  }
+  const repeated = await gate();
+  expect(repeated.code, repeated.err + repeated.out).toBe(0);
+  expect(repeated.out).toContain("check ran");
+  expect(repeated.out).toContain("typechecked parity directly");
+}), 35_000);
 
 async function checkNeverLaunched(fixture: Fixture, code: number) {
   expect(await readdir(join(fixture.state, "pending"))).toEqual([]);

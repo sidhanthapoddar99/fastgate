@@ -260,7 +260,7 @@ fn extra(case: &Case, target: &str, oracle: &Answer, plan: &Plan) -> Extra {
 /// Runs every case through both tools and reports.
 pub fn compare(name: &str, studio: &Studio, compiled: &Compiled, cases: &[Case]) -> Report {
     compare_using(name, studio, compiled, cases, |paths| {
-        oracle::run_cases(&studio.root, paths)
+        oracle::run_cases(&studio.root, paths, 1)
     })
 }
 

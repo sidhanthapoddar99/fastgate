@@ -8,7 +8,8 @@ mod staging;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
 use super::{
-    fault, finish, output_fault, queue_fault, request, reserve_prepare_cache, sample_peaks,
+    fault, finish, fund_gate_worker, output_fault, queue_fault, request, reserve_prepare_cache,
+    sample_peaks,
 };
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
@@ -473,7 +474,7 @@ impl Driver<'_, '_> {
         assignment.record_result = cache.traces();
         assignment.cache_artifacts = cache.collects_artifacts();
         let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
-        super::fund_lone_gate_worker(self.queue, self.work, &mut request)?;
+        fund_gate_worker(self.queue, self.work, &mut request)?;
         let mut prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let queue = self.admission_queue(&request, &mut prepared)?;
@@ -575,14 +576,15 @@ impl Driver<'_, '_> {
             reserve_prepare_cache(&mut request, &work, std::slice::from_ref(&plan.target))?;
         }
         request.ask.threads_max = threads_max;
-        let width = if matches!(
+        let produces = matches!(
             plan.staging.as_deref(),
             Some(crate::frame::worker::StagingJob::Produce { .. })
-        ) {
-            None
-        } else {
-            work.loaded.config.runs[name].kind.command_width()
-        };
+        );
+        let kind = &work.loaded.config.runs[name].kind;
+        if !produces && matches!(kind, RunKind::Nextest(_) | RunKind::CargoTest(_)) {
+            fund_gate_worker(self.queue, &work, &mut request)?;
+        }
+        let width = if produces { None } else { kind.command_width() };
         if let Some(width) = width {
             request.ask.threads_min = width;
             request.ask.threads_max = width;

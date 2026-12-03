@@ -64,14 +64,56 @@ Exit codes
   1   a check failed, or the harness did not build
   3   no Studio checkout or incomplete selection receipt"; }
 
+parity_timed() {
+  local phase=$1 start=$SECONDS status=0
+  shift
+  "$@" || status=$?
+  say "· parity $phase finished in $(( SECONDS - start ))s (exit $status)"
+  return "$status"
+}
+
+parity_nextest() {
+  local workers=$1 config="$parity_status/nextest.toml" status=0
+  # Large tests fan out internally. Reserve their workers in the same schedule as the other tests.
+  export FASTGATE_PARITY_CASE_THREADS=$(( (workers + 2) / 3 ))
+  cat >"$config" <<EOF || return
+[[profile.default.overrides]]
+filter = '''
+  (binary(=parity) & test(=check_1_every_tracked_file_alone))
+    | (binary(=check_parity) & (test(=each_check_rung_selects_the_units_studio_checks) | test(=a_wrong_mapping_is_seen)))
+    | binary(=faults) | binary(=testcode_inventory) | binary(=testcode_shared)
+'''
+threads-required = $FASTGATE_PARITY_CASE_THREADS
+priority = 100
+EOF
+  parity_timed "unit and integration tests" cargo-nextest nextest run --locked \
+    --config-file "$config" --user-config-file none --profile default --ignore-default-filter \
+    --test-threads "$workers" --retries 0 --no-fail-fast --no-tests fail \
+    --no-input-handler --success-output immediate || status=1
+  # Nextest runs the test binaries. Cargo still owns the rustdoc pass.
+  parity_timed "doctests" cargo test --locked --doc -- --nocapture || status=1
+  return "$status"
+}
+
 FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
+native=0
+if [[ ${1:-} == --gate-payload ]]; then
+  (( $# == 1 )) || die "the native parity payload takes no arguments"
+  native=1
+  shift
+fi
 filter=()
 while (( $# )); do case "$1" in
   -*) die "unknown flag $1 (see ctl parity -h)" ;;
   *)  (( ${#filter[@]} == 0 )) || die "give one filter at most"; filter=("$1") ;;
 esac; shift; done
-fg_gate_worker parity "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+if (( native )); then
+  source "$CTL_ROOT/scripts/gate/_queue-native.sh"
+  fg_gate_payload
+else
+  fg_gate_worker parity "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+fi
 if [[ -z ${FASTGATE_PARITY_STUDIO:-} ]]; then
   warn "skipped: no Studio checkout — set FASTGATE_PARITY_STUDIO in .env (see .env.template); nothing was compared"
   exit 3
@@ -80,24 +122,47 @@ fi
   || die "FASTGATE_PARITY_STUDIO is $FASTGATE_PARITY_STUDIO, which is no Studio checkout with a fastgate.toml"
 export FASTGATE_PARITY_STUDIO
 require_tools cargo bash git perl
+workers=${RUST_TEST_THREADS:-$(test_core_count "$(test_allowed_cores)")}
+[[ $workers =~ ^[1-9][0-9]{0,4}$ ]] || die "parity needs a positive test worker count"
+[[ $FG_GATE_ROUTE != legacy ]] || workers=1
+unset FASTGATE_PARITY_CAPTURE_SLICE
+if [[ $FG_GATE_ROUTE == queued ]]; then
+  if (( native )); then slice=$FG_GATE_PAYLOAD_SLICE
+  else
+    group=$(fg_queue_cgroup) || fg_queue_unavailable "parity could not read its verified scope"
+    slice=${group%/*}
+  fi
+  export FASTGATE_PARITY_CAPTURE_SLICE="/sys/fs/cgroup$slice"
+fi
+mkdir -p -- tools/parity/target
+parity_status=$(mktemp -d "$CTL_ROOT/tools/parity/target/parity-worker.XXXXXXXX")
+trap 'rm -f -- "$parity_status/"{incomplete,list-errors,nextest.toml}; rmdir -- "$parity_status"' EXIT
+export FASTGATE_PARITY_INCOMPLETE="$parity_status/incomplete"
+
+cd tools/parity
 if (( ${#filter[@]} )); then
   # A filter that matches no test would pass after running nothing, so it is resolved first.
-  errors=$(mktemp)
-  listed=$(cd tools/parity && cargo test --locked -q -- --list --format terse 2>"$errors") \
-    || { cat "$errors" >&2; rm -f "$errors"; die "the parity tests could not be listed: the build failed (above)"; }
-  rm -f "$errors"
+  errors="$parity_status/list-errors"
+  listed=$(cargo test --locked -q -- --list --format terse 2>"$errors") \
+    || { cat "$errors" >&2; die "the parity tests could not be listed: the build failed (above)"; }
   matched=$(sed -n 's/: test$//p' <<<"$listed" | grep -F -- "${filter[0]}" || true)
   [[ -n $matched ]] || die "no parity test matches '${filter[0]}' (see ctl parity -h)"
   say "runs:"; sed 's/^/  /' <<<"$matched"
 fi
-parity_status=$(mktemp -d)
-trap 'rm -f -- "$parity_status/incomplete"; rmdir -- "$parity_status"' EXIT
-export FASTGATE_PARITY_INCOMPLETE="$parity_status/incomplete"
-step "tools/parity (cargo test)"
 # --locked: a lock that disagrees with the crates it names fails here instead of being rewritten in
 # the checkout; scripts/release/versions.sh refreshes it with every raised version.
-( cd tools/parity && cargo test --locked ${filter[@]+"${filter[@]}"} -- --nocapture ) || {
-  if [[ -f $FASTGATE_PARITY_INCOMPLETE ]]; then err "Studio oracle selection could not be verified"; exit 3; fi
-  err "parity failed"; exit 1
-}
+status=0
+if (( ${#filter[@]} == 0 && workers > 1 )) && command -v cargo-nextest >/dev/null; then
+  step "tools/parity (nextest, $workers test workers)"
+  parity_nextest "$workers" || status=$?
+else
+  if (( ${#filter[@]} == 0 && workers > 1 )); then
+    warn "cargo-nextest unavailable; running the full parity suite with Cargo"
+  fi
+  step "tools/parity (cargo test, $workers test workers)"
+  FASTGATE_PARITY_CASE_THREADS=1 parity_timed "Cargo tests" \
+    cargo test --locked --no-fail-fast "${filter[@]}" -- --nocapture --test-threads "$workers" || status=$?
+fi
+if [[ -f $FASTGATE_PARITY_INCOMPLETE ]]; then err "Studio oracle selection could not be verified"; exit 3; fi
+if (( status != 0 )); then err "parity failed"; exit 1; fi
 ok "parity passed — reports in tools/parity/target/parity/"

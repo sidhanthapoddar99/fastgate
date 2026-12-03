@@ -1,0 +1,97 @@
+gate-check = ["./ctl", "check"]
+
+[defaults]
+fail_fast = false
+rust-runner = "fastgate"
+
+[target.fastgate]
+runner = "rust"
+manifest = "apps/fastgate/Cargo.toml"
+budget = "2m"
+timeout = "15m"
+owns = ["apps/fastgate/**", "skills/fastgate/templates/**"]
+
+[target.parity]
+runner = "command"
+command = ["bash", "scripts/test/parity.sh", "--gate-payload"]
+budget = "5m"
+timeout = "10m"
+owns = ["tools/parity/**"]
+
+[target.gate-queue]
+runner = "command"
+command = ["bash", "scripts/test/gate-queue.sh", "--gate-payload"]
+threads = 1
+budget = "2m"
+
+[target.workspace-format]
+runner = "rustfmt"
+rung = "format"
+root = "apps/fastgate"
+version = "1.11.0-stable"
+paths = ["crates/**/*.rs"]
+follows = ["fastgate"]
+
+[target.parity-format]
+runner = "rustfmt"
+rung = "format"
+root = "tools/parity"
+version = "1.11.0-stable"
+paths = ["src/**/*.rs", "tests/**/*.rs"]
+follows = ["parity"]
+
+[target.workspace-lint]
+runner = "clippy"
+rung = "lint"
+root = "apps/fastgate"
+version = "0.1.100"
+follows = ["fastgate"]
+
+[target.workspace-types]
+runner = "clippy"
+rung = "typecheck"
+root = "apps/fastgate"
+version = "0.1.100"
+follows = ["fastgate"]
+
+[target.parity-lint]
+runner = "clippy"
+rung = "lint"
+root = "tools/parity"
+version = "0.1.100"
+follows = ["parity"]
+
+[target.parity-types]
+runner = "clippy"
+rung = "typecheck"
+root = "tools/parity"
+version = "0.1.100"
+follows = ["parity"]
+
+[[gate-coverage-exempt]]
+paths = ["scripts/gate/tests/**", "apps/fastgate/crates/*/tests/fixtures/**", "tools/parity/tests/fixtures/**"]
+rungs = ["lint", "typecheck"]
+reason = "The existing gate runs these wrapper tests and sample inputs through their owning suites."
+
+[[gate-coverage-exempt]]
+paths = ["vendor/**"]
+rungs = ["lint", "typecheck"]
+reason = "Vendored source stays in upstream format and compiles as a dependency."
+
+[group.gate]
+reaches = ["fastgate", "parity", "gate-queue"]
+
+[group.parity-inputs]
+reaches = ["fastgate", "parity"]
+
+[[rule]]
+paths = ["ctl", "scripts/**", ".cargo/**", ".mise.toml", ".env.template", ".gitignore", "data/.gitignore", "logs/.gitignore", "fastgate.toml", "vendor/**"]
+owner = "gate"
+
+[[rule]]
+paths = ["apps/fastgate/Cargo.toml", "apps/fastgate/Cargo.lock", "apps/fastgate/rust-toolchain.toml", "apps/fastgate/schemas/**", "apps/fastgate/crates/*/Cargo.toml", "apps/fastgate/crates/{config,diag,findings,git,home,lint,observe,process,select,testcode,tree}/**"]
+owner = "parity-inputs"
+
+[[rule]]
+paths = ["**/*.md", "LICENSE-*"]
+ignore = true

@@ -1,5 +1,6 @@
 //! Studio's own selection, with bounded captures and fresh pipes for each case.
 
+use crate::runtime::capture_session;
 use crate::studio::isolated;
 use fastgate_process::process::capture::{Failed, Output, Session};
 use std::collections::BTreeSet;
@@ -10,6 +11,9 @@ use std::time::Duration;
 
 mod batch;
 mod protocol;
+mod workers;
+
+use workers::parallel_cases;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
@@ -36,7 +40,7 @@ impl Oracle {
     fn new() -> Self {
         Self(
             tempfile::tempdir().expect("a temporary folder"),
-            Session::new(),
+            capture_session(),
         )
     }
 
@@ -136,8 +140,8 @@ fn invoke_cases<T>(
 }
 
 /// Studio's test selection for each case, in order.
-pub fn run_cases(studio: &Path, cases: &[Vec<String>]) -> Vec<Answer> {
-    run_cases_with(studio, None, cases)
+pub fn run_cases(studio: &Path, cases: &[Vec<String>], workers: usize) -> Vec<Answer> {
+    run_tests(studio, None, cases, workers)
 }
 
 /// As [run_cases], sourcing a replacement targets.sh when one is supplied.
@@ -177,46 +181,19 @@ fn run_tests(
     })
 }
 
-fn parallel_cases<T: Send>(
+/// Selects the Studio check units for the requested rung and cases.
+pub fn run_checks(
+    studio: &Path,
+    rung: &str,
     cases: &[Vec<String>],
     workers: usize,
-    run: impl Fn(&[Vec<String>], usize) -> Vec<T> + Sync,
-) -> Vec<T> {
-    if cases.is_empty() {
-        return Vec::new();
-    }
-    if workers <= 1 || cases.len() == 1 {
-        return run(cases, 0);
-    }
-
-    let chunk_size = cases.len().div_ceil(workers);
-    std::thread::scope(|scope| {
-        let threads: Vec<_> = cases
-            .chunks(chunk_size)
-            .enumerate()
-            .map(|(index, chunk)| {
-                let run = &run;
-                scope.spawn(move || run(chunk, index * chunk_size))
-            })
-            .collect();
-        threads
-            .into_iter()
-            .flat_map(|thread| match thread.join() {
-                Ok(answers) => answers,
-                Err(panic) => std::panic::resume_unwind(panic),
-            })
-            .collect()
+) -> Vec<BTreeSet<String>> {
+    let args = ["--checks".as_ref(), studio.as_os_str(), rung.as_ref()];
+    parallel_cases(cases, workers, |chunk, offset| {
+        invoke_cases(&args, chunk, offset, |output, case| {
+            protocol::checks(&output, case)
+        })
     })
-}
-
-/// Selects the Studio check units for the requested rung and cases.
-pub fn run_checks(studio: &Path, rung: &str, cases: &[Vec<String>]) -> Vec<BTreeSet<String>> {
-    invoke_cases(
-        &["--checks".as_ref(), studio.as_os_str(), rung.as_ref()],
-        cases,
-        0,
-        |output, case| protocol::checks(&output, case),
-    )
 }
 
 /// Studio's selection and changed paths in a Git repository.

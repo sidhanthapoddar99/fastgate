@@ -9,6 +9,7 @@ pub mod arms;
 pub mod compare;
 pub mod explained;
 pub mod oracle;
+pub mod runtime;
 pub mod scratch;
 pub mod side;
 pub mod studio;

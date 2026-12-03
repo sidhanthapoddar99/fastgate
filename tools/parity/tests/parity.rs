@@ -3,6 +3,7 @@
 //! extra target without an accepted explanation. Each writes its report to target/parity/<check>.md.
 
 use fastgate_parity::compare::{Case, case, compare, compare_batched};
+use fastgate_parity::runtime::test_threads;
 use fastgate_parity::studio::Studio;
 use fastgate_parity::{arms, oracle, side};
 use std::fs;
@@ -21,7 +22,7 @@ fn check_1_every_tracked_file_alone() {
         "the testbed tracks {} files",
         cases.len()
     );
-    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let workers = test_threads();
     println!("Studio single-file cases: {workers} oracle workers");
     compare_batched("1-every-tracked-file", &studio, &compiled, &cases, workers).assert_passes();
 }
@@ -39,6 +40,7 @@ fn check_2_a_path_per_crossing_arm_that_only_that_arm_decides() {
     let with_arm = oracle::run_cases(
         &studio.root,
         &paths.iter().map(|p| vec![p.clone()]).collect::<Vec<_>>(),
+        1,
     );
     let tmp = tempfile::tempdir().expect("a temporary folder");
     let mut unproven = Vec::new();

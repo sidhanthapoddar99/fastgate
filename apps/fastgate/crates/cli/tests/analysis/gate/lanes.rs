@@ -1,6 +1,6 @@
 use super::{Sample, code, fifo, fixture, guard_off, statuses, with_test_command};
 use crate::common::{LIGHT_JOBS, interrupt};
-use fastgate_queue::{Class, Store, model::Lease, store::Scan};
+use fastgate_queue::{Class, Priority, Store, model::Lease, store::Scan};
 use serde_json::Value;
 use std::{
     fs,
@@ -103,6 +103,58 @@ fn the_gate_takes_one_edit_and_one_suite_grant_and_retires_both() {
     assert_eq!(doc["rungs"][1]["details"]["lease"], edit.as_str());
     assert_eq!(doc["lease"], suite.as_str());
     assert!(store(&sample).scan().unwrap().leases.is_empty());
+}
+
+#[test]
+fn a_landing_caps_both_machine_grants_and_uses_landing_priority() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    park_both_lanes(&sample);
+    let mut command = gate_command(&sample);
+    command
+        .args(["--max-threads", "1", "--max-memory", "384MiB"])
+        .env("CTL_MERGE", "1");
+    let out = interrupt::interrupt_after_inspecting_barrier(
+        &mut command,
+        &root.join(".git/edit.ready"),
+        || {
+            let store = store(&sample);
+            let edit = sole_root(&store.scan().unwrap(), Class::Edit, "gate-edit");
+            assert_landing_cap(&store, &edit);
+            fs::write(root.join(".git/edit.release"), []).unwrap();
+            wait_for(|| root.join(".git/suite.ready").exists(), "suite");
+            let suite = sole_root(&store.scan().unwrap(), Class::Suite, "gate-suite");
+            assert_landing_cap(&store, &suite);
+        },
+    );
+    interrupted(&out);
+    assert!(store(&sample).scan().unwrap().leases.is_empty());
+}
+
+fn assert_landing_cap(store: &Store, lease: &Lease) {
+    let memory = 384 << 20;
+    assert_eq!(lease.ticket.who.priority, Priority::Landing);
+    assert_eq!(lease.ticket.checkout_cap.threads, Some(1));
+    assert_eq!(lease.ticket.checkout_cap.memory, Some(memory));
+    assert_eq!(lease.grant.threads, 1);
+    assert!(lease.grant.memory <= memory);
+    let record = store.launch_record(lease.run()).unwrap().unwrap();
+    let slice = record.slice_dir.expect("the lane owns a slice");
+    let read = |name| -> u64 {
+        fs::read_to_string(slice.join(name))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    let hard = read("memory.max");
+    let high = read("memory.high");
+    assert!((hard * 89 / 100..=hard * 9 / 10).contains(&high));
+    assert_eq!(hard, lease.grant.memory);
+    assert_eq!(read("memory.swap.max"), 0);
 }
 
 /// A `PATH` whose `git` writes each call's arguments as one line of `calls/git.calls`, then runs

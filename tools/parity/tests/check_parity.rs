@@ -17,6 +17,7 @@
 
 use fastgate_diag::Location;
 use fastgate_parity::oracle::{run_cases, run_checks};
+use fastgate_parity::runtime::test_threads;
 use fastgate_parity::side::load;
 use fastgate_parity::studio::Studio;
 use fastgate_select::{
@@ -252,8 +253,9 @@ fn explained(
 /// Each case where the two sides differ beyond the explained extras, with both answers.
 fn differences(base: &Compiled, studio: &Studio, rung: (&str, Rung), map: Mapping) -> Vec<String> {
     let cases = cases(base, &studio.tracked());
-    let oracle = run_checks(&studio.root, rung.0, &cases);
-    let studio_tests = run_cases(&studio.root, &cases);
+    let workers = test_threads();
+    let oracle = run_checks(&studio.root, rung.0, &cases, workers);
+    let studio_tests = run_cases(&studio.root, &cases, workers);
     let compiled = model_with_units(base, &oracle[cases.len() - 1], rung.1, map);
     let mut out = Vec::new();
     for ((case, want), studio_tests) in cases.iter().zip(&oracle).zip(&studio_tests) {

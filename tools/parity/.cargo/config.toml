@@ -1,0 +1,3 @@
+[build]
+# Both packages use the same toolchain and reusable dependency profiles in this slot.
+target-dir = "../../apps/fastgate/target"
