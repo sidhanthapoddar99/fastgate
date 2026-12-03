@@ -71,7 +71,9 @@ fn prepare_ignored_owner(fixture: &Sample, owner: &str) -> std::path::PathBuf {
     rust::append(root.join(".gitignore"), "/generated/\n");
     rust::append(
         root.join("fastgate.toml"),
-        &format!("\n[[rule]]\nowner = '{owner}'\npaths = ['generated/*.txt']\n"),
+        &format!(
+            "\n[cache]\ninclude-ignored = ['generated']\n\n[[rule]]\nowner = '{owner}'\npaths = ['generated/*.txt']\n"
+        ),
     );
     fs::create_dir(root.join("generated")).unwrap();
     let file = root.join("generated/expected.txt");

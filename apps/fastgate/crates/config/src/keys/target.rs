@@ -33,6 +33,12 @@ pub struct TargetDef {
     /// Declare that changed-path selection accounts for the target's complete checkout inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_inputs: Option<CacheInputs>,
+    /// Override the project's Git-ignore policy for this target's declared inputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ignore: Option<Sourced<bool>>,
+    /// Additional checkout-relative folders or globs to read even if Git ignores them.
+    #[serde(default)]
+    pub include_ignored: Vec<Sourced<String>>,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,

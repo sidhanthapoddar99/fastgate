@@ -274,7 +274,11 @@ fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
             diagnostics.extend(loaded.warnings.iter().cloned());
             if matches!(
                 e.key.as_str(),
-                "cache" | "cache.exclude" | "cache.default-excludes"
+                "cache"
+                    | "cache.exclude"
+                    | "cache.default-excludes"
+                    | "cache.git-ignore"
+                    | "cache.include-ignored"
             ) {
                 cache::write_exclusions(&mut text, &loaded.project.cache);
             }

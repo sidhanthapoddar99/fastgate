@@ -11,3 +11,15 @@ binary_id(=fastgate::integration) & (
 )
 '''
 test-group = "parallel-parts-barrier"
+
+# Each of these fixtures admits a 4 GiB parent under the shared suite cap.
+# Run them alone and before other cases can accumulate charges in that scope.
+[[profile.default.overrides]]
+filter = '''
+binary_id(=fastgate::integration) & (
+    test(=analysis::typecheck::four_typechecks_have_room_under_a_four_gib_parent_that_uses_memory)
+    | test(/^analysis::typecheck::width::/)
+)
+'''
+threads-required = "num-test-threads"
+priority = 100

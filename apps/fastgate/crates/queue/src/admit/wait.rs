@@ -25,6 +25,16 @@ impl Wait {
         Self::Yes { poll: Self::POLL }
     }
 
+    pub(super) fn for_fixture(self) -> fastgate_diag::Result<Self> {
+        if self == Self::No {
+            return Ok(self);
+        }
+        Ok(match fixture_cutoff()? {
+            Some(cutoff) => Self::Until(self.deadline().map_or(cutoff, |at| at.min(cutoff))),
+            None => self,
+        })
+    }
+
     pub(super) fn deadline(self) -> Option<Instant> {
         match self {
             Self::Until(at) => Some(at),
@@ -49,6 +59,27 @@ impl Wait {
         }
         Ok(())
     }
+}
+
+/// A fixture bounds admission separately from the execution it is testing.
+pub(super) fn fixture_cutoff() -> fastgate_diag::Result<Option<Instant>> {
+    if !Store::uses_private_fixture() {
+        return Ok(None);
+    }
+    let Some(value) = std::env::var_os("FG_TEST_ADMISSION_TIMEOUT_MS") else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .and_then(|value| value.parse::<std::num::NonZeroU64>().ok())
+        .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms.get())))
+        .map(Some)
+        .ok_or_else(|| {
+            Box::new(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "invalid fixture admission timeout",
+            ))
+        })
 }
 
 /// The same planner handles ordinary runs and jobs. A job carries its frozen wait identity.

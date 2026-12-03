@@ -19,8 +19,8 @@ run_wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 fg_queue_open_state
 
 fg_queue_run() {
-  local label=$1 worktree=$2
-  shift 2
+  local source=$1 label=$2 worktree=$3
+  shift 3
   [[ $1 == -- ]] || fg_queue_unavailable "expected -- followed by a command"
   shift
   (( $# )) || fg_queue_unavailable "the queue job has no command"
@@ -45,19 +45,19 @@ fg_queue_run() {
   fi
   gate_checkout_busy_take "$worktree" "$checkout_lock"
   fg_queue_legacy_fence -s
-  fg_queue_execute "$label" "$worktree" "$memory" "$width" "$build" "$tests" "$test_cache" "$@"
+  fg_queue_execute "$source" "$label" "$worktree" "$memory" "$width" "$build" "$tests" "$test_cache" "$@"
 }
 
 fg_queue_execute() {
-  local label=$1 worktree=$2 memory=$3 width=$4 build=$5 tests=$6 test_cache=$7
-  shift 7
+  local source=$1 label=$2 worktree=$3 memory=$4 width=$5 build=$6 tests=$7 test_cache=$8
+  shift 8
   local staged session id rc=0 interrupted=0 parent=$BASHPID reader=""
   staged=$(mktemp -d "$FG_QUEUE_STATE/ctl-XXXXXXXX") ||
     fg_queue_unavailable "cannot register the queue invocation"
   id=${staged##*/}
   session="$FG_QUEUE_STATE/pending/$id"
-  # Bind cache eligibility to the same pin and checkout lock as this launch.
-  printf '%s\n%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" "$test_cache" > "$staged/request"
+  # Bind the pin and cache eligibility to the same checkout lock as this launch.
+  printf '%s\n%s\n%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" "$test_cache" "$source" > "$staged/request"
   local -a priority=()
   [[ ${CTL_MERGE:-} != 1 ]] || priority=(--landing)
   # Keep the wrapper alive when the foreground process group is interrupted.
@@ -121,7 +121,7 @@ fg_queue_auto() {
       fg_queue_require_accepting
       fg_queue_unavailable "the active pin is unavailable. After checking retirement, use ctl gate-queue legacy"
     fi
-    fg_queue_run "$label" "$worktree" "$@"
+    fg_queue_run active "$label" "$worktree" "$@"
   fi
   fg_queue_require_accepting
   exec {mode_fd}>&-
@@ -139,7 +139,7 @@ fg_queue_trial() {
   shift 2
   fg_queue_admission_take
   fg_queue_profile "$1" "$2" "$3" || fg_queue_unavailable "the trial pin or resource profile is invalid"
-  fg_queue_run "$label" "$worktree" "${@:4}"
+  fg_queue_run trial "$label" "$worktree" "${@:4}"
 }
 
 case "${1:-}" in

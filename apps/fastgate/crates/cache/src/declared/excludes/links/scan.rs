@@ -1,13 +1,22 @@
 //! Walk managed dependency directories using the kernel's directory entry types.
 
-use super::{internal, private, refusal, unreadable};
-use crate::{Unkeyable, declared::excludes::Store};
-use fastgate_observe::probe;
+use super::{
+    dangling, internal, private, refusal,
+    revision::{Revision, StoreRevision, verify_consulted},
+    unreadable,
+};
+use crate::{
+    Unkeyable,
+    declared::excludes::{Store, merge_evidence},
+};
+use fastgate_observe::{
+    ordinary::{InputStamp, declared_live_link},
+    probe,
+};
 use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    fs::Metadata,
     mem::MaybeUninit,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
@@ -20,39 +29,21 @@ const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC)
     .union(OFlags::NOFOLLOW);
 
-#[derive(Debug, Eq, PartialEq)]
-pub(in crate::declared) struct StoreRevision {
-    directory: Revision,
-    alias: Option<Revision>,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-struct Revision {
-    device: u64,
-    inode: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-}
-
-impl From<&Metadata> for Revision {
-    fn from(meta: &Metadata) -> Self {
-        Self {
-            device: meta.dev(),
-            inode: meta.ino(),
-            modified: (meta.mtime(), meta.mtime_nsec()),
-            changed: (meta.ctime(), meta.ctime_nsec()),
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::declared) enum StorePurpose {
+    Key,
+    Discover,
 }
 
 impl StoreRevision {
-    fn read(root: &Path, store: &Path) -> Result<Self, Unkeyable> {
+    fn read(root: &Path, store: &Path, kind: Store) -> Result<Self, Unkeyable> {
         let path = root.join(store);
         let entry = path.symlink_metadata().map_err(|_| unreadable(store))?;
         let (alias, meta) = if entry.is_symlink() {
             (
                 Some(Revision::from(&entry)),
-                path.metadata().map_err(|_| unreadable(store))?,
+                path.metadata()
+                    .map_err(|error| unresolved_link(store, store, kind, &error))?,
             )
         } else {
             (None, entry)
@@ -63,13 +54,14 @@ impl StoreRevision {
         Ok(Self {
             directory: Revision::from(&meta),
             alias,
+            consulted: BTreeMap::new(),
         })
     }
 }
 
 pub(in super::super) struct StoreScan {
     pub revision: StoreRevision,
-    pub links: BTreeSet<PathBuf>,
+    pub links: BTreeMap<PathBuf, InputStamp>,
     pub source_links: BTreeMap<PathBuf, PathBuf>,
     pub interpreters: BTreeSet<PathBuf>,
 }
@@ -79,8 +71,9 @@ pub(in super::super) fn inspect(
     store: &Path,
     kind: Store,
     until: Instant,
+    purpose: StorePurpose,
 ) -> Result<StoreScan, Unkeyable> {
-    let revision = StoreRevision::read(root, store)?;
+    let revision = StoreRevision::read(root, store, kind)?;
     let real = root
         .join(store)
         .canonicalize()
@@ -92,11 +85,12 @@ pub(in super::super) fn inspect(
         real: &real,
         kind,
         until,
+        purpose,
         pending: vec![PathBuf::new()],
         entries_left: MAX_ENTRIES,
         result: StoreScan {
             revision,
-            links: BTreeSet::new(),
+            links: BTreeMap::new(),
             source_links: BTreeMap::new(),
             interpreters: BTreeSet::new(),
         },
@@ -105,16 +99,25 @@ pub(in super::super) fn inspect(
         scan.result
             .source_links
             .insert(store.to_owned(), resolved.to_owned());
+        if purpose == StorePurpose::Key {
+            let stamp =
+                declared_live_link(root, root.join(store), &real).map_err(|_| unreadable(store))?;
+            scan.result
+                .links
+                .insert(store.to_owned(), stamp.relative_to(root));
+        }
     }
     let mut buffer = [MaybeUninit::uninit(); 16 * 1024];
     while let Some(subdir) = scan.pending.pop() {
         scan.directory(&subdir, &mut buffer)?;
     }
-    if StoreRevision::read(root, store)? != scan.result.revision {
+    let now = StoreRevision::read(root, store, kind)?;
+    if now.directory != scan.result.revision.directory || now.alias != scan.result.revision.alias {
         return Err(refusal(&format!(
             "dependency store {store:?} changed while it was scanned"
         )));
     }
+    verify_consulted(&real, &scan.result.revision.consulted)?;
     Ok(scan.result)
 }
 
@@ -124,6 +127,7 @@ struct Scan<'a> {
     real: &'a Path,
     kind: Store,
     until: Instant,
+    purpose: StorePurpose,
     pending: Vec<PathBuf>,
     entries_left: usize,
     result: StoreScan,
@@ -168,25 +172,71 @@ impl Scan<'_> {
     }
 
     fn link(&mut self, link: PathBuf) -> Result<(), Unkeyable> {
-        let resolved = self
-            .root
-            .join(&link)
-            .canonicalize()
+        let checkout_path = self.root.join(&link);
+        let resolution = checkout_path.canonicalize();
+        if self.purpose == StorePurpose::Discover {
+            if let Ok(resolved) = resolution {
+                self.source(&link, &resolved);
+            }
+            return Ok(());
+        }
+        let resolved = match resolution {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let suffix = link.strip_prefix(self.store).expect("a scanned store link");
+                let (stamp, consulted) =
+                    dangling::stamp(self.real, suffix, checkout_path, self.until)
+                        .map_err(|_| unresolved_link(self.store, &link, self.kind, &error))?;
+                merge_evidence(&mut self.result.revision.consulted, consulted)?;
+                self.result.links.insert(link, stamp.relative_to(self.root));
+                return Ok(());
+            }
+            Err(_) => return Err(unreadable(&link)),
+        };
+        if !self.source(&link, &resolved) {
+            if !self.interpreter(&link, &resolved) {
+                return Err(outside(&link));
+            }
+            self.result.interpreters.insert(resolved.clone());
+        }
+        self.record_live(link, checkout_path, &resolved)?;
+        Ok(())
+    }
+
+    fn record_live(
+        &mut self,
+        link: PathBuf,
+        checkout_path: PathBuf,
+        resolved: &Path,
+    ) -> Result<(), Unkeyable> {
+        let relative = link.strip_prefix(self.store).expect("a scanned store link");
+        let meta = checkout_path
+            .symlink_metadata()
             .map_err(|_| unreadable(&link))?;
-        if let Some(target) = internal(self.root, &resolved) {
+        if !meta.is_symlink() {
+            return Err(unreadable(&link));
+        }
+        let stamp = declared_live_link(self.root, checkout_path, resolved)
+            .map_err(|_| unreadable(&link))?;
+        self.result
+            .revision
+            .consulted
+            .insert(relative.to_owned(), Revision::from(&meta));
+        self.result.links.insert(link, stamp.relative_to(self.root));
+        Ok(())
+    }
+
+    fn source(&mut self, link: &Path, resolved: &Path) -> bool {
+        if let Some(target) = internal(self.root, resolved) {
             // The lockfile and this full scan cover paths inside the same managed store.
             if !resolved.starts_with(self.real) {
                 self.result
                     .source_links
-                    .insert(link.clone(), target.to_owned());
+                    .insert(link.to_owned(), target.to_owned());
             }
-        } else if self.interpreter(&link, &resolved) {
-            self.result.interpreters.insert(resolved);
-        } else {
-            return Err(outside(&link));
+            return true;
         }
-        self.result.links.insert(link);
-        Ok(())
+        false
     }
 
     fn interpreter(&self, link: &Path, resolved: &Path) -> bool {
@@ -197,6 +247,19 @@ impl Scan<'_> {
                 .metadata()
                 .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
     }
+}
+
+fn unresolved_link(store: &Path, link: &Path, kind: Store, error: &std::io::Error) -> Unkeyable {
+    if error.kind() != std::io::ErrorKind::NotFound {
+        return unreadable(link);
+    }
+    let install = match kind {
+        Store::JavaScript => "Rerun the package manager's frozen install.",
+        Store::Python => "Recreate the environment from its lockfile.",
+    };
+    refusal(&format!(
+        "dependency store {store:?} has a broken link at {link:?}. {install}"
+    ))
 }
 
 fn python_bin(path: &Path) -> bool {

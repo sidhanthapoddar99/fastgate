@@ -3,6 +3,7 @@
 use crate::load::path;
 use crate::tree::{Node, Value, join_index, join_key};
 use fastgate_diag::{Diagnostic, codes};
+use fastgate_select::{Pattern, matcher::PatternSet};
 use std::path::{Component, Path};
 
 pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
@@ -41,6 +42,36 @@ pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
     if let Some(node) = tree.at(&["cache", "exclude"]) {
         list(node, "cache.exclude", Kind::FolderName, faults);
     }
+    if let Some(node) = tree.at(&["cache", "include-ignored"]) {
+        include_ignored(node, "cache.include-ignored", faults);
+    }
+    for (name, entry) in entries(tree, "target") {
+        if let Some(node) = entry.node.at(&["include-ignored"]) {
+            let key = join_key(&join_key("target", name), "include-ignored");
+            include_ignored(node, &key, faults);
+        }
+    }
+}
+
+fn include_ignored(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
+    let Value::Array(items) = &node.value else {
+        return;
+    };
+    let patterns: Vec<_> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let Value::String(glob) = &item.value else {
+                return None;
+            };
+            let key = join_index(key, item.local_index.unwrap_or(index));
+            Some(Pattern {
+                glob: glob.trim_end_matches('/').into(),
+                source: item.source.location(&key)?,
+            })
+        })
+        .collect();
+    PatternSet::new(&patterns, key, faults);
 }
 
 fn entries<'a>(

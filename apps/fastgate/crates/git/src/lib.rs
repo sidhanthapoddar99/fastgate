@@ -379,6 +379,28 @@ impl Repo {
         Ok(paths)
     }
 
+    /// Ignored untracked entries, with whole ignored directories collapsed to a trailing slash.
+    pub fn ignored_candidates(&self) -> fastgate_diag::Result<Vec<String>> {
+        let args = [
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ];
+        let all = nul_paths(&self.git(&args, &[])?.stdout)?;
+        Ok(all
+            .iter()
+            .filter_map(|path| {
+                let relative = self.relative(path).or_else(|| {
+                    (path.ends_with('/') && self.prefix.starts_with(path)).then_some("/")
+                })?;
+                Some(if relative.is_empty() { "/" } else { relative }.into())
+            })
+            .collect())
+    }
+
     /// Whether Git ignores this literal path under the project root with the current index.
     pub fn ignores(&self, relative: &str) -> fastgate_diag::Result<bool> {
         // The leading ./ keeps a name starting with `:` from becoming pathspec magic.

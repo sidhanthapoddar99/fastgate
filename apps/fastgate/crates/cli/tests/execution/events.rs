@@ -296,14 +296,7 @@ command = ["true"]
 #[test]
 fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
     let sample = crate::queue::sample();
-    let out = sample.run(&["queue", "exec", "--edit", "--json", "--", "true"]);
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    let exec: Value = serde_json::from_slice(&out.stdout).expect("queue receipt");
-    let project = exec["exec"]["project"].as_str().expect("project");
-    assert_eq!(
-        code(&sample.run(&["queue", "hold", "--project", project])),
-        0
-    );
+    let project = hold_fixture_project(&sample);
     let mut child = sample
         .command()
         .args(["run", "--events", "t"])
@@ -314,7 +307,7 @@ fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
     let reader = pipe(&mut child);
     let start = reader.recv_timeout(Duration::from_secs(15));
     let waiting = reader.recv_timeout(Duration::from_secs(15));
-    let released = sample.run(&["queue", "release", "--project", project]);
+    let released = sample.run(&["queue", "release", "--project", &project]);
     let out = child.wait_with_output().expect("the job settled");
     assert_eq!(code(&released), 0, "{}", stdout(&released));
     assert_eq!(code(&out), 0);
@@ -337,6 +330,62 @@ fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
         why["explanation"]["waits"][0]["last"]["reason"]["kind"], "held",
         "{why}"
     );
+}
+
+#[test]
+fn a_held_fixture_reports_admission_timeout_without_executing() {
+    let sample = crate::queue::sample();
+    hold_fixture_project(&sample);
+    fs::write(
+        sample.dir.path().join("fastgate.toml"),
+        "[target.t]\nrunner = 'command'\ncommand = ['touch', 'started']\nbudget = '1s'\ntimeout = '20s'\n",
+    )
+    .unwrap();
+    let exec = [
+        "queue",
+        "exec",
+        "--edit",
+        "--json",
+        "--memory",
+        common::EXEC_FIXTURE_MEMORY,
+        "--",
+        "touch",
+        "started",
+    ];
+    for args in [&["run", "t", "--json"][..], &exec] {
+        let started = std::time::Instant::now();
+        let out = sample.run_env(args, &[(common::ADMISSION_TIMEOUT, "1000")]);
+        let report: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", stdout(&out)));
+        assert_eq!(code(&out), 3, "{report}");
+        assert!(
+            report.to_string().contains("admission deadline expired"),
+            "{report}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10), "{report}");
+    }
+    assert!(!sample.dir.path().join("started").exists());
+}
+
+fn hold_fixture_project(sample: &Sample) -> String {
+    let out = sample.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--json",
+        "--memory",
+        common::EXEC_FIXTURE_MEMORY,
+        "--",
+        "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let exec: Value = serde_json::from_slice(&out.stdout).expect("queue receipt");
+    let project = exec["exec"]["project"].as_str().expect("project");
+    assert_eq!(
+        code(&sample.run(&["queue", "hold", "--project", project])),
+        0
+    );
+    project.to_owned()
 }
 
 #[test]

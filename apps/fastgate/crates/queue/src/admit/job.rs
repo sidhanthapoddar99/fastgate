@@ -1,6 +1,7 @@
 //! The ready-ticket API for coordinators submitting independent jobs.
 
 use super::pending::{Pending, Step};
+use super::wait::fixture_cutoff;
 use super::{Queue, Request, WaitFor, check_ask, job_admission};
 use crate::jobs::lifecycle::{AdmittedJob, Job};
 use crate::jobs::output::JobOutputs;
@@ -182,6 +183,6 @@ impl Queue {
         if self.parent.is_none() && self.enclosing()?.is_some() {
             return Err(job_admission(job, "it needs a verified child allocation"));
         }
-        Ok(deadline)
+        Ok(fixture_cutoff()?.map_or(deadline, |cutoff| deadline.min(cutoff)))
     }
 }

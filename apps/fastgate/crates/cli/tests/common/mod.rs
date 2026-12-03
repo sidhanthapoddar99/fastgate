@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 pub const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
+pub const NATIVE_MEMORY: &str = "FG_TEST_NATIVE_MEMORY_MIB";
+pub const ADMISSION_TIMEOUT: &str = "FG_TEST_ADMISSION_TIMEOUT_MS";
 
 /// Headroom for the launcher and a small payload in tests of unrelated behavior.
 pub const EXEC_FIXTURE_MEMORY: &str = "32MiB";
@@ -209,7 +211,16 @@ fn command(home: &Path) -> Command {
         .env("HOME", home)
         .env("FG_TEST_RUNTIME", scratch_runtime(home))
         .envs(guard_env());
+    fixture_admission(&mut cmd);
     cmd
+}
+
+/// A fixture admits its own tiny workload inside the test process's memory scope.
+fn fixture_admission(command: &mut Command) {
+    command
+        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+        .env(NATIVE_MEMORY, "256")
+        .env(ADMISSION_TIMEOUT, "10000");
 }
 
 /// Scratch survives a change of login within one fixture and is private to that fixture.

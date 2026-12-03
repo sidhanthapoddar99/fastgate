@@ -10,6 +10,9 @@ fn covered_command_working_directories_and_rust_manifests_keep_their_ancestors()
     fs::write(
         root.join("fastgate.toml"),
         r#"
+[cache]
+git-ignore = false
+
 [target.t]
 runner = "command"
 command = ["/bin/true"]

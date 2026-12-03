@@ -185,7 +185,7 @@ fn run_with_late_peer(mode: &str) -> (Sample, Vec<Value>, Value) {
         configure_child(child, 256);
     }
     configure_parent(&parent, &children, mode);
-    let (doc, out) = parent.json(&["run", "outer"]);
+    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
     let children = child_reports(&parent, 2);
     assert_eq!(code(&out), 0, "{doc}\n{children:?}");
     let charged: Value =
@@ -212,7 +212,7 @@ fn an_unreadable_loan_probe_preserves_the_base_width_and_verdict() {
     let child = fixture();
     configure_child(&child, 256);
     configure_parent(&parent, std::slice::from_ref(&child), "loan-refused");
-    let (doc, out) = parent.json(&["run", "outer"]);
+    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
     let mut children = child_reports(&parent, 1);
     let child = children.pop().unwrap();
     assert_eq!(code(&out), 0, "{doc}\n{child}");
@@ -249,7 +249,7 @@ fn a_short_nested_compile_keeps_the_base_width_even_with_spare_cpu() {
     let child = fixture();
     configure_child(&child, 16);
     configure_parent(&parent, std::slice::from_ref(&child), "overlap");
-    let (doc, out) = parent.json(&["run", "outer"]);
+    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
     let reports = child_reports(&parent, 1);
     let report = &reports[0];
     assert_eq!(code(&out), 0, "{doc}\n{report}");
@@ -272,7 +272,7 @@ fn assert_four_nested_typechecks_overlap(source_files: usize) {
         configure_child(child, source_files);
     }
     configure_parent(&parent, &children, "overlap");
-    let (doc, out) = parent.json(&["run", "outer"]);
+    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
     let children = child_reports(&parent, 4);
     assert_eq!(code(&out), 0, "{doc}\n{children:?}");
     let witness = fs::read(parent.home.path().join("overlap.json")).unwrap();
@@ -345,6 +345,8 @@ fn configure_child(child: &Sample, source_files: usize) {
     }
     git(root, &["add", "--", "web"]);
 }
+
+const PARENT_MEMORY: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "4096");
 
 fn configure_parent(parent: &Sample, children: &[Sample], mode: &str) {
     let root = parent.dir.path();

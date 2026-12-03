@@ -1,12 +1,13 @@
 //! A declared inventory comes from the changed-path selector and the tools it is run with.
 
+mod boundary;
 mod checks;
 mod excludes;
 mod explicit;
 
 pub use crate::inventory::SelectionMemo;
 pub use checks::{CheckInputs, CheckStamps};
-pub use excludes::default_excludes;
+pub use excludes::{default_excludes, ignored_hints};
 
 use crate::{Unkeyable, inventory};
 use fastgate_observe::{
@@ -33,8 +34,7 @@ pub struct Request<'a> {
     pub tools: &'a [String],
     pub configs: &'a [PathBuf],
     pub search: &'a OsStr,
-    pub default_excludes: bool,
-    pub exclude: &'a [&'a str],
+    pub project: &'a fastgate_config::project::ProjectFile,
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
@@ -108,7 +108,7 @@ pub fn collect(
     collect_inputs(request, prior, until, None, None).map(RunInputs::into_stamps)
 }
 
-/// Test declarations name files directly, including generated files ignored by Git.
+/// Test declarations can name specific files even when Git ignores them.
 pub fn collect_run(
     request: &Request<'_>,
     prior: &[InputStamp],
@@ -179,8 +179,11 @@ fn collect_inputs(
                 .map(|path| (path, InputKind::Content)),
         )
         .chain(executables);
+    let mut stamps = snapshot(inputs, request.root, &root, prior, until)?;
+    stamps.extend(stores.link_stamps.into_values());
+    stamps.sort_unstable();
     Ok(RunInputs {
-        stamps: snapshot(inputs, request.root, &root, prior, until)?,
+        stamps,
         stores: stores.revisions,
     })
 }

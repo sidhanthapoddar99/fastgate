@@ -140,3 +140,16 @@ pub(super) fn open_for(home: &Home) -> Result<(Queue, Vec<Diagnostic>), Failure>
     ]);
     Ok((queue, global.warnings))
 }
+
+/// Private fixtures can give their small workload a cold estimate of its own.
+pub(super) fn fixture_memory(queue: &Queue, setting: &str, default: u64) -> u64 {
+    if !matches!(queue.probe, fastgate_queue::Probe::Fixed(_)) {
+        return default;
+    }
+    std::env::var(setting)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .and_then(|mib| mib.checked_mul(1 << 20))
+        .filter(|bytes| *bytes >= 256 << 20)
+        .unwrap_or(default)
+}

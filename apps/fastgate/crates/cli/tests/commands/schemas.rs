@@ -67,7 +67,13 @@ fn run_json(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str, e
         args.insert(at, "--json");
     }
     let out = sample.run_env(&args, &env);
-    assert_eq!(code(&out), exit, "`{run} --json` exits {exit}");
+    assert_eq!(
+        code(&out),
+        exit,
+        "`{run} --json` exits {exit}\n{}\n{}",
+        common::stdout(&out),
+        common::stderr(&out)
+    );
     assert!(out.stderr.is_empty(), "`{run} --json` wrote to stderr");
     let doc: Value = if streaming {
         let (schema, shown) = sample.json(&["schema", "run-events"]);
@@ -215,10 +221,13 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         let exit = promised(&does, fails);
         let write_sample = (path == "init" && !fails).then(init_sample);
         let text_sample = write_sample.as_ref().unwrap_or(&sample);
+        let out = text_sample.run_line(&run);
         assert_eq!(
-            code(&text_sample.run_line(&run)),
+            code(&out),
             exit,
-            "`{run}` exits {exit}"
+            "`{run}` exits {exit}\n{}\n{}",
+            common::stdout(&out),
+            common::stderr(&out)
         );
         let validator = if run.contains(" --help") {
             Some(help)

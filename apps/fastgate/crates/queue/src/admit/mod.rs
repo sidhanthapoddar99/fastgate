@@ -247,6 +247,7 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
+        let wait = wait.for_fixture()?;
         let waiting_for = WaitFor::Run(wait, interrupt);
         waiting_for.check(&req.run)?;
         if self.parent.is_none()

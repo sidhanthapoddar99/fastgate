@@ -15,7 +15,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(folder: &str, selection: &str, owns: Option<&str>) -> Self {
-        let repo = tempfile::tempdir().unwrap();
+        Self::in_repo(tempfile::tempdir().unwrap(), folder, selection, owns)
+    }
+
+    fn in_repo(repo: tempfile::TempDir, folder: &str, selection: &str, owns: Option<&str>) -> Self {
         let root = repo.path().join(folder);
         fs::create_dir_all(&root).unwrap();
         let owns = owns.map_or_else(String::new, |path| format!("owns = [\"{path}\"]"));
@@ -68,18 +71,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn request<'a>(&'a self, root: &'a Path, tools: &'a [String]) -> Request<'a> {
-        Request {
-            root,
-            cwd: self.project.config.runs["t"].cwd.as_deref().unwrap_or(root),
-            protected_dirs: &[],
-            compiled: &self.project.compiled,
-            targets: BTreeSet::from(["t"]),
-            tools,
-            configs: std::slice::from_ref(&self.project.file),
-            search: OsStr::new("/usr/bin:/bin"),
-            default_excludes: self.project.project.cache.default_excludes.value,
-            exclude: &[],
-        }
+        request_for_project(&self.project, root, tools)
     }
 
     fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
@@ -87,19 +79,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn run_input_snapshot(&self) -> Result<RunInputs, Unkeyable> {
-        let exclude = self
-            .project
-            .project
-            .cache
-            .exclude
-            .iter()
-            .map(|name| name.value.as_str())
-            .collect::<Vec<_>>();
-        let request = Request {
-            exclude: &exclude,
-            ..self.request(&self.project.root, &[])
-        };
-        collect_run(&request, &[], deadline(), &[], None)
+        snapshot_project(&self.project)
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
@@ -135,6 +115,29 @@ command = ["/bin/sh", "test.sh"]
             )
             .decision()
     }
+}
+
+fn request_for_project<'a>(
+    project: &'a fastgate_config::Loaded,
+    root: &'a Path,
+    tools: &'a [String],
+) -> Request<'a> {
+    Request {
+        root,
+        cwd: project.config.runs["t"].cwd.as_deref().unwrap_or(root),
+        protected_dirs: &[],
+        compiled: &project.compiled,
+        targets: BTreeSet::from(["t"]),
+        tools,
+        configs: std::slice::from_ref(&project.file),
+        search: OsStr::new("/usr/bin:/bin"),
+        project: &project.project,
+    }
+}
+
+fn snapshot_project(project: &fastgate_config::Loaded) -> Result<RunInputs, Unkeyable> {
+    let request = request_for_project(project, &project.root, &[]);
+    collect_run(&request, &[], deadline(), &[], None)
 }
 
 fn deadline() -> Instant {
@@ -238,6 +241,11 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
         "{}\nreads = [{reads}]\n\n[[rule]]\npaths = [\"app/**\"]\nexcept = [{except}]\nowner = \"t\"\n{later}",
         fs::read_to_string(&fixture.project.file).unwrap()
     );
+    let config = if config.contains("[cache]") {
+        config.replacen("[cache]", "[cache]\ngit-ignore = false", 1)
+    } else {
+        format!("{config}\n[cache]\ngit-ignore = false\n")
+    };
     fs::write(&fixture.project.file, config).unwrap();
     fs::write(root.join(".git/info/exclude"), "/app/\n/dependency/\n").unwrap();
     fs::create_dir_all(root.join("app/node_modules-copy")).unwrap();
@@ -325,3 +333,5 @@ fn independent_reads_and_owners_still_stamp_files_in_an_excluded_tree() {
     assert!(has("owned.txt"));
     assert!(!has("excluded.txt"));
 }
+
+mod git_ignore;

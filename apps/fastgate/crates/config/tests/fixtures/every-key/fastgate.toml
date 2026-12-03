@@ -122,6 +122,8 @@ cpu = "50%"
 memory = "32GiB"
 
 [target.web-types]
+git-ignore = true
+include-ignored = ["fixtures/**"]
 rung = "typecheck"
 runner = "tsc"
 root = "apps/web"
@@ -169,5 +171,7 @@ before-drop = { command = ["scripts/test/db-hook.sh", "before-drop"], cases = ["
 description = "the document service's database suites"
 
 [cache]
+git-ignore = true
+include-ignored = ["fixtures/local"]
 default-excludes = true
 exclude = [".scratch"]

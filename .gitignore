@@ -18,6 +18,7 @@ target/
 
 # gate runtime
 .jscpd/
+/.fastgate-tests-*.toml
 
 # worktree slots and their named links (ctl worktree); never committed
 /.worktrees/
