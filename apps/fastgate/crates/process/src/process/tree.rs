@@ -394,7 +394,7 @@ fn read_stat(path: &std::path::Path) -> Result<Option<Proc>, String> {
 
 /// Whether a read failed because the process ended: its folder is gone, or the kernel says no
 /// such process.
-fn gone(e: &std::io::Error) -> bool {
+pub(super) fn gone(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::NotFound
         || e.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32)
 }
