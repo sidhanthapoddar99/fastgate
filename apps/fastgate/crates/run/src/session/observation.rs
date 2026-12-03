@@ -13,6 +13,8 @@ pub struct Observations {
     pub result_cache: bool,
     /// A complete question log for the tree cache, instead of ordinary input stamps.
     pub narrow: bool,
+    /// The Fastgate home authorized to hold persistent recorded test scratch.
+    pub stable_temp_home: Option<std::path::PathBuf>,
 }
 
 pub(super) struct Watched {

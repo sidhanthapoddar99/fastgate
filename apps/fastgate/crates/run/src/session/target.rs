@@ -471,6 +471,14 @@ fn launcher(
         None if uses_explicit_environment => launcher.with_explicit_environment(),
         None => launcher,
     };
+    let launcher = if let Some(home) = req
+        .observation
+        .and_then(|watch| watch.stable_temp_home.as_deref())
+    {
+        launcher.with_stable_temp(home, req.root, t.name)
+    } else {
+        launcher
+    };
     Ok((folder, super::staging::constrain(launcher, req, t.run)?))
 }
 

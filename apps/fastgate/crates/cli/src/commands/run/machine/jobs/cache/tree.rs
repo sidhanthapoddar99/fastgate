@@ -14,8 +14,9 @@ use fastgate_config::{Loaded, global::CacheTree};
 use fastgate_home::{Area, Home};
 use fastgate_passes::Checkout;
 use fastgate_reuse::{Lookup, Unit};
+use fastgate_run::process::stable_temp::StableTemp;
 use fastgate_tree::Digest;
-use std::{collections::BTreeSet, num::NonZeroUsize, time::Duration};
+use std::{collections::BTreeMap, num::NonZeroUsize, time::Duration};
 
 pub(in crate::commands::run::machine::jobs) use writer::{Resources, Session};
 
@@ -25,7 +26,7 @@ pub(in crate::commands::run) fn enabled(loaded: &Loaded) -> bool {
 
 pub(super) struct TreeHit {
     pub(super) validate: Duration,
-    weak: Digest,
+    pub(super) weak: Digest,
 }
 
 pub(super) fn lookup(source: &Source<'_, '_>, target: &str, part: Option<&str>) -> Plan {
@@ -63,8 +64,8 @@ fn sampled(source: &Source<'_, '_>, credit: &Credit) -> Result<bool, &'static st
         .as_ref()
         .ok_or("the test tree hit has no recipe key")?
         .weak;
-    if let Some(known) = source.work.tree_samples {
-        return Ok(known.contains(&key));
+    if let Some(&selected) = source.work.tree_samples.and_then(|known| known.get(&key)) {
+        return Ok(selected);
     }
     source
         .rate?
@@ -88,21 +89,39 @@ fn validate(
     let store = fastgate_reuse::open_existing_store(source.home, source.work.project)
         .map_err(|why| why.cause)?
         .ok_or("no test tree has been recorded yet")?;
-    let checkout = Checkout::of(first.roots.checkout()).map_err(|why| why.to_string())?;
-    let units = recipes
+    let scratch = recipes
         .iter()
         .map(|(target, prepared)| {
+            let claim = StableTemp::existing(source.home.root(), prepared.roots.checkout(), target)
+                .map_err(|why| format!("stable TMPDIR could not be verified: {why}"))?;
+            if claim.path() != prepared.temp {
+                return Err("the stable TMPDIR changed after keying the target".into());
+            }
+            Ok(claim)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let checkout = Checkout::of(first.roots.checkout()).map_err(|why| why.to_string())?;
+    let facts = scratch
+        .iter()
+        .map(|claim| recipe::stable_facts(claim.root_identity()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let units = recipes
+        .iter()
+        .zip(&facts)
+        .map(|((target, prepared), facts)| {
             let weak = store
                 .weak_for_target(target, &prepared.recipe)
                 .map_err(|why| why.cause)?;
-            Ok(Unit {
-                weak,
-                facts: &prepared.facts,
-            })
+            Ok(Unit { weak, facts })
         })
         .collect::<Result<Vec<_>, String>>()?;
     let batch = fastgate_reuse::validate_batch(&store, &checkout, &first.roots, &units, 1)
         .map_err(|why| why.cause)?;
+    for claim in &scratch {
+        claim
+            .check_empty()
+            .map_err(|why| format!("stable TMPDIR could not be verified: {why}"))?;
+    }
     if batch.units.len() != recipes.len() {
         return Err("the test tree lookup omitted targets".into());
     }
@@ -140,36 +159,43 @@ fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
 pub(in crate::commands::run) fn early(
     home: &Home,
     work: &Work<'_>,
-    samples: &mut BTreeSet<Digest>,
+    samples: &mut BTreeMap<Digest, bool>,
 ) -> Option<Outcome> {
     if !enabled(work.loaded) || !work.result_reuse || work.picked.targets.is_empty() {
         return None;
     }
     let memo = SelectionMemo::default();
     let source = Source::worker(work, home, &memo);
-    let recipes = work
-        .picked
-        .targets
-        .iter()
-        .map(|target| recipe::prepare(&source, target).map(|prepared| (target.as_str(), prepared)))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let hits = validate(&source, &recipes).ok()?;
-    let chosen = hits
-        .iter()
-        .filter_map(|hit| match sampled(&source, hit) {
-            Ok(true) => hit.tree.as_ref().map(|tree| Ok(tree.weak)),
-            Ok(false) => None,
-            Err(why) => Some(Err(why)),
-        })
-        .collect::<Result<BTreeSet<_>, _>>()
-        .ok()?;
-    if !chosen.is_empty() {
+    let hits = batch(&source).ok()?;
+    let mut chosen = BTreeMap::new();
+    for credit in &hits {
+        let key = credit.tree.as_ref()?.weak;
+        chosen.insert(key, sampled(&source, credit).ok()?);
+    }
+    if chosen.values().any(|&selected| selected) {
         *samples = chosen;
         return None;
     }
-    let root = home.path(Area::Runs).join(work.project.folder_name());
-    Some(super::report::group_outcome(work, &root, &hits))
+    Some(batch_outcome(&source, &hits))
+}
+
+pub(in crate::commands::run) fn batch(source: &Source<'_, '_>) -> Result<Vec<Credit>, String> {
+    let recipes = source
+        .work
+        .picked
+        .targets
+        .iter()
+        .map(|target| recipe::prepare(source, target).map(|prepared| (target.as_str(), prepared)))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate(source, &recipes)
+}
+
+pub(in crate::commands::run) fn batch_outcome(source: &Source<'_, '_>, hits: &[Credit]) -> Outcome {
+    let root = source
+        .home
+        .path(Area::Runs)
+        .join(source.work.project.folder_name());
+    super::report::group_outcome(source.work, &root, hits)
 }
 
 fn miss(why: impl Into<String>) -> Plan {

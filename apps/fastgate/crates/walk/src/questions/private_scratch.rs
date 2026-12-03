@@ -2,6 +2,7 @@
 //! supply that starting state. No name under the directory is taken from the retired tree.
 
 mod lookup;
+mod outputs;
 mod pairs;
 mod replay;
 use pairs::is_pair;
@@ -75,13 +76,12 @@ impl<'a> Scratch<'a> {
     }
 
     fn reserves(&self, path: &Path) -> bool {
-        self.root
-            .parent()
-            .is_some_and(|parent| path.starts_with(parent))
+        path.starts_with(boundary(self.log, self.root))
     }
 
     fn control_directory(&self, question: &Question, path: &Path) -> Result<Handling, Refusal> {
-        if Some(normal(path).as_path()) == self.root.parent()
+        if !self.log.stable_private_scratch()
+            && Some(normal(path).as_path()) == self.root.parent()
             && question.outcome.is_ok()
             && question.act == Act::Stat
             && !question.is_access()
@@ -339,6 +339,14 @@ fn local_read(question: &Question, kind: Kind) -> bool {
         // A generated executable can name an interpreter the trace never opens itself.
         // Filesystem properties are not consequences of creating a name.
         Act::Exec | Act::FileSystem | Act::Attributes | Act::Change => false,
+    }
+}
+
+pub(super) fn boundary<'a>(log: &QuestionLog, root: &'a Path) -> &'a Path {
+    if log.stable_private_scratch() {
+        root
+    } else {
+        root.parent().unwrap_or(root)
     }
 }
 

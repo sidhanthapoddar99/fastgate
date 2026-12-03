@@ -4,8 +4,8 @@ use crate::live::{Ending, Live};
 
 use crate::{HostBefore, Refusal, Seen, Walked, walked::Present};
 use fastgate_answer::{
-    Coarse, HostPseudo, Kind, LastLink, Lease, LeaseProof, Memo, Moment, Refused, SharedTemp,
-    Stamp, host_pseudo, shared_temp_path,
+    Coarse, DirectoryAnchor, HostPseudo, Kind, LastLink, Lease, LeaseAncestor, LeaseProof, Memo,
+    Moment, Refused, SharedTemp, Stamp, host_pseudo, shared_temp_path,
 };
 use fastgate_tree::{Answer, Ask, Digest, Label, LabelId, Lane, Root};
 use std::collections::BTreeMap;
@@ -124,6 +124,19 @@ impl Check<'_> {
             missing => return self.missing(&path, missing),
         };
         let stamp = present.stamp();
+        let anchor = if ask.contains(Ask::DIRECTORY_ANCHOR) {
+            let Some(anchor) =
+                self.directory_anchor(&path, label, stamp, ask.contains(Ask::ENTER))?
+            else {
+                return Ok(None);
+            };
+            Some(anchor)
+        } else {
+            None
+        };
+        if ask.is_lease_ancestor_stat() {
+            return self.lease_ancestor(&path, label, *stamp);
+        }
         if ask == Ask::ENTER && label.root() == &Root::Host && shared_temp_path(&path) {
             return self.shared_temp(&path, label, present);
         }
@@ -137,12 +150,57 @@ impl Check<'_> {
                 return Ok(None);
             };
             Some(content)
-        } else if self.settled(label, stamp) {
+        } else if ask.is_directory_anchor() || self.settled(label, stamp) {
             None
         } else {
             return Ok(None);
         };
-        Ok(Some(crate::walked::answer::present(present, ask, content)))
+        let mut answer = crate::walked::answer::present(present, ask, content);
+        if let Answer::Present(object) = &mut answer {
+            object.anchor = anchor.map(|anchor| anchor.identity);
+        }
+        Ok(Some(answer))
+    }
+
+    fn directory_anchor(
+        &mut self,
+        path: &Path,
+        label: &Label,
+        walked: &Stamp,
+        search: bool,
+    ) -> Result<Option<DirectoryAnchor>, Refusal> {
+        let Some(before) = self
+            .proof
+            .host_before
+            .and_then(|host| host.directory_anchor(label, search))
+        else {
+            return Ok(None);
+        };
+        if DirectoryAnchor::read(path, Some(walked), search) != Ok(before) {
+            return Ok(None);
+        }
+        self.lease_reason(LeaseProof::Unavailable)?;
+        Ok(Some(before))
+    }
+
+    fn lease_ancestor(
+        &mut self,
+        path: &Path,
+        label: &Label,
+        walked: Stamp,
+    ) -> Result<Option<Answer>, Refusal> {
+        let Some(before) = self
+            .proof
+            .host_before
+            .and_then(|host| host.lease_ancestor(label))
+        else {
+            return Ok(None);
+        };
+        if LeaseAncestor::read(path, Some(walked)) != Ok(before) {
+            return Ok(None);
+        }
+        self.lease_reason(LeaseProof::Unavailable)?;
+        Ok(Some(before.answer()))
     }
 
     fn shared_temp(

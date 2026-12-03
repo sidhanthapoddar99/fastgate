@@ -42,6 +42,8 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 
 With `junit = true`, fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments. Without it, the whole command is one case.
 
+For a recorded Bun command, set `env = { BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0" }` so changes to Bun’s global transpiler cache do not invalidate otherwise reusable results.
+
 Keys every test target can take:
 
 | Key | Meaning |

@@ -98,6 +98,11 @@ impl Credit {
         self.counts.passed.get() == 1 && self.counts.skipped == 0
     }
 
+    pub(in crate::commands::run) fn tree_credit(&self) -> Option<(&str, [u8; 32], Duration)> {
+        let tree = self.tree.as_ref()?;
+        Some((&self.target, tree.weak.0, tree.validate))
+    }
+
     /// The cache row a run shows for this target.
     pub(in crate::commands::run) fn note(&self) -> Note<'_> {
         let label = if self.tree.is_some() {

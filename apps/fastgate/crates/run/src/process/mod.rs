@@ -11,6 +11,7 @@ mod launch;
 pub(crate) use launch::WriteProfile;
 mod recording;
 pub mod redact;
+pub mod stable_temp;
 use charges::Charges;
 pub use fastgate_process::process::{Retire, guard, owned, scope, tree};
 use fastgate_process::process::{drain, retire, writes::Usage};
@@ -76,6 +77,8 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
     narrow: bool,
+    stable_temp: Option<stable_temp::StableTemp>,
+    avoid_stable_temp: AtomicBool,
     artifacts: artifacts::Capture,
     isolated: bool,
     explicit: bool,
@@ -161,6 +164,8 @@ impl Launcher {
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
             narrow: false,
+            stable_temp: None,
+            avoid_stable_temp: AtomicBool::new(false),
             artifacts: artifacts::Capture::default(),
             isolated: false,
             explicit: false,
@@ -329,17 +334,8 @@ impl Launcher {
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
-        let env = self.child_env(extra_env);
-        let mut args = self.command_line(argv, env, deadline, delegated)?;
         self.note(&format!("$ {program}"));
-        let child = match self.spawn(&mut args, deadline) {
-            Ok(child) => child,
-            Err(error) => {
-                lock(&self.charges).retired(None, false);
-                self.stop_trace(args.capture, None);
-                return Err(error);
-            }
-        };
+        let (args, child) = self.start_producer(argv, extra_env, deadline, delegated)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let drained = drain::wait(
@@ -401,6 +397,29 @@ impl Launcher {
             )));
         }
         Ok(ended)
+    }
+
+    fn start_producer(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        deadline: Option<Instant>,
+        delegated: bool,
+    ) -> fastgate_diag::Result<(recording::ChildArgs, Child)> {
+        loop {
+            let env = self.child_env(extra_env);
+            let mut args = self.command_line(argv, env, deadline, delegated)?;
+            match self.spawn(&mut args, deadline) {
+                Ok(Some(child)) => return Ok((args, child)),
+                // The held command did not reach its payload. The next attempt uses lease TMPDIR.
+                Ok(None) => continue,
+                Err(error) => {
+                    lock(&self.charges).retired(None, false);
+                    self.stop_trace(args.capture, None);
+                    return Err(error);
+                }
+            }
+        }
     }
 
     fn finish_producer_trace(
@@ -567,6 +586,12 @@ impl Launcher {
         let faults = std::mem::take(&mut *lock(&self.faults));
         if self.narrow && (retire != Retire::Clean || !faults.is_empty()) {
             self.refuse_observation(fastgate_observe::Unkeyable::IncompleteTrace);
+        }
+        if let Some(temp) = &self.stable_temp
+            && !self.avoid_stable_temp.load(Ordering::Relaxed)
+            && let Err(why) = temp.check_identity()
+        {
+            self.refuse_stable_temp(&why);
         }
         Finished {
             peak_bytes,

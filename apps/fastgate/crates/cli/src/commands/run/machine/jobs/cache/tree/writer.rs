@@ -10,7 +10,7 @@ use fastgate_answer::{Memo, NoLease};
 use fastgate_home::{Home, ProjectId};
 use fastgate_passes::{Checkout, Store};
 use fastgate_reuse::{Attempt, Completed, Disposition, Outcome, PassDetails, Verdict, Writer};
-use fastgate_tree::Coverage;
+use fastgate_tree::{Coverage, Facts};
 use fastgate_walk::{Enrolment, Refusal};
 use std::{
     collections::BTreeMap,
@@ -207,7 +207,11 @@ impl<'s> State<'s> {
             evidence.as_ref(),
             &begun.prepared,
         ) {
-            Ok(proof::Fresh { walk, counts }) => {
+            Ok(proof::Fresh {
+                walk,
+                counts,
+                facts,
+            }) => {
                 let verdict = counts.map_or(Verdict::Failed, |counts| {
                     Verdict::Passed(PassDetails {
                         coverage: &coverage,
@@ -221,7 +225,7 @@ impl<'s> State<'s> {
                 let outcome = Outcome::Completed(Completed {
                     walk: walk.as_ref(),
                     witness: &[],
-                    facts: &begun.prepared.facts,
+                    facts: &facts,
                     allow_old_external: true,
                     verdict,
                 });
@@ -232,7 +236,7 @@ impl<'s> State<'s> {
                     Outcome::Completed(Completed {
                         walk: Err(&Refusal::NoQuestions),
                         witness: &[],
-                        facts: &begun.prepared.facts,
+                        facts: &Facts::new(),
                         allow_old_external: true,
                         verdict: Verdict::Failed,
                     })

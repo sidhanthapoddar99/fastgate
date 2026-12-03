@@ -31,13 +31,16 @@ impl Walker<'_, '_> {
             self.unproved();
         }
         let roots = self.collect.roots();
-        if self.changes.own(folder, question.order, true) || roots.in_artifacts(folder) {
+        let lease_ancestor = self.is_lease_ancestor(folder);
+        let anchor = self.collect.is_directory_anchor(folder);
+        if !anchor && (self.changes.own(folder, question.order, true) || roots.in_artifacts(folder))
+        {
             return Ok(());
         }
-        if !roots.above_checkout(folder) {
+        if lease_ancestor || anchor || !roots.above_checkout(folder) {
             let (label, _) = self.end(&trail)?;
-            let ask = if shared_temp_path(folder) {
-                // A new direct entry depends on the shared directory's namespace.
+            let ask = if lease_ancestor || anchor || shared_temp_path(folder) {
+                // A new direct entry depends on the directory's namespace.
                 Ask::ENTER | Ask::EXISTS
             } else {
                 Ask::ENTER

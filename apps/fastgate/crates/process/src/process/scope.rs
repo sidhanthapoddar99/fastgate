@@ -272,8 +272,23 @@ pub fn start_sampled_prefix(
     marker: &Path,
     names: &[&str],
     isolated: bool,
+    removed: &[&str],
 ) -> Result<ClosedPrefix, String> {
-    start_closed_prefix(slice, marker, names, isolated, Descriptors::Pipes)
+    let argv = startup_prefix(
+        slice,
+        marker,
+        names,
+        Environment {
+            isolated,
+            removed,
+            descriptors: Descriptors::Pipes,
+            ..Environment::default()
+        },
+    )?;
+    Ok(ClosedPrefix {
+        argv,
+        launch: ClosedLaunch::issue(),
+    })
 }
 
 fn start_closed_prefix(

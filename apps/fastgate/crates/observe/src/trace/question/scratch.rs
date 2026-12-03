@@ -1,4 +1,4 @@
-//! An authenticated lease temporary directory and the call evidence needed to replay its names.
+//! An authenticated private temporary directory and the call evidence needed to replay its names.
 
 use super::{Asked, QuestionLog};
 use crate::{
@@ -10,10 +10,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) enum PrivateScratch {
+    Lease(PathBuf),
+    Stable(PathBuf, (u64, u64)),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Evidence {
     pub(super) root: Option<PathBuf>,
+    #[serde(default)]
+    stable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<(u64, u64)>,
     pub(super) targets: BTreeMap<u64, PathBuf>,
     pub(super) starts: BTreeMap<u64, u64>,
 }
@@ -44,8 +53,16 @@ impl Evidence {
 }
 
 impl Asked {
-    pub(crate) fn with_private_scratch(mut self, root: Option<PathBuf>) -> Self {
-        self.scratch_evidence.root = root;
+    pub(crate) fn with_private_scratch(mut self, scratch: Option<PrivateScratch>) -> Self {
+        match scratch {
+            Some(PrivateScratch::Lease(path)) => self.scratch_evidence.root = Some(path),
+            Some(PrivateScratch::Stable(path, identity)) => {
+                self.scratch_evidence.root = Some(path);
+                self.scratch_evidence.stable = true;
+                self.scratch_evidence.identity = Some(identity);
+            }
+            None => {}
+        }
         self
     }
 }
@@ -85,9 +102,21 @@ pub(super) fn call(
 }
 
 impl QuestionLog {
-    /// The exact queue-owned TMPDIR established empty at this producer's launch.
+    /// The exact private TMPDIR established empty at this producer's launch.
     pub fn private_scratch(&self) -> Option<&Path> {
         self.scratch_evidence.as_ref()?.root.as_deref()
+    }
+
+    /// Whether the bound private root has an ordinary, persistent parent.
+    pub fn stable_private_scratch(&self) -> bool {
+        self.scratch_evidence
+            .as_ref()
+            .is_some_and(|proof| proof.root.is_some() && proof.stable)
+    }
+
+    /// The device and inode of the stable root authenticated at the held launch.
+    pub fn stable_scratch_identity(&self) -> Option<(u64, u64)> {
+        self.scratch_evidence.as_ref()?.identity
     }
 
     /// Link text, before path resolution, of a successful symlink in the private scratch.
@@ -117,6 +146,25 @@ impl QuestionLog {
     ) -> Self {
         self.scratch_evidence = Some(Box::new(Evidence {
             root: Some(root),
+            stable: false,
+            identity: None,
+            targets: symlinks,
+            starts,
+        }));
+        self
+    }
+    /// Supply stable scratch metadata for synthetic replay. This does not bind a launch.
+    #[must_use]
+    pub fn with_stable_scratch_evidence(
+        mut self,
+        root: PathBuf,
+        symlinks: BTreeMap<u64, PathBuf>,
+        starts: BTreeMap<u64, u64>,
+    ) -> Self {
+        self.scratch_evidence = Some(Box::new(Evidence {
+            root: Some(root),
+            stable: true,
+            identity: None,
             targets: symlinks,
             starts,
         }));

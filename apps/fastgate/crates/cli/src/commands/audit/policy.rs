@@ -26,6 +26,7 @@ pub(super) fn for_run(
         audit,
         result_cache: false,
         narrow: false,
+        stable_temp_home: None,
     }))
 }
 

@@ -150,7 +150,7 @@ impl Attempt<'_> {
             }
             Ok(log)
         }) {
-            Ok(log) => Child::Recorded(log),
+            Ok(log) => Child::Recorded(Box::new(log)),
             Err(why) => Child::Refused(reason(&why)),
         };
         let cost = Cost::of(self.started, Some(ended));

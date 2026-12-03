@@ -28,7 +28,7 @@ pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
 pub use scratch::{ArtifactProof, CargoScratch};
-pub use walked::{Present, Seen, Walked};
+pub use walked::{Present, ScratchOutput, ScratchOutputKind, Seen, Walked};
 
 use fastgate_answer::Moment;
 use fastgate_observe::QuestionLog;
@@ -56,8 +56,25 @@ pub fn walk_with_scratch(
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
     let mut collect = Collect::new(roots);
+    for ancestor in logs
+        .iter()
+        .filter_map(questions::lease_ancestor::ephemeral_scratch)
+        .flat_map(questions::lease_ancestor::ancestors)
+    {
+        collect.lease_ancestor(ancestor);
+    }
+    for path in logs.iter().flat_map(questions::directory_anchor::paths) {
+        collect.directory_anchor(path);
+    }
     for log in logs {
-        questions::walk(log, &mut live, &mut collect, certified, cargo.is_some())?;
+        questions::walk(
+            log,
+            &mut live,
+            &mut collect,
+            certified,
+            cargo.is_some(),
+            logs.len() == 1,
+        )?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;
     collect.finish(&live, certified, walk_entry)

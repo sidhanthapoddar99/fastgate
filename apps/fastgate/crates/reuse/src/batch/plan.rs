@@ -26,6 +26,7 @@ pub(super) struct Candidate {
 pub(super) struct Question {
     pub index: usize,
     pub ask: Ask,
+    pub plain_enter: bool,
     pub path: PathBuf,
 }
 
@@ -73,7 +74,7 @@ impl Plan {
 struct Collect {
     shapes: Vec<Candidate>,
     loaded: HashMap<Digest, Option<usize>>,
-    labels: BTreeMap<Label, (usize, Ask)>,
+    labels: BTreeMap<Label, (usize, Ask, bool)>,
 }
 
 impl Collect {
@@ -112,21 +113,23 @@ impl Collect {
 
     fn question(&mut self, label: Label, ask: Ask) -> usize {
         let next = self.labels.len();
-        let (index, held) = self.labels.entry(label).or_insert((next, ask));
+        let (index, held, plain_enter) = self.labels.entry(label).or_insert((next, ask, false));
         *held |= ask;
+        *plain_enter |= ask == Ask::ENTER;
         *index
     }
 }
 
-fn groups(labels: BTreeMap<Label, (usize, Ask)>) -> BTreeMap<Root, Vec<Question>> {
+fn groups(labels: BTreeMap<Label, (usize, Ask, bool)>) -> BTreeMap<Root, Vec<Question>> {
     let mut groups = BTreeMap::<Root, Vec<Question>>::new();
-    for (label, (index, ask)) in labels {
+    for (label, (index, ask, plain_enter)) in labels {
         groups
             .entry(label.root().clone())
             .or_default()
             .push(Question {
                 index,
                 ask,
+                plain_enter,
                 path: OsString::from_vec(label.path()).into(),
             });
     }

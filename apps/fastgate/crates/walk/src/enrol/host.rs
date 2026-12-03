@@ -2,7 +2,9 @@
 
 use super::rebase;
 use crate::Roots;
-use fastgate_answer::{HostPseudo, SharedTemp, host_pseudo, shared_temp_path};
+use fastgate_answer::{
+    DirectoryAnchor, HostPseudo, LeaseAncestor, SharedTemp, host_pseudo, shared_temp_path,
+};
 use fastgate_tree::{Ask, Label, Root, Shape, host_pseudo_ancestor, host_pseudo_path};
 use rustix::io::Errno;
 use std::collections::BTreeMap;
@@ -12,6 +14,8 @@ use std::collections::BTreeMap;
 pub struct HostBefore {
     pseudo: BTreeMap<(Label, u16), Option<HostPseudo>>,
     temp: BTreeMap<Label, Option<SharedTemp>>,
+    lease_ancestors: BTreeMap<Label, Option<LeaseAncestor>>,
+    directory_anchors: BTreeMap<(Label, bool), Option<DirectoryAnchor>>,
 }
 
 impl HostBefore {
@@ -21,13 +25,30 @@ impl HostBefore {
             for id in shape.labels() {
                 let label = shape.label(id);
                 let ask = shape.ask(id);
-                if label.root() != &Root::Host {
+                if label.root() != &Root::Host
+                    && !ask.is_lease_ancestor_stat()
+                    && !ask.contains(Ask::DIRECTORY_ANCHOR)
+                {
                     continue;
                 }
                 let Some(path) = rebase(roots, &label) else {
                     continue;
                 };
-                if host_pseudo_path(&path) || ask == Ask::ENTER && host_pseudo_ancestor(&path) {
+                if ask.contains(Ask::DIRECTORY_ANCHOR) {
+                    let search = ask.contains(Ask::ENTER);
+                    before
+                        .directory_anchors
+                        .entry((label.clone(), search))
+                        .or_insert_with(|| DirectoryAnchor::read(&path, None, search).ok());
+                }
+                if ask.is_lease_ancestor_stat() {
+                    before
+                        .lease_ancestors
+                        .entry(label)
+                        .or_insert_with(|| LeaseAncestor::read(&path, None).ok());
+                } else if host_pseudo_path(&path)
+                    || ask == Ask::ENTER && host_pseudo_ancestor(&path)
+                {
                     before
                         .pseudo
                         .entry((label, ask.bits()))
@@ -48,6 +69,17 @@ impl HostBefore {
             .get(&(label.clone(), ask.bits()))
             .copied()
             .flatten()
+    }
+
+    pub(crate) fn directory_anchor(&self, label: &Label, search: bool) -> Option<DirectoryAnchor> {
+        self.directory_anchors
+            .get(&(label.clone(), search))
+            .copied()
+            .flatten()
+    }
+
+    pub(crate) fn lease_ancestor(&self, label: &Label) -> Option<LeaseAncestor> {
+        self.lease_ancestors.get(label).copied().flatten()
     }
 
     pub(crate) fn temp(&self, label: &Label) -> Option<SharedTemp> {

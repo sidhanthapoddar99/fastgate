@@ -23,6 +23,7 @@ pub(in crate::trace) fn record(
     args: &[&str],
     result: &str,
 ) -> Option<()> {
+    super::directory::record(trace, name, args, result)?;
     let Some(&(name, asks)) = PATH_CALLS.iter().find(|(call, _)| *call == name) else {
         return other(trace, pid, name, args, result);
     };
@@ -125,6 +126,26 @@ impl Call<'_> {
                 trace
                     .faults
                     .insert(Unkeyable::UnsupportedOperation(NAMELESS_EXEC.into()));
+                return Some(None);
+            }
+            Start::Pathless
+                if matches!(
+                    self.name,
+                    "fstatfs"
+                        | "fstatfs64"
+                        | "fgetxattr"
+                        | "flistxattr"
+                        | "flock"
+                        | "fchmod"
+                        | "fchown"
+                        | "fchown32"
+                        | "fsetxattr"
+                        | "fremovexattr"
+                ) =>
+            {
+                trace.faults.insert(Unkeyable::UnsupportedOperation(
+                    "an operation on an unnamed descriptor".into(),
+                ));
                 return Some(None);
             }
             Start::Pathless if self.name == "faccessat2" => {

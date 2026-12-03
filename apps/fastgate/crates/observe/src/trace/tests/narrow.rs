@@ -38,7 +38,7 @@ fn private_tmpdir_records_symlink_text_and_unfinished_call_order() {
         Path::new("/checkout"),
         "/checkout".into(),
         Vec::new(),
-        Some(root.into()),
+        Some(PrivateScratch::Lease(root.into())),
         None,
     )
     .into_questions(Some(0))
@@ -71,7 +71,7 @@ fn private_tmpdir_cannot_hide_a_symlink_target_with_a_forbidden_name() {
         Path::new("/checkout"),
         "/checkout".into(),
         Vec::new(),
-        Some("/lease/data".into()),
+        Some(PrivateScratch::Lease("/lease/data".into())),
         None,
     );
     assert_eq!(log.into_questions(Some(0)), Err(Unkeyable::ForbiddenPath));
@@ -498,4 +498,28 @@ fn a_log_made_from_its_parts_equals_the_recorded_one() {
         recorded.unmarked_groups(),
     );
     assert_eq!(made, recorded);
+}
+
+#[test]
+fn the_stable_private_root_is_bound_to_the_recorded_launch_scope() {
+    let events = "1 mkdir(\"/home/cache/tmp/unit/new\", 0700) = 0\n";
+    let path = Path::new("/home/cache/tmp/unit");
+    let log = decode_narrow(
+        Cursor::new(format!("{START}{events}{END}")),
+        Path::new("/checkout"),
+        "/checkout".into(),
+        Vec::new(),
+        Some(PrivateScratch::Stable(path.into(), (1, 2))),
+        None,
+    )
+    .into_questions(Some(0))
+    .unwrap();
+    assert_eq!(log.private_scratch(), Some(path));
+    assert!(log.stable_private_scratch());
+    assert!(
+        !narrow(events)
+            .into_questions(Some(0))
+            .unwrap()
+            .stable_private_scratch()
+    );
 }

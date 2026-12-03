@@ -406,7 +406,7 @@ impl Launcher {
         &self,
         args: &mut ChildArgs,
         deadline: Option<Instant>,
-    ) -> fastgate_diag::Result<Child> {
+    ) -> fastgate_diag::Result<Option<Child>> {
         let mut cmd = Command::new(&args.words[0]);
         cmd.args(&args.words[1..]);
         cmd.current_dir(&self.root)
@@ -424,10 +424,25 @@ impl Launcher {
                 .prepare(deadline)
                 .map_err(|why| fault(&std::io::Error::other(why)))?;
         }
-        owned::launch_sampled(
+        let stable = args
+            .capture
+            .stable_temp
+            .then_some(self.stable_temp.as_ref())
+            .flatten();
+        let unsafe_temp = std::cell::Cell::new(false);
+        let launched = owned::launch_sampled(
             || cmd.spawn(),
             deadline,
-            |pid| self.hold_producer(pid, deadline).map_err(|e| fault(&e)),
+            |pid| {
+                if let Some(temp) = stable
+                    && let Err(why) = temp.check_empty()
+                {
+                    unsafe_temp.set(true);
+                    self.refuse_stable_temp(&why);
+                    return Err(fault(&why));
+                }
+                self.hold_producer(pid, deadline).map_err(|e| fault(&e))
+            },
             |authorize| match &self.work_check {
                 Some(check) => check(owned::WorkPhase::Handoff, deadline, authorize),
                 None => authorize(),
@@ -440,7 +455,11 @@ impl Launcher {
                 }
             },
             fault,
-        )
+        );
+        if unsafe_temp.get() && !owned::launches_blocked() {
+            return Ok(None);
+        }
+        launched.map(Some)
     }
 
     fn hold_producer(&self, pid: u32, deadline: Option<Instant>) -> std::io::Result<()> {

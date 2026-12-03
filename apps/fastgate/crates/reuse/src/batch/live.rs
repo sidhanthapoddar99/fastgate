@@ -7,7 +7,7 @@ use super::BatchTiming;
 use super::plan::{Plan, Question};
 use fastgate_answer::{Coarse, Refused, Root, stat_pass};
 use fastgate_passes::Checkout;
-use fastgate_tree::Root as Class;
+use fastgate_tree::{Ask, Root as Class};
 use fastgate_walk::Roots;
 use std::path::Path;
 use std::time::Instant;
@@ -178,7 +178,14 @@ fn observations(
                 return Observation::read_host(&root.path().join(&question.path), question.ask);
             }
             let collect = |root: &Root, path: &Path, stat| {
-                Observation::read(root, path, question.ask, stat, sampled)
+                let mut observed = Observation::read(root, path, question.ask, stat, sampled)?;
+                if question.plain_enter
+                    && (question.ask.is_lease_ancestor_stat()
+                        || question.ask.contains(Ask::DIRECTORY_ANCHOR))
+                {
+                    observed.keep_plain_enter(root, path, stat, sampled);
+                }
+                Ok(observed)
             };
             match stat {
                 Err(Refused::Crossed) => mount::read(root, &question.path, collect),

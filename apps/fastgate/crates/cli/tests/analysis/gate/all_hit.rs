@@ -5,6 +5,7 @@ mod fixture;
 mod hook_wait;
 mod interruption;
 mod sampling;
+mod tree_credit;
 
 use super::{guard_off, statuses};
 use crate::common::{Sample, code, warm::settle_inputs};
@@ -98,10 +99,15 @@ fn a_test_miss_keeps_lane_failure_order_and_skips_the_hook() {
     let sample = project(true);
     warm(&sample, ALL);
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").unwrap();
+    settle_inputs(&sample, &[]);
     let miss = run(&sample, ALL, 1);
     assert_lane(&miss, ["passed", "passed", "failed", "not-run"]);
-    assert_eq!(cache(&miss, 2)["decision"], "unkeyable", "{miss}");
-    assert_eq!(cache(&miss, 2)["why"], "the run did not pass", "{miss}");
+    assert_eq!(cache(&miss, 2)["decision"], "miss", "{miss}");
+    assert_eq!(
+        cache(&miss, 2)["why"],
+        "the failing test refused its recorded key",
+        "{miss}"
+    );
     assert_same_verdicts(&miss, &run(&sample, FRESH, 1));
 }
 

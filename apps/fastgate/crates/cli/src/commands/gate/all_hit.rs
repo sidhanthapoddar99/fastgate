@@ -17,10 +17,23 @@ use clap::ArgMatches;
 use fastgate_home::{Home, ProjectId};
 use fastgate_queue::{Lease, launch::Interrupt};
 use fastgate_reuse::BatchTiming;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::commands) struct Samples {
+    pub(in crate::commands) named: BTreeSet<String>,
+    pub(in crate::commands) test_tree: Vec<([u8; 32], bool)>,
+}
+
+impl Samples {
+    pub(super) fn is_empty(&self) -> bool {
+        self.named.is_empty() && !self.test_tree.iter().any(|(_, selected)| *selected)
+    }
+}
 
 #[derive(Clone, Copy, Default, Serialize)]
 pub(super) struct Phases {
@@ -69,7 +82,7 @@ pub(super) struct Credit {
 }
 
 impl Probe<'_, '_> {
-    pub(super) fn lookup(&self, phases: &mut Phases) -> Option<(Credit, BTreeSet<String>)> {
+    pub(super) fn lookup(&self, phases: &mut Phases) -> Option<(Credit, Samples)> {
         let Selection { inputs, tests } = self.selection;
         let tests = tests.as_ref().ok()?;
         let (ambient, threads) = lane_environment();
@@ -105,10 +118,10 @@ impl Probe<'_, '_> {
             return None;
         }
         phases.git_selection_ms += millis(selection.elapsed());
-        let samples = draw_samples([&lint_row, &typecheck_row], tests)?;
+        let samples = draw_samples([&lint_row, &typecheck_row], tests, &test.tree_recipes)?;
         Some((
             Credit {
-                outcomes: [lint_row, typecheck_row, test],
+                outcomes: [lint_row, typecheck_row, test.outcome],
                 elapsed: [native_time, native_time, test_time],
                 binding,
             },
@@ -120,12 +133,12 @@ impl Probe<'_, '_> {
         &self,
         picked: &runview::Picked,
         ambient: &BTreeMap<OsString, OsString>,
-    ) -> Option<(Outcome, Duration)> {
+    ) -> Option<(run::TestCredit, Duration)> {
         let at = Instant::now();
         let loaded = &self.selection.inputs.loaded;
         let outcome = match runview::nothing_to_run(picked) {
             Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
-                Outcome::new().field("outcome", "no-work")
+                run::TestCredit::ordinary(Outcome::new().field("outcome", "no-work"))
             }
             Some(EmptyPlan::NoTargets) => return None,
             None => {
@@ -140,8 +153,7 @@ impl Probe<'_, '_> {
                     picked,
                     self.home,
                     self.project,
-                    run::ordinary_cache::keyed_environment(ambient.clone().into_iter(), true)
-                        .collect(),
+                    ambient.clone().into_iter().collect(),
                 )
                 .ok()?
             }
@@ -227,24 +239,30 @@ impl Probe<'_, '_> {
     }
 }
 
-fn draw_samples(native: [&Outcome; 2], tests: &runview::Picked) -> Option<BTreeSet<String>> {
+fn draw_samples(
+    native: [&Outcome; 2],
+    tests: &runview::Picked,
+    test_tree: &BTreeMap<String, [u8; 32]>,
+) -> Option<Samples> {
     let rate = run::ordinary_cache::sample_rate().ok()?;
-    let native = native.into_iter().flat_map(|row| {
+    let mut sampled = Samples::default();
+    let names = native.into_iter().flat_map(|row| {
         row.parts().1["cache"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|note| note["target"].as_str())
-            .map(|name| (name, rate))
     });
-    let tests = tests
-        .targets
-        .iter()
-        .map(|name| (name.as_str(), rate.for_declared()));
-    let mut sampled = BTreeSet::new();
-    for (name, rate) in native.chain(tests) {
+    for name in names {
         if rate.sample().ok()? {
-            sampled.insert(name.to_owned());
+            sampled.named.insert(name.to_owned());
+        }
+    }
+    for name in &tests.targets {
+        if let Some(key) = test_tree.get(name) {
+            sampled.test_tree.push((*key, rate.sample().ok()?));
+        } else if rate.for_declared().sample().ok()? {
+            sampled.named.insert(name.clone());
         }
     }
     Some(sampled)

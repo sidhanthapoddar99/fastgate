@@ -40,7 +40,7 @@ impl Children {
             (Evidence::Collecting(part), Child::Recorded(log)) => {
                 if let Some(bytes) = budget.reserve(&log) {
                     part.bytes += bytes;
-                    part.logs.push(log);
+                    part.logs.push(*log);
                     return;
                 }
                 Evidence::Refused(retention::REFUSAL.into())
@@ -75,7 +75,8 @@ impl Children {
             Evidence::Collecting(part) => {
                 let started = Instant::now();
                 initial_execs = part.logs.iter().filter_map(initial_exec).collect();
-                let log = join::logs(part.logs).map_or_else(Log::Refused, Log::Recorded);
+                let log = join::logs(part.logs)
+                    .map_or_else(Log::Refused, |log| Log::Recorded(Box::new(log)));
                 let elapsed = started.elapsed();
                 cost.elapsed += elapsed;
                 cost.finish += elapsed;

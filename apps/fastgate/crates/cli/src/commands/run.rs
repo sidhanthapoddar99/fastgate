@@ -21,7 +21,7 @@ mod disks;
 mod gate;
 mod machine;
 mod storage;
-pub(super) use gate::{gate_request, gate_test_hits, gate_tests};
+pub(super) use gate::{TestCredit, gate_request, gate_test_hits, gate_tests};
 pub(crate) mod ordinary_cache;
 #[cfg(test)]
 mod reuse_tests;
@@ -496,7 +496,7 @@ fn execute(
                     explain_cache: !audit && m.get_flag("why"),
                     worker_command: None,
                 };
-                let mut samples = std::collections::BTreeSet::new();
+                let mut samples = std::collections::BTreeMap::new();
                 if delay_activity
                     && verify_warm.is_none()
                     && let Some(outcome) = machine::tree::early(home, &work, &mut samples)
@@ -959,6 +959,10 @@ fn targets(
             audit: false,
             result_cache: true,
             narrow: run.job.is_some_and(|job| job.record_tree),
+            stable_temp_home: run
+                .job
+                .filter(|job| job.record_tree)
+                .map(|_| run.home.root().to_owned()),
         })
     } else {
         match super::audit::observations(run.loaded, &picked.targets, run.audit) {

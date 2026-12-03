@@ -44,7 +44,7 @@ pub(crate) fn decode_narrow(
     cwd: &Path,
     root: PathBuf,
     scratch: Vec<PathBuf>,
-    private_scratch: Option<PathBuf>,
+    private_scratch: Option<super::PrivateScratch>,
     cargo: Option<crate::CargoBookkeeping>,
 ) -> Parsed {
     let parsed = Parsed {

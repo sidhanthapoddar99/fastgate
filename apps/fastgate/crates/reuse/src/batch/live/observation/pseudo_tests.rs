@@ -83,3 +83,67 @@ fn substantive_shared_temp_answers_still_need_the_whole_stamp() {
         ));
     }
 }
+
+#[test]
+fn lease_ancestor_stat_is_bound_by_two_reads_and_keeps_plain_enter_separate() {
+    let path = Path::new("");
+    let root = Root::pin(Path::new("/tmp")).unwrap();
+    let stamp = *root.stamp();
+    let sampled = Coarse::from_nanos(stamp.changed());
+    let ask = Ask::LEASE_ANCESTOR_STAT | Ask::ENTER;
+    let mut observed = Observation::read(&root, path, ask, Ok(stamp), sampled).unwrap();
+    assert!(matches!(observed.answer(ask), Ok(Answer::LeaseAncestor(_))));
+    assert!(observed.no_lease(ask));
+    assert!(observed.answer(Ask::ENTER).is_err());
+    observed.keep_plain_enter(&root, path, Ok(stamp), sampled);
+    observed.confirm(&root, path, ask, Ok(stamp)).unwrap();
+    assert!(matches!(
+        observed.answer(Ask::ENTER),
+        Ok(Answer::Present(_))
+    ));
+    let other = Root::pin(Path::new("/")).unwrap();
+    assert!(
+        observed
+            .confirm(&root, path, ask, Ok(*other.stamp()))
+            .is_err()
+    );
+    assert!(Observation::read(&root, path, ask | Ask::STAT, Ok(stamp), sampled).is_err());
+}
+
+#[test]
+fn a_pinned_directory_anchor_confirms_entry_churn_but_not_a_replaced_root() {
+    use std::fs;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let name = fixture.path().canonicalize().unwrap().join("root");
+    fs::create_dir(&name).unwrap();
+    let path = Path::new("");
+    let ask = Ask::DIRECTORY_ANCHOR | Ask::ENTER;
+    let first = Root::pin(&name).unwrap();
+    let stamp = *first.stamp();
+    let mut observed = Observation::read(
+        &first,
+        path,
+        ask,
+        Ok(stamp),
+        Coarse::from_nanos(stamp.changed()),
+    )
+    .unwrap();
+    let before = observed.answer(ask).unwrap();
+    assert!(observed.answer(Ask::ENTER).is_err());
+
+    fs::create_dir(name.join("new-entry")).unwrap();
+    let churned = Root::pin(&name).unwrap();
+    observed
+        .confirm(&churned, path, ask, Ok(*churned.stamp()))
+        .unwrap();
+    assert_eq!(observed.answer(ask).unwrap(), before);
+
+    fs::rename(&name, name.with_extension("old")).unwrap();
+    fs::create_dir(&name).unwrap();
+    let replaced = Root::pin(&name).unwrap();
+    assert!(matches!(
+        observed.confirm(&replaced, path, ask, Ok(*replaced.stamp())),
+        Err(Failure::Moved)
+    ));
+}

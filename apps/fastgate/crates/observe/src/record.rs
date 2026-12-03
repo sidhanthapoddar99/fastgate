@@ -148,14 +148,33 @@ impl Recorder {
         launch: ClosedLaunch,
         private_scratch: Option<PathBuf>,
     ) -> io::Result<Option<Trace>> {
-        self.start(deadline, Some(launch), private_scratch)
+        self.start(
+            deadline,
+            Some(launch),
+            private_scratch.map(trace::PrivateScratch::Lease),
+        )
+    }
+
+    /// Begin with the authenticated stable TMPDIR the launcher has proved empty and bound.
+    pub fn begin_closed_in_stable(
+        &mut self,
+        deadline: Option<Instant>,
+        launch: ClosedLaunch,
+        private_scratch: PathBuf,
+        identity: (u64, u64),
+    ) -> io::Result<Option<Trace>> {
+        self.start(
+            deadline,
+            Some(launch),
+            Some(trace::PrivateScratch::Stable(private_scratch, identity)),
+        )
     }
 
     fn start(
         &mut self,
         deadline: Option<Instant>,
         launch: Option<ClosedLaunch>,
-        private_scratch: Option<PathBuf>,
+        private_scratch: Option<trace::PrivateScratch>,
     ) -> io::Result<Option<Trace>> {
         if self
             .evidence
@@ -222,7 +241,7 @@ impl Recorder {
     fn setup(
         &self,
         launch: Option<ClosedLaunch>,
-        private_scratch: Option<PathBuf>,
+        private_scratch: Option<trace::PrivateScratch>,
     ) -> Result<Setup, Unkeyable> {
         let root = &self.classifier.policy.root;
         match self.mode {

@@ -14,9 +14,10 @@ const SETUP: &str = r#"
 use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL);
 
 my ($checkout) = @ARGV;
-my $temporary = $ENV{TMPDIR} // die "the test received no lease TMPDIR";
-$temporary =~ m{\A/tmp/\.fastgate-[0-9]+/run-[^/]+/data\z}
-    or die "the test did not enter a private lease TMPDIR: $temporary";
+my $temporary = $ENV{TMPDIR} // die "the test received no TMPDIR";
+my $home = $ENV{FASTGATE_HOME} // die "the test received no Fastgate home";
+$temporary =~ m{\A\Q$home\E/tmp/[0-9a-f]{64}/[0-9a-f]{64}\z}
+    or die "the test did not enter stable private TMPDIR: $temporary";
 
 sub read_file {
     my ($path) = @_;

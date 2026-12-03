@@ -67,8 +67,8 @@ fn unknown_tags_and_ask_bits_are_refused() {
     node.u32(0);
     assert_eq!(with_node(node.0), Err(Error::UnknownTag));
     assert_eq!(
-        with_node(flat(&[(b"a", 0x80, None)])),
-        Err(Error::BadAsk(0x80))
+        with_node(flat(&[(b"a", 0x81, None)])),
+        Err(Error::BadAsk(0x81))
     );
     assert_eq!(with_node(flat(&[(b"a", 0, None)])), Err(Error::BadAsk(0)));
     let mut root = Bytes::new(b"shape-root");

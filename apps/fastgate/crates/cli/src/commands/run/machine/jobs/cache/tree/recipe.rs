@@ -7,6 +7,7 @@ use super::super::lookup::Source;
 use crate::commands::run::ordinary_cache;
 use fastgate_config::{Loaded, Run, RunKind};
 use fastgate_observe::QuestionLog;
+use fastgate_run::process::stable_temp::StableTemp;
 use fastgate_tree::{Facts, Recipe, Value, forbidden};
 use fastgate_walk::Roots;
 use std::{
@@ -19,7 +20,7 @@ use std::{
 pub(super) struct Prepared {
     pub recipe: Recipe,
     pub roots: Roots,
-    pub facts: Facts,
+    pub(super) temp: PathBuf,
     /// Known regular executables to enrol before launch. The walk proves the rest.
     pub launches: Vec<PathBuf>,
     launch_facts: [u8; 32],
@@ -39,6 +40,9 @@ impl Prepared {
     fn verify_launch(&self, log: &QuestionLog) -> Result<(), String> {
         if log.root() != self.roots.checkout() || log.cwd() != self.cwd {
             return Err("the recorded command used a different checkout or directory".into());
+        }
+        if !log.stable_private_scratch() || log.private_scratch() != Some(self.temp.as_path()) {
+            return Err("the test did not use its verified stable TMPDIR".into());
         }
         if log.recorded_launches() != Some([self.launch_facts].as_slice()) {
             return Err("the command's recorded launch facts did not match its recipe".into());
@@ -66,7 +70,10 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
     if forbidden(cwd) {
         return Err("the test command uses a private working directory".into());
     }
-    let environment = environment::effective(&source.ambient, &run.env, *junit);
+    let mut environment = environment::effective(&source.ambient, &run.env, *junit);
+    let temp = StableTemp::path_for(source.home.root(), &loaded.root, target).map_err(error)?;
+    environment.remove(OsStr::new("FG_TEMP_CONTROL"));
+    environment.insert("TMPDIR".into(), temp.as_os_str().to_owned());
     let roots = roots(loaded, &environment)?;
     let launcher = launch::Launch::new(&run.wrap, argv, cwd, &environment)?;
     let mut recipe = identity(target, run, *junit, threads.map(|width| width.get()))?;
@@ -98,12 +105,25 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
     Ok(Prepared {
         recipe,
         roots,
-        facts: Facts::new(),
+        temp,
         launches: launcher.enrol,
         launch_facts,
         program: launcher.program,
         cwd: cwd.to_owned(),
     })
+}
+
+pub(super) fn stable_facts((device, inode): (u64, u64)) -> Result<Facts, String> {
+    let mut facts = Facts::new();
+    let mut identity = Vec::with_capacity(22);
+    identity.extend_from_slice(&device.to_le_bytes());
+    identity.extend_from_slice(&inode.to_le_bytes());
+    identity.extend_from_slice(&rustix::process::geteuid().as_raw().to_le_bytes());
+    identity.extend_from_slice(&0o700u16.to_le_bytes());
+    facts
+        .insert("stable-tmpdir-directory", &identity)
+        .map_err(error)?;
+    Ok(facts)
 }
 
 fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, String> {
@@ -125,6 +145,9 @@ fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, Str
     }
     if !work.trace_undeclared && !ordinary_cache::declared(loaded, target) {
         return Err("the target has not opted into a recorded passing result".into());
+    }
+    if run.env.contains_key("TMPDIR") || run.env.contains_key("FG_TEMP_CONTROL") {
+        return Err("a user-chosen TMPDIR cannot supply verified private scratch".into());
     }
     if loaded.config.result_cache_clock_ttl.is_some() {
         return Err("the target's clock TTL needs a monotonic passing-result proof".into());

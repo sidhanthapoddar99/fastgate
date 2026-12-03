@@ -2,6 +2,7 @@
 
 mod guards;
 mod scratch;
+mod stable_temp;
 mod supplement;
 
 use super::listing;

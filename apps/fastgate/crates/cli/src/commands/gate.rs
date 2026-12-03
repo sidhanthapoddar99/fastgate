@@ -10,6 +10,7 @@ mod report;
 mod reuse_switch;
 mod supervisor;
 
+pub(in crate::commands) use all_hit::Samples;
 pub(crate) use git_target::{handoff_args, replay_args};
 
 use super::load_args::load_args;

@@ -24,6 +24,8 @@ pub enum Answer {
     Denied(Errno),
     /// Boxed, because an object is far larger than the other answers.
     Present(Box<Object>),
+    /// Stable lease-directory attributes common to both projections.
+    LeaseAncestor(Box<LeaseAncestor>),
 }
 
 impl Answer {
@@ -124,6 +126,22 @@ pub struct Meta {
     pub gid: u32,
 }
 
+/// The device and inode of an opened directory. The answer's kind is Directory.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DirectoryIdentity {
+    pub device: (u32, u32),
+    pub inode: u64,
+}
+
+/// A lease ancestor's directory identity and permissions. Entry churn changes none of these.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct LeaseAncestor {
+    pub meta: Meta,
+    pub device: (u32, u32),
+    pub inode: u64,
+    pub mount: u64,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Time {
     pub sec: i64,
@@ -158,6 +176,7 @@ pub struct RawMeta {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Object {
     pub kind: Kind,
+    pub anchor: Option<DirectoryIdentity>,
     pub meta: Option<Meta>,
     pub content: Option<Digest>,
     pub exec: Option<u16>,
@@ -171,6 +190,7 @@ impl Object {
     pub fn new(kind: Kind) -> Self {
         Self {
             kind,
+            anchor: None,
             meta: None,
             content: None,
             exec: None,

@@ -46,8 +46,22 @@ impl Ask {
     pub const ENTER: Self = Self(1 << 5);
     /// Enumerated a directory. Answered by the digest of every name and type, sorted.
     pub const LIST: Self = Self(1 << 6);
+    /// Observed the stable identity and permissions of an authenticated lease TMPDIR ancestor.
+    pub const LEASE_ANCESTOR_STAT: Self = Self(1 << 7);
 
-    const KNOWN: u16 = 0x7f7f;
+    /// Opened a directory handle used only as a path anchor.
+    pub const DIRECTORY_ANCHOR: Self = Self(1 << 15);
+
+    pub const fn is_lease_ancestor_stat(self) -> bool {
+        self.contains(Self::LEASE_ANCESTOR_STAT)
+            && (Self::LEASE_ANCESTOR_STAT.0 | Self::ENTER.0 | Self::DIRECTORY_ANCHOR.0) & self.0
+                == self.0
+    }
+
+    /// This question needs no directory details besides the opened handle.
+    pub const fn is_directory_anchor(self) -> bool {
+        self.0 == Self::DIRECTORY_ANCHOR.0 || self.0 == (Self::DIRECTORY_ANCHOR.0 | Self::ENTER.0)
+    }
 
     /// A permission probe does not open or execute the checked object. Each mask has its own
     /// bit so a conjunction cannot be confused with separately observed permissions.
@@ -63,8 +77,9 @@ impl Ask {
 
     /// Bits read from a store: at least one, and only known ones.
     pub fn from_bits(bits: u16) -> Result<Self> {
-        if bits != 0 && bits & !Self::KNOWN == 0 {
-            Ok(Self(bits))
+        let ask = Self(bits);
+        if bits != 0 && (!ask.contains(Self::LEASE_ANCESTOR_STAT) || ask.is_lease_ancestor_stat()) {
+            Ok(ask)
         } else {
             Err(Error::BadAsk(bits))
         }
@@ -127,8 +142,17 @@ impl BitOrAssign for Ask {
 
 impl fmt::Debug for Ask {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const NAMES: [&str; 7] = ["EXISTS", "STAT", "READ", "EXEC", "LINK", "ENTER", "LIST"];
-        let mut set: Vec<_> = (0..7)
+        const NAMES: [&str; 8] = [
+            "EXISTS",
+            "STAT",
+            "READ",
+            "EXEC",
+            "LINK",
+            "ENTER",
+            "LIST",
+            "LEASE_ANCESTOR_STAT",
+        ];
+        let mut set: Vec<_> = (0..NAMES.len())
             .filter(|bit| self.0 & (1 << bit) != 0)
             .map(|bit| NAMES[bit].to_owned())
             .collect();
@@ -136,6 +160,32 @@ impl fmt::Debug for Ask {
             self.accesses()
                 .map(|mode| format!("ACCESS({})", mode.bits())),
         );
+        if self.contains(Self::DIRECTORY_ANCHOR) {
+            set.push("DIRECTORY_ANCHOR".into());
+        }
         write!(f, "Ask({})", set.join("|"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lease_ancestor_stat_can_only_be_combined_with_directory_traversal() {
+        let bit = 1 << 7;
+        assert!(Ask::from_bits(bit).is_ok());
+        assert!(Ask::from_bits(bit | Ask::ENTER.bits()).is_ok());
+        for extra in [
+            Ask::EXISTS,
+            Ask::STAT,
+            Ask::READ,
+            Ask::EXEC,
+            Ask::LINK,
+            Ask::LIST,
+            Ask::access(AccessMode::EXECUTE),
+        ] {
+            assert!(Ask::from_bits(bit | extra.bits()).is_err(), "{extra:?}");
+        }
     }
 }

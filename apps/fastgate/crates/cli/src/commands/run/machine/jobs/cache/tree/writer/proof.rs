@@ -1,10 +1,12 @@
 //! Check the retired verdict, its exact trace, and the privacy of resolved names.
 
-use super::Prepared;
+use super::{Prepared, recipe::stable_facts};
 use crate::commands::run::machine::jobs::{Driver, Recipe, cache::report, reports::Packet};
 use fastgate_config::RunKind;
-use fastgate_tree::Counts;
-use fastgate_walk::{Certified, Refusal, Walked};
+use fastgate_run::process::stable_temp::{Output, OutputKind, StableTemp};
+use fastgate_tree::{Counts, Facts};
+use fastgate_walk::{Certified, Refusal, ScratchOutputKind, Walked};
+use std::path::Path;
 
 pub(super) fn disagreed(packet: &Packet) -> bool {
     packet.exit == 1
@@ -33,6 +35,7 @@ fn private_walk(
 pub(super) struct Fresh {
     pub(super) walk: Result<fastgate_walk::Walked, fastgate_walk::Refusal>,
     pub(super) counts: Option<Counts>,
+    pub(super) facts: Facts,
 }
 
 pub(super) fn evidence_for(
@@ -68,10 +71,58 @@ pub(super) fn evidence_for(
     } else {
         None
     };
+    let identity = logs[0]
+        .stable_scratch_identity()
+        .ok_or("stable TMPDIR has no launch identity")?;
+    let walk = private_walk(driver, logs, prepared);
+    if let Ok(walked) = &walk {
+        empty_scratch(driver, target, walked, identity)?;
+    }
     Ok(Fresh {
-        walk: private_walk(driver, logs, prepared),
+        walk,
         counts,
+        facts: stable_facts(identity)?,
     })
+}
+
+fn empty_scratch(
+    driver: &Driver<'_, '_, '_>,
+    target: &str,
+    walked: &Walked,
+    identity: (u64, u64),
+) -> Result<(), String> {
+    let actual = walked
+        .stable_scratch_identity()
+        .ok_or("stable TMPDIR has no retired identity")?;
+    if (
+        rustix::fs::makedev(actual.device.0, actual.device.1),
+        actual.inode,
+    ) != identity
+    {
+        return Err("the stable TMPDIR changed before the retired walk".into());
+    }
+    let outputs = walked
+        .stable_scratch_outputs()
+        .ok_or("stable TMPDIR has no bounded output proof")?;
+    let outputs = outputs
+        .iter()
+        .map(|output| Output {
+            path: &output.path,
+            kind: match &output.kind {
+                ScratchOutputKind::File => OutputKind::File,
+                ScratchOutputKind::Directory => OutputKind::Directory,
+                ScratchOutputKind::Symlink(path) => OutputKind::Symlink(Path::new(path)),
+            },
+        })
+        .collect::<Vec<_>>();
+    StableTemp::clean_owned(
+        driver.home.root(),
+        walked.checkout(),
+        target,
+        identity,
+        &outputs,
+    )
+    .map_err(|why| format!("stable TMPDIR could not be emptied after retirement: {why}"))
 }
 
 fn complete(packet: &Packet) -> bool {

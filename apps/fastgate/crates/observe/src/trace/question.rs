@@ -4,6 +4,7 @@
 mod cargo;
 mod cwd;
 mod decode;
+mod directory;
 mod launch;
 pub(super) use launch::startup_boundary;
 mod output;
@@ -11,6 +12,7 @@ mod procfs;
 mod report;
 mod rules;
 mod scratch;
+pub(crate) use scratch::PrivateScratch;
 mod socket;
 mod start;
 mod table;
@@ -41,6 +43,8 @@ pub struct QuestionLog {
     launch_events: Vec<launch::Event>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scratch_evidence: Option<Box<scratch::Evidence>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directory_anchors: Option<Box<directory::Orders>>,
 }
 
 impl QuestionLog {
@@ -66,6 +70,7 @@ impl QuestionLog {
             launch_payload: None,
             launch_events: Vec::new(),
             scratch_evidence: None,
+            directory_anchors: None,
         }
     }
 
@@ -123,6 +128,9 @@ impl QuestionLog {
             self.scratch_evidence
                 .as_ref()
                 .map_or(Some(0), |proof| proof.retained_bytes())?,
+            self.directory_anchors
+                .as_ref()
+                .map_or(Some(0), |proof| proof.retained_bytes())?,
         ]
         .into_iter()
         .try_fold(0_usize, usize::checked_add)
@@ -144,6 +152,13 @@ impl QuestionLog {
     /// one producer did not prove its recorded context.
     pub fn recorded_launches(&self) -> Option<&[[u8; 32]]> {
         self.recorded_launches.as_deref()
+    }
+
+    /// Whether the complete trace proves that this directory opened only for path resolution.
+    pub fn is_directory_anchor(&self, order: u64) -> bool {
+        self.directory_anchors
+            .as_ref()
+            .is_some_and(|anchors| anchors.contains(order))
     }
 
     /// The successful exec made by the measured helper after its own startup.
@@ -385,6 +400,7 @@ pub(super) struct Asked {
     cargo: Option<cargo::Bookkeeping>,
     launch_events: Vec<launch::Event>,
     scratch_evidence: scratch::Evidence,
+    directories: directory::Uses,
 }
 
 impl Asked {
@@ -409,6 +425,7 @@ impl Asked {
             cargo: cargo.map(cargo::Bookkeeping::new),
             launch_events: Vec::new(),
             scratch_evidence: scratch::Evidence::default(),
+            directories: directory::Uses::default(),
         }
     }
 
@@ -460,6 +477,9 @@ impl Asked {
         for event in &mut self.launch_events {
             event.order = lines.partition_point(|&line| line < event.order) as u64;
         }
+        let directory_anchors = self
+            .directories
+            .anchors(&self.questions, self.scratch_evidence.root.as_deref());
         let scratch_evidence = self.scratch_evidence.root.is_some().then(|| {
             self.scratch_evidence.renumber(&lines);
             Box::new(self.scratch_evidence)
@@ -476,6 +496,7 @@ impl Asked {
             launch_payload: None,
             launch_events: self.launch_events,
             scratch_evidence,
+            directory_anchors,
         }
     }
 }

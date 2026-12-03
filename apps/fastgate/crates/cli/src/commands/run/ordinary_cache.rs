@@ -63,7 +63,14 @@ pub(crate) fn keyed_environment(
 pub(in crate::commands::run) fn tree_environment()
 -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
     let guarded_temp = fastgate_queue::launch::TempDirectories::current().is_ok();
-    std::env::vars_os().filter(move |(key, _)| {
+    tree_keyed_environment(std::env::vars_os(), guarded_temp)
+}
+
+pub(in crate::commands::run) fn tree_keyed_environment(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    guarded_temp: bool,
+) -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
+    vars.filter(move |(key, _)| {
         !(guarded_temp && matches!(key.to_str(), Some("FG_TEMP_CONTROL" | "TMPDIR")))
     })
 }

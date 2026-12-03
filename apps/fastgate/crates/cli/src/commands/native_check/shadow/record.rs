@@ -120,7 +120,7 @@ pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked,
     let mut logs = Vec::new();
     for (part, record) in [("version probe", captured.probe), ("check", captured.check)] {
         match record.log {
-            Log::Recorded(log) => logs.push(log),
+            Log::Recorded(log) => logs.push(*log),
             other => return Err(format!("{part}: {}", other.note())),
         }
     }

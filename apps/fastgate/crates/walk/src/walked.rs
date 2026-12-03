@@ -3,11 +3,14 @@
 
 pub(crate) mod answer;
 mod collect;
+mod scratch_outputs;
 
 pub(crate) use collect::Collect;
+pub(crate) use scratch_outputs::ScratchOutputs;
+pub use scratch_outputs::{ScratchOutput, ScratchOutputKind};
 
 use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
-use fastgate_tree::{AccessAnswers, Label, LabelId, Lane, Listing, Root, Shape};
+use fastgate_tree::{AccessAnswers, DirectoryIdentity, Label, LabelId, Lane, Listing, Root, Shape};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -91,11 +94,23 @@ pub struct Walked {
     uncredited_scratch: Vec<PathBuf>,
     generated: BTreeMap<PathBuf, Stamp>,
     walk_entry: Moment,
+    stable_scratch_outputs: Option<Box<ScratchOutputs>>,
 }
 
 impl Walked {
     pub fn shape(&self) -> &Shape {
         &self.shape
+    }
+
+    /// The one stable producer's remaining outputs, for a fresh retirement check only.
+    /// None means there is no complete bounded output map.
+    pub fn stable_scratch_outputs(&self) -> Option<&[ScratchOutput]> {
+        Some(&self.stable_scratch_outputs.as_ref()?.entries)
+    }
+
+    /// The retired scratch root's identity for the same bounded output map.
+    pub fn stable_scratch_identity(&self) -> Option<DirectoryIdentity> {
+        Some(self.stable_scratch_outputs.as_ref()?.root)
     }
 
     /// Check names discovered by the post-retirement walk as well as spelled recorder paths.

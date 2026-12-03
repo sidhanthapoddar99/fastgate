@@ -1,7 +1,7 @@
 //! Execute the rows of a gate worker's verified lane.
 
 use super::super::{
-    Lane, capture, check_hook,
+    Lane, Samples, capture, check_hook,
     plan::{Inputs, Mode},
     report::{Report, Row, Status},
     reuse_switch::Reuse,
@@ -17,10 +17,7 @@ use crate::runview::{self, EmptyPlan, Picked};
 use clap::ArgMatches;
 use fastgate_home::{Home, ProjectId};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
-use std::{
-    collections::BTreeSet,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 pub(super) struct Work<'a, 'b> {
     pub(super) ctx: &'a Ctx<'a>,
@@ -32,7 +29,7 @@ pub(super) struct Work<'a, 'b> {
     pub(super) queue: Queue,
     pub(super) lease: &'a Lease,
     pub(super) reuse: Reuse,
-    pub(super) samples: Option<&'a BTreeSet<String>>,
+    pub(super) samples: Option<&'a Samples>,
 }
 
 impl Work<'_, '_> {
@@ -107,7 +104,7 @@ impl Work<'_, '_> {
             &pick,
             (self.lease, self.home, self.project),
             bypass,
-            self.samples,
+            self.samples.map(|samples| &samples.named),
             || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;

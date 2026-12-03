@@ -28,9 +28,10 @@ const WRITE_SYSCALLS: &str = concat!(
 /// Every path call and its outcome, process birth and exit, the calls that move the working
 /// directory or list a directory, the write-class calls on a descriptor, and every call that
 /// makes a run unkeyable. It leaves out `read`, the `pread` and `readv` families, `mmap`,
-/// `fstat`, `sendfile`, `splice` and `copy_file_range`: they act only on a descriptor, and a
-/// closed launch's tree holds no descriptor that it did not open with a call this filter keeps.
-/// `fchdir` is listed by name because strace's `%file` and `%process` classes leave it out.
+/// `sendfile`, `splice` and `copy_file_range`: they act only on a descriptor, and a closed
+/// launch's tree holds no descriptor that it did not open with a call this filter keeps.
+/// Metadata, lock and working-directory operations on descriptors keep directory anchor proof
+/// from hiding a stronger use.
 /// `ioctl` stays so a clone of another file's extents is seen.
 const NARROW_SYSCALLS: &str = concat!(
     "%file,%process,%network,%ipc,%creds,fchdir,getdents,getdents64,pipe,pipe2,",
@@ -39,7 +40,8 @@ const NARROW_SYSCALLS: &str = concat!(
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,",
     "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ftruncate,fallocate,ioctl,",
     "umask,personality,capget,capset,getrlimit,setrlimit,prlimit64,rt_sigaction,rt_sigprocmask,",
-    "?arch_prctl,?fstat,?fstat64,?landlock_restrict_self"
+    "?arch_prctl,?fstat,?fstat64,?fstatfs,?fstatfs64,?fgetxattr,?flistxattr,?flock,",
+    "?fchmod,?fchown,?fchown32,?fsetxattr,?fremovexattr,?landlock_restrict_self"
 );
 
 /// What a trace records. Each mode has its own strace filter and its own reading of the stream.
@@ -110,7 +112,7 @@ pub(super) enum Setup {
     Narrow {
         root: PathBuf,
         scratch: Vec<PathBuf>,
-        private_scratch: Option<PathBuf>,
+        private_scratch: Option<crate::trace::PrivateScratch>,
         cargo: Option<Box<crate::CargoBookkeeping>>,
     },
     /// The launcher authenticates `helper` before it lets it exec `payload`.

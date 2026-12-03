@@ -6,7 +6,7 @@
 //! link always holds its target, whatever was asked, because a link the walk recorded without LINK
 //! would otherwise keep its X when it is pointed somewhere else.
 
-use super::{Answer, Kind, Object, RawMeta, Time};
+use super::{Answer, Kind, LeaseAncestor, Object, RawMeta, Time};
 use crate::frame::{Frame, hasher};
 use crate::{Ask, Digest};
 use sha2::Sha256;
@@ -18,6 +18,18 @@ const MAX_LINK: usize = 4096;
 /// which it does only for a present directory that was walked through or listed. An answer that
 /// does not fit its question gives the name of the field at fault.
 pub(crate) fn own(answer: &Answer, ask: Ask, raw: bool) -> Result<(Digest, bool), &'static str> {
+    if ask.contains(Ask::LEASE_ANCESTOR_STAT) {
+        let Answer::LeaseAncestor(identity) = answer else {
+            return Err("lease ancestor identity");
+        };
+        if !ask.is_lease_ancestor_stat() || identity.meta.mode & !0o7777 != 0 {
+            return Err("lease ancestor identity");
+        }
+        return Ok((lease_ancestor(identity), ask.has_child()));
+    }
+    if ask.contains(Ask::DIRECTORY_ANCHOR) && !matches!(answer, Answer::Present(_)) {
+        return Err("directory anchor");
+    }
     match answer {
         Answer::Absent => Ok((hasher(b"absent").finish(), false)),
         Answer::Denied(errno) => {
@@ -30,13 +42,36 @@ pub(crate) fn own(answer: &Answer, ask: Ask, raw: bool) -> Result<(Digest, bool)
             let walks = object.kind == Kind::Directory && ask.has_child();
             Ok((object_digest(object, raw), walks))
         }
+        Answer::LeaseAncestor(_) => Err("lease ancestor identity"),
     }
+}
+
+fn lease_ancestor(identity: &LeaseAncestor) -> Digest {
+    let mut hash = hasher(b"lease-ancestor");
+    let meta = identity.meta;
+    hash.u32(meta.mode.into())
+        .u32(meta.uid)
+        .u32(meta.gid)
+        .u32(identity.device.0)
+        .u32(identity.device.1)
+        .u64(identity.inode)
+        .u64(identity.mount);
+    hash.finish()
 }
 
 fn check(object: &Object, ask: Ask, raw: bool) -> Result<(), &'static str> {
     let regular = object.kind == Kind::Regular;
     let wants_link = object.kind == Kind::Symlink;
-    let wants_listing = object.kind == Kind::Directory && ask.contains(Ask::LIST);
+    let directory = object.kind == Kind::Directory;
+    let wants_listing = directory && ask.contains(Ask::LIST);
+    if ask.contains(Ask::DIRECTORY_ANCHOR) && !directory {
+        return Err("directory anchor kind");
+    }
+    fits(
+        object.anchor.is_some(),
+        ask.contains(Ask::DIRECTORY_ANCHOR),
+        "directory anchor",
+    )?;
     fits(object.meta.is_some(), ask.wants_meta(), "mode and owner")?;
     fits(
         object.content.is_some(),
@@ -91,6 +126,12 @@ fn values(object: &Object, ask: Ask) -> Result<(), &'static str> {
 fn object_digest(object: &Object, raw: bool) -> Digest {
     let mut hash = hasher(b"object");
     hash.u8(object.kind.code());
+    if let Some(anchor) = object.anchor {
+        hash.field(b"anchor")
+            .u32(anchor.device.0)
+            .u32(anchor.device.1)
+            .u64(anchor.inode);
+    }
     if let Some(meta) = object.meta {
         hash.field(b"meta").u32(meta.mode.into());
         hash.u32(meta.uid).u32(meta.gid);
@@ -135,4 +176,93 @@ fn raw_meta(hash: &mut Frame<Sha256>, meta: &RawMeta) {
 
 fn time_field(hash: &mut Frame<Sha256>, time: Time) {
     hash.u64(time.sec as u64).u32(time.nsec);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_directory_anchor_requires_identity_evidence() {
+        let anchor = Ask::from_bits(1 << 15).expect("directory anchor bit");
+        let root = Object::new(Kind::Directory);
+        assert!(own(&Answer::present(root), anchor, false).is_err());
+    }
+
+    #[test]
+    fn a_replaced_directory_anchor_cannot_keep_the_same_digest() {
+        use crate::DirectoryIdentity;
+
+        let mut root = Object::new(Kind::Directory);
+        let identity = |inode| DirectoryIdentity {
+            device: (1, 2),
+            inode,
+        };
+        root.anchor = Some(identity(100));
+        let ask = Ask::DIRECTORY_ANCHOR | Ask::ENTER;
+        let first = own(&Answer::present(root.clone()), ask, false).unwrap();
+        root.anchor = Some(identity(101));
+        let second = own(&Answer::present(root), ask, false).unwrap();
+        assert_ne!(first, second);
+    }
+    use crate::Meta;
+
+    #[test]
+    fn lease_ancestor_stat_hashes_only_the_stable_directory_fields() {
+        let original = LeaseAncestor {
+            meta: Meta {
+                mode: 0o700,
+                uid: 21,
+                gid: 22,
+            },
+            device: (6, 7),
+            inode: 8,
+            mount: 9,
+        };
+        let ask = Ask::LEASE_ANCESTOR_STAT;
+        let answer = |value| Answer::LeaseAncestor(Box::new(value));
+        let digest = own(&answer(original), ask, false).unwrap();
+        assert_eq!(own(&answer(original), ask, true).unwrap(), digest);
+        assert!(!digest.1);
+        assert_eq!(
+            own(&answer(original), ask | Ask::ENTER, false).unwrap(),
+            (digest.0, true)
+        );
+        assert!(own(&answer(original), Ask::ENTER, false).is_err());
+        assert!(own(&answer(original), ask | Ask::LIST, false).is_err());
+        assert!(own(&Answer::Absent, ask, false).is_err());
+        for meta in [
+            Meta {
+                mode: 0o750,
+                ..original.meta
+            },
+            Meta {
+                uid: 23,
+                ..original.meta
+            },
+            Meta {
+                gid: 24,
+                ..original.meta
+            },
+        ] {
+            let changed = LeaseAncestor { meta, ..original };
+            assert_ne!(own(&answer(changed), ask, false).unwrap().0, digest.0);
+        }
+        for changed in [
+            LeaseAncestor {
+                device: (6, 8),
+                ..original
+            },
+            LeaseAncestor {
+                inode: 10,
+                ..original
+            },
+            LeaseAncestor {
+                mount: 11,
+                ..original
+            },
+        ] {
+            assert_ne!(own(&answer(changed), ask, false).unwrap().0, digest.0);
+        }
+    }
 }

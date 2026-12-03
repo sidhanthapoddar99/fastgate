@@ -2,14 +2,19 @@
 
 use super::{Handling, Scratch, is_pair, refused};
 use crate::Refusal;
+use crate::live::{Ending, Step};
 use crate::questions::{Walker, changes};
+use fastgate_answer::{Kind, LastLink};
 use fastgate_observe::{Question, QuestionLog};
+use fastgate_tree::DirectoryIdentity;
+use std::path::Path;
 
 impl Walker<'_, '_> {
     pub(in crate::questions) fn walk_private(
         &mut self,
         log: &QuestionLog,
         mut scratch: Scratch<'_>,
+        capture_scratch_outputs: bool,
     ) -> Result<(), Refusal> {
         let mut events = sequence(log).into_iter().peekable();
         while let Some((question, event)) = events.next() {
@@ -33,7 +38,37 @@ impl Walker<'_, '_> {
                 self.private_event(&mut scratch, question, event)?;
             }
         }
+        if log.stable_private_scratch() {
+            let root = self.stable_scratch_identity(scratch.root)?;
+            if capture_scratch_outputs {
+                self.collect.stable_scratch_outputs(scratch.remaining(root));
+            }
+        }
         Ok(())
+    }
+
+    fn stable_scratch_identity(&mut self, root: &Path) -> Result<DirectoryIdentity, Refusal> {
+        let trail = self.live.resolve(root, LastLink::Stop)?;
+        let refused = || Refusal::Unanswerable {
+            label: root.to_string_lossy().into_owned(),
+            field: "stable scratch identity",
+        };
+        let Ending::Found { spot, stamp } = &trail.end else {
+            return Err(refused());
+        };
+        if spot.path != root
+            || stamp.kind() != Kind::Directory
+            || trail
+                .steps
+                .iter()
+                .any(|step| matches!(step, Step::Link { .. }))
+        {
+            return Err(refused());
+        }
+        Ok(DirectoryIdentity {
+            device: stamp.device(),
+            inode: stamp.inode(),
+        })
     }
 
     fn private_event(
@@ -48,9 +83,9 @@ impl Walker<'_, '_> {
         };
         match scratch.question(question, role)? {
             Handling::Output => Ok(()),
-            Handling::External(question) => self.question(&question, role),
+            Handling::External(question) => self.question(&question, role, false),
             Handling::Ordinary => match event {
-                Event::Question(_) => self.question(question, role),
+                Event::Question(_) => self.question(question, role, true),
                 Event::Output => self.folder_of(question),
             },
         }

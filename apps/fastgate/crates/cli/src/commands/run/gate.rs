@@ -1,10 +1,10 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
 mod hits;
-pub(in crate::commands) use hits::gate_test_hits;
+pub(in crate::commands) use hits::{TestCredit, gate_test_hits};
 
 use super::{cache, machine};
-use crate::commands::gate::{Admission, Lane};
+use crate::commands::gate::{Admission, Lane, Samples};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -76,7 +76,7 @@ pub(in crate::commands) fn gate_tests(
     mut queue: Queue,
     lease: &Lease,
     bypass: Option<&'static str>,
-    gate_samples: Option<&std::collections::BTreeSet<String>>,
+    gate_samples: Option<&Samples>,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
     let command = test_command(args, picked, bypass.is_none(), ctx.landing);
@@ -93,13 +93,20 @@ pub(in crate::commands) fn gate_tests(
     let run = RunId::generate();
     let commit = super::head_of(&loaded.root);
     let (cache_notes, result_reuse) = reuse(bypass, ctx.landing, run_args, picked, loaded)?;
+    let tree_samples = gate_samples.map(|samples| {
+        samples
+            .test_tree
+            .iter()
+            .map(|(key, selected)| (fastgate_tree::Digest(*key), *selected))
+            .collect()
+    });
     let work = machine::Work {
         commit: commit.as_deref(),
         matches: Some(run_args),
         cache_notes: &cache_notes,
         result_reuse,
-        tree_samples: None,
-        gate_samples,
+        tree_samples: tree_samples.as_ref(),
+        gate_samples: gate_samples.map(|samples| &samples.named),
         fail_fast: !ctx.landing && loaded.config.fail_fast,
         // The gate's test rung has traced a target with no declared inputs from the start.
         trace_undeclared: true,

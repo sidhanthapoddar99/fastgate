@@ -10,7 +10,7 @@ use std::{
 use tempfile::TempDir;
 
 struct Case {
-    _fixture: TempDir,
+    fixture: TempDir,
     checkout: PathBuf,
     scratch: PathBuf,
 }
@@ -25,7 +25,7 @@ impl Case {
         fs::write(checkout.join("input"), "fixture\n").unwrap();
         fs::write(checkout.join("common"), "ordinary input\n").unwrap();
         Self {
-            _fixture: fixture,
+            fixture,
             checkout,
             scratch,
         }
@@ -368,3 +368,121 @@ fn a_generated_symlink_cannot_become_an_unverified_cwd() {
     );
     assert!(case.replay(log).is_err());
 }
+
+fn stat_lease_fixture(case: &Case, questions: Vec<Question>) -> QuestionLog {
+    case.log(questions, vec![]).with_scratch_evidence(
+        PathBuf::from("/tmp/.fastgate-walk-fixture/run-test/data"),
+        Default::default(),
+        Default::default(),
+    )
+}
+
+fn tmp_stat() -> Question {
+    Question {
+        act: Act::Stat,
+        follow: Follow::Follow,
+        ..change(1, "statx", "/tmp".into())
+    }
+}
+
+#[test]
+fn explicit_stat_of_a_verified_lease_ancestor_has_its_own_question() {
+    let case = Case::new();
+    let walked = case
+        .replay(stat_lease_fixture(&case, vec![tmp_stat()]))
+        .unwrap();
+    asked(walked.shape(), Root::Host, b"tmp", Ask::LEASE_ANCESTOR_STAT);
+}
+
+#[test]
+fn lease_ancestor_identity_does_not_cover_a_sibling_stat() {
+    let case = Case::new();
+    let sibling = Question {
+        path: "/tmp/.fastgate-walk-fixture/run-test/sibling".into(),
+        ..tmp_stat()
+    };
+    assert!(
+        case.replay(stat_lease_fixture(&case, vec![sibling]))
+            .is_err()
+    );
+}
+
+#[test]
+fn listing_shared_tmp_is_not_a_lease_ancestor_question() {
+    let case = Case::new();
+    let list = Question {
+        act: Act::List,
+        call: "getdents64",
+        ..tmp_stat()
+    };
+    assert!(matches!(
+        case.replay(stat_lease_fixture(&case, vec![list])),
+        Err(Refusal::Unanswered { call: "getdents64", path, .. }) if path == Path::new("/tmp")
+    ));
+}
+
+#[test]
+fn ordinary_stat_without_a_verified_lease_stays_ordinary() {
+    let case = Case::new();
+    let walked = case.replay(case.log(vec![tmp_stat()], vec![])).unwrap();
+    let id = asked(walked.shape(), Root::Host, b"tmp", Ask::STAT);
+    assert!(!walked.shape().ask(id).contains(Ask::LEASE_ANCESTOR_STAT));
+}
+
+fn rejects_allocator_namespace_operation(case: &Case, child: impl FnOnce(PathBuf) -> Question) {
+    let uid = rustix::process::geteuid().as_raw();
+    let allocator = PathBuf::from(format!("/tmp/.fastgate-{uid}"));
+    let queue_allocator_exists = allocator.is_dir();
+    let lease = allocator.join("tt-walk-fixture");
+    let name = case.fixture.path().file_name().unwrap();
+    let sibling = allocator.join(name);
+    assert!(!sibling.exists());
+    let stat = Question {
+        path: allocator.clone(),
+        ..tmp_stat()
+    };
+    let log = case
+        .log(vec![stat, child(sibling)], vec![])
+        .with_scratch_evidence(lease.join("data"), Default::default(), Default::default());
+    let result = case.replay(log);
+    if queue_allocator_exists {
+        assert!(result.is_err());
+    } else {
+        // The disk-only runner has no allocator. It cannot credit the claimed successful stat.
+        assert!(matches!(
+            result,
+            Err(Refusal::Unanswered { call: "statx", path, .. }) if path == allocator
+        ));
+    }
+}
+
+#[test]
+fn a_direct_creation_preserves_the_lease_allocators_namespace_question() {
+    rejects_allocator_namespace_operation(&Case::new(), |path| change(2, "mkdir", path));
+}
+
+#[test]
+fn a_direct_child_miss_preserves_the_lease_allocators_namespace_question() {
+    rejects_allocator_namespace_operation(&Case::new(), |path| Question {
+        order: 2,
+        path,
+        outcome: Outcome::Error("ENOENT".into()),
+        ..tmp_stat()
+    });
+}
+
+#[test]
+fn an_existing_host_sibling_retains_ordinary_stat() {
+    let case = Case::new();
+    let sibling = Question {
+        path: "/dev".into(),
+        ..tmp_stat()
+    };
+    let walked = case
+        .replay(stat_lease_fixture(&case, vec![sibling]))
+        .unwrap();
+    let id = asked(walked.shape(), Root::Host, b"dev", Ask::STAT);
+    assert!(!walked.shape().ask(id).contains(Ask::LEASE_ANCESTOR_STAT));
+}
+
+mod stable;

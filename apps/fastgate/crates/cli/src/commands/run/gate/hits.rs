@@ -1,7 +1,13 @@
-//! Build the test rung's read-only credit from the shared ordinary lookup.
+//! Build the test rung from passes verified before admission.
 
 use super::{Home, Loaded, Picked, ProjectId, RunId, work};
-use crate::commands::run::machine::ordinary_lookup::{Answer, Source, answer};
+use crate::commands::run::{
+    machine::{
+        ordinary_lookup::{Answer, Source, answer},
+        tree,
+    },
+    ordinary_cache::{LANE, keyed_environment, tree_keyed_environment},
+};
 use crate::frame::spec::Outcome;
 use crate::runview::{
     cache::Note,
@@ -11,8 +17,8 @@ use fastgate_cache::declared::SelectionMemo;
 use fastgate_home::Area;
 use fastgate_run::session::Report;
 use serde::Serialize;
-use std::ffi::OsString;
 use std::time::Duration;
+use std::{collections::BTreeMap, ffi::OsString};
 
 #[derive(Serialize)]
 struct TimedNote<'a> {
@@ -22,26 +28,84 @@ struct TimedNote<'a> {
     validate_ms: u64,
 }
 
+pub(in crate::commands) struct TestCredit {
+    pub(in crate::commands) outcome: Outcome,
+    pub(in crate::commands) tree_recipes: BTreeMap<String, [u8; 32]>,
+}
+
+impl TestCredit {
+    pub(in crate::commands) fn ordinary(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            tree_recipes: BTreeMap::new(),
+        }
+    }
+}
+
 pub(in crate::commands) fn gate_test_hits(
     loaded: &Loaded,
     picked: &Picked,
     home: &Home,
     project: &ProjectId,
     ambient: Vec<(OsString, OsString)>,
-) -> Result<Outcome, String> {
+) -> Result<TestCredit, String> {
     let run = RunId::generate();
+    let tree = tree::enabled(loaded);
     let work = super::machine::Work {
         result_reuse: true,
+        trace_undeclared: tree,
         ..work(loaded, project, picked, &run)
     };
     let memo = SelectionMemo::default();
+    let ambient = if tree {
+        tree_keyed_environment(ambient.into_iter(), true).collect()
+    } else {
+        keyed_environment(ambient.into_iter(), true).collect()
+    };
     let source = Source::batch(&work, home, &memo, ambient).without_sampling();
+    if tree {
+        return tree_credit(&source);
+    }
+    ordinary_credit(&source, loaded, picked, home, project, &run, work.rerun)
+}
+
+fn tree_credit(source: &Source<'_, '_>) -> Result<TestCredit, String> {
+    let credits = tree::batch(source)?;
+    let mut tree_recipes = BTreeMap::new();
+    let mut notes = Vec::with_capacity(credits.len());
+    for credit in &credits {
+        let (target, key, elapsed) = credit
+            .tree_credit()
+            .ok_or("missing tree recipe for a test pass")?;
+        tree_recipes.insert(target.to_owned(), key);
+        notes.push(TimedNote {
+            note: credit.note(),
+            lane: LANE,
+            validate_ms: elapsed.as_millis().try_into().unwrap_or(u64::MAX),
+        });
+    }
+    let outcome = without_run_paths(tree::batch_outcome(source, &credits)).field("cache", notes);
+    Ok(TestCredit {
+        outcome,
+        tree_recipes,
+    })
+}
+
+fn ordinary_credit(
+    source: &Source<'_, '_>,
+    loaded: &Loaded,
+    picked: &Picked,
+    home: &Home,
+    project: &ProjectId,
+    run: &RunId,
+    rerun: &str,
+) -> Result<TestCredit, String> {
     let mut credits = Vec::new();
     for target in &picked.targets {
         if !super::super::ordinary_cache::declared(loaded, target) {
             return Err("the test target does not declare its inputs".into());
         }
-        match answer(&source, target) {
+        match answer(source, target) {
             Answer::Hit {
                 credit,
                 lane,
@@ -82,8 +146,16 @@ pub(in crate::commands) fn gate_test_hits(
         run_dir: &run_dir,
         max_output: 30,
         quiet: false,
-        rerun: work.rerun,
+        rerun,
     });
+    Ok(TestCredit::ordinary(
+        without_run_paths(outcome)
+            .field("cache", timed)
+            .field("root", &loaded.root),
+    ))
+}
+
+fn without_run_paths(outcome: Outcome) -> Outcome {
     let mut targets = outcome.parts().1["targets"].clone();
     if let Some(targets) = targets.as_array_mut() {
         for target in targets {
@@ -92,11 +164,9 @@ pub(in crate::commands) fn gate_test_hits(
             }
         }
     }
-    Ok(outcome
+    outcome
         .omit_fields(&["run_id", "run_dir", "log"])
         .field("targets", targets)
-        .field("cache", timed)
-        .field("root", &loaded.root))
 }
 
 fn report(picked: &Picked, run_dir: &std::path::Path) -> Report {
