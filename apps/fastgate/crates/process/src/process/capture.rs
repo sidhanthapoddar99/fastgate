@@ -24,7 +24,9 @@ pub use case_group::CaseGroups;
 pub use pipe::OutputPipes;
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
-const GRACE: Duration = Duration::from_secs(2);
+
+/// How long a capture gives the command's descendants to retire after it exits.
+pub const GRACE: Duration = Duration::from_secs(2);
 
 /// A cumulative allowance charged before any reader retains a chunk.
 #[derive(Clone)]
@@ -98,9 +100,9 @@ enum Gate<'a> {
     Compiler(Compiler<'a>),
 }
 
-enum CaptureOutput {
+enum CaptureOutput<'a> {
     Bounded(ByteBudget),
-    Redirected([Stdio; 2]),
+    Redirected([Stdio; 2], &'a std::cell::Cell<Option<Duration>>),
 }
 
 impl<'a> Gate<'a> {
@@ -209,23 +211,27 @@ impl Session {
     }
 
     /// Run under the same guarded deadline and retirement protocol, with output
-    /// going to sinks the caller drains independently.
+    /// going to sinks the caller drains independently. Report the observed time from spawn
+    /// to exit even when retirement later fails.
     pub fn run_redirected(
         &self,
         command: &Command,
         limit: Duration,
         streams: [Stdio; 2],
         check: WorkCheck<'_>,
-    ) -> Result<Option<i32>, Failed> {
-        self.run_with_gate(
-            command,
-            false,
-            Vec::new(),
-            limit,
-            CaptureOutput::Redirected(streams),
-            Gate::Standard(Some(check)),
-        )
-        .map(|output| output.code)
+    ) -> (Result<Option<i32>, Failed>, Option<Duration>) {
+        let wall = std::cell::Cell::new(None);
+        let result = self
+            .run_with_gate(
+                command,
+                false,
+                Vec::new(),
+                limit,
+                CaptureOutput::Redirected(streams, &wall),
+                Gate::Standard(Some(check)),
+            )
+            .map(|output| output.code);
+        (result, wall.into_inner())
     }
 
     pub fn run_compiler(
@@ -257,7 +263,7 @@ impl Session {
         isolated: bool,
         input: Vec<u8>,
         limit: Duration,
-        output: CaptureOutput,
+        output: CaptureOutput<'_>,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
         let run = || self.run_owned(command, isolated, input, limit, output, gate);
@@ -274,7 +280,7 @@ impl Session {
         isolated: bool,
         input: Vec<u8>,
         limit: Duration,
-        output: CaptureOutput,
+        output: CaptureOutput<'_>,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
         let limits = drain::Limits {
@@ -288,15 +294,15 @@ impl Session {
         let checker_arg = gate.compiler().map(|compiler| compiler.checker_arg);
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated, checker_arg)?;
         let (bytes, redirected) = match output {
-            CaptureOutput::Bounded(bytes) => (bytes, false),
-            CaptureOutput::Redirected([out, err]) => {
+            CaptureOutput::Bounded(bytes) => (bytes, None),
+            CaptureOutput::Redirected([out, err], wall) => {
                 command.stdout(out).stderr(err);
-                (ByteBudget::new(0), true)
+                (ByteBudget::new(0), Some(wall))
             }
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, staged) =
+        let (mut child, staged, spawned) =
             self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
         let pid = child.id() as i32;
         let retired = || {
@@ -322,7 +328,8 @@ impl Session {
             observed
         })
         .map(|mut seen| {
-            if redirected {
+            if let Some(wall) = redirected {
+                wall.set(seen.wall.map(|wall| wall.saturating_sub(spawned - started)));
                 // The caller owns and settles the output streams.
                 seen.captured = [Some(Vec::new()), Some(Vec::new())];
             }
@@ -338,7 +345,7 @@ impl Session {
         gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
-    ) -> Result<(Child, Option<Staged>), Failed> {
+    ) -> Result<(Child, Option<Staged>, Instant), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
                 &codes::run::CANNOT_START,
@@ -353,6 +360,7 @@ impl Session {
             }
         };
         let staged = std::cell::Cell::new(None);
+        let spawned = std::cell::Cell::new(Instant::now());
         authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
                 if let Some(slice) = slice {
@@ -365,6 +373,7 @@ impl Session {
                         if Instant::now() >= deadline {
                             return Err(io::ErrorKind::TimedOut.into());
                         }
+                        spawned.set(Instant::now());
                         command.spawn()
                     },
                     Some(self.scratch.path()),
@@ -386,7 +395,7 @@ impl Session {
                     },
                     fault,
                 )
-                .map(|child| (child, staged.get()))
+                .map(|child| (child, staged.get(), spawned.get()))
             })
             .map_err(|error| {
                 if owned::launches_blocked() {

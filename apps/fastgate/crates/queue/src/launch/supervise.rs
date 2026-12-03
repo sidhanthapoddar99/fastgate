@@ -1,20 +1,23 @@
 //! After spawn, the launcher monitors the floor and the entire run tree until it has ended.
 //! A supervision failure takes precedence over any later direct-child status.
 
+mod live;
 mod pressure;
 
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
-use super::{GRACE, POLL};
+use super::{GRACE, POLL, PayloadTiming};
+use crate::bounded_io::MonotonicDeadline;
 use crate::machine::{group, group::GroupWitness, members, procs};
 use crate::scope::{FailedScope, Slice, SliceMemory};
 use crate::store::Store;
+pub(super) use live::LiveWatch;
 use pressure::SlicePressure;
 use rustix::process::Signal;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) fn run(
     call: &Call,
@@ -23,8 +26,16 @@ pub(super) fn run(
     ack: &mut AckFile,
     asked: &AtomicBool,
     resources: Resources,
-    trouble: Option<String>,
+    (released, live, trouble): (
+        MonotonicDeadline,
+        Result<Option<LiveWatch>, String>,
+        Option<String>,
+    ),
 ) -> i32 {
+    let (live, trouble) = match live {
+        Ok(live) => (live, trouble),
+        Err(error) => (None, trouble.or(Some(error))),
+    };
     let mut supervisor = Supervisor {
         call,
         store,
@@ -32,6 +43,8 @@ pub(super) fn run(
         ack,
         asked,
         resources,
+        released,
+        live,
         troubled: false,
         pressure: SlicePressure::Clear,
         witness: GroupWitness::new(&call.ack),
@@ -51,6 +64,8 @@ struct Supervisor<'a> {
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
     resources: Resources,
+    released: MonotonicDeadline,
+    live: Option<LiveWatch>,
     troubled: bool,
     pressure: SlicePressure,
     witness: GroupWitness,
@@ -60,7 +75,13 @@ impl Supervisor<'_> {
     fn run(mut self) -> i32 {
         // When the end was asked for, and whether SIGKILL has gone out.
         let mut ending: Option<(Instant, bool)> = None;
-        let mut exited: Option<Instant> = None;
+        let mut exited: Option<(Instant, MonotonicDeadline)> = None;
+        let live = self.call.live_cutoff().is_some();
+        let grace = if live {
+            fastgate_process::process::capture::GRACE
+        } else {
+            GRACE
+        };
         let pidfd = match procs::pin(self.child.id()) {
             Ok(fd) => Some(fd),
             Err(why) => {
@@ -70,10 +91,24 @@ impl Supervisor<'_> {
             }
         };
         loop {
-            if exited.is_some() {
-                std::thread::sleep(POLL);
+            if let Some((at, _)) = exited {
+                let sleep = if ending.is_none() && live {
+                    POLL.min(grace.saturating_sub(at.elapsed()))
+                } else {
+                    POLL
+                };
+                std::thread::sleep(sleep);
             } else if self.child_exited(pidfd.as_ref()) {
-                exited = Some(Instant::now());
+                let stamp = self.observe_exit();
+                exited = Some((stamp.instant().unwrap_or_else(Instant::now), stamp));
+                if ending.is_none()
+                    && self
+                        .call
+                        .live_cutoff()
+                        .is_some_and(|cutoff| stamp >= cutoff)
+                {
+                    self.end_now(&mut ending, Signal::KILL);
+                }
             }
             if ending.is_none() {
                 match self.why_end() {
@@ -85,12 +120,13 @@ impl Supervisor<'_> {
                     }
                 }
             }
-            if let Some(at) = exited {
+            if let Some((at, stamp)) = exited {
                 match self.others() {
-                    Ok(0) => return self.finish(),
-                    Ok(n) if ending.is_none() && at.elapsed() > GRACE => {
+                    Ok(0) => return self.finish(stamp),
+                    Ok(n) if ending.is_none() && at.elapsed() >= grace => {
                         self.note(&format!("left {n}"));
-                        self.end_now(&mut ending, Signal::TERM);
+                        let signal = if live { Signal::KILL } else { Signal::TERM };
+                        self.end_now(&mut ending, signal);
                     }
                     Ok(_) => {}
                     Err(why) => {
@@ -115,6 +151,16 @@ impl Supervisor<'_> {
                 _ => {}
             }
         }
+    }
+
+    fn observe_exit(&mut self) -> MonotonicDeadline {
+        if let Some(live) = self.live.take() {
+            match live.observed_exit() {
+                Ok(exit) => return exit,
+                Err(why) => self.trouble(&why),
+            }
+        }
+        MonotonicDeadline::after(Duration::ZERO).expect("monotonic clock")
     }
 
     fn refresh_group_identity(&mut self, ending: &mut Option<(Instant, bool)>) {
@@ -230,8 +276,7 @@ impl Supervisor<'_> {
     /// Signals the verified tree. Signal failures take precedence over later exit status.
     fn signal(&mut self, sig: Signal) {
         let sent = match &self.call.tree {
-            Tree::Slice(dir) => members::members(dir)
-                .and_then(|candidates| group::signal_descendants(candidates, sig)),
+            Tree::Slice(dir) => live::signal_slice(dir, sig),
             Tree::Group => group::signal(self.child.id(), sig),
             Tree::Child => match self.child.try_wait() {
                 Ok(Some(_)) => Ok(()),
@@ -245,7 +290,7 @@ impl Supervisor<'_> {
         }
     }
 
-    fn finish(mut self) -> i32 {
+    fn finish(mut self, exited: MonotonicDeadline) -> i32 {
         let status = match self.child.wait() {
             Ok(status) => status,
             Err(e) => {
@@ -299,7 +344,8 @@ impl Supervisor<'_> {
             Ok(_) => {}
             Err(d) => self.trouble(&d.cause),
         }
-        if self.ack.end(status, memory.as_ref()).is_err() {
+        let timing = PayloadTiming::new(self.released, exited);
+        if self.ack.end(status, memory.as_ref(), Some(timing)).is_err() {
             return 3;
         }
         drop(admission);

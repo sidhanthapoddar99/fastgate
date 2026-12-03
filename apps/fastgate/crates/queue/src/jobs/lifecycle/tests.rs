@@ -34,6 +34,7 @@ fn finished(ended: Ended, left: usize) -> Finished {
     Finished {
         ended,
         wall_ms: 1,
+        payload_timing: None,
         measured: None,
         left,
         warnings: Vec::new(),

@@ -3,6 +3,7 @@
 
 use fastgate_process::client;
 pub(super) use fastgate_process::client::stop;
+use fastgate_process::deadline::MonotonicDeadline;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
@@ -191,20 +192,29 @@ impl Handoff {
 pub(super) struct Pending(UnixStream);
 
 impl Pending {
-    pub(super) fn authorize(mut self) -> io::Result<ExecProof> {
-        self.0.write_all(b"y")?;
-        Ok(ExecProof(self.0))
+    pub(super) fn authorize(self) -> io::Result<ExecProof> {
+        let mut proof = ExecProof::new(self.0);
+        proof.stream.write_all(b"y")?;
+        Ok(proof)
     }
 }
 
-pub(super) struct ExecProof(UnixStream);
+pub(super) struct ExecProof {
+    stream: UnixStream,
+    pub(super) released: MonotonicDeadline,
+}
 
 impl ExecProof {
+    fn new(stream: UnixStream) -> Self {
+        let released = MonotonicDeadline::after(Duration::ZERO).expect("monotonic clock");
+        Self { stream, released }
+    }
+
     pub(super) fn confirm(mut self) -> io::Result<bool> {
-        let limit = self.0.read_timeout()?.unwrap_or(SPAWN_TIMEOUT);
+        let limit = self.stream.read_timeout()?.unwrap_or(SPAWN_TIMEOUT);
         confirm_exec(Instant::now() + limit, |left, state| {
-            self.0.set_read_timeout(Some(left))?;
-            self.0.read(state)
+            self.stream.set_read_timeout(Some(left))?;
+            self.stream.read(state)
         })
     }
 }
@@ -326,7 +336,7 @@ mod proof_tests {
             .set_read_timeout(Some(Duration::from_millis(20)))
             .expect("deadline");
         assert!(
-            ExecProof(reader).confirm().is_err(),
+            ExecProof::new(reader).confirm().is_err(),
             "the exec descriptor remains open"
         );
     }
@@ -335,9 +345,9 @@ mod proof_tests {
     fn an_explicit_exec_failure_and_exec_eof_are_distinct() {
         let (reader, mut writer) = UnixStream::pair().expect("pair");
         writer.write_all(b"f").expect("exec failed");
-        assert!(!ExecProof(reader).confirm().expect("valid phase"));
+        assert!(!ExecProof::new(reader).confirm().expect("valid phase"));
         let (reader, writer) = UnixStream::pair().expect("pair");
         drop(writer);
-        assert!(ExecProof(reader).confirm().expect("closed on exec"));
+        assert!(ExecProof::new(reader).confirm().expect("closed on exec"));
     }
 }

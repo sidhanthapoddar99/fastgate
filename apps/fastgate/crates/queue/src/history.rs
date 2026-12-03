@@ -409,6 +409,7 @@ mod tests {
         let finished = Finished {
             ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
             wall_ms: 2,
+            payload_timing: None,
             measured: Some(m(64 << 20, 2)),
             left: 0,
             warnings: Vec::new(),

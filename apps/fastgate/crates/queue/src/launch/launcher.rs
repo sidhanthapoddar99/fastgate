@@ -122,6 +122,7 @@ pub(super) fn args(
         match startup.memory {
             StartWindow::No => "-".into(),
             StartWindow::Until(cap) => stamp(cap).into(),
+            StartWindow::LiveUntil(cap) => format!("live@{}", stamp(cap)).into(),
             StartWindow::LaneUntil(cap) => format!("lane@{}", stamp(cap)).into(),
             StartWindow::Unlimited => "+".into(),
         },
@@ -144,6 +145,10 @@ pub(super) struct Call {
 }
 
 impl Call {
+    pub(super) fn live_cutoff(&self) -> Option<MonotonicDeadline> {
+        self.startup.memory.live_cutoff()
+    }
+
     fn parse(args: &[OsString]) -> Option<Self> {
         let (foreground, args) = match args {
             [flag, name, rest @ ..] if flag == super::handoff::FOREGROUND => {
@@ -186,6 +191,11 @@ impl Call {
             seq: seq.parse().ok()?,
             ledger_root: root,
         };
+        let tree = Tree::parse(tree)?;
+        let memory = start_wait(wait.to_str()?)?;
+        if memory.live_cutoff().is_some() && !matches!(tree, Tree::Slice(_)) {
+            return None;
+        }
         Some(Self {
             ack,
             cancel: cancel.into(),
@@ -194,10 +204,10 @@ impl Call {
                 floor,
                 meminfo: meminfo.into(),
             }),
-            tree: Tree::parse(tree)?,
+            tree,
             startup: StartTimers {
                 opening: read_stamp(opening.to_str()?)?,
-                memory: start_wait(wait.to_str()?)?,
+                memory,
             },
             foreground,
             executable: executable.to_vec(),
@@ -212,7 +222,10 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
         "+" => StartWindow::Unlimited,
         cap => match cap.strip_prefix("lane@") {
             Some(cap) => StartWindow::LaneUntil(read_stamp(cap)?),
-            None => StartWindow::Until(read_stamp(cap)?),
+            None => match cap.strip_prefix("live@") {
+                Some(cap) => StartWindow::LiveUntil(read_stamp(cap)?),
+                None => StartWindow::Until(read_stamp(cap)?),
+            },
         },
     })
 }
@@ -319,6 +332,13 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
+    let released = proof.released;
+    let live = match (&call.tree, call.live_cutoff()) {
+        (Tree::Slice(dir), Some(cutoff)) => {
+            super::supervise::LiveWatch::start(child.id(), dir.clone(), cutoff).map(Some)
+        }
+        _ => Ok(None),
+    };
     match proof.confirm() {
         Ok(true) => {}
         Ok(false) => {
@@ -357,7 +377,13 @@ pub fn launcher(args: &[OsString]) -> i32 {
         .err()
         .or_else(|| written.err().map(|e| e.to_string()));
     super::supervise::run(
-        &call, &store, &mut child, &mut ack, &asked, resources, trouble,
+        &call,
+        &store,
+        &mut child,
+        &mut ack,
+        &asked,
+        resources,
+        (released, live, trouble),
     )
 }
 
