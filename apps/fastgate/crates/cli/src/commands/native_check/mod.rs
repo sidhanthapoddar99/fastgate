@@ -9,7 +9,10 @@ mod worker;
 pub(super) use gate::borrowed;
 
 use super::load_args::load_args;
-use super::run::warm::{self, mypy};
+use super::run::{
+    ordinary_cache::checkout_lock,
+    warm::{self, mypy},
+};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_config::Loaded;
@@ -159,8 +162,8 @@ fn execute(
             .units
             .iter()
             .any(|unit| cache::declared(&loaded, &unit.name));
-    let fence = (ctx.run_worker.is_none() && eligible && !no_work)
-        .then(|| cache::fence(&repo))
+    let fence = (ctx.run_worker.is_none() && eligible && !no_work && !ctx.landing)
+        .then(|| checkout_lock(&repo.git_dir, true).ok())
         .flatten();
     let cache_enabled = cache_mode(ctx, kind, &seal, eligible, fence.is_some())?;
     let job = if kind == Kind::Typecheck && ctx.run_worker.is_none() && !no_work {

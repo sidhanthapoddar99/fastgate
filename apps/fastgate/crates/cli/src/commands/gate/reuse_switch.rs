@@ -18,18 +18,10 @@ pub(super) const DELTA_GIT: &str = "reuse is off for --delta-git";
 impl Reuse {
     /// `--no-cache`, or its alias `--rerun`, then `--delta-git`, then `CTL_MERGE=1`, turn reuse
     /// off for every rung.
-    pub(super) fn decide(args: &ArgMatches) -> Self {
-        Self::from_switches(
-            args.get_flag("no-cache"),
-            args.contains_id("delta-git"),
-            cache::landing(),
-        )
-    }
-
-    fn from_switches(no_cache: bool, delta_git: bool, landing: bool) -> Self {
-        if no_cache {
+    pub(super) fn decide(args: &ArgMatches, landing: bool) -> Self {
+        if args.get_flag("no-cache") {
             Self::Off(cache::BY_REQUEST)
-        } else if delta_git {
+        } else if args.contains_id("delta-git") {
             Self::Off(DELTA_GIT)
         } else if landing {
             Self::Off(cache::LANDING)
@@ -61,28 +53,27 @@ mod tests {
     use super::{DELTA_GIT, Reuse};
     use crate::runview::cache;
 
-    /// The decision from a gate command line, read as `decide` reads it, with no landing.
-    fn decide(args: &[&str]) -> Reuse {
+    fn decide(args: &[&str], landing: bool) -> Reuse {
         let m = super::super::command()
             .try_get_matches_from(std::iter::once("gate").chain(args.iter().copied()))
             .expect("a gate command line");
-        Reuse::from_switches(m.get_flag("no-cache"), m.contains_id("delta-git"), false)
+        Reuse::decide(&m, landing)
     }
 
     #[test]
     fn no_cache_and_its_rerun_alias_turn_reuse_off() {
-        assert_eq!(decide(&[]), Reuse::On);
+        assert_eq!(decide(&[], false), Reuse::On);
         for flag in ["--no-cache", "--rerun"] {
-            assert_eq!(decide(&[flag]), Reuse::Off(cache::BY_REQUEST), "{flag}");
+            assert_eq!(decide(&[flag], false), Reuse::Off(cache::BY_REQUEST), "{flag}");
         }
     }
 
     #[test]
     fn delta_git_turns_reuse_off_and_names_itself() {
-        assert_eq!(decide(&["--delta", "HEAD~1"]), Reuse::On);
-        assert_eq!(decide(&["--delta-git", "HEAD~1"]), Reuse::Off(DELTA_GIT));
+        assert_eq!(decide(&["--delta", "HEAD~1"], false), Reuse::On);
+        assert_eq!(decide(&["--delta-git", "HEAD~1"], false), Reuse::Off(DELTA_GIT));
         assert_eq!(
-            decide(&["--delta-git", "HEAD~1", "--no-cache"]),
+            decide(&["--delta-git", "HEAD~1", "--no-cache"], false),
             Reuse::Off(cache::BY_REQUEST)
         );
     }
@@ -90,15 +81,15 @@ mod tests {
     #[test]
     fn landing_turns_reuse_off_and_a_request_names_itself_first() {
         assert_eq!(
-            Reuse::from_switches(false, false, true),
+            decide(&[], true),
             Reuse::Off(cache::LANDING)
         );
         assert_eq!(
-            Reuse::from_switches(true, false, true),
+            decide(&["--no-cache"], true),
             Reuse::Off(cache::BY_REQUEST)
         );
         assert_eq!(
-            Reuse::from_switches(false, true, true),
+            decide(&["--delta-git", "HEAD~1"], true),
             Reuse::Off(DELTA_GIT)
         );
     }

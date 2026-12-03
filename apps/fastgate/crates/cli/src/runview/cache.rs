@@ -39,17 +39,12 @@ pub const LANDING: &str = "landing checks use the full selection";
 /// The note of a target that no cache decision reached while reuse was on.
 pub const NOT_ELIGIBLE: &str = "the target was not eligible for reuse in this run";
 
-/// Whether the caller is `ctl merge` landing a branch, which checks the full selection fresh.
-pub fn landing() -> bool {
-    std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1")
-}
-
-pub fn bypass(m: &ArgMatches) -> Option<&'static str> {
+pub fn bypass(m: &ArgMatches, landing: bool) -> Option<&'static str> {
     if m.get_flag("no-cache") {
         Some(BY_REQUEST)
     } else if m.contains_id("case") || m.contains_id("filter") {
         Some("the run selects individual cases")
-    } else if landing() {
+    } else if landing {
         Some(LANDING)
     } else {
         None
@@ -96,17 +91,6 @@ impl Off {
 /// Each target's note before any cache decision: bypassed with its reason, unkeyable with why
 /// reuse is `off`, or, while reuse is on, not eligible until a decision replaces it.
 pub fn notes<'a>(
-    m: &ArgMatches,
-    picked: &'a Picked,
-    runs: &BTreeMap<String, Run>,
-    off: Option<Off>,
-) -> Vec<Note<'a>> {
-    notes_with(bypass(m), m, picked, runs, off)
-}
-
-/// As [`notes`], with the bypass reason the caller decided: a gate names its own, such as
-/// `--delta-git`, where the run it starts only sees `--no-cache`.
-pub fn notes_with<'a>(
     bypass: Option<&'static str>,
     m: &ArgMatches,
     picked: &'a Picked,
@@ -120,14 +104,13 @@ pub fn notes_with<'a>(
 /// As [`notes`], with each target's own reason, for a run in which no target's settings allow
 /// reuse.
 pub fn notes_each<'a>(
+    bypass: Option<&'static str>,
     m: &ArgMatches,
     picked: &'a Picked,
     runs: &BTreeMap<String, Run>,
     reason: impl Fn(&str) -> String,
 ) -> Vec<Note<'a>> {
-    explained(bypass(m), m, picked, runs, |target| {
-        Cow::Owned(reason(target))
-    })
+    explained(bypass, m, picked, runs, |target| Cow::Owned(reason(target)))
 }
 
 fn explained<'a>(

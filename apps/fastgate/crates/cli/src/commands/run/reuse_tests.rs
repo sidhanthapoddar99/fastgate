@@ -2,7 +2,7 @@
 //! only on request, and the checkout taken exclusively only then.
 
 use super::{Guard, machine, ordinary_cache::Hold, result_reuse, reuse_off, trace_undeclared};
-use crate::runview::cache::Off;
+use crate::runview::cache::{Off, bypass};
 
 fn matches(args: &[&str]) -> clap::ArgMatches {
     let mut all = crate::frame::tree::tree()
@@ -22,8 +22,9 @@ fn project(text: &str) -> (tempfile::TempDir, fastgate_config::Loaded) {
 
 #[test]
 fn a_guarded_run_with_no_flag_reuses_and_cache_asks_for_a_trace() {
+    let reuse = |args: &[&str]| result_reuse(bypass(&matches(args), false), false, &Guard::Required);
     for args in [&[][..], &["--cache"]] {
-        assert!(result_reuse(&matches(args), false, &Guard::Required), "{args:?}");
+        assert!(reuse(args), "{args:?}");
     }
     let (_dir, plain) = project("");
     let (_dir, deterministic) = project("[project]\ndeterministic-apart-from-traced-inputs = true\n");
@@ -31,10 +32,11 @@ fn a_guarded_run_with_no_flag_reuses_and_cache_asks_for_a_trace() {
     assert!(trace_undeclared(&matches(&["--cache"]), &plain));
     assert!(trace_undeclared(&matches(&[]), &deterministic));
     for args in [&["--no-cache"][..], &["--rerun"], &["--filter", "x"]] {
-        assert!(!result_reuse(&matches(args), false, &Guard::Required), "{args:?}");
+        assert!(!reuse(args), "{args:?}");
     }
-    assert!(!result_reuse(&matches(&[]), false, &Guard::Off));
-    assert!(!result_reuse(&matches(&[]), true, &Guard::Required), "an audit");
+    assert!(!result_reuse(None, false, &Guard::Off));
+    assert!(!result_reuse(None, true, &Guard::Required), "an audit");
+    assert!(!result_reuse(bypass(&matches(&[]), true), false, &Guard::Required), "a landing");
 }
 
 #[test]

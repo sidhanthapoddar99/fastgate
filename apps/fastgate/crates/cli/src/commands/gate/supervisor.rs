@@ -95,7 +95,7 @@ fn work(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let Selection { inputs, tests } = selection;
-    let reuse = Reuse::decide(args);
+    let reuse = Reuse::decide(args, ctx.landing);
     report.root = Some(inputs.loaded.root.clone());
     report.base = inputs.base().map(str::to_owned);
     let mut machine = Machine::open(&inputs)?;
@@ -150,7 +150,7 @@ fn supervise(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let inputs = &locked.selection.inputs;
-    let reuse = Reuse::decide(args);
+    let reuse = Reuse::decide(args, ctx.landing);
     report.base = inputs.base().map(str::to_owned);
     let Machine {
         project,

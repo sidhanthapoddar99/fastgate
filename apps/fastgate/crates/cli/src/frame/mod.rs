@@ -308,6 +308,7 @@ fn dispatch(
         live: stream.map(|stream| &stream.live),
         run_config: run_config.as_ref(),
         event_address: address,
+        landing: std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1"),
         run_worker,
         path: leaf_path(name, sub),
         root,

@@ -290,8 +290,8 @@ pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     execute(ctx, m, true, &prepare(m)?)
 }
 
-fn result_reuse(m: &ArgMatches, audit: bool, guard: &Guard) -> bool {
-    !audit && matches!(guard, Guard::Required) && cache::bypass(m).is_none()
+fn result_reuse(bypass: Option<&str>, audit: bool, guard: &Guard) -> bool {
+    !audit && matches!(guard, Guard::Required) && bypass.is_none()
 }
 
 /// Whether a run may trace a target that declares no inputs, to key its pass: only on request,
@@ -306,6 +306,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
     let mut picked = runview::pick(loaded, m)?;
     let prepare_audit = audit && m.get_flag("prepare");
     let cache_args = (!audit).then_some(m);
+    let bypass = cache_args.and_then(|args| cache::bypass(args, ctx.landing));
     let target_job = ctx
         .run_worker
         .as_ref()
@@ -419,7 +420,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                 )?)
             }
             None => {
-                let reuse = result_reuse(m, audit, &guard);
+                let reuse = result_reuse(bypass, audit, &guard);
                 let trace = reuse && trace_undeclared(m, loaded);
                 let verify_warm = warm::requested(m, guard, audit);
                 // Only a run that may reuse a pass keeps every other run out of its checkout.
@@ -428,7 +429,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                 let off = reuse_off(guard, verify_warm, &hold, eligible);
                 let _pressure = fastgate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
-                    .map(|args| reuse_notes(args, &picked, loaded, off, (eligible, trace)))
+                    .map(|args| reuse_notes(bypass, args, &picked, loaded, off, (eligible, trace)))
                     .unwrap_or_default();
                 let commit = head_of(&loaded.root);
                 let work = machine::Work {
@@ -542,7 +543,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
     let off = leased_reuse(ctx, machine.is_some(), guard);
     let cache_notes = cache_args
         .filter(|_| target_job.is_none())
-        .map(|args| cache::notes(args, &picked, &loaded.config.runs, off))
+        .map(|args| cache::notes(bypass, args, &picked, &loaded.config.runs, off))
         .unwrap_or_default();
     if !target_job.is_some_and(|job| !matches!(job.logs, crate::frame::LogDirectory::Private)) {
         diags.extend(cache::retain(&run_dir, &cache_notes));
@@ -593,6 +594,7 @@ fn reuse_off(
 /// target's settings allow reuse, each target's own reason. `trace` says whether the run may
 /// trace a target that declares no inputs.
 fn reuse_notes<'a>(
+    bypass: Option<&'static str>,
     args: &ArgMatches,
     picked: &'a Picked,
     loaded: &Loaded,
@@ -601,10 +603,10 @@ fn reuse_notes<'a>(
 ) -> Vec<cache::Note<'a>> {
     let runs = &loaded.config.runs;
     match off {
-        None if !eligible => cache::notes_each(args, picked, runs, |target| {
+        None if !eligible => cache::notes_each(bypass, args, picked, runs, |target| {
             machine::ineligible(loaded, target, trace)
         }),
-        off => cache::notes(args, picked, runs, off),
+        off => cache::notes(bypass, args, picked, runs, off),
     }
 }
 

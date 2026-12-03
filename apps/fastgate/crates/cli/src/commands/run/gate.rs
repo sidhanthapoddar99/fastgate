@@ -80,7 +80,7 @@ pub(in crate::commands) fn gate_tests(
         .expect("the test rung runs `run`");
     let run = RunId::generate();
     let commit = super::head_of(&loaded.root);
-    let (cache_notes, result_reuse) = reuse(bypass, run_args, picked, loaded)?;
+    let (cache_notes, result_reuse) = reuse(bypass, ctx.landing, run_args, picked, loaded)?;
     let work = machine::Work {
         commit: commit.as_deref(),
         matches: Some(run_args),
@@ -104,6 +104,7 @@ pub(in crate::commands) fn gate_tests(
 /// the inner run's `--no-cache` would only say that reuse was bypassed by request.
 fn reuse<'a>(
     bypass: Option<&'static str>,
+    landing: bool,
     run_args: &ArgMatches,
     picked: &'a Picked,
     loaded: &Loaded,
@@ -113,8 +114,8 @@ fn reuse<'a>(
         !matches!(guard, fastgate_run::guard::Guard::Required),
         cache::Off::Guard,
     )]);
-    let bypass = bypass.or_else(|| cache::bypass(run_args));
-    let notes = cache::notes_with(bypass, run_args, picked, &loaded.config.runs, off);
+    let bypass = bypass.or_else(|| cache::bypass(run_args, landing));
+    let notes = cache::notes(bypass, run_args, picked, &loaded.config.runs, off);
     Ok((notes, bypass.is_none() && off.is_none()))
 }
 
