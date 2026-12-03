@@ -1,6 +1,6 @@
 //! Bind the directories and names used to resolve scanned inputs.
 
-use super::{Roots, Window, invalid};
+use super::{Roots, Window, changed, invalid};
 use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
@@ -76,12 +76,14 @@ impl Ancestors {
     pub(crate) fn verify(&self, window: &Window) -> io::Result<()> {
         for (path, id) in &self.directories {
             if directory(path)? != *id {
-                return Err(invalid());
+                return Err(changed("a native input ancestor changed during the check"));
             }
         }
         for (path, before) in &self.names {
             if observe(path, Some(window))? != *before {
-                return Err(invalid());
+                return Err(changed(
+                    "a native input resolution name changed during the check",
+                ));
             }
         }
         Ok(())

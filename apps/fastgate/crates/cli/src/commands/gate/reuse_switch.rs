@@ -64,14 +64,21 @@ mod tests {
     fn no_cache_and_its_rerun_alias_turn_reuse_off() {
         assert_eq!(decide(&[], false), Reuse::On);
         for flag in ["--no-cache", "--rerun"] {
-            assert_eq!(decide(&[flag], false), Reuse::Off(cache::BY_REQUEST), "{flag}");
+            assert_eq!(
+                decide(&[flag], false),
+                Reuse::Off(cache::BY_REQUEST),
+                "{flag}"
+            );
         }
     }
 
     #[test]
     fn delta_git_turns_reuse_off_and_names_itself() {
         assert_eq!(decide(&["--delta", "HEAD~1"], false), Reuse::On);
-        assert_eq!(decide(&["--delta-git", "HEAD~1"], false), Reuse::Off(DELTA_GIT));
+        assert_eq!(
+            decide(&["--delta-git", "HEAD~1"], false),
+            Reuse::Off(DELTA_GIT)
+        );
         assert_eq!(
             decide(&["--delta-git", "HEAD~1", "--no-cache"], false),
             Reuse::Off(cache::BY_REQUEST)
@@ -80,14 +87,8 @@ mod tests {
 
     #[test]
     fn landing_turns_reuse_off_and_a_request_names_itself_first() {
-        assert_eq!(
-            decide(&[], true),
-            Reuse::Off(cache::LANDING)
-        );
-        assert_eq!(
-            decide(&["--no-cache"], true),
-            Reuse::Off(cache::BY_REQUEST)
-        );
+        assert_eq!(decide(&[], true), Reuse::Off(cache::LANDING));
+        assert_eq!(decide(&["--no-cache"], true), Reuse::Off(cache::BY_REQUEST));
         assert_eq!(
             decide(&["--delta-git", "HEAD~1"], true),
             Reuse::Off(DELTA_GIT)

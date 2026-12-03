@@ -82,9 +82,15 @@ mod tests {
 
     #[test]
     fn only_an_exclusive_flock_counts() {
-        assert!(exclusive_flock("lock:\t1: FLOCK  ADVISORY  WRITE 9 103:0a:1234 0 EOF"));
-        assert!(!exclusive_flock("lock:\t1: FLOCK  ADVISORY  READ 9 103:0a:1234 0 EOF"));
-        assert!(!exclusive_flock("lock:\t1: POSIX  ADVISORY  WRITE 9 103:0a:1234 0 EOF"));
+        assert!(exclusive_flock(
+            "lock:\t1: FLOCK  ADVISORY  WRITE 9 103:0a:1234 0 EOF"
+        ));
+        assert!(!exclusive_flock(
+            "lock:\t1: FLOCK  ADVISORY  READ 9 103:0a:1234 0 EOF"
+        ));
+        assert!(!exclusive_flock(
+            "lock:\t1: POSIX  ADVISORY  WRITE 9 103:0a:1234 0 EOF"
+        ));
         assert!(!exclusive_flock("pos:\t0"));
     }
 
@@ -96,7 +102,10 @@ mod tests {
         let lock = dir.path().join("ctl-gate.lock");
         let file = std::fs::File::create(&lock).expect("lock file");
         file.lock_shared().expect("share the lock");
-        assert!(!holds(&lock).expect("read the holders"), "a shared lock holds nothing");
+        assert!(
+            !holds(&lock).expect("read the holders"),
+            "a shared lock holds nothing"
+        );
         file.lock().expect("take the lock");
         let held = holds(&lock).expect("read the holders");
         file.unlock().expect("release the lock");
@@ -139,9 +148,15 @@ mod tests {
         let beside = holds(&lock).expect("read the holders");
         holder.kill().expect("stop the holder");
         holder.wait().expect("reap the holder");
-        assert!(!open_only, "an open file with no lock, beside a lock on another file");
+        assert!(
+            !open_only,
+            "an open file with no lock, beside a lock on another file"
+        );
         assert!(locked, "the holder's descriptor carries the lock");
-        assert!(!holds_in(std::process::id(), file), "this process holds nothing");
+        assert!(
+            !holds_in(std::process::id(), file),
+            "this process holds nothing"
+        );
         assert!(!beside, "the holder is no ancestor");
         assert_eq!(
             parent(std::process::id()).expect("own parent"),

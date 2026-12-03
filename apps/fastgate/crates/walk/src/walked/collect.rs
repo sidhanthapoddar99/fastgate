@@ -24,6 +24,7 @@ pub(crate) struct Collect<'r> {
     deferred: BTreeSet<PathBuf>,
     scratch_inputs: BTreeSet<PathBuf>,
     uncredited_scratch: BTreeSet<PathBuf>,
+    generated: BTreeMap<PathBuf, Stamp>,
     checkout_bound: bool,
 }
 
@@ -38,6 +39,7 @@ impl<'r> Collect<'r> {
             deferred: BTreeSet::new(),
             scratch_inputs: BTreeSet::new(),
             uncredited_scratch: BTreeSet::new(),
+            generated: BTreeMap::new(),
             checkout_bound: false,
         }
     }
@@ -112,6 +114,14 @@ impl<'r> Collect<'r> {
         self.uncredited_scratch.insert(path.to_owned());
     }
 
+    pub fn generated(&mut self, path: &Path, stamp: Stamp) {
+        if let Some(previous) = self.generated.insert(path.to_owned(), stamp)
+            && previous != stamp
+        {
+            self.uncredited_scratch(path);
+        }
+    }
+
     pub fn bind_checkout(&mut self, reason: &'static str) {
         self.checkout_bound = true;
         self.reason(reason);
@@ -184,6 +194,7 @@ impl<'r> Collect<'r> {
             checkout: self.roots.checkout().to_owned(),
             checkout_bound: self.checkout_bound,
             uncredited_scratch: self.uncredited_scratch.into_iter().collect(),
+            generated: self.generated,
             walk_entry,
         })
     }

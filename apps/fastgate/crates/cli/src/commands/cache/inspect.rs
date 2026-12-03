@@ -44,7 +44,9 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
             );
         }
     }
-    Ok(Outcome::new().text(with_empty_status(text)).field("projects", projects))
+    Ok(Outcome::new()
+        .text(with_empty_status(text))
+        .field("projects", projects))
 }
 
 fn statuses(home: &Home, project: Option<&ProjectId>) -> Result<Vec<ProjectStatus>, Failure> {
@@ -96,13 +98,20 @@ pub(super) fn prune(
 ) -> Result<Outcome, Failure> {
     let global = fastgate_config::load_global(home.map_or(path, Home::root)).map_err(Failure)?;
     let now = SystemTime::now();
-    let mode = if apply { Maintenance::Apply } else { Maintenance::Preview };
+    let mode = if apply {
+        Maintenance::Apply
+    } else {
+        Maintenance::Preview
+    };
     let projects = home
         .map(|home| project_prunes(home, project, policy(&global), apply, mode, now))
         .transpose()?
         .unwrap_or_default();
     let text = prune_text(&projects, apply);
-    Ok(Outcome::new().text(text).field("applied", apply).field("projects", projects)
+    Ok(Outcome::new()
+        .text(text)
+        .field("applied", apply)
+        .field("projects", projects)
         .diagnostics(global.warnings))
 }
 
@@ -111,14 +120,25 @@ fn prune_text(projects: &BTreeMap<String, ProjectPruned>, apply: bool) -> String
     let mut text = String::new();
     for (id, pruned) in projects {
         let old = &pruned.results;
-        let _ = writeln!(text, "{id} — {action} {} results passes, {} trace entries and {} run folders ({} bytes).",
-            old.passes, old.traces, old.runs, old.bytes);
-        let _ = writeln!(text, "  {action} {} tree segments and {} seals with {} replacement segments ({} bytes reclaimed).",
-            pruned.tree_segments_removed, pruned.tree_seals_removed,
-            pruned.tree_segments_written, pruned.tree_bytes_reclaimed);
+        let _ = writeln!(
+            text,
+            "{id} — {action} {} results passes, {} trace entries and {} run folders ({} bytes).",
+            old.passes, old.traces, old.runs, old.bytes
+        );
+        let _ = writeln!(
+            text,
+            "  {action} {} tree segments and {} seals with {} replacement segments ({} bytes reclaimed).",
+            pruned.tree_segments_removed,
+            pruned.tree_seals_removed,
+            pruned.tree_segments_written,
+            pruned.tree_bytes_reclaimed
+        );
         if let Some(excess) = pruned.tree_excess_bytes.filter(|bytes| *bytes > 0) {
             let remains = if apply { "remains" } else { "would remain" };
-            let _ = writeln!(text, "  This project {remains} {excess} bytes over the shared pass cap.");
+            let _ = writeln!(
+                text,
+                "  This project {remains} {excess} bytes over the shared pass cap."
+            );
         }
         if old.busy {
             text.push_str("  Kept artifacts in use or with unverified retirement.\n");

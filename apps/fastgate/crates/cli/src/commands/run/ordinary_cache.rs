@@ -4,9 +4,9 @@ pub(crate) mod ctl;
 pub(super) mod declared;
 mod enclosing;
 mod hold;
-pub(super) use hold::{Hold, take as hold};
 use fastgate_cache::ordinary::SampleRate;
 use fastgate_home::flock::FileLock;
+pub(super) use hold::{Hold, take as hold};
 use rustix::fs::{self, CWD, Mode, OFlags};
 use std::{fs::File, io, path::Path};
 
@@ -54,8 +54,7 @@ pub(crate) fn keyed_environment(
         // A lease with no named slots leaves an inherited slot value visible to the child.
         !name.is_some_and(|name| {
             name != fastgate_queue::SLOTS_ENV && fastgate_queue::LEASE_ENV_NAMES.contains(&name)
-        })
-            && !matches!(name, Some("FG_CTL_QUEUE_SESSION" | "_" | RATE))
+        }) && !matches!(name, Some("FG_CTL_QUEUE_SESSION" | "_" | RATE))
             && !(guarded_temp && matches!(name, Some("FG_TEMP_CONTROL" | "TMPDIR")))
     })
 }

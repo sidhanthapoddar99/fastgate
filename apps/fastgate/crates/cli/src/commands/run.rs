@@ -301,7 +301,12 @@ fn trace_undeclared(m: &ArgMatches, loaded: &Loaded) -> bool {
     m.get_flag("cache") || loaded.config.deterministic_apart_from_traced_inputs
 }
 
-fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
+fn execute(
+    ctx: &Ctx,
+    m: &ArgMatches,
+    audit: bool,
+    (guard, loaded): &Prepared,
+) -> Result<Outcome, Failure> {
     let guard = *guard;
     let mut picked = runview::pick(loaded, m)?;
     let prepare_audit = audit && m.get_flag("prepare");
@@ -600,7 +605,10 @@ fn reuse_off(
         (warm == Some(warm::Mode::Verify), cache::Off::WarmVerify),
         (warm == Some(warm::Mode::Credit), cache::Off::WarmCredit),
     ])
-    .or_else(|| hold.off().filter(|off| eligible || *off != cache::Off::CheckoutBusy))
+    .or_else(|| {
+        hold.off()
+            .filter(|off| eligible || *off != cache::Off::CheckoutBusy)
+    })
 }
 
 /// Each target's note before the run: the reason reuse is off for the whole run, or, when no

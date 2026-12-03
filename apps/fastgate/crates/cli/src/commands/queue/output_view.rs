@@ -18,7 +18,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<Outcome, Failure> {
     };
     let exact = serde_json::to_string(&generation)
         .map_err(|_| refused("the output generation could not be encoded"))?;
-    if let Some(root) = writes::output_query(query, &exact).map_err(|why| refused(&why.to_string()))? {
+    if let Some(root) =
+        writes::output_query(query, &exact).map_err(|why| refused(&why.to_string()))?
+    {
         return show(root.trim_end_matches('\n'));
     }
     resolve(role, &generation, None)
@@ -26,7 +28,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<Outcome, Failure> {
 
 pub(crate) fn verify(args: &[OsString]) -> Result<Outcome, Failure> {
     let [role, generation, registration] = args else {
-        return Err(refused("the output verifier needs an exact job registration"));
+        return Err(refused(
+            "the output verifier needs an exact job registration",
+        ));
     };
     let registration = registration
         .to_str()
@@ -37,7 +41,9 @@ pub(crate) fn verify(args: &[OsString]) -> Result<Outcome, Failure> {
 }
 
 fn resolve(
-    role: OutputRole, generation: &GenerationId, registration: Option<&Registration>,
+    role: OutputRole,
+    generation: &GenerationId,
+    registration: Option<&Registration>,
 ) -> Result<Outcome, Failure> {
     let (queue, _, _) = observe()?;
     let lease = queue
@@ -47,7 +53,9 @@ fn resolve(
         .flatten()
         .ok_or_else(|| refused("the output view requires a verified enclosing job"))?;
     if registration.is_some_and(|expected| *expected != lease.registration()) {
-        return Err(refused("the enclosing job does not match the output query registration"));
+        return Err(refused(
+            "the enclosing job does not match the output query registration",
+        ));
     }
     let view = lease.verify_output_view(generation, role)?;
     show(view.root().to_str().unwrap_or(""))
@@ -55,7 +63,9 @@ fn resolve(
 
 fn show(root: &str) -> Result<Outcome, Failure> {
     if !root.starts_with('/') || root.contains(['\r', '\n']) {
-        return Err(refused("the verified output root cannot be printed as one path"));
+        return Err(refused(
+            "the verified output root cannot be printed as one path",
+        ));
     }
     Ok(Outcome::new().text(root))
 }

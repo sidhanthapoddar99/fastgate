@@ -9,6 +9,7 @@ pub mod fx_shadow;
 pub mod interrupt;
 pub(crate) mod sample_repo;
 mod step_logs;
+pub mod warm;
 
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;

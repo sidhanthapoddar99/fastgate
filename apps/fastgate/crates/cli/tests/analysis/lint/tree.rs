@@ -1,7 +1,10 @@
 //! Exercise native shadow publication with a real recorder and a deterministic checker.
 
 use super::{RUFF, configure};
-use crate::common::{Sample, code, fx_shadow, git, guard_off};
+use crate::common::{
+    Sample, code, fx_shadow, git, guard_off,
+    warm::{settle_inputs, until_hit},
+};
 use fastgate_home::{Home, Located, ProjectId, Source};
 use fastgate_passes::{Batch, Checkout, Found, SealRead, Store};
 use fastgate_tree::{Ask, Check, Coverage, Digest, Label, PassRecord, Root, Shape};
@@ -11,6 +14,11 @@ use std::{collections::BTreeSet, fs, io::Write};
 const VERSION_INPUT: &str = "app/version.txt";
 const SOURCES: [&str; 2] = ["app/a.py", "app/b.py"];
 const TYPECHECK: &str = r#"
+[[gate-coverage-exempt]]
+paths = ["app/*.py"]
+rungs = ["typecheck"]
+reason = "This fixture's Python files are covered by Ruff on the lint rung."
+
 [target.fixture-types]
 reads = ["app/types.ts"]
 runner = "tsc"
@@ -29,6 +37,12 @@ printf '%s\n' "$PWD/types.ts"
 "#;
 
 fn sample(read_sources: bool) -> Sample {
+    let sample = configured_sample(read_sources);
+    fx_shadow::enable(&sample);
+    sample
+}
+
+fn configured_sample(read_sources: bool) -> Sample {
     let sample = configure(Sample::in_target_dir());
     let root = sample.dir.path();
     let tool = RUFF
@@ -66,7 +80,6 @@ fn sample(read_sources: bool) -> Sample {
     git(root, &["commit", "-qm", "prepare the recorded checker"]);
     fs::write(root.join(SOURCES[0]), "changed\n").unwrap();
     fs::write(root.join(SOURCES[1]), "also changed\n").unwrap();
-    fx_shadow::enable(&sample);
     sample
 }
 
@@ -86,6 +99,18 @@ fn lint(sample: &Sample, exit: i32) -> Value {
 
 fn note(doc: &Value) -> &Value {
     note_for(doc, "python")
+}
+
+fn native_hit(doc: &Value) -> bool {
+    note(doc)["decision"] == "hit"
+}
+
+fn pass_stored(doc: &Value) -> bool {
+    let note = note(doc);
+    note["tree"] == "pass-stored"
+        || note["why"]
+            .as_str()
+            .is_some_and(|why| why.contains(". pass-stored: "))
 }
 
 fn note_for<'a>(doc: &'a Value, target: &str) -> &'a Value {
@@ -170,6 +195,7 @@ fn shadow_gate_stores_the_shape_then_exact_coverage_and_predicts_the_fresh_verdi
         return;
     }
     let sample = sample(true);
+    settle_inputs(&sample, &[]);
     let first = gate(&sample, &[], &[]);
     assert_eq!(note(&first)["tree"], "shape-only", "{first}");
     let initial = store(&sample).expect("the first gate published a shape");
@@ -187,10 +213,26 @@ fn shadow_gate_stores_the_shape_then_exact_coverage_and_predicts_the_fresh_verdi
 }
 
 #[test]
+fn a_tree_hit_credits_full_scope_for_a_changed_gate() {
+    if guard_off() {
+        return;
+    }
+    let sample = configured_sample(true);
+    fx_shadow::enable_reuse(&sample);
+    until_hit(&sample, &[], || gate(&sample, &[], &[]), native_hit);
+
+    let changed = run(&sample, &["gate", "--changed"], &[], 0);
+    let lint = &changed["rungs"][0]["details"];
+    assert_eq!(note(lint)["decision"], "hit", "{changed}");
+    assert_eq!(lint["units"][0]["checked"], 2, "{changed}");
+    assert!(note(lint)["lane"].is_string(), "{changed}");
+    assert!(note(lint)["validate_ms"].is_number(), "{changed}");
+}
+
+#[test]
 fn a_completed_failing_native_check_refuses_its_strong_key() {
     let sample = sample(true);
-    lint(&sample, 0);
-    lint(&sample, 0);
+    until_hit(&sample, &[], || lint(&sample, 0), pass_stored);
     let store = store(&sample).unwrap();
     let (earlier, _, _) = pass_inputs(&sample, &store);
     fs::write(sample.dir.path().join(SOURCES[1]), "bad\n").unwrap();
@@ -291,24 +333,83 @@ fn an_inventory_dependency_missing_from_the_trace_refuses_the_pass() {
 #[test]
 fn a_shadow_disagreement_is_visible_and_keeps_the_fresh_passing_verdict() {
     let sample = sample(true);
-    lint(&sample, 0);
-    lint(&sample, 0);
-    let original = store(&sample).unwrap();
-    let (mut pass, shape, coverage) = pass_inputs(&sample, &original);
-    original.reset().unwrap();
-    let store = store(&sample).unwrap();
-    // A signed sample for the same inputs claims a different checker count.
-    pass.counts.files += 1;
-    let attempt = store.begin(&pass.weak).unwrap();
-    let mut batch = Batch::new();
-    batch.pass(pass, &shape, &coverage).unwrap();
-    store.publish(&batch, &[&attempt]).unwrap().unwrap();
-    attempt.end().unwrap();
+    until_hit(&sample, &[], || lint(&sample, 0), pass_stored);
+    seed_wrong_count(&sample);
     let doc = lint(&sample, 0);
     assert_eq!(note(&doc)["comparison"], "disagreed", "{doc}");
     assert_eq!(note(&doc)["decision"], "miss", "{doc}");
     assert_eq!(doc["units"][0]["files"], 2, "{doc}");
     assert_eq!(doc["units"][0]["status"], "passed");
+}
+
+fn seed_wrong_count(sample: &Sample) -> Digest {
+    let original = store(sample).unwrap();
+    let (mut pass, shape, coverage) = pass_inputs(sample, &original);
+    original.reset().unwrap();
+    let store = store(sample).unwrap();
+    // A signed sample for the same inputs claims a different checker count.
+    pass.counts.files += 1;
+    let weak = pass.weak;
+    let attempt = store.begin(&weak).unwrap();
+    let mut batch = Batch::new();
+    batch.pass(pass, &shape, &coverage).unwrap();
+    store.publish(&batch, &[&attempt]).unwrap().unwrap();
+    attempt.end().unwrap();
+    weak
+}
+
+#[test]
+fn a_sample_that_disagrees_quarantines_the_native_recipe() {
+    let sample = configured_sample(true);
+    fx_shadow::enable_reuse(&sample);
+    let args = ["lint", "python"];
+    let env = [("FASTGATE_CACHE_SAMPLE_BPS", "10000")];
+    until_hit(&sample, &[], || run(&sample, &args, &env, 0), pass_stored);
+    let weak = seed_wrong_count(&sample);
+
+    let fresh = run(&sample, &args, &env, 0);
+    assert_eq!(note(&fresh)["decision"], "miss", "{fresh}");
+    assert_eq!(fresh["units"][0]["files"], 2, "{fresh}");
+    let store = store(&sample).unwrap();
+    assert!(store.is_quarantined(&weak).unwrap(), "{fresh}");
+    let repeated = run(&sample, &args, &env, 0);
+    assert_eq!(note(&repeated)["decision"], "miss", "{repeated}");
+}
+
+#[test]
+fn a_native_hit_is_bound_to_an_umask_read_by_a_syscall() {
+    let sample = configured_sample(true);
+    fx_shadow::enable_reuse(&sample);
+    let tool = sample.dir.path().join("app/ruff");
+    let script = fs::read_to_string(&tool).unwrap();
+    let query = r#"
+case " $* " in
+    *" --version "* | *" --show-files "*) ;;
+    *) if [ "$(umask)" = 0077 ]; then exit 13; fi ;;
+esac
+"#;
+    fs::write(&tool, format!("{query}\n{script}")).unwrap();
+
+    let args = ["lint", "python"];
+    let env = [
+        ("PATH", "/usr/bin:/bin"),
+        ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+    ];
+    until_hit(
+        &sample,
+        &[],
+        || {
+            let (doc, out) = sample.json_with_umask(&args, &env, 0o022);
+            assert_eq!(code(&out), 0, "{doc}");
+            doc
+        },
+        native_hit,
+    );
+    let (fresh, out) = sample.json_with_umask(&["lint", "python", "--no-cache"], &env, 0o077);
+    assert_eq!(code(&out), 3, "{fresh}");
+    let (changed, out) = sample.json_with_umask(&args, &env, 0o077);
+    assert_eq!(code(&out), 3, "{changed}");
+    assert_eq!(note(&changed)["decision"], "miss", "{changed}");
 }
 
 #[test]
@@ -335,4 +436,95 @@ fn gate_bypasses_leave_no_tree_store() {
     assert!(store(&sample).is_none());
     gate(&sample, &[], &[("CTL_MERGE", "1")]);
     assert!(store(&sample).is_none());
+}
+
+#[test]
+fn the_warm_tree_is_bypassed_by_merge_and_no_cache_and_stays_behind_off() {
+    if guard_off() {
+        return;
+    }
+    let sample = configured_sample(true);
+    fx_shadow::enable_reuse(&sample);
+    until_hit(&sample, &[], || gate(&sample, &[], &[]), native_hit);
+
+    let pass = store(&sample).unwrap();
+    let segments = pass.segments().unwrap().len();
+    for run in [
+        gate(&sample, &["--no-cache"], &[]),
+        gate(&sample, &[], &[("CTL_MERGE", "1")]),
+    ] {
+        assert!(run["units"][0]["millis"].as_u64().unwrap() > 0, "{run}");
+        if let Some(notes) = run["cache"].as_array() {
+            assert!(notes.iter().all(|note| note["decision"] != "hit"), "{run}");
+        }
+    }
+    let config = sample.home.path().join("fastgate/fastgate.toml");
+    let settings = fs::read_to_string(&config).unwrap();
+    fs::write(config, settings.replace("tree = 'on'", "tree = 'off'")).unwrap();
+    let rollback = gate(&sample, &[], &[]);
+    assert!(
+        rollback["cache"]
+            .as_array()
+            .is_none_or(|notes| notes.is_empty()),
+        "{rollback}"
+    );
+    assert_eq!(pass.segments().unwrap().len(), segments);
+}
+
+#[test]
+fn an_unopened_fifo_does_not_block_a_proved_native_pass() {
+    let sample = configured_sample(true);
+    fx_shadow::enable_reuse(&sample);
+    let pipe = sample.dir.path().join("unused.pipe");
+    assert!(
+        std::process::Command::new("/usr/bin/mkfifo")
+            .arg(pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    until_hit(&sample, &[], || lint(&sample, 0), pass_stored);
+    let repeat = lint(&sample, 0);
+    assert_eq!(note(&repeat)["decision"], "hit", "{repeat}");
+}
+
+#[test]
+fn an_unreadable_publication_folder_keeps_the_checkers_verdict() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = configured_sample(true);
+    fx_shadow::enable_reuse(&sample);
+    let root = sample.dir.path();
+    let blocked = root.join("unreadable-publication");
+    fs::create_dir(&blocked).unwrap();
+    let directory = fs::File::open(&blocked).unwrap();
+    let original = directory.metadata().unwrap().permissions();
+
+    for (source, exit, status) in [("clean\n", 0, "passed"), ("bad\n", 1, "failed")] {
+        fs::write(root.join(SOURCES[1]), source).unwrap();
+        directory
+            .set_permissions(fs::Permissions::from_mode(0o300))
+            .unwrap();
+        let (doc, output) = sample.json_with_closed_inheritance(
+            &["lint", "python"],
+            &[
+                ("PATH", "/usr/bin:/bin"),
+                ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+            ],
+        );
+        directory.set_permissions(original.clone()).unwrap();
+
+        assert_eq!(code(&output), exit, "{doc}");
+        assert_eq!(doc["units"][0]["status"], status, "{doc}");
+        let why = note(&doc)["why"].as_str().unwrap();
+        assert!(
+            why.contains("scan refused") && why.contains("permission"),
+            "{doc}"
+        );
+        assert!(why.contains("unreadable-publication"), "{doc}");
+        assert!(
+            store(&sample).unwrap().segments().unwrap().is_empty(),
+            "{doc}"
+        );
+    }
 }

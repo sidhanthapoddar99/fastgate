@@ -17,6 +17,7 @@ pub(super) struct Observation {
     pub(super) receipts: FileReceipts,
     pub(super) cache_records: std::cell::RefCell<Vec<super::cache::Pending>>,
     pub(super) fifo: std::cell::Cell<super::fifo::FifoProof>,
+    pub(super) defer_warm: std::cell::Cell<bool>,
 }
 
 impl Observation {
@@ -63,6 +64,7 @@ impl Observation {
             receipts: FileReceipts::default(),
             cache_records: Default::default(),
             fifo: Default::default(),
+            defer_warm: Default::default(),
         })
     }
 
@@ -75,6 +77,7 @@ impl Observation {
             live,
             cache: self.cache_records.into_inner(),
             fifo: self.fifo.into_inner(),
+            defer_warm: self.defer_warm.into_inner(),
         })
     }
 
@@ -82,17 +85,17 @@ impl Observation {
         &self.before
     }
 
-    pub(super) fn seal(
+    pub(super) fn binding(
         &self,
         loaded: &Loaded,
         pick: &Pick,
         reference: &str,
     ) -> Result<String, Failure> {
-        let mut seal = pick.seal(loaded, &self.before, reference)?;
+        let mut binding = pick.binding(loaded, &self.before, reference)?;
         if let Some(key) = &self.ignores {
-            seal.push_str(key);
+            binding.push_str(key);
         }
-        Ok(seal)
+        Ok(binding)
     }
 
     pub(super) fn confirm(

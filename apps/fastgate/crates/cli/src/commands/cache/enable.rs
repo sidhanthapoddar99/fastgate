@@ -7,13 +7,18 @@ use fastgate_diag::{Diagnostic, codes};
 use fastgate_home::{Home, ProjectId};
 use std::io;
 
-pub(super) fn run(home: Option<&Home>, project: &ProjectId, name: &str) -> Result<Outcome, Failure> {
+pub(super) fn run(
+    home: Option<&Home>,
+    project: &ProjectId,
+    name: &str,
+) -> Result<Outcome, Failure> {
     let mut reset = None;
     let result = match home {
         Some(home) => maintenance::enable_with(home, project, name, |resolved| {
             reset = reset_tree(home, project, name, resolved)?;
             Ok(())
-        }).map_err(|error| fault("enable", error))?,
+        })
+        .map_err(|error| fault("enable", error))?,
         None => Enable::Absent,
     };
     Ok(render(project, name, result, reset.as_deref()))
@@ -29,7 +34,9 @@ fn reset_tree(
         return Ok(None);
     };
     let target = target.strip_prefix("native:").unwrap_or(target);
-    let Some(store) = fastgate_reuse::open_existing_store(home, project).map_err(io::Error::other)? else {
+    let Some(store) =
+        fastgate_reuse::open_existing_store(home, project).map_err(io::Error::other)?
+    else {
         return Ok(None);
     };
     store.reset_target(target).map_err(io::Error::other)?;
@@ -53,10 +60,14 @@ fn target<'a>(request: &'a str, disabled: Option<&'a Disable>) -> Option<&'a str
 }
 
 fn render(project: &ProjectId, request: &str, result: Enable, reset: Option<&str>) -> Outcome {
-    let outcome = Outcome::new().field("project", project).field("tree_reset", reset);
+    let outcome = Outcome::new()
+        .field("project", project)
+        .field("tree_reset", reset);
     let reset_line = reset.map(|name| format!("{project}: reset tree keys for {name}"));
     if let (Enable::Absent, Some(line)) = (&result, &reset_line) {
-        return outcome.field("enable", serde_json::json!({"state": "reset"})).text(line);
+        return outcome
+            .field("enable", serde_json::json!({"state": "reset"}))
+            .text(line);
     }
     let outcome = outcome.field("enable", &result);
     match result {

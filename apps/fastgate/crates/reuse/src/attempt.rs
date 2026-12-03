@@ -12,7 +12,7 @@ use fastgate_diag::{
 };
 use fastgate_passes::{Attempt as Pending, Batch, Checkout, Published, Store};
 use fastgate_tree::{Counts, Coverage, Digest, Facts, PassRecord, Shape};
-use fastgate_walk::{Enrolment, Refusal, Roots, RunStart, Walked, enrol_reads};
+use fastgate_walk::{Enrolment, HostBefore, Refusal, Roots, RunStart, Walked, enrol_reads};
 use std::fmt::Display;
 use std::path::PathBuf;
 
@@ -32,6 +32,7 @@ pub struct Attempt<'s> {
     checkout: &'s Checkout,
     pending: Pending<'s>,
     start: RunStart,
+    host_before: HostBefore,
 }
 
 /// One run's post-launch outcome. Only a complete, retired run may publish evidence.
@@ -77,7 +78,7 @@ pub enum Disposition {
     Pass(Digest),
     Refused(Digest),
     Quarantined(String),
-    ShapeOnly,
+    ShapeOnly(String),
     Unkeyable(String),
     Cancelled,
     Partial,
@@ -124,7 +125,7 @@ impl<'s> Writer<'s> {
         {
             return Err(not_stored("the attempt's roots name another checkout"));
         }
-        self.enrol(weak, roots, enrolment, memo, lease)?;
+        let host_before = self.enrol(weak, roots, enrolment, memo, lease)?;
         let pending = self.store.begin(weak)?;
         match RunStart::now() {
             Ok(start) => Ok(Attempt {
@@ -132,6 +133,7 @@ impl<'s> Writer<'s> {
                 checkout: self.checkout,
                 pending,
                 start,
+                host_before,
             }),
             Err(why) => {
                 pending.end()?;
@@ -147,7 +149,7 @@ impl<'s> Writer<'s> {
         enrolment: Enrolment<'_>,
         memo: &mut Memo,
         lease: &dyn Lease,
-    ) -> fastgate_diag::Result<()> {
+    ) -> fastgate_diag::Result<HostBefore> {
         let seal = SealState::read(self.store, self.checkout)?;
         let sealed = seal.get(weak).map(|unit| unit.shape);
         let segments = self.store.segments()?;

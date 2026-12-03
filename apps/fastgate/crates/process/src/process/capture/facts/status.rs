@@ -69,6 +69,23 @@ impl Snapshot {
         self.require("Seccomp_filters", "0")
     }
 
+    /// Predict the fixed security transition of the closed recorder. Publication compares
+    /// this projection to the state of the independently sampled, stopped helper.
+    pub(super) fn expected_recorded(mut self) -> io::Result<Self> {
+        self.verify_unfiltered()?;
+        for (name, value) in [
+            ("NoNewPrivs", "1"),
+            ("Seccomp", "2"),
+            ("Seccomp_filters", "1"),
+        ] {
+            if self.bound.insert(name.into(), value.into()).is_none() {
+                return Err(invalid("the worker lacks a recorder security field"));
+            }
+        }
+        self.verify_recorded()?;
+        Ok(self)
+    }
+
     fn require(&self, name: &str, wanted: &str) -> io::Result<()> {
         if self.field(name)? == wanted {
             Ok(())

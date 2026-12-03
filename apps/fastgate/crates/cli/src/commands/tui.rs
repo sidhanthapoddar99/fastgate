@@ -176,11 +176,17 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
     }
     let (options, warnings) = process_options()?;
     let located = fastgate_home::locate().map_err(|d| d.cause);
-    let home = located.as_ref().map(|l| l.path.clone()).map_err(Clone::clone);
+    let home = located
+        .as_ref()
+        .map(|l| l.path.clone())
+        .map_err(Clone::clone);
     let folder = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let (scheme, note) = match home.as_ref().map(|h| saved(h)) {
         Ok(Ok(name)) => (name.as_deref().and_then(Scheme::named), None),
-        Ok(Err(why)) => (None, Some(format!("theme not read, so violet: {}", why.cause))),
+        Ok(Err(why)) => (
+            None,
+            Some(format!("theme not read, so violet: {}", why.cause)),
+        ),
         Err(_) => (None, None),
     };
     let source = Live(Gatherer::new(Setup {
@@ -194,7 +200,10 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
     }));
     let scheme = scheme.unwrap_or(Scheme::Violet);
     fastgate_tui::run(source, &Local { located }, scheme, note).map_err(|e| {
-        Diagnostic::error(&code::TERMINAL, format!("the live view could not use the terminal: {e}"))
+        Diagnostic::error(
+            &code::TERMINAL,
+            format!("the live view could not use the terminal: {e}"),
+        )
     })?;
     Ok(Outcome::new().diagnostics(warnings))
 }
@@ -209,7 +218,10 @@ fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
     let themes: Vec<&str> = Scheme::ALL.iter().map(|s| s.name()).collect();
     let Some(name) = name else {
         let saved = saved(&located.path)?;
-        let draws = saved.as_deref().and_then(Scheme::named).unwrap_or(Scheme::Violet);
+        let draws = saved
+            .as_deref()
+            .and_then(Scheme::named)
+            .unwrap_or(Scheme::Violet);
         let text = match &saved {
             Some(s) if Scheme::named(s).is_some() => format!("theme: {s}\n"),
             Some(s) => format!("theme: {s} is not a theme, so the view draws violet\n"),
@@ -293,7 +305,11 @@ const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 fn tail(path: &Path, max: usize) -> std::io::Result<String> {
     use rustix::fs::{Mode, OFlags};
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
-    let mut file = std::fs::File::from(rustix::fs::open(path, flags | OFlags::CLOEXEC, Mode::empty())?);
+    let mut file = std::fs::File::from(rustix::fs::open(
+        path,
+        flags | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
     let meta = file.metadata()?;
     if !meta.file_type().is_file() {
         return Err(std::io::Error::other("it is not a regular file"));
@@ -319,15 +335,27 @@ mod tests {
         assert!(can_open(false, true, true));
         assert!(!can_open(true, true, true), "--json wants a document");
         assert!(!can_open(false, false, true), "no keys can reach it");
-        assert!(!can_open(false, true, false), "its output goes to a pipe or a file");
+        assert!(
+            !can_open(false, true, false),
+            "its output goes to a pipe or a file"
+        );
     }
 
     #[test]
     fn bare_fastgate_opens_the_view_only_for_the_terminals_foreground_job() {
-        assert!(leads(40, 40, Some(40)), "a command typed at an interactive prompt");
-        assert!(!leads(41, 40, Some(40)), "a command a script runs, in the script's group");
+        assert!(
+            leads(40, 40, Some(40)),
+            "a command typed at an interactive prompt"
+        );
+        assert!(
+            !leads(41, 40, Some(40)),
+            "a command a script runs, in the script's group"
+        );
         assert!(!leads(40, 40, Some(39)), "a job in the background");
-        assert!(!leads(40, 40, None), "a terminal that is not its controlling terminal");
+        assert!(
+            !leads(40, 40, None),
+            "a terminal that is not its controlling terminal"
+        );
     }
 
     #[test]
@@ -350,10 +378,19 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).expect("a link");
         assert!(tail(&link, 100).is_err(), "a link is not followed");
         let pipe = dir.path().join("p.log");
-        rustix::fs::mknodat(rustix::fs::CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0)
-            .expect("a pipe");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &pipe,
+            FileType::Fifo,
+            Mode::RUSR | Mode::WUSR,
+            0,
+        )
+        .expect("a pipe");
         let refused = tail(&pipe, 100).expect_err("a pipe is not a log");
-        assert!(refused.to_string().contains("not a regular file"), "{refused}");
+        assert!(
+            refused.to_string().contains("not a regular file"),
+            "{refused}"
+        );
     }
 
     #[test]
@@ -362,6 +399,9 @@ mod tests {
         let path = dir.path().join("t.log");
         std::fs::write(&path, "first line\nsecond line\nthird\n").expect("write");
         assert_eq!(tail(&path, 14).expect("read"), "third\n");
-        assert_eq!(tail(&path, 1000).expect("read"), "first line\nsecond line\nthird\n");
+        assert_eq!(
+            tail(&path, 1000).expect("read"),
+            "first line\nsecond line\nthird\n"
+        );
     }
 }

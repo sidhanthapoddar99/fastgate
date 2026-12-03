@@ -1,14 +1,15 @@
 //! A shape observation and its cost. A complete shape does not establish a reusable verdict.
 
 use super::super::fifo::{self, FifoProof};
-use fastgate_lint::{Ctx, Log, UnitRecord};
+use fastgate_home::{Home, ProjectId};
+use fastgate_lint::{Ctx, Log, Tool, Unit, UnitRecord, run::clippy_target_dir};
 use fastgate_run::process::redact::Redactor;
-use fastgate_tree::{Label, Recipe};
-use fastgate_walk::{Certified, Refusal, Roots, Walked};
+use fastgate_tree::{Label, Recipe, Root};
+use fastgate_walk::{CargoScratch, Certified, Refusal, Roots, Walked};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use std::time::{Duration, Instant};
+use std::{collections::BTreeMap, path::Path};
 
 #[derive(Serialize)]
 pub(super) struct Record<'a> {
@@ -115,10 +116,21 @@ pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked,
             other => return Err(format!("{part}: {}", other.note())),
         }
     }
-    Ok(fastgate_walk::walk(&logs, roots, Certified::default()))
+    let artifacts = BTreeMap::new();
+    let cargo_root = Root::artifact("cargo").expect("valid Cargo artifact root");
+    let cargo = roots.place(&cargo_root).map(|_| CargoScratch {
+        workspace: roots.checkout(),
+        artifacts: &artifacts,
+    });
+    Ok(fastgate_walk::walk_with_scratch(
+        &logs,
+        roots,
+        Certified::default(),
+        cargo,
+    ))
 }
 
-pub(super) fn roots(checkout: &Path) -> Result<Roots, Refusal> {
+pub(in crate::commands::native_check) fn roots(checkout: &Path) -> Result<Roots, Refusal> {
     let roots = Roots::new(checkout)?;
     if let Some(home) =
         std::env::home_dir().filter(|home| home != checkout && home != Path::new("/"))
@@ -127,6 +139,19 @@ pub(super) fn roots(checkout: &Path) -> Result<Roots, Refusal> {
     } else {
         Ok(roots)
     }
+}
+
+pub(in crate::commands::native_check) fn cargo_roots(
+    roots: &Roots,
+    home: &Home,
+    project: &ProjectId,
+    unit: &Unit,
+) -> Result<Roots, Refusal> {
+    if unit.tool != Tool::Clippy {
+        return Ok(roots.clone());
+    }
+    let target = clippy_target_dir(home, project, &unit.cwd(roots.checkout()));
+    roots.clone().with_artifacts("cargo", &target)
 }
 
 fn label_digest(label: &Label) -> String {

@@ -1,32 +1,52 @@
 //! Native tool reads and directory walks that change the gate's verdict.
 
-use super::{RUN, fixture, gate, git, guard_off};
-use crate::common::{Sample, code, fx_shadow};
+use super::{RUN, fixture, gate, git, guard_off, native_cache_matches, recorded_gate};
+use crate::common::{Sample, code, fx_shadow, warm::until_hit};
 use serde_json::Value;
 use std::{fs, path::Path};
 
 const FRESH: &[&str] = &["--all", "--rerun"];
 
 fn invoke(sample: &Sample, shadow: bool, exit: i32) -> Value {
-    if shadow {
-        super::super::gate_with_env(sample, FRESH, exit, &[("PATH", &fx_shadow::path(sample))])
-    } else {
-        gate(sample, RUN, exit)
-    }
+    recorded_gate(sample, if shadow { FRESH } else { RUN }, exit)
 }
 
 fn prepare(sample: &Sample, shadow: bool) {
     if shadow {
         fx_shadow::enable(sample);
+        invoke(sample, true, 0);
+        return;
     }
-    invoke(sample, shadow, 0);
+
+    fx_shadow::enable_reuse(sample);
+    until_hit(
+        sample,
+        &[],
+        || invoke(sample, false, 0),
+        |doc| {
+            native_cache_matches(doc, |_, note| note["decision"] == "hit")
+                && [(0, 4), (1, 2)].into_iter().all(|(rung, units)| {
+                    doc["rungs"][rung]["details"]["cache"]
+                        .as_array()
+                        .is_some_and(|notes| notes.len() == units)
+                })
+        },
+    );
 }
 
 fn shape(sample: &Sample, shadow: bool, doc: &Value, paths: &[(&str, &str)]) {
-    if shadow {
-        let details = &doc["rungs"][0]["details"];
-        for (unit, path) in paths {
+    let details = &doc["rungs"][0]["details"];
+    for (unit, path) in paths {
+        if shadow {
             fx_shadow::check_path(sample, details, "lint", unit, path);
+        } else {
+            let notes = details["cache"].as_array().unwrap();
+            assert!(
+                notes
+                    .iter()
+                    .any(|note| note["target"] == *unit && note["decision"] == "miss"),
+                "expected a miss for {unit}: {notes:?}"
+            );
         }
     }
 }

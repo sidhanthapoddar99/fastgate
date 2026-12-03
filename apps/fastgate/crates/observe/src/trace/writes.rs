@@ -272,9 +272,10 @@ impl Mutation<'_> {
 
 /// Whether an open with these flags can create the file it names or change its bytes.
 pub(super) fn opens_for_writing(flags: &str) -> bool {
-    ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
-        .iter()
-        .any(|flag| flags.contains(flag))
+    !flags.split('|').any(|flag| flag == "O_PATH")
+        && ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
+            .iter()
+            .any(|flag| flags.contains(flag))
 }
 
 /// Bash probes for a controlling terminal. A denied, non-creating probe changes no file and no

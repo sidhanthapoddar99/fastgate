@@ -67,7 +67,11 @@ impl Reserved {
         }
         // A supervisor can receive its own grant through the same inheritance handshake.
         let borrowed = !worker || lease.is_child_allocation() || lease.is_explicit_share();
-        Ok(Self { lease, slice, borrowed })
+        Ok(Self {
+            lease,
+            slice,
+            borrowed,
+        })
     }
 
     pub(super) fn borrows_enclosing_grant(&self) -> bool {
@@ -203,11 +207,13 @@ pub(super) struct Work<'a> {
 impl Work<'_> {
     /// Shares the checkout before a command starts, because the command may take its lock too.
     fn share_checkout(&self) -> Result<(), Failure> {
-        self.checkout.map_or(Ok(()), |hold| hold.share()).map_err(|why| {
-            fault(format!(
-                "the checkout's lock could not be shared before a command started ({why})"
-            ))
-        })
+        self.checkout
+            .map_or(Ok(()), |hold| hold.share())
+            .map_err(|why| {
+                fault(format!(
+                    "the checkout's lock could not be shared before a command started ({why})"
+                ))
+            })
     }
 
     fn worker_args(
@@ -813,8 +819,7 @@ fn relay(
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
         for warning in &warnings {
             entries.push(
-                serde_json::to_value(fastgate_diag::render::json(warning))
-                    .map_err(output_fault)?,
+                serde_json::to_value(fastgate_diag::render::json(warning)).map_err(output_fault)?,
             );
         }
     }
@@ -840,8 +845,8 @@ fn with_handoff_waits(
         let mut doc: serde_json::Value =
             serde_json::from_str(&printed.stdout).map_err(output_fault)?;
         doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
-        printed.stdout = emit::bounded_run_json(&mut doc, emit::JOB_REPORT_LIMIT)
-            .map_err(output_fault)?;
+        printed.stdout =
+            emit::bounded_run_json(&mut doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
     } else {
         if let Some(doc) = &mut printed.run_document {
             doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;

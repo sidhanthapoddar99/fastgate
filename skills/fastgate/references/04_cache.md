@@ -6,10 +6,10 @@ fastgate can reuse a stored pass instead of running a check again. It stores pas
 
 | Command | Reuse |
 |---|---|
-| `fastgate gate` | on by default for the test rung, and for eligible native units with `cache-inputs = "declared"`. `--no-cache` (alias `--rerun`), `--delta-git <ref>` or `CTL_MERGE=1` bypasses reuse across the gate. `--git <worktree>` reuses as a gate inside that worktree does, from the same passes |
+| `fastgate gate` | The test rung reuses passes by default. Native reuse follows the global `[cache] tree` setting. `--no-cache` (alias `--rerun`), `--delta-git <ref>` or `CTL_MERGE=1` bypasses reuse across the gate. `--git <worktree>` reuses as a gate inside that worktree does, from the same passes |
 | `fastgate run` | on by default for targets with `cache-inputs = "declared"`. A target without it is traced, and so reused, only with `--cache` or `[project] deterministic-apart-from-traced-inputs = true`. `--no-cache` (alias `--rerun`), `--filter`, `--case` and `CTL_MERGE=1` turn it off. `--verify-warm-tools` and `--use-warm-tools` also run fresh |
-| `fastgate lint` | on for Clippy and rustfmt with `cache-inputs = "declared"`. `--no-cache` turns it off |
-| `fastgate typecheck` | on for units with `cache-inputs = "declared"`. `--no-cache` turns it off |
+| `fastgate lint` | follows the global `[cache] tree` setting. `--no-cache` and `CTL_MERGE=1` bypass reuse |
+| `fastgate typecheck` | follows the global `[cache] tree` setting. `--no-cache` and `CTL_MERGE=1` bypass reuse |
 
 Reuse also needs the memory guard (`FASTGATE_GUARD=required`, the default), because a pass is only trusted from a run inside its systemd scope. A run with the guard off always runs fresh. A run also runs fresh when the project is not in a Git checkout. Each target's `why` names the reason.
 
@@ -20,6 +20,14 @@ A `fastgate run` that may reuse a pass, because some selected target's settings 
 - A run started inside a process that holds the lock exclusively, such as a script that took it, would wait on itself, so it takes no lock and runs fresh.
 
 `--no-cache` reads no stored verdict, stores none and prunes nothing: `fastgate run --no-cache` skips the automatic prune on exit. Build caches, such as Go's build cache and Cargo's `target/`, are not verdict stores, so they still fill.
+
+## Native checks and the tree cache
+
+Set `tree = "on"` under `[cache]` in the global `fastgate.toml` to reuse verified native passes. A native check records its version probe and the files it actually consults. A later hit uses the stored version, counts and coverage without starting the checker or its version probe. A changed-scope request can use a verified full-scope pass when its coverage includes the requested files.
+
+`tree = "shadow"` runs the checker fresh while recording and comparing. `tree = "off"` is the rollback setting and uses the earlier declared-input cache for eligible units. A refusal to prove a tree pass leaves the check fresh. The configured dmypy warm lane can supply its own verdict after the tree lookup.
+
+The native tree key binds proof rules, effective launch settings and recorded inputs. Fastgate versions can share passes under the same proof version. The earlier store still binds the fastgate binary. A sampled native tree hit runs fresh and quarantines its recipe if the new result disagrees.
 
 ## How fastgate knows a pass's inputs
 
@@ -35,7 +43,7 @@ Files inside the checkout are compared by content, mode and owner. Files outside
 
 A lookup matches a stored pass only when all of these are equal:
 
-- the fastgate program itself, so any upgrade or rebuild starts with no passes;
+- the proof version for native tree passes, or the fastgate binary for passes in the earlier store;
 - the target's name and its settings in `fastgate.toml`;
 - the project's path inside the repository;
 - the effective environment, including `PATH`, unknown inherited variables and explicit target or preparation step `env` values. The key replaces the checkout path with a placeholder so moving the checkout alone does not change it.
@@ -53,12 +61,12 @@ The branch and the commit are not in the key. Two commits with the same inputs s
 - For Rust, a changed or missing test binary. The pass records each test binary nextest listed, with its content digest.
 - A pass older than 30 days, or one `fastgate cache prune` removed. A JUnit pass also needs its original run's report, so pruning that run's folder ends the pass.
 - A JUnit target stores a pass only when its report proves zero retries for every case. A report without retry counts still gives the verdict, but the target runs again next time. `bun test`'s JUnit report carries no retry counts, so a JUnit bun target is never reused. `07_flaky-and-slow.md` § A case that passed only after a retry lists the reporters that do write them.
-- A sampled check. A small share of hits run again anyway: `FASTGATE_CACHE_SAMPLE_BPS` sets the share in basis points, and `fastgate run --help` shows the default. When the fresh run fails or is flaky, fastgate writes a disable marker, and the target's cache stays off until someone runs `fastgate cache enable`.
+- A sampled check. In the earlier store, a small share of hits run again anyway: `FASTGATE_CACHE_SAMPLE_BPS` sets the share in basis points, and `fastgate run --help` shows the default. When the fresh run fails or is flaky, fastgate writes a disable marker, and the target's cache stays off until someone runs `fastgate cache enable`.
 
 ## Reading the decisions
 
 - `fastgate run --why --verbose` prints a `cache <target> — <reason>` line for each target. `fastgate run --json` carries each decision as `decision` and `why`.
-- `fastgate gate --json` lists them in each applicable rung’s `details.cache`: `target`, `decision` (such as `hit`, `miss` or `unkeyable`) and `why`.
+- `fastgate gate --json` lists them in each applicable rung’s `details.cache`: `target`, `decision` (such as `hit`, `miss` or `unkeyable`) and `why`. Native notes also report the proof lane and `validate_ms`.
 - `fastgate why <target> --run <id>` reads the explanation a past run kept.
 
 ## Making a target reusable

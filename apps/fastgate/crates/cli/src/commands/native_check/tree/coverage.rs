@@ -2,9 +2,9 @@
 
 use super::{Subjects, error, rung};
 use fastgate_config::Loaded;
-use fastgate_lint::{Job, Tool};
+use fastgate_lint::{Job, Tool, UnitResult};
 use fastgate_select::Rung;
-use fastgate_tree::{Check, Coverage, Label, Root, Shape};
+use fastgate_tree::{Check, Coverage, Label, PassRecord, Root, Shape};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -44,4 +44,107 @@ fn checkout_label(path: &str) -> Result<Label, String> {
         return Err("a covered source cannot be placed in the checkout".into());
     }
     Label::new(Root::Checkout, path.as_bytes()).map_err(error)
+}
+
+pub(super) fn from_pass(
+    record: &PassRecord,
+    coverage: &Coverage,
+    unit: &str,
+    pin: &str,
+    tool: Tool,
+    rung_id: Rung,
+    required: Option<&[String]>,
+) -> Result<UnitResult, String> {
+    let subject = Check::new(tool.name(), "check", rung(rung_id)).map_err(error)?;
+    let labels = coverage
+        .labels(&subject)
+        .ok_or("the stored pass has no coverage for this check and rung")?;
+    if let Some(paths) = required
+        && (paths.is_empty()
+            || paths
+                .iter()
+                .any(|path| !checkout_label(path).is_ok_and(|label| labels.contains(&label))))
+    {
+        return Err("the full pass does not cover the requested files".into());
+    }
+    let paths = labels.iter().map(path).collect::<Result<_, _>>()?;
+    let version = record
+        .version
+        .as_deref()
+        .filter(|version| *version == pin)
+        .ok_or("the stored pass does not hold the pinned tool version")?;
+    let files = usize::try_from(record.counts.files).map_err(error)?;
+    let checked = usize::try_from(record.counts.checked).map_err(error)?;
+    UnitResult::from_verified_pass(unit, tool.name(), version, files, checked, paths)
+        .ok_or_else(|| "the stored pass's counts disagree with its coverage".into())
+}
+
+fn path(label: &Label) -> Result<String, String> {
+    if label.root() != &Root::Checkout {
+        return Err("native coverage names a source outside its checkout".into());
+    }
+    String::from_utf8(label.path()).map_err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_tree::{Counts, Digest, Lane};
+
+    #[test]
+    fn full_scope_credit_requires_the_requested_operands_and_the_matching_rung() {
+        let mut coverage = Coverage::new();
+        let lint = Check::new("oxlint", "check", "lint").unwrap();
+        for file in ["app/a.ts", "app/b.ts"] {
+            coverage
+                .cover(&lint, checkout_label(file).unwrap())
+                .unwrap();
+        }
+        let digest = Digest::of(b"record");
+        let record = PassRecord {
+            key: digest,
+            weak: digest,
+            shape: digest,
+            answers: digest,
+            coverage: coverage.digest(),
+            counts: Counts {
+                files: 2,
+                checked: 2,
+                ..Counts::default()
+            },
+            lane: Lane::operational("no read lease").unwrap(),
+            run: "stored".into(),
+            started_ms: 1,
+            finished_ms: 2,
+            version: Some("1.95.0".into()),
+        };
+        let result = from_pass(
+            &record,
+            &coverage,
+            "app-lint",
+            "1.95.0",
+            Tool::Oxlint,
+            Rung::Lint,
+            Some(&["app/a.ts".into()]),
+        )
+        .unwrap();
+        assert_eq!(
+            result.covered_paths(),
+            &BTreeSet::from(["app/a.ts".into(), "app/b.ts".into()])
+        );
+        for (rung, file) in [(Rung::Lint, "app/c.ts"), (Rung::Typecheck, "app/a.ts")] {
+            assert!(
+                from_pass(
+                    &record,
+                    &coverage,
+                    "app-lint",
+                    "1.95.0",
+                    Tool::Oxlint,
+                    rung,
+                    Some(&[file.into()])
+                )
+                .is_err()
+            );
+        }
+    }
 }

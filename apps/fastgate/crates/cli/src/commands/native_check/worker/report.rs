@@ -35,6 +35,7 @@ pub(in super::super) struct Evidence {
     pub live: FileReceipt,
     pub cache: Vec<Pending>,
     pub fifo: FifoProof,
+    pub defer_warm: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -43,6 +44,7 @@ struct Encoded<'a> {
     cache: Vec<Pending<usize>>,
     stamps: Vec<&'a InputStamp>,
     fifo: FifoProof,
+    defer_warm: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -51,6 +53,7 @@ struct Decoded {
     cache: Vec<Pending<usize>>,
     stamps: Vec<InputStamp>,
     fifo: FifoProof,
+    defer_warm: bool,
 }
 
 pub(super) fn open_provisional(
@@ -76,6 +79,7 @@ pub(super) fn open_provisional(
         live: decoded.live,
         cache: wire::decode(decoded.cache, &decoded.stamps).map_err(fault)?,
         fifo: decoded.fifo,
+        defer_warm: decoded.defer_warm,
     };
     Ok((
         Printed {
@@ -143,6 +147,7 @@ fn fit_evidence(evidence: &Evidence, limit: usize) -> Option<(String, bool)> {
             cache,
             stamps,
             fifo: evidence.fifo,
+            defer_warm: evidence.defer_warm,
         };
         let mut writer = emit::Bounded::new(limit);
         if serde_json::to_writer(&mut writer, &frame).is_ok()

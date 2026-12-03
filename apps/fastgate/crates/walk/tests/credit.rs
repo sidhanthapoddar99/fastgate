@@ -109,6 +109,7 @@ fn proof(start: RunStart, seals: &BTreeMap<Label, Stamp>) -> RunCredit<'_> {
     RunCredit {
         start,
         sealed_before: seals,
+        host_before: None,
         allow_old_external: false,
     }
 }

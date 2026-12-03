@@ -22,12 +22,14 @@ fn project(text: &str) -> (tempfile::TempDir, fastgate_config::Loaded) {
 
 #[test]
 fn a_guarded_run_with_no_flag_reuses_and_cache_asks_for_a_trace() {
-    let reuse = |args: &[&str]| result_reuse(bypass(&matches(args), false), false, &Guard::Required);
+    let reuse =
+        |args: &[&str]| result_reuse(bypass(&matches(args), false), false, &Guard::Required);
     for args in [&[][..], &["--cache"]] {
         assert!(reuse(args), "{args:?}");
     }
     let (_dir, plain) = project("");
-    let (_dir, deterministic) = project("[project]\ndeterministic-apart-from-traced-inputs = true\n");
+    let (_dir, deterministic) =
+        project("[project]\ndeterministic-apart-from-traced-inputs = true\n");
     assert!(!trace_undeclared(&matches(&[]), &plain));
     assert!(trace_undeclared(&matches(&["--cache"]), &plain));
     assert!(trace_undeclared(&matches(&[]), &deterministic));
@@ -36,7 +38,10 @@ fn a_guarded_run_with_no_flag_reuses_and_cache_asks_for_a_trace() {
     }
     assert!(!result_reuse(None, false, &Guard::Off));
     assert!(!result_reuse(None, true, &Guard::Required), "an audit");
-    assert!(!result_reuse(bypass(&matches(&[]), true), false, &Guard::Required), "a landing");
+    assert!(
+        !result_reuse(bypass(&matches(&[]), true), false, &Guard::Required),
+        "a landing"
+    );
 }
 
 #[test]
@@ -66,9 +71,15 @@ needs = ["prep"]
         machine::any_eligible(&loaded, &targets, trace)
     };
     assert!(any(&["declared"], false), "declared inputs need no trace");
-    assert!(!any(&["plain"], false), "a target with no declared inputs needs a trace");
+    assert!(
+        !any(&["plain"], false),
+        "a target with no declared inputs needs a trace"
+    );
     let why = machine::ineligible(&loaded, "plain", false);
-    assert!(why.contains("declares no cache-inputs") && why.contains("--cache"), "{why}");
+    assert!(
+        why.contains("declares no cache-inputs") && why.contains("--cache"),
+        "{why}"
+    );
     assert!(any(&["plain"], true));
     assert!(any(&["prepared", "plain"], true));
     assert!(!any(&["prepared"], true));
@@ -88,8 +99,15 @@ fn the_hold_on_the_checkout_names_why_an_eligible_run_reuses_nothing() {
     };
     let off = |hold: &Hold, eligible| reuse_off(Guard::Required, None, hold, eligible);
     assert_eq!(off(&Hold::Exclusive { lock: lock() }, true), None);
-    assert_eq!(off(&Hold::Shared { _lock: lock() }, true), Some(Off::CheckoutBusy));
-    assert_eq!(off(&Hold::Shared { _lock: lock() }, false), None, "each target says why");
+    assert_eq!(
+        off(&Hold::Shared { _lock: lock() }, true),
+        Some(Off::CheckoutBusy)
+    );
+    assert_eq!(
+        off(&Hold::Shared { _lock: lock() }, false),
+        None,
+        "each target says why"
+    );
     assert_eq!(off(&Hold::Enclosed, true), Some(Off::InsideHolder));
     assert_eq!(off(&Hold::Outside, false), Some(Off::NoCheckout));
     assert_eq!(

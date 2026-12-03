@@ -1,8 +1,10 @@
 //! A declared typecheck receipt shares selection and fingerprinting with the other units.
 
+mod note;
 mod preflight;
 mod settle;
 pub(super) mod wire;
+pub(super) use note::Note;
 use preflight::Launches;
 pub(super) use settle::finish;
 
@@ -27,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 type NativeLookup = Lookup<(String, Coverage)>;
 const ENABLED: &str = "native-typecheck-cache-v3";
@@ -36,6 +39,8 @@ pub(super) enum Access {
     Disabled,
     Ordinary,
     Shadow,
+    Tree,
+    TreeProbe,
 }
 
 impl Access {
@@ -44,7 +49,13 @@ impl Access {
             Self::Disabled => None,
             Self::Ordinary => Some(ENABLED),
             Self::Shadow => Some("native-tree-shadow-v1"),
+            Self::Tree => Some("native-tree-on-v1"),
+            Self::TreeProbe => Some("native-tree-probe-v1"),
         }
+    }
+
+    pub(super) fn looks_up_tree(self) -> bool {
+        matches!(self, Self::Tree | Self::TreeProbe)
     }
 
     pub(super) fn is_enabled(self) -> bool {
@@ -105,15 +116,6 @@ pub(super) struct Batch {
     pub notes: Vec<Note>,
 }
 
-#[derive(Serialize)]
-pub(super) struct Note {
-    pub target: String,
-    pub decision: Decision,
-    pub why: String,
-    #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub shadow: Option<super::shadow::Note>,
-}
-
 pub(super) enum Reuse {
     Enabled,
     Unavailable,
@@ -140,6 +142,7 @@ pub(super) struct Cache<'a> {
     launches: Launches,
     reuse: Reuse,
     redactor: Redactor,
+    validation: Duration,
     pub batch: Batch,
 }
 
@@ -189,10 +192,12 @@ impl<'a> Cache<'a> {
             reuse,
             redactor: fastgate_run::session::run_redactor(&loaded.config, None),
             batch: Batch::default(),
+            validation: Duration::ZERO,
         }
     }
 
     pub(super) fn run(&mut self, job: &Job<'_>, ctx: Ctx<'_>) -> (Option<UnitResult>, bool) {
+        self.validation = Duration::ZERO;
         if self.observed.cache_paths.is_empty() {
             return (fresh(job, ctx), true);
         }
@@ -203,7 +208,10 @@ impl<'a> Cache<'a> {
             self.note(unit, Decision::Bypassed, why.into());
             return (fresh(job, ctx), true);
         }
-        let (prepared, decision, why) = match self.prepare(job, ctx) {
+        let start = Instant::now();
+        let lookup = self.prepare(job, ctx);
+        self.validation = start.elapsed();
+        let (prepared, decision, why) = match lookup {
             Ok((prepared, Lookup::Hit((origin, coverage)))) => {
                 return self.verify_version(job, ctx, prepared, &origin, coverage);
             }
@@ -306,15 +314,6 @@ impl<'a> Cache<'a> {
                 (Some(result), true)
             }
         }
-    }
-
-    fn note(&mut self, unit: &Unit, decision: Decision, why: String) {
-        self.batch.notes.push(Note {
-            target: unit.name.clone(),
-            decision,
-            why: self.redactor.apply(&why),
-            shadow: None,
-        });
     }
 
     fn prepare(&self, job: &Job<'_>, ctx: Ctx<'_>) -> Result<(Prepared, NativeLookup), String> {

@@ -1,5 +1,8 @@
 //! Collects the paths the reuse attempt can enrol before the tool runs.
 
+mod host;
+pub use host::HostBefore;
+
 use crate::live::{Ending, Live};
 use crate::{Refusal, Roots};
 use fastgate_answer::{Kind, LastLink, Lease, Memo, Refused, Root as Pinned};
@@ -52,6 +55,7 @@ pub fn enrol(roots: &Roots, inputs: Enrolment<'_>) -> Result<BTreeSet<PathBuf>, 
 }
 
 /// Guards regular files from the enrolment inventory and dates their reads in `memo`.
+/// Samples the candidate shapes' permitted host pseudo-files separately, without stamps.
 /// An unavailable candidate leaves no evidence, so the retired walk cannot credit it on this
 /// basis. The same lookup that checks the retired walk also checks every symlink and mount here.
 pub fn enrol_reads(
@@ -59,7 +63,8 @@ pub fn enrol_reads(
     inputs: Enrolment<'_>,
     memo: &mut Memo,
     lease: &dyn Lease,
-) -> Result<(), Refusal> {
+) -> Result<HostBefore, Refusal> {
+    let candidates = inputs.candidates;
     let paths = enrol(roots, inputs)?;
     let mut live = Live::new()?;
     for path in paths {
@@ -77,7 +82,7 @@ pub fn enrol_reads(
             let _ = memo.record(&read);
         }
     }
-    Ok(())
+    Ok(HostBefore::read(roots, candidates))
 }
 
 fn rebase(roots: &Roots, label: &Label) -> Option<PathBuf> {

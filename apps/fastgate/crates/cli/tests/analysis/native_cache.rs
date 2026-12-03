@@ -7,7 +7,10 @@ mod shadow;
 
 pub(super) use resolution::{TSC, probe_controls, recorded_tsc};
 
-use crate::common::{Sample, code, git, stdout};
+use crate::common::{
+    Sample, code, git, stdout,
+    warm::{assert_hit, settle_inputs},
+};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -168,11 +171,14 @@ fn neon_native_check_redacts_a_secret_in_a_changed_input_path() {
 fn crosses_clones_and_catches_a_local_type_error() {
     let sample = fixture("");
     let copy = clone(&sample);
+    settle_inputs(&sample, &[copy.path()]);
     let first = run(&sample, sample.dir.path(), "0", 0, &[]);
     assert_eq!(decision(&first, "app-types"), "miss", "{first}");
-    let repeat = run(&sample, copy.path(), "0", 0, &[]);
-    assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
-    assert_eq!(decision(&repeat, "peer-types"), "hit", "{repeat}");
+    assert_hit(run(&sample, copy.path(), "0", 0, &[]), |doc| {
+        ["app-types", "peer-types"]
+            .iter()
+            .all(|name| decision(doc, name) == "hit")
+    });
     assert_eq!(resolution::checks(&sample, copy.path()), 0);
 
     fs::write(copy.path().join("app/a.ts"), "broken").unwrap();
@@ -205,9 +211,11 @@ owns = ["shared/**"]
         fs::write(root.join("shared/value.ts"), "export const value = 1;").unwrap();
         git(root, &["add", "shared"]);
         let named = &["app-types"];
+        settle_inputs(&sample, &[]);
         run(&sample, root, "0", 0, named);
-        let repeat = run(&sample, root, "0", 0, named);
-        assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
+        assert_hit(run(&sample, root, "0", 0, named), |doc| {
+            decision(doc, "app-types") == "hit"
+        });
         fs::write(root.join("shared/value.ts"), "export const broken = '';").unwrap();
         let edited = run(&sample, root, "0", 1, named);
         assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");
@@ -250,16 +258,20 @@ fn normalized_typecheck_roots_cover_git_ignored_program_sources() {
     configure_root_variants(root);
     let ignored = root.join("app/b.ts");
     fs::write(&ignored, "export const value = 1;").unwrap();
+    settle_inputs(&sample, &[]);
     let cold = run(&sample, root, "0", 0, &[]);
     let checks = resolution::checks(&sample, root);
     assert_eq!(checks, ROOT_VARIANTS.len(), "{cold}");
-    let repeat = run(&sample, root, "0", 0, &[]);
+    let repeat = assert_hit(run(&sample, root, "0", 0, &[]), |doc| {
+        ROOT_VARIANTS
+            .iter()
+            .all(|(name, _)| decision(doc, name) == "hit")
+    });
     assert_eq!(resolution::checks(&sample, root), checks, "{repeat}");
     fs::write(ignored, "export const broken = '';").unwrap();
     let edited = run(&sample, root, "0", 1, &[]);
     for (target, _) in ROOT_VARIANTS {
         assert_eq!(decision(&cold, target), "miss", "{cold}");
-        assert_eq!(decision(&repeat, target), "hit", "{repeat}");
         assert_eq!(decision(&edited, target), "miss", "{edited}");
         let unit = edited["units"]
             .as_array()
@@ -277,7 +289,11 @@ fn a_version_change_behind_unchanged_launcher_bytes_refuses_the_pass() {
     let sample = fixture("");
     let root = sample.dir.path();
     let named = &["app-types"];
+    settle_inputs(&sample, &[]);
     run(&sample, root, "0", 0, named);
+    assert_hit(run(&sample, root, "0", 0, named), |doc| {
+        decision(doc, "app-types") == "hit"
+    });
     fs::write(root.join(resolution::BAD_VERSION), "").unwrap();
     let changed = run(&sample, root, "0", 3, named);
     assert_eq!(decision(&changed, "app-types"), "miss", "{changed}");
@@ -320,6 +336,7 @@ fn a_sampled_not_run_disables_the_old_pass() {
     let sample = fixture("");
     let root = sample.dir.path();
     let named = &["app-types"];
+    settle_inputs(&sample, &[]);
     run(&sample, root, "0", 0, named);
     let marker = root.join(resolution::BAD_CHECK);
     fs::write(&marker, "").unwrap();

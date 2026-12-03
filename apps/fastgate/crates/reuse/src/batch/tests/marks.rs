@@ -91,3 +91,20 @@ fn publish_failure(store: &Store, shape: &Shape, failure: &PassRecord) {
     store.publish(&records, &[]).unwrap();
     attempt.end().unwrap();
 }
+
+#[test]
+fn quarantining_a_candidate_less_recipe_still_reports_the_negative_mark() {
+    let fixture = Fixture::new(["source".to_owned()]);
+    fixture.publish("full", true);
+    let other = fixture.reopen();
+    let batch = fixture.validate(&["changed", "full"], || {
+        other
+            .quarantine(&weak("changed"), "a sample disagreed")
+            .unwrap();
+    });
+    assert!(matches!(
+        &batch.units[0],
+        Lookup::Miss(Miss::Store(StoreMiss::Quarantined))
+    ));
+    assert!(matches!(&batch.units[1], Lookup::Hit(_)));
+}

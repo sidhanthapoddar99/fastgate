@@ -132,13 +132,22 @@ fn validate(
     let pending = validation.lookup(units)?;
     timing.lookups = lookup_start.elapsed();
     step(Step::LookupsDone);
-    let units = admit(store, &recipes, &before, pending, started, &mut timing)?;
+    let units = admit(
+        store,
+        &recipes,
+        units,
+        &before,
+        pending,
+        started,
+        &mut timing,
+    )?;
     Ok(Batch { units, timing })
 }
 
 fn admit(
     store: &Store,
     recipes: &[Digest],
+    requested: &[Unit<'_>],
     before: &MarkCut,
     pending: Vec<verify::Pending>,
     started: Instant,
@@ -156,6 +165,12 @@ fn admit(
     timing.marks += mark_start.elapsed();
     Ok(pending
         .into_iter()
-        .map(|item| item.admit(before, &after, started))
+        .zip(requested)
+        .map(
+            |(item, unit)| match before.admits_recipe(&after, &unit.weak) {
+                Ok(()) => item.admit(before, &after, started),
+                Err(why) => Lookup::Miss(Miss::Store(why)),
+            },
+        )
         .collect())
 }

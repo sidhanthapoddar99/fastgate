@@ -378,6 +378,31 @@ fn the_recipe_includes_timer_slack_measured_before_the_payload_exec() {
 }
 
 #[test]
+fn the_measured_payload_exec_follows_failed_path_candidates() {
+    let mut questions = log(concat!(
+        "1 prctl(PR_GET_TIMERSLACK) = 50000\n",
+        "1 execve(\"/missing/sh\", [\"sh\"], 0x1 /* 0 vars */) = -1 ENOENT (No such file or directory)\n",
+        "1 execve(\"/usr/bin/sh\", [\"sh\"], 0x1 /* 0 vars */) = 0\n",
+    ));
+    questions.bind_recorded_launch(Path::new("/"), [1; 32], Some(1));
+    let exec = questions.recorded_payload_exec().unwrap();
+    assert_eq!(exec.path, Path::new("/usr/bin/sh"));
+    let missing = &questions.questions()[0];
+    assert_eq!(missing.path, Path::new("/missing/sh"));
+    assert_eq!(missing.outcome.errno(), Some("ENOENT"));
+}
+
+#[test]
+fn ignored_create_flags_on_a_path_open_do_not_make_an_output() {
+    let questions =
+        log("1 openat(AT_FDCWD</p>, \"link\", O_PATH|O_CREAT|O_EXCL, 0666) = 3</p/original>\n");
+    assert!(questions.outputs().is_empty());
+    let open = &questions.questions()[1];
+    assert_eq!(open.act, crate::Act::Open);
+    assert_eq!(open.follow, crate::Follow::Follow);
+}
+
+#[test]
 fn changed_dumpability_with_a_proc_metadata_read_withholds_launch_proof() {
     let mut questions = log(concat!(
         "1 prctl(PR_SET_DUMPABLE, SUID_DUMP_DISABLE) = 0\n",

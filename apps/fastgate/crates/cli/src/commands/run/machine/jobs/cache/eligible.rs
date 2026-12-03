@@ -25,7 +25,11 @@ pub(super) struct Shape<'a> {
 }
 
 impl<'a> Shape<'a> {
-    pub(super) fn of(loaded: &'a Loaded, target: &'a str, part: Option<&'a str>) -> Result<Self, String> {
+    pub(super) fn of(
+        loaded: &'a Loaded,
+        target: &'a str,
+        part: Option<&'a str>,
+    ) -> Result<Self, String> {
         let leaf = part.unwrap_or(target);
         let run = &loaded.config.runs[leaf];
         let parent = &loaded.config.runs[target];
@@ -101,12 +105,14 @@ impl<'a> Shape<'a> {
 /// `trace` says whether the run may trace a target that declares no inputs.
 pub(in crate::commands::run) fn any(loaded: &Loaded, targets: &[String], trace: bool) -> bool {
     let ambient: Vec<_> = ambient_environment().collect();
-    targets.iter().any(|target| match &loaded.config.runs[target].kind {
-        RunKind::Parts(parts) => parts
-            .iter()
-            .any(|part| check(loaded, target, Some(part), trace, &ambient).is_ok()),
-        _ => check(loaded, target, None, trace, &ambient).is_ok(),
-    })
+    targets
+        .iter()
+        .any(|target| match &loaded.config.runs[target].kind {
+            RunKind::Parts(parts) => parts
+                .iter()
+                .any(|part| check(loaded, target, Some(part), trace, &ambient).is_ok()),
+            _ => check(loaded, target, None, trace, &ambient).is_ok(),
+        })
 }
 
 fn check(
