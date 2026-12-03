@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # Execute the selected floor and collect verdicts in the parent before recording passes.
 
+gate_unused_lane() {
+  local marker=$1
+  [[ -n $marker ]] || return 0
+  # Booking proof can withhold slots without changing a rung's verdict.
+  ( fg_lane_run "$marker" true ) || warn "could not release the unused lane's capacity"
+}
+
 gate_exec_worker() {
   local rung=$1
   shift
   if [[ $rung == test && $# != 0 ]]; then
     bash "$CTL_ROOT/scripts/test/test.sh" "$@"
   else
-    bash "$CTL_ROOT/scripts/gate/$rung.sh" "$@"
+    fg_lane_run "${FG_CTL_LANE_MARKER:-}" bash "$CTL_ROOT/scripts/gate/$rung.sh" "$@"
   fi
 }
 
@@ -28,7 +35,10 @@ gate_run_typecheck() {
   done
   if (( covered == 0 )); then gate_exec_worker typecheck "$@"
   elif (( ${#pending[@]} > 0 )); then gate_exec_worker typecheck "${pending[@]}"
-  else ok "gate typecheck green — $covered target(s) checked by Clippy"; fi
+  else
+    gate_unused_lane "${FG_CTL_LANE_MARKER:-}"
+    ok "gate typecheck green — $covered target(s) checked by Clippy"
+  fi
 }
 
 gate_clippy_covers_types() {
@@ -127,9 +137,12 @@ gate_start_rung() {
   local rung=$1
   case $rung in
     test) FG_CTL_WORKER_THREADS=$TEST_LANE_THREADS FG_CTL_WORKER_MEMORY=$TEST_LANE_MEMORY \
+            FG_CTL_LADDER_DIR=$FG_BATCH_DIR FG_CTL_LADDER_THREADS=$FG_GATE_THREADS \
             fg_batch_start "$rung" gate_run_rung "$rung" ;;
-    check) fg_batch_start "$rung" gate_run_rung "$rung" ;;
+    check) FG_CTL_LANE_MARKER="$FG_BATCH_DIR/$rung.retired" \
+             fg_batch_start "$rung" gate_run_rung "$rung" ;;
     *) FG_CTL_WORKER_THREADS=$STATIC_LANE_THREADS FG_CTL_WORKER_MEMORY=$STATIC_LANE_MEMORY \
+         FG_CTL_LANE_MARKER="$FG_BATCH_DIR/$rung.retired" \
          fg_batch_start "$rung" gate_run_rung "$rung" ;;
   esac
 }
@@ -139,13 +152,19 @@ gate_run_parallel() {
   local -a scheduled=()
   for i in "${!RUNGS[@]}"; do
     rung=${RUNGS[$i]}
-    gate_rung_needed "$rung" || continue
+    if ! gate_rung_needed "$rung"; then
+      if [[ $rung != test ]]; then gate_unused_lane "$FG_BATCH_DIR/$rung.retired"; fi
+      continue
+    fi
     scheduled+=("$i")
     [[ $rung == typecheck ]] || gate_start_rung "$rung"
   done
   if [[ $FG_GATE_ROUTE == legacy ]]; then gate_lock_step "${RUNGS[*]} (parallel)"; fi
   for i in "${scheduled[@]}"; do
     rung=${RUNGS[$i]}
+    if [[ $rung == test && -f $FG_BATCH_DIR/lint.retired && -f $FG_BATCH_DIR/typecheck.retired ]]; then
+      fg_lane_retired "$FG_BATCH_DIR/static.retired"
+    fi
     # Wait for lint's proof before deciding which typecheck commands are needed.
     [[ $rung != typecheck ]] || gate_start_rung "$rung"
     gate_rung_section "$i"

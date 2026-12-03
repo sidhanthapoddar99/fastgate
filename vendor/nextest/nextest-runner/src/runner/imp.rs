@@ -5,7 +5,7 @@ use super::{DispatcherContext, ExecutorContext, StressLoopAction};
 use crate::{
     config::{
         core::EvaluatableProfile,
-        elements::{FlakyResult, MaxFail, RetryPolicy, TestGroup, TestThreads},
+        elements::{FlakyResult, MaxFail, RetryPolicy, TestGroup, TestThreads, ThreadsRequired},
     },
     double_spawn::DoubleSpawnInfo,
     errors::{
@@ -663,6 +663,8 @@ impl<'a> TestRunnerInner<'a> {
                 dispatcher_cx.run(resp_rx, signal_handler, input_handler, report_cancel_rx);
 
             let work = async {
+                let capacity = self.managed.case_capacity();
+                let slots = capacity.as_ref().map(|capacity| capacity.slots.clone());
                 let setup_script_data = Arc::new(
                     executor_cx
                         .run_setup_scripts(stress_index, resp_tx.clone())
@@ -696,14 +698,24 @@ impl<'a> TestRunnerInner<'a> {
                         }
                     })
                     .map(move |test: TestInstanceWithSettings<'a>| {
-                        let threads = test.settings.threads_required().compute(self.test_threads);
+                        let required = test.settings.threads_required();
+                        let threads = required.compute(self.test_threads);
                         let group = match test.settings.test_group() {
                             TestGroup::Global => None,
                             TestGroup::Custom(name) => Some(name.clone()),
                         };
                         let events = resp_tx.clone();
                         let scripts = setup_script_data.clone();
+                        let slots = slots.clone();
                         let run = move |cx: FutureQueueContext| async move {
+                            let _permit = match slots {
+                                // These cases ask to run alone, which the weighted queue
+                                // already ensures. Explicit widths still need their permits.
+                                Some(slots) if required != ThreadsRequired::NumTestThreads => {
+                                    Some(slots.reserve(threads).await)
+                                }
+                                _ => None,
+                            };
                             debug!("running test instance: {}; cx: {cx:?}", test.instance.id());
                             executor_cx
                                 .run_test_instance(stress_index, test, cx, events, scripts)

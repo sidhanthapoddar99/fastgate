@@ -136,10 +136,16 @@ impl Launcher {
         log: File,
         slice: Option<Slice>,
     ) -> Self {
+        let mut environment = env.clone();
+        // The gate's plan belongs to this runner. Tools and nested runs only see its limits.
+        let width_plan = crate::nextest::capacity::ENV;
+        if env.contains_key(width_plan) || std::env::var_os(width_plan).is_some() {
+            environment.insert(width_plan.into(), String::new());
+        }
         Self {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
-            env: env.clone(),
+            env: environment,
             log: Arc::new(Mutex::new(log)),
             log_path,
             redactor: Redactor::from_process(env).with_arguments(wrap),

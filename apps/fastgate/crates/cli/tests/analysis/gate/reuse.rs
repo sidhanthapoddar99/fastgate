@@ -120,7 +120,7 @@ fn tree_environment(path: &str) -> [(&str, &str); 4] {
     ]
 }
 
-fn traced_repeat(sample: &Sample) -> Value {
+fn trace_reused_gate(sample: &Sample) {
     let trace = sample.views.path().join("native-execve");
     let fixture = sample.command();
     let path = fx_shadow::path(sample);
@@ -159,7 +159,6 @@ fn traced_repeat(sample: &Sample) -> Value {
             "the warmed gate ran {tool}: {doc}"
         );
     }
-    doc
 }
 
 fn native_cache_matches(doc: &Value, accept: impl Fn(&str, &Value) -> bool) -> bool {
@@ -209,12 +208,8 @@ fn cached_native_units_keep_coverage_and_an_edit_misses_only_its_units() {
             })
         },
     );
-    let repeat = traced_repeat(&sample);
-    assert_decisions(&repeat, "hit", "hit");
-
     fs::write(sample.dir.path().join("unused.txt"), "unread fixture").unwrap();
-    let unrelated = recorded_gate(&sample, RUN, 0);
-    assert_decisions(&unrelated, "hit", "hit");
+    trace_reused_gate(&sample);
     fs::write(
         sample.dir.path().join("app/a.ts"),
         "export const value = 3;\n",

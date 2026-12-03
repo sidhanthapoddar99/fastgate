@@ -9,6 +9,33 @@ use std::time::Duration;
 const READY_PATH: &str = "FG_DB_FIXTURE_OWNER_READY";
 
 #[test]
+fn an_owned_fixture_can_be_swept_safely_while_its_containers_retire() {
+    let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime");
+    fs::create_dir_all(&runtime).expect("runtime directory");
+    let registry = tempfile::tempdir_in(runtime).expect("private registry");
+    let path = registry.path().join("a".repeat(32));
+    fs::create_dir(&path).expect("fixture directory");
+    let _owner = locked(&path.join(OWNER), Mode::Exclusive).unwrap();
+
+    retire(&path, Some(registry.path()), || {
+        let _other = lock::try_acquire(&registry.path().join(REGISTRY), Mode::Exclusive)
+            .unwrap()
+            .expect("another fixture can acquire the registry during slow container cleanup");
+        assert!(
+            lock::try_acquire(&path.join(LAUNCH), Mode::Shared)
+                .unwrap()
+                .is_none(),
+            "the retiring fixture still fences new launches of its own containers"
+        );
+        sweep(registry.path())?;
+        assert!(path.is_dir(), "the sweep skipped the still-owned fixture");
+        Ok(())
+    })
+    .unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
 fn dropping_a_starter_reaps_it_and_stops_an_interrupt_ignoring_grandchild() {
     let root = tempfile::tempdir().expect("fixture root");
     let ready = root.path().join("grandchild.pid");

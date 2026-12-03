@@ -20,6 +20,7 @@
 
 pub mod args;
 mod artifacts;
+pub(crate) mod capacity;
 pub mod check;
 mod docs;
 pub(crate) use docs::is_doc;
@@ -102,10 +103,34 @@ impl Runner for NextestRunner<'_> {
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
+        let width = crate::test_width(self.settings.threads, ctx.width);
+        let capacity = match capacity::Plan::from_env(ctx, width) {
+            Ok(capacity) => capacity,
+            Err(why) => return capacity_fault(ctx, &why),
+        };
+        let docs_width = match capacity.as_ref().map(|plan| plan.limits(width)) {
+            Some(Ok((initial, _))) => initial,
+            Some(Err(why)) => return capacity_fault(ctx, &why),
+            None => width,
+        };
+        self.execute_plan(ctx, filter, phase, sink, capacity, docs_width)
+    }
+}
+
+impl NextestRunner<'_> {
+    fn execute_plan(
+        &self,
+        ctx: &RunCtx<'_>,
+        filter: Option<&Filter>,
+        phase: &mut Phase,
+        sink: &mut dyn ResultSink,
+        capacity: Option<capacity::Plan>,
+        docs_width: u32,
+    ) -> Executed {
         let automatic =
             !matches!(self.schedule, Schedule::Around(_)) && docs::enabled(self.settings, filter);
         if automatic && matches!(filter, Some(Filter::Case(_))) {
-            return docs::run(self.settings, ctx, filter, phase, sink);
+            return docs::run(self.settings, ctx, filter, phase, sink, docs_width);
         }
         let project = match check::for_run(ctx.root, &self.settings.build.manifest, ctx.run) {
             Ok(p) => p,
@@ -117,32 +142,55 @@ impl Runner for NextestRunner<'_> {
             #[cfg(test)]
             retained: None,
         };
-        let mut native = if self.settings.embedded {
-            match fork::execute(self, &pass, filter, phase, sink) {
-                fork::Attempt::Executed(result) => *result,
-                fork::Attempt::Unavailable(why) => {
-                    ctx.launcher.refuse_artifacts();
-                    let mut external = self.judged(&pass, filter, phase, sink);
-                    external.warnings.push(Diagnostic::warning(
-                        &code::CANNOT_START,
-                        format!(
-                            "target `{}`: using external nextest because {}",
-                            ctx.target,
-                            ctx.launcher.redact(&why)
-                        ),
-                    ));
-                    external
-                }
-            }
-        } else {
-            self.judged(&pass, filter, phase, sink)
-        };
+        let mut native = self.execute_cases(&pass, filter, phase, sink, capacity);
         if automatic && matches!(phase, Phase::Running) && docs::can_append(&native) {
-            let docs = docs::run(self.settings, ctx, filter, phase, sink);
+            let docs = docs::run(self.settings, ctx, filter, phase, sink, docs_width);
             docs::append(ctx, &mut native, docs);
         }
         native
     }
+
+    fn execute_cases(
+        &self,
+        pass: &Pass<'_>,
+        filter: Option<&Filter>,
+        phase: &mut Phase,
+        sink: &mut dyn ResultSink,
+        capacity: Option<capacity::Plan>,
+    ) -> Executed {
+        let ctx = pass.ctx;
+        let adaptive = capacity.is_some();
+        if !self.settings.embedded {
+            if adaptive {
+                return capacity_fault(ctx, "a gate worker plan needs the bundled Rust runner");
+            }
+            return self.judged(pass, filter, phase, sink);
+        }
+        match fork::execute(self, pass, filter, phase, sink, capacity) {
+            fork::Attempt::Executed(result) => *result,
+            fork::Attempt::Unavailable(why) if adaptive => capacity_fault(ctx, &why),
+            fork::Attempt::Unavailable(why) => {
+                ctx.launcher.refuse_artifacts();
+                let mut external = self.judged(pass, filter, phase, sink);
+                external.warnings.push(Diagnostic::warning(
+                    &code::CANNOT_START,
+                    format!(
+                        "target `{}`: using external nextest because {}",
+                        ctx.target,
+                        ctx.launcher.redact(&why)
+                    ),
+                ));
+                external
+            }
+        }
+    }
+}
+
+fn capacity_fault(ctx: &RunCtx<'_>, why: &str) -> Executed {
+    Executed::stopped(Diagnostic::error(
+        &code::CANNOT_START,
+        format!("target `{}`: {}", ctx.target, ctx.launcher.redact(why)),
+    ))
 }
 
 /// What the nextest attempt observed before any other producer could start.
