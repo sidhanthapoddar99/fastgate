@@ -1,6 +1,7 @@
 //! The helper announces itself in argv and blocks on stdin before it execs the tool.
 
 use super::{RecordedLaunchFacts, bounded, invalid, status};
+use crate::process::tree;
 use rustix::process::{Pid, WaitId, WaitIdOptions, getpgid, waitid};
 use std::{
     ffi::OsString,
@@ -148,7 +149,9 @@ impl Probe {
                     text.split_ascii_whitespace()
                         .filter_map(|id| id.parse::<u32>().ok()),
                 ),
-                Err(why) if why.kind() == io::ErrorKind::NotFound && !task.try_exists()? => {}
+                Err(why)
+                    if tree::gone(&why)
+                        && (why.kind() != io::ErrorKind::NotFound || !task.try_exists()?) => {}
                 Err(why) => return Err(why),
             }
         }
@@ -156,20 +159,21 @@ impl Probe {
     }
 
     fn matches(&self, task: &Path) -> io::Result<bool> {
-        let mut prefix = vec![0; self.prefix.len()];
-        match File::open(task.join("cmdline")).and_then(|mut file| file.read_exact(&mut prefix)) {
-            Ok(()) if prefix == self.prefix => Ok(image(&task.join("exe"))? == self.image),
-            Ok(()) => Ok(false),
-            Err(why)
-                if matches!(
-                    why.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(why) => Err(why),
-        }
+        Ok(
+            cmdline_matches(File::open(task.join("cmdline")), &self.prefix)?
+                && image(&task.join("exe"))? == self.image,
+        )
+    }
+}
+
+fn cmdline_matches(source: io::Result<impl Read>, expected: &[u8]) -> io::Result<bool> {
+    let mut prefix = vec![0; expected.len()];
+    let read = source.and_then(|mut file| file.read_exact(&mut prefix));
+    match read {
+        Ok(()) => Ok(prefix == expected),
+        // A short-lived startup child can disappear between the open and the read.
+        Err(why) if tree::gone(&why) || why.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(why) => Err(why),
     }
 }
 
@@ -246,3 +250,6 @@ fn sample(leader: u32, helper: u32) -> io::Result<RecordedLaunchFacts> {
 fn task(pid: u32) -> PathBuf {
     PathBuf::from(format!("/proc/{pid}"))
 }
+
+#[cfg(test)]
+mod tests;
