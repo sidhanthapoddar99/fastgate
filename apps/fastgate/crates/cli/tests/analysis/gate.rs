@@ -3,11 +3,16 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 mod admission;
+mod all_hit;
 mod coverage;
 mod follow_ups;
+mod git_target;
+mod hook_payload;
 mod lanes;
 mod prepared;
+mod reuse;
 mod review;
+mod shared_store;
 
 const CONFIG: &str = r#"
 [[gate-coverage-exempt]]

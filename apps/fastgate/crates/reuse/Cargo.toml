@@ -1,0 +1,22 @@
+[package]
+name = "fastgate-reuse"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fastgate-answer.workspace = true
+fastgate-diag.workspace = true
+fastgate-home.workspace = true
+fastgate-passes.workspace = true
+fastgate-segment.workspace = true
+fastgate-tree.workspace = true
+fastgate-walk.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
