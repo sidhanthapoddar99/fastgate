@@ -148,21 +148,12 @@ impl Mutation<'_> {
         flags: &str,
         result: &str,
     ) -> Option<()> {
-        if ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
-            .iter()
-            .any(|flag| flags.contains(flag))
-        {
+        if opens_for_writing(flags) {
             let path = self.resolve(trace, dir, index)?;
-            // Bash probes for a controlling terminal. A denied, non-creating
-            // probe changes no file and no terminal.
-            if path == Path::new("/dev/tty")
-                && matches!(flags, "O_RDWR|O_NONBLOCK" | "O_RDWR|O_NONBLOCK|O_CLOEXEC")
-                && (result.starts_with("-1 EACCES ") || result.starts_with("-1 ENXIO "))
-            {
+            if terminal_probe(&path, flags, result) {
                 return Some(());
             }
-            // Ordinary output redirection to the null sink does not mutate the device.
-            if path != Path::new("/dev/null") {
+            if !null_sink(&path) {
                 let writes = trace.writes.as_mut()?;
                 if !succeeded(result) {
                     writes.lookup(&path, NameUse::Follow);
@@ -171,7 +162,7 @@ impl Mutation<'_> {
             }
             if succeeded(result) {
                 let resolved = self.bound_descriptor(result)?;
-                if resolved != Path::new("/dev/null") {
+                if !null_sink(&resolved) {
                     record_path(trace, resolved)?;
                 }
             }
@@ -277,6 +268,26 @@ impl Mutation<'_> {
     fn descriptor(&self, trace: &mut Parsed, fd: &str) -> Option<()> {
         record_path(trace, self.bound_descriptor(fd)?)
     }
+}
+
+/// Whether an open with these flags can create the file it names or change its bytes.
+pub(super) fn opens_for_writing(flags: &str) -> bool {
+    ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
+        .iter()
+        .any(|flag| flags.contains(flag))
+}
+
+/// Bash probes for a controlling terminal. A denied, non-creating probe changes no file and no
+/// terminal.
+pub(super) fn terminal_probe(path: &Path, flags: &str, result: &str) -> bool {
+    path == Path::new("/dev/tty")
+        && matches!(flags, "O_RDWR|O_NONBLOCK" | "O_RDWR|O_NONBLOCK|O_CLOEXEC")
+        && (result.starts_with("-1 EACCES ") || result.starts_with("-1 ENXIO "))
+}
+
+/// Output sent to the null device changes no file.
+pub(super) fn null_sink(path: &Path) -> bool {
+    path == Path::new("/dev/null")
 }
 
 // strace -yy describes eventfd counters with fdinfo fields on newer builds.
