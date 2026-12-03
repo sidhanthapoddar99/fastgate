@@ -137,6 +137,35 @@ fn delta_git_creates_no_verdict_store() {
 }
 
 #[test]
+fn fresh_gate_work_only_schedules_maintenance_when_reuse_is_enabled() {
+    if guard_off() {
+        return;
+    }
+    let sample = committed_change();
+    let runs = sample.home.path().join("fastgate/runs");
+    let scheduled = || {
+        fs::read_dir(&runs)
+            .unwrap()
+            .any(|entry| entry.unwrap().path().join(".automatic-prune").is_file())
+    };
+    for args in [&["--all", "--no-cache"][..], &["--delta-git", "HEAD~1"]] {
+        gate(&sample, args, 0);
+        assert!(!scheduled(), "{args:?} scheduled store maintenance");
+    }
+    let mut env = ENV.to_vec();
+    env.push(("CTL_MERGE", "1"));
+    let (doc, out) = sample.json_env(&["gate", "--all"], &env);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(!scheduled(), "landing scheduled store maintenance");
+
+    gate(&sample, &["--all"], 0);
+    assert!(
+        scheduled(),
+        "a fresh gate with reuse should schedule maintenance"
+    );
+}
+
+#[test]
 fn an_unresolved_ref_exits_3_before_any_rung() {
     let sample = committed_change();
     let doc = gate(&sample, &["--delta-git", "no-such-ref"], 3);

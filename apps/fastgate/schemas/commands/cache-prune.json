@@ -20,7 +20,12 @@
               "traces",
               "runs",
               "bytes",
-              "busy"
+              "busy",
+              "tree_segments_removed",
+              "tree_segments_written",
+              "tree_seals_removed",
+              "tree_bytes_reclaimed",
+              "tree_excess_bytes"
             ],
             "properties": {
               "passes": {
@@ -37,6 +42,26 @@
               },
               "bytes": {
                 "type": "integer",
+                "minimum": 0
+              },
+              "tree_segments_removed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tree_segments_written": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tree_seals_removed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tree_bytes_reclaimed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tree_excess_bytes": {
+                "type": ["integer", "null"],
                 "minimum": 0
               },
               "busy": {

@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod fixture;
+pub mod fx_shadow;
 pub mod interrupt;
 mod step_logs;
 
@@ -200,6 +201,40 @@ impl Sample {
             )
         });
         (doc, out)
+    }
+
+    /// Keep the test runner's own inherited descriptors in the runner, not in the sample.
+    pub fn json_with_closed_inheritance(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> (Value, Output) {
+        let fixture = self.command();
+        let output = Command::new("/usr/bin/python3")
+            .current_dir(self.dir.path())
+            .env_clear()
+            .envs(
+                fixture
+                    .get_envs()
+                    .filter_map(|(name, value)| Some((name, value?))),
+            )
+            .envs(env.iter().copied())
+            .args([
+                "-c",
+                "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:], close_fds=True))",
+            ])
+            .arg(fixture.get_program())
+            .args(args)
+            .arg("--json")
+            .output()
+            .expect("run the sample with its own descriptors");
+        let doc = serde_json::from_slice(&output.stdout).unwrap_or_else(|why| {
+            panic!(
+                "{args:?} printed no JSON document ({why}): {}",
+                stdout(&output)
+            )
+        });
+        (doc, output)
     }
 }
 

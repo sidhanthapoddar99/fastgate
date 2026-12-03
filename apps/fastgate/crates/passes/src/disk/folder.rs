@@ -94,8 +94,16 @@ impl Folder {
     /// Every entry's name that is valid UTF-8, apart from `.` and `..`, in the order the folder
     /// gives them. A name that is not UTF-8 was not written by the store.
     pub(crate) fn names(&self) -> io::Result<Vec<String>> {
+        self.names_checked(|| Ok(()))
+    }
+
+    pub(crate) fn names_checked(
+        &self,
+        mut check: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
         for entry in Dir::read_from(&self.fd)? {
+            check()?;
             let entry = entry?;
             let Ok(name) = entry.file_name().to_str() else {
                 continue;

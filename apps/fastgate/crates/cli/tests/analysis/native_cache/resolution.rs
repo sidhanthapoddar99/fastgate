@@ -1,9 +1,13 @@
 //! TypeScript's checker and inventory commands can consult inputs outside the reported program.
 
 use super::{clone, decision, fixture, git, invoke, run};
-use crate::common::Sample;
+use crate::common::{Sample, fx_shadow};
+use fastgate_tree::Root;
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const NAMED: &[&str] = &["app-types"];
 const COLD: &[&str] = &["--no-cache", "app-types"];
@@ -158,6 +162,38 @@ fn missed_with_type_error(doc: &Value) {
 #[test]
 #[ignore = "the current TypeScript cache skips consulted package manifests outside the program inventory"]
 fn a_consulted_package_manifest_can_change_without_changing_the_program_list() {
+    package_manifest_changes(false);
+}
+
+fn package_manifest_changes(shadow: bool) {
+    let (sample, manifest) = package_manifest_fixture();
+    let root = sample.dir.path();
+    let path = fx_shadow::path(&sample);
+    let env = ("PATH", Path::new(&path));
+    if shadow {
+        fx_shadow::enable(&sample);
+        invoke(&sample, root, "0", 0, COLD, &[env]);
+    } else {
+        warm(|exit| run(&sample, root, "0", exit, NAMED));
+    }
+    fs::write(&manifest, r#"{"types":"../../types/string.d.ts"}"#).unwrap();
+    let env: &[(&str, &Path)] = if shadow { &[env] } else { &[] };
+    let doc = invoke(&sample, root, "0", 1, COLD, env);
+    type_error(&doc);
+    if shadow {
+        fx_shadow::check_path(
+            &sample,
+            &doc,
+            "typecheck",
+            "app-types",
+            "app/node_modules/choice/package.json",
+        );
+    } else {
+        missed_with_type_error(&run(&sample, root, "0", 1, NAMED));
+    }
+}
+
+fn package_manifest_fixture() -> (Sample, PathBuf) {
     let sample = fixture("");
     let root = sample.dir.path();
     let app = root.join("app");
@@ -184,15 +220,47 @@ fn a_consulted_package_manifest_can_change_without_changing_the_program_list() {
     );
     let manifest = package.join("package.json");
     fs::write(&manifest, r#"{"types":"../../types/number.d.ts"}"#).unwrap();
-    warm(|exit| run(&sample, root, "0", exit, NAMED));
-    fs::write(&manifest, r#"{"types":"../../types/string.d.ts"}"#).unwrap();
-    type_error(&run(&sample, root, "0", 1, COLD));
-    missed_with_type_error(&run(&sample, root, "0", 1, NAMED));
+    (sample, manifest)
 }
 
 #[test]
 #[ignore = "the current TypeScript cache does not bind absent preferred paths outside the checkout"]
 fn a_new_preferred_candidate_in_an_external_namespace_refuses_reuse() {
+    preferred_candidate_appears(false);
+}
+
+fn preferred_candidate_appears(shadow: bool) {
+    let (sample, external) = external_candidate_fixture();
+    let root = sample.dir.path();
+    let mut env = vec![("TS_FIXTURE_MODULE", external.path())];
+    let path = fx_shadow::path(&sample);
+    if shadow {
+        env.push(("PATH", Path::new(&path)));
+    }
+    let check = |exit| invoke(&sample, root, "0", exit, NAMED, &env);
+    let base = if shadow {
+        fx_shadow::enable(&sample);
+        Some(invoke(&sample, root, "0", 0, COLD, &env))
+    } else {
+        warm(check);
+        None
+    };
+    fs::write(
+        external.path().join("lib/value.ts"),
+        "export const value = 'bad';",
+    )
+    .unwrap();
+    let doc = invoke(&sample, root, "0", 1, COLD, &env);
+    type_error(&doc);
+    if let Some(base) = base {
+        check_preferred_path(&sample, &base, external.path());
+        check_preferred_path(&sample, &doc, external.path());
+    } else {
+        missed_with_type_error(&check(1));
+    }
+}
+
+fn external_candidate_fixture() -> (Sample, tempfile::TempDir) {
     let sample = fixture("");
     let root = sample.dir.path();
     let external = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
@@ -209,12 +277,31 @@ fn a_new_preferred_candidate_in_an_external_namespace_refuses_reuse() {
         r#"cat "$TS_FIXTURE_MODULE/lib/value.d.ts" >/dev/null || exit 2
         printf '%s\n' "$TS_FIXTURE_MODULE/lib/value.d.ts""#,
     );
-    let env = [("TS_FIXTURE_MODULE", external.path())];
-    let check = |exit| invoke(&sample, root, "0", exit, NAMED, &env);
-    warm(check);
-    fs::write(library.join("value.ts"), "export const value = 'bad';").unwrap();
-    type_error(&invoke(&sample, root, "0", 1, COLD, &env));
-    missed_with_type_error(&check(1));
+    (sample, external)
+}
+
+fn check_preferred_path(sample: &Sample, doc: &Value, external: &Path) {
+    let dir = external.file_name().unwrap().to_str().unwrap();
+    fx_shadow::check_label(
+        sample,
+        doc,
+        "typecheck",
+        "app-types",
+        Root::up(1).unwrap(),
+        &format!("{dir}/lib/value.ts"),
+    );
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_tsc_consulted_package_manifest() {
+    package_manifest_changes(true);
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_tsc_external_preferred_candidate() {
+    preferred_candidate_appears(true);
 }
 
 #[test]

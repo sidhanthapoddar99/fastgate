@@ -42,6 +42,13 @@ impl Recipe {
         self.weak_for_proof(PROOF_VERSION)
     }
 
+    /// W after an explicit reset. With no token the ordinary recipe key is still used.
+    pub fn weak_with_reset(&self, token: &[u8; 16]) -> Digest {
+        let mut hash = hasher(b"weak reset");
+        hash.digest(&self.weak()).field(token);
+        hash.finish()
+    }
+
     fn weak_for_proof(&self, version: u32) -> Digest {
         let mut hash = hasher(b"weak");
         hash.u32(FORMAT).u32(version).count(self.fields.len());

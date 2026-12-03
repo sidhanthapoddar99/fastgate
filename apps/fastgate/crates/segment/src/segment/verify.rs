@@ -23,6 +23,17 @@ impl<R: ReadAt> Segment<R> {
     /// Visits every record in the order it was pushed, checking each block before its records are
     /// handed out. The first damage stops the visit with an error.
     pub fn scan(&self, mut visit: impl FnMut(Record)) -> Result<(), Error> {
+        self.try_scan(|record| {
+            visit(record);
+            Ok(())
+        })
+    }
+
+    /// Visits records until the reader detects damage or the visitor returns an error.
+    pub fn try_scan(
+        &self,
+        mut visit: impl FnMut(Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         self.blocks(|first, pages, bytes| {
             for frame in block::frames(bytes) {
                 let frame = frame.map_err(Error::Malformed)?;
@@ -31,7 +42,7 @@ impl<R: ReadAt> Segment<R> {
                     key: *frame.key,
                     bytes: frame.bytes.to_vec(),
                     place: place(first, pages, frame.offset)?,
-                });
+                })?;
             }
             Ok(())
         })

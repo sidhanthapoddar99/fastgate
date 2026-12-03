@@ -4,7 +4,7 @@
 pub(crate) mod batch;
 mod lookup;
 mod publish;
-mod records;
+pub(crate) mod records;
 mod view;
 
 pub use batch::{Batch, MAX_CANDIDATES};

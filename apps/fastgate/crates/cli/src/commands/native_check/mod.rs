@@ -4,6 +4,7 @@ mod cache;
 mod gate;
 pub(super) mod pick;
 mod probe;
+mod shadow;
 mod worker;
 
 pub(super) use gate::borrowed;

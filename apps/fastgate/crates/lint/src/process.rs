@@ -111,7 +111,7 @@ impl<'a> Capture<'a> {
     }
 
     fn closed(&self, recorder: &mut Recorder<'_>, bytes: ByteBudget) -> Result<Output, Failed> {
-        let mut recorded = self.session.recorded(recorder);
+        let mut recorded = self.session.recorded_with_eof_pipe(recorder);
         if let Some((check, cpu, index)) = self.compiler() {
             return recorded.run_compiler(self.command, self.limit, bytes, check, cpu, index);
         }

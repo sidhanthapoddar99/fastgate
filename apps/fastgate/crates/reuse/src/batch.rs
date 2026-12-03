@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 /// The caller's recipe key and current non-file inputs for one unit.
 pub struct Unit<'a> {
+    /// For test targets, the W derived using [`Store::weak_for_target`].
     pub weak: Digest,
     pub facts: &'a Facts,
 }

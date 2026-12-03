@@ -14,12 +14,13 @@ use std::time::Duration;
 /// a tracer's own command line. An error stops the capture before anything starts.
 pub type Recorder<'r> = dyn FnMut(ClosedLaunch) -> Result<Vec<String>, String> + 'r;
 
-/// The captures of a session that start closed: `/dev/null` on stdin, fastgate's own pipes on
-/// stdout and stderr, and no other descriptor, checked through `/proc` before the workload starts.
+/// The captures of a session that start closed: empty stdin, fastgate's own pipes on stdout and
+/// stderr, and no other descriptor, checked through `/proc` before the workload starts.
 /// Each capture hands its own token to the recorder.
 pub struct Recorded<'s, 'r> {
     session: &'s Session,
     recorder: &'r mut Recorder<'r>,
+    input_pipe: bool,
 }
 
 impl Session {
@@ -28,6 +29,18 @@ impl Session {
         Recorded {
             session: self,
             recorder,
+            input_pipe: false,
+        }
+    }
+
+    /// Start a closed capture with the same empty stdin pipe as an ordinary native checker.
+    pub fn recorded_with_eof_pipe<'s, 'r>(
+        &'s self,
+        recorder: &'r mut Recorder<'r>,
+    ) -> Recorded<'s, 'r> {
+        Recorded {
+            input_pipe: true,
+            ..self.recorded(recorder)
         }
     }
 }
@@ -79,7 +92,11 @@ impl Recorded<'_, '_> {
 
     fn closed(&mut self, isolated: bool) -> Result<Launch, Failed> {
         let words = (self.recorder)(ClosedLaunch::issue()).map_err(Failed::Start)?;
-        Ok(Launch::Closed { isolated, words })
+        Ok(Launch::Closed {
+            isolated,
+            words,
+            input_pipe: self.input_pipe,
+        })
     }
 }
 
@@ -88,7 +105,11 @@ pub(super) enum Launch {
     /// The workload inherits what fastgate leaves open across exec, and reads `input` on stdin.
     Inherited { isolated: bool, input: Vec<u8> },
     /// The workload starts closed, after the recorder's `words`.
-    Closed { isolated: bool, words: Vec<String> },
+    Closed {
+        isolated: bool,
+        words: Vec<String>,
+        input_pipe: bool,
+    },
 }
 
 impl Launch {
@@ -155,7 +176,18 @@ impl Launch {
     ) -> scope::Environment<'a> {
         let (isolated, descriptors, shift) = match self {
             Self::Inherited { isolated, .. } => (*isolated, Descriptors::Inherit, 0),
-            Self::Closed { isolated, words } => (*isolated, Descriptors::NullInput, words.len()),
+            Self::Closed {
+                isolated,
+                words,
+                input_pipe,
+            } => {
+                let descriptors = if *input_pipe {
+                    Descriptors::Pipes
+                } else {
+                    Descriptors::NullInput
+                };
+                (*isolated, descriptors, words.len())
+            }
         };
         scope::Environment {
             isolated,
@@ -172,7 +204,7 @@ impl Launch {
         }
     }
 
-    /// The bytes written to the workload's stdin. A closed workload has `/dev/null` there.
+    /// The bytes written to the workload's stdin. A closed workload receives no bytes.
     pub(super) fn into_input(self) -> Vec<u8> {
         match self {
             Self::Inherited { input, .. } => input,

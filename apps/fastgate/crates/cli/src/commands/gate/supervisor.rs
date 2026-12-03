@@ -153,10 +153,10 @@ fn supervise(
     let reuse = Reuse::decide(args, ctx.landing);
     report.base = inputs.base().map(str::to_owned);
     let Machine {
+        home,
         project,
         mut queue,
         warnings,
-        ..
     } = Machine::open(inputs)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
         return Err(fault("a gate needs its own machine admission"));
@@ -168,7 +168,13 @@ fn supervise(
         project: &project,
         queue,
     };
-    start(&coordinator, locked, reuse, report, warnings)
+    let warnings = start(&coordinator, locked, reuse, report, warnings)?;
+    if reuse == Reuse::On && report.ran_work() {
+        let _ = ctx
+            .cache_activity
+            .set(crate::commands::cache::Activity::after_gate(&home, &project));
+    }
+    Ok(warnings)
 }
 
 /// Run the edit lane, then the suite lane, each in its own grant, against the locked selection.
