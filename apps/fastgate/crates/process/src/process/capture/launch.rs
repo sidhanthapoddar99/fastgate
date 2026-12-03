@@ -13,7 +13,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Takes the token of one closed launch and gives back the words that go before the tool, such as
 /// a tracer's own command line. An error stops the capture before anything starts.
@@ -249,13 +249,22 @@ impl Launch {
         }
     }
 
-    pub(super) fn measure(&self, leader: u32, deadline: std::time::Instant) {
+    pub(super) fn measure(
+        &self,
+        leader: u32,
+        deadline: Instant,
+        limit: Duration,
+    ) -> Result<(), Failed> {
         if let Self::Closed {
             facts: Some(probe), ..
         } = self
         {
             probe.measure(leader, deadline);
+            if Instant::now() >= deadline {
+                return Err(Failed::Timeout(limit));
+            }
         }
+        Ok(())
     }
 }
 
