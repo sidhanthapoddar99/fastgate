@@ -259,7 +259,7 @@ impl<'a> Cache<'a> {
                     },
                 );
                 (
-                    UnitResult::from_verified_pass(
+                    UnitResult::from_counted_pass(
                         &unit.name,
                         unit.tool.name(),
                         &version,

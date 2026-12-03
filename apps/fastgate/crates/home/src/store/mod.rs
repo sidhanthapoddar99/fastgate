@@ -147,6 +147,43 @@ impl Reader {
     }
 
     fn open_wait(path: &Path, steps: &[Migration], wait: Duration) -> fastgate_diag::Result<Self> {
+        Self::checked(path, steps, |path| {
+            let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+            let conn =
+                Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
+            conn.busy_timeout(wait).map_err(|e| open_error(path, &e))?;
+            Ok(conn)
+        })
+    }
+
+    /// Opens the store's main file read-only as unchangeable, for a read that must change nothing
+    /// under the home: SQLite takes no lock and makes no `-wal` or `-shm` file. It sees only what a
+    /// checkpoint has copied into the main file, so a row still in the write-ahead log reads as
+    /// absent, and a checkpoint running meanwhile can make a read fail or see a mix of pages. Use
+    /// it only where a missing or wrong row costs a recomputation and never a wrong answer.
+    pub fn open_immutable(path: &Path, steps: &[Migration]) -> fastgate_diag::Result<Self> {
+        Self::checked(path, steps, |path| {
+            peek::immutable(path).map_err(|why| {
+                Box::new(
+                    Diagnostic::error(
+                        &code::STORE_OPEN,
+                        format!("{} could not be opened unchanged: {why}", path.display()),
+                    )
+                    .at(Location::file(path)),
+                )
+            })
+        })
+    }
+
+    /// Opens a regular store file with `connect`, then refuses a store with no schema yet or one
+    /// this build cannot use.
+    fn checked(
+        path: &Path,
+        steps: &[Migration],
+        connect: impl FnOnce(&Path) -> fastgate_diag::Result<Connection>,
+    ) -> fastgate_diag::Result<Self> {
         let known = migrate::check_steps(steps)?;
         if !regular_store(path)? {
             return Err(open_error(
@@ -157,13 +194,8 @@ impl Reader {
                 ),
             ));
         }
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX
-            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        let conn = Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
-        conn.busy_timeout(wait).map_err(|e| open_error(path, &e))?;
         let reader = Self {
-            conn,
+            conn: connect(path)?,
             path: path.to_owned(),
         };
         let found = reader.schema()?;

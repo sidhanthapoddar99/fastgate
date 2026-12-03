@@ -63,7 +63,7 @@ fn a_write_open_that_succeeds_leaves_bytes_intact_and_always_rehashes() {
             calls.set(calls.get() + 1);
             hash(image)
         };
-        let actual = digest(&mut file, &home, observation, full).unwrap();
+        let actual = digest(&mut file, &home, observation, Memo::Kept, full).unwrap();
         assert_eq!(actual, <Hash>::from(Sha256::digest(b"image")));
     }
     assert_eq!(calls.get(), 2);
@@ -91,11 +91,62 @@ fn a_running_image_reuses_a_memo_only_with_a_complete_observation() {
         &expected,
     );
     let observation = Observation::verified(&running).unwrap();
-    let actual = digest(&mut running, &home, Some(observation), |_| {
+    let actual = digest(&mut running, &home, Some(observation), Memo::Kept, |_| {
         panic!("a valid running-image memo must skip the full hash")
     })
     .unwrap();
     assert_eq!(actual, expected);
+}
+
+/// A caller that credits without running reads a kept digest, and with none hashes the image, and
+/// either way makes and changes no file in the home's store folder.
+#[test]
+fn a_read_only_digest_keeps_no_memo_and_makes_no_store_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = home(dir.path());
+    let mut running = File::open("/proc/self/exe").unwrap();
+    let Some(observation) = Observation::verified(&running) else {
+        assert_eq!(
+            engine_digest_read_only(&home).unwrap(),
+            hash(&mut running).unwrap()
+        );
+        return;
+    };
+    let expected = hash(&mut File::open("/proc/self/exe").unwrap()).unwrap();
+    drop(Store::open(&home).unwrap());
+    let store = home.path(fastgate_home::Area::Store);
+    let before = folder(store.parent().unwrap());
+    let actual = digest(&mut running, &home, Some(observation), Memo::ReadOnly, hash).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(folder(store.parent().unwrap()), before);
+
+    let observation = Observation::verified(&running).unwrap();
+    let (stamp, boot) = (observation.stamp.key, observation.boot.clone());
+    let now = observation.recheck(&running).unwrap();
+    assert_eq!(memo::lookup_unchanged(&home, &stamp, &boot, now), None);
+    memo::remember(&home, &stamp, &boot, now, &expected);
+    let before = folder(store.parent().unwrap());
+    let kept = |_: &mut File| -> io::Result<Hash> { panic!("a kept digest must skip the hash") };
+    let observation = Observation::verified(&running).unwrap();
+    let actual = digest(&mut running, &home, Some(observation), Memo::ReadOnly, kept).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(folder(store.parent().unwrap()), before);
+}
+
+/// Each entry of a folder with its length and modification time, and the folder's own time.
+fn folder(path: &std::path::Path) -> Vec<(std::ffi::OsString, u64, std::time::SystemTime)> {
+    let mut entries: Vec<_> = fs::read_dir(path)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            (entry.file_name(), meta.len(), meta.modified().unwrap())
+        })
+        .collect();
+    entries.sort();
+    let meta = fs::metadata(path).unwrap();
+    entries.push((".".into(), 0, meta.modified().unwrap()));
+    entries
 }
 
 #[test]
@@ -152,6 +203,6 @@ fn a_changed_descriptor_stamp_refuses_an_existing_memo() {
     };
 
     fs::write(&path, b"new bytes").unwrap();
-    let actual = digest(&mut image, &home, Some(observation), hash).unwrap();
+    let actual = digest(&mut image, &home, Some(observation), Memo::Kept, hash).unwrap();
     assert_eq!(actual, <Hash>::from(Sha256::digest(b"new bytes")));
 }

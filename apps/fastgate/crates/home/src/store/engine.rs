@@ -10,6 +10,20 @@ const KEEP: i64 = 64;
 /// Read a digest for the exact stamp, same boot and a non-regressing clock.
 pub fn lookup(home: &Home, stamp: &[u8; 32], boot: &str, now: i64) -> Option<[u8; 32]> {
     let reader = Reader::open_wait(&home.path(Area::Store), MIGRATIONS, Duration::ZERO).ok()?;
+    find(&reader, stamp, boot, now)
+}
+
+/// [`lookup`] for a caller that must change nothing under the home. It reads the store as
+/// unchangeable, so it makes no SQLite side file, and a digest that a checkpoint has not yet copied
+/// into the store's main file reads as absent. A checkpoint running meanwhile can make the read
+/// fail or see a mix of pages, so a caller uses what it finds only where a wrong digest costs a
+/// recomputation and never a wrong answer.
+pub fn lookup_unchanged(home: &Home, stamp: &[u8; 32], boot: &str, now: i64) -> Option<[u8; 32]> {
+    let reader = Reader::open_immutable(&home.path(Area::Store), MIGRATIONS).ok()?;
+    find(&reader, stamp, boot, now)
+}
+
+fn find(reader: &Reader, stamp: &[u8; 32], boot: &str, now: i64) -> Option<[u8; 32]> {
     reader
         .connection()
         .query_row(

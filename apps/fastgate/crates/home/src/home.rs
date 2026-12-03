@@ -172,22 +172,18 @@ pub const PROJECT_ID_FILE: &str = ".project-id";
 fn claim(dir: &Path, project: &ProjectId) -> fastgate_diag::Result<Written> {
     let file = dir.join(PROJECT_ID_FILE);
     let text = format!("{project}\n");
-    let (made, written) = atomic::create_new(&file, text.as_bytes())?;
-    if made {
-        return Ok(written);
-    }
-    let found = match regular::read(&file, project::MAX_LEN + 1) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => {
-            return Err(fault::io(
-                &file,
-                "read",
-                &std::io::ErrorKind::NotFound.into(),
-            ));
+    // A folder already claimed is only read, so opening a known project writes nothing.
+    let (found, written) = match read_claim(&file)? {
+        Some(found) => (found, Written::DurabilityUnknown(atomic::made_by_another())),
+        None => {
+            let (made, written) = atomic::create_new(&file, text.as_bytes())?;
+            if made {
+                return Ok(written);
+            }
+            let found = read_claim(&file)?
+                .ok_or_else(|| fault::io(&file, "read", &std::io::ErrorKind::NotFound.into()))?;
+            (found, written)
         }
-        Err(regular::Refused::NotRegular(what)) => return Err(fault::wrong_kind(&file, what)),
-        Err(regular::Refused::TooLong) => Vec::new(),
-        Err(regular::Refused::Failed(e)) => return Err(fault::io(&file, "read", &e)),
     };
     if found == text.as_bytes() {
         return Ok(written);
@@ -202,6 +198,17 @@ fn claim(dir: &Path, project: &ProjectId) -> fastgate_diag::Result<Written> {
         )
         .at(Location::file(&file)),
     ))
+}
+
+/// The claim's bytes, or none when no claim exists yet. A claim too long to be any project's ID
+/// reads as empty, so it never matches.
+fn read_claim(file: &Path) -> fastgate_diag::Result<Option<Vec<u8>>> {
+    match regular::read(file, project::MAX_LEN + 1) {
+        Ok(found) => Ok(found),
+        Err(regular::Refused::NotRegular(what)) => Err(fault::wrong_kind(file, what)),
+        Err(regular::Refused::TooLong) => Ok(Some(Vec::new())),
+        Err(regular::Refused::Failed(e)) => Err(fault::io(file, "read", &e)),
+    }
 }
 
 /// A folder below the root: created when missing, and refused when it is a link or not a folder,
@@ -287,6 +294,29 @@ mod tests {
             .project_dir(Area::Cache, &id)
             .expect("again, the same project");
         assert!(home.project_dir(Area::Queue, &id).is_err());
+    }
+
+    /// A folder that cannot be written proves the second open only read its claim.
+    #[test]
+    fn opening_a_claimed_project_folder_again_writes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp");
+        let home = Home::open(&located(dir.path())).expect("open");
+        let id = ProjectId::explicit("p").expect("id");
+        let (cache, _) = home
+            .cache_dir(CacheShare::Results, &id)
+            .expect("first open");
+        let project = cache.parent().expect("project folder").to_owned();
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(&project, mode(0o555)).expect("make read-only");
+        let again = home.cache_dir(CacheShare::Results, &id);
+        std::fs::set_permissions(&project, mode(0o700)).expect("make writable");
+        assert_eq!(again.expect("a read-only claimed folder").0, cache);
+        let other = ProjectId::explicit("q").expect("id");
+        let clash = std::fs::write(project.join(PROJECT_ID_FILE), format!("{other}\n"));
+        clash.expect("rewrite the claim");
+        let d = home.cache_dir(CacheShare::Results, &id).expect_err("clash");
+        assert_eq!(d.code.id, code::PROJECT_CLASH.id);
     }
 
     #[test]

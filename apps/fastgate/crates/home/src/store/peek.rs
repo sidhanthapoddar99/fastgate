@@ -37,7 +37,7 @@ pub fn side(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// A read-only connection that treats the file as unchangeable: no lock, no side file.
-fn immutable(path: &Path) -> Result<Connection, String> {
+pub(super) fn immutable(path: &Path) -> Result<Connection, String> {
     let text = path.to_str().ok_or("its path is not UTF-8")?;
     let escaped = text
         .replace('%', "%25")
