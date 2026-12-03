@@ -5,8 +5,9 @@
 use crate::disk::layout::{PENDING, QUARANTINE, REFUSED, SEALS, SEGMENTS, generation_folder};
 use crate::disk::{Folder, generation};
 use crate::error::{At, damaged};
-use crate::key::Signer;
+use crate::key::{Signer, strong_key};
 use fastgate_home::{CacheShare, Home, ProjectId};
+use fastgate_tree::Digest;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -106,6 +107,11 @@ impl Store {
     /// The store's folder, `cache/<project>/tree/`.
     pub fn path(&self) -> &Path {
         self.tree.path()
+    }
+
+    /// The strong key of a pass digest, using the same home key this handle verifies.
+    pub fn strong_key(&self, digest: &Digest) -> Digest {
+        strong_key(self.signer(), digest)
     }
 
     /// How long a pass is believed, in milliseconds.

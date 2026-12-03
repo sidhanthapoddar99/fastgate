@@ -112,7 +112,8 @@ impl Walked {
         &self.made
     }
 
-    pub(crate) fn checkout(&self) -> &Path {
+    /// The checkout the recorder identified for the run.
+    pub fn checkout(&self) -> &Path {
         &self.checkout
     }
 

@@ -44,6 +44,21 @@ impl CaseKeys {
         self.digest(b"fast-gate result key\0", digest)
     }
 
+    /// The opaque key for a reusable tree pass.
+    pub fn for_tree_pass(&self, digest: &[u8; 32]) -> [u8; 32] {
+        self.digest(b"fastgate tree pass key\0", digest)
+    }
+
+    /// Authenticates one record in the shared tree store.
+    pub fn for_tree_record(&self, digest: &[u8; 32]) -> [u8; 32] {
+        self.digest(b"fastgate tree record\0", digest)
+    }
+
+    /// Authenticates one checkout's tree seal.
+    pub fn for_tree_seal(&self, digest: &[u8; 32]) -> [u8; 32] {
+        self.digest(b"fastgate tree seal\0", digest)
+    }
+
     fn digest(&self, domain: &[u8], message: &[u8]) -> [u8; 32] {
         let mut inner_pad = [0x36; 64];
         let mut outer_pad = [0x5c; 64];
@@ -106,6 +121,29 @@ mod tests {
         assert_eq!(
             CaseKeys(key).for_case("Hi There"),
             "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+        );
+    }
+
+    #[test]
+    fn tree_authentication_domains_are_distinct() {
+        let keys = CaseKeys([0x0b; KEY_LEN]);
+        let digest = [0x07; KEY_LEN];
+        let values = [
+            keys.for_result(&digest),
+            keys.for_tree_pass(&digest),
+            keys.for_tree_record(&digest),
+            keys.for_tree_seal(&digest),
+        ];
+        assert_eq!(
+            hex(values[1]),
+            "228848cf8919e41f056a87e8919a4149797e423a3977302ded6808bdc73cff79",
+        );
+        assert_eq!(
+            values
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            values.len()
         );
     }
 }

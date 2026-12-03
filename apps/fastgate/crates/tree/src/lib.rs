@@ -46,6 +46,9 @@ pub use shape::{LabelId, NodeId, Shape, ShapeBuilder};
 /// The tree's format. It is folded into every shape, W, X and pass digest, so a change to how
 /// values are framed makes every stored key unreachable instead of misread.
 pub const FORMAT: u32 = 1;
+
+/// The meaning of a stored pass. Raise it when key, recording or verdict rules change.
+pub const PROOF_VERSION: u32 = 1;
 /// The deepest path, in directories below its root.
 pub const MAX_DEPTH: usize = 64;
 /// The largest encoded node.

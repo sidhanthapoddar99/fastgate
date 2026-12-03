@@ -1,7 +1,8 @@
 //! Collects the paths the reuse attempt can enrol before the tool runs.
 
+use crate::live::{Ending, Live};
 use crate::{Refusal, Roots};
-use fastgate_answer::{Kind, Refused, Root as Pinned};
+use fastgate_answer::{Kind, LastLink, Lease, Memo, Refused, Root as Pinned};
 use fastgate_tree::{Label, Shape, forbidden};
 use rustix::io::Errno;
 use std::collections::BTreeSet;
@@ -48,6 +49,35 @@ pub fn enrol(roots: &Roots, inputs: Enrolment<'_>) -> Result<BTreeSet<PathBuf>, 
         }
     }
     Ok(paths)
+}
+
+/// Guards regular files from the enrolment inventory and dates their reads in `memo`.
+/// An unavailable candidate leaves no evidence, so the retired walk cannot credit it on this
+/// basis. The same lookup that checks the retired walk also checks every symlink and mount here.
+pub fn enrol_reads(
+    roots: &Roots,
+    inputs: Enrolment<'_>,
+    memo: &mut Memo,
+    lease: &dyn Lease,
+) -> Result<(), Refusal> {
+    let paths = enrol(roots, inputs)?;
+    let mut live = Live::new()?;
+    for path in paths {
+        let Ok(trail) = live.resolve(&path, LastLink::Follow) else {
+            continue;
+        };
+        let Ending::Found { spot, stamp } = trail.end else {
+            continue;
+        };
+        if stamp.kind() == Kind::File
+            && memo.get(&stamp).is_none()
+            && let Ok(read) = live.read(&spot, false, lease)
+            && read.stamp() == &stamp
+        {
+            let _ = memo.record(&read);
+        }
+    }
+    Ok(())
 }
 
 fn rebase(roots: &Roots, label: &Label) -> Option<PathBuf> {

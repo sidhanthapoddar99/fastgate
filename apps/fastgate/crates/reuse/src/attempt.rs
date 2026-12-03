@@ -1,0 +1,266 @@
+//! A writer settles its runs in one segment. An attempt's pending mark stays open until the
+//! durable decision that the next reader should see: a pass, a refusal, or a run with no record.
+
+mod complete;
+
+use crate::candidates;
+use crate::seal::{self, SealState, SealedUnit};
+use fastgate_answer::{Lease, Memo};
+use fastgate_diag::{
+    Diagnostic,
+    codes::{home::PASS_NOT_STORED, run::RECORDER_WITNESS_MISSING},
+};
+use fastgate_passes::{Attempt as Pending, Batch, Checkout, Published, Store};
+use fastgate_tree::{Counts, Coverage, Digest, Facts, PassRecord, Shape};
+use fastgate_walk::{Enrolment, Refusal, Roots, RunStart, Walked, enrol_reads};
+use std::fmt::Display;
+use std::path::PathBuf;
+
+pub struct Writer<'s> {
+    store: &'s Store,
+    checkout: &'s Checkout,
+    batch: Batch,
+    ends: Vec<Pending<'s>>,
+    seals: Vec<SealedUnit>,
+}
+
+/// One begun run. Dropping it leaves a pending mark, because no outcome was made durable.
+#[must_use = "prepare the attempt's outcome before dropping it"]
+pub struct Attempt<'s> {
+    store: &'s Store,
+    checkout: &'s Checkout,
+    pending: Pending<'s>,
+    start: RunStart,
+}
+
+/// One run's post-launch outcome. Only a complete, retired run may publish evidence.
+pub enum Outcome<'a> {
+    Completed(Completed<'a>),
+    Cancelled,
+    Partial,
+    Unretired,
+}
+
+/// The result of walking the retired run and the independent inputs to its verdict.
+pub struct Completed<'a> {
+    pub walk: Result<&'a Walked, &'a Refusal>,
+    pub witness: &'a [PathBuf],
+    pub facts: &'a Facts,
+    pub allow_old_external: bool,
+    pub verdict: Verdict<'a>,
+}
+
+pub enum Verdict<'a> {
+    Passed(PassDetails<'a>),
+    Failed,
+}
+
+pub struct PassDetails<'a> {
+    pub coverage: &'a Coverage,
+    pub counts: Counts,
+    pub run: &'a str,
+    pub started_ms: u64,
+    pub finished_ms: u64,
+    pub version: Option<&'a str>,
+}
+
+/// Prepared work owns its pending mark until the writer adds it to the publication.
+#[must_use = "give the prepared attempt to its writer"]
+pub struct Finished<'s> {
+    attempt: Attempt<'s>,
+    settlement: Settlement,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Disposition {
+    Pass(Digest),
+    Refused(Digest),
+    Quarantined(String),
+    ShapeOnly,
+    Unkeyable(String),
+    Cancelled,
+    Partial,
+    Unretired,
+}
+
+struct Settlement {
+    disposition: Disposition,
+    shape: Option<Shape>,
+    pass: Option<Box<CreditedPass>>,
+}
+
+struct CreditedPass {
+    record: PassRecord,
+    coverage: Coverage,
+    seal: Option<SealedUnit>,
+}
+
+impl<'s> Writer<'s> {
+    /// The caller holds the checkout lock while this writer enrolls, runs, and updates the seal.
+    pub fn new(store: &'s Store, checkout: &'s Checkout) -> Self {
+        Self {
+            store,
+            checkout,
+            batch: Batch::new(),
+            ends: Vec::new(),
+            seals: Vec::new(),
+        }
+    }
+
+    /// Enrols the likely inputs, writes the pending mark and dates this attempt before launch.
+    pub fn begin(
+        &self,
+        weak: &Digest,
+        roots: &Roots,
+        enrolment: Enrolment<'_>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<Attempt<'s>> {
+        if roots.checkout() != self.checkout.path()
+            || !self.checkout.exists().map_err(not_stored)?
+        {
+            return Err(not_stored("the attempt's roots name another checkout"));
+        }
+        self.enrol(weak, roots, enrolment, memo, lease)?;
+        let pending = self.store.begin(weak)?;
+        match RunStart::now() {
+            Ok(start) => Ok(Attempt {
+                store: self.store,
+                checkout: self.checkout,
+                pending,
+                start,
+            }),
+            Err(why) => {
+                pending.end()?;
+                Err(not_stored(why))
+            }
+        }
+    }
+
+    fn enrol(
+        &self,
+        weak: &Digest,
+        roots: &Roots,
+        enrolment: Enrolment<'_>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<()> {
+        let seal = SealState::read(self.store, self.checkout)?;
+        let sealed = seal.get(weak).map(|unit| unit.shape);
+        let segments = self.store.segments()?;
+        let stored: Vec<_> = candidates::ordered(&segments, sealed, weak)?
+            .filter_map(|digest| segments.shape(&digest))
+            .collect();
+        let candidates: Vec<_> = enrolment
+            .candidates
+            .iter()
+            .copied()
+            .chain(&stored)
+            .collect();
+        let inputs = Enrolment {
+            candidates: &candidates,
+            ..enrolment
+        };
+        enrol_reads(roots, inputs, memo, lease).map_err(not_stored)
+    }
+
+    /// Adds a prepared outcome. Refusals are already durable when this method receives them.
+    pub fn push(&mut self, finished: Finished<'s>) -> fastgate_diag::Result<Disposition> {
+        let Finished {
+            attempt,
+            settlement,
+        } = finished;
+        if !std::ptr::eq(self.store, attempt.store) || self.checkout != attempt.checkout {
+            return Err(not_stored(
+                "the finished attempt belongs to another writer's store or checkout",
+            ));
+        }
+        if let Some(shape) = settlement.shape {
+            if let Some(pass) = settlement.pass {
+                self.batch.pass(pass.record, &shape, &pass.coverage)?;
+                self.seals.extend(pass.seal);
+            } else {
+                self.batch.shape(attempt.pending.weak(), &shape)?;
+            }
+        }
+        self.ends.push(attempt.pending);
+        Ok(settlement.disposition)
+    }
+
+    /// Makes one segment durable, ends the attempts, then updates the checkout's seal.
+    pub fn publish(self) -> fastgate_diag::Result<Option<Published>> {
+        let borrowed = self.ends.iter().collect::<Vec<_>>();
+        let written = self.store.publish(&self.batch, &borrowed)?;
+        for pending in self.ends {
+            pending.end()?;
+        }
+        if !self.seals.is_empty() {
+            seal::write(self.store, self.checkout, self.seals)?;
+        }
+        Ok(written)
+    }
+}
+
+impl<'s> Attempt<'s> {
+    pub fn prepare(
+        self,
+        outcome: Outcome<'_>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<Finished<'s>> {
+        let settlement = match outcome {
+            Outcome::Completed(run) => return self.prepare_completed(run, memo, lease),
+            Outcome::Cancelled => Settlement::without_record(Disposition::Cancelled),
+            Outcome::Partial => Settlement::without_record(Disposition::Partial),
+            Outcome::Unretired => Settlement::without_record(Disposition::Unretired),
+        };
+        Ok(Finished {
+            attempt: self,
+            settlement,
+        })
+    }
+
+    fn prepare_completed(
+        self,
+        run: Completed<'_>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<Finished<'s>> {
+        match self.completed(&run, memo, lease) {
+            Ok(settlement) => Ok(Finished {
+                attempt: self,
+                settlement,
+            }),
+            Err(error) => {
+                if matches!(run.verdict, Verdict::Failed) || error.code == &RECORDER_WITNESS_MISSING
+                {
+                    self.store.quarantine(self.pending.weak(), &error.cause)?;
+                }
+                self.pending.end()?;
+                Err(error)
+            }
+        }
+    }
+}
+
+impl Settlement {
+    fn without_record(disposition: Disposition) -> Self {
+        Self {
+            disposition,
+            shape: None,
+            pass: None,
+        }
+    }
+
+    fn with_shape(mut self, shape: &Shape) -> Self {
+        self.shape = Some(shape.clone());
+        self
+    }
+}
+
+fn not_stored(why: impl Display) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &PASS_NOT_STORED,
+        format!("the pass was not stored: {why}"),
+    ))
+}
