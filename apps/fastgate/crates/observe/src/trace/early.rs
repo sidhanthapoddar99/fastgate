@@ -26,8 +26,11 @@ impl Events {
         }
     }
 
-    pub(super) fn next(&mut self) -> Option<(u32, String)> {
-        self.ready.pop_first().map(|(_, event)| event)
+    /// The earliest claimed event, with its stream position, its process and its text.
+    pub(super) fn next(&mut self) -> Option<(usize, u32, String)> {
+        self.ready
+            .pop_first()
+            .map(|(position, (pid, event))| (position, pid, event))
     }
 
     pub(super) fn is_empty(&self) -> bool {

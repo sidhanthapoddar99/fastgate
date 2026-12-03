@@ -273,8 +273,8 @@ impl Call<'_> {
 
     fn open(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize, flags: usize) -> Option<()> {
         let Some(path) = self.path(trace, dir, idx) else {
-            if trace.ordinary.is_some() && trace.ordinary_gap.is_none() {
-                trace.ordinary_gap = Some("an openat pathname or directory descriptor".into());
+            if trace.ordinary.is_some() && trace.gap.is_none() {
+                trace.gap = Some("an openat pathname or directory descriptor".into());
             }
             return None;
         };
@@ -288,7 +288,7 @@ impl Call<'_> {
                 if crate::ordinary::ignored(&path) || trace.generated_path(&path) {
                     return Some(());
                 }
-                trace.ordinary_gap.get_or_insert_with(|| {
+                trace.gap.get_or_insert_with(|| {
                     "an openat result without a named file descriptor".into()
                 });
             }

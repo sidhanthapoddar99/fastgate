@@ -23,7 +23,8 @@ pub(crate) fn ordinary_interpreter(path: &Path) -> Result<Option<PathBuf>, Unkey
     read_interpreter(&open_regular(&resolved)?)
 }
 
-fn read_interpreter(file: &File) -> Result<Option<PathBuf>, Unkeyable> {
+/// Parses the interpreter from an opened, verified regular executable.
+pub fn read_interpreter(file: &File) -> Result<Option<PathBuf>, Unkeyable> {
     let metadata = file.metadata().map_err(|_| Unkeyable::IncompleteTrace)?;
     if metadata.mode() & 0o6000 != 0 {
         return Err(unsupported());

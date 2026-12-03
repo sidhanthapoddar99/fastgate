@@ -196,6 +196,36 @@ fn a_store_with_no_schema_is_not_set_up_to_a_reader() {
     assert_eq!(d.code.id, code::STORE_NOT_SET_UP.id);
 }
 
+/// A read that must change nothing makes no side file, and refuses what the ordinary reader does.
+#[test]
+fn an_immutable_reader_makes_no_side_file_and_keeps_the_readers_refusals() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    drop(Store::open_at(&path, MIGRATIONS).expect("open"));
+    let names = || {
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name().to_string_lossy().into())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(), ["s.sqlite"]);
+    let reader = Reader::open_immutable(&path, MIGRATIONS).expect("immutable");
+    assert_eq!(reader.schema().expect("schema").written, LAST);
+    drop(reader);
+    assert_eq!(names(), ["s.sqlite"], "an immutable read made a side file");
+
+    let missing = dir.path().join("missing.sqlite");
+    assert!(Reader::open_immutable(&missing, MIGRATIONS).is_err());
+    assert!(!missing.exists());
+    break_store(&path, NEWER);
+    let d = Reader::open_immutable(&path, MIGRATIONS)
+        .err()
+        .expect("newer");
+    assert_eq!(d.code.id, code::NEWER_STORE.id);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_or_a_folder_in_the_stores_place_is_refused() {

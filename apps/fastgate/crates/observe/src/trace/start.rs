@@ -7,33 +7,27 @@
 //! never ran, so the run must say so instead of reporting a failed check.
 
 #[derive(Default)]
-pub(super) struct Start {
-    lines: usize,
-    ran: bool,
-    read_to_end: bool,
+pub(super) enum Start {
+    #[default]
+    Unseen,
+    Failed,
+    Unproven,
 }
 
 impl Start {
-    pub(super) fn line(&mut self) {
-        self.lines += 1;
-    }
-
     /// One complete call of the root process.
     pub(super) fn root_call(&mut self, name: &str, result: &str) {
-        if matches!(name, "execve" | "execveat") && result == "0" {
-            self.ran = true;
+        if matches!(name, "execve" | "execveat") && !matches!(self, Self::Unproven) {
+            *self = if result.starts_with("-1 ") {
+                Self::Failed
+            } else {
+                Self::Unproven
+            };
         }
     }
 
-    pub(super) fn read_to_end(&mut self) {
-        self.read_to_end = true;
-    }
-
-    /// True only when the whole stream was read and it holds no line at all, or its root's every
-    /// exec failed and the root then exited. Anything else, an unreadable stream included, proves
-    /// nothing, and the caller keeps the exit it saw.
-    pub(super) fn never_executed(&self, root: Option<u32>, root_exited: bool) -> bool {
-        self.read_to_end && !self.ran && (self.lines == 0 || root.is_some() && root_exited)
+    pub(super) fn failed(&self) -> bool {
+        matches!(self, Self::Failed)
     }
 }
 
@@ -43,7 +37,7 @@ mod tests {
     use std::path::Path;
 
     fn never(trace: &str) -> bool {
-        super::super::read(Cursor::new(trace), Path::new("/p"), None).never_executed()
+        super::super::read(Cursor::new(trace), Path::new("/p"), None).never_executed(Some(1))
     }
 
     #[test]
@@ -70,5 +64,13 @@ mod tests {
             !never("7 execve(\"/p/x\", [...], 0x0) = -1 ENOENT (No such file or directory)\n"),
             "a root whose exit is missing"
         );
+    }
+
+    #[test]
+    fn a_partial_or_mismatched_trace_does_not_prove_startup_failure() {
+        let failed = "7 execve(\"/p/x\", [...], 0x0) = -1 ENOENT (No such file or directory)\n";
+        let complete = format!("{failed}7 +++ exited with 1 +++\n");
+        assert!(!never(&format!("{complete}truncated line")));
+        assert!(!never(&format!("{failed}7 +++ exited with 2 +++\n")));
     }
 }

@@ -250,6 +250,17 @@ pub const AUDIT_INCOMPLETE: Code = Code {
     next: Some("fastgate audit --help"),
 };
 
+pub const RECORDER_WITNESS_MISSING: Code = Code {
+    id: "FG6051",
+    exit: ExitClass::CouldNotRun,
+    title: "the tool witness names an input the recorder did not account for",
+    explain: concat!(
+        "The tool independently reported an input that the recorded question tree could not verify. ",
+        "The run supplies no cache record because its input evidence is incomplete."
+    ),
+    next: Some("fastgate audit --help"),
+};
+
 pub const SERIAL_PARTS: Code = Code {
     id: "FG6015",
     exit: ExitClass::CouldNotRun,
@@ -292,4 +303,5 @@ pub const ALL: &[&Code] = &[
     &PRIORITIES_REJECTED,
     &NO_GUARD,
     &BAD_GUARD,
+    &RECORDER_WITNESS_MISSING,
 ];

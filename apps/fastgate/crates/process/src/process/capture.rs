@@ -5,50 +5,29 @@ use crate::scratch::Scratch;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod budget;
 mod case;
 mod case_exec;
 mod case_group;
+mod launch;
 mod pipe;
+pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
 pub use case_exec::dispatch_case;
 pub use case_group::CaseGroups;
+use launch::Launch;
+pub use launch::{Recorded, Recorder};
 pub use pipe::OutputPipes;
 
-pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
-const GRACE: Duration = Duration::from_secs(2);
-
-/// A cumulative allowance charged before any reader retains a chunk.
-#[derive(Clone)]
-pub struct ByteBudget(Arc<AtomicUsize>);
-
-impl ByteBudget {
-    pub fn new(bytes: usize) -> Self {
-        Self(Arc::new(AtomicUsize::new(bytes.min(MAX_OUTPUT))))
-    }
-
-    pub(super) fn charge(&self, bytes: usize) -> bool {
-        self.0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(bytes)
-            })
-            .is_ok()
-    }
-}
-
-impl From<usize> for ByteBudget {
-    fn from(bytes: usize) -> Self {
-        Self::new(bytes)
-    }
-}
+/// How long a capture gives the command's descendants to retire after it exits.
+pub const GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub enum Failed {
@@ -98,9 +77,9 @@ enum Gate<'a> {
     Compiler(Compiler<'a>),
 }
 
-enum CaptureOutput {
+enum CaptureOutput<'a> {
     Bounded(ByteBudget),
-    Redirected([Stdio; 2]),
+    Redirected([Stdio; 2], &'a std::cell::Cell<Option<Duration>>),
 }
 
 impl<'a> Gate<'a> {
@@ -200,8 +179,7 @@ impl Session {
     ) -> Result<Output, Failed> {
         self.run_with_gate(
             command,
-            isolated,
-            input,
+            Launch::Inherited { isolated, input },
             limit,
             CaptureOutput::Bounded(bytes.into()),
             Gate::Standard(check),
@@ -209,23 +187,26 @@ impl Session {
     }
 
     /// Run under the same guarded deadline and retirement protocol, with output
-    /// going to sinks the caller drains independently.
+    /// going to sinks the caller drains independently. Report the observed time from spawn
+    /// to exit even when retirement later fails.
     pub fn run_redirected(
         &self,
         command: &Command,
         limit: Duration,
         streams: [Stdio; 2],
         check: WorkCheck<'_>,
-    ) -> Result<Option<i32>, Failed> {
-        self.run_with_gate(
-            command,
-            false,
-            Vec::new(),
-            limit,
-            CaptureOutput::Redirected(streams),
-            Gate::Standard(Some(check)),
-        )
-        .map(|output| output.code)
+    ) -> (Result<Option<i32>, Failed>, Option<Duration>) {
+        let wall = std::cell::Cell::new(None);
+        let result = self
+            .run_with_gate(
+                command,
+                Launch::inherited(),
+                limit,
+                CaptureOutput::Redirected(streams, &wall),
+                Gate::Standard(Some(check)),
+            )
+            .map(|output| output.code);
+        (result, wall.into_inner())
     }
 
     pub fn run_compiler(
@@ -239,8 +220,7 @@ impl Session {
     ) -> Result<Output, Failed> {
         self.run_with_gate(
             command,
-            false,
-            Vec::new(),
+            Launch::inherited(),
             limit,
             CaptureOutput::Bounded(bytes),
             Gate::Compiler(Compiler {
@@ -254,13 +234,13 @@ impl Session {
     fn run_with_gate(
         &self,
         command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
+        launch: Launch,
         limit: Duration,
-        output: CaptureOutput,
+        output: CaptureOutput<'_>,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, isolated, input, limit, output, gate);
+        launch.admits(&output)?;
+        let run = || self.run_owned(command, launch, limit, output, gate);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -271,10 +251,9 @@ impl Session {
     fn run_owned(
         &self,
         command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
+        launch: Launch,
         limit: Duration,
-        output: CaptureOutput,
+        output: CaptureOutput<'_>,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
         let limits = drain::Limits {
@@ -286,17 +265,17 @@ impl Session {
         let slice = self.slice.as_ref().map(|scope| scope.target(index));
         let marker = self.scratch.path().join(format!("ready-{index}"));
         let checker_arg = gate.compiler().map(|compiler| compiler.checker_arg);
-        let mut command = wrapped(command, slice.as_ref(), &marker, isolated, checker_arg)?;
+        let mut command = launch.command(command, slice.as_ref(), &marker, checker_arg)?;
         let (bytes, redirected) = match output {
-            CaptureOutput::Bounded(bytes) => (bytes, false),
-            CaptureOutput::Redirected([out, err]) => {
+            CaptureOutput::Bounded(bytes) => (bytes, None),
+            CaptureOutput::Redirected([out, err], wall) => {
                 command.stdout(out).stderr(err);
-                (ByteBudget::new(0), true)
+                (ByteBudget::new(0), Some(wall))
             }
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, staged) =
+        let (mut child, staged, spawned) =
             self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
         let pid = child.id() as i32;
         let retired = || {
@@ -304,7 +283,7 @@ impl Session {
                 compiler.retired(staged, Instant::now() + GRACE);
             }
         };
-        let writer = match write_input(&mut child, input, deadline) {
+        let writer = match write_input(&mut child, launch.into_input(), deadline) {
             Ok(writer) => writer,
             Err(why) => {
                 self.retire(child, slice, true)?;
@@ -322,7 +301,8 @@ impl Session {
             observed
         })
         .map(|mut seen| {
-            if redirected {
+            if let Some(wall) = redirected {
+                wall.set(seen.wall.map(|wall| wall.saturating_sub(spawned - started)));
                 // The caller owns and settles the output streams.
                 seen.captured = [Some(Vec::new()), Some(Vec::new())];
             }
@@ -338,7 +318,7 @@ impl Session {
         gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
-    ) -> Result<(Child, Option<Staged>), Failed> {
+    ) -> Result<(Child, Option<Staged>, Instant), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
                 &codes::run::CANNOT_START,
@@ -353,6 +333,7 @@ impl Session {
             }
         };
         let staged = std::cell::Cell::new(None);
+        let spawned = std::cell::Cell::new(Instant::now());
         authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
                 if let Some(slice) = slice {
@@ -365,6 +346,7 @@ impl Session {
                         if Instant::now() >= deadline {
                             return Err(io::ErrorKind::TimedOut.into());
                         }
+                        spawned.set(Instant::now());
                         command.spawn()
                     },
                     Some(self.scratch.path()),
@@ -386,7 +368,7 @@ impl Session {
                     },
                     fault,
                 )
-                .map(|child| (child, staged.get()))
+                .map(|child| (child, staged.get(), spawned.get()))
             })
             .map_err(|error| {
                 if owned::launches_blocked() {
@@ -595,49 +577,6 @@ pub(super) fn stop_scopes() -> bool {
         }
     }
     proved
-}
-
-fn wrapped(
-    command: &Command,
-    slice: Option<&scope::Slice>,
-    marker: &Path,
-    isolated: bool,
-    checker_arg: Option<usize>,
-) -> Result<Command, Failed> {
-    let mut kept = Vec::new();
-    let mut removed = Vec::new();
-    for (key, value) in command.get_envs() {
-        let name = key
-            .to_str()
-            .filter(|name| scope::valid_name(name))
-            .ok_or_else(|| {
-                Failed::Start("a tool environment key cannot be carried into the launcher".into())
-            })?;
-        match value {
-            Some(value) => kept.push((name, value)),
-            None => removed.push(name),
-        }
-    }
-    let names: Vec<_> = kept.iter().map(|(name, _)| *name).collect();
-    let prefix = scope::capture_prefix(slice, marker, &names, isolated, &removed, checker_arg)
-        .map_err(Failed::Start)?;
-    let mut child = Command::new(&prefix[0]);
-    child
-        .args(&prefix[1..])
-        .arg(command.get_program())
-        .args(command.get_args());
-    if let Some(cwd) = command.get_current_dir() {
-        child.current_dir(cwd);
-    }
-    for (index, (_, value)) in kept.into_iter().enumerate() {
-        child.env(format!("FASTGATE_GUARD_V_{index}"), value);
-    }
-    child
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
-    Ok(child)
 }
 
 fn write_input(

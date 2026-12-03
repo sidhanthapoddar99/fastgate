@@ -1,73 +1,99 @@
+//! A hit's run document, built in memory, and the worker's delivery of it.
+
 use super::super::{Driver, Failure, LeafOutcome, TargetJob, Work, output_fault, reports};
+use super::lookup::Credit;
 use crate::{
     commands::run::report_directory,
-    frame::emit,
+    frame::{emit, spec::Outcome},
     runview::{
-        cache::{self, Decision, Note},
+        cache,
         output::{self, Shown},
     },
 };
 use fastgate_run::session::Report;
-use std::{borrow::Cow, io::Write, time::Duration};
+use std::{io::Write, path::Path, time::Duration};
 
+impl Credit {
+    /// The run document for this target, as its worker reports a hit. `run_dir` names where the
+    /// caller keeps the run's files; this builds the document only and writes nothing.
+    pub(in crate::commands::run) fn outcome(
+        &self,
+        work: &Work<'_>,
+        run_dir: &Path,
+        part: Option<&str>,
+    ) -> Outcome {
+        let notes = [self.note()];
+        let report = self.report(run_dir, part);
+        let shown = Shown {
+            cache_notes: &notes,
+            explain_cache: true,
+            picked: work.picked,
+            report: &report,
+            run_id: work.run_id,
+            run_dir,
+            max_output: work
+                .matches
+                .and_then(|args| args.get_one::<usize>("max-output").copied())
+                .unwrap_or(30),
+            quiet: work
+                .matches
+                .map_or(work.quiet, |args| args.get_flag("quiet")),
+            rerun: work.rerun,
+        };
+        output::cached_outcome(&shown, self.counts).field("root", &work.loaded.root)
+    }
+
+    /// One passed whole target, with the part the worker was asked for.
+    fn report(&self, run_dir: &Path, part: Option<&str>) -> Report {
+        let mut target = output::whole_pass(
+            &self.target,
+            run_dir.join(format!("{}.log", self.target)),
+            Duration::ZERO,
+        );
+        if let Some(part) = part {
+            target
+                .parts
+                .push(fastgate_run::session::PartReport::Result {
+                    name: part.into(),
+                    status: target.status,
+                    tool: None,
+                    log: target.log.clone(),
+                    wall: Duration::ZERO,
+                    filterable: false,
+                    skipped: self.counts.skipped,
+                    reason: None,
+                });
+        }
+        Report {
+            no_work: None,
+            targets: vec![target],
+            filter: None,
+            steps: Vec::new(),
+            width: 0,
+            queue: "machine".into(),
+            seen: Default::default(),
+            diagnostics: Vec::new(),
+            stopped: None,
+        }
+    }
+}
+
+/// Keep the hit's log and cache row in the run's own folder, then report it as the job's result.
 pub(super) fn deliver(
     driver: &Driver<'_, '_>,
     work: &Work<'_>,
     plan: &TargetJob,
-    hit: super::Hit,
+    credit: &Credit,
 ) -> Result<LeafOutcome, Failure> {
     let dir = report_directory(driver.home, work.project, work.run_id, Some(plan))?;
-    let name = &plan.target;
-    let label = if hit.declared { "declared" } else { "verified" };
-    let message = format!("reused a {label} passing result from run {}", hit.origin);
-    let notes = [Note {
-        target: name,
-        decision: Decision::Hit,
-        why: Cow::Borrowed(&message),
-    }];
-    let log = format!("{name}.log");
-    dir.replace(&log, format!("{message}\n").as_bytes())
-        .map_err(|why| output_fault(std::io::Error::other(why)))?;
-    let mut target = output::whole_pass(name, dir.path().join(log), Duration::ZERO);
-    if let Some(part) = &plan.part {
-        target
-            .parts
-            .push(fastgate_run::session::PartReport::Result {
-                name: part.clone(),
-                status: target.status,
-                tool: None,
-                log: target.log.clone(),
-                wall: Duration::ZERO,
-                filterable: false,
-                skipped: hit.counts.skipped,
-                reason: None,
-            });
-    }
-    let report = Report {
-        no_work: None,
-        targets: vec![target],
-        filter: None,
-        steps: Vec::new(),
-        width: 0,
-        queue: "machine".into(),
-        seen: Default::default(),
-        diagnostics: Vec::new(),
-        stopped: None,
-    };
-    let args = work.matches.expect("a reused result has run arguments");
-    let shown = Shown {
-        cache_notes: &notes,
-        explain_cache: true,
-        picked: work.picked,
-        report: &report,
-        run_id: work.run_id,
-        run_dir: dir.path(),
-        max_output: args.get_one::<usize>("max-output").copied().unwrap_or(30),
-        quiet: args.get_flag("quiet"),
-        rerun: work.rerun,
-    };
-    let outcome = output::cached_outcome(&shown, hit.counts)
-        .field("root", &work.loaded.root)
+    let notes = [credit.note()];
+    dir.replace(
+        &format!("{}.log", plan.target),
+        format!("{}\n", notes[0].why).as_bytes(),
+    )
+    .map_err(|why| output_fault(std::io::Error::other(why)))?;
+    let outcome = credit
+        .outcome(work, dir.path(), plan.part.as_deref())
         .diagnostics(cache::retain(&dir, &notes));
     let outcome = if plan.part.is_some() {
         outcome.job_evidence(crate::frame::worker::JobEvidence {
@@ -81,17 +107,16 @@ pub(super) fn deliver(
         outcome
     };
     let printed = emit::job_result("run", Ok(outcome));
-    let mut packet = rustix::fs::memfd_create(
-        c"fastgate-ordinary-result",
-        rustix::fs::MemfdFlags::CLOEXEC,
-    )
-    .map(std::fs::File::from)
-    .map_err(output_fault)?;
+    let mut packet =
+        rustix::fs::memfd_create(c"fastgate-ordinary-result", rustix::fs::MemfdFlags::CLOEXEC)
+            .map(std::fs::File::from)
+            .map_err(output_fault)?;
     packet
         .write_all(printed.stdout.as_bytes())
         .map_err(output_fault)?;
     let run_id = fastgate_queue::RunId::new(work.run_id)?;
-    reports::Packet::read(packet, &run_id, name, 0, Vec::new(), None, None).map(LeafOutcome::Report)
+    reports::Packet::read(packet, &run_id, &plan.target, 0, Vec::new(), None, None)
+        .map(LeafOutcome::Report)
 }
 
 pub(super) fn junit(
@@ -133,9 +158,10 @@ pub(super) fn junit(
     if rows.iter().any(|row| row.retries.is_some_and(|n| n > 0)) {
         return Err("the JUnit report contains a retry".into());
     }
-    if rows.iter().any(|row| {
-        row.reported == fastgate_run::Reported::Passed && row.retries != Some(0)
-    }) {
+    if rows
+        .iter()
+        .any(|row| row.reported == fastgate_run::Reported::Passed && row.retries != Some(0))
+    {
         return Err("the JUnit report does not prove zero retries for every passing case".into());
     }
     Ok(before)

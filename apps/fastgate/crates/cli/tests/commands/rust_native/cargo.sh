@@ -1,8 +1,78 @@
 #!/bin/sh
 set -eu
+
+package_name() {
+  sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml
+}
+
+package_metadata() {
+  printf '{"id":"%s","name":"%s","manifest_path":"%s/Cargo.toml","edition":"2024","targets":[{"src_path":"%s/src/lib.rs","edition":"%s"}]}' \
+    "$1" "$1" "$2" "$2" "${FG_FIXTURE_CARGO_TARGET_EDITION:-2024}"
+}
+
+emit_artifact() {
+  artifact_package=$1 artifact_kind=$2 artifact_source=$3 artifact_output=$4 artifact_sidecar=$5
+  shift 5
+  # Every listed input must also be visible as a real read in the command trace.
+  for input do
+    cat -- "$input" >/dev/null
+  done
+  : > "$artifact_output"
+  {
+    printf '%s:' "$artifact_output"
+    printf ' %s' "$@"
+    printf '\n'
+  } > "$artifact_sidecar"
+  printf '{"reason":"compiler-artifact","package_id":"%s","target":{"src_path":"%s/%s","kind":["%s"]},"filenames":["%s"]}\n' \
+    "$artifact_package" "$PWD" "$artifact_source" "$artifact_kind" "$artifact_output"
+}
+
+type_error() {
+  printf '{"reason":"compiler-message","message":{"message":"mismatched types","code":{"code":"E0308"},"level":"error","spans":[{"file_name":"%s","line_start":1,"column_start":1,"is_primary":true}]}}\n' "$1"
+  printf '%s\n' '{"reason":"build-finished","success":false}'
+  exit 101
+}
+
+run_build_script() {
+  build_script="$CARGO_TARGET_DIR/build_script_build"
+  emit_artifact "$package" custom-build build.rs "$build_script" "$build_script.d" build.rs
+  if grep -q 'cargo::rerun-if-changed=generator.mode' build.rs && [ "$(cat generator.mode)" != ready ]; then
+    printf '%s\n' 'error: generator.mode must contain ready' >&2
+    printf '%s\n' '{"reason":"build-finished","success":false}'
+    exit 101
+  fi
+  if grep -q 'banner.txt' build.rs; then
+    out_dir="$CARGO_TARGET_DIR/build/fixture/out"
+    mkdir -p "$out_dir"
+    generated="$out_dir/banner.txt"
+    printf 'generated banner\n' > "$generated"
+  fi
+  printf '%s\n' '{"reason":"build-script-executed"}'
+}
+
+compile_model() {
+  case " $* " in *' --package=app '*) ;; *) exit 2 ;; esac
+  if [ "$(wc -c < model/src/flag.bin)" -ne 1 ]; then
+    type_error model/src/lib.rs
+  fi
+  emit_artifact model lib model/src/lib.rs "$CARGO_TARGET_DIR/libmodel-model.rmeta" \
+    "$CARGO_TARGET_DIR/model-model.d" model/src/lib.rs model/src/flag.bin
+}
+
 case "$1" in
   metadata)
-    printf '{"workspace_root":"%s","workspace_members":["fixture"],"packages":[{"id":"fixture","name":"fixture","manifest_path":"%s/Cargo.toml","edition":"2024","targets":[{"src_path":"%s/src/lib.rs","edition":"%s"}]}]}\n' "$PWD" "$PWD" "$PWD" "${FG_FIXTURE_CARGO_TARGET_EDITION:-2024}"
+    package=$(package_name)
+    printf '{"workspace_root":"%s","workspace_members":["%s"' "$PWD" "$package"
+    if [ "$package" = app ]; then
+      cat model/Cargo.toml >/dev/null
+      printf ',"model"],"packages":['
+      package_metadata model "$PWD/model"
+      printf ','
+    else
+      printf '],"packages":['
+    fi
+    package_metadata "$package" "$PWD"
+    printf ']}\n'
     ;;
   clippy)
     shift
@@ -16,10 +86,9 @@ case "$1" in
     test "$CARGO_TARGET_DIR" != "$PWD/target"
     case " $* " in *' -j '*) ;; *) exit 2 ;; esac
     case " $* " in *' -- '*) exit 2 ;; esac
-    if grep -q 'bad-type' src/lib.rs; then
-      printf '%s\n' '{"reason":"compiler-message","message":{"message":"mismatched types","code":{"code":"E0308"},"level":"error","spans":[{"file_name":"src/lib.rs","line_start":1,"column_start":1,"is_primary":true}]}}'
-      printf '%s\n' '{"reason":"build-finished","success":false}'
-      exit 101
+    if grep -q 'bad-type' src/lib.rs ||
+      { grep -q 'include_bytes!("flag.bin")' src/lib.rs && [ "$(wc -c < src/flag.bin)" -ne 1 ]; }; then
+      type_error src/lib.rs
     fi
     if grep -q 'failed-build-script' src/lib.rs; then
       printf '%s\n' 'warning: fixture@0.0.0: native build warning' 'error: failed to run custom build command' >&2
@@ -36,18 +105,21 @@ case "$1" in
       printf '// modified by fixture compiler\n' >> src/lib.rs
     fi
     if ! grep -q 'no-package' src/lib.rs; then
-      output="$CARGO_TARGET_DIR/libfixture-fixture.rmeta"
-      : > "$output"
+      package=$(package_name)
+      if [ "$package" = app ]; then compile_model "$@"; fi
+      generated=
+      if [ -f build.rs ]; then run_build_script; fi
       # A `// fixture-deps:` line names the other files rustc would read, as modules or as text.
-      extra=$(sed -n 's|^// fixture-deps: ||p' src/lib.rs | tr '\n' ' ')
-      printf '%s: src/lib.rs src/child.rs %s\n' "$output" "$extra" > "$CARGO_TARGET_DIR/fixture-fixture.d"
-      printf '{"reason":"compiler-artifact","package_id":"fixture","target":{"src_path":"%s/src/lib.rs","kind":["lib"]},"filenames":["%s"]}\n' "$PWD" "$output"
-      if [ -f build.rs ]; then
-        build_script="$CARGO_TARGET_DIR/build_script_build"
-        : > "$build_script"
-        printf '%s: build.rs\n' "$build_script" > "$build_script.d"
-        printf '{"reason":"compiler-artifact","package_id":"fixture","target":{"src_path":"%s/build.rs","kind":["custom-build"]},"filenames":["%s"]}\n' "$PWD" "$build_script"
+      # Only these literal, whitespace-free fixture names are accepted as operands.
+      set -f
+      set -- src/lib.rs src/child.rs $(sed -n 's|^// fixture-deps: ||p' src/lib.rs)
+      if grep -q 'include_bytes!("flag.bin")' src/lib.rs; then set -- "$@" src/flag.bin; fi
+      if grep -q 'env!("OUT_DIR")' src/lib.rs; then
+        test -n "$generated"
+        set -- "$@" "$generated"
       fi
+      emit_artifact "$package" lib src/lib.rs "$CARGO_TARGET_DIR/libfixture-fixture.rmeta" \
+        "$CARGO_TARGET_DIR/fixture-fixture.d" "$@"
     fi
     printf '%s\n' '{"reason":"build-finished","success":true}'
     ;;

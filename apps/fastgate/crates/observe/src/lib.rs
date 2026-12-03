@@ -4,17 +4,19 @@ mod classify;
 mod dep_info;
 mod executable;
 pub mod ordinary;
-pub use executable::interpreter as executable_interpreter;
+pub use executable::{
+    interpreter as executable_interpreter, read_interpreter as executable_interpreter_file,
+};
 pub mod probe;
 mod readonly;
 mod record;
 mod trace;
 
 pub use classify::{External, Policy, forbidden};
-pub use dep_info::rustc_dep_info_paths;
+pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};
 pub use readonly::{ReadOnlyRoot, RootIdentity};
-pub use record::{Recorder, TRACER, Trace, tracer_supported};
-pub use trace::WriteEvidence;
+pub use record::{NarrowStart, Recorder, TRACER, Trace, WriteTraceDiagnostics, tracer_supported};
+pub use trace::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog, WriteEvidence};
 
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
@@ -113,6 +115,7 @@ pub struct Evidence {
     affinity: Option<Vec<u32>>,
     ordinary: Option<Vec<ordinary::InputStamp>>,
     ordinary_gap: Option<Unkeyable>,
+    questions: Option<Vec<QuestionLog>>,
 }
 
 impl Evidence {
@@ -128,6 +131,7 @@ impl Evidence {
             affinity: None,
             ordinary: None,
             ordinary_gap: None,
+            questions: None,
         }
     }
 
@@ -165,6 +169,18 @@ impl Evidence {
         self.ordinary
             .as_deref()
             .filter(|inputs| !inputs.is_empty() && self.producers_passed)
+            .ok_or(Unkeyable::IncompleteTrace)
+    }
+
+    /// The question logs of a narrow recording, one per producer in the order each ended, when
+    /// every one is complete and nothing made the run unkeyable. A failing run has logs too.
+    pub fn questions(&self) -> Result<&[QuestionLog], Unkeyable> {
+        if let Some(why) = self.unkeyable.iter().next() {
+            return Err(why.clone());
+        }
+        self.questions
+            .as_deref()
+            .filter(|logs| !logs.is_empty())
             .ok_or(Unkeyable::IncompleteTrace)
     }
 

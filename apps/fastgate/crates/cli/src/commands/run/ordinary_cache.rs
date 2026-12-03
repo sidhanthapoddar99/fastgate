@@ -12,6 +12,17 @@ use std::{fs::File, io, path::Path};
 
 pub(crate) const RATE: &str = "FASTGATE_CACHE_SAMPLE_BPS";
 
+/// The lane of every credit from the ordinary results store. A pass there is keyed by declared or
+/// traced inputs under a portable checkout root, with no certificate that the verdict depends on
+/// nothing else.
+pub(crate) const LANE: &str = "operational";
+
+/// What a run says when it credits a target from the ordinary store: the `label` of the pass, the
+/// run it came from, and its lane.
+pub(crate) fn reused(label: &str, origin: &str) -> String {
+    format!("reused a {label} passing result from run {origin} ({LANE} lane)")
+}
+
 pub(super) fn declared(loaded: &fastgate_config::Loaded, target: &str) -> bool {
     loaded
         .project
@@ -28,7 +39,17 @@ pub(crate) fn ambient_environment() -> impl Iterator<Item = (std::ffi::OsString,
 fn environment_with_guarded_temp(
     guarded_temp: bool,
 ) -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
-    std::env::vars_os().filter(move |(name, _)| {
+    keyed_environment(std::env::vars_os(), guarded_temp)
+}
+
+/// The variables of `vars` that key a pass. A lease's own variables are left out, but its slot
+/// list stays. Under a guarded temporary folder, which `guarded_temp` says, the queue launcher gives
+/// each job its own `TMPDIR` and `FG_TEMP_CONTROL`, so those are left out too.
+pub(crate) fn keyed_environment(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    guarded_temp: bool,
+) -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
+    vars.filter(move |(name, _)| {
         let name = name.to_str();
         // A lease with no named slots leaves an inherited slot value visible to the child.
         !name.is_some_and(|name| {

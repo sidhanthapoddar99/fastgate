@@ -1,0 +1,378 @@
+//! The narrow recorder's question log: every path call of a closed launch's process tree, in the
+//! order the calls ended, with where each started, what it asked and its exact outcome.
+
+mod cwd;
+mod decode;
+mod output;
+mod procfs;
+mod rules;
+mod socket;
+mod start;
+mod table;
+pub(super) use decode::record;
+
+use super::Parsed;
+use crate::Unkeyable;
+use std::{
+    collections::BTreeSet,
+    ops::Bound,
+    path::{Path, PathBuf},
+};
+
+/// The questions one traced command asked of the file tree. A log exists only for a trace that
+/// ended complete: every process exited, every call returned and every line was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionLog {
+    root: PathBuf,
+    cwd: PathBuf,
+    questions: Vec<Question>,
+    outputs: Vec<Question>,
+    unmarked_groups: usize,
+}
+
+impl QuestionLog {
+    /// A log made from its parts, for a reader that replays or tests a log it did not record.
+    /// The parts are kept as given, so a log made this way proves nothing about a closed launch:
+    /// only [`crate::Trace::finish_narrow`] and a narrow recorder's evidence give a recorded one.
+    pub fn from_parts(
+        root: PathBuf,
+        cwd: PathBuf,
+        questions: Vec<Question>,
+        outputs: Vec<Question>,
+        unmarked_groups: usize,
+    ) -> Self {
+        Self {
+            root,
+            cwd,
+            questions,
+            outputs,
+            unmarked_groups,
+        }
+    }
+
+    /// The checkout the trace was started for.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The working directory the first process started in.
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// Every question, in call order. The questions of one call share its order and follow its
+    /// argument order, such as a rename's old name before its new one.
+    pub fn questions(&self) -> &[Question] {
+        &self.questions
+    }
+
+    /// The opens that made a new file exclusively, with `O_CREAT` and `O_EXCL` or with
+    /// `O_TMPFILE`, before the run asked anything about its name. Each made the run's own output,
+    /// so it is not a question. Their orders are counted with the questions', so a later question
+    /// about an output can be told apart from one asked before it was made. The directories above
+    /// an output are not questions either.
+    pub fn outputs(&self) -> &[Question] {
+        &self.outputs
+    }
+
+    /// How many fanotify groups the tree made. A group reports nothing until it is marked, and a
+    /// mark refuses the log, so each of these stayed silent.
+    pub fn unmarked_groups(&self) -> usize {
+        self.unmarked_groups
+    }
+}
+
+/// One path that one call named. A call that named two paths, such as `rename`, gives two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// The call's place in the log, counted from 0 in the order the calls returned.
+    pub order: u64,
+    pub pid: u32,
+    /// The system call, as strace names it.
+    pub call: &'static str,
+    pub act: Act,
+    /// Where `path` starts.
+    pub base: Base,
+    /// The path exactly as the process passed it. Empty when the call named its descriptor
+    /// itself, as `fchdir`, `getdents` and an `AT_EMPTY_PATH` call do. A path through a traced
+    /// process's own `/proc` link is given as where the link leads: `root` as `/` and `cwd` as
+    /// that process's working directory, each with the rest of the path, and `exe` or `fd/<n>`
+    /// as the kernel's name for the descriptor the open returned.
+    pub path: PathBuf,
+    /// Whether the kernel follows a link in the last component.
+    pub follow: Follow,
+    /// The call's flags as strace printed them, joined by `|`: the open flags of an open, the
+    /// `AT_` flags of a call that takes them, or empty.
+    pub flags: String,
+    pub outcome: Outcome,
+    /// strace's name for the descriptor a successful open returned. `None` for a call that
+    /// returns no descriptor, or a failed one.
+    pub kernel: Option<Kernel>,
+}
+
+impl Question {
+    /// Whether the call's flags include `name`, such as `O_CREAT` or `AT_EMPTY_PATH`.
+    pub fn flag(&self, name: &str) -> bool {
+        self.flags.split('|').any(|flag| flag == name)
+    }
+}
+
+/// What a call did with the object its path names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Act {
+    /// Opened it: `open`, `openat`, `openat2` or `creat`. The flags say for what.
+    Open,
+    /// Read its metadata or checked access to it: the stat and access families.
+    Stat,
+    /// Read its target as a link: `readlink` and `readlinkat`.
+    ReadLink,
+    /// Read its extended attributes: `getxattr`, `listxattr` and their link forms.
+    Attributes,
+    /// Read its file system's figures: `statfs`.
+    FileSystem,
+    /// Executed it: `execve` and `execveat`.
+    Exec,
+    /// Made it the working directory: `chdir` and `fchdir`.
+    Chdir,
+    /// Read its entries through a descriptor: `getdents` and `getdents64`.
+    List,
+    /// Changed it or its name: creating, removing, renaming, linking, truncating, allocating,
+    /// cloning into it, or changing its mode, owner, times or attributes.
+    Change,
+}
+
+/// Where a call's path starts, as it was when the call ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Base {
+    /// The path is absolute, so it starts at `/` whatever the call's directory.
+    Root,
+    /// The calling process's working directory. For an `*at` call given `AT_FDCWD` it is the
+    /// kernel's name that strace printed. For a call with no directory argument it is the log's
+    /// own record, which follows `chdir` and `fchdir` from the first process's working
+    /// directory, so it may hold links and `..` that the kernel resolved at the change.
+    Cwd(PathBuf),
+    /// A directory descriptor, by the kernel's name for it when the call was printed. A call that
+    /// names its descriptor itself has this base and an empty path.
+    Descriptor(PathBuf),
+}
+
+impl Base {
+    /// The absolute directory the path starts from.
+    pub fn directory(&self) -> &Path {
+        match self {
+            Self::Root => Path::new("/"),
+            Self::Cwd(path) | Self::Descriptor(path) => path,
+        }
+    }
+}
+
+/// Whether the kernel follows a link in a call's last component. Links in earlier components are
+/// always followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Follow {
+    Follow,
+    NoFollow,
+}
+
+/// How a call returned.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Outcome {
+    Ok,
+    /// Failed with this error, by its name, such as `ENOENT` or `ENOTDIR`.
+    Error(String),
+}
+
+impl Outcome {
+    /// Reads strace's return text. `None` for a result strace could not give, such as `?`.
+    pub(crate) fn parse(result: &str) -> Option<Self> {
+        if let Some(error) = result.strip_prefix("-1 ") {
+            let name = error.split_once(' ').map_or(error, |(name, _)| name);
+            let valid = name.len() > 1
+                && name.starts_with('E')
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+            return valid.then(|| Self::Error(name.to_owned()));
+        }
+        (!result.is_empty() && !result.starts_with(['-', '?'])).then_some(Self::Ok)
+    }
+
+    pub fn is_ok(&self) -> bool {
+        matches!(self, Self::Ok)
+    }
+
+    /// The error's name, when the call failed.
+    pub fn errno(&self) -> Option<&str> {
+        match self {
+            Self::Ok => None,
+            Self::Error(name) => Some(name),
+        }
+    }
+}
+
+/// strace's name for an open descriptor.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kernel {
+    /// The object's path. A real name may end in ` (deleted)`.
+    Path(PathBuf),
+    /// A file that had no name left when strace printed it: an `O_TMPFILE` file, or one removed
+    /// while open. The path is its last name.
+    Deleted(PathBuf),
+    /// An object with no path, such as a pipe, a socket or an anonymous inode, as strace names it.
+    Object(String),
+}
+
+impl Kernel {
+    /// The object's path, for a named one.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Path(path) => Some(path),
+            Self::Deleted(_) | Self::Object(_) => None,
+        }
+    }
+}
+
+/// The log while the stream is read. Each question carries the stream position of the line that
+/// ended its call until the log is finished.
+pub(super) struct Asked {
+    root: PathBuf,
+    cwd: PathBuf,
+    questions: Vec<Question>,
+    outputs: Vec<Question>,
+    /// Every path a question named, as spelled and by the kernel's name, with `.` removed.
+    named: BTreeSet<PathBuf>,
+    /// Files and directories the run made new, which hold only what it wrote.
+    owned: BTreeSet<PathBuf>,
+    /// What an owned directory holds that the run did not make: a name a rename or a link filled
+    /// from elsewhere.
+    foreign: BTreeSet<PathBuf>,
+    /// The socket addresses the tree bound.
+    bound: BTreeSet<socket::Address>,
+    groups: usize,
+    clock: cwd::Clock,
+    /// The directories the unit's tools keep their own work in, by real path.
+    scratch: Vec<PathBuf>,
+}
+
+impl Asked {
+    pub(super) fn new(root: PathBuf, cwd: PathBuf, scratch: Vec<PathBuf>) -> Self {
+        Self {
+            root,
+            cwd,
+            questions: Vec::new(),
+            outputs: Vec::new(),
+            named: BTreeSet::new(),
+            owned: BTreeSet::new(),
+            foreign: BTreeSet::new(),
+            bound: BTreeSet::new(),
+            groups: 0,
+            clock: cwd::Clock::default(),
+            scratch,
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.questions.len() + self.outputs.len()
+    }
+
+    fn push(&mut self, question: Question) {
+        self.named.insert(target(&question));
+        if let Some(Kernel::Path(path)) = &question.kernel {
+            self.named.insert(normal(path));
+        }
+        self.questions.push(question);
+    }
+
+    /// Whether a question so far named `path` or a path under it, whose lookup crossed it.
+    fn named(&self, path: &Path) -> bool {
+        self.named
+            .range::<Path, _>((Bound::Included(path), Bound::Unbounded))
+            .next()
+            .is_some_and(|named| named.starts_with(path))
+    }
+
+    /// Orders the questions by the line that ended each call. A child's first calls can be read
+    /// after its parent's `clone` returns although they ended before it, and a call that a
+    /// later line resumed ended at that line.
+    fn finish(mut self) -> QuestionLog {
+        self.questions.sort_by_key(|question| question.order);
+        self.outputs.sort_by_key(|question| question.order);
+        let mut lines: Vec<u64> = self
+            .questions
+            .iter()
+            .chain(&self.outputs)
+            .map(|question| question.order)
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        for question in self.questions.iter_mut().chain(&mut self.outputs) {
+            question.order = lines.partition_point(|&line| line < question.order) as u64;
+        }
+        QuestionLog {
+            root: self.root,
+            cwd: self.cwd,
+            questions: self.questions,
+            outputs: self.outputs,
+            unmarked_groups: self.groups,
+        }
+    }
+}
+
+/// The absolute path a question names, with `.` removed. `..` stays, because only the tree can
+/// say where it leads.
+fn target(question: &Question) -> PathBuf {
+    normal(&question.base.directory().join(&question.path))
+}
+
+fn normal(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+/// Whether `path` holds no `..`, so a prefix of it names a directory it is under.
+fn plain(path: &Path) -> bool {
+    !path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+}
+
+impl Parsed {
+    /// The private trace proves that the initial exec failed and its process exited before it
+    /// opened a payload image. An incomplete or undecodable trace cannot make that claim.
+    pub(crate) fn only_failed_exec(&self, exit: Option<i32>) -> bool {
+        self.gap.is_none()
+            && self.faults.is_empty()
+            && self.matches_exit(exit)
+            && self.questions.as_ref().is_some_and(|asked| {
+                asked.outputs.is_empty()
+                    && matches!(asked.questions.as_slice(), [question]
+                        if question.act == Act::Exec && question.outcome.errno().is_some())
+            })
+    }
+
+    /// The finished log of a narrow trace whose first process exited with `exit`, or the first
+    /// reason it cannot give one.
+    pub(crate) fn into_questions(self, exit: Option<i32>) -> Result<QuestionLog, Unkeyable> {
+        if let Some(gap) = self.gap {
+            return Err(Unkeyable::UnsupportedOperation(gap));
+        }
+        if !self.matches_exit(exit) {
+            return Err(Unkeyable::IncompleteTrace);
+        }
+        if let Some(why) = self.faults.into_iter().next() {
+            return Err(why);
+        }
+        self.questions
+            .map(Asked::finish)
+            .ok_or(Unkeyable::IncompleteTrace)
+    }
+
+    /// The finished log of a narrow trace, whatever its faults, for a recorder that keeps them
+    /// beside it.
+    pub(crate) fn take_questions(&mut self) -> Option<QuestionLog> {
+        self.questions.take().map(Asked::finish)
+    }
+
+    pub(crate) fn narrow(&self) -> bool {
+        self.questions.is_some()
+    }
+}

@@ -1,0 +1,176 @@
+//! One question log from the logs of a unit's children, which run one after another.
+
+use fastgate_observe::{Question, QuestionLog};
+use std::collections::BTreeSet;
+
+/// Joins the complete logs of children that ran in this order into one log. Each child's orders
+/// are moved above every order of the children before it, so the joined orders keep the order
+/// the calls returned in, and an output a child made stays before a later child's question about
+/// it. Every log must be for the same checkout and start in the same directory, because a joined
+/// log has one of each; otherwise the reason is returned. Each part came from a closed launch's
+/// narrow trace, so the joined log is a recorded one.
+pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<QuestionLog, String> {
+    let mut logs = logs.into_iter();
+    let first = logs
+        .next()
+        .ok_or_else(|| "a unit with no recorded child has no log".to_owned())?;
+    let (root, cwd) = (first.root().to_owned(), first.cwd().to_owned());
+    let mut joined = Joined::default();
+    for log in std::iter::once(first).chain(logs) {
+        if log.root() != root || log.cwd() != cwd {
+            return Err("the children of one unit started in different directories".into());
+        }
+        joined.add(&log)?;
+    }
+    Ok(QuestionLog::from_parts(
+        root,
+        cwd,
+        joined.questions,
+        joined.outputs,
+        joined.groups,
+    ))
+}
+
+#[derive(Default)]
+struct Joined {
+    questions: Vec<Question>,
+    outputs: Vec<Question>,
+    groups: usize,
+    pids: BTreeSet<u32>,
+    /// The first order the next child's calls may take.
+    offset: u64,
+}
+
+impl Joined {
+    fn add(&mut self, log: &QuestionLog) -> Result<(), String> {
+        let pids: BTreeSet<_> = log
+            .questions()
+            .iter()
+            .chain(log.outputs())
+            .map(|question| question.pid)
+            .collect();
+        if let Some(pid) = pids.intersection(&self.pids).next() {
+            return Err(format!("separate child launches reused PID {pid}"));
+        }
+        self.pids.extend(pids);
+        let overflow = || "a unit's joined log has more calls than it can number".to_owned();
+        let mut next = self.offset;
+        for (from, to) in [
+            (log.questions(), &mut self.questions),
+            (log.outputs(), &mut self.outputs),
+        ] {
+            for question in from {
+                let mut question = question.clone();
+                question.order = question
+                    .order
+                    .checked_add(self.offset)
+                    .ok_or_else(overflow)?;
+                next = next.max(question.order.checked_add(1).ok_or_else(overflow)?);
+                to.push(question);
+            }
+        }
+        self.offset = next;
+        self.groups = self
+            .groups
+            .checked_add(log.unmarked_groups())
+            .ok_or_else(overflow)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_observe::{Act, Base, Follow, Outcome};
+    use std::path::{Path, PathBuf};
+
+    fn open(order: u64, pid: u32, path: &str) -> Question {
+        Question {
+            order,
+            pid,
+            call: "openat",
+            act: Act::Open,
+            base: Base::Cwd("/p/app".into()),
+            path: path.into(),
+            follow: Follow::Follow,
+            flags: "O_RDONLY".into(),
+            outcome: Outcome::Ok,
+            kernel: None,
+        }
+    }
+
+    fn log(
+        cwd: &str,
+        questions: Vec<Question>,
+        outputs: Vec<Question>,
+        groups: usize,
+    ) -> QuestionLog {
+        QuestionLog::from_parts("/p".into(), cwd.into(), questions, outputs, groups)
+    }
+
+    #[test]
+    fn a_later_childs_calls_are_numbered_after_every_earlier_call() {
+        let preflight = log(
+            "/p/app",
+            vec![open(0, 7, "a.cfg"), open(2, 7, "b.cfg")],
+            vec![open(1, 8, "made")],
+            1,
+        );
+        let check = log(
+            "/p/app",
+            vec![open(0, 9, "made"), open(1, 9, "b.ts")],
+            Vec::new(),
+            2,
+        );
+        let joined = logs([preflight, check]).expect("one log");
+        let orders: Vec<_> = joined
+            .questions()
+            .iter()
+            .map(|question| (question.order, question.path.clone()))
+            .collect();
+        let path = PathBuf::from;
+        assert_eq!(
+            orders,
+            [
+                (0, path("a.cfg")),
+                (2, path("b.cfg")),
+                (3, path("made")),
+                (4, path("b.ts"))
+            ]
+        );
+        assert_eq!(
+            joined.outputs()[0].order,
+            1,
+            "the output stays before the question about it"
+        );
+        assert_eq!(joined.unmarked_groups(), 3);
+        assert_eq!(
+            (joined.root(), joined.cwd()),
+            (Path::new("/p"), Path::new("/p/app"))
+        );
+    }
+
+    #[test]
+    fn children_in_different_directories_or_none_give_no_log() {
+        let one = log("/p/app", vec![open(0, 7, "a")], Vec::new(), 0);
+        let other = log("/p/web", vec![open(0, 8, "a")], Vec::new(), 0);
+        assert!(logs([one, other]).is_err());
+        assert!(logs([]).is_err());
+    }
+
+    #[test]
+    fn an_empty_child_takes_no_order() {
+        let empty = log("/p/app", Vec::new(), Vec::new(), 0);
+        let check = log("/p/app", vec![open(0, 7, "b.ts")], Vec::new(), 0);
+        let joined = logs([empty, check]).expect("one log");
+        assert_eq!(joined.questions()[0].order, 0);
+    }
+
+    #[test]
+    fn a_pid_seen_in_two_separate_launches_gives_no_joined_log() {
+        let one = log("/p/app", vec![open(0, 7, "a")], Vec::new(), 0);
+        let other = log("/p/app", Vec::new(), vec![open(0, 7, "b")], 0);
+        let error = logs([one, other]).expect_err("PID reuse is ambiguous");
+        assert!(error.contains("PID 7"), "{error}");
+    }
+}

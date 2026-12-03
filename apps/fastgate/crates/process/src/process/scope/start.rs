@@ -107,8 +107,10 @@ close_inherited || exit 125
 [[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 125
 "#;
 
+/// What the startup shell does before the workload: which variables it carries, and which
+/// descriptors the workload starts with.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Environment<'a> {
+pub(in crate::process) struct Environment<'a> {
     pub isolated: bool,
     pub removed: &'a [&'a str],
     pub descriptors: Descriptors,
@@ -116,10 +118,13 @@ pub(super) struct Environment<'a> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) enum Descriptors {
+pub(in crate::process) enum Descriptors {
+    /// Every descriptor fastgate's launcher leaves open across exec reaches the workload.
     #[default]
     Inherit,
+    /// The closed launch: `/dev/null` on stdin, pipes on stdout and stderr, nothing else.
     NullInput,
+    /// Pipes on all three standard descriptors, and nothing else.
     Pipes,
 }
 
@@ -289,6 +294,46 @@ printf err >&2"#,
         assert_eq!(out.stdout, b"out");
         assert_eq!(out.stderr, b"err");
         assert_eq!(std::fs::read(marker).expect("guard marker"), b"ready");
+    }
+
+    #[test]
+    fn the_recorded_prefix_that_issues_a_token_closes_an_inherited_pipe() {
+        let folder = tempfile::tempdir().expect("temp");
+        let marker = folder.path().join("start");
+        let closed = super::super::start_recorded_prefix(None, &marker, &[], false)
+            .expect("recorded startup prefix");
+        let super::super::ClosedPrefix { argv, launch: _ } = closed;
+        let mut child = Command::new("/bin/bash")
+            .args([
+                "-p",
+                "-c",
+                r#"exec 9< <(printf outside); exec "$@""#,
+                "fixture",
+            ])
+            .args(&argv)
+            .args([
+                "/bin/bash",
+                "-p",
+                "-c",
+                r#"[[ ! -L /proc/$BASHPID/fd/9 && /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 1
+[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 2
+printf closed"#,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the recorded prefix");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"start\n")
+            .expect("acknowledge the startup shell");
+        let out = child.wait_with_output().expect("reap the startup shell");
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"closed");
+        assert_eq!(std::fs::read(marker).expect("startup marker"), b"ready");
     }
 
     #[test]

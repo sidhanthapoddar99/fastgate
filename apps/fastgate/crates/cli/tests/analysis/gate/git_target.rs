@@ -35,7 +35,7 @@ impl Slotted {
         let root = sample.dir.path();
         for (file, from, to) in [
             ("app/ruff", "../.git/ruff.calls", "/dev/null"),
-            ("app/tsc", "\"$top/.git/tsc.versions\"", "/dev/null"),
+            ("app/tsc", "\"$controls/tsc.$2\"", "/dev/null"),
             ("app/tsc", "\"$top/.git/tsc.checks\"", "/dev/null"),
         ] {
             let text = fs::read_to_string(root.join(file)).unwrap();

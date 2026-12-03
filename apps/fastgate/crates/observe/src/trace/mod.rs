@@ -4,20 +4,22 @@ mod calls;
 mod early;
 mod fields;
 mod launch;
+mod question;
 mod start;
+mod stream;
 mod writes;
+pub use question::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
+#[cfg(test)]
+pub(crate) use stream::read;
+pub(crate) use stream::{TRACE_LIMIT, decode, decode_narrow};
 pub use writes::WriteEvidence;
 
 use crate::{InputKind, Presence, Unkeyable};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    io::{self, BufRead},
     path::{Path, PathBuf},
 };
-
-const LINE_LIMIT: usize = 64 * 1024;
-pub(crate) const TRACE_LIMIT: usize = 128 * 1024 * 1024;
-const PATH_LIMIT: usize = 100_000;
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Access {
@@ -51,7 +53,13 @@ pub(crate) struct Parsed {
     boundary: Option<(PathBuf, PathBuf)>,
     protected: bool,
     pub(super) ordinary: Option<crate::ordinary::Observing>,
-    pub(crate) ordinary_gap: Option<String>,
+    questions: Option<question::Asked>,
+    /// The first event a cache reading, ordinary or narrow, could not use, for its refusal.
+    pub(crate) gap: Option<String>,
+    /// The stream position of the line being read, which orders the narrow log.
+    at: usize,
+    /// The private stream reached EOF without yielding a byte.
+    pub(super) empty_stream: bool,
     start: start::Start,
 }
 
@@ -85,6 +93,12 @@ impl PeerGroups {
 
     fn retire(&mut self, pid: u32) {
         self.0.remove(&pid);
+    }
+
+    /// The group `pid` shares with, named by its first member, which keeps the name after it
+    /// retires.
+    fn group(&self, pid: u32) -> Option<u32> {
+        self.0.get(&pid).copied()
     }
 }
 
@@ -150,18 +164,38 @@ impl Parsed {
         self.primary_exit == Some(exit)
     }
 
-    /// The trace proves the command's own program never started, so its exit is not a result.
-    pub fn never_executed(&self) -> bool {
-        self.start
-            .never_executed(self.primary, self.primary_exit.is_some())
+    /// The audited or ordinary command's own program never started.
+    pub(super) fn never_executed(&self, exit: Option<i32>) -> bool {
+        exit.is_some_and(|code| code != 0)
+            && (self.empty_stream
+                || (self.matches_exit(exit)
+                    && !self.faults.contains(&Unkeyable::IncompleteTrace)
+                    && self.spawned.is_empty()
+                    && self.start.failed()))
     }
 
     fn incomplete(&mut self) {
         self.faults.insert(Unkeyable::IncompleteTrace);
     }
 
+    /// Marks the trace incomplete and keeps `reason` when no earlier gap explains it.
+    fn incomplete_because(&mut self, reason: &str) {
+        self.incomplete();
+        self.gap.get_or_insert_with(|| reason.into());
+    }
+
+    /// Whether events of a process are held until its parent's `clone` names it, so it starts
+    /// with its parent's working directory and is known to belong to the traced tree.
+    fn follows_children(&self) -> bool {
+        self.writes.is_some() || self.ordinary.is_some() || self.questions.is_some()
+    }
+
+    /// Whether a refusal names the event the reading could not use.
+    fn explains_gaps(&self) -> bool {
+        self.ordinary.is_some() || self.questions.is_some()
+    }
+
     fn line(&mut self, line: &str, position: usize, root: &Path) -> Option<()> {
-        self.start.line();
         if self.writes.is_some()
             && line
                 .rsplit_once(" = ")
@@ -172,15 +206,14 @@ impl Parsed {
         let (pid, text) = line.split_once(' ')?;
         let pid: u32 = pid.parse().ok()?;
         let text = text.trim_start();
-        if (self.writes.is_some() || self.ordinary.is_some())
-            && self.primary.is_some()
-            && !self.known_pid(pid)
-        {
+        if self.follows_children() && self.primary.is_some() && !self.known_pid(pid) {
             self.early.hold(pid, position, text);
             return Some(());
         }
+        self.at = position;
         self.event_with_reason(pid, text, root)?;
-        while let Some((pid, text)) = self.early.next() {
+        while let Some((position, pid, text)) = self.early.next() {
+            self.at = position;
             if self.event_with_reason(pid, &text, root).is_none() {
                 self.incomplete();
             }
@@ -190,7 +223,7 @@ impl Parsed {
 
     fn event_with_reason(&mut self, pid: u32, text: &str, root: &Path) -> Option<()> {
         let result = self.event(pid, text, root);
-        if result.is_none() && self.ordinary.is_some() && self.ordinary_gap.is_none() {
+        if result.is_none() && self.explains_gaps() && self.gap.is_none() {
             let call = text
                 .strip_prefix("<... ")
                 .and_then(|text| text.split_once(' '))
@@ -203,7 +236,7 @@ impl Parsed {
                             .bytes()
                             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
                 });
-            self.ordinary_gap = Some(call.map_or_else(
+            self.gap = Some(call.map_or_else(
                 || "a strace process event".into(),
                 |call| format!("the strace event for {call}"),
             ));
@@ -294,10 +327,17 @@ impl Parsed {
             for member in self.shared_cwd.peers(parent) {
                 self.cwd.remove(&member);
             }
-        } else if !self.exited.contains(&child)
-            && let Some(path) = self.cwd.get(&parent).cloned()
-        {
-            self.cwd.entry(child).or_insert(path);
+        } else {
+            // The narrow log moves every sharer's working directory together, and refuses a
+            // relative call that a sharer's change could race.
+            if self.questions.is_some() && sharing.cwd {
+                self.shared_cwd.join(parent, child);
+            }
+            if !self.exited.contains(&child)
+                && let Some(path) = self.cwd.get(&parent).cloned()
+            {
+                self.cwd.entry(child).or_insert(path);
+            }
         }
         self.early.claim(child);
         Some(())
@@ -309,66 +349,81 @@ impl Parsed {
 
     fn call(&mut self, pid: u32, text: &str) -> Option<()> {
         let mut sharing = self.sharing(pid);
-        if let Some(head) = text.strip_suffix("<unfinished ...>") {
-            let pending = Pending {
-                head: head.to_owned(),
-                sharing,
-            };
-            if self.pending.insert(pid, pending).is_some() {
-                return None;
-            }
+        let Some(text) = self.complete(pid, text, &mut sharing)? else {
             return Some(());
-        }
-        let joined;
-        let text = if let Some(resume) = text.strip_prefix("<... ") {
-            let (name, tail) = resume.split_once(" resumed>")?;
-            let head = self.pending.remove(&pid)?;
-            if head.head.split_once('(')?.0 != name {
-                return None;
-            }
-            // A peer that exits while this syscall is in flight could still
-            // have changed its cwd or fd table during the kernel lookup.
-            sharing.cwd |= head.sharing.cwd;
-            sharing.files |= head.sharing.files;
-            joined = head.head + tail;
-            &joined
-        } else {
-            text
         };
         let (call, result) = text.rsplit_once(" = ")?;
         let result = result.trim();
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
+        let args = fields::split(args)?;
         if self.primary == Some(pid) {
             self.start.root_call(name, result);
         }
-        let args = fields::split(args)?;
         let entering = self.boundary.is_some();
         if entering && !self.enter_payload(pid, name, &args, result)? {
             return Some(());
         }
-        if self.protected
-            && ["-1 EACCES ", "-1 EPERM ", "-1 EROFS "]
-                .into_iter()
-                .any(|errno| result.starts_with(errno))
-        {
-            self.faults.insert(Unkeyable::SandboxDenied);
-        }
-        if self.protected
-            && (launch::observed_sandbox(name, &args)
-                || !entering && matches!(name, "execve" | "execveat"))
-        {
-            self.faults.insert(Unkeyable::ObservedSandbox);
-        }
-        if self.protected
-            && matches!(name, "write" | "writev" | "fcntl" | "fcntl64")
-            && launch::ordinary_output(name, &args)
-        {
+        if self.protected && self.sandboxed(name, &args, result, entering) {
             return Some(());
         }
         if self.writes.is_some() {
             return writes::record(self, pid, name, &args, result, sharing);
         }
+        if self.questions.is_some() {
+            return question::record(self, pid, name, &args, result);
+        }
         calls::record(self, pid, name, &args, result)
+    }
+
+    /// The whole line of a call, joining a resumed call to its head. `None` inside while the call
+    /// is still in flight, and `None` outside when the halves do not match.
+    fn complete<'a>(
+        &mut self,
+        pid: u32,
+        text: &'a str,
+        sharing: &mut Sharing,
+    ) -> Option<Option<Cow<'a, str>>> {
+        if let Some(head) = text.strip_suffix("<unfinished ...>") {
+            let pending = Pending {
+                head: head.to_owned(),
+                sharing: *sharing,
+            };
+            if self.pending.insert(pid, pending).is_some() {
+                return None;
+            }
+            return Some(None);
+        }
+        let Some(resume) = text.strip_prefix("<... ") else {
+            return Some(Some(Cow::Borrowed(text)));
+        };
+        let (name, tail) = resume.split_once(" resumed>")?;
+        let head = self.pending.remove(&pid)?;
+        if head.head.split_once('(')?.0 != name {
+            return None;
+        }
+        // A peer that exits while this syscall is in flight could still
+        // have changed its cwd or fd table during the kernel lookup.
+        sharing.cwd |= head.sharing.cwd;
+        sharing.files |= head.sharing.files;
+        Some(Some(Cow::Owned(head.head + tail)))
+    }
+
+    /// Records what a protected payload's call says about its sandbox, and whether the call only
+    /// wrote the payload's own output, which asks nothing of the file tree.
+    fn sandboxed(&mut self, name: &str, args: &[&str], result: &str, entering: bool) -> bool {
+        if ["-1 EACCES ", "-1 EPERM ", "-1 EROFS "]
+            .into_iter()
+            .any(|errno| result.starts_with(errno))
+        {
+            self.faults.insert(Unkeyable::SandboxDenied);
+        }
+        if launch::observed_sandbox(name, args)
+            || !entering && matches!(name, "execve" | "execveat")
+        {
+            self.faults.insert(Unkeyable::ObservedSandbox);
+        }
+        matches!(name, "write" | "writev" | "fcntl" | "fcntl64")
+            && launch::ordinary_output(name, args)
     }
 
     fn enter_payload(&mut self, pid: u32, name: &str, args: &[&str], result: &str) -> Option<bool> {
@@ -395,104 +450,6 @@ impl Parsed {
         }
         self.boundary = None;
         Some(true)
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn read(source: impl BufRead, root: &Path, scratch: Option<PathBuf>) -> Parsed {
-    decode(source, root, scratch, None, false, None)
-}
-
-pub(crate) fn decode(
-    mut source: impl BufRead,
-    root: &Path,
-    scratch: Option<PathBuf>,
-    boundary: Option<(PathBuf, PathBuf)>,
-    record_writes: bool,
-    ordinary: Option<crate::ordinary::Observing>,
-) -> Parsed {
-    let mut parsed = Parsed {
-        scratch,
-        ordinary,
-        protected: boundary.is_some(),
-        boundary,
-        writes: record_writes.then(WriteEvidence::default),
-        ..Parsed::default()
-    };
-    let read_failed = consume(&mut source, root, &mut parsed).is_err();
-    if !read_failed {
-        parsed.start.read_to_end();
-    }
-    if read_failed
-        || parsed.primary_exit.is_none()
-        || parsed.boundary.is_some()
-        || !parsed.live.is_empty()
-        || !parsed.pending.is_empty()
-        || !parsed.early.is_empty()
-        || !parsed.spawned.is_subset(&parsed.exited)
-        || ((record_writes || parsed.ordinary.is_some())
-            && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
-    {
-        parsed.incomplete();
-        if parsed.ordinary.is_some() && parsed.ordinary_gap.is_none() {
-            let reason = if read_failed {
-                "the trace stream"
-            } else if !parsed.early.is_empty() {
-                "a child whose creation event was missing"
-            } else if !parsed.pending.is_empty() {
-                "a syscall without a matching return"
-            } else {
-                "a process whose exit status was missing"
-            };
-            parsed.ordinary_gap = Some(reason.into());
-        }
-    }
-    // Keep draining even on overflow so recording does not stop the workload.
-    if io::copy(&mut source, &mut io::sink()).is_err() {
-        parsed.incomplete();
-    }
-    parsed
-}
-
-fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::Result<()> {
-    let mut total = 0;
-    let mut line = Vec::new();
-    loop {
-        let available = source.fill_buf()?;
-        if available.is_empty() {
-            if !line.is_empty() {
-                parsed.incomplete();
-            }
-            return Ok(());
-        }
-        let newline = available.iter().position(|&b| b == b'\n');
-        let count = newline.map_or(available.len(), |i| i + 1);
-        total += count;
-        if total > TRACE_LIMIT || line.len() + count > LINE_LIMIT {
-            parsed.incomplete();
-            return Ok(());
-        }
-        line.extend_from_slice(&available[..count]);
-        source.consume(count);
-        if newline.is_some() {
-            if std::str::from_utf8(&line[..line.len() - 1])
-                .ok()
-                .and_then(|text| parsed.line(text, total, root))
-                .is_none()
-            {
-                parsed.incomplete();
-            }
-            if parsed.accesses.len() > PATH_LIMIT
-                || parsed
-                    .writes
-                    .as_ref()
-                    .is_some_and(|writes| writes.paths.len() > PATH_LIMIT)
-            {
-                parsed.incomplete();
-                return Ok(());
-            }
-            line.clear();
-        }
     }
 }
 
