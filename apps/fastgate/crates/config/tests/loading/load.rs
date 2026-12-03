@@ -628,3 +628,20 @@ fn a_typescript_project_file_is_typed_config_for_the_unit() {
     assert_eq!(check.unit.project_file.as_deref(), Some("ts/strict.json"));
     assert!(config.runs.is_empty());
 }
+
+#[test]
+fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
+    // That mode skips the lint rules, so the unit's count of checked files proves no lint ran.
+    for arg in ["--type-check-only", "--Type-Check-Only"] {
+        let text = format!(
+            "[target.web-lint]\nrung = \"lint\"\nrunner = \"oxlint\"\npaths = [\"src/**\"]\nversion = \"1.95.0\"\nargs = [\"{arg}\"]\n"
+        );
+        let errors = errors(&[("fastgate.toml", &text)]);
+        let fault = errors
+            .iter()
+            .find(|d| d.code.id == "FG9008")
+            .unwrap_or_else(|| panic!("{arg}: {errors:#?}"));
+        assert!(fault.cause.contains("web-lint"), "{}", fault.cause);
+        assert!(fault.cause.contains("--type-check-only"), "{}", fault.cause);
+    }
+}

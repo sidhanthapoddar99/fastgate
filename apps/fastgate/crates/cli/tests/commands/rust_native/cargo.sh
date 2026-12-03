@@ -38,7 +38,9 @@ case "$1" in
     if ! grep -q 'no-package' src/lib.rs; then
       output="$CARGO_TARGET_DIR/libfixture-fixture.rmeta"
       : > "$output"
-      printf '%s: src/lib.rs src/child.rs\n' "$output" > "$CARGO_TARGET_DIR/fixture-fixture.d"
+      # A `// fixture-deps:` line names the other files rustc would read, as modules or as text.
+      extra=$(sed -n 's|^// fixture-deps: ||p' src/lib.rs | tr '\n' ' ')
+      printf '%s: src/lib.rs src/child.rs %s\n' "$output" "$extra" > "$CARGO_TARGET_DIR/fixture-fixture.d"
       printf '{"reason":"compiler-artifact","package_id":"fixture","target":{"src_path":"%s/src/lib.rs","kind":["lib"]},"filenames":["%s"]}\n' "$PWD" "$output"
       if [ -f build.rs ]; then
         build_script="$CARGO_TARGET_DIR/build_script_build"

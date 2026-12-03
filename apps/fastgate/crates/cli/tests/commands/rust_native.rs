@@ -46,6 +46,7 @@ const CARGO: &str = include_str!("rust_native/cargo.sh");
 const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
 mod follow_ups;
+mod modules;
 
 fn project() -> Sample {
     let sample = Sample::new();
