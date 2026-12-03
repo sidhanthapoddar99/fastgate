@@ -239,22 +239,19 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
     for guard in guards() {
         let pid_file = s.dir.path().join(format!("born-{guard}"));
         let path = s.dir.path().join("born.toml");
-        // Eight loops each start a sleeper every few milliseconds, so some are born while the
-        // signal's kills are under way.
-        let script = format!(
-            "for i in 1 2 3 4 5 6 7 8; do (while :; do sleep 300 </dev/null >/dev/null 2>&1 & echo $! >> {}; sleep 0.002; done) & done; wait",
-            pid_file.display()
-        );
+        let script = serde_json::to_string(&racing_sleepers(&pid_file)).expect("quote the script");
         let text = format!(
-            "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
+            "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"10m\"\n"
         );
         std::fs::write(&path, text).expect("write");
         let mut child = s
             .command()
-            .args(["run", "--config", path.to_str().expect("UTF-8")])
+            .args(["run", "--json", "--config", path.to_str().expect("UTF-8")])
             .env("FASTGATE_GUARD", guard)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            // The live sleepers alone can use more than 512 MiB.
+            .env(common::LIGHT_JOBS.0, "1024")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("starts");
         let started = s.await_admission(&mut child);
@@ -267,7 +264,7 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
             .args(["-INT", &child.id().to_string()])
             .status()
             .expect("kill runs");
-        let status = child.wait().expect("waits");
+        let out = child.wait_with_output().expect("waits");
         assert!(
             ready,
             "guard {guard}: insufficient producer PIDs after admission"
@@ -280,7 +277,13 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
             .collect();
         let survivors: Vec<i32> = pids.iter().copied().filter(|p| alive(*p)).collect();
         survivors.iter().for_each(|p| tidy(*p));
-        assert_eq!(status.code(), Some(130), "guard {guard}");
+        assert_eq!(
+            out.status.code(),
+            Some(130),
+            "guard {guard}: {}\n{}",
+            common::stdout(&out),
+            common::stderr(&out)
+        );
         assert!(
             survivors.is_empty(),
             "guard {guard}: {} of {} sleepers outlived the stop",
@@ -288,6 +291,29 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
             pids.len()
         );
     }
+}
+
+/// Keep replacing sleepers through shutdown while bounding the number that can accumulate.
+fn racing_sleepers(pid_file: &std::path::Path) -> String {
+    let path = pid_file.display();
+    format!(
+        r#"for i in 1 2 3 4 5 6 7 8; do (
+    set --
+    while :; do
+        sleep 300 </dev/null >/dev/null 2>&1 &
+        pid=$!
+        printf '%s\n' "$pid" >> "{path}"
+        if [ "$#" -eq 32 ]; then
+            kill "$1" 2>/dev/null || :
+            wait "$1" 2>/dev/null || :
+            shift
+        fi
+        set -- "$@" "$pid"
+        sleep 0.002
+    done
+) & done
+wait"#
+    )
 }
 
 #[test]
