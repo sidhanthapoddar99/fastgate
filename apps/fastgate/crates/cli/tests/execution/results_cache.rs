@@ -5,6 +5,7 @@ use std::path::Path;
 mod locations;
 mod redaction;
 mod retries;
+mod session_environment;
 
 #[test]
 fn delta_runs_targets_without_observed_evidence_and_keeps_the_explanation() {

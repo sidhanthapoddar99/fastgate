@@ -10,7 +10,6 @@ use crate::frame::usage_error::quote;
 use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, cache, record};
-use crate::selection;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -23,6 +22,7 @@ mod gate;
 mod machine;
 pub(super) use gate::{gate_request, gate_tests};
 pub(crate) mod ordinary_cache;
+pub(crate) mod session_environment;
 pub(crate) mod warm;
 use fastgate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -255,8 +255,20 @@ fn case_args() -> Vec<Arg> {
     ]
 }
 
+pub(crate) type Prepared = (Guard, Loaded);
+
+pub(crate) fn prepare(m: &ArgMatches) -> Result<Prepared, Failure> {
+    let guard = Guard::from_env()?;
+    Ok((guard, session_environment::load(m)?))
+}
+
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    execute(ctx, m, false)
+    let prepared = ctx
+        .run_config
+        .expect("the frame prepared the run")
+        .as_ref()
+        .map_err(|failure| Failure(failure.0.clone()))?;
+    execute(ctx, m, false, prepared)
 }
 
 pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -270,17 +282,16 @@ pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         )
         .into());
     }
-    execute(ctx, m, true)
+    execute(ctx, m, true, &prepare(m)?)
 }
 
 fn result_reuse(m: &ArgMatches, audit: bool, guard: &Guard) -> bool {
     !audit && matches!(guard, Guard::Required) && cache::bypass(m).is_none()
 }
 
-fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
-    let guard = Guard::from_env()?;
-    let loaded = selection::load(m)?;
-    let mut picked = runview::pick(&loaded, m)?;
+fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
+    let guard = *guard;
+    let mut picked = runview::pick(loaded, m)?;
     let prepare_audit = audit && m.get_flag("prepare");
     let cache_args = (!audit).then_some(m);
     let target_job = ctx
@@ -328,7 +339,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     } else {
         m.get_one::<usize>("max-output").copied().unwrap_or(30)
     };
-    let (home, project) = runview::home_and_project(&loaded)?;
+    let (home, project) = runview::home_and_project(loaded)?;
     let nothing = runview::nothing_to_run(&picked);
     let automatic = !audit && ctx.run_worker.is_none() && nothing.is_none();
     let activity = super::cache::Activity::start(&home, &project, automatic)?;
@@ -339,7 +350,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     prepare_stream(
         ctx,
         Stream {
-            loaded: &loaded,
+            loaded,
             home: &home,
             project: &project,
             run_id: &run_id,
@@ -359,7 +370,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 if let Some(job) = target_job {
                     let input = job.input().map_err(machine::output_fault)?;
                     lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
-                    crate::frame::worker::Recipe::new(&loaded, &queue.limits)
+                    crate::frame::worker::Recipe::new(loaded, &queue.limits)
                         .verify_report()
                         .map_err(|_| {
                             Diagnostic::error(
@@ -374,7 +385,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 let checkout = machine::verify_scope(
                     &queue,
                     &lease,
-                    &loaded,
+                    loaded,
                     &project,
                     &picked.targets,
                     target_job.is_some(),
@@ -383,8 +394,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                     run_id = lease.run().to_string();
                 }
                 let outputs = target_job.map_or_else(
-                    || disks::selection(&loaded, &picked.targets),
-                    |job| disks::job(&loaded, job),
+                    || disks::selection(loaded, &picked.targets),
+                    |job| disks::job(loaded, job),
                 )?;
                 queue.disk_paths.extend(outputs);
                 Some(machine::Reserved::new(
@@ -400,7 +411,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         || picked
                             .targets
                             .iter()
-                            .any(|target| ordinary_cache::declared(&loaded, target)));
+                            .any(|target| ordinary_cache::declared(loaded, target)));
                 let verify_warm = warm::requested(m, guard, audit);
                 let (_checkout, exclusive) =
                     ordinary_cache::checkout(&loaded.root, reuse || verify_warm.is_some())?;
@@ -410,7 +421,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                     .unwrap_or_default();
                 let commit = head_of(&loaded.root);
                 let work = machine::Work {
-                    loaded: &loaded,
+                    loaded,
                     project: &project,
                     picked: &picked,
                     filter: filter.as_ref(),
@@ -465,7 +476,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
             machine.register_scratch(scratch.path())?;
             let run = Started {
-                loaded: &loaded,
+                loaded,
                 home: &home,
                 project: &project,
                 run_id: &run_id,
@@ -492,7 +503,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         (None, None) => return Err(machine::unleased()),
     };
     if !scratch_warnings.is_empty() {
-        mask_scratch_warnings(&mut scratch_warnings, &loaded, filter.as_ref());
+        mask_scratch_warnings(&mut scratch_warnings, loaded, filter.as_ref());
     }
     diags.extend(scratch_warnings);
     diags.extend(report.diagnostics.iter().cloned());
@@ -504,7 +515,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     );
     if audit && !prepare_audit {
         return Ok(super::audit::finish(
-            &loaded,
+            loaded,
             &home,
             &project,
             commit,

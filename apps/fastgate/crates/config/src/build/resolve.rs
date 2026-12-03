@@ -25,6 +25,7 @@ pub struct Config {
     pub project_id: Option<String>,
     pub deterministic_apart_from_traced_inputs: bool,
     pub result_cache_clock_ttl: Option<Duration>,
+    pub strip_session_env: Vec<String>,
     /// Explicit environment names on strict targets, used by command result caching.
     pub strict_target_environments: BTreeMap<String, Vec<String>>,
     /// `defaults.tier`.
@@ -108,9 +109,16 @@ pub fn resolve(
     }
     let mut runs = BTreeMap::new();
     let mut checks = BTreeMap::new();
+    let strip_session_env: Vec<_> = file
+        .cache
+        .strip_session_env
+        .iter()
+        .map(|name| name.value.clone())
+        .collect();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
+        check_audit_env(name, target, &strip_session_env, &mut faults);
         model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
@@ -150,6 +158,7 @@ pub fn resolve(
             .as_ref()
             .is_some_and(|declared| declared.value),
         result_cache_clock_ttl,
+        strip_session_env,
         strict_target_environments: file
             .target
             .iter()
@@ -172,6 +181,29 @@ pub fn resolve(
         steps,
         external: paths.external,
     })
+}
+
+fn check_audit_env(
+    name: &str,
+    target: &Sourced<TargetDef>,
+    strip_session_env: &[String],
+    faults: &mut Vec<Diagnostic>,
+) {
+    for (index, variable) in target.value.audit.environment.iter().flatten().enumerate() {
+        if crate::session_environment::strips(variable.as_str().as_ref(), strip_session_env)
+            && !target.value.env.contains_key(variable)
+        {
+            let why = format!(
+                "`{variable}` is removed from the inherited environment. Supply it in the target's `env` or remove it from `audit.environment`."
+            );
+            let key = format!("target.{name}.audit.environment[{index}]");
+            faults.push(
+                target
+                    .source
+                    .place(Diagnostic::error(&codes::config::BAD_VALUE, why), &key),
+            );
+        }
+    }
 }
 
 /// The steps targets share, by name, with every `needs` checked against them.

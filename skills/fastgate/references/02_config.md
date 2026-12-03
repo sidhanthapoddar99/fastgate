@@ -153,6 +153,8 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[share]` | the most of the machine this project's runs may hold at once, across its worktrees | `06_queue-and-status.md` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
-| `[cache]` | directory exclusions for the declared-inputs walk | `04_cache.md` |
+| `[cache]` | directory exclusions for the declared-inputs walk and `strip-session-env` | `04_cache.md` |
 | `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
+
+`fastgate run`, `fastgate gate`, `fastgate audit`, `fastgate lint` and `fastgate typecheck` remove known inherited terminal and shell session variables before starting workloads or looking up cached passes. Add exact names with `[cache]` `strip-session-env = ["PROJECT_SESSION_ID"]`. The default list of additional names is empty. Values set in a target or prepare step's `env` still reach that workload and count toward its key. If an audit names a stripped variable in `target.<name>.audit.environment`, the target must set its value explicitly. `PATH`, `HOME`, `CTL_MERGE` and names starting with `FASTGATE_`, `FG_`, `GIT_`, `LD_` or `XDG_` are reserved. `fastgate check` reports inherited names without values.

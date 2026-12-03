@@ -11,7 +11,6 @@ pub(super) use gate::borrowed;
 use super::load_args::load_args;
 use super::run::warm::{self, mypy};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
-use crate::selection;
 use clap::{Arg, ArgMatches, Command};
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
@@ -298,7 +297,7 @@ fn load_pick(
     reference: &str,
     base: &mut Option<String>,
 ) -> Result<(Loaded, Repo, pick::Pick), Failure> {
-    let loaded = selection::load(m)?;
+    let loaded = super::run::session_environment::load(m)?;
     let repo = Repo::open(&loaded.root)?;
     let (changed, inventory) =
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;

@@ -193,6 +193,31 @@ fn records(out: &std::process::Output) -> Vec<Value> {
 }
 
 #[test]
+fn stripping_a_terminal_identity_keeps_one_complete_event_stream() {
+    let sample = Sample::new();
+    let mut config = String::from("[target.t]\nrunner = 'command'\ncommand = ['true']\n");
+    for index in 0..128 {
+        config.push_str(&format!("\n[group.fixture-{index}]\nselects = ['t']\n"));
+    }
+    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    let out = sample.run_env(
+        &["run", "t", "--events"],
+        &[("HC_TERMINAL_ID", "fixture-terminal"), LIGHT_JOBS],
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let events = records(&out);
+    let report = verify_stream(&sample, &events);
+    assert_eq!(report["verdict"]["state"], "green");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["event"] == "start")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn the_summary_reuses_the_single_json_verdict_and_keeps_usage_distinct() {
     let sample = Sample::new();
     let (plain, out) = sample.json(&["run", "t"]);

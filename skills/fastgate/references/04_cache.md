@@ -30,7 +30,11 @@ A lookup matches a stored pass only when all of these are equal:
 - the fastgate program itself, so any upgrade or rebuild starts with no passes;
 - the target's name and its settings in `fastgate.toml`;
 - the project's path inside the repository;
-- the environment: every inherited variable except a few that fastgate drops, plus the target's `env`. A variable that differs between two shells, such as `OLDPWD` or a terminal's session ID, makes a miss. The checkout's own path is replaced by a placeholder first, so the checkout's location does not matter.
+- the effective environment, including `PATH`, unknown inherited variables and explicit target or preparation step `env` values. The key replaces the checkout path with a placeholder so moving the checkout alone does not change it.
+
+`fastgate run`, `fastgate gate`, standalone `fastgate lint` and `fastgate typecheck`, and `fastgate audit` (including `--prepare`) remove inherited session variables before launch. Examples include terminal IDs, `OLDPWD`, `SHLVL`, `INVOCATION_ID` and mise's interactive shell state. A shell may set its own depth after launch. Changes to these inherited values alone no longer cause a miss.
+
+Add exact inherited names with `cache.strip-session-env`. Explicit values set in a target or prepare step's `env` still reach that workload and enter its key. An audit can name a stripped variable in `target.<name>.audit.environment` only if the target sets it explicitly. `fastgate check` reports inherited names without values and counts non-shell names that can still affect the key.
 
 The branch and the commit are not in the key. Two commits with the same inputs share one pass.
 

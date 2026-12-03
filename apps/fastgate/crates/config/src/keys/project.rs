@@ -90,7 +90,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "step",
 ];
 
-/// `[cache]`: which Git-ignored files a declared input walk skips.
+/// `[cache]`: settings for input walks and the inherited run environment.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CacheSection {
@@ -107,6 +107,10 @@ pub struct CacheSection {
     #[serde(default)]
     #[schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}}))]
     pub exclude: Vec<Sourced<String>>,
+    /// Additional exact inherited environment names to remove before launching workloads.
+    #[serde(default)]
+    #[schemars(schema_with = "crate::session_environment::schema")]
+    pub strip_session_env: Vec<Sourced<String>>,
 }
 
 impl Default for CacheSection {
@@ -116,6 +120,7 @@ impl Default for CacheSection {
             include_ignored: Vec::new(),
             default_excludes: default_excludes(),
             exclude: Vec::new(),
+            strip_session_env: Vec::new(),
         }
     }
 }

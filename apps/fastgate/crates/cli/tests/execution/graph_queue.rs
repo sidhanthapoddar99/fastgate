@@ -1084,6 +1084,31 @@ command = ["true"]
 }
 
 #[test]
+#[ignore = "requires Linux Landlock, a guarded strace and local queue disk"]
+fn prepare_audit_removes_the_same_inherited_session_state_as_run() {
+    let sample = common::Sample::on_disk();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    single_prepare(
+        &sample,
+        r#"
+test -z "${HC_TERMINAL_ID+x}" || { echo inherited-terminal; exit 1; }
+test -z "${INVOCATION_ID+x}" || { echo inherited-or-generated-invocation; exit 1; }
+"#,
+    );
+    let mut command = sample.command();
+    command
+        .env("HC_TERMINAL_ID", "fixture-terminal")
+        .env("INVOCATION_ID", "fixture-invocation");
+    let (proof, exit) = run_stage(
+        &mut command,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(exit, 0, "{proof}");
+}
+
+#[test]
 #[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
 fn an_outside_write_through_a_cwd_alias_is_denied_by_the_mount() {
     let sample = common::Sample::on_disk();

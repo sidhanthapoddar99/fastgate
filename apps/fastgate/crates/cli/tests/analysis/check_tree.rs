@@ -28,9 +28,11 @@ command = ["vitest", "run", "--retry=0"]
     );
     let (doc, out) = s.json(&["check"]);
     assert_eq!(code(&out), 0, "{doc:#}");
-    let hints = doc["hints"].as_array().unwrap();
+    let hints: Vec<_> = hint_text(&doc)
+        .filter(|hint| hint.contains("enables retries"))
+        .collect();
     assert_eq!(hints.len(), 1, "{doc:#}");
-    let hint = hints[0].as_str().unwrap();
+    let hint = hints[0];
     assert!(
         hint.contains("`enabled`") && hint.contains("`--reruns`"),
         "{hint}"
@@ -44,6 +46,30 @@ fn codes(doc: &serde_json::Value) -> Vec<String> {
         .iter()
         .map(|d| d["code"].as_str().expect("a code").to_owned())
         .collect()
+}
+
+fn hint_text(doc: &serde_json::Value) -> impl Iterator<Item = &str> {
+    doc["hints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hint| hint.as_str().unwrap())
+}
+
+#[test]
+fn check_counts_unprintable_environment_names_without_disclosing_values() {
+    let sample = with_config(TARGET);
+    let (doc, out) = sample.json_env(
+        &["check"],
+        &[("FIXTURE-NONIDENTIFIER", "fixture-private-value")],
+    );
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(
+        hint_text(&doc).any(|hint| hint.contains("names are not shell identifiers")),
+        "{doc}"
+    );
+    assert!(!doc.to_string().contains("FIXTURE-NONIDENTIFIER"));
+    assert!(!doc.to_string().contains("fixture-private-value"));
 }
 
 #[test]
@@ -166,9 +192,11 @@ fn check_suggests_consolidating_tracked_integration_binaries() {
 
     let (doc, out) = sample.json(&["check"]);
     assert_eq!(code(&out), 0, "{doc:#}");
-    let hints = doc["hints"].as_array().unwrap();
+    let hints: Vec<_> = hint_text(&doc)
+        .filter(|hint| hint.contains("tracked integration-test binaries"))
+        .collect();
     assert_eq!(hints.len(), 1, "{doc:#}");
-    let hint = hints[0].as_str().unwrap();
+    let hint = hints[0];
     assert!(
         hint.starts_with("many (many/Cargo.toml) has 2 tracked"),
         "{hint}"
@@ -182,7 +210,9 @@ fn check_suggests_consolidating_tracked_integration_binaries() {
     let text = String::from_utf8(rendered.stdout).unwrap();
     assert_eq!(
         text.lines()
-            .filter(|line| line.starts_with("hint: "))
+            .filter(|line| {
+                line.starts_with("hint: ") && line.contains("tracked integration-test binaries")
+            })
             .collect::<Vec<_>>(),
         [format!("hint: {hint}")]
     );
