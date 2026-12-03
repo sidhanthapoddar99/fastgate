@@ -1,6 +1,7 @@
 //! `fastgate queue`: what runs and what waits on the machine, across every project; why a run
 //! waits; holds, releases and cancels; and `exec`, which runs a command under a lease.
 
+pub(super) mod capture;
 mod docs;
 mod exec;
 pub(crate) mod output_view;
@@ -74,10 +75,7 @@ fn run_arg(required: bool, help: &'static str) -> Arg {
 fn steer_command(name: &'static str, about: &'static str) -> Command {
     Command::new(name)
         .about(about)
-        .arg(run_arg(
-            false,
-            "The run's ID, as `fastgate queue` lists it",
-        ))
+        .arg(run_arg(false, "The run's ID, as `fastgate queue` lists it"))
         .arg(
             Arg::new("project")
                 .long("project")

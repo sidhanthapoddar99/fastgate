@@ -307,7 +307,14 @@ impl Work<'_, '_> {
         if outcome.exit_code(true) != 0 {
             return Ok(outcome);
         }
-        check_hook::run(outcome, &current, self.lease, self.mode, self.inputs.base())
+        check_hook::run(
+            outcome,
+            &current,
+            self.lease,
+            self.mode,
+            self.inputs.base(),
+            &self.queue.store.output_path(self.lease.run()),
+        )
     }
 
     fn native(&self, kind: Kind, bypass: Option<&'static str>) -> Result<Outcome, Failure> {

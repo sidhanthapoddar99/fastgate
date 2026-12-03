@@ -5,6 +5,7 @@ use crate::frame::{
     emit::{self, Printed},
     spec::{Failure, Outcome},
 };
+use crate::runview::verdict;
 use fastgate_diag::{Diagnostic, render};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -109,6 +110,10 @@ impl Row {
         if name == "run" && status == Status::Failed {
             test_failure(&details, &mut text);
         }
+        if let Some(path) = details["hook_log"].as_str() {
+            use std::fmt::Write;
+            let _ = writeln!(text, "  gate-check log: {}", verdict::single_line(path));
+        }
         text.extend(
             details["diagnostics"]
                 .as_array()
@@ -130,7 +135,7 @@ impl Row {
 }
 
 fn test_failure(details: &Value, text: &mut String) {
-    use crate::runview::{failures, verdict};
+    use crate::runview::failures;
     use std::fmt::Write as _;
 
     if let Some(failure) = failures::first_reported(details) {

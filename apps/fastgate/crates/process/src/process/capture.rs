@@ -98,6 +98,11 @@ enum Gate<'a> {
     Compiler(Compiler<'a>),
 }
 
+enum CaptureOutput {
+    Bounded(ByteBudget),
+    Redirected([Stdio; 2]),
+}
+
 impl<'a> Gate<'a> {
     fn check(self) -> Option<WorkCheck<'a>> {
         match self {
@@ -198,9 +203,29 @@ impl Session {
             isolated,
             input,
             limit,
-            bytes.into(),
+            CaptureOutput::Bounded(bytes.into()),
             Gate::Standard(check),
         )
+    }
+
+    /// Run under the same guarded deadline and retirement protocol, with output
+    /// going to sinks the caller drains independently.
+    pub fn run_redirected(
+        &self,
+        command: &Command,
+        limit: Duration,
+        streams: [Stdio; 2],
+        check: WorkCheck<'_>,
+    ) -> Result<Option<i32>, Failed> {
+        self.run_with_gate(
+            command,
+            false,
+            Vec::new(),
+            limit,
+            CaptureOutput::Redirected(streams),
+            Gate::Standard(Some(check)),
+        )
+        .map(|output| output.code)
     }
 
     pub fn run_compiler(
@@ -217,7 +242,7 @@ impl Session {
             false,
             Vec::new(),
             limit,
-            bytes,
+            CaptureOutput::Bounded(bytes),
             Gate::Compiler(Compiler {
                 check,
                 cpu,
@@ -232,10 +257,10 @@ impl Session {
         isolated: bool,
         input: Vec<u8>,
         limit: Duration,
-        bytes: ByteBudget,
+        output: CaptureOutput,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, isolated, input, limit, bytes, gate);
+        let run = || self.run_owned(command, isolated, input, limit, output, gate);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -249,7 +274,7 @@ impl Session {
         isolated: bool,
         input: Vec<u8>,
         limit: Duration,
-        bytes: ByteBudget,
+        output: CaptureOutput,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
         let limits = drain::Limits {
@@ -262,6 +287,13 @@ impl Session {
         let marker = self.scratch.path().join(format!("ready-{index}"));
         let checker_arg = gate.compiler().map(|compiler| compiler.checker_arg);
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated, checker_arg)?;
+        let (bytes, redirected) = match output {
+            CaptureOutput::Bounded(bytes) => (bytes, false),
+            CaptureOutput::Redirected([out, err]) => {
+                command.stdout(out).stderr(err);
+                (ByteBudget::new(0), true)
+            }
+        };
         let started = Instant::now();
         let deadline = started + limit;
         let (mut child, staged) =
@@ -288,6 +320,13 @@ impl Session {
                 let _ = tree::kill_all();
             }
             observed
+        })
+        .map(|mut seen| {
+            if redirected {
+                // The caller owns and settles the output streams.
+                seen.captured = [Some(Vec::new()), Some(Vec::new())];
+            }
+            seen
         });
         self.finish(captured, slice, &marker, writer, limit, retired)
     }

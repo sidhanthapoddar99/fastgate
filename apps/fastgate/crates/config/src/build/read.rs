@@ -30,6 +30,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         external: each_in_table(top, "external", sink),
         share: section(top, "share", sink),
         gate_check: section(top, "gate-check", sink),
+        gate_coverage_exempt: each_in_array(top, "gate-coverage-exempt", sink),
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),
         target: each_in_table(top, "target", sink),

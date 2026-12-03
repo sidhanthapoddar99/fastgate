@@ -152,7 +152,8 @@ fn planned(
             kind.name()
         )));
     }
-    let tool = loaded.config.checks[&unit.name].unit.tool;
+    let check = &loaded.config.checks[&unit.name].unit;
+    let tool = check.tool;
     let full = kind.whole_unit()
         || tool == fastgate_lint::Tool::Clippy
         || outside
@@ -168,8 +169,10 @@ fn planned(
                 tool != fastgate_lint::Tool::Rustfmt
                     || r.path.as_ref().is_some_and(|path| global.contains(path))
             }
-            Why::Reads { .. }
-            | Why::Owner { .. }
+            Why::Reads { .. } => r.path.as_deref().is_some_and(|path| {
+                !fastgate_lint::inputs::within_operands(check, path).unwrap_or(false)
+            }),
+            Why::Owner { .. }
             | Why::Selects { .. }
             | Why::Follows { .. }
             | Why::CargoGraph { .. } => false,

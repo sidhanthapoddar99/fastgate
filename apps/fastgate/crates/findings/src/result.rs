@@ -31,6 +31,8 @@ pub struct UnitResult {
     checked: usize,
     pub millis: u64,
     #[serde(skip)]
+    covered_paths: BTreeSet<String>,
+    #[serde(skip)]
     problems: Vec<Diagnostic>,
 }
 
@@ -62,6 +64,7 @@ impl UnitResult {
             files: 0,
             checked: 0,
             millis: 0,
+            covered_paths: BTreeSet::new(),
             problems: Vec::new(),
         }
     }
@@ -94,6 +97,12 @@ impl UnitResult {
 
     pub fn checked(&self) -> usize {
         self.checked
+    }
+
+    /// The source paths this invocation proved it checked. Older stored passes
+    /// carry counts only and do not supply this evidence.
+    pub fn covered_paths(&self) -> &BTreeSet<String> {
+        &self.covered_paths
     }
 
     pub fn problems(&self) -> &[Diagnostic] {
@@ -131,7 +140,7 @@ pub struct Evidence {
     unit: UnitResult,
     expected: BTreeSet<String>,
     answered: BTreeSet<String>,
-    checked: usize,
+    checked: BTreeSet<String>,
     findings: Vec<Finding>,
     problems: Vec<Diagnostic>,
     kind: EvidenceKind,
@@ -196,7 +205,7 @@ impl Evidence {
             unit,
             expected: paths.iter().cloned().collect(),
             answered: BTreeSet::new(),
-            checked: 0,
+            checked: BTreeSet::new(),
             findings: Vec::new(),
             problems: Vec::new(),
             kind,
@@ -279,7 +288,7 @@ impl Evidence {
             return Err("a finding names a file outside the verified inputs");
         }
         self.answered.extend(files.iter().cloned());
-        self.checked += checked.len();
+        self.checked.extend(checked.iter().cloned());
         self.findings.extend(findings);
         Ok(())
     }
@@ -292,11 +301,12 @@ impl Evidence {
         let mut unit = self.unit;
         unit.status = Status::NotRun;
         unit.files = if self.kind == EvidenceKind::TestScan {
-            self.checked
+            self.checked.len()
         } else {
             self.expected.len()
         };
-        unit.checked = self.checked;
+        unit.checked = self.checked.len();
+        unit.covered_paths = self.checked;
         unit.findings = self.findings;
         unit.problems.extend(self.problems);
         unit.findings.sort_by(|a, b| {
@@ -311,7 +321,7 @@ impl Evidence {
                 "the report did not account for all supplied files",
             ));
         }
-        if self.kind == EvidenceKind::NativeSources && self.checked == 0 {
+        if self.kind == EvidenceKind::NativeSources && unit.checked == 0 {
             return unit.not_run(Diagnostic::error(
                 &lint::NO_FILES,
                 "the tool checked no file",

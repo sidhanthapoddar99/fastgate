@@ -3,12 +3,23 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 mod admission;
+mod coverage;
 mod follow_ups;
 mod lanes;
 mod prepared;
 mod review;
 
 const CONFIG: &str = r#"
+[[gate-coverage-exempt]]
+paths = ["app/*.ts"]
+rungs = ["lint"]
+reason = "This fixture exercises lint with Ruff."
+
+[[gate-coverage-exempt]]
+paths = ["app/*.py"]
+rungs = ["typecheck"]
+reason = "This fixture exercises typechecking with TypeScript."
+
 [share]
 memory = "1GiB"
 cpu = "2"

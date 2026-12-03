@@ -156,6 +156,14 @@ The reports did not fit, so fastgate cannot give a complete verdict. Run smaller
     next: Some("fastgate lint --help"),
 };
 
+pub const UNCOVERED_SOURCE: Code = Code {
+    id: "FG9016",
+    exit: ExitClass::CouldNotRun,
+    title: "changed source was not covered by a native gate check",
+    explain: "The gate requires verified coverage of changed source. Select a unit that checks the file, or declare a reasoned gate-coverage-exempt entry when the project intentionally omits that check.",
+    next: Some("fastgate check"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -171,4 +179,5 @@ pub const ALL: &[&Code] = &[
     &INPUT_CHANGED,
     &NO_CHECK_CONFIG,
     &REPORT_LIMIT,
+    &UNCOVERED_SOURCE,
 ];

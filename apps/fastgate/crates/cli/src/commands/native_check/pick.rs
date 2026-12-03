@@ -29,6 +29,7 @@ pub(in crate::commands) struct Pick {
     pub configuration: BTreeSet<String>,
     outside: Vec<String>,
     pub(super) units: Vec<UnitPick>,
+    pub(super) gate_sources: Vec<String>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -118,6 +119,7 @@ pub(in crate::commands) fn pick(
         configuration: configs.watched,
         outside: changed.outside.clone(),
         units,
+        gate_sources: Vec::new(),
     })
 }
 
@@ -162,6 +164,7 @@ pub(in crate::commands) fn full(
         configuration: watched_configs(loaded),
         outside: Vec::new(),
         units,
+        gate_sources: Vec::new(),
     })
 }
 
@@ -180,6 +183,14 @@ pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Res
 }
 
 impl Pick {
+    pub(in crate::commands) fn require_gate_coverage(
+        mut self,
+        loaded: &Loaded,
+    ) -> Result<Self, Failure> {
+        self.gate_sources = super::coverage::required(self.kind, loaded, &self.paths, &self.files)?;
+        Ok(self)
+    }
+
     pub(in crate::commands) fn no_work(&self, loaded: &Loaded) -> bool {
         self.units.is_empty()
             || (self.paths.is_empty()

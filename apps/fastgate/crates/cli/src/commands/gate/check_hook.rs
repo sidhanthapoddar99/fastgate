@@ -4,7 +4,10 @@ use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_process::process::{capture::Session, owned::WorkPhase};
 use fastgate_queue::Lease;
+use std::path::Path;
 use std::process::Command;
+
+mod log;
 
 pub(super) fn run(
     outcome: Outcome,
@@ -12,6 +15,7 @@ pub(super) fn run(
     lease: &Lease,
     mode: &Mode<'_>,
     base: Option<&str>,
+    path: &Path,
 ) -> Result<Outcome, Failure> {
     let Some(hook) = &loaded.project.gate_check else {
         return Ok(outcome);
@@ -33,17 +37,30 @@ pub(super) fn run(
     let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
         check(phase == WorkPhase::Preflight, deadline, allow)
     };
-    let output = session
-        .run_checked(
-            &command,
-            false,
-            Vec::new(),
-            fastgate_config::DEFAULT_TIMEOUT,
-            256 * 1024,
-            Some(&work_check),
-        )
-        .map_err(|_| fault("gate-check could not start or reach a settled result"))?;
-    match output.code {
+    let (capture, streams) = log::start(path, &hook.value)?;
+    let code = session.run_redirected(
+        &command,
+        fastgate_config::DEFAULT_TIMEOUT,
+        streams,
+        &work_check,
+    );
+    let errors = crate::commands::queue::capture::finish_all(vec![capture]);
+    let outcome = outcome.field("hook_log", path);
+    if !errors.is_empty() || code.is_err() {
+        let reason = match code {
+            Err(error) => format!("{error:?}"),
+            Ok(_) => errors[0].to_string(),
+        };
+        let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+        return Ok(outcome.diagnostic(
+            Diagnostic::error(
+                &codes::queue::COMMAND_NOT_RUN,
+                "gate-check could not reach a settled result with complete output",
+            )
+            .note(redactor.apply(&reason)),
+        ));
+    }
+    match code.expect("checked for a capture error") {
         Some(0) => Ok(outcome),
         Some(130) => Ok(outcome.exit(Exit::Interrupted)),
         code => {
@@ -57,12 +74,10 @@ pub(super) fn run(
                     "gate-check could not run to a verdict",
                 ),
             };
-            let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
-            let summary: String = redactor.apply(&output.stderr).chars().take(4000).collect();
-            let diagnostic = if summary.is_empty() {
-                diagnostic
-            } else {
-                diagnostic.note(summary)
+            let diagnostic = match log::excerpt(path) {
+                Ok(summary) if !summary.is_empty() => diagnostic.note(summary),
+                Ok(_) => diagnostic,
+                Err(_) => diagnostic.note("the saved log excerpt could not be read"),
             };
             Ok(outcome.diagnostic(diagnostic))
         }

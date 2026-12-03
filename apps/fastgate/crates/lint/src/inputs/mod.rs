@@ -20,6 +20,7 @@ pub mod writes;
 use crate::tool::Discovery;
 use crate::unit::Unit;
 pub use baseline::typescript_source;
+pub use configs::javascript_typecheck;
 use fastgate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub use listed::listed;
@@ -208,6 +209,13 @@ pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths
 
 pub(crate) fn validate_paths(unit: &Unit) -> Result<(), String> {
     entries(unit, unit.tool.discovery()).map(drop)
+}
+
+/// Whether a path is inside the unit's declared operands before tool discovery.
+pub fn within_operands(unit: &Unit, path: &str) -> Result<bool, String> {
+    Ok(entries(unit, unit.tool.discovery())?
+        .iter()
+        .any(|entry| entry.matches(unit, path)))
 }
 
 fn entries(unit: &Unit, discovery: Discovery) -> Result<Vec<Entry>, String> {

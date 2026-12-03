@@ -48,6 +48,9 @@ pub struct ProjectFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub gate_check: Option<Sourced<Vec<String>>>,
+    /// Reasoned exceptions to native source coverage in changed and delta gates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gate_coverage_exempt: Vec<Sourced<GateCoverageExemption>>,
     /// Ownership rules, tried in order: a changed path takes the owner of the first rule whose
     /// `paths` match it and whose `except` does not. A path no rule matches runs every default
     /// target. Each target's `owns` adds a rule after all of these.
@@ -89,12 +92,59 @@ pub const PROJECT_KEYS: &[&str] = &[
     "external",
     "share",
     "gate-check",
+    "gate-coverage-exempt",
     "rule",
     "group",
     "target",
     "database",
     "step",
 ];
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct GateCoverageExemption {
+    /// Globs relative to the project root.
+    #[schemars(length(min = 1))]
+    pub paths: Vec<String>,
+    /// The gate rungs that may omit coverage for these paths.
+    #[schemars(length(min = 1))]
+    pub rungs: Vec<GateCoverageRung>,
+    /// Why these source files are intentionally outside the selected checks.
+    #[schemars(extend("pattern" = r"\S"))]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum GateCoverageRung {
+    Lint,
+    Typecheck,
+}
+
+impl GateCoverageExemption {
+    pub fn matcher(&self) -> Result<globset::GlobSet, String> {
+        if self.reason.trim().is_empty() {
+            return Err("give the coverage exemption a nonblank reason".into());
+        }
+        if self.paths.is_empty() || self.rungs.is_empty() {
+            return Err("the coverage exemption needs at least one path and rung".into());
+        }
+        let mut set = globset::GlobSetBuilder::new();
+        for path in &self.paths {
+            if path.is_empty() || path.starts_with('/') || path.split('/').any(|part| part == "..")
+            {
+                return Err("coverage exemption paths must be project-relative globs".into());
+            }
+            set.add(
+                globset::GlobBuilder::new(path)
+                    .literal_separator(true)
+                    .build()
+                    .map_err(|error| format!("invalid coverage exemption glob: {error}"))?,
+            );
+        }
+        set.build().map_err(|error| error.to_string())
+    }
+}
 
 /// `[cache]`: settings for input walks and the inherited run environment.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

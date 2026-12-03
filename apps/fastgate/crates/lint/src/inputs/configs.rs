@@ -40,6 +40,37 @@ fn names(tool: Tool) -> &'static [&'static str] {
     }
 }
 
+/// Find JS typechecking enabled by a declared unit or the nearest project config.
+pub fn javascript_typecheck<'a>(
+    root: &Path,
+    file: &str,
+    units: impl IntoIterator<Item = &'a Unit>,
+) -> Result<bool, String> {
+    let explicit = units.into_iter().filter_map(|unit| {
+        unit.project_file
+            .as_ref()
+            .map(|file| unit.cwd(root).join(file))
+    });
+    for config in explicit {
+        if chains::check_js(&config)?.unwrap_or(false) {
+            return Ok(true);
+        }
+    }
+    let source = root.join(file);
+    let Some(parent) = source.parent() else {
+        return Ok(false);
+    };
+    for dir in parent.ancestors().take_while(|dir| dir.starts_with(root)) {
+        for name in ["tsconfig.json", "jsconfig.json"] {
+            let path = dir.join(name);
+            if path.try_exists().map_err(|error| error.to_string())? {
+                return Ok(chains::check_js(&path)?.unwrap_or(false));
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The candidates for `unit` over `files`, project-root paths of the files it checks.
 pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<String>, String> {
     if unit.tool.rust() {

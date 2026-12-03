@@ -21,7 +21,20 @@ command receives `FASTGATE_GATE_MODE` and `FASTGATE_GATE_BASE`. The base is
 the resolved commit for `changed` or `delta` and is empty for `all`.
 Exit 0 passes, 3 reports that the check could not run, and other nonzero
 statuses fail the check (130 reports interruption). Each gate runs the hook
-fresh.
+fresh. The check rung names the full redacted log. On failure, its diagnostic
+shows the start and end of long output and counts the omitted bytes.
+
+Changed and delta gates require native lint and typecheck coverage for
+changed source that still exists. A file with no verified check makes the
+rung exit 3 and is named in the report. To exempt deliberately unchecked
+files, declare a project-relative glob, the affected rungs, and a reason:
+
+```toml
+[[gate-coverage-exempt]]
+paths = ["docs/examples/**/*.ts"]
+rungs = ["lint", "typecheck"]
+reason = "The documentation build checks these examples."
+```
 
 ## Languages and tools
 

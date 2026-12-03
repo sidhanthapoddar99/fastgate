@@ -98,6 +98,13 @@
       "description": "Optional command, run from the project root in the final gate rung after\nfastgate's own check. The command runs even when the diff selects no work.",
       "minItems": 1
     },
+    "gate-coverage-exempt": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GateCoverageExemption"
+      },
+      "description": "Reasoned exceptions to native source coverage in changed and delta gates."
+    },
     "rule": {
       "type": "array",
       "items": {
@@ -367,6 +374,40 @@
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         }
       }
+    },
+    "GateCoverageExemption": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs relative to the project root.",
+          "minItems": 1
+        },
+        "rungs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GateCoverageRung"
+          },
+          "description": "The gate rungs that may omit coverage for these paths.",
+          "minItems": 1
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why these source files are intentionally outside the selected checks.",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "GateCoverageRung": {
+      "type": "string",
+      "enum": [
+        "lint",
+        "typecheck"
+      ]
     },
     "RuleDef": {
       "type": "object",

@@ -4,8 +4,7 @@
 //! ask: a command may move its work out of the scope, so only runs fastgate starts itself teach
 //! the queue their peaks.
 
-#[path = "capture.rs"]
-mod capture;
+use super::capture;
 
 use super::open;
 use super::project::{Project, project};

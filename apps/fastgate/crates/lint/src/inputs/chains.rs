@@ -134,6 +134,39 @@ fn tsc(path: &Path, text: &str, missing: &mut Vec<PathBuf>) -> Result<Vec<PathBu
         .collect()
 }
 
+pub(super) fn check_js(path: &Path) -> Result<Option<bool>, String> {
+    effective_check_js(path, 0)
+}
+
+fn effective_check_js(path: &Path, depth: usize) -> Result<Option<bool>, String> {
+    use jsonc_parser::JsonValue;
+    if depth >= MAX_CHAIN {
+        return Err("the TypeScript config chain does not terminate".into());
+    }
+    let text = read(path)?.ok_or("the TypeScript config is missing")?;
+    let doc = jsonc_parser::parse_to_value(&text, &Default::default())
+        .map_err(|_| "invalid TypeScript config")?;
+    let Some(JsonValue::Object(doc)) = doc else {
+        return Err("invalid TypeScript config".into());
+    };
+    if let Some(value) = doc
+        .get_object("compilerOptions")
+        .and_then(|opts| opts.get("checkJs"))
+    {
+        return match value {
+            JsonValue::Boolean(value) => Ok(Some(*value)),
+            _ => Err("TypeScript checkJs must be a boolean".into()),
+        };
+    }
+    let parents = tsc(path, &text, &mut Vec::new())?;
+    for parent in parents.iter().rev() {
+        if let Some(value) = effective_check_js(parent, depth + 1)? {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
 fn typescript_path(
     config: &Path,
     name: &str,

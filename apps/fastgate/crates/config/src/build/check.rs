@@ -9,8 +9,8 @@ use super::values::{command_fault, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
-    CacheSection, Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef,
-    SelectionSection, ShareSection, StepDef, TargetDef,
+    CacheSection, Defaults, ExternalDef, GateCoverageExemption, GroupDef, PROJECT_KEYS,
+    ProjectSection, RuleDef, SelectionSection, ShareSection, StepDef, TargetDef,
 };
 use crate::tree::{Node, Value, join_index, join_key};
 use fastgate_diag::Diagnostic;
@@ -36,6 +36,17 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "gate-check" => {
                 if let Some(argv) = read::<Sourced<Vec<String>>>(node, name, &sink) {
                     faults.extend(command_fault(&argv));
+                }
+            }
+            "gate-coverage-exempt" => {
+                if let Some(exemptions) =
+                    read::<Vec<Sourced<GateCoverageExemption>>>(node, name, &sink)
+                {
+                    faults.extend(exemptions.iter().filter_map(|entry| {
+                        entry.value.matcher().err().map(|why| {
+                            entry.diagnostic(&fastgate_diag::codes::config::BAD_VALUE, why)
+                        })
+                    }));
                 }
             }
             "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),

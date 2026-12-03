@@ -97,6 +97,7 @@ impl Inputs {
         match &self.scope {
             Scope::Changed(changed, inventory) => {
                 pick::pick(kind, &self.loaded, &self.repo, changed, inventory, None)
+                    .and_then(|pick| pick.require_gate_coverage(&self.loaded))
             }
             Scope::All { tracked } => pick::full(kind, &self.loaded, &self.repo.files()?, tracked),
         }

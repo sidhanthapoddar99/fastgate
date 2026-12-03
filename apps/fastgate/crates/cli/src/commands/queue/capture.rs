@@ -16,13 +16,13 @@ pub(super) const INHERITED: &str = "_FASTGATE_REDACT_OUTPUT";
 
 const REDACTED: &[u8] = b"[redacted]";
 
-pub(super) struct Capture {
+pub(in crate::commands) struct Capture {
     done: Sender<()>,
     worker: std::thread::JoinHandle<io::Result<()>>,
 }
 
 impl Capture {
-    pub(super) fn start(
+    pub(in crate::commands) fn start(
         log: File,
         argv: &[OsString],
         duplicate: impl FnOnce(&UnixStream) -> io::Result<UnixStream>,
@@ -71,7 +71,7 @@ impl Capture {
 }
 
 /// Tell every filter to drain before joining any of them.
-pub(super) fn finish_all(captures: Vec<Capture>) -> Vec<io::Error> {
+pub(in crate::commands) fn finish_all(captures: Vec<Capture>) -> Vec<io::Error> {
     for capture in &captures {
         let _ = capture.done.send(());
     }
