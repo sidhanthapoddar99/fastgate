@@ -1,5 +1,5 @@
 use super::{prepare, run};
-use crate::common::{Sample, code};
+use crate::common::{Sample, code, warm::until_hit};
 use std::fs;
 
 #[test]
@@ -28,7 +28,7 @@ fn ignored_inputs_named_by_a_glob_invalidate_the_rust_result() {
     prepare(&fixture, "fastgate");
     append(
         root.join("fastgate.toml"),
-        "reads = [\"generated/*.txt\"]\n",
+        "reads = [\"generated/*.txt\"]\ninclude-ignored = [\"generated/*.txt\"]\n",
     );
     append(root.join(".gitignore"), "/generated/\n");
     fs::create_dir(root.join("generated")).unwrap();
@@ -57,7 +57,7 @@ fn a_cargo_home_setting_is_an_effective_rust_input() {
     prepare(&fixture, "nextest");
     let root = fixture.dir.path();
     let home = tempfile::tempdir().unwrap();
-    let settings = home.path().join("fastgate.toml");
+    let settings = home.path().join("config.toml");
     let env = [("CARGO_HOME", home.path().to_str().unwrap())];
     fs::write(
         root.join("src/lib.rs"),
@@ -147,11 +147,22 @@ pub(in crate::execution::results_cache) fn assert_hit_after_prime(
     fixture: &Sample,
     env: &[(&str, &str)],
 ) {
-    for decision in ["miss", "hit"] {
+    let check = || {
         let (doc, out) = run(fixture, "--cache", env);
-        assert_eq!(code(&out), 0, "{doc}");
-        assert_eq!(doc["cache"][0]["decision"], decision, "{doc}");
-    }
+        assert_eq!(
+            code(&out),
+            0,
+            "{doc}\n{}",
+            doc["targets"][0]["log"]
+                .as_str()
+                .and_then(|path| fs::read_to_string(path).ok())
+                .unwrap_or_default()
+        );
+        doc
+    };
+    let prime = check();
+    assert_eq!(prime["cache"][0]["decision"], "miss", "{prime}");
+    until_hit(1, check, |doc| doc["cache"][0]["decision"] == "hit");
 }
 
 pub(in crate::execution::results_cache) fn assert_failure(fixture: &Sample, env: &[(&str, &str)]) {

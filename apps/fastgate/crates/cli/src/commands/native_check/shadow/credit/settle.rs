@@ -291,10 +291,7 @@ fn outcome<'a>(
 fn describe(disposition: Disposition, partial: (&'static str, String)) -> (&'static str, String) {
     match disposition {
         Disposition::Pass(_) => ("pass-stored", "the fresh pass was credited".into()),
-        Disposition::ShapeOnly => (
-            "shape-only",
-            "some answers did not span the fresh run".into(),
-        ),
+        Disposition::ShapeOnly(why) => ("shape-only", why),
         Disposition::Refused(_) => (
             "refused",
             "the completed failure refused the recorded key".into(),

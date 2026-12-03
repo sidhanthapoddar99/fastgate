@@ -1,6 +1,7 @@
 mod uv;
 
 use super::{Sample, commit, decision, fs, git, invoke, run};
+use crate::common::warm::until_hit;
 
 const MYPY: &str = r#"
 if [ "$1" = "--version" ]; then echo 'mypy 2.4.1 (compiled: yes)'; exit 0; fi
@@ -71,9 +72,11 @@ fn installed_mypy_site_packages_invalidate_an_identical_console_script() {
     let root = sample.dir.path();
     let stub = root.join("app/.venv/lib/python3.14/site-packages/dep.pyi");
     fs::write(&stub, "def f(x: int) -> int: ...").unwrap();
-    run(&sample, root, "0", 0, &[]);
-    let repeat = run(&sample, root, "0", 0, &[]);
-    assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
+    until_hit(
+        2,
+        || run(&sample, root, "0", 0, &[]),
+        |doc| decision(doc, "app-types") == "hit",
+    );
     fs::write(stub, "def f(x: str) -> int: ... # broken").unwrap();
     let edited = run(&sample, root, "0", 1, &[]);
     assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");
@@ -91,9 +94,11 @@ fn each_external_mypy_import_root_can_invalidate_the_pass() {
             .collect();
         let stub = search.path().join("dep.pyi");
         fs::write(&stub, "def f(x: int) -> int: ...").unwrap();
-        invoke(&sample, root, "0", 0, &[], &env);
-        let repeat = invoke(&sample, root, "0", 0, &[], &env);
-        assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
+        until_hit(
+            2,
+            || invoke(&sample, root, "0", 0, &[], &env),
+            |doc| decision(doc, "app-types") == "hit",
+        );
         fs::write(stub, "def f(x: str) -> int: ... # broken").unwrap();
         let edited = invoke(&sample, root, "0", 1, &[], &env);
         assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");
@@ -146,9 +151,11 @@ log "INFO Indexed $((1+shared)) file(s) in 0.001s"
         ],
     );
     fs::write(root.join("app/pkg/b.py"), "x: int = 'broken'\n").unwrap();
-    run(&sample, root, "0", 0, &[]);
-    let repeat = run(&sample, root, "0", 0, &[]);
-    assert_eq!(decision(&repeat, "app-types"), "hit", "{repeat}");
+    until_hit(
+        2,
+        || run(&sample, root, "0", 0, &[]),
+        |doc| decision(doc, "app-types") == "hit",
+    );
     fs::write(exclude, "").unwrap();
     let edited = run(&sample, root, "0", 1, &[]);
     assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");

@@ -3,7 +3,7 @@
 mod review;
 
 use super::{gate, git, guard_off};
-use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow};
+use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow, warm::until_hit};
 use serde_json::Value;
 use std::{fmt::Write, fs, path::Path, process::Command};
 
@@ -159,21 +159,31 @@ fn traced_repeat(sample: &Sample) -> Value {
     doc
 }
 
+fn native_cache_matches(doc: &Value, accept: impl Fn(&str, &Value) -> bool) -> bool {
+    [(0, &["lint", "format"][..]), (1, &["types"][..])]
+        .into_iter()
+        .all(|(rung, suffixes)| {
+            let notes = &doc["rungs"][rung]["details"]["cache"];
+            ["app", "peer"].into_iter().all(|name| {
+                suffixes.iter().all(|suffix| {
+                    let target = format!("{name}-{suffix}");
+                    notes.as_array().is_some_and(|notes| {
+                        notes
+                            .iter()
+                            .any(|note| note["target"] == target && accept(name, note))
+                    })
+                })
+            })
+        })
+}
+
 fn assert_decisions(doc: &Value, app: &str, peer: &str) {
-    for (rung, suffixes) in [(0, &["lint", "format"][..]), (1, &["types"][..])] {
-        let notes = doc["rungs"][rung]["details"]["cache"].as_array().unwrap();
-        for (name, expected) in [("app", app), ("peer", peer)] {
-            for suffix in suffixes {
-                let target = format!("{name}-{suffix}");
-                assert!(
-                    notes
-                        .iter()
-                        .any(|note| note["target"] == target && note["decision"] == expected),
-                    "expected {expected} for {target}: {notes:?}"
-                );
-            }
-        }
-    }
+    assert!(
+        native_cache_matches(doc, |name, note| {
+            note["decision"] == if name == "app" { app } else { peer }
+        }),
+        "expected {app} for app and {peer} for peer: {doc}"
+    );
 }
 
 #[test]
@@ -183,8 +193,18 @@ fn cached_native_units_keep_coverage_and_an_edit_misses_only_its_units() {
     }
     let sample = fixture(|_, _| {});
     fx_shadow::enable_reuse(&sample);
-    recorded_gate(&sample, RUN, 0);
-    recorded_gate(&sample, RUN, 0);
+    until_hit(
+        2,
+        || recorded_gate(&sample, RUN, 0),
+        |doc| {
+            native_cache_matches(doc, |_, note| {
+                note["decision"] == "hit"
+                    || note["why"]
+                        .as_str()
+                        .is_some_and(|why| why.contains(". pass-stored: "))
+            })
+        },
+    );
     let repeat = traced_repeat(&sample);
     assert_decisions(&repeat, "hit", "hit");
 
@@ -207,13 +227,18 @@ fn a_cached_typecheck_cannot_credit_an_unchecked_declared_input() {
     }
     let sample = fixture(|_, _| {});
     gate(&sample, RUN, 0);
-    let (warm, output) = sample.json_env(
-        &["typecheck", "--changed", "HEAD~1", "app-types"],
-        &[("FASTGATE_CACHE_SAMPLE_BPS", "0")],
+    until_hit(
+        1,
+        || {
+            let (warm, output) = sample.json_env(
+                &["typecheck", "--changed", "HEAD~1", "app-types"],
+                &[("FASTGATE_CACHE_SAMPLE_BPS", "0")],
+            );
+            assert_eq!(code(&output), 0, "{warm}");
+            warm
+        },
+        |doc| doc["cache"][0]["target"] == "app-types" && doc["cache"][0]["decision"] == "hit",
     );
-    assert_eq!(crate::common::code(&output), 0, "{warm}");
-    assert_eq!(warm["cache"][0]["target"], "app-types", "{warm}");
-    assert_eq!(warm["cache"][0]["decision"], "hit", "{warm}");
     fs::write(
         sample.dir.path().join("app/excluded.ts"),
         "export const excluded = 1;\n",

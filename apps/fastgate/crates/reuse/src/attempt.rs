@@ -78,7 +78,7 @@ pub enum Disposition {
     Pass(Digest),
     Refused(Digest),
     Quarantined(String),
-    ShapeOnly,
+    ShapeOnly(String),
     Unkeyable(String),
     Cancelled,
     Partial,

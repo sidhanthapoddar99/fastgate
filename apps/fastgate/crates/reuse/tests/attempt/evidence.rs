@@ -23,7 +23,10 @@ fn a_cold_success_teaches_the_shape_without_a_pass_or_seal() {
             &NoLease,
         )
         .unwrap();
-    assert_eq!(writer.push(finished).unwrap(), Disposition::ShapeOnly);
+    assert!(matches!(
+        writer.push(finished).unwrap(),
+        Disposition::ShapeOnly(why) if why.contains("checkout/input")
+    ));
     writer.publish().unwrap();
     assert_eq!(
         fixture.store.segments().unwrap().candidates(&weak).unwrap(),
@@ -65,7 +68,10 @@ fn a_fresh_writer_enrols_the_known_candidate_before_the_second_run() {
             &NoLease,
         )
         .unwrap();
-    assert_eq!(first.push(finished).unwrap(), Disposition::ShapeOnly);
+    assert!(matches!(
+        first.push(finished).unwrap(),
+        Disposition::ShapeOnly(_)
+    ));
     first.publish().unwrap();
 
     let second = fixture.writer();
@@ -112,7 +118,7 @@ fn a_known_unchanged_host_setting_can_earn_a_pass() {
         writer.publish().unwrap();
         disposition
     };
-    assert_eq!(run(), Disposition::ShapeOnly);
+    assert!(matches!(run(), Disposition::ShapeOnly(_)));
     let Disposition::Pass(key) = run() else {
         panic!("the candidate's unchanged host setting should earn a pass");
     };

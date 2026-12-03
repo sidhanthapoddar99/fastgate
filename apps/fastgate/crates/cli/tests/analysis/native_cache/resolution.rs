@@ -1,7 +1,7 @@
 //! TypeScript's checker and inventory commands can consult inputs outside the reported program.
 
 use super::{clone, decision, fixture, git, run};
-use crate::common::{Sample, code, fx_shadow};
+use crate::common::{Sample, code, fx_shadow, warm::until_hit};
 use fastgate_tree::Root;
 use serde_json::Value;
 use std::{
@@ -144,19 +144,16 @@ fn with_resolution(sample: &Sample, resolver: &str, inventory: &str) {
 }
 
 fn warm(mut check: impl FnMut(i32) -> Value) {
-    const ATTEMPTS: usize = 6;
-    let mut misses = Vec::with_capacity(ATTEMPTS);
     // A fresh run can teach the shape, then a later run can credit the pass.
-    for _ in 0..ATTEMPTS {
-        let doc = check(0);
-        let decision = decision(&doc, "app-types");
-        if decision == "hit" {
-            return;
-        }
-        assert_eq!(decision, "miss", "{doc}");
-        misses.push(doc["cache"].clone());
-    }
-    panic!("app-types did not reuse a verified pass after {ATTEMPTS} checks: {misses:?}");
+    until_hit(
+        6,
+        || check(0),
+        |doc| match decision(doc, "app-types") {
+            "hit" => true,
+            "miss" => false,
+            other => panic!("unexpected cache decision {other}: {doc}"),
+        },
+    );
 }
 
 fn recorded_check(sample: &Sample, exit: i32, args: &[&str], extra: &[(&str, &Path)]) -> Value {

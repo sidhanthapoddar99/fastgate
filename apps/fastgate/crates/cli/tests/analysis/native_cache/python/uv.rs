@@ -1,4 +1,5 @@
 use super::{CONFIG, Sample, commit, decision, fs, invoke};
+use crate::common::warm::until_hit;
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -128,9 +129,11 @@ fn uv_dispatch_overrides_force_fresh_checks_with_named_reasons() {
         .replace("2 modules", "3 modules");
     executable(&root.join("api/.venv/bin/mypy"), &mypy);
     let default = [("PATH", path.as_path()), ("MYPYPATH", imports.path())];
-    invoke(&sample, root, "0", 0, &[], &default);
-    let repeat = invoke(&sample, root, "0", 0, &[], &default);
-    assert_eq!(decision(&repeat, "api-types"), "hit", "{repeat}");
+    until_hit(
+        2,
+        || invoke(&sample, root, "0", 0, &[], &default),
+        |doc| decision(doc, "api-types") == "hit",
+    );
 
     let value = Path::new("1");
     for (var, setting) in [

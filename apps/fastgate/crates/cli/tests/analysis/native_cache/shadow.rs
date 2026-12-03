@@ -1,14 +1,16 @@
 use super::{configure, decision, resolution};
-use crate::common::{Sample, code, fx_shadow};
+use crate::common::{Sample, code, fx_shadow, warm::until_hit};
 use serde_json::Value;
 
 #[test]
 fn a_legacy_typecheck_hit_does_not_choose_the_shadow_verdict() {
     let sample = configure(Sample::in_target_dir(), "");
     let root = sample.dir.path();
-    check(&sample);
-    let repeated = check(&sample);
-    assert_eq!(decision(&repeated, "app-types"), "hit", "{repeated}");
+    until_hit(
+        2,
+        || check(&sample),
+        |doc| decision(doc, "app-types") == "hit",
+    );
     let checks = resolution::checks(&sample, root);
     fx_shadow::enable(&sample);
     let shadow = check(&sample);

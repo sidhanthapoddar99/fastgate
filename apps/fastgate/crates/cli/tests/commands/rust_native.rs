@@ -50,7 +50,10 @@ mod modules;
 mod reuse_review;
 
 fn project() -> Sample {
-    let sample = Sample::new();
+    configure_project(Sample::new())
+}
+
+fn configure_project(sample: Sample) -> Sample {
     let root = sample.dir.path();
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("fastgate.toml"), CONFIG).unwrap();

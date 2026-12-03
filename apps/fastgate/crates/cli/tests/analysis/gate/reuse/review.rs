@@ -1,7 +1,7 @@
 //! Native tool reads and directory walks that change the gate's verdict.
 
-use super::{RUN, fixture, gate, git, guard_off, recorded_gate};
-use crate::common::{Sample, code, fx_shadow};
+use super::{RUN, fixture, gate, git, guard_off, native_cache_matches, recorded_gate};
+use crate::common::{Sample, code, fx_shadow, warm::until_hit};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -19,20 +19,18 @@ fn prepare(sample: &Sample, shadow: bool) {
     }
 
     fx_shadow::enable_reuse(sample);
-    for _ in 0..2 {
-        let report = invoke(sample, false, 0);
-        if [(0, 4), (1, 2)].into_iter().all(|(rung, units)| {
-            report["rungs"][rung]["details"]["cache"]
-                .as_array()
-                .is_some_and(|notes| {
-                    notes.len() == units && notes.iter().all(|note| note["decision"] == "hit")
+    until_hit(
+        3,
+        || invoke(sample, false, 0),
+        |doc| {
+            native_cache_matches(doc, |_, note| note["decision"] == "hit")
+                && [(0, 4), (1, 2)].into_iter().all(|(rung, units)| {
+                    doc["rungs"][rung]["details"]["cache"]
+                        .as_array()
+                        .is_some_and(|notes| notes.len() == units)
                 })
-        }) {
-            super::assert_decisions(&report, "hit", "hit");
-            return;
-        }
-    }
-    super::assert_decisions(&invoke(sample, false, 0), "hit", "hit");
+        },
+    );
 }
 
 fn shape(sample: &Sample, shadow: bool, doc: &Value, paths: &[(&str, &str)]) {

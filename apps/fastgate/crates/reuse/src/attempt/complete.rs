@@ -3,10 +3,11 @@ use super::{
 };
 use crate::{checkout_facts, seal::SealedUnit};
 use fastgate_answer::{Lease, Memo};
-use fastgate_tree::{Answer, Facts, Fold, Lane, PassRecord, Projection, pass_digest};
+use fastgate_tree::{Answer, Facts, Fold, Label, Lane, PassRecord, Projection, pass_digest};
 use fastgate_walk::{Credit, RunCredit, Seen, Walked};
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 
 impl Attempt<'_> {
     pub(super) fn completed(
@@ -46,7 +47,10 @@ impl Attempt<'_> {
                     bound.as_ref().unwrap_or(run.facts),
                 )
             }
-            Credit::ShapeOnly { .. } => self.shape_only(walked, &run.verdict),
+            Credit::ShapeOnly {
+                uncredited,
+                scratch,
+            } => self.shape_only(walked, &run.verdict, &uncredited, &scratch),
         }
     }
 
@@ -84,9 +88,13 @@ impl Attempt<'_> {
         &self,
         walked: &Walked,
         verdict: &Verdict<'_>,
+        uncredited: &[Label],
+        scratch: &[PathBuf],
     ) -> fastgate_diag::Result<Settlement> {
         let settlement = match verdict {
-            Verdict::Passed(_) => Settlement::without_record(Disposition::ShapeOnly),
+            Verdict::Passed(_) => Settlement::without_record(Disposition::ShapeOnly(
+                uncredited_reason(uncredited, scratch),
+            )),
             Verdict::Failed => self.unkeyable(
                 verdict,
                 "the failing run's answers did not span the run".into(),
@@ -127,6 +135,45 @@ impl Attempt<'_> {
         };
         passing(walked, &fold, record, passed)
     }
+}
+
+fn uncredited_reason(uncredited: &[Label], scratch: &[PathBuf]) -> String {
+    const EXAMPLES: usize = 8;
+    let mut reason = String::from("some answers did not span the fresh run");
+    if !uncredited.is_empty() {
+        let labels = uncredited
+            .iter()
+            .take(EXAMPLES)
+            .map(|label| abbreviated(label.to_string()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        reason.push_str(&format!(
+            ". Uncredited labels ({}): {labels}",
+            uncredited.len()
+        ));
+    }
+    if !scratch.is_empty() {
+        let paths = scratch
+            .iter()
+            .take(EXAMPLES)
+            .map(|path| abbreviated(path.display().to_string()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        reason.push_str(&format!(
+            ". Unproved scratch reads ({}): {paths}",
+            scratch.len()
+        ));
+    }
+    reason
+}
+
+fn abbreviated(mut value: String) -> String {
+    const MAX_BYTES: usize = 512;
+    if value.len() > MAX_BYTES {
+        value.truncate(value.floor_char_boundary(MAX_BYTES));
+        value.push_str("...");
+    }
+    value
 }
 
 fn fold_walk<'s>(

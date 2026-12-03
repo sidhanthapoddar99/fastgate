@@ -1,12 +1,14 @@
 //! Exercise native shadow publication with a real recorder and a deterministic checker.
 
 use super::{RUFF, configure};
-use crate::common::{Sample, code, fx_shadow, git, guard_off};
+use crate::common::{Sample, code, fx_shadow, git, guard_off, warm::until_hit};
+use fastgate_answer::{Coarse, Stamp};
 use fastgate_home::{Home, Located, ProjectId, Source};
 use fastgate_passes::{Batch, Checkout, Found, SealRead, Store};
 use fastgate_tree::{Ask, Check, Coverage, Digest, Label, PassRecord, Root, Shape};
 use serde_json::Value;
-use std::{collections::BTreeSet, fs, io::Write};
+use std::time::{Duration, Instant};
+use std::{collections::BTreeSet, fs, io::Write, path::Path};
 
 const VERSION_INPUT: &str = "app/version.txt";
 const SOURCES: [&str; 2] = ["app/a.py", "app/b.py"];
@@ -77,7 +79,19 @@ fn configured_sample(read_sources: bool) -> Sample {
     git(root, &["commit", "-qm", "prepare the recorded checker"]);
     fs::write(root.join(SOURCES[0]), "changed\n").unwrap();
     fs::write(root.join(SOURCES[1]), "also changed\n").unwrap();
+    settle_version_input(root);
     sample
+}
+
+fn settle_version_input(root: &Path) {
+    // The version probe reads an ignored file, so its answer needs a settled stamp.
+    let file = fs::File::open(root.join(VERSION_INPUT)).unwrap();
+    let stamp = Stamp::of(&file).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !stamp.settled(Coarse::now()) {
+        assert!(Instant::now() < deadline, "{VERSION_INPUT} did not settle");
+        std::thread::yield_now();
+    }
 }
 
 fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)], exit: i32) -> Value {
@@ -96,6 +110,18 @@ fn lint(sample: &Sample, exit: i32) -> Value {
 
 fn note(doc: &Value) -> &Value {
     note_for(doc, "python")
+}
+
+fn native_hit(doc: &Value) -> bool {
+    note(doc)["decision"] == "hit"
+}
+
+fn pass_stored(doc: &Value) -> bool {
+    let note = note(doc);
+    note["tree"] == "pass-stored"
+        || note["why"]
+            .as_str()
+            .is_some_and(|why| why.contains(". pass-stored: "))
 }
 
 fn note_for<'a>(doc: &'a Value, target: &str) -> &'a Value {
@@ -203,10 +229,7 @@ fn a_tree_hit_credits_full_scope_for_a_changed_gate() {
     }
     let sample = configured_sample(true);
     fx_shadow::enable_reuse(&sample);
-    gate(&sample, &[], &[]);
-    gate(&sample, &[], &[]);
-    let repeat = gate(&sample, &[], &[]);
-    assert_eq!(note(&repeat)["decision"], "hit", "{repeat}");
+    until_hit(3, || gate(&sample, &[], &[]), native_hit);
 
     let changed = run(&sample, &["gate", "--changed"], &[], 0);
     let lint = &changed["rungs"][0]["details"];
@@ -219,8 +242,7 @@ fn a_tree_hit_credits_full_scope_for_a_changed_gate() {
 #[test]
 fn a_completed_failing_native_check_refuses_its_strong_key() {
     let sample = sample(true);
-    lint(&sample, 0);
-    lint(&sample, 0);
+    until_hit(2, || lint(&sample, 0), pass_stored);
     let store = store(&sample).unwrap();
     let (earlier, _, _) = pass_inputs(&sample, &store);
     fs::write(sample.dir.path().join(SOURCES[1]), "bad\n").unwrap();
@@ -321,8 +343,7 @@ fn an_inventory_dependency_missing_from_the_trace_refuses_the_pass() {
 #[test]
 fn a_shadow_disagreement_is_visible_and_keeps_the_fresh_passing_verdict() {
     let sample = sample(true);
-    lint(&sample, 0);
-    lint(&sample, 0);
+    until_hit(2, || lint(&sample, 0), pass_stored);
     seed_wrong_count(&sample);
     let doc = lint(&sample, 0);
     assert_eq!(note(&doc)["comparison"], "disagreed", "{doc}");
@@ -353,8 +374,7 @@ fn a_sample_that_disagrees_quarantines_the_native_recipe() {
     fx_shadow::enable_reuse(&sample);
     let args = ["lint", "python"];
     let env = [("FASTGATE_CACHE_SAMPLE_BPS", "10000")];
-    run(&sample, &args, &env, 0);
-    run(&sample, &args, &env, 0);
+    until_hit(2, || run(&sample, &args, &env, 0), pass_stored);
     let weak = seed_wrong_count(&sample);
 
     let fresh = run(&sample, &args, &env, 0);
@@ -385,13 +405,15 @@ esac
         ("PATH", "/usr/bin:/bin"),
         ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
     ];
-    for _ in 0..2 {
-        let (doc, out) = sample.json_with_umask(&args, &env, 0o022);
-        assert_eq!(code(&out), 0, "{doc}");
-    }
-    let (repeat, out) = sample.json_with_umask(&args, &env, 0o022);
-    assert_eq!(code(&out), 0, "{repeat}");
-    assert_eq!(note(&repeat)["decision"], "hit", "{repeat}");
+    until_hit(
+        3,
+        || {
+            let (doc, out) = sample.json_with_umask(&args, &env, 0o022);
+            assert_eq!(code(&out), 0, "{doc}");
+            doc
+        },
+        native_hit,
+    );
     let (fresh, out) = sample.json_with_umask(&["lint", "python", "--no-cache"], &env, 0o077);
     assert_eq!(code(&out), 3, "{fresh}");
     let (changed, out) = sample.json_with_umask(&args, &env, 0o077);
@@ -432,10 +454,7 @@ fn the_warm_tree_is_bypassed_by_merge_and_no_cache_and_stays_behind_off() {
     }
     let sample = configured_sample(true);
     fx_shadow::enable_reuse(&sample);
-    gate(&sample, &[], &[]);
-    gate(&sample, &[], &[]);
-    let warm = gate(&sample, &[], &[]);
-    assert_eq!(note(&warm)["decision"], "hit", "{warm}");
+    until_hit(3, || gate(&sample, &[], &[]), native_hit);
 
     let pass = store(&sample).unwrap();
     let segments = pass.segments().unwrap().len();
@@ -473,8 +492,7 @@ fn an_unopened_fifo_does_not_block_a_proved_native_pass() {
             .unwrap()
             .success()
     );
-    lint(&sample, 0);
-    lint(&sample, 0);
+    until_hit(2, || lint(&sample, 0), pass_stored);
     let repeat = lint(&sample, 0);
     assert_eq!(note(&repeat)["decision"], "hit", "{repeat}");
 }

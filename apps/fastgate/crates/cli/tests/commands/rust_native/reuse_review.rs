@@ -1,7 +1,7 @@
 //! Inputs that affect a Clippy verdict independently of the Rust files it checked.
 
-use super::{CONFIG, LIB, git, project, report};
-use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow};
+use super::{CONFIG, LIB, configure_project, git, report};
+use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow, warm::until_hit};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -19,6 +19,14 @@ const BUILD_BANNER: &str = r#"fn main() {
     std::fs::write(out.join("banner.txt"), "generated banner\n").unwrap();
 }
 "#;
+
+fn project() -> Sample {
+    // Keep Cargo's fixture home and checkout as siblings. Their shared ancestor is already
+    // outside the recorded traversal, so other fixtures can come and go there.
+    configure_project(Sample::with_home(
+        tempfile::tempdir().expect("a sibling home for the recorded Cargo fixture"),
+    ))
+}
 
 fn ignore(root: &Path, path: &str) {
     let file = root.join(".gitignore");
@@ -51,14 +59,11 @@ fn clippy_decision(doc: &Value, expected: &str) {
 fn warm(sample: &Sample) {
     fx_shadow::enable_reuse(sample);
     fx_shadow::prepare_compiler_outputs(sample);
-    // Wait for a verified hit. A newly encountered path can teach the next fresh run.
-    for _ in 0..4 {
-        let report = recorded_report(sample, FULL_GATE, 0);
-        if decision(&report) == Some("hit") {
-            return;
-        }
-    }
-    clippy_decision(&recorded_report(sample, FULL_GATE, 0), "hit");
+    until_hit(
+        5,
+        || recorded_report(sample, FULL_GATE, 0),
+        |doc| decision(doc) == Some("hit"),
+    );
 }
 
 fn assert_lint_failure(doc: &Value, finding: &str) {
