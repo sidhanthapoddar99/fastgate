@@ -11,6 +11,9 @@
         "project": {
           "type": "string"
         },
+        "tree_reset": {
+          "type": ["string", "null"]
+        },
         "enable": {
           "oneOf": [
             {
@@ -67,7 +70,8 @@
                 "state": {
                   "enum": [
                     "absent",
-                    "ambiguous"
+                    "ambiguous",
+                    "reset"
                   ]
                 }
               }
@@ -88,7 +92,8 @@
       "then": {
         "required": [
           "project",
-          "enable"
+          "enable",
+          "tree_reset"
         ]
       }
     }

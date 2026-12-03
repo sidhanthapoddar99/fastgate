@@ -26,6 +26,23 @@ pub fn open_store(home: &Home, project: &ProjectId) -> fastgate_diag::Result<Sto
     Store::open(home, project, Arc::new(TreeSigner::new(home.case_keys()?)))
 }
 
+/// Opens an initialized tree store without creating either the store or its key.
+pub fn open_existing_store(
+    home: &Home,
+    project: &ProjectId,
+) -> fastgate_diag::Result<Option<Store>> {
+    Store::open_existing(home, project, || {
+        let keys = home.existing_case_keys()?.ok_or_else(|| {
+            fastgate_diag::Diagnostic::error(
+                &fastgate_diag::codes::home::HOME_IO,
+                "the tree store's home key is missing",
+            )
+            .at(fastgate_diag::Location::file(home.root()))
+        })?;
+        Ok(Arc::new(TreeSigner::new(keys)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

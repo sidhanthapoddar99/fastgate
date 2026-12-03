@@ -65,6 +65,8 @@ pub struct Pruned {
     pub runs: u64,
     pub bytes: u64,
     pub busy: bool,
+    #[serde(skip)]
+    pub remaining_pass_bytes: u64,
 }
 
 #[derive(Default)]
@@ -89,11 +91,29 @@ pub fn status(home: &Home, project: Option<&ProjectId>) -> io::Result<Vec<Status
         .collect()
 }
 
-pub fn enable(home: &Home, project: &ProjectId, name: &str) -> io::Result<Enable> {
+/// Bytes in this project's results store, excluding independently budgeted trace history.
+pub fn results_bytes(home: &Home, project: &ProjectId) -> io::Result<u64> {
     let dirs = projects(home, Some(project))?
         .remove(project.as_str())
         .unwrap_or_default();
-    disabled::enable(dirs.cache.as_ref(), name)
+    Ok(passes::sizes(dirs.cache.as_ref())?.0)
+}
+
+pub fn enable(home: &Home, project: &ProjectId, name: &str) -> io::Result<Enable> {
+    enable_with(home, project, name, |_| Ok(()))
+}
+
+/// Prepares the resolved enable request before removing its old disable marker.
+pub fn enable_with(
+    home: &Home,
+    project: &ProjectId,
+    name: &str,
+    prepare: impl FnOnce(Option<&Disable>) -> io::Result<()>,
+) -> io::Result<Enable> {
+    let dirs = projects(home, Some(project))?
+        .remove(project.as_str())
+        .unwrap_or_default();
+    disabled::enable(dirs.cache.as_ref(), name, prepare)
 }
 
 pub fn prune(
@@ -108,7 +128,7 @@ pub fn prune(
     projects(home, project)?
         .into_iter()
         .map(|(id, dirs)| {
-            let pruned = prune_project(&dirs, &queue, &id, policy, mode, now)?;
+            let pruned = prune_project(&dirs, &queue, &id, policy, mode, now, |_| Ok(()))?;
             Ok((id, pruned))
         })
         .collect()
@@ -121,9 +141,11 @@ fn prune_project(
     policy: Policy,
     mode: Mode,
     now: SystemTime,
+    after_passes: impl FnOnce(u64) -> io::Result<()>,
 ) -> io::Result<Pruned> {
     let mut pruned = Pruned::default();
-    passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
+    pruned.remaining_pass_bytes = passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
+    after_passes(pruned.remaining_pass_bytes)?;
     runs::prune(
         dirs.runs.as_ref(),
         policy.keep_days,

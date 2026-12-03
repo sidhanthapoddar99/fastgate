@@ -3,10 +3,10 @@
 //! segment or a record that fails its checks can only cause a miss.
 
 use super::batch::MAX_CANDIDATES;
-use super::records::{self, CANDIDATE, COVERAGE, NODE, PASS};
+use super::records::{self, CANDIDATE, COVERAGE, Candidate, NODE, PASS};
 use super::view::{Opened, Segments};
 use crate::disk::ids;
-use crate::error::At;
+use crate::error::{At, damaged};
 use crate::{Attempts, Miss, Signer, Store};
 use fastgate_segment::{Lookup, Place, Record, SegmentId};
 use fastgate_tree::{Coverage, Digest, PassRecord, Shape};
@@ -68,27 +68,36 @@ impl Segments<'_> {
 
     /// The question trees runs of recipe `weak` asked, newest first, each once, at most 64.
     pub fn candidates(&self, weak: &Digest) -> fastgate_diag::Result<Vec<Digest>> {
-        let mut seen = HashSet::new();
-        let mut trees = Vec::new();
+        let mut trees: Vec<Candidate> = Vec::new();
         for opened in &self.open {
-            for record in self
-                .records(opened, weak, CANDIDATE, &mut None)?
-                .iter()
-                .rev()
+            if trees.len() == MAX_CANDIDATES
+                && trees
+                    .last()
+                    .is_some_and(|candidate| candidate.rank.newer_than_file(&opened.name))
             {
-                let Some(tree) = records::read_candidate(self.store.signer(), weak, &record.bytes)
-                else {
-                    continue;
-                };
-                if seen.insert(tree) {
-                    trees.push(tree);
-                }
-                if trees.len() == MAX_CANDIDATES {
-                    return Ok(trees);
-                }
+                break;
             }
+            self.extend_candidates(opened, weak, &mut trees)?;
+            trees.sort_unstable_by_key(|candidate| std::cmp::Reverse(candidate.rank));
+            let mut seen = HashSet::new();
+            trees.retain(|candidate| seen.insert(candidate.shape));
+            trees.truncate(MAX_CANDIDATES);
         }
-        Ok(trees)
+        Ok(trees.into_iter().map(|candidate| candidate.shape).collect())
+    }
+
+    fn extend_candidates(
+        &self,
+        opened: &Opened,
+        weak: &Digest,
+        trees: &mut Vec<Candidate>,
+    ) -> fastgate_diag::Result<()> {
+        for record in self.records(opened, weak, CANDIDATE, &mut None)? {
+            let candidate = Candidate::read(self.store.signer(), &opened.name, &record)
+                .map_err(|why| damaged(&self.store.live.segments.join(&opened.name), why))?;
+            trees.extend(candidate);
+        }
+        Ok(())
     }
 
     /// The question tree whose root digest is `root`, read whole from the newest segment that

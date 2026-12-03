@@ -85,7 +85,7 @@ These bind every agent on every change.
 | `segment` | `fastgate-segment` | the pass store's byte layouts, segments and seals, read by bounds-checked positioned reads |
 | `answer` | `fastgate-answer` | reads the live tree: stamps, roots, path, content, link, listing and exec answers, the dated memo |
 | `walk` | `fastgate-walk` | turns a recorded question log into a shape and credits its answers across the run |
-| `passes` | `fastgate-passes` | the shared pass store at `cache/<project>/tree/`: generations, segments, refusals, quarantines, pending marks, seals |
+| `passes` | `fastgate-passes` | the shared pass store at `cache/<project>/tree/`: generations, segments, refusals, quarantines, pending marks, seals, non-blocking compaction and targeted recipe resets. The CLI budgets tree and results passes together. |
 | `reuse` | `fastgate-reuse` | the one reuse protocol for every unit kind: a hit at one instant and the attempt lifecycle |
 | `cut` | `fastgate-cut` | the pure per-test index and subset decision. It uses `segment` for the seal's case records and postings. The caller supplies the inventory, changed labels, marks, dirty-class lookup and hedge randomness. |
 

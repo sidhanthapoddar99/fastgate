@@ -51,25 +51,47 @@ pub(crate) fn create_mark(folder: &Folder, name: &str, bytes: &[u8]) -> io::Resu
     Ok(made)
 }
 
-/// Publishes what `fill` writes under a name chosen just before rename. Nothing is replaced: a
-/// name already taken is an error, and the temporary file is removed.
-pub(crate) fn publish_new(
+/// Publishes under a new name after a final admission check. A skipped write removes its temp file.
+pub(crate) fn publish_new_if(
     folder: &Folder,
     name: impl FnOnce() -> String,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
+    admit: impl FnOnce() -> io::Result<bool>,
     step: &mut dyn FnMut(Step),
-) -> io::Result<String> {
-    put(folder, name, fill, RenameFlags::NOREPLACE, step)
+) -> io::Result<Option<String>> {
+    put(folder, name, fill, RenameFlags::NOREPLACE, admit, step)
 }
 
 /// Replaces `name` with `bytes`, or makes it: a reader sees the old file or the new one, whole.
 pub(crate) fn replace(folder: &Folder, name: &str, bytes: &[u8]) -> io::Result<()> {
+    replace_from(folder, name, |file| file.write_all(bytes), &mut |_| {})
+}
+
+/// Replaces a file with a streamed, synced replacement.
+pub(crate) fn replace_from(
+    folder: &Folder,
+    name: &str,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+    step: &mut dyn FnMut(Step),
+) -> io::Result<()> {
+    replace_from_checked(folder, name, fill, || Ok(()), step)
+}
+
+/// Checks the caller's deadline again after flushing, before changing the live name.
+pub(crate) fn replace_from_checked(
+    folder: &Folder,
+    name: &str,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+    check: impl FnOnce() -> io::Result<()>,
+    step: &mut dyn FnMut(Step),
+) -> io::Result<()> {
     put(
         folder,
         || name,
-        |file| file.write_all(bytes),
+        fill,
         RenameFlags::empty(),
-        &mut |_| {},
+        || check().map(|()| true),
+        step,
     )?;
     Ok(())
 }
@@ -79,8 +101,9 @@ fn put<Name: AsRef<str>>(
     name: impl FnOnce() -> Name,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
     rename: RenameFlags,
+    admit: impl FnOnce() -> io::Result<bool>,
     step: &mut dyn FnMut(Step),
-) -> io::Result<Name> {
+) -> io::Result<Option<Name>> {
     // The pinned folder's descriptor names it, so the temporary file lands in the same folder
     // even if its path was moved since it was pinned.
     let at = format!("/proc/self/fd/{}", folder.fd().as_raw_fd());
@@ -93,6 +116,9 @@ fn put<Name: AsRef<str>>(
     step(Step::Written);
     file.sync_all()?;
     step(Step::Flushed);
+    if !admit()? {
+        return Ok(None);
+    }
     let from = temp
         .file_name()
         .ok_or_else(|| io::Error::other("a temporary file with no name"))?
@@ -103,7 +129,7 @@ fn put<Name: AsRef<str>>(
     step(Step::Renamed);
     folder.sync()?;
     step(Step::Durable);
-    Ok(name)
+    Ok(Some(name))
 }
 
 fn no_links() -> ResolveFlags {

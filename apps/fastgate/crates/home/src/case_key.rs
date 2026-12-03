@@ -13,6 +13,11 @@ const KEY_LEN: usize = 32;
 pub struct CaseKeys([u8; KEY_LEN]);
 
 impl Home {
+    /// Reads a key already installed in the home without initializing one.
+    pub fn existing_case_keys(&self) -> fastgate_diag::Result<Option<CaseKeys>> {
+        read_key(&self.root().join(CASE_KEY_FILE))
+    }
+
     pub fn case_keys(&self) -> fastgate_diag::Result<CaseKeys> {
         let path = self.root().join(CASE_KEY_FILE);
         if let Some(key) = read_key(&path)? {

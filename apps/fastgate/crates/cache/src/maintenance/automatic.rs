@@ -39,12 +39,19 @@ pub fn prune_automatically(
     home: &Home,
     project: &ProjectId,
     policy: impl FnOnce() -> io::Result<Policy> + Send + 'static,
+    after_passes: impl FnOnce(u64, Instant, SystemTime) -> io::Result<()>,
 ) -> io::Result<()> {
     let until = Instant::now() + BUDGET;
     let now = SystemTime::now();
-    let dirs = projects(home, Some(project))?
+    let mut dirs = projects(home, Some(project))?
         .remove(project.as_str())
         .unwrap_or_default();
+    if dirs.runs.is_none() {
+        let (path, _) = home
+            .project_dir(Area::Runs, project)
+            .map_err(io::Error::other)?;
+        dirs.runs = super::Folder::open(&path)?;
+    }
     let Some(_permit) = permit(&dirs, now)? else {
         return Ok(());
     };
@@ -57,6 +64,7 @@ pub fn prune_automatically(
             policy,
             Mode::Automatic(until),
             now,
+            |bytes| after_passes(bytes, until, now),
         )?;
         Ok::<(), io::Error>(())
     })();

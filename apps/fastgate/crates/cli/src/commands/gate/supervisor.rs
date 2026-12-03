@@ -67,7 +67,7 @@ pub(super) fn run(
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
         return Err(fault("a gate needs its own machine admission"));
     }
-    start(
+    let warnings = start(
         ctx,
         &inputs,
         &project,
@@ -75,7 +75,13 @@ pub(super) fn run(
         tests.as_ref().ok(),
         report,
         warnings,
-    )
+    )?;
+    if report.ran_work() {
+        let _ = ctx
+            .cache_activity
+            .set(crate::commands::cache::Activity::after_gate(&home, &project));
+    }
+    Ok(warnings)
 }
 
 fn verify_worker(

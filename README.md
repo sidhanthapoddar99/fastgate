@@ -149,20 +149,24 @@ directory under the checkout's ignored `target/`. Inspect its disk use with
 incremental state. Run `fastgate builds sweep --worktrees` for a preview, and
 add `--apply` to remove the identified state.
 
-`fastgate cache status` lists stored pass, trace and run bytes by project.
-It gives the reason and time of each target or warm tool disable. Add `--json`
-for a structured report. After investigating a mismatch, run
+`fastgate cache status` lists pass bytes in `results/` and `tree/` against their
+shared 512 MiB project cap. It also lists trace and run bytes and gives the reason
+and time of each target or warm tool disable. Add `--json` for a structured
+report. After investigating a mismatch, run
 `fastgate cache enable NAME` from the project, or pass `--project ID`.
 Use `target:NAME`, `tool:NAME` or the exact selector from status when needed.
+Enabling a target in an existing tree store also gives its recipes new cache keys.
 An older target marker may show only its hash.
 
-`fastgate cache prune` previews what can be removed. Add `--apply` to
-remove those entries. By default it covers every project in the home.
-A completed `fastgate run` with selected work gives retention a 75 ms
-budget for its project, at most once an hour. Run `cache prune --apply`
-for a full sweep. Pruning keeps disable markers and skips active run folders.
+`fastgate cache prune` previews retention. Add `--apply` to merge tree segments,
+retire stale seals and remove expired artifacts. By default it covers every
+project in the home. A foreground gate that runs work gives maintenance a 75 ms
+budget for its project, at most once an hour. Run `cache prune --apply` for a full
+sweep. Pruning keeps refusal and disable markers and skips active run folders.
+The prune report shows how many bytes remain above the shared pass cap after retention.
 
-Set the limits in `fastgate.toml` in the fastgate home. These are the defaults.
+Set the run, results and trace retention limits in `fastgate.toml` in the
+fastgate home. These are the defaults.
 
 ```toml
 [cache]
