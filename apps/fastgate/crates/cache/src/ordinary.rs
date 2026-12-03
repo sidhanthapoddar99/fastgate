@@ -3,7 +3,7 @@
 use crate::maintenance::{
     ORDINARY, record_disable_locked, reset_generation, target_marker, with_ordinary, write_ordinary,
 };
-use crate::{Unkeyable, engine_digest, key::feed};
+use crate::{Unkeyable, engine_digest, engine_digest_read_only, key::feed};
 use fastgate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 use fastgate_observe::ordinary::InputStamp;
 use rustix::fs::FlockOperation;
@@ -36,6 +36,9 @@ pub struct Results {
     folder: PathBuf,
     engine: [u8; 32],
     keys: fastgate_home::CaseKeys,
+    /// Whether a look-up keeps the stat memo it learned. A caller that credits without running
+    /// opens the store with this off, so its hit writes nothing.
+    memo_writes: bool,
     // Decides which inputs are old enough to keep a stat memo; a test sets a later time
     // instead of waiting for its files to age.
     #[cfg(test)]
@@ -134,6 +137,22 @@ impl SampleRate {
 
 impl Results {
     pub fn open(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+        Self::open_with(home, project, engine_digest, true)
+    }
+
+    /// Open the store for a caller that credits without running, so that its hit writes nothing
+    /// under the home: it keeps neither the digest of fastgate's own executable nor a stat memo. A
+    /// look-up then hashes again what those memos would have spared.
+    pub fn open_without_writes(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+        Self::open_with(home, project, engine_digest_read_only, false)
+    }
+
+    fn open_with(
+        home: &Home,
+        project: &ProjectId,
+        engine: fn(&Home) -> io::Result<[u8; 32]>,
+        memo_writes: bool,
+    ) -> Result<Self, Unkeyable> {
         let (directory, _) = home
             .cache_dir(CacheShare::Results, project)
             .map_err(unavailable)?;
@@ -141,8 +160,9 @@ impl Results {
         let _ = entry_dir(&folder).map_err(unavailable)?;
         Ok(Self {
             folder,
-            engine: engine_digest(home).map_err(unavailable)?,
+            engine: engine(home).map_err(unavailable)?,
             keys: home.case_keys().map_err(unavailable)?,
+            memo_writes,
             #[cfg(test)]
             clock: SystemTime::now,
         })

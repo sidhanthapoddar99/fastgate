@@ -1,7 +1,8 @@
-//! SARIF output from completed and interrupted checks.
+//! Unit results, the evidence behind them, and SARIF output from completed and interrupted checks.
 
 use fastgate_findings::result::{Evidence, Invocation, InvocationExit};
-use fastgate_findings::{Finding, Level, UnitResult, sarif};
+use fastgate_findings::{Finding, Level, Status, UnitResult, sarif};
+use std::collections::BTreeSet;
 
 #[test]
 fn sarif_marks_a_unit_that_did_not_run_as_not_executed() {
@@ -115,4 +116,53 @@ fn external_evidence_needs_a_check_or_explicit_exclusion_for_every_operand() {
         serde_json::to_value(&scan).expect("scan")["tool"],
         "fastgate"
     );
+}
+
+fn covered(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn a_verified_pass_keeps_the_paths_it_covered() {
+    let paths = covered(&["app/a.ts", "app/b.ts"]);
+    let pass = UnitResult::from_verified_pass("web-tsc", "tsc", "7.0.2", 3, 2, paths.clone())
+        .expect("a pass whose count matches its covered paths");
+    assert_eq!(pass.status(), Status::Passed);
+    assert_eq!(pass.covered_paths(), &paths);
+    assert_eq!((pass.files(), pass.checked()), (3, 2));
+    assert_eq!(pass.version.as_deref(), Some("7.0.2"));
+}
+
+#[test]
+fn a_covered_count_that_disagrees_with_the_set_is_refused() {
+    let one = covered(&["app/a.ts"]);
+    let two = covered(&["app/a.ts", "app/b.ts"]);
+    for (files, checked, paths) in [
+        (2, 2, &one),
+        (2, 1, &two),
+        (1, 2, &two),
+        (0, 0, &BTreeSet::new()),
+    ] {
+        assert!(
+            UnitResult::from_verified_pass(
+                "web-tsc",
+                "tsc",
+                "7.0.2",
+                files,
+                checked,
+                paths.clone()
+            )
+            .is_none(),
+            "{files} files, {checked} checked, {paths:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pass_stored_with_counts_only_claims_no_covered_path() {
+    let pass = UnitResult::from_counted_pass("web-tsc", "tsc", "7.0.2", 3, 2).expect("a pass");
+    assert_eq!(pass.status(), Status::Passed);
+    assert!(pass.covered_paths().is_empty());
+    assert!(UnitResult::from_counted_pass("web-tsc", "tsc", "7.0.2", 1, 2).is_none());
+    assert!(UnitResult::from_counted_pass("web-tsc", "tsc", "7.0.2", 1, 0).is_none());
 }

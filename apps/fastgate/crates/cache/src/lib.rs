@@ -12,7 +12,7 @@ mod store;
 mod view;
 
 #[cfg(target_os = "linux")]
-pub use engine::engine_digest;
+pub use engine::{engine_digest, engine_digest_read_only};
 pub use evidence::{Input, InputKind, Observation, Presence, Unkeyable};
 pub use inventory::declared_paths;
 pub use key::{Context, KEY_VERSION, Key, Snapshot};

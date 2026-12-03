@@ -1,5 +1,6 @@
 use super::*;
 
+mod memo;
 mod reset;
 use fastgate_observe::Trace;
 use std::{

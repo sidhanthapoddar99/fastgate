@@ -1,6 +1,8 @@
 //! Runs the existing CTL test command inside the envelope CTL already holds.
 
-use super::{checkout_lock, environment_with_guarded_temp, observation_fault, sample_rate};
+use super::{
+    checkout_lock, environment_with_guarded_temp, observation_fault, reused, sample_rate,
+};
 use fastgate_cache::ordinary::{
     Attempt, Lookup, Results, SampleRate, TraceDecision, TraceHistory, TraceObservation,
 };
@@ -178,9 +180,7 @@ impl Binary<'_> {
                 self.native("the queue's temporary directories changed during lookup")
             }
             Lookup::Hit(origin) => {
-                self.explain(&format!(
-                    "reused a verified passing result from run {origin}"
-                ));
+                self.explain(&reused("verified", &origin));
                 history.observe(TraceObservation::Hit);
                 Ok(ExitStatus::from_raw(0))
             }
