@@ -760,6 +760,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-cut"
+version = "0.0.0"
+dependencies = [
+ "fastgate-segment",
+]
+
+[[package]]
 name = "fastgate-db"
 version = "0.0.0"
 dependencies = [

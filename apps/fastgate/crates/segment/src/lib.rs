@@ -9,6 +9,19 @@
 //! so a short, torn or hostile file is an error and never a wrong value. Nothing is memory-mapped,
 //! because the workspace forbids unsafe code.
 
-// Each dependency the crate declares but no code calls yet is held here, so Cargo's
-// unused-dependency lint stays quiet. Remove a line once code uses the crate.
-use sha2 as _;
+mod check;
+mod error;
+mod le;
+mod read_at;
+#[cfg(test)]
+#[path = "../tests/common/rng.rs"]
+mod rng;
+pub mod seal;
+pub mod segment;
+
+pub use error::Error;
+pub use read_at::ReadAt;
+pub use seal::{Node, Postings, Seal, SealBuilder, Span, TestTarget, Unit, Unsealed};
+pub use segment::{
+    Key, Lookup, Place, Record, Segment, SegmentId, SegmentWriter, Summary, Written,
+};

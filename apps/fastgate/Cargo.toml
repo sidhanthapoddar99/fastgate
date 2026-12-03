@@ -25,6 +25,7 @@ members = [
   "crates/walk",
   "crates/passes",
   "crates/reuse",
+  "crates/cut",
 ]
 
 # Only the `fastgate` binary crate takes this version. Every library crate keeps version 0.0.0, so
@@ -51,6 +52,7 @@ clap = "4.6.10"
 fastgate-answer = { path = "crates/answer" }
 fastgate-cache = { path = "crates/cache" }
 fastgate-config = { path = "crates/config" }
+fastgate-cut = { path = "crates/cut" }
 fastgate-db = { path = "crates/db" }
 fastgate-diag = { path = "crates/diag" }
 fastgate-findings = { path = "crates/findings" }
