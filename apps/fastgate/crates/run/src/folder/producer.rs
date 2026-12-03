@@ -3,6 +3,7 @@
 use super::{Folder, Scratch};
 use crate::process::Launcher;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 pub struct Producer<'a> {
@@ -27,6 +28,19 @@ impl<'a> Producer<'a> {
                 Err(fault(&why))
             }
         }
+    }
+
+    /// Capture the exact absent report name while this producer still holds its empty directory.
+    pub(crate) fn trace_report(&self, scratch: &Scratch, name: &str) -> Option<PathBuf> {
+        if !self.launcher.records_questions() {
+            return None;
+        }
+        let root = scratch.path().canonicalize().ok()?;
+        let folder = self.folder.path().canonicalize().ok()?;
+        if folder != self.folder.path() || folder == root || !folder.starts_with(root) {
+            return None;
+        }
+        matches!(self.folder.read_bounded(name, 0), Ok(None)).then(|| folder.join(name))
     }
 }
 

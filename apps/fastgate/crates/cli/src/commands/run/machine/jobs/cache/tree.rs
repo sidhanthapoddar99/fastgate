@@ -3,7 +3,10 @@
 mod recipe;
 mod writer;
 
-use super::{Hit, Pending, Plan, lookup::{Credit, Source}};
+use super::{
+    Hit, Pending, Plan,
+    lookup::{Credit, Source},
+};
 use crate::commands::run::machine::Work;
 use crate::frame::spec::Outcome;
 use fastgate_cache::{declared::SelectionMemo, ordinary::PassCounts};
@@ -12,8 +15,7 @@ use fastgate_home::{Area, Home};
 use fastgate_passes::Checkout;
 use fastgate_reuse::{Lookup, Unit};
 use fastgate_tree::Digest;
-use std::num::NonZeroUsize;
-use std::time::Duration;
+use std::{collections::BTreeSet, num::NonZeroUsize, time::Duration};
 
 pub(in crate::commands::run::machine::jobs) use writer::{Resources, Session};
 
@@ -34,71 +36,152 @@ pub(super) fn lookup(source: &Source<'_, '_>, target: &str, part: Option<&str>) 
         Ok(prepared) => prepared,
         Err(why) => return unavailable(why),
     };
-    if source.work.tree_sample.is_some() {
-        return miss("sampled for a fresh tree verdict");
-    }
-    match credit(source, target, &prepared) {
-        Ok(credit) => match source.rate.and_then(|rate| rate.sample().map_err(|_| "the sample could not be drawn")) {
-            Ok(false) => Plan::Hit(Hit { credit, fallthrough: Pending::default() }),
-            Ok(true) => miss(format!("sampled for a rerun of {}", credit.origin)),
+    match validate(source, &[(target, prepared)]).and_then(|mut credits| {
+        credits
+            .pop()
+            .ok_or("the test lookup returned no decision".into())
+    }) {
+        Ok(credit) => match sampled(source, &credit) {
+            Ok(false) => Plan::Hit(Hit {
+                credit,
+                fallthrough: Pending::default(),
+            }),
+            Ok(true) => Plan::Run(Pending {
+                tree: Some(format!("sampled for a rerun of {}", credit.origin)),
+                tree_sample: credit.tree.as_ref().map(|tree| tree.weak.0),
+                ..Pending::default()
+            }),
             Err(why) => unavailable(why),
         },
         Err(why) => miss(why),
     }
 }
 
-fn credit(source: &Source<'_, '_>, target: &str, prepared: &recipe::Prepared) -> Result<Credit, String> {
-    let store = fastgate_reuse::open_existing_store(source.home, source.work.project)
-        .map_err(|why| why.cause)?.ok_or("no test tree has been recorded yet")?;
-    let checkout = Checkout::of(prepared.roots.checkout()).map_err(|why| why.to_string())?;
-    let weak = store.weak_for_target(target, &prepared.recipe).map_err(|why| why.cause)?;
-    let unit = Unit { weak, facts: &prepared.facts };
-    let batch = fastgate_reuse::validate_batch(&store, &checkout, &prepared.roots, &[unit], 1)
-        .map_err(|why| why.cause)?;
-    match batch.units.into_iter().next() {
-        Some(Lookup::Hit(hit)) => {
-            let count = hit.record.counts;
-            let passed = usize::try_from(count.passed).ok().and_then(NonZeroUsize::new)
-                .ok_or("the stored pass did not prove a passing case")?;
-            let skipped = usize::try_from(count.skipped).map_err(|why| why.to_string())?;
-            fastgate_queue::RunId::new(&hit.record.run).map_err(|why| why.cause)?;
-            Ok(Credit {
-                target: target.to_owned(),
-                origin: hit.record.run,
-                declared: false,
-                counts: PassCounts { passed, skipped },
-                tree: Some(TreeHit { weak, validate: hit.validate_time }),
-            })
-        }
-        Some(Lookup::Miss(why)) => Err(why.to_string()),
-        None => Err("the test tree lookup returned no decision".into()),
+fn sampled(source: &Source<'_, '_>, credit: &Credit) -> Result<bool, &'static str> {
+    let key = credit
+        .tree
+        .as_ref()
+        .ok_or("the test tree hit has no recipe key")?
+        .weak;
+    if let Some(known) = source.work.tree_samples {
+        return Ok(known.contains(&key));
     }
+    source
+        .rate?
+        .sample()
+        .map_err(|_| "the test tree sample could not be drawn")
 }
 
-/// A top-level single test can return before opening its invocation, report folder or timings.
-pub(in crate::commands::run) fn early(home: &Home, work: &mut Work<'_>) -> Option<Outcome> {
-    if !enabled(work.loaded) || !work.result_reuse {
+fn validate(
+    source: &Source<'_, '_>,
+    recipes: &[(&str, recipe::Prepared)],
+) -> Result<Vec<Credit>, String> {
+    let Some((_, first)) = recipes.first() else {
+        return Ok(Vec::new());
+    };
+    if recipes
+        .iter()
+        .any(|(_, prepared)| prepared.roots != first.roots)
+    {
+        return Err("the test targets require different root maps".into());
+    }
+    let store = fastgate_reuse::open_existing_store(source.home, source.work.project)
+        .map_err(|why| why.cause)?
+        .ok_or("no test tree has been recorded yet")?;
+    let checkout = Checkout::of(first.roots.checkout()).map_err(|why| why.to_string())?;
+    let units = recipes
+        .iter()
+        .map(|(target, prepared)| {
+            let weak = store
+                .weak_for_target(target, &prepared.recipe)
+                .map_err(|why| why.cause)?;
+            Ok(Unit {
+                weak,
+                facts: &prepared.facts,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let batch = fastgate_reuse::validate_batch(&store, &checkout, &first.roots, &units, 1)
+        .map_err(|why| why.cause)?;
+    if batch.units.len() != recipes.len() {
+        return Err("the test tree lookup omitted targets".into());
+    }
+    recipes
+        .iter()
+        .zip(batch.units)
+        .map(|((target, _), result)| match result {
+            Lookup::Hit(hit) => credit(target, *hit),
+            Lookup::Miss(why) => Err(why.to_string()),
+        })
+        .collect()
+}
+
+fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
+    let count = hit.record.counts;
+    let passed = usize::try_from(count.passed)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .ok_or("the stored pass did not prove a passing case")?;
+    let skipped = usize::try_from(count.skipped).map_err(|why| why.to_string())?;
+    fastgate_queue::RunId::new(&hit.record.run).map_err(|why| why.cause)?;
+    Ok(Credit {
+        target: target.to_owned(),
+        origin: hit.record.run,
+        declared: false,
+        counts: PassCounts { passed, skipped },
+        tree: Some(TreeHit {
+            weak: hit.record.weak,
+            validate: hit.validate_time,
+        }),
+    })
+}
+
+/// An all-hit run returns before opening its invocation, report folder or timings.
+pub(in crate::commands::run) fn early(
+    home: &Home,
+    work: &Work<'_>,
+    samples: &mut BTreeSet<Digest>,
+) -> Option<Outcome> {
+    if !enabled(work.loaded) || !work.result_reuse || work.picked.targets.is_empty() {
         return None;
     }
-    let [target] = work.picked.targets.as_slice() else { return None };
     let memo = SelectionMemo::default();
     let source = Source::worker(work, home, &memo);
-    let prepared = recipe::prepare(&source, target).ok()?;
-    let credit = credit(&source, target, &prepared).ok()?;
-    match source.rate.ok()?.sample().ok()? {
-        true => work.tree_sample = credit.tree.as_ref().map(|hit| hit.weak),
-        false => {
-            let dir = home.path(Area::Runs).join(work.project.folder_name()).join(&credit.origin);
-            return Some(credit.outcome(work, &dir, None));
-        }
+    let recipes = work
+        .picked
+        .targets
+        .iter()
+        .map(|target| recipe::prepare(&source, target).map(|prepared| (target.as_str(), prepared)))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let hits = validate(&source, &recipes).ok()?;
+    let chosen = hits
+        .iter()
+        .filter_map(|hit| match sampled(&source, hit) {
+            Ok(true) => hit.tree.as_ref().map(|tree| Ok(tree.weak)),
+            Ok(false) => None,
+            Err(why) => Some(Err(why)),
+        })
+        .collect::<Result<BTreeSet<_>, _>>()
+        .ok()?;
+    if !chosen.is_empty() {
+        *samples = chosen;
+        return None;
     }
-    None
+    let root = home.path(Area::Runs).join(work.project.folder_name());
+    Some(super::report::group_outcome(work, &root, &hits))
 }
 
 fn miss(why: impl Into<String>) -> Plan {
-    Plan::Run(Pending { tree: Some(why.into()), ..Pending::default() })
+    Plan::Run(Pending {
+        tree: Some(why.into()),
+        ..Pending::default()
+    })
 }
 
 fn unavailable(why: impl Into<String>) -> Plan {
-    Plan::Run(Pending { note: Some(why.into()), ..Pending::default() })
+    Plan::Run(Pending {
+        note: Some(why.into()),
+        ..Pending::default()
+    })
 }

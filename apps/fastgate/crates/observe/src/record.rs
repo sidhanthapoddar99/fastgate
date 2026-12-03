@@ -16,7 +16,7 @@ use mode::{Mode, Setup};
 use std::{
     collections::BTreeMap,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -112,9 +112,23 @@ impl Recorder {
         self.evidence.record_environment(names);
     }
 
+    /// Remove the one private report whose launcher verified absence before startup and safe
+    /// ownership after retirement. Any other access stays a question or a refusal.
+    pub fn verified_report(&mut self, path: &Path) {
+        let omitted = match self.questions.as_mut_slice() {
+            [log] => log.omit_report(path),
+            _ => false,
+        };
+        if !omitted {
+            self.refuse(Unkeyable::UnsupportedOperation(
+                "the assigned report was not proved to be an output".into(),
+            ));
+        }
+    }
+
     /// A missing tracer can leave the normal workload runnable, but the result cannot get a key.
     pub fn begin(&mut self, deadline: Option<Instant>) -> io::Result<Option<Trace>> {
-        self.start(deadline, None)
+        self.start(deadline, None, None)
     }
 
     /// [`Recorder::begin`] for a producer that `launch` starts closed. A narrow recorder begins
@@ -124,13 +138,24 @@ impl Recorder {
         deadline: Option<Instant>,
         launch: ClosedLaunch,
     ) -> io::Result<Option<Trace>> {
-        self.start(deadline, Some(launch))
+        self.begin_closed_in(deadline, launch, None)
+    }
+
+    /// Begin a closed producer with its own queue-proved empty TMPDIR, when one exists.
+    pub fn begin_closed_in(
+        &mut self,
+        deadline: Option<Instant>,
+        launch: ClosedLaunch,
+        private_scratch: Option<PathBuf>,
+    ) -> io::Result<Option<Trace>> {
+        self.start(deadline, Some(launch), private_scratch)
     }
 
     fn start(
         &mut self,
         deadline: Option<Instant>,
         launch: Option<ClosedLaunch>,
+        private_scratch: Option<PathBuf>,
     ) -> io::Result<Option<Trace>> {
         if self
             .evidence
@@ -142,7 +167,10 @@ impl Recorder {
         if !self.probe(deadline)? {
             return Ok(None);
         }
-        let (setup, scratch) = match self.setup(launch).and_then(|setup| self.one_scratch(setup)) {
+        let (setup, scratch) = match self
+            .setup(launch, private_scratch)
+            .and_then(|setup| self.one_scratch(setup))
+        {
             Ok(prepared) => prepared,
             Err(why) => {
                 self.refuse(why);
@@ -191,7 +219,11 @@ impl Recorder {
         }
     }
 
-    fn setup(&self, launch: Option<ClosedLaunch>) -> Result<Setup, Unkeyable> {
+    fn setup(
+        &self,
+        launch: Option<ClosedLaunch>,
+        private_scratch: Option<PathBuf>,
+    ) -> Result<Setup, Unkeyable> {
         let root = &self.classifier.policy.root;
         match self.mode {
             Mode::Audit => Ok(Setup::Audit),
@@ -202,6 +234,7 @@ impl Recorder {
                 .map(|_| Setup::Narrow {
                     root: root.clone(),
                     scratch: self.scratch.clone(),
+                    private_scratch,
                 })
                 .ok_or_else(|| {
                     Unkeyable::UnsupportedOperation("a narrow trace without a closed launch".into())

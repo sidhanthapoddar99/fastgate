@@ -60,9 +60,14 @@ pub(super) struct Pending {
     note: Option<String>,
     record: Option<Recording>,
     tree: Option<String>,
+    tree_sample: Option<[u8; 32]>,
 }
 
 impl Pending {
+    pub(super) fn tree_sample(&self) -> Option<[u8; 32]> {
+        self.tree_sample
+    }
+
     pub(super) fn records_tree(&self) -> bool {
         self.tree.is_some()
     }

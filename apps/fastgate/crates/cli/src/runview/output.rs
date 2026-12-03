@@ -76,26 +76,36 @@ impl Counts {
 }
 
 pub fn outcome(s: &Shown<'_>) -> Outcome {
-    render(s, None)
+    render(s, &[])
 }
 
 pub(crate) fn cached_outcome(
     s: &Shown<'_>,
     summary: fastgate_cache::ordinary::PassCounts,
 ) -> Outcome {
-    let passed = summary.passed.get();
-    render(
-        s,
-        Some(Counts {
-            selected: passed,
-            passed,
-            skipped: summary.skipped,
-            ..Counts::default()
-        }),
-    )
+    cached_group(s, [summary])
 }
 
-fn render(s: &Shown<'_>, cached: Option<Counts>) -> Outcome {
+pub(crate) fn cached_group(
+    s: &Shown<'_>,
+    cases: impl IntoIterator<Item = fastgate_cache::ordinary::PassCounts>,
+) -> Outcome {
+    let counts = cases
+        .into_iter()
+        .map(|summary| {
+            let passed = summary.passed.get();
+            Counts {
+                selected: passed,
+                passed,
+                skipped: summary.skipped,
+                ..Counts::default()
+            }
+        })
+        .collect::<Vec<_>>();
+    render(s, &counts)
+}
+
+fn render(s: &Shown<'_>, cached: &[Counts]) -> Outcome {
     let mut fails = failures::collect(&s.report.targets, s.rerun);
     let stop = s.report.stopped.as_ref();
     if let Some((stop, case)) = stop.and_then(|stop| stop.first_case.as_ref().map(|id| (stop, id)))
@@ -112,8 +122,11 @@ fn render(s: &Shown<'_>, cached: Option<Counts>) -> Outcome {
         body.push_str(&super::stopped::first(stop));
         body.push_str(&super::stopped::remainder(s, stop));
     }
-    for t in &s.report.targets {
-        let c = cached.unwrap_or_else(|| counts(s.report, t));
+    for (index, t) in s.report.targets.iter().enumerate() {
+        let c = cached
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| counts(s.report, t));
         total.add(c);
         if s.explain_cache {
             for seed in &t.build_seed {
@@ -234,13 +247,14 @@ fn fields(
     total: Counts,
     fails: &[Failure],
     truncated: bool,
-    cached: Option<Counts>,
+    cached: &[Counts],
 ) -> Vec<(&'static str, Value)> {
     let targets: Vec<Value> = s
         .report
         .targets
         .iter()
-        .map(|target| target_json(s.report, target, cached))
+        .enumerate()
+        .map(|(index, target)| target_json(s.report, target, cached.get(index).copied()))
         .collect();
     let (steps, left_out) = steps_and_left_out(s);
     vec![

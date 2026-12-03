@@ -14,6 +14,7 @@ pub(super) fn narrow_in(events: &str, scratch: &[&str]) -> Parsed {
         Path::new("/p"),
         "/checkout".into(),
         scratch.iter().map(PathBuf::from).collect(),
+        None,
     )
 }
 
@@ -21,6 +22,56 @@ pub(super) fn log(events: &str) -> QuestionLog {
     narrow(events)
         .into_questions(Some(0))
         .expect("a complete narrow log")
+}
+
+#[test]
+fn private_tmpdir_records_symlink_text_and_unfinished_call_order() {
+    let root = Path::new("/lease/data");
+    let events = concat!(
+        "1 symlinkat(\"../../checkout/source\", AT_FDCWD, \"/lease/data/alias\" <unfinished ...>\n",
+        "1 <... symlinkat resumed>) = 0\n",
+        "1 unlink(\"/lease/data/alias\") = 0\n"
+    );
+    let log = decode_narrow(
+        Cursor::new(format!("{START}{events}{END}")),
+        Path::new("/checkout"),
+        "/checkout".into(),
+        Vec::new(),
+        Some(root.into()),
+    )
+    .into_questions(Some(0))
+    .expect("a complete private scratch trace");
+    let link = log
+        .questions()
+        .iter()
+        .find(|q| q.call == "symlinkat")
+        .unwrap();
+    assert_eq!(log.private_scratch(), Some(root));
+    assert_eq!(
+        log.scratch_symlink(link.order),
+        Some(Path::new("../../checkout/source"))
+    );
+    assert!(log.scratch_call_start(link.order) < link.order);
+    assert!(
+        narrow(events)
+            .into_questions(Some(0))
+            .unwrap()
+            .private_scratch()
+            .is_none()
+    );
+}
+
+#[test]
+fn private_tmpdir_cannot_hide_a_symlink_target_with_a_forbidden_name() {
+    let events = "1 symlink(\"../.env\", \"/lease/data/alias\") = 0\n";
+    let log = decode_narrow(
+        Cursor::new(format!("{START}{events}{END}")),
+        Path::new("/checkout"),
+        "/checkout".into(),
+        Vec::new(),
+        Some("/lease/data".into()),
+    );
+    assert_eq!(log.into_questions(Some(0)), Err(Unkeyable::ForbiddenPath));
 }
 
 /// The questions after the first process's own exec.
@@ -388,6 +439,7 @@ fn a_narrow_log_needs_the_whole_tree_and_its_exit() {
         Path::new("/p"),
         "/p".into(),
         Vec::new(),
+        None,
     );
     assert!(matches!(
         unfinished.into_questions(Some(0)),

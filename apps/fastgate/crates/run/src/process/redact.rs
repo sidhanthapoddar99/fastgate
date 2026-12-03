@@ -107,11 +107,7 @@ impl Redactor {
     }
 
     pub(crate) fn contains_private_value(&self, text: &str) -> bool {
-        self.values.iter().any(|value| text.contains(value))
-    }
-
-    pub(crate) fn has_private_values(&self) -> bool {
-        !self.values.is_empty()
+        self.values.iter().any(|value| text.contains(value)) || url_passwords(text).next().is_some()
     }
 }
 

@@ -448,6 +448,7 @@ impl Driver<'_, '_, '_> {
                 logs: LogDirectory::Private,
                 record_result: false,
                 record_tree: false,
+                tree_sample: None,
                 cache_artifacts: false,
             };
             let width = match id {
@@ -724,6 +725,7 @@ impl Driver<'_, '_, '_> {
                     staging::Publication::MountChanged(log) => Settled::MountChanged(log),
                 });
         }
+        self.cancel_tree_if_proved(&leaf);
         leaf.settled(self.ctx)
     }
 

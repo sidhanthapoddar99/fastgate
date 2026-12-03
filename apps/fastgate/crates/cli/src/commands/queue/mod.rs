@@ -126,6 +126,17 @@ fn open() -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
     Ok((home, queue, warnings))
 }
 
+/// Peek at the queue before testing a saved pass. Borrowed jobs use the usual lease checks.
+pub(super) fn read_outer(home: &Home) -> Result<Option<(Queue, Vec<Diagnostic>)>, Failure> {
+    let Some(store) = Store::existing(&home.path(Area::Queue))? else {
+        return Ok(None);
+    };
+    let global = fastgate_config::load_global(home.root()).map_err(Failure)?;
+    let limits = Limits::from_config(&global.global.reserve)?;
+    let queue = Queue::new(store, limits);
+    Ok(queue.read_only_outer()?.then_some((queue, global.warnings)))
+}
+
 /// Opens the queue for a caller that already opened its selected home.
 pub(super) fn open_for(home: &Home) -> Result<(Queue, Vec<Diagnostic>), Failure> {
     let global = fastgate_config::load_global(home.root()).map_err(Failure)?;

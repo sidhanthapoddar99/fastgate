@@ -16,6 +16,7 @@ mod host;
 mod listing;
 mod outcome;
 mod output;
+mod private_scratch;
 
 use crate::live::{Ending, Live, Spot, Step, Trail, errno_name};
 use crate::walked::{Collect, Present, Seen};
@@ -25,6 +26,7 @@ use fastgate_answer::{Kind, LastLink, Stamp};
 use fastgate_observe::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
 use fastgate_tree::{Ask, Label};
 use outcome::{Found, Miss};
+use private_scratch::Scratch;
 use rustix::io::Errno;
 use std::path::Path;
 
@@ -35,6 +37,7 @@ pub(crate) struct Walker<'w, 'r> {
     certified: Certified,
     go_cpu: exec::GoCpuProbes,
     cargo: Option<cargo::Outputs>,
+    private_scratch: Option<&'w Path>,
 }
 
 /// Walks every call of `log` and the folders of the run's outputs.
@@ -50,8 +53,11 @@ pub(crate) fn walk(
         return Err(Refusal::OtherCheckout { log });
     }
     let changes = Changes::of(log);
+    let private_scratch = log.private_scratch();
     for name in changes.made() {
-        collect.made(name);
+        if private_scratch.is_none_or(|root| !name.starts_with(root)) {
+            collect.made(name);
+        }
     }
     let cargo = cargo.then(|| cargo::Outputs::of(log, collect.roots()));
     let mut walker = Walker {
@@ -61,7 +67,11 @@ pub(crate) fn walk(
         certified,
         go_cpu: exec::GoCpuProbes::of(log),
         cargo,
+        private_scratch,
     };
+    if let Some(scratch) = Scratch::of(log) {
+        return walker.walk_private(log, scratch);
+    }
     let questions = log.questions();
     for (index, question) in questions.iter().enumerate() {
         if !walker.go_cpu.is_resource_open(question.order) {
@@ -87,6 +97,7 @@ pub(crate) fn input(
         certified: Certified::default(),
         go_cpu: exec::GoCpuProbes::default(),
         cargo: None,
+        private_scratch: None,
     };
     let trail = walker.live.resolve(path, LastLink::Follow)?;
     walker.steps(&trail)?;
@@ -198,6 +209,7 @@ impl Walker<'_, '_> {
         let last = last_link(question.follow);
         let trail = self.live.resolve(&changes::spelled(question), last)?;
         Self::refuse_fifo(question, &trail.end)?;
+        self.require_ordinary_trail(&trail)?;
         // A current alias, or a missing ancestor, cannot establish either where the call
         // wrote or which artifact produced its inputs.
         Ok(trail.end.path() == names[0])
@@ -272,6 +284,7 @@ impl Walker<'_, '_> {
 
     /// Records every folder and link a lookup passed through.
     fn steps(&mut self, trail: &Trail) -> Result<(), Refusal> {
+        self.require_ordinary_trail(trail)?;
         for step in &trail.steps {
             match step {
                 Step::Enter { spot, stamp } => {
@@ -292,6 +305,26 @@ impl Walker<'_, '_> {
                     self.collect.ask(&label, Ask::LINK)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn require_ordinary_trail(&self, trail: &Trail) -> Result<(), Refusal> {
+        let Some(root) = self.private_scratch.and_then(Path::parent) else {
+            return Ok(());
+        };
+        let mut paths = trail
+            .steps
+            .iter()
+            .map(|step| match step {
+                Step::Enter { spot, .. } | Step::Link { spot, .. } => spot.path.as_path(),
+            })
+            .chain(std::iter::once(trail.end.path()));
+        if let Some(path) = paths.find(|path| path.starts_with(root)) {
+            return Err(Refusal::Unanswerable {
+                label: path.to_string_lossy().into_owned(),
+                field: "unproved route into lease scratch",
+            });
         }
         Ok(())
     }

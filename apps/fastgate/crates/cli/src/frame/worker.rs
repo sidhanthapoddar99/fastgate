@@ -15,7 +15,7 @@ use std::os::unix::fs::FileExt;
 #[serde(untagged)]
 pub enum WorkerPlan {
     Whole(Vec<String>),
-    Target(TargetJob),
+    Target(Box<TargetJob>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +34,8 @@ pub struct TargetJob {
     pub record_result: bool,
     #[serde(default)]
     pub record_tree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_sample: Option<[u8; 32]>,
     #[serde(default)]
     pub cache_artifacts: bool,
 }
@@ -75,6 +77,7 @@ impl TargetJob {
             &self.logs,
             self.record_result,
             self.record_tree,
+            self.tree_sample,
             self.cache_artifacts,
         ))
     }
@@ -173,10 +176,11 @@ mod tests {
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
             record_tree: false,
+            tree_sample: None,
             cache_artifacts: false,
         };
         let current = job.selection.clone();
-        assert!(WorkerPlan::Target(job).matches(&current));
+        assert!(WorkerPlan::Target(Box::new(job)).matches(&current));
         job = TargetJob {
             selection: current.clone(),
             target: "foreign".into(),
@@ -195,9 +199,10 @@ mod tests {
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
             record_tree: false,
+            tree_sample: None,
             cache_artifacts: false,
         };
-        assert!(!WorkerPlan::Target(job).matches(&current));
+        assert!(!WorkerPlan::Target(Box::new(job)).matches(&current));
         let legacy: WorkerPlan = serde_json::from_str(r#"["first","second"]"#).unwrap();
         assert!(legacy.matches(&current));
         assert!(!legacy.matches(&current[..1]));

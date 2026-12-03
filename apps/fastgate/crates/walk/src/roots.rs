@@ -27,7 +27,7 @@ pub struct Certified {
 
 /// The roots a walk places paths under. Every one is a canonical directory: absolute, plain names
 /// only, and no link on the way, so a resolved path lies under it exactly when its spelling does.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roots {
     checkout: PathBuf,
     home: Option<PathBuf>,

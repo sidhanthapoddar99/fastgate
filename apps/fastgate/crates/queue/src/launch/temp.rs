@@ -7,7 +7,7 @@ mod tree;
 mod usage;
 
 use claim::Claim;
-pub use read::TempDirectories;
+pub use read::{FreshTemp, TempDirectories};
 pub use usage::TempUsage;
 use usage::{ChargeSource, Root};
 
@@ -124,12 +124,15 @@ impl TempRun {
         for name in [DATA, SCRATCH] {
             fs::mkdirat(&directory, name, Mode::RWXU)?;
         }
+        let data = tree::subdir(&directory, OsStr::new(DATA))?;
+        let current = claim.bind_data(root, &data)?;
+        drop(lock);
         let usage = TempUsage::new(budget.limits.tmpdir, budget.limits.scratch);
         Ok(Self {
             path: root.join(claim.name()),
             root: handle,
             directory,
-            _lock: lock,
+            _lock: current,
             claim,
             usage,
             budget,

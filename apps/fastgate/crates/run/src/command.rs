@@ -114,6 +114,7 @@ impl CommandRunner<'_> {
         // A fresh path in the target's own folder: no other run reads or writes it, and fastgate
         // never removes a file it did not name.
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
+        let traced_report = producer.trace_report(ctx.scratch, REPORT);
         let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy().into_owned();
         let argv: Vec<String> = argv
@@ -125,6 +126,7 @@ impl CommandRunner<'_> {
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
         let frozen = ctx.launcher.freeze();
+        let retired = matches!(&frozen, Ok(crate::process::Retire::Clean));
         let kept = frozen.map_err(|d| d.cause).and_then(|_| {
             junit::read_copy(
                 &producer.folder,
@@ -136,7 +138,12 @@ impl CommandRunner<'_> {
             )
         });
         let report = match kept {
-            Ok(Some(rows)) => Report::Read(rows),
+            Ok(Some(rows)) => {
+                if retired && let Some(path) = traced_report {
+                    ctx.launcher.verified_report(&path);
+                }
+                Report::Read(rows)
+            }
             Ok(None) => Report::Missing,
             Err(why) => {
                 Report::Unreadable(format!("the report {shown} is not a JUnit report: {why}"))

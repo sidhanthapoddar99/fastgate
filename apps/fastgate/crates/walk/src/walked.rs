@@ -9,6 +9,8 @@ pub(crate) use collect::Collect;
 use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
 use fastgate_tree::{AccessAnswers, Label, LabelId, Lane, Listing, Root, Shape};
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// What the walk saw at one label once the run had ended.
@@ -96,6 +98,28 @@ impl Walked {
         &self.shape
     }
 
+    /// Check names discovered by the post-retirement walk as well as spelled recorder paths.
+    pub fn has_private_names(&self, private: impl Fn(&str) -> bool) -> bool {
+        self.shape.labels().any(|id| {
+            let label = self.shape.label(id);
+            let bytes = label.path();
+            let path = OsStr::from_bytes(&bytes);
+            private(&path.to_string_lossy())
+                || self
+                    .places
+                    .get(label.root())
+                    .is_some_and(|base| private(&base.join(path).to_string_lossy()))
+                || self
+                    .seen_at(id)
+                    .is_some_and(|seen| private_answer(seen, &private))
+        }) || self
+            .made
+            .iter()
+            .chain(&self.deferred)
+            .chain(&self.uncredited_scratch)
+            .any(|path| private(&path.to_string_lossy()))
+    }
+
     /// What the walk saw at `label`, when its shape contains the label.
     pub fn seen(&self, label: &Label) -> Option<&Seen> {
         self.seen_at(self.shape.find(label)?)
@@ -172,8 +196,6 @@ impl Walked {
     }
 }
 
-use std::os::unix::ffi::OsStrExt;
-
 /// The tree's name for a kind the live tree reports.
 pub(crate) fn tree_kind(kind: Kind) -> fastgate_tree::Kind {
     use fastgate_tree::Kind as Tree;
@@ -186,4 +208,19 @@ pub(crate) fn tree_kind(kind: Kind) -> fastgate_tree::Kind {
         Kind::CharDevice => Tree::CharDevice,
         Kind::BlockDevice => Tree::BlockDevice,
     }
+}
+
+fn private_answer(seen: &Seen, private: &impl Fn(&str) -> bool) -> bool {
+    let Seen::Present(present) = seen else {
+        return false;
+    };
+    present
+        .link()
+        .is_some_and(|link| private(&String::from_utf8_lossy(link)))
+        || present.listing().is_some_and(|listing| {
+            listing
+                .entries()
+                .iter()
+                .any(|(name, _)| private(&String::from_utf8_lossy(name.as_bytes())))
+        })
 }

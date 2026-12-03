@@ -7,7 +7,9 @@ mod launch;
 pub(super) use launch::startup_boundary;
 mod output;
 mod procfs;
+mod report;
 mod rules;
+mod scratch;
 mod socket;
 mod start;
 mod table;
@@ -36,6 +38,8 @@ pub struct QuestionLog {
     recorded_launches: Option<Vec<[u8; 32]>>,
     launch_payload: Option<u64>,
     launch_events: Vec<launch::Event>,
+    #[serde(default, skip_serializing_if = "scratch::Evidence::is_empty")]
+    scratch_evidence: scratch::Evidence,
 }
 
 impl QuestionLog {
@@ -60,6 +64,7 @@ impl QuestionLog {
             recorded_launches: None,
             launch_payload: None,
             launch_events: Vec::new(),
+            scratch_evidence: scratch::Evidence::default(),
         }
     }
 
@@ -93,7 +98,7 @@ impl QuestionLog {
         &self.projected_openings
     }
 
-    /// Heap storage reserved by the vectors themselves, apart from each question's strings.
+    /// Heap storage for the question buffers and their metadata, apart from a question's strings.
     pub fn retained_vector_bytes(&self) -> Option<usize> {
         let questions = [
             self.questions.capacity(),
@@ -114,6 +119,7 @@ impl QuestionLog {
             self.launch_events
                 .capacity()
                 .checked_mul(size_of::<launch::Event>())?,
+            self.scratch_evidence.retained_bytes()?,
         ]
         .into_iter()
         .try_fold(0_usize, usize::checked_add)
@@ -374,6 +380,7 @@ pub(super) struct Asked {
     /// The directories the unit's tools keep their own work in, by real path.
     scratch: Vec<PathBuf>,
     launch_events: Vec<launch::Event>,
+    scratch_evidence: scratch::Evidence,
 }
 
 impl Asked {
@@ -391,6 +398,7 @@ impl Asked {
             clock: cwd::Clock::default(),
             scratch,
             launch_events: Vec::new(),
+            scratch_evidence: scratch::Evidence::default(),
         }
     }
 
@@ -426,6 +434,7 @@ impl Asked {
             .chain(&self.outputs)
             .map(|question| question.order)
             .chain(self.launch_events.iter().map(|event| event.order))
+            .chain(self.scratch_evidence.starts.values().copied())
             .collect();
         lines.sort_unstable();
         lines.dedup();
@@ -435,6 +444,7 @@ impl Asked {
         for event in &mut self.launch_events {
             event.order = lines.partition_point(|&line| line < event.order) as u64;
         }
+        self.scratch_evidence.renumber(&lines);
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
@@ -446,6 +456,7 @@ impl Asked {
             recorded_launches: None,
             launch_payload: None,
             launch_events: self.launch_events,
+            scratch_evidence: self.scratch_evidence,
         }
     }
 }

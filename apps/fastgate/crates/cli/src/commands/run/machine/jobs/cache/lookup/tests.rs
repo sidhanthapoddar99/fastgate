@@ -141,7 +141,7 @@ fn a_run_without_reuse_misses_and_says_why() {
     fixture.warm("declared");
     let work = Work {
         result_reuse: false,
-        tree_sample: None,
+        tree_samples: None,
         ..fixture.work()
     };
     let why = miss(answer(&fixture.source(&work, Caller::Batch), "declared"));

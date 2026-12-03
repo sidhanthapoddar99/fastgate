@@ -59,6 +59,8 @@ pub(crate) struct Parsed {
     pub(crate) gap: Option<String>,
     /// The stream position of the line being read, which orders the narrow log.
     at: usize,
+    /// The stream position where this call started, before a resumed call's ending line.
+    call_start: usize,
     /// The private stream reached EOF without yielding a byte.
     pub(super) empty_stream: bool,
     start: start::Start,
@@ -67,6 +69,7 @@ pub(crate) struct Parsed {
 struct Pending {
     head: String,
     sharing: Sharing,
+    at: usize,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -356,6 +359,7 @@ impl Parsed {
     }
 
     fn call(&mut self, pid: u32, text: &str) -> Option<()> {
+        self.call_start = self.at;
         let mut sharing = self.sharing(pid);
         let Some(text) = self.complete(pid, text, &mut sharing)? else {
             return Some(());
@@ -395,6 +399,7 @@ impl Parsed {
             let pending = Pending {
                 head: head.to_owned(),
                 sharing: *sharing,
+                at: self.at,
             };
             if self.pending.insert(pid, pending).is_some() {
                 return None;
@@ -413,6 +418,7 @@ impl Parsed {
         // have changed its cwd or fd table during the kernel lookup.
         sharing.cwd |= head.sharing.cwd;
         sharing.files |= head.sharing.files;
+        self.call_start = head.at;
         Some(Some(Cow::Owned(head.head + tail)))
     }
 

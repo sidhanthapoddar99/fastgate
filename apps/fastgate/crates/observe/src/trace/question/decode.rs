@@ -44,6 +44,7 @@ pub(in crate::trace) fn record(
         names.push(call.ask(trace, asks)?);
     }
     let target = names.last().cloned().flatten();
+    super::scratch::call(trace, name, args, call.outcome.is_ok(), &names)?;
     match asks[0].act {
         Act::Chdir if call.outcome.is_ok() => cwd::changed(trace, pid, target),
         // A docker client's inputs live in its daemon, out of the trace's sight.

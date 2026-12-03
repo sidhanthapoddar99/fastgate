@@ -1,6 +1,6 @@
 //! Composes and starts one workload under the launcher, with the recorder inside its guard.
 
-use super::{Ended, Launcher, lock, owned, recording::Capture, scope};
+use super::{Ended, Launcher, lock, owned, recording::{Capture, ChildArgs}, scope};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_observe::{Evidence, Recorder, Trace, Unkeyable};
@@ -12,27 +12,6 @@ use std::{
     sync::{Mutex, atomic::Ordering},
     time::Instant,
 };
-
-pub(super) struct ChildArgs {
-    pub(super) words: Vec<String>,
-    pub(super) marker: PathBuf,
-    pub(super) environment: Vec<(String, String)>,
-    pub(super) capture: Capture,
-}
-
-impl ChildArgs {
-    pub(super) fn delegate(&mut self, delegated: bool) -> fastgate_diag::Result<()> {
-        if delegated {
-            let end = self
-                .words
-                .iter()
-                .position(|arg| arg == "--")
-                .ok_or_else(|| crate::guard::unavailable("delegation requires a target scope"))?;
-            self.words.insert(end, "--property=Delegate=memory".into());
-        }
-        Ok(())
-    }
-}
 
 pub(crate) enum WriteProfile {
     Prepare {
@@ -201,9 +180,7 @@ impl Launcher {
 
     pub(crate) fn observation(&self) -> Option<Evidence> {
         let mut evidence = lock(&self.recorder).take()?.finish();
-        if self.redactor.has_private_values() {
-            evidence.hide_private_paths(|path| self.redactor.contains_private_value(path));
-        }
+        evidence.hide_private_paths(|path| self.redactor.contains_private_value(path));
         Some(evidence)
     }
 
@@ -250,6 +227,7 @@ impl Launcher {
             trace,
             facts,
             narrow,
+            scratch_changed,
             ..
         } = capture;
         if let Some(boundary) = &self.writes
@@ -266,6 +244,11 @@ impl Launcher {
         };
         match ended {
             Some(ended) if narrow => {
+                if scratch_changed {
+                    recorder.refuse(Unkeyable::UnsupportedOperation(
+                        "the queue TMPDIR changed before launch".into(),
+                    ));
+                }
                 recorder.ended_sampled(trace, ended.exit, ended.killed, facts.as_ref());
                 false
             }

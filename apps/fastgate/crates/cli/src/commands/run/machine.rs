@@ -188,7 +188,7 @@ pub(super) struct Work<'a> {
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub result_reuse: bool,
-    pub tree_sample: Option<fastgate_tree::Digest>,
+    pub tree_samples: Option<&'a std::collections::BTreeSet<fastgate_tree::Digest>>,
     /// Whether a target that declares no inputs may be traced to key its pass. A trace changes how
     /// a program runs, and one that uses ptrace, as a leak checker or a debugger test does, then
     /// fails or hangs, so only a run that asks for it traces.
@@ -359,7 +359,10 @@ fn serial(
         && let [target] = work.picked.targets.as_slice()
     {
         timing.memory = fastgate_status::insights::MemorySample::from_finished(
-            target, fastgate_status::insights::UnitKind::Test, lease.memory(), &finished.0,
+            target,
+            fastgate_status::insights::UnitKind::Test,
+            lease.memory(),
+            &finished.0,
         );
     }
     let waits = finished
@@ -390,7 +393,9 @@ fn keep_timings(
     use crate::runview::record::{self, History};
     if ctx.live.is_none() && work.worker_command.is_some() {
         if let Some(receipts) = ctx.insight_receipts {
-            let mut receipts = receipts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut receipts = receipts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             receipts.extend(rows.iter().filter_map(|row| row.memory.clone()).take(128));
         }
         // The native ladder consumes this verified run before its outer report is written.
@@ -399,7 +404,8 @@ fn keep_timings(
             project: work.project.clone(),
             root: work.loaded.root.clone(),
             rows,
-        }.settle(outcome.exit_code(true));
+        }
+        .settle(outcome.exit_code(true));
     } else {
         record::defer(ctx.live, home, work.project, &work.loaded.root, rows);
     }
@@ -557,11 +563,7 @@ pub(super) fn memory_ceiling(
     Ok(limit.memory.filter(|room| *room != 0).unwrap_or(u64::MAX))
 }
 
-fn fund_gate_worker(
-    queue: &Queue,
-    work: &Work<'_>,
-    request: &mut Request,
-) -> Result<(), Failure> {
+fn fund_gate_worker(queue: &Queue, work: &Work<'_>, request: &mut Request) -> Result<(), Failure> {
     if work.worker_command.is_some() {
         let preferred = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY);
         if preferred > request.ask.memory {

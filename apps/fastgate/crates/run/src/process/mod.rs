@@ -66,6 +66,7 @@ pub struct Launcher {
     /// child not seen inside its guard or a log line that could not be written.
     faults: Mutex<Vec<Diagnostic>>,
     work_check: Option<crate::machine::WorkCheck>,
+    lease_slice: Option<PathBuf>,
     hold_unit: Option<crate::machine::HoldUnit>,
     unit_checks: Mutex<Vec<crate::machine::UnitCheck>>,
     /// A log write failed, so the log the output points at is not whole.
@@ -152,6 +153,7 @@ impl Launcher {
             launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
             work_check: None,
+            lease_slice: None,
             hold_unit: None,
             unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
@@ -179,6 +181,11 @@ impl Launcher {
 
     pub fn with_work_check(mut self, check: Option<crate::machine::WorkCheck>) -> Self {
         self.work_check = check;
+        self
+    }
+
+    pub(crate) fn with_lease_slice(mut self, slice: Option<&Path>) -> Self {
+        self.lease_slice = slice.map(Path::to_path_buf);
         self
     }
 
@@ -398,7 +405,7 @@ impl Launcher {
 
     fn finish_producer_trace(
         &self,
-        args: launch::ChildArgs,
+        args: recording::ChildArgs,
         exec: &str,
         ended: &Ended,
         natural: bool,

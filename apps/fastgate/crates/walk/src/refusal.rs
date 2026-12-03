@@ -23,6 +23,8 @@ pub enum Refusal {
     OtherCheckout { log: PathBuf },
     /// A name fastgate never opens lies on the way, so the run gets no record.
     Forbidden { path: PathBuf },
+    /// A resolved label or answer contains a guarded private value.
+    PrivateValue,
     /// The live tree gave no answer at `path`.
     NoAnswer { path: PathBuf, why: Refused },
     /// A path in the `/proc` file system, whose objects have no stamps and describe processes,
@@ -93,6 +95,7 @@ impl fmt::Display for Refusal {
             Self::Forbidden { path } => {
                 write!(f, "{} names a file fastgate never opens", path.display())
             }
+            Self::PrivateValue => f.write_str("the walk saw a private value"),
             Self::NoAnswer { path, why } => write!(f, "no answer at {}: {why}", path.display()),
             Self::Proc { path } => write!(f, "{} is in /proc", path.display()),
             Self::Mismatch {

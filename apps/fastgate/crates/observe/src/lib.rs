@@ -265,6 +265,7 @@ fn private_log(log: &QuestionLog, private: &impl Fn(&str) -> bool) -> bool {
     let named = |path: &Path| private(&path.to_string_lossy());
     named(log.root())
         || named(log.cwd())
+        || log.private_scratch().is_some_and(named)
         || log
             .questions()
             .iter()
@@ -276,6 +277,13 @@ fn private_log(log: &QuestionLog, private: &impl Fn(&str) -> bool) -> bool {
                     || named(&question.path)
                     || named(&directory.join(&question.path))
                     || private(&question.flags)
+                    || log.scratch_symlink(question.order).is_some_and(|target| {
+                        named(target)
+                            || directory
+                                .join(&question.path)
+                                .parent()
+                                .is_some_and(|parent| named(&parent.join(target)))
+                    })
                     || match &question.kernel {
                         Some(Kernel::Path(path) | Kernel::Deleted(path)) => named(path),
                         Some(Kernel::Object(name)) => private(name),

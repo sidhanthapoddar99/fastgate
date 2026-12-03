@@ -1,14 +1,19 @@
 //! Whole test targets publish narrow evidence through the question tree.
 
+mod guards;
+mod scratch;
 mod supplement;
 
 use super::listing;
-use crate::common::{Sample, code, guard_off, stderr};
+use crate::common::{
+    Sample, code, guard_off, stderr,
+    warm::{assert_hit, settle_inputs, until_hit},
+};
 use fastgate_home::{Home, Located, ProjectId, Source};
 use fastgate_passes::{Checkout, Found, SealRead, Store};
 use fastgate_tree::Digest;
 use serde_json::Value;
-use std::fs;
+use std::{collections::BTreeSet, fs};
 
 const TARGET: &str = r#"[target.t]
 runner = "command"
@@ -66,15 +71,29 @@ fn sealed_pass_keys(s: &Sample, store: &Store) -> Vec<Digest> {
 }
 
 fn warm(s: &Sample) -> Value {
-    let mut notes = Vec::new();
-    for _ in 0..5 {
-        let doc = run(s, &[], &[], 0);
-        if doc["cache"][0]["decision"] == "hit" {
-            return doc;
-        }
-        notes.push(doc["cache"].clone());
-    }
-    panic!("the target did not warm to a hit: {notes:?}");
+    until_hit(s, &[], || run(s, &[], &[], 0), target_hit)
+}
+
+fn target_hit(doc: &Value) -> bool {
+    doc["cache"][0]["decision"] == "hit"
+}
+
+fn assert_read_only_hit(
+    s: &Sample,
+    run: impl FnOnce() -> Value,
+    is_hit: impl FnOnce(&Value) -> bool,
+) -> Value {
+    let before = listing(s.home.path());
+    let hit = assert_hit(run(), is_hit);
+    assert_eq!(hit["width"], 0, "{hit}");
+    let after = listing(s.home.path());
+    let changed: BTreeSet<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .collect();
+    assert!(changed.is_empty(), "hit changed fixture home: {changed:?}");
+    hit
 }
 
 #[test]
@@ -85,23 +104,13 @@ fn a_target_revisits_a_prior_pass_without_a_grant_or_writes() {
     let s = sample(TARGET);
     warm(&s);
     set_input(&s, "B\n");
+    settle_inputs(&s, &[]);
     let changed = run(&s, &[], &[], 0);
     assert_eq!(changed["cache"][0]["decision"], "miss", "{changed}");
     warm(&s);
     set_input(&s, "A\n");
-    let before = listing(s.home.path());
-    let revisit = run(&s, &[], &[], 0);
-    assert_eq!(revisit["cache"][0]["decision"], "hit", "{revisit}");
-    assert_eq!(revisit["width"], 0, "{revisit}");
-    let after = listing(s.home.path());
-    let changed: Vec<_> = after
-        .iter()
-        .filter(|(path, stamp)| before.get(*path) != Some(*stamp))
-        .collect();
-    assert!(
-        changed.is_empty() && after.len() == before.len(),
-        "hit changed fixture home: {changed:?}"
-    );
+    settle_inputs(&s, &[]);
+    assert_read_only_hit(&s, || run(&s, &[], &[], 0), target_hit);
 }
 
 #[test]
@@ -110,10 +119,12 @@ fn a_first_run_teaches_the_shape_and_the_next_records_the_pass() {
         return;
     }
     let s = sample(TARGET);
+    settle_inputs(&s, &[]);
     let first = run(&s, &[], &[], 0);
     let initial = store(&s).unwrap_or_else(|| panic!("no tree after the first run: {first}"));
     assert!(!initial.segments().unwrap().is_empty(), "{first}");
     assert!(sealed_pass_keys(&s, &initial).is_empty(), "{first}");
+    settle_inputs(&s, &[]);
     let next = run(&s, &[], &[], 0);
     assert_eq!(next["cache"][0]["decision"], "miss", "{next}");
     let saved = store(&s).unwrap();
@@ -130,6 +141,7 @@ fn a_completed_failed_run_refuses_its_strong_key() {
     let store = store(&s).expect("a warmed target has a tree");
     let previous = sealed_pass_keys(&s, &store)[0];
     set_input(&s, "fail\n");
+    settle_inputs(&s, &[]);
     let failed = run(&s, &[], &[], 1);
     let folder = store
         .path()
@@ -143,8 +155,8 @@ fn a_completed_failed_run_refuses_its_strong_key() {
     assert_eq!(refused.len(), 64, "{failed}");
     assert_ne!(refused, previous.hex(), "{failed}");
     set_input(&s, "A\n");
-    let restored = run(&s, &[], &[], 0);
-    assert_eq!(restored["cache"][0]["decision"], "hit", "{restored}");
+    settle_inputs(&s, &[]);
+    assert_hit(run(&s, &[], &[], 0), target_hit);
 }
 
 #[test]
@@ -163,6 +175,7 @@ exit(!defined($peer) && $! == ENOENT ? 0 : 2);
 ''']
 "#,
     );
+    settle_inputs(&s, &[]);
     let fresh = run(&s, &[], &[], 0);
     assert_eq!(fresh["cache"][0]["decision"], "unkeyable", "{fresh}");
     let why = fresh["cache"][0]["why"].as_str().unwrap();
@@ -201,6 +214,7 @@ fn ctl_test_binary_reuse_stays_in_the_ordinary_store() {
     let s = sample(TARGET);
     let lock = fs::File::create(s.dir.path().join(".git/ctl-gate.lock")).unwrap();
     lock.lock().unwrap();
+    settle_inputs(&s, &[]);
     let out = s
         .command()
         .args([

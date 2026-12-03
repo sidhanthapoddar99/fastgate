@@ -456,6 +456,7 @@ fn launcher(
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
+        .with_lease_slice(if req.queue_job { t.share.slice() } else { None })
         .with_unit_evidence(t.share.hold_unit())
         .with_artifact_capture(req.root, req.cache_artifacts);
     let launcher = match watched {

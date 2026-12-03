@@ -144,12 +144,6 @@ pub(crate) fn project_id_with(
     })
 }
 
-/// The open home, created on first use, and the project's ID.
-pub fn home_and_project(loaded: &Loaded) -> Result<(Home, ProjectId), Failure> {
-    let home = Home::open(&fastgate_home::locate()?)?;
-    Ok((home, project_id(loaded)?))
-}
-
 /// The project's ID and its history open for reading, without creating a home: `None` when there
 /// is no history yet.
 pub fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> {

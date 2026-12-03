@@ -3,4 +3,5 @@
 mod credit;
 mod walk;
 mod walk_narrow;
+mod walk_private_scratch;
 mod walk_review;

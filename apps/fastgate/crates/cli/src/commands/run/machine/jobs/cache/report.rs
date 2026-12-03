@@ -78,6 +78,44 @@ impl Credit {
     }
 }
 
+pub(super) fn group_outcome(work: &Work<'_>, root: &Path, credits: &[Credit]) -> Outcome {
+    let first = &credits[0];
+    let dir = if credits.iter().all(|credit| credit.origin == first.origin) {
+        root.join(&first.origin)
+    } else {
+        root.to_owned()
+    };
+    let mut report = first.report(&dir, None);
+    report.targets = credits
+        .iter()
+        .map(|credit| {
+            output::whole_pass(
+                &credit.target,
+                root.join(&credit.origin)
+                    .join(format!("{}.log", credit.target)),
+                Duration::ZERO,
+            )
+        })
+        .collect();
+    let notes: Vec<_> = credits.iter().map(Credit::note).collect();
+    let shown = Shown {
+        cache_notes: &notes,
+        explain_cache: true,
+        picked: work.picked,
+        report: &report,
+        run_id: work.run_id,
+        run_dir: &dir,
+        max_output: work
+            .matches
+            .and_then(|args| args.get_one::<usize>("max-output").copied())
+            .unwrap_or(30),
+        quiet: work.quiet,
+        rerun: work.rerun,
+    };
+    output::cached_group(&shown, credits.iter().map(|credit| credit.counts))
+        .field("root", &work.loaded.root)
+}
+
 /// Keep the hit's log and cache row in the run's own folder, then report it as the job's result.
 pub(super) fn deliver(
     driver: &Driver<'_, '_, '_>,
@@ -86,9 +124,16 @@ pub(super) fn deliver(
     credit: &Credit,
 ) -> Result<LeafOutcome, Failure> {
     if credit.tree.is_some() {
-        let origin = driver.home.path(fastgate_home::Area::Runs)
-            .join(work.project.folder_name()).join(&credit.origin);
-        return packet(work, plan, credit.outcome(work, &origin, plan.part.as_deref()));
+        let origin = driver
+            .home
+            .path(fastgate_home::Area::Runs)
+            .join(work.project.folder_name())
+            .join(&credit.origin);
+        return packet(
+            work,
+            plan,
+            credit.outcome(work, &origin, plan.part.as_deref()),
+        );
     }
     let dir = report_directory(driver.home, work.project, work.run_id, Some(plan))?;
     let notes = [credit.note()];

@@ -27,15 +27,23 @@ Set `tree = "on"` under `[cache]` in the global `fastgate.toml` to reuse verifie
 
 `tree = "shadow"` runs the checker fresh while recording and comparing. `tree = "off"` is the rollback setting and uses the earlier declared-input cache for eligible units. A refusal to prove a tree pass leaves the check fresh. The configured dmypy warm lane can supply its own verdict after the tree lookup.
 
-The native tree key binds proof rules, effective launch settings and recorded inputs. Fastgate versions can share passes under the same proof version. The earlier store still binds the fastgate binary. A sampled native tree hit runs fresh and quarantines its recipe if the new result disagrees.
+A tree key binds proof rules, effective launch settings and recorded inputs. Fastgate versions can share passes under the same proof version. The earlier store still binds the fastgate binary. A sampled native tree hit runs fresh and quarantines its recipe if the new result disagrees.
+
+## Test targets and the tree cache
+
+With global `[cache] tree = "on"`, eligible whole command targets record the files they consult under the closed recorder. The first run can teach the question shape. A later complete run can store the passing result. Revisiting earlier input bytes can reuse their own pass even after a different input state has run. An all-hit run can report the saved counts without taking a test grant or refreshing its records.
+
+A JUnit command also needs its fresh report to prove zero retries before it can store a pass. An incomplete trace, a socket the command did not bind, and a report with unknown retry counts leave the target fresh. An authenticated sampled failure refuses its proved key or quarantines the recipe if the key cannot be proved.
+
+Rust and Go tests run fresh with `tree = "on"` until their recorded builds can prove the link from source inputs to the exact test executable. Targets with shared preparation, parts, or a configured result-cache clock TTL also run fresh in this mode while their proofs are unavailable. CTL’s internal test-binary cache still uses the earlier store.
 
 ## How fastgate knows a pass's inputs
 
 A pass is valid only while its inputs are unchanged, so fastgate must know every input. It learns them in one of two ways.
 
-**Traced.** Without `cache-inputs`, fastgate records the files the command read, with strace, and rechecks those files on the next lookup. When the trace cannot prove the inputs, the target is `unkeyable` and runs fresh every time, for example when the command writes to a file it also read. It stays `unkeyable` after such a trace until it declares its inputs, because the declared key covers only the files its rules select. Traced reuse needs strace on the machine. `fastgate run` traces only with `--cache` or `deterministic-apart-from-traced-inputs`, because a trace changes how a program that uses ptrace runs: LeakSanitizer fails or spins, and a test that starts a debugger fails. Declare the inputs of such a target. The gate's test rung traces a target without declared inputs by default.
+**Traced, with the earlier store.** Without `cache-inputs`, fastgate records the files the command read, with strace, and rechecks those files on the next lookup. When the trace cannot prove the inputs, the target is `unkeyable` and runs fresh every time, for example when the command writes to a file it also read. It stays `unkeyable` after such a trace until it declares its inputs, because the declared key covers only the files its rules select. Traced reuse needs strace on the machine. `fastgate run` traces only with `--cache` or `deterministic-apart-from-traced-inputs`, because a trace changes how a program that uses ptrace runs: LeakSanitizer fails or spins, and a test that starts a debugger fails. Declare the inputs of such a target. The gate's test rung traces a target without declared inputs by default.
 
-**Declared.** `cache-inputs = "declared"` on a target is a promise that its selection rules name every checkout file it reads. The inputs are then the paths the rules select for the target, the lockfiles and toolchain files, the config files fastgate read, and the tool programs found on `PATH`. Set it only when the promise holds: a file the target reads but no rule selects for it can change without invalidating the pass. Rust and Go targets are reused only through declared inputs, because a warm build does not reread every source behind an existing binary.
+**Declared, with the earlier store.** `cache-inputs = "declared"` on a target is a promise that its selection rules name every checkout file it reads. The inputs are then the paths the rules select for the target, the lockfiles and toolchain files, the config files fastgate read, and the tool programs found on `PATH`. Set it only when the promise holds: a file the target reads but no rule selects for it can change without invalidating the pass. Rust and Go targets are reused only through declared inputs, because a warm build does not reread every source behind an existing binary.
 
 Files inside the checkout are compared by content, mode and owner. Files outside it, such as installed tools, are compared by file identity (device, inode, size and times), not by content.
 
@@ -43,7 +51,7 @@ Files inside the checkout are compared by content, mode and owner. Files outside
 
 A lookup matches a stored pass only when all of these are equal:
 
-- the proof version for native tree passes, or the fastgate binary for passes in the earlier store;
+- the proof version for tree passes, or the fastgate binary for passes in the earlier store;
 - the target's name and its settings in `fastgate.toml`;
 - the project's path inside the repository;
 - the effective environment, including `PATH`, unknown inherited variables and explicit target or preparation step `env` values. The key replaces the checkout path with a placeholder so moving the checkout alone does not change it.
@@ -59,7 +67,7 @@ The branch and the commit are not in the key. Two commits with the same inputs s
 - Any change to the key above.
 - A changed input file, lockfile or tool program.
 - For Rust, a changed or missing test binary. The pass records each test binary nextest listed, with its content digest.
-- A pass older than 30 days, or one `fastgate cache prune` removed. A JUnit pass also needs its original run's report, so pruning that run's folder ends the pass.
+- A pass older than 30 days, or one `fastgate cache prune` removed. A JUnit pass in the earlier store also needs its original run’s report, so pruning that run’s folder ends that pass.
 - A JUnit target stores a pass only when its report proves zero retries for every case. A report without retry counts still gives the verdict, but the target runs again next time. `bun test`'s JUnit report carries no retry counts, so a JUnit bun target is never reused. `07_flaky-and-slow.md` § A case that passed only after a retry lists the reporters that do write them.
 - A sampled check. In the earlier store, a small share of hits run again anyway: `FASTGATE_CACHE_SAMPLE_BPS` sets the share in basis points, and `fastgate run --help` shows the default. When the fresh run fails or is flaky, fastgate writes a disable marker, and the target's cache stays off until someone runs `fastgate cache enable`.
 
@@ -82,7 +90,7 @@ budget = "2m"     # optional: the whole command must finish within it
 owns = ["src/**", "test/**", "package.json", "bun.lock", "tsconfig.json"]
 ```
 
-The second identical run shows `decision: hit`. Keep `junit = true` instead when per-case judgment matters more than reuse.
+With the earlier store, the second identical run shows `decision: hit`. The tree may need another run to learn its shape before it can store a pass. Keep `junit = true` instead when per-case judgment matters more than reuse.
 
 ## Disabled caches and retention
 

@@ -94,7 +94,7 @@ pub(in crate::commands) fn gate_tests(
         matches: Some(run_args),
         cache_notes: &cache_notes,
         result_reuse,
-        tree_sample: None,
+        tree_samples: None,
         fail_fast: !ctx.landing && loaded.config.fail_fast,
         // The gate's test rung has traced a target with no declared inputs from the start.
         trace_undeclared: true,
@@ -167,7 +167,7 @@ fn work<'a>(
         started: SystemTime::now(),
         rerun: "fastgate gate",
         result_reuse: false,
-        tree_sample: None,
+        tree_samples: None,
         trace_undeclared: false,
         // The gate's supervisor holds the checkout for its lanes.
         checkout: None,

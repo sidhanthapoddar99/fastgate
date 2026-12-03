@@ -40,7 +40,11 @@ pub(in crate::commands::run) struct Source<'a, 'run> {
 impl<'a, 'run> Source<'a, 'run> {
     /// A suite worker keys with the environment it runs in.
     pub(super) fn worker(work: &'a Work<'run>, home: &'a Home, memo: &'a SelectionMemo) -> Self {
-        let ambient = ambient_environment().collect();
+        let ambient = if super::tree::enabled(work.loaded) {
+            crate::commands::run::ordinary_cache::tree_environment().collect()
+        } else {
+            ambient_environment().collect()
+        };
         Self::new(work, home, memo, Caller::Worker, ambient)
     }
 
@@ -136,9 +140,17 @@ pub(in crate::commands::run) fn answer(source: &Source<'_, '_>, target: &str) ->
     let started = Instant::now();
     match lookup(source, target, None) {
         Plan::Hit(hit) => {
-            let validate = hit.credit.tree.as_ref().map_or_else(|| started.elapsed(), |tree| tree.validate);
-            Answer::Hit { credit: hit.credit, lane: LANE, validate }
-        },
+            let validate = hit
+                .credit
+                .tree
+                .as_ref()
+                .map_or_else(|| started.elapsed(), |tree| tree.validate);
+            Answer::Hit {
+                credit: hit.credit,
+                lane: LANE,
+                validate,
+            }
+        }
         Plan::Run(pending) => pending.answer(),
     }
 }
@@ -216,7 +228,11 @@ impl Pending {
                 Some(origin) => (format!("sampled for a rerun of run {origin}"), Some(origin)),
                 None => (record.miss.unwrap_or_else(|| "cache miss".into()), None),
             },
-            (None, None) => (self.tree.unwrap_or_else(|| "result reuse is off for this run".into()), None),
+            (None, None) => (
+                self.tree
+                    .unwrap_or_else(|| "result reuse is off for this run".into()),
+                None,
+            ),
         };
         Answer::Miss { why, sampled }
     }

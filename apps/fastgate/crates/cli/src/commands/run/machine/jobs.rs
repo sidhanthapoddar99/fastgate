@@ -348,7 +348,7 @@ pub(super) fn dispatch(
     }?;
     if let Err(why) = tree.publish() {
         let diagnostic = Diagnostic::warning(&fastgate_diag::codes::home::PASS_NOT_STORED, why);
-        eprint!("{}", fastgate_diag::render::text(&diagnostic));
+        crate::frame::emit::write_diagnostic(&diagnostic);
     }
     let waits = handoff_waits
         .into_inner()
@@ -468,6 +468,7 @@ impl Driver<'_, '_, '_> {
             logs,
             record_result: false,
             record_tree: false,
+            tree_sample: None,
             cache_artifacts: false,
         };
         let mut cache = match plan {
@@ -482,6 +483,7 @@ impl Driver<'_, '_, '_> {
         };
         assignment.record_result = cache.traces();
         assignment.record_tree = cache.records_tree();
+        assignment.tree_sample = cache.tree_sample();
         assignment.cache_artifacts = cache.collects_artifacts();
         let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         fund_gate_worker(self.queue, self.work, &mut request)?;
@@ -503,11 +505,24 @@ impl Driver<'_, '_, '_> {
                 Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
             );
         };
-        let mut outcome = self.retire(active)?.packet(self.ctx, target)?;
+        let leaf = self.retire(active)?;
+        self.cancel_tree_if_proved(&leaf);
+        let mut outcome = leaf.packet(self.ctx, target)?;
         if let LeafOutcome::Report(packet) = &mut outcome {
             cache.settle(self, target, packet)?;
         }
         Ok(outcome)
+    }
+
+    fn cancel_tree_if_proved(&self, leaf: &Leaf) {
+        let receipt = leaf.retired.finished();
+        let cancelled = match &receipt.ended {
+            Ended::Cancelled(_) | Ended::NotRun(_) | Ended::Retired(_) => true,
+            Ended::Exited(status) => matches!(status.code(), None | Some(130)),
+        };
+        if receipt.left == 0 && cancelled {
+            self.tree.cancel(&leaf.run);
+        }
     }
 
     fn reuse_granted(
@@ -694,17 +709,17 @@ impl Driver<'_, '_, '_> {
         let args = self
             .work
             .worker_args(
-                &WorkerPlan::Target(prepared.plan.clone()),
+                &WorkerPlan::Target(Box::new(prepared.plan.clone())),
                 channel
                     .as_ref()
                     .map(crate::frame::events::worker::Channel::address),
             )
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
+        self.work.share_checkout()?;
         if prepared.plan.record_tree {
             self.tree.begin(self, &prepared.plan, &prepared.run);
         }
-        self.work.share_checkout()?;
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);
             if self.ctx.json {
@@ -713,6 +728,7 @@ impl Driver<'_, '_, '_> {
         })?;
         let Launch::Started(mut started) = start else {
             job.finish_unstarted("the job was cancelled before launch".into())?;
+            self.tree.cancel(&prepared.run);
             return Ok(Launching::NotRun);
         };
         if let Some(channel) = channel {

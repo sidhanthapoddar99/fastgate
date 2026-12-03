@@ -82,7 +82,15 @@ impl Trace {
                 "the supported strace recorder is unavailable",
             ));
         }
-        Self::start(cwd, None, Setup::Narrow { root, scratch })
+        Self::start(
+            cwd,
+            None,
+            Setup::Narrow {
+                root,
+                scratch,
+                private_scratch: None,
+            },
+        )
     }
 
     pub fn finish_ordinary(

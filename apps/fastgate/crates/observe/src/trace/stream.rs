@@ -44,9 +44,12 @@ pub(crate) fn decode_narrow(
     cwd: &Path,
     root: PathBuf,
     scratch: Vec<PathBuf>,
+    private_scratch: Option<PathBuf>,
 ) -> Parsed {
     let parsed = Parsed {
-        questions: Some(Asked::new(root, cwd.to_owned(), scratch)),
+        questions: Some(
+            Asked::new(root, cwd.to_owned(), scratch).with_private_scratch(private_scratch),
+        ),
         ..Parsed::default()
     };
     settle(source, cwd, parsed)
