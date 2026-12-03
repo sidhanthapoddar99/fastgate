@@ -516,14 +516,17 @@ impl Call {
         let (units, scope_owner) = match &self.tree {
             Tree::Slice(dir) => {
                 let slice = Slice::from_dir(dir).ok_or("invalid launch slice")?;
-                let owner = slice.bind_ownership(&record.slice_ownership)?;
-                let Some(units) =
-                    slice.hold_launcher_units(&owner, self.memory_high, opening, || {
+                let Some((owner, units)) = slice.hold_launcher_units(
+                    &record.slice_ownership,
+                    self.memory_high,
+                    opening,
+                    || {
                         if asked.load(Ordering::Relaxed) {
                             return Ok(true);
                         }
                         store.cancelled(&self.registration).map_err(|d| d.cause)
-                    })?
+                    },
+                )?
                 else {
                     return Ok(None);
                 };

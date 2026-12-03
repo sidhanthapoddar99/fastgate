@@ -111,6 +111,21 @@ fn the_reserved_grant_opens_only_its_matching_gate_once() {
 }
 
 #[test]
+fn proof_of_unstarted_retirement_is_bound_to_the_reserved_receipt() {
+    let (mut job, grant) = granted();
+    let retire = |receipt| Move::RetireUnstarted(&grant, receipt, "cancelled".into());
+    assert!(!job.advance(retire("receipt"), 6));
+    assert!(job.advance(Move::Reserve(&grant, "view", "receipt"), 7));
+    assert!(!job.advance(Move::NoLaunch(&grant, "pristine".into()), 8));
+    assert!(!job.advance(retire("other"), 8));
+    let mut authorized = job.clone();
+    assert!(authorized.advance(Move::Authorize(&grant, "receipt"), 9));
+    assert!(!authorized.advance(retire("receipt"), 10));
+    assert!(job.advance(retire("receipt"), 10));
+    assert_eq!(job.result(), Some(&Verdict::NotRun("cancelled".into())));
+}
+
+#[test]
 fn a_report_pass_is_provisional_until_its_exact_lease_retires() {
     let (mut job, registration) = running();
     let success = finished(Ended::Exited(std::process::ExitStatus::from_raw(0)), 0);

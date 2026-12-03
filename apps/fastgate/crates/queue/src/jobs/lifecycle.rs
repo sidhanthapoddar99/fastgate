@@ -102,6 +102,7 @@ pub enum Move<'a> {
     Complete(&'a Registration, Verdict, &'a Finished),
     Publish(Box<OutputCommit>, &'a Finished),
     NoLaunch(&'a Registration, String),
+    RetireUnstarted(&'a Registration, &'a str, String),
 }
 
 /// Recovery never judges a lost worker report. Its caller proves the exact lease and tree.
@@ -207,7 +208,10 @@ impl Job {
                 self.complete(registration, &report, proof)
             }
             Move::Publish(output, proof) => self.publish(output, proof),
-            Move::NoLaunch(registration, why) => self.no_launch(registration, why),
+            Move::NoLaunch(registration, why) => self.no_launch(registration, None, why),
+            Move::RetireUnstarted(registration, receipt, why) => {
+                self.no_launch(registration, Some(receipt), why)
+            }
             _ => None,
         };
         let Some(next) = next else {
@@ -321,15 +325,21 @@ impl Job {
         }
     }
 
-    fn no_launch(&self, registration: &Registration, why: String) -> Option<Phase> {
-        let Phase::Admitted {
-            lease,
-            handoff: Handoff::Pending,
-        } = &self.phase
-        else {
+    fn no_launch(
+        &self,
+        registration: &Registration,
+        receipt: Option<&str>,
+        why: String,
+    ) -> Option<Phase> {
+        let Phase::Admitted { lease, handoff } = &self.phase else {
             return None;
         };
-        (lease.registration == *registration).then_some(Phase::Done(Verdict::NotRun(why)))
+        let exact = match (handoff, receipt) {
+            (Handoff::Pending, None) => true,
+            (Handoff::Reserved(expected), Some(receipt)) => expected == receipt,
+            _ => false,
+        };
+        (lease.registration == *registration && exact).then_some(Phase::Done(Verdict::NotRun(why)))
     }
 
     fn publish(&self, output: Box<OutputCommit>, proof: &Finished) -> Option<Phase> {

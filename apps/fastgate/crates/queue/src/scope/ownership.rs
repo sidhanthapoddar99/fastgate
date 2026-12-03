@@ -13,6 +13,7 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod monitor;
 mod pin;
 mod retire;
 mod submission;
