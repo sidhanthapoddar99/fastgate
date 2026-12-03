@@ -5,6 +5,13 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 
-fg_gate_worker gate-queue-test "${BASH_SOURCE[0]}"
+if [[ ${1:-} == --gate-payload && $# == 1 ]]; then
+  source "$CTL_ROOT/scripts/gate/_queue-native.sh"
+  fg_gate_payload
+else
+  (( $# == 0 )) || die "the queue fixture worker takes no arguments"
+  fg_gate_worker gate-queue-test "${BASH_SOURCE[0]}"
+fi
 require_tools bun
-exec bun --no-env-file test ./scripts/gate/tests/{queue,queue-rollout,queue-fence}.test.ts
+exec bun --no-env-file test --concurrent --max-concurrency="${RUST_TEST_THREADS:-1}" \
+  ./scripts/gate/tests/{queue,queue-rollout,queue-fence,check-source}.test.ts

@@ -82,6 +82,13 @@ impl RunInputs {
         self.stamps
     }
 
+    /// Add inputs resolved specifically for this runner.
+    pub fn include(&mut self, inputs: impl IntoIterator<Item = InputStamp>) {
+        self.stamps.extend(inputs);
+        self.stamps.sort_unstable();
+        self.stamps.dedup();
+    }
+
     pub fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
         let changed_store = self
             .stores

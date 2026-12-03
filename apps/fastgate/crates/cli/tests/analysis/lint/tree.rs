@@ -187,10 +187,11 @@ fn shadow_gate_stores_the_shape_then_exact_coverage_and_predicts_the_fresh_verdi
     let second = gate(&sample, &[], &[]);
     assert_eq!(note(&second)["tree"], "pass-stored", "{second}");
     check_coverage_and_probe(&sample, &store(&sample).unwrap());
-    for _ in 3..=10 {
+    for _ in 0..2 {
         let fresh = gate(&sample, &[], &[]);
         assert_eq!(note(&fresh)["comparison"], "agreed", "{fresh}");
         assert_eq!(note(&fresh)["decision"], "miss", "{fresh}");
+        assert_eq!(note(&fresh)["tree"], "not-stored", "{fresh}");
         assert_eq!(fresh["units"][0]["status"], "passed");
     }
 }

@@ -11,6 +11,51 @@ publish = false
 
 [workspace]
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+incremental = false
+
+# These path dependencies take the app's workspace-member settings.
+[profile.dev.package.fastgate-config]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-diag]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-findings]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-git]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-home]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-lint]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-observe]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-process]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-select]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-testcode]
+debug = "line-tables-only"
+incremental = true
+[profile.dev.package.fastgate-tree]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package.sha2]
+opt-level = 3
+
 [dependencies]
 fastgate-config = { path = "../../apps/fastgate/crates/config" }
 fastgate-diag = { path = "../../apps/fastgate/crates/diag" }
@@ -35,3 +80,4 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+cognitive_complexity = "deny"

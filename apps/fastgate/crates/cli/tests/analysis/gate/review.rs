@@ -1,7 +1,7 @@
 use super::{
     CONFIG, Sample, code, fifo, fixture, gate, git, guard_off, statuses, with_test_command,
 };
-use crate::common::{LIGHT_JOBS, interrupt};
+use crate::common::{LIGHT_JOBS, interrupt, stderr, stdout};
 use serde_json::Value;
 use std::fs;
 
@@ -105,8 +105,21 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
     let sample = fixture();
     let peer = fixture();
     let root = sample.dir.path();
+    // Both checkouts share a queue. Give their gate lanes a one-thread cap so the
+    // barrier measures the 1 GiB share with CPU room available for the peer.
+    let global = sample.home.path().join("fastgate/fastgate.toml");
+    fs::write(global, crate::queue::GLOBAL.replace("99%", "0%")).unwrap();
     let config = with_test_command("touch .git/gate.ready; cat .git/gate.release");
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    fs::write(
+        root.join("fastgate.toml"),
+        config.replace("cpu = \"2\"", "cpu = \"1\""),
+    )
+    .unwrap();
+    fs::write(
+        peer.dir.path().join("fastgate.toml"),
+        CONFIG.replace("cpu = \"2\"", "cpu = \"1\""),
+    )
+    .unwrap();
     fifo(&root.join(".git/gate.release"));
     let mut command = sample.command();
     command.args(["gate", "--all", "--rerun", "--json"]);
@@ -123,20 +136,23 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
                 .find(|live| live.lease.ticket.parent.is_none())
                 .unwrap();
             let alone = grant.lease.ticket.ask.alone;
-            let peer_exit = (!alone).then(|| {
-                let mut other = sample.command();
-                let output = other
+            let peer_output = (!alone).then(|| {
+                sample
+                    .command()
                     .current_dir(peer.dir.path())
                     .args(["gate", "--all", "--rerun", "--json"])
                     .output()
-                    .unwrap();
-                code(&output)
             });
-            observed = Some((alone, peer_exit));
+            observed = Some((alone, peer_output));
         },
     );
-    assert_eq!(code(&out), 130);
-    assert_eq!(observed, Some((false, Some(0))));
+    assert_eq!(code(&out), 130, "{}\n{}", stdout(&out), stderr(&out));
+    let (alone, peer_output) = observed.expect("the first gate reached its barrier");
+    assert!(!alone, "the first gate asked for an exclusive grant");
+    let peer = peer_output.expect("the peer ran").expect("start the peer");
+    assert_eq!(code(&peer), 0, "{}\n{}", stdout(&peer), stderr(&peer));
+    let report = serde_json::from_slice(&peer.stdout).expect("peer gate receipt");
+    assert_eq!(statuses(&report), ["passed"; 4], "{report}");
 }
 
 #[test]

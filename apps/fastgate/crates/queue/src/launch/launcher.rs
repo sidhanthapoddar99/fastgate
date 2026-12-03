@@ -19,7 +19,7 @@ use super::temp::{self, Owner, TempBudget, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
-use crate::scope::{HeldUnit, Slice};
+use crate::scope::{HeldUnit, MemoryHigh, Slice};
 use crate::store::{Admission, LaunchRecord, Stage, Store, reservation::Move};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_process::deadline::MonotonicDeadline;
@@ -30,6 +30,8 @@ use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+pub(super) const GATE_MEMORY_HIGH: &str = "--gate-memory-high";
 
 /// Where the run's processes are, which decides what the launcher signals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +142,7 @@ pub(super) struct Call {
     pub(super) tree: Tree,
     startup: StartTimers,
     foreground: Option<String>,
+    memory_high: MemoryHigh,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
@@ -155,6 +158,10 @@ impl Call {
                 (Some(name.to_str()?.to_owned()), rest)
             }
             args => (None, args),
+        };
+        let (memory_high, args) = match args {
+            [flag, rest @ ..] if flag == GATE_MEMORY_HIGH => (MemoryHigh::Gate, rest),
+            _ => (MemoryHigh::Unlimited, args),
         };
         let [
             ack,
@@ -193,7 +200,9 @@ impl Call {
         };
         let tree = Tree::parse(tree)?;
         let memory = start_wait(wait.to_str()?)?;
-        if memory.live_cutoff().is_some() && !matches!(tree, Tree::Slice(_)) {
+        if (memory.live_cutoff().is_some() || memory_high == MemoryHigh::Gate)
+            && !matches!(tree, Tree::Slice(_))
+        {
             return None;
         }
         Some(Self {
@@ -210,6 +219,7 @@ impl Call {
                 memory,
             },
             foreground,
+            memory_high,
             executable: executable.to_vec(),
             command: command.to_vec(),
         })
@@ -507,12 +517,13 @@ impl Call {
             Tree::Slice(dir) => {
                 let slice = Slice::from_dir(dir).ok_or("invalid launch slice")?;
                 let owner = slice.bind_ownership(&record.slice_ownership)?;
-                let Some(units) = slice.hold_launcher_units(&owner, opening, || {
-                    if asked.load(Ordering::Relaxed) {
-                        return Ok(true);
-                    }
-                    store.cancelled(&self.registration).map_err(|d| d.cause)
-                })?
+                let Some(units) =
+                    slice.hold_launcher_units(&owner, self.memory_high, opening, || {
+                        if asked.load(Ordering::Relaxed) {
+                            return Ok(true);
+                        }
+                        store.cancelled(&self.registration).map_err(|d| d.cause)
+                    })?
                 else {
                     return Ok(None);
                 };

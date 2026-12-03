@@ -63,6 +63,27 @@ fg_queue_verify_inner() {
     fg_queue_unavailable "the enclosing lease's worker limits are invalid"
 }
 
+# The old pin checks for an unthrottled slice before it starts the payload.
+# Once the gate verifies that handoff, set a reclaim threshold on its own
+# slice. The pin still judges every event at the unchanged hard cap.
+fg_gate_memory_high() {
+  local current slice memory=${FASTGATE_LEASE_MEMORY:-} page high observed
+  [[ $memory =~ ^[1-9][0-9]{0,14}$ ]] || return 1
+  current=$(fg_queue_cgroup) || return 1
+  slice=${current%/*}
+  [[ $current == *.scope && $slice == *.slice ]] || return 1
+  fg_queue_limit_matches "$slice" "$memory" || return 1
+  page=$(getconf PAGESIZE) || return 1
+  [[ $page =~ ^[1-9][0-9]{0,7}$ ]] || return 1
+  high=$(( (memory * 9 / 10 / page) * page ))
+  (( high > 0 )) || return 1
+  timeout 3s systemctl --user set-property --runtime -- "${slice##*/}" "MemoryHigh=$high" ||
+    return 1
+  IFS= read -r observed < "/sys/fs/cgroup$slice/memory.high" || return 1
+  [[ $observed == "$high" ]] && fg_queue_limit_matches "$slice" "$memory" || return 1
+  say "· gate memory.high $high bytes · hard cap $memory bytes"
+}
+
 fg_queue_verify_legacy_lock() {
   local fd=${FG_CTL_MODE_FD:-} state pid=$BASHPID
   state=$(fg_queue_state) || fg_queue_unavailable "cannot find the mode interlock"
@@ -97,6 +118,11 @@ fg_gate_worker() {
   shift 2
   test_settings_prepare
   fg_gate_admit "$name" "$script" "$@"
+  FG_GATE_THREADS= FG_GATE_MEMORY=
+  if [[ -n ${FG_CTL_WORKER_THREADS:-}${FG_CTL_WORKER_MEMORY:-} ]]; then
+    source "$CTL_ROOT/scripts/gate/_schedule.sh"
+    fg_gate_narrow_worker || fg_queue_unavailable "the worker's planned budget exceeds its grant"
+  fi
   test_settings_line
 }
 
@@ -116,7 +142,7 @@ fg_gate_request_binary() {
     fg_queue_file "$binary" || return 1
   case $1 in
     cache) [[ $cache == 1 ]] || return 1 ;;
-    active) [[ $source == active ]] || return 1 ;;
+    active) [[ $source == active || $source == active-trial ]] || return 1 ;;
   esac
   printf '%s\n' "$binary"
 }
@@ -145,10 +171,20 @@ fg_gate_native_binary() {
 
 # Give an uncached suite a private Go cache for the lifetime of the invocation.
 fg_gate_go_fixture() (
-  local runtime="${FG_TEST_RUNTIME:-$PWD/target/fixture-runtime}" cache
+  local runtime="${FG_TEST_RUNTIME:-$PWD/target/fixture-runtime}" cache="" bytes="${FASTGATE_LEASE_MEMORY:-0}"
   [[ $runtime == /* ]] || die "the fastgate fixture runtime must be an absolute path"
-  ( umask 077; mkdir -p -- "$runtime" ) || return
-  cache=$(mktemp -d -- "$runtime/go-cache.XXXXXXXX") || return
+  # Queue tmpfs counts against the grant. The 8 GiB profile leaves less room for
+  # test processes, so only grants of at least 16 GiB put this cache there.
+  if [[ ${FG_GATE_ROUTE:-} == queued && $bytes =~ ^[1-9][0-9]{0,14}$ &&
+        $bytes -ge $((16 * 1024 * 1024 * 1024)) && ${TMPDIR:-} == /* &&
+        -d $TMPDIR && -O $TMPDIR ]] &&
+     [[ $(stat -f -c %T -- "$TMPDIR" 2>/dev/null) == tmpfs ]]; then
+    cache=$(mktemp -d -- "$TMPDIR/go-cache.XXXXXXXX" 2>/dev/null) || cache=""
+  fi
+  if [[ -z $cache ]]; then
+    ( umask 077; mkdir -p -- "$runtime" ) || return
+    cache=$(mktemp -d -- "$runtime/go-cache.XXXXXXXX") || return
+  fi
   trap 'rm -rf -- "$cache"' EXIT
   FG_TEST_GO_CACHE="$cache" "$@"
 )
@@ -165,6 +201,7 @@ rust-runner = "fastgate"
 
 [target.fastgate]
 runner = "rust"
+cwd = "apps/fastgate"
 manifest = "apps/fastgate/Cargo.toml"
 budget = "2m"
 timeout = "15m"

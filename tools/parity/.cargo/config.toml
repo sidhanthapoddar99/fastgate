@@ -1,0 +1,6 @@
+# Use the same linker path and arguments as the app when sharing its artifacts.
+include = ["../../../apps/fastgate/.cargo/config.toml"]
+
+[build]
+# Both packages use the same toolchain and reusable dependency profiles in this slot.
+target-dir = "../../apps/fastgate/target"

@@ -20,6 +20,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod lost_shards;
+
 const IMAGE: &str = "postgres:19.0-alpine";
 const CASES_AT_ONCE: usize = 8;
 
@@ -84,7 +86,24 @@ fn database(root: &Path, marks: &Path) -> Database {
 
 #[test]
 fn concurrent_live() {
-    if !common::in_fixture_queue("live_concurrent::concurrent_live") {
+    in_live_fixture("live_concurrent::concurrent_live", |root| {
+        two_runs_at_once_build_the_template_once(root);
+        cases_at_once_each_get_a_copy_of_their_own(root);
+        sized_runs_reserve_capacity_until_cleanup(root);
+        unsized_copies_reserve_capacity_before_opening_connections(root);
+        createdb_is_exact_and_unmarked_extra_databases_are_kept(root);
+        control_connection_owns_its_handouts(root);
+        a_run_prepares_one_copy_for_each_worker_slot(root);
+        parked_worker_copy_yields_its_active_slot(root);
+        fixture_worker_runs_both_hooks(root);
+        a_partial_hook_cannot_block_control_close(root);
+        ordinary_logins_end_with_their_copies(root);
+        a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root);
+    });
+}
+
+fn in_live_fixture(case: &str, run: impl FnOnce(&Path)) {
+    if !common::in_fixture_queue(case) {
         return;
     }
     common::queue_store(&home().db_dir())
@@ -93,82 +112,7 @@ fn concurrent_live() {
     let root = tempfile::tempdir().expect("root");
     std::fs::create_dir(root.path().join("migrations")).expect("mkdir");
     std::fs::write(root.path().join("migrations/1.sql"), "one").expect("write");
-    let root = root.path();
-    two_runs_at_once_build_the_template_once(root);
-    cases_at_once_each_get_a_copy_of_their_own(root);
-    sized_runs_reserve_capacity_until_cleanup(root);
-    unsized_copies_reserve_capacity_before_opening_connections(root);
-    createdb_is_exact_and_unmarked_extra_databases_are_kept(root);
-    control_connection_owns_its_handouts(root);
-    a_run_prepares_one_copy_for_each_worker_slot(root);
-    parked_worker_copy_yields_its_active_slot(root);
-    fixture_worker_runs_both_hooks(root);
-    a_partial_hook_cannot_block_control_close(root);
-    ordinary_logins_end_with_their_copies(root);
-    a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root);
-    a_lost_shard_waits_for_borrowers_then_recovers(root, true);
-    a_lost_shard_waits_for_borrowers_then_recovers(root, false);
-}
-
-fn a_lost_shard_waits_for_borrowers_then_recovers(root: &Path, collect_first: bool) {
-    use fastgate_db::server;
-    let dir = home().db_dir();
-    let db = database(root, &home().marks());
-    let options = SessionOptions {
-        capacity: Some(Capacity {
-            test_threads: 2,
-            connections_per_case: 4,
-        }),
-        createdb_cases: vec!["raw".into()],
-        ..SessionOptions::default()
-    };
-    let session = common::open_with(&dir, &db, &options).unwrap();
-    let run = session.file.clone();
-    let active_file = session.opened.run_file.clone();
-    let first = handout::copy(&active_file, Some("ordinary")).unwrap();
-    let second = handout::copy(&active_file, Some("raw")).unwrap();
-    let folder = dir.join(&session.opened.identity);
-    let record = server::read_record(&folder).unwrap().unwrap();
-    let lost = &record.shards[second.shard];
-    assert!(
-        std::process::Command::new("docker")
-            .args(["rm", "--force", &lost.container_id])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-
-    let stop = Stop::IdleFor(Duration::from_secs(86_400));
-    let report = common::collect(&dir, stop).unwrap();
-    assert!(
-        report
-            .kept
-            .iter()
-            .any(|note| note.contains("a shard is missing"))
-    );
-    assert!(report.dropped_copies.is_empty());
-    assert!(connect(&first.urls[0]).query("SELECT 1").is_ok());
-    assert!(common::open_with(&dir, &db, &options).is_err());
-    drop(session);
-    if collect_first {
-        let report = common::collect(&dir, stop).unwrap();
-        assert!(report.errors.is_empty(), "{report:?}");
-        assert!(report.forgotten_runs.contains(&run.run));
-    }
-
-    let recovered =
-        common::open_with(&dir, &db, &options).expect("the retired shards were repaired");
-    assert!(!active_file.exists());
-    assert!(fastgate_db::lease::list(&run.cases_dir).unwrap().is_empty());
-    let fresh = server::read_record(&folder).unwrap().unwrap();
-    assert_eq!(fresh.shards.len(), 2);
-    assert_ne!(
-        fresh.shards[first.shard].container_id,
-        record.shards[first.shard].container_id
-    );
-    assert!(handout::copy(&recovered.opened.run_file, Some("raw")).is_ok());
-    assert!(recovered.close().failures.is_empty());
+    run(root.path());
 }
 
 fn a_run_prepares_one_copy_for_each_worker_slot(root: &Path) {
@@ -933,7 +877,7 @@ fn a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root: &Path) {
 }
 
 #[test]
-#[ignore = "run by concurrent_live as a build command, a case, a session or a wrapper"]
+#[ignore = "run by the live scenarios as a build command, a case, a session or a wrapper"]
 fn helper() {
     let args: Vec<_> = std::env::args_os().collect();
     if let Some(at) = args.iter().position(|arg| arg == "fg-db-launch") {

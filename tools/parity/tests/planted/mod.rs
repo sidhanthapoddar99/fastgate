@@ -3,8 +3,9 @@
 
 mod typecheck;
 
-use fastgate_lint::{Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
+use fastgate_lint::{Control, Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
 use fastgate_parity::reference;
+use fastgate_parity::runtime::{capture_session, test_threads};
 use fastgate_parity::scratch::Scratch;
 use fastgate_parity::studio::Studio;
 use std::path::Path;
@@ -163,16 +164,21 @@ fn fastgate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
     } else {
         Status::Failed
     };
+    let threads = test_threads().min(2);
+    let session = capture_session().expect("the fastgate checker guard");
     let ctx = Ctx {
         root: scratch.root(),
         project_files: scratch.files(),
         tracked_files: scratch.files(),
         mode: Mode::Check,
-        threads: 2,
+        threads,
         limit: Duration::from_secs(600),
-        control: Default::default(),
+        control: Control {
+            session: Some(&session),
+            ..Control::default()
+        },
     };
-    let got = run_all(std::slice::from_ref(&unit), ctx, 2).remove(0);
+    let got = run_all(std::slice::from_ref(&unit), ctx, threads).remove(0);
     let codes: Vec<_> = got.problems().iter().map(|d| d.code.id).collect();
     assert_eq!(got.status(), status, "{}: {codes:?}", unit.name);
     assert!(

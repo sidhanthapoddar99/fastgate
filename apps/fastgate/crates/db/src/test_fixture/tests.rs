@@ -13,6 +13,8 @@ fn dropping_a_starter_reaps_it_and_stops_an_interrupt_ignoring_grandchild() {
     let root = tempfile::tempdir().expect("fixture root");
     let ready = root.path().join("grandchild.pid");
     let mut starter = Starter::spawn(&mut stubborn_grandchild(&ready), root.path());
+    // This test exercises the escalation, independent of the normal starter's grace period.
+    starter.interrupt_grace = Duration::from_millis(100);
     starter.wait_for(
         &ready,
         "the interrupt-ignoring grandchild to publish its PID",

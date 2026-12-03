@@ -8,6 +8,7 @@ const PRESSURE: &str = r#"
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 size = 100 << 20
@@ -33,8 +34,13 @@ def counters():
     stats = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
     return {key: int(stats[key]) for key in names}
 
+# The charge is held until the queue command returns, but its cgroup stats can lag.
+deadline = time.monotonic() + 10
 stats = counters()
-assert int(stats[kind]) >= 96 << 20, stats
+while stats[kind] < 96 << 20:
+    assert time.monotonic() < deadline, (kind, current(), stats)
+    time.sleep(0.02)
+    stats = counters()
 if kind == "file":
     assert int(stats["file_dirty"]) + int(stats["file_writeback"]) < 1 << 20, stats
     assert int(stats["shmem"]) < 1 << 20, stats

@@ -296,6 +296,53 @@ test("borrowed queue text cannot stand in for actual cgroup membership", async (
   expect(result.stdout).toBe("");
 });
 
+test("native payloads verify the hard-capped lease ancestor of the target scope", async () => {
+  const result = await bash(`
+    source scripts/gate/_queue-scope.sh
+    fg_queue_cgroup() {
+      printf '%s\\n' /app-queued.slice/app-queued-test.slice/case.scope
+    }
+    fg_queue_limit_matches() { [[ $1 == /app-queued.slice && $2 == 536870912 ]]; }
+    fg_queue_unit_claim() { printf 'fast-gate launch ctl-fixture+owned.ack\\n'; }
+    fg_queue_payload_slice ctl-fixture 536870912
+    ! fg_queue_payload_slice ctl-peer 536870912
+    ! fg_queue_payload_slice ctl-fixture 1073741824
+  `);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("/app-queued.slice\n");
+});
+
+test("CTL's native handoff leaves the checkout lock for the verified pin", async () => {
+  const scratch = await mkdtemp(join(root, "logs", "native-handoff-"));
+  try {
+    const result = await bash(`
+      export FG_LOCK_FIXTURE="$1/checkout.lock"
+      unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY
+      fake_pin() {
+        if [[ $2 == --help ]]; then echo --max-threads --max-memory; return; fi
+        [[ $* == *"--max-threads 4 --max-memory 8192MiB --all" ]]
+        flock -n -x "$FG_LOCK_FIXTURE" -c true
+      }
+      source scripts/gate/_queue-native.sh
+      fg_queue_open_state() { :; }
+      fg_queue_has_active() { :; }
+      fg_queue_admission_take() { :; }
+      fg_queue_active_pin() { FG_QUEUE_BINARY=fake_pin FG_QUEUE_PROFILE_WIDTH=4 FG_QUEUE_PROFILE_MEMORY=8192; }
+      gate_checkout_busy_take() { exec {checkout_fd}>"$FG_LOCK_FIXTURE"; flock -s "$checkout_fd"; }
+      fg_queue_legacy_fence() { :; }
+      fg_queue_refuse_outer_lock() { :; }
+      test_allowed_cores() { echo 0-3; }
+      test_core_count() { echo 4; }
+      fg_gate_go_fixture() { "$@"; }
+      CTL_ROOT=$PWD
+      fg_gate_native_ladder --all
+    `, [scratch]);
+    expect(result.code, result.stderr).toBe(0);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
 for (const [name, route, source, compatible, cache, merge, pinExit, runner] of [
   ["verified pin", "queued", "active", "1", "0", "0", 0, "pin"],
   ["failed pinned run", "queued", "active", "1", "0", "0", 19, "pin"],
@@ -365,6 +412,7 @@ SH
         expect(result.stdout).toContain('rust-runner = "fastgate"');
         expect(result.stdout).toContain("threads = 1");
         expect(result.stdout).toContain('CARGO_BUILD_JOBS = "2"');
+        expect(result.stdout).toContain('cwd = "apps/fastgate"');
         expect(result.stdout).toContain('manifest = "apps/fastgate/Cargo.toml"');
         expect(result.stdout).not.toContain("tests = true");
       } else if (runner === "cache") {
@@ -409,6 +457,43 @@ test("plain fastgate tests get distinct Go fixture caches that retire on exit", 
     const paths = result.stdout.trimEnd().split("\n");
     expect(paths).toHaveLength(2);
     expect(new Set(paths).size).toBe(2);
+  } finally {
+    await rm(checkout, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["large grant on tmpfs", "17179869184", "tmpfs", "ram", "queued"],
+  ["small grant on tmpfs", "8589934592", "tmpfs", "disk", "queued"],
+  ["large grant on disk", "17179869184", "ext2/ext3", "disk", "queued"],
+  ["native supervisor outside a grant", "17179869184", "tmpfs", "disk", ""],
+])("Go fixture cache placement with a %s", async (_label, bytes, filesystem, parent, route) => {
+  const checkout = await mkdtemp(join(tmpdir(), "fg-gate-go-placement-"));
+  try {
+    const result = await bash(`
+      source scripts/gate/_queue.sh
+      unset FG_GATE_ROUTE
+      if [[ -n $5 ]]; then FG_GATE_ROUTE=$5; fi
+      FASTGATE_LEASE_MEMORY=$2
+      FG_TEST_RUNTIME="$1/disk"
+      TMPDIR="$1/ram"
+      mkdir -p "$TMPDIR"
+      filesystem=$3
+      stat() { printf '%s\\n' "$filesystem"; }
+      path=$(fg_gate_go_fixture bash -c 'test -d "$FG_TEST_GO_CACHE" && printf "%s" "$FG_TEST_GO_CACHE"')
+      [[ $path == "$1/$4"/go-cache.* && ! -e $path ]]
+    `, [checkout, bytes, filesystem, parent, route]);
+    expect(result.code, result.stderr).toBe(0);
+  } finally {
+    await rm(checkout, { recursive: true, force: true });
+  }
+});
+
+test("Cargo worktree trim keeps warm units and refuses active or unproved roots", async () => {
+  const checkout = await mkdtemp(join(tmpdir(), "fg-cargo-worktree-trim-"));
+  try {
+    const result = await bash('bash scripts/gate/tests/worktree-trim.sh "$1"', [checkout]);
+    expect(result.code, result.stderr + result.stdout).toBe(0);
   } finally {
     await rm(checkout, { recursive: true, force: true });
   }

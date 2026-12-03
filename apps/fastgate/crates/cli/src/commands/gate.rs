@@ -3,6 +3,7 @@
 mod capture;
 mod check_hook;
 mod git_target;
+mod limits;
 mod plan;
 mod report;
 mod reuse_switch;
@@ -13,7 +14,7 @@ pub(crate) use git_target::{handoff_args, replay_args};
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
-use fastgate_queue::Class;
+use fastgate_queue::{Cap, Class};
 use report::Report;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -22,6 +23,12 @@ use std::ops::Range;
 pub(super) enum Lane {
     Edit,
     Suite,
+}
+
+pub(super) struct Admission {
+    pub(super) lane: Lane,
+    pub(super) cap: Cap,
+    pub(super) landing: bool,
 }
 
 impl Lane {
@@ -72,7 +79,7 @@ pub const SPEC: Spec = Spec {
                 does: "Check the uncommitted changes using the edit and suite lanes",
             },
             Example {
-                run: "fastgate gate --all --no-cache --config fastgate.toml --tier heavy --budget 1m",
+                run: "fastgate gate --all --no-cache --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
                 does: "Run all configured default and affected targets without verdict reuse",
             },
             Example {
@@ -159,6 +166,7 @@ fn command() -> Command {
             )
             .visible_alias("rerun"),
         )
+        .args(limits::args())
         .args(load_args())
 }
 

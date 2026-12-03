@@ -207,7 +207,13 @@ fn a_cached_typecheck_cannot_credit_an_unchecked_declared_input() {
     }
     let sample = fixture(|_, _| {});
     gate(&sample, RUN, 0);
-    gate(&sample, RUN, 0);
+    let (warm, output) = sample.json_env(
+        &["typecheck", "--changed", "HEAD~1", "app-types"],
+        &[("FASTGATE_CACHE_SAMPLE_BPS", "0")],
+    );
+    assert_eq!(crate::common::code(&output), 0, "{warm}");
+    assert_eq!(warm["cache"][0]["target"], "app-types", "{warm}");
+    assert_eq!(warm["cache"][0]["decision"], "hit", "{warm}");
     fs::write(
         sample.dir.path().join("app/excluded.ts"),
         "export const excluded = 1;\n",

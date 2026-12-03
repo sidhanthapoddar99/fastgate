@@ -83,9 +83,14 @@ pub(super) struct Selection {
 impl Selection {
     /// Select in a repository that is already open. Opening asks Git only where the repository is;
     /// the changed paths, the inventory and the test plan are all read here.
-    pub(super) fn make(loaded: Loaded, repo: Repo, mode: &Mode<'_>) -> Result<Self, Failure> {
+    pub(super) fn make(
+        loaded: Loaded,
+        repo: Repo,
+        mode: &Mode<'_>,
+        landing: bool,
+    ) -> Result<Self, Failure> {
         let inputs = Inputs::select(loaded, repo, mode)?;
-        let tests = inputs.tests(mode);
+        let tests = inputs.tests(mode, landing);
         Ok(Self { inputs, tests })
     }
 }
@@ -129,7 +134,7 @@ impl Inputs {
         }
     }
 
-    pub(super) fn tests(&self, mode: &Mode<'_>) -> Result<Picked, Failure> {
+    pub(super) fn tests(&self, mode: &Mode<'_>, landing: bool) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
         let mut names = loaded
             .config
@@ -148,24 +153,29 @@ impl Inputs {
                 "the config declares no default or affected test target",
             ));
         }
-        let Scope::Changed(changed, inventory) = &self.scope else {
-            return runview::named(loaded, &names.collect::<Vec<_>>());
-        };
-        let made = plan::changed_from(
-            loaded,
-            &loaded.compiled,
-            mode.reference().expect("a change base"),
-            Rung::Test,
-            &self.repo,
-            changed.clone(),
-            Some(&inventory.tracked),
-        )?;
-        Ok(runview::from_plan(
-            loaded,
-            &made.plan,
-            made.header,
-            made.base,
-        ))
+        // A landing keeps its comparison for native checks and the repository hook, but it
+        // must run every automatic test target, even one the changed paths do not reach.
+        if let Scope::Changed(changed, inventory) = &self.scope
+            && !landing
+        {
+            let made = plan::changed_from(
+                loaded,
+                &loaded.compiled,
+                mode.reference().expect("a change base"),
+                Rung::Test,
+                &self.repo,
+                changed.clone(),
+                Some(&inventory.tracked),
+            )?;
+            Ok(runview::from_plan(
+                loaded,
+                &made.plan,
+                made.header,
+                made.base,
+            ))
+        } else {
+            runview::named(loaded, &names.collect::<Vec<_>>())
+        }
     }
 
     pub(super) fn base(&self) -> Option<&str> {

@@ -32,7 +32,7 @@ members = [
 # the raise at each landing recompiles one crate and leaves the other programs' builds and their
 # cached results alone. Code that reports the product's version reads it in the binary crate.
 [workspace.package]
-version = "0.1.142"
+version = "0.1.145"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -44,6 +44,7 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+cognitive_complexity = "deny"
 
 # One entry per dependency a crate needs, pinned here and taken with `<name>.workspace = true`.
 [workspace.dependencies]
@@ -106,12 +107,13 @@ tree-sitter-typescript = "0.23.2"
 # so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each
 # test binary is rewritten whole after an edit, and full debug info made most of it. For a debugger
 # session, CTL_RUST_DEBUG=full in the RUST section of .env restores full debug info for this
-# workspace's crates in every build ctl starts. Leave CARGO_INCREMENTAL on.
+# workspace's crates in every build ctl starts. Keep incremental builds for workspace crates.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+incremental = false
 
 # Cache hits hash the whole executable. Optimise SHA-256 in dev and test builds too.
 [profile.dev.package.sha2]

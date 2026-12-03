@@ -12,7 +12,9 @@ use fastgate_db::wire::{Conn, Endpoint, Target};
 use fastgate_db::{Database, copy, template};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+mod build_lock;
 
 const IMAGE: &str = "postgres:19.0-alpine";
 
@@ -96,7 +98,7 @@ fn templates_live() {
     a_transient_input_edit_prevents_publication();
     a_warm_template_rechecks_the_inputs_after_waiting();
     an_unmarked_final_name_is_preserved();
-    a_long_build_lock_outlasts_the_socket_timeout();
+    build_lock::a_long_build_lock_outlasts_the_socket_timeout();
     a_taken_copy_name_is_left_alone_and_another_is_drawn();
     a_case_signs_in_as_its_own_role_and_reaches_only_its_copy();
     the_trial_rejects_a_role_from_another_run();
@@ -287,28 +289,6 @@ fn an_unmarked_final_name_is_preserved() {
     );
     mgmt.execute(&format!("DROP DATABASE \"{name}\""))
         .expect("fixture cleanup");
-}
-
-fn a_long_build_lock_outlasts_the_socket_timeout() {
-    let root = project();
-    let db = database(root.path(), "clean", &["test_one", "test_two"]);
-    let s = server::ensure(&db_dir(), &db.server).expect("a server");
-    let mut holder = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
-    holder
-        .execute("SELECT pg_advisory_lock(hashtextextended('fastgate-template:fgt_lockcheck', 0))")
-        .expect("held");
-    let mut short = s.target(0, ident::MANAGEMENT_DB);
-    short.timeout = Duration::from_secs(1);
-    let mut waiter = Conn::connect(&short).expect("signs in");
-    let releaser = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(2500));
-        drop(holder);
-    });
-    let started = Instant::now();
-    template::wait_build_lock(&mut waiter, "fgt_lockcheck", Duration::from_secs(30))
-        .expect("the lock comes once its holder lets go");
-    assert!(started.elapsed() >= Duration::from_secs(2));
-    releaser.join().expect("joined");
 }
 
 fn a_taken_copy_name_is_left_alone_and_another_is_drawn() {

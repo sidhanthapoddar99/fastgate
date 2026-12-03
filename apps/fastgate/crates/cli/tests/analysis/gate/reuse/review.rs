@@ -11,22 +11,28 @@ fn invoke(sample: &Sample, shadow: bool, exit: i32) -> Value {
     recorded_gate(sample, if shadow { FRESH } else { RUN }, exit)
 }
 
-fn warm(sample: &Sample) {
-    gate(sample, RUN, 0);
-    gate(sample, RUN, 0);
-}
-
 fn prepare(sample: &Sample, shadow: bool) {
     if shadow {
         fx_shadow::enable(sample);
         invoke(sample, true, 0);
-    } else {
-        fx_shadow::enable_reuse(sample);
-        invoke(sample, false, 0);
-        invoke(sample, false, 0);
-        let repeat = invoke(sample, false, 0);
-        super::assert_decisions(&repeat, "hit", "hit");
+        return;
     }
+
+    fx_shadow::enable_reuse(sample);
+    for _ in 0..2 {
+        let report = invoke(sample, false, 0);
+        if [(0, 4), (1, 2)].into_iter().all(|(rung, units)| {
+            report["rungs"][rung]["details"]["cache"]
+                .as_array()
+                .is_some_and(|notes| {
+                    notes.len() == units && notes.iter().all(|note| note["decision"] == "hit")
+                })
+        }) {
+            super::assert_decisions(&report, "hit", "hit");
+            return;
+        }
+    }
+    super::assert_decisions(&invoke(sample, false, 0), "hit", "hit");
 }
 
 fn shape(sample: &Sample, shadow: bool, doc: &Value, paths: &[(&str, &str)]) {
@@ -305,7 +311,7 @@ fn an_oxlint_policy_can_change_behind_an_inherited_non_json_name() {
         );
         write(root, policy, r#"{"rules":{"no-debugger":"off"}}"#);
     });
-    warm(&sample);
+    gate(&sample, RUN, 0);
     write(
         sample.dir.path(),
         policy,

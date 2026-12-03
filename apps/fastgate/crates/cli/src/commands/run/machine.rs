@@ -303,7 +303,7 @@ fn serial(
         .extend(super::disks::selection(work.loaded, &work.picked.targets)?);
     let queue = &scoped;
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
-    fund_lone_gate_worker(queue, work, &mut request)?;
+    fund_gate_worker(queue, work, &mut request)?;
     reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
     serial_width(work, &mut request.ask);
     warnings.extend(
@@ -529,15 +529,17 @@ pub(super) fn memory_ceiling(
     Ok(limit.memory.filter(|room| *room != 0).unwrap_or(u64::MAX))
 }
 
-fn fund_lone_gate_worker(
+fn fund_gate_worker(
     queue: &Queue,
     work: &Work<'_>,
     request: &mut Request,
 ) -> Result<(), Failure> {
     if work.worker_command.is_some() {
-        let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
-        let memory = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY).min(ceiling);
-        queue.raise_memory_from_history(request, memory)?;
+        let preferred = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY);
+        if preferred > request.ask.memory {
+            let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
+            queue.raise_memory_from_history(request, preferred.min(ceiling))?;
+        }
     }
     Ok(())
 }

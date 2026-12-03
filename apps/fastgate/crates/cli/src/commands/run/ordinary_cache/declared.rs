@@ -104,7 +104,7 @@ fn collect(
         let rust = extra
             .rust
             .as_ref()
-            .map(|rust| rust.paths(&loaded.root, &cwd, until))
+            .map(|rust| rust.files(&loaded.root, &cwd, &prior, until))
             .transpose()?
             .unwrap_or_default();
         let configs = loaded
@@ -112,11 +112,11 @@ fn collect(
             .keys()
             .cloned()
             .chain(extra.required)
-            .chain(rust)
+            .chain(rust.paths)
             .collect::<Vec<_>>();
         let targets = targets.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let protected_dirs = protected_directories(&loaded, &targets);
-        declared::collect_run(
+        let mut inputs = declared::collect_run(
             &declared::Request {
                 root: &loaded.root,
                 cwd: &cwd,
@@ -132,7 +132,9 @@ fn collect(
             until,
             &extra.prepare_tools,
             extra.selection_memo.as_ref(),
-        )
+        )?;
+        inputs.include(rust.linker);
+        Ok(inputs)
     })
     .map_err(|_| Unkeyable("the declared input check timed out".into()))?
 }

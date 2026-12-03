@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fixtureCheckout, fixtureEnv } from "./fixture-env";
+import { CHILD_HANG_LIMIT, TEST_HANG_LIMIT_MS, readMarker as marker, waitFor } from "./fixture-wait";
 
 const root = resolve(import.meta.dir, "../../..");
 const ctl = join(root, "ctl");
@@ -76,20 +77,6 @@ function launch(argv: string[], cwd = root) {
 
 function trial(worktree: string, ...argv: string[]) {
   return launch([ctl, "gate-queue", "trial", key!, "1", "256", "--in", worktree, "--", ...argv]);
-}
-
-async function waitFor<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  const deadline = performance.now() + 15_000;
-  while (performance.now() < deadline) {
-    const value = await read();
-    if (value !== undefined) return value;
-    await Bun.sleep(40);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-async function marker(path: string) {
-  return await readFile(path, "utf8").catch(() => undefined);
 }
 
 live("nested CTL uses the exact same lease and keeps the payload's verdict", async () => {
@@ -182,15 +169,17 @@ async function runOverlap(cpu: number, memory: number, bothFit: boolean) {
     await git(a, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
     await git(a, "worktree", "add", "--detach", b);
     const hold = (cwd: string, ready: string) => trial(
-      cwd, "timeout", "30s", "bash", "-ec",
+      cwd, "timeout", CHILD_HANG_LIMIT, "bash", "-ec",
       'printf "%s\\n" "$FASTGATE_LEASE" > "$1"; until test -e "$2"; do sleep .05; done',
       "fixture", ready, release,
     );
-    jobs.push(hold(a, readyA));
-    const first = await waitFor(() => marker(readyA), "the first worker");
-    jobs.push(hold(b, readyB));
+    const firstJob = hold(a, readyA);
+    jobs.push(firstJob);
+    const first = await waitFor(() => marker(readyA), "the first worker", firstJob);
+    const peerJob = hold(b, readyB);
+    jobs.push(peerJob);
     if (bothFit) {
-      const second = await waitFor(() => marker(readyB), "the peer while the first is held");
+      const second = await waitFor(() => marker(readyB), "the peer while the first is held", peerJob);
       expect(first).not.toBe(second);
     } else {
       const row = await waitFor(async () => {
@@ -199,7 +188,7 @@ async function runOverlap(cpu: number, memory: number, bothFit: boolean) {
         return JSON.parse(snapshot.out).queue.waiting.find(
           (entry: { worktree: string }) => entry.worktree === b,
         );
-      }, "the peer's waiting ticket");
+      }, "the peer's waiting ticket", peerJob);
       expect(row.run).not.toBe(first.trim());
       expect(await marker(readyB)).toBeUndefined();
     }
@@ -214,9 +203,9 @@ async function runOverlap(cpu: number, memory: number, bothFit: boolean) {
   }
 }
 
-live("two checkouts hold distinct grants when both fit", () => runOverlap(2, 512, true), 65_000);
-live("a CPU-tight peer waits for retirement", () => runOverlap(1, 512, false), 65_000);
-live("a RAM-tight peer waits for retirement", () => runOverlap(2, 256, false), 65_000);
+live("two checkouts hold distinct grants when both fit", () => runOverlap(2, 512, true), TEST_HANG_LIMIT_MS);
+live("a CPU-tight peer waits for retirement", () => runOverlap(1, 512, false), TEST_HANG_LIMIT_MS);
+live("a RAM-tight peer waits for retirement", () => runOverlap(2, 256, false), TEST_HANG_LIMIT_MS);
 
 live("an unavailable pin starts no payload", async () => {
   const missing = `0.0.0-${"0".repeat(40)}`;
@@ -234,12 +223,12 @@ live("the live queue fences legacy and exact cancellation retires the job", asyn
   const ready = join(fixture, "ready");
   const release = join(fixture, "release");
   const job = trial(
-    root, "timeout", "30s", "bash", "-ec",
+    root, "timeout", CHILD_HANG_LIMIT, "bash", "-ec",
     'printf "%s\\n" "$FASTGATE_LEASE" > "$1"; until test -e "$2"; do sleep .05; done',
     "fixture", ready, release,
   );
   try {
-    const id = (await waitFor(() => marker(ready), "the cancellable payload")).trim();
+    const id = (await waitFor(() => marker(ready), "the cancellable payload", job)).trim();
     for (const lock of [
       join(state, "mode.lock"), join(home, ".cache", "fast-gate-agent", "full-suite.lock"), join(home, "ctl-gate.lock"),
     ]) {
@@ -259,7 +248,7 @@ live("the live queue fences legacy and exact cancellation retires the job", asyn
     await job;
     await rm(fixture, { recursive: true, force: true });
   }
-}, 45_000);
+}, TEST_HANG_LIMIT_MS);
 
 live("a staged pin serves an ordinary CTL test rung while active, then deactivates", async () => {
   const checkout = await fixtureCheckout(root, join(home, "checkout"));
@@ -275,13 +264,13 @@ live("a staged pin serves an ordinary CTL test rung while active, then deactivat
   ].join("\n")));
   const active = await launch([entry, "gate-queue", "activate", key!, "1", "256"], checkout);
   expect(active.code, active.err).toBe(0);
-  const job = launch([entry, "test", "gate-queue"], checkout);
+  const job = launch(["timeout", CHILD_HANG_LIMIT, entry, "test", "gate-queue"], checkout);
   let drain: ReturnType<typeof launch> | undefined;
   let run = "";
   try {
-    await waitFor(() => marker(join(home, "active-ready")), "the active CTL test worker");
-    drain = launch([entry, "gate-queue", "deactivate"], checkout);
-    await waitFor(() => marker(join(state, "draining")), "the deactivation record");
+    await waitFor(() => marker(join(home, "active-ready")), "the active CTL test worker", job);
+    drain = launch(["timeout", CHILD_HANG_LIMIT, entry, "gate-queue", "deactivate"], checkout);
+    await waitFor(() => marker(join(state, "draining")), "the deactivation record", drain);
     const refused = await trial(checkout, "false");
     expect(refused.code, refused.err).toBe(3);
     expect(refused.err).toContain("deactivation is draining");
@@ -308,4 +297,4 @@ live("a staged pin serves an ordinary CTL test rung while active, then deactivat
     expect(status.out.trim()).toBe("legacy is the default");
   }
   console.log(`Active test ${run} exited 0 with zero processes left, then the fixture deactivated.`);
-}, 65_000);
+}, TEST_HANG_LIMIT_MS);

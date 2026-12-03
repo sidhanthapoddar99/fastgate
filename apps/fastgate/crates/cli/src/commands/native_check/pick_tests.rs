@@ -1,6 +1,10 @@
-use super::{Job, Scope, Tool, short_capture_jobs};
+use super::{ConfigInputs, Job, Kind, Scope, Tool, UnitScope, named, selected, short_capture_jobs};
+use fastgate_config::{Find, LoadOptions, Loaded};
+use fastgate_git::Repo;
 use fastgate_lint::Unit;
+use fastgate_select::Changes;
 use std::collections::BTreeSet;
+use std::fs;
 use std::time::Duration;
 
 #[test]
@@ -35,4 +39,80 @@ fn unit(tool: Tool) -> Unit {
         project_file: None,
         args: vec![],
     }
+}
+
+#[test]
+fn unowned_paths_widen_both_named_and_automatic_lint_even_with_an_owned_edit() {
+    let (_dir, loaded, repo) = fallback_fixture();
+    let configs = ConfigInputs::default();
+    let assert_scope = |changes: &Changes, full: bool| {
+        let named = named(Kind::Lint, &loaded, "python", changes, false, &[], &configs).unwrap();
+        let selected = selected(Kind::Lint, &loaded, changes, &repo, None, &[], &configs).unwrap();
+        for picks in [named, selected] {
+            let [pick] = picks.as_slice() else {
+                panic!("expected one Ruff job for {changes:?}");
+            };
+            assert_eq!(pick.name, "python");
+            assert_eq!(matches!(pick.scope, UnitScope::Full), full, "{changes:?}");
+        }
+    };
+    let owned = "app/a.py".to_owned();
+    assert_scope(
+        &Changes {
+            paths: vec![owned.clone()],
+            outside: vec![],
+        },
+        false,
+    );
+    for mut paths in [vec![], vec![owned]] {
+        assert_scope(
+            &Changes {
+                paths: paths.clone(),
+                outside: vec!["shared.txt".into()],
+            },
+            true,
+        );
+        paths.push("README.md".into());
+        assert_scope(
+            &Changes {
+                paths,
+                outside: vec![],
+            },
+            true,
+        );
+    }
+}
+
+fn fallback_fixture() -> (tempfile::TempDir, Loaded, Repo) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let package = root.join("package");
+    fs::create_dir_all(package.join("app")).unwrap();
+    let path = package.join("fastgate.toml");
+    fs::write(
+        &path,
+        r#"[target.app-tests]
+runner = "command"
+command = ["true"]
+[[rule]]
+paths = ["app/*.py"]
+owner = "app-tests"
+[target.python]
+runner = "ruff"
+rung = "lint"
+version = "0.17.6"
+root = "app"
+paths = ["a.py", "b.py"]
+reads = ["app/*.py"]
+"#,
+    )
+    .unwrap();
+    let loaded = fastgate_config::load(&LoadOptions::files_only(Find::File(path))).unwrap();
+    let repo = Repo {
+        top: root.to_owned(),
+        prefix: "package/".into(),
+        index: None,
+        git_dir: root.join(".git"),
+    };
+    (dir, loaded, repo)
 }
