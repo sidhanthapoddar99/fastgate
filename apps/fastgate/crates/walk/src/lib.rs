@@ -1,17 +1,67 @@
 //! Turns a recorded question log into a shape, after the run's processes have retired.
 //!
-//! It walks every asked path component by component, checks each recorded outcome and kernel name
-//! against the object it finds, reads executable headers, places each path under its root, and
-//! credits an answer to the run only when it holds proof of that object from before the run
-//! started to after it ended. It accounts for the run's own writes and its declared scratch, lists
-//! what a unit enrols, and audits the witness that the record is whole.
+//! It walks every asked path component by component on the live tree, checks each recorded
+//! outcome and kernel name against the object it finds, reads executable headers, places each path
+//! under its root, and credits an answer to the run only when it holds proof of that object from
+//! before the run started to after it ended. It accounts for the run's own writes and its declared
+//! scratch, lists what a unit enrols, and audits the witness that the record is whole.
+//!
+//! [`walk`] takes the logs of one run and its [`Roots`] and gives a [`Walked`]: the question tree,
+//! what the walk saw at each of its labels, and the lane the proofs so far allow. Every path is
+//! resolved from `/` the way the kernel resolves it, each mount it reaches pinned as its own root,
+//! so a step that lands on another mount is still answered on that mount. A call is kept only when
+//! the walk gives it the outcome the recorder logged, and a forbidden name anywhere on the way
+//! leaves the run with no record.
 
-// Each dependency the crate declares but no code calls yet is held here, so Cargo's
-// unused-dependency lint stays quiet. Remove a line once code uses the crate.
-use fastgate_answer as _;
-use fastgate_diag as _;
-use fastgate_observe as _;
-use fastgate_tree as _;
+mod credit;
+mod enrol;
+mod live;
+mod questions;
+mod refusal;
+mod roots;
+mod scratch;
+mod walked;
+mod witness;
+
+pub use credit::{Credit, RunCredit, RunStart};
+pub use enrol::{Enrolment, enrol};
+pub use refusal::Refusal;
+pub use roots::{Certified, Roots};
+pub use scratch::{ArtifactProof, CargoScratch};
+pub use walked::{Present, Seen, Walked};
+
+use fastgate_answer::Moment;
+use fastgate_observe::QuestionLog;
+use live::Live;
+use walked::Collect;
+
+/// The lane reason for a call whose object no kernel name proves: it returned no descriptor, so
+/// the path the recorder read from the tool's memory may not be the one the kernel resolved.
+pub const NO_KERNEL_NAME: &str = "no kernel name";
+
+/// Walks the question logs of one run, every process of which has retired, against the live tree
+/// below `roots`. `certified` holds what the unit's adapter certifies for its pinned tool and mode.
+pub fn walk(logs: &[QuestionLog], roots: &Roots, certified: Certified) -> Result<Walked, Refusal> {
+    walk_with_scratch(logs, roots, certified, None)
+}
+
+/// Walks a retired run with optional pre-launch Cargo artifact evidence. Only a caller that
+/// obtained the logs from a closed, completed recorder may use the result for a real pass.
+pub fn walk_with_scratch(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+) -> Result<Walked, Refusal> {
+    let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
+    let mut live = Live::new()?;
+    let mut collect = Collect::new(roots);
+    for log in logs {
+        questions::walk(log, &mut live, &mut collect, certified)?;
+    }
+    scratch::expand(&mut live, &mut collect, cargo)?;
+    collect.finish(&live, certified, walk_entry)
+}
 
 #[cfg(test)]
 mod tests {

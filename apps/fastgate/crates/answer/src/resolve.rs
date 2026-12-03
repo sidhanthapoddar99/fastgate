@@ -30,12 +30,28 @@ impl Root {
     /// links, the count its [`End::Escaped`] gave, so the kernel's limit on links holds across
     /// both roots.
     pub fn resolve_after(&self, path: &Path, last: LastLink, hops: u32) -> Resolution {
+        self.resolve_with(path, last, hops, false)
+    }
+
+    /// Resolves a lookup leg for a caller that can pin the next mount itself.
+    pub fn resolve_mount_after(&self, path: &Path, last: LastLink, hops: u32) -> Resolution {
+        self.resolve_with(path, last, hops, true)
+    }
+
+    fn resolve_with(
+        &self,
+        path: &Path,
+        last: LastLink,
+        hops: u32,
+        split_mounts: bool,
+    ) -> Resolution {
         let mut walk = Walk {
             root: self,
             folders: Vec::new(),
             rest: components(path.as_os_str().as_bytes()),
             steps: Vec::new(),
             hops,
+            split_mounts,
         };
         let end = if path.is_absolute() {
             End::Refused {
@@ -64,6 +80,7 @@ struct Walk<'r> {
     rest: VecDeque<Vec<u8>>,
     steps: Vec<Step>,
     hops: u32,
+    split_mounts: bool,
 }
 
 impl Walk<'_> {
@@ -105,6 +122,7 @@ impl Walk<'_> {
                     errno,
                 });
             }
+            Err(Refused::Crossed) if self.split_mounts => return Some(self.cross(label)),
             Err(why) => return refused(why),
         };
         let stamp = match Stamp::of_on(&fd, self.root.mount()) {
@@ -200,6 +218,19 @@ impl Walk<'_> {
         rest.extend(self.rest.drain(..).map(|name| path(&name)));
         let hops = self.hops;
         End::Escaped { rest, hops }
+    }
+
+    /// The lookup stops at `label`, another mount's root, and hands back the names left below it.
+    /// Mounts on regular files are refused when the caller tries to pin the mount as a directory.
+    fn cross(&mut self, label: Vec<u8>) -> End {
+        let mut rest = PathBuf::new();
+        rest.extend(self.rest.drain(..).map(|name| path(&name)));
+        let hops = self.hops;
+        End::Crossed {
+            label: path(&label),
+            rest,
+            hops,
+        }
     }
 
     /// The end when the path ran out on a folder already walked into, or on the root.

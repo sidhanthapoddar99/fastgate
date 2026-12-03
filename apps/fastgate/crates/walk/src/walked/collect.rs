@@ -1,0 +1,195 @@
+//! Collects observations by portable label before the shape assigns their indices.
+
+use super::{Seen, Walked};
+use crate::live::{Live, Spot};
+use crate::{Certified, Refusal, Roots};
+use fastgate_answer::{Moment, Stamp};
+use fastgate_tree::{Ask, Label, Lane, ShapeBuilder};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+struct Observed {
+    seen: Seen,
+    anchor: usize,
+    moved: Option<PathBuf>,
+}
+
+pub(crate) struct Collect<'r> {
+    roots: &'r Roots,
+    seen: BTreeMap<Label, Observed>,
+    shape: ShapeBuilder,
+    reasons: BTreeSet<&'static str>,
+    made: BTreeSet<PathBuf>,
+    deferred: BTreeSet<PathBuf>,
+    scratch_inputs: BTreeSet<PathBuf>,
+    uncredited_scratch: BTreeSet<PathBuf>,
+    checkout_bound: bool,
+}
+
+impl<'r> Collect<'r> {
+    pub fn new(roots: &'r Roots) -> Self {
+        Self {
+            roots,
+            seen: BTreeMap::new(),
+            shape: ShapeBuilder::new(),
+            reasons: BTreeSet::new(),
+            made: BTreeSet::new(),
+            deferred: BTreeSet::new(),
+            scratch_inputs: BTreeSet::new(),
+            uncredited_scratch: BTreeSet::new(),
+            checkout_bound: false,
+        }
+    }
+
+    pub fn roots(&self) -> &Roots {
+        self.roots
+    }
+
+    pub fn observe(&mut self, spot: &Spot, seen: Seen) -> Result<Label, Refusal> {
+        let label = self.roots.label(&spot.path)?;
+        if let Some(held) = self.seen.get_mut(&label) {
+            if combine(&mut held.seen, seen).is_none() {
+                held.moved = Some(spot.path.clone());
+            }
+        } else {
+            if self.seen.len() == fastgate_tree::MAX_LABELS {
+                return Err(fastgate_tree::Error::TooManyLabels.into());
+            }
+            self.seen.insert(
+                label.clone(),
+                Observed {
+                    seen,
+                    anchor: spot.anchor,
+                    moved: None,
+                },
+            );
+        }
+        Ok(label)
+    }
+
+    pub fn ask(&mut self, label: &Label, ask: Ask) -> Result<(), Refusal> {
+        Ok(self.shape.ask(label, ask)?)
+    }
+
+    pub fn reason(&mut self, reason: &'static str) {
+        self.reasons.insert(reason);
+    }
+
+    pub fn made(&mut self, path: &Path) {
+        self.made.insert(path.to_owned());
+    }
+
+    pub fn defer(&mut self, path: &Path) {
+        self.deferred.insert(path.to_owned());
+    }
+
+    pub fn scratch_input(&mut self, path: &Path) {
+        self.scratch_inputs.insert(path.to_owned());
+    }
+
+    pub fn scratch_inputs(&self) -> Vec<PathBuf> {
+        self.scratch_inputs.iter().cloned().collect()
+    }
+
+    pub fn uncredited_scratch(&mut self, path: &Path) {
+        self.uncredited_scratch.insert(path.to_owned());
+    }
+
+    pub fn bind_checkout(&mut self, reason: &'static str) {
+        self.checkout_bound = true;
+        self.reason(reason);
+    }
+
+    pub fn stamp(&self, label: &Label) -> Option<&Stamp> {
+        match &self.seen.get(label)?.seen {
+            Seen::Present(present) => Some(present.stamp()),
+            _ => None,
+        }
+    }
+
+    pub fn listed(&self, label: &Label) -> bool {
+        matches!(self.seen.get(label), Some(Observed { seen: Seen::Present(present), .. })
+            if present.listing().is_some())
+    }
+
+    pub fn finish(
+        mut self,
+        live: &Live,
+        certified: Certified,
+        walk_entry: Moment,
+    ) -> Result<Walked, Refusal> {
+        let shape = self.shape.finish()?;
+        if shape.label_count() == 0 {
+            return Err(Refusal::NoQuestions);
+        }
+        let mut lane = if certified.portable {
+            Lane::StrictCertified
+        } else {
+            Lane::operational("no portability certificate")?
+        };
+        for reason in self.reasons {
+            lane = lane.weaken(reason)?;
+        }
+        let mut seen = Vec::with_capacity(shape.label_count());
+        for id in shape.labels() {
+            let label = shape.label(id);
+            let observed = self
+                .seen
+                .remove(&label)
+                .ok_or_else(|| Refusal::Unobserved {
+                    label: label.to_string(),
+                })?;
+            if let Some(path) = observed.moved {
+                return Err(Refusal::Moved { path });
+            }
+            if let Some(reason) = live.reason(observed.anchor) {
+                lane = lane.weaken(reason)?;
+            }
+            seen.push(observed.seen);
+        }
+        let places = shape
+            .roots()
+            .iter()
+            .map(|root| {
+                let base = self.roots.place(root).ok_or_else(|| Refusal::Unobserved {
+                    label: root.class(),
+                })?;
+                Ok((root.clone(), base.to_owned()))
+            })
+            .collect::<Result<_, Refusal>>()?;
+        Ok(Walked {
+            shape,
+            seen,
+            lane,
+            places,
+            made: self.made.into_iter().collect(),
+            deferred: self.deferred.into_iter().collect(),
+            checkout: self.roots.checkout().to_owned(),
+            checkout_bound: self.checkout_bound,
+            uncredited_scratch: self.uncredited_scratch.into_iter().collect(),
+            walk_entry,
+        })
+    }
+}
+
+fn combine(held: &mut Seen, seen: Seen) -> Option<()> {
+    match (held, seen) {
+        (Seen::Present(held), Seen::Present(new)) if held.stamp == new.stamp => {
+            extend(&mut held.link, new.link)?;
+            extend(&mut held.listing, new.listing)
+        }
+        (held, seen) if *held == seen => Some(()),
+        _ => None,
+    }
+}
+
+fn extend<T: Eq>(held: &mut Option<T>, new: Option<T>) -> Option<()> {
+    if let Some(new) = new {
+        match held {
+            Some(old) if *old != new => return None,
+            Some(_) => {}
+            None => *held = Some(new),
+        }
+    }
+    Some(())
+}
