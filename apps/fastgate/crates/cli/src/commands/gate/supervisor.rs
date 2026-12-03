@@ -255,11 +255,11 @@ fn launch_lane(
         .map(File::from)
         .map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let argv = crate::frame::worker_args(&[lane.target(), binding]).map_err(io_fault)?;
+    let mut argv = crate::frame::worker_args(&[lane.target(), binding]).map_err(io_fault)?;
+    argv.splice(1..1, super::git_target::handoff_args());
     let launched = lease
         .launch_observed(&argv, StartWait::For(timeout), interrupt, |command| {
             command.stdout(writer).stderr(std::process::Stdio::null());
-            super::git_target::carry(command);
         })
         .and_then(|launch| match launch {
             Launch::Started(started) => started.wait_observed(interrupt, |_| {}).map(Some),

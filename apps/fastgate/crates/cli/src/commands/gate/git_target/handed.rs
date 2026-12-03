@@ -1,22 +1,19 @@
-//! The worktree a gate's first process resolved, handed to each process that runs its command line
-//! again, in `_FASTGATE_GIT_RESOLVED=<pid>:<path>`.
+//! The resolved worktree travels in private arguments to fastgate's own restarts and lane workers.
 //!
 //! `<pid>` is the process that resolved the name. A restart without the session's variables keeps
 //! its process ID, so it takes the path as its own. A lane worker takes its supervisor's path,
-//! because its supervisor set the variable on its launch. Any other process ignores the variable:
-//! a fastgate that a test inside the gate starts inherits it, and resolves its own `--git` name.
+//! because its supervisor passed it at launch.
 
 use super::super::supervisor::fault;
 use crate::frame::spec::Failure;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
-pub(crate) const RESOLVED: &str = "_FASTGATE_GIT_RESOLVED";
+const HANDOFF: &str = "__gate-worktree";
 
-/// The variable's value this process hands on, once it resolved or took a worktree.
+/// The encoded worktree this process hands on, once it resolved or took one.
 static KEPT: OnceLock<OsString> = OnceLock::new();
 
 fn value(pid: u32, path: &Path) -> OsString {
@@ -36,8 +33,19 @@ fn parse(value: &OsStr) -> Option<(u32, PathBuf)> {
 
 /// The worktree this process must take instead of resolving its name.
 pub(super) fn inherited(worker: bool) -> Result<Option<PathBuf>, Failure> {
-    let value = std::env::var_os(RESOLVED);
+    let (value, _) = invocation();
     take(value.as_deref(), worker, std::process::id())
+}
+
+fn invocation() -> (Option<OsString>, impl Iterator<Item = OsString>) {
+    let mut args = std::env::args_os().skip(1).peekable();
+    let value = args.next_if(|arg| arg == HANDOFF).and_then(|_| args.next());
+    (value, args)
+}
+
+/// The arguments after argv[0] and the optional worktree handoff.
+pub(crate) fn replay_args() -> impl Iterator<Item = OsString> {
+    invocation().1
 }
 
 fn take(value: Option<&OsStr>, worker: bool, pid: u32) -> Result<Option<PathBuf>, Failure> {
@@ -70,10 +78,10 @@ pub(super) fn keep(path: &Path) {
 }
 
 /// Hands the resolved worktree to a command that runs this command line again.
-pub(crate) fn carry(command: &mut Command) {
-    if let Some(value) = KEPT.get() {
-        command.env(RESOLVED, value);
-    }
+pub(crate) fn handoff_args() -> impl Iterator<Item = OsString> {
+    KEPT.get()
+        .into_iter()
+        .flat_map(|value| [HANDOFF.into(), value.clone()])
 }
 
 pub(super) fn current_dir() -> Result<PathBuf, Failure> {

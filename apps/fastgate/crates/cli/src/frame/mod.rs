@@ -40,7 +40,7 @@ pub(crate) fn worker_args_with(
     plan: &(impl serde::Serialize + ?Sized),
     live: Option<&events::worker::Address>,
 ) -> std::io::Result<Vec<OsString>> {
-    worker_args_for(plan, live, std::env::args_os().skip(1))
+    worker_args_for(plan, live, crate::commands::gate::replay_args())
 }
 
 pub(crate) fn worker_args_for(
@@ -64,7 +64,10 @@ pub(crate) fn worker_args_for(
 
 /// Runs fastgate with this process's arguments and returns its exit code.
 pub fn main() -> std::process::ExitCode {
-    let mut args: Vec<OsString> = std::env::args_os().collect();
+    let mut args: Vec<OsString> = std::env::args_os()
+        .take(1)
+        .chain(crate::commands::gate::replay_args())
+        .collect();
     // The queue's launcher replaces itself with a run's command, so it prints nothing of its own and
     // runs before the parser, which would read the command's own arguments as fastgate's.
     if args.get(1).is_some_and(|a| a == fastgate_queue::LAUNCHER) {

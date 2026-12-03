@@ -21,14 +21,15 @@ fn enter(config: &Config) -> Result<(), Failure> {
     }
     // Restart the same executable with the same PID, arguments and descriptors. This runs before
     // admission so tool probes, cache lookup, prepare steps and cold/bypass runs see the same env.
-    let mut args = std::env::args_os();
     let mut command = Command::new("/proc/self/exe");
-    command.arg0(args.next().unwrap_or_default()).args(args);
+    command.arg0(std::env::args_os().next().unwrap_or_default());
+    // The gate restarts in the worktree it entered. Give it the resolved path before its args.
+    command
+        .args(crate::commands::gate::handoff_args())
+        .args(crate::commands::gate::replay_args());
     for name in names {
         command.env_remove(name);
     }
-    // A gate that entered a `--git` worktree restarts in it, and must not resolve the name again.
-    crate::commands::gate::carry(&mut command);
     let why = command.exec();
     Err(Diagnostic::error(
         &CANNOT_START,

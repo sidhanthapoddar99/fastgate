@@ -8,7 +8,7 @@ mod report;
 mod reuse_switch;
 mod supervisor;
 
-pub(crate) use git_target::{RESOLVED, carry};
+pub(crate) use git_target::{handoff_args, replay_args};
 
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};

@@ -14,7 +14,7 @@ use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_git::Target;
 
-pub(crate) use handed::{RESOLVED, carry};
+pub(crate) use handed::{handoff_args, replay_args};
 pub(super) use stored::Unanswered;
 
 /// Where the gate runs.

@@ -55,12 +55,7 @@ pub(crate) fn keyed_environment(
         !name.is_some_and(|name| {
             name != fastgate_queue::SLOTS_ENV && fastgate_queue::LEASE_ENV_NAMES.contains(&name)
         })
-            // The `--git` worktree's handover names a process, not an input of a check, so a gate
-            // run with `--git` keys exactly as one run inside the worktree.
-            && !matches!(
-                name,
-                Some("FG_CTL_QUEUE_SESSION" | "_" | RATE | crate::commands::gate::RESOLVED)
-            )
+            && !matches!(name, Some("FG_CTL_QUEUE_SESSION" | "_" | RATE))
             && !(guarded_temp && matches!(name, Some("FG_TEMP_CONTROL" | "TMPDIR")))
     })
 }

@@ -159,6 +159,23 @@ fn a_worktree_gated_from_the_main_tree_gives_the_rows_from_inside_it() {
     );
 }
 
+#[test]
+fn the_worktree_handoff_stays_out_of_the_targets_environment() {
+    if guard_off() {
+        return;
+    }
+    let s = Slotted::new(Some(r#"test -z \"${_FASTGATE_GIT_RESOLVED+x}\""#));
+    s.json_in(&s.slot, &["gate", "--all"], &[], 0);
+
+    let args = ["gate", "--git", "slot-1", "--all"];
+    let cached = s.json_in(s.main(), &args, &[], 0);
+    assert_eq!(cached["rungs"][2]["details"]["cache"][0]["decision"], "hit");
+
+    let bypass = [args.as_slice(), &["--no-cache"]].concat();
+    let fresh = s.json_in(s.main(), &bypass, &[], 0);
+    assert_eq!(statuses(&fresh), statuses(&cached));
+}
+
 /// `ctl-gate.lock` in a checkout's own Git folder, as the gate takes it: held by another process
 /// or not.
 fn held(git_dir: &Path) -> bool {
