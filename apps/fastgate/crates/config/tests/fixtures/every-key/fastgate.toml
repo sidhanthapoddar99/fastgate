@@ -175,3 +175,4 @@ git-ignore = true
 include-ignored = ["fixtures/local"]
 default-excludes = true
 exclude = [".scratch"]
+strip-session-env = ["MY_TERMINAL_INSTANCE"]

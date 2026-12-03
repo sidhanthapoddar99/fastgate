@@ -153,6 +153,8 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[share]` | the most of the machine this project's runs may hold at once, across its worktrees | `06_queue-and-status.md` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
-| `[cache]` | directory exclusions for the declared-inputs walk | `04_cache.md` |
+| `[cache]` | directory exclusions for the declared-inputs walk and `strip-session-env` | `04_cache.md` |
 | `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
+
+Before `fastgate run` or `fastgate gate` starts, fastgate removes known inherited terminal and shell session variables such as `HC_TERMINAL_ID`, `OSC7577_TOKEN` and `__MISE_SESSION`. Add extra exact inherited names with `[cache]` `strip-session-env = ["PROJECT_SESSION_ID"]`. Fastgate removes those names before it checks the cache or starts builds, prepare steps or tests, including runs that bypass reuse. Values explicitly set in a target or step's `env` still reach that workload and count toward its key. `PATH`, `HOME`, `CTL_MERGE` and names starting with `FASTGATE_`, `FG_`, `GIT_`, `LD_` or `XDG_` are reserved. Fastgate keeps other inherited inputs in the key when it cannot tell what will read them. `fastgate check` lists names from the current shell without printing values.

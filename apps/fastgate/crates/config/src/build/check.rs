@@ -34,7 +34,10 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),
-            "cache" => check_fields::<CacheSection>(node, name, &sink),
+            "cache" => {
+                check_fields::<CacheSection>(node, name, &sink);
+                session_environment(node, &mut faults);
+            }
             "log" => check_fields::<crate::keys::project::LogSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
             "share" => {
@@ -60,6 +63,32 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
     all
+}
+
+fn session_environment(node: &Node, faults: &mut Vec<Diagnostic>) {
+    let Some(Node {
+        value: Value::Array(names),
+        ..
+    }) = node.at(&["strip-session-env"])
+    else {
+        return;
+    };
+    for (index, name) in names.iter().enumerate() {
+        if let Value::String(value) = &name.value
+            && !crate::session_environment::can_strip(value)
+        {
+            let key = join_index("cache.strip-session-env", name.local_index.unwrap_or(index));
+            let why = if crate::session_environment::is_name(value) {
+                "this name is reserved for tool lookup, the runtime, Git or fastgate itself"
+            } else {
+                "use one exact shell environment name per entry"
+            };
+            faults.push(name.source.place(
+                Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, why),
+                &key,
+            ));
+        }
+    }
 }
 
 /// Every fault in the global config.

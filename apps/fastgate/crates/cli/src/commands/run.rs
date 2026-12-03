@@ -23,6 +23,7 @@ mod gate;
 mod machine;
 pub(super) use gate::{gate_request, gate_tests};
 pub(crate) mod ordinary_cache;
+pub(crate) mod session_environment;
 pub(crate) mod warm;
 use fastgate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -280,6 +281,9 @@ fn result_reuse(m: &ArgMatches, audit: bool, guard: &Guard) -> bool {
 fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
+    if !audit {
+        session_environment::enter(&loaded.config)?;
+    }
     let mut picked = runview::pick(&loaded, m)?;
     let prepare_audit = audit && m.get_flag("prepare");
     let cache_args = (!audit).then_some(m);

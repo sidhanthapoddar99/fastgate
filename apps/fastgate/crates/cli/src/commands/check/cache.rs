@@ -23,6 +23,33 @@ pub(super) fn inspect(
             Err(why) => diagnostics.push(Diagnostic::error(&codes::git::GIT_FAILED, why.0)),
         }
     }
+    if !loaded.config.runs.is_empty() {
+        environment_hints(loaded, hints);
+    }
+}
+
+fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
+    use crate::commands::run::ordinary_cache::ambient_environment;
+    use fastgate_config::session_environment::{is_name, strips};
+
+    let (mut stripped, mut retained): (Vec<_>, Vec<_>) = ambient_environment()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| is_name(name))
+        .partition(|name| strips(name.as_str().as_ref(), &loaded.config.strip_session_env));
+    stripped.sort_unstable();
+    retained.sort_unstable();
+    if !stripped.is_empty() {
+        hints.push(format!(
+            "tests and prepare steps remove these inherited session variables before execution ({})",
+            stripped.join(", ")
+        ));
+    }
+    if !retained.is_empty() {
+        hints.push(format!(
+            "ordinary test cache keys retain these inherited variables because tools or tests may read them ({})",
+            retained.join(", ")
+        ));
+    }
 }
 
 fn any_active(loaded: &Loaded) -> bool {

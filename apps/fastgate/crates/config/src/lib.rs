@@ -13,6 +13,7 @@ pub mod de;
 pub mod keys;
 pub mod load;
 pub mod secret;
+pub mod session_environment;
 pub mod tree;
 pub mod view;
 

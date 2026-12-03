@@ -32,6 +32,7 @@ pub(super) fn run(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let inputs = Inputs::load(args, mode)?;
+    run::session_environment::enter(&inputs.loaded.config)?;
     let tests = inputs.tests(mode);
     report.root = Some(inputs.loaded.root.clone());
     report.base = inputs.base().map(str::to_owned);

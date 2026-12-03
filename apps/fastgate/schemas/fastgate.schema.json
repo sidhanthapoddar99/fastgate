@@ -307,9 +307,20 @@
           },
           "description": "Extra literal directory names to skip. A tracked path or an explicit input still counts.",
           "default": []
+        },
+        "strip-session-env": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "not": {
+              "pattern": "^(CTL_MERGE|HOME|PATH)$|^(FASTGATE_|FG_|GIT_|LD_|XDG_)"
+            }
+          },
+          "description": "Additional exact environment names to remove before running tests."
         }
       },
-      "description": "`[cache]`: which Git-ignored files a declared input walk skips."
+      "description": "`[cache]`: settings for input walks and the inherited run environment."
     },
     "LogSection": {
       "type": "object",

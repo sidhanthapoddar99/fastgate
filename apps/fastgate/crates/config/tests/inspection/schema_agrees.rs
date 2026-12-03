@@ -108,6 +108,32 @@ fn the_project_schema_and_loader_expect_literal_cache_directory_names() {
 }
 
 #[test]
+fn session_environment_names_are_exact_and_cannot_remove_run_controls() {
+    let project = schema::project();
+    let fragment = schema::fragment();
+    for (name, ok) in [
+        ("APP_SESSION_ID", true),
+        ("_APP_SESSION_2", true),
+        ("APP_*", false),
+        ("APP_ID=x", false),
+        ("PATH", false),
+        ("HOME", false),
+        ("CTL_MERGE", false),
+        ("FASTGATE_HOME", false),
+        ("FG_TEMP_CONTROL", false),
+        ("GIT_DIR", false),
+        ("LD_PRELOAD", false),
+        ("XDG_CONFIG_HOME", false),
+    ] {
+        let section = format!("[cache]\nstrip-session-env = ['{name}']\n");
+        let complete = format!("{section}{TARGET}");
+        assert_eq!(valid(&project, &complete), ok, "project schema {name}");
+        assert_eq!(valid(&fragment, &section), ok, "fragment schema {name}");
+        assert_eq!(loads(&[("fastgate.toml", &complete)]), ok, "loader {name}");
+    }
+}
+
+#[test]
 fn the_fragment_schema_and_the_loader_agree_on_a_part() {
     let fragment = schema::fragment();
     let main = format!("[project]\ninclude = [\"part.toml\"]\n{TARGET}");

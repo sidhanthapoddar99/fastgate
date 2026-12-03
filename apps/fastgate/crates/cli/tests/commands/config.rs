@@ -145,9 +145,16 @@ fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
     ]);
     let (doc, out) = p.json(&["check", "--json"], &[]);
     assert_eq!(out.status.code(), Some(0), "{doc}");
+    let hints: Vec<_> = doc["hints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|hint| hint.starts_with("declared input globs"))
+        .collect();
     assert_eq!(
-        doc["hints"],
-        serde_json::json!(["declared input globs skip Git-ignored \"app/generated/\""])
+        hints,
+        ["declared input globs skip Git-ignored \"app/generated/\""]
     );
     assert!(
         doc["diagnostics"]

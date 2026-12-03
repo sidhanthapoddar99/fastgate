@@ -25,6 +25,7 @@ pub struct Config {
     pub project_id: Option<String>,
     pub deterministic_apart_from_traced_inputs: bool,
     pub result_cache_clock_ttl: Option<Duration>,
+    pub strip_session_env: Vec<String>,
     /// Explicit environment names on strict targets, used by command result caching.
     pub strict_target_environments: BTreeMap<String, Vec<String>>,
     /// `defaults.tier`.
@@ -150,6 +151,12 @@ pub fn resolve(
             .as_ref()
             .is_some_and(|declared| declared.value),
         result_cache_clock_ttl,
+        strip_session_env: file
+            .cache
+            .strip_session_env
+            .iter()
+            .map(|name| name.value.clone())
+            .collect(),
         strict_target_environments: file
             .target
             .iter()
