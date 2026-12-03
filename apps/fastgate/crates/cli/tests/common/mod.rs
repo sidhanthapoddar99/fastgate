@@ -7,6 +7,7 @@
 pub mod fixture;
 pub mod fx_shadow;
 pub mod interrupt;
+pub(crate) mod sample_repo;
 mod step_logs;
 
 use serde_json::Value;
@@ -14,8 +15,6 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
-
-const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 pub const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
 pub const NATIVE_MEMORY: &str = "FG_TEST_NATIVE_MEMORY_MIB";
@@ -92,39 +91,7 @@ impl Sample {
     ) -> Self {
         let s = Self { dir, home, views };
         std::fs::create_dir(s.runtime()).expect("a runtime folder");
-        std::fs::write(s.dir.path().join("fastgate.toml"), CONFIG).expect("write config");
-        std::fs::write(
-            s.dir.path().join(".gitignore"),
-            ".git-fixture-home/\n/logs/\n",
-        )
-        .expect("write");
-        git(s.dir.path(), &["init", "-q", "-b", "main"]);
-        let settings = s.dir.path().join(".fastgate-settings");
-        std::fs::create_dir(&settings).expect("machine settings directory");
-        std::fs::write(
-            settings.join("fastgate.toml"),
-            "[defaults]\nbudget = \"45s\"\n",
-        )
-        .expect("machine settings sample");
-        std::fs::write(
-            s.dir.path().join(".git/info/exclude"),
-            ".fastgate-settings/\n",
-        )
-        .expect("ignore the machine settings sample");
-        git(s.dir.path(), &["add", "-A"]);
-        git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
-        // A second commit, so `--changed HEAD~1` has a change to select from while the work
-        // tree stays clean and `--changed main` still sees nothing changed. It edits a file the
-        // first commit tracks, so `check` sees the same files.
-        std::fs::write(
-            s.dir.path().join(".gitignore"),
-            ".git-fixture-home/\n/logs/\n# kept\n",
-        )
-        .expect("write");
-        git(
-            s.dir.path(),
-            &["commit", "-q", "-a", "-m", "edit .gitignore"],
-        );
+        sample_repo::populate(s.dir.path());
         s
     }
 

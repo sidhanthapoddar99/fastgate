@@ -15,18 +15,11 @@ fn invoke(sample: &Sample, shadow: bool, exit: i32) -> Value {
     }
 }
 
-fn warm(sample: &Sample) {
-    gate(sample, RUN, 0);
-    gate(sample, RUN, 0);
-}
-
 fn prepare(sample: &Sample, shadow: bool) {
     if shadow {
         fx_shadow::enable(sample);
-        invoke(sample, true, 0);
-    } else {
-        warm(sample);
     }
+    invoke(sample, shadow, 0);
 }
 
 fn shape(sample: &Sample, shadow: bool, doc: &Value, paths: &[(&str, &str)]) {
@@ -297,7 +290,7 @@ fn an_oxlint_policy_can_change_behind_an_inherited_non_json_name() {
         );
         write(root, policy, r#"{"rules":{"no-debugger":"off"}}"#);
     });
-    warm(&sample);
+    gate(&sample, RUN, 0);
     write(
         sample.dir.path(),
         policy,

@@ -121,12 +121,25 @@ impl LaunchRecord {
 
     /// The exact published grant has no evidence of a launch attempt.
     pub(in crate::store) fn pristine_for(&self, registration: &Registration) -> bool {
+        self.ack.is_none() && self.before_launch() && self.without_attachment(registration)
+    }
+
+    /// The reserved launch retired without ever attaching or opening its exec gate.
+    pub(super) fn retired_unstarted_ack(&self, registration: &Registration) -> Option<&str> {
+        self.ack.as_deref().filter(|_| {
+            self.stage == Stage::Ended
+                && self.reservation.is_none_or(Reservation::is_initial)
+                && self.without_attachment(registration)
+        })
+    }
+
+    fn without_attachment(&self, registration: &Registration) -> bool {
         let Self {
             format: FORMAT,
             stage: _,
             boot_id: Some(_),
             registered: Some(seq),
-            ack: None,
+            ack: _,
             slice: None,
             slice_dir: None,
             scope: None,
@@ -140,7 +153,7 @@ impl LaunchRecord {
         else {
             return false;
         };
-        *seq == registration.seq && output_reads.is_empty() && self.before_launch()
+        *seq == registration.seq && output_reads.is_empty()
     }
 
     pub(crate) fn on_this_boot(&self) -> fastgate_diag::Result<bool> {

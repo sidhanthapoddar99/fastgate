@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod final_evidence;
+
 /// Counters verified by the launcher before it leaves the otherwise empty slice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SliceMemory {
@@ -99,7 +101,11 @@ impl Slice {
 
     // An unavailable source supplies no proof. An affirmative identity conflict invalidates
     // recovery even if the other source appears to report an OOM.
-    fn sample_owner_matches(&self, owner: &SliceOwnership, shown: &str) -> Result<bool, String> {
+    pub(super) fn sample_owner_matches(
+        &self,
+        owner: &SliceOwnership,
+        shown: &str,
+    ) -> Result<bool, String> {
         let SliceOwnership::Owned {
             inode, invocation, ..
         } = owner
@@ -258,27 +264,6 @@ impl HeldUnit {
         }
     }
 
-    pub(crate) fn final_memory(
-        &self,
-        slice: &Slice,
-        owner: &SliceOwnership,
-        scope: &Self,
-        [slice_before, scope_before]: [Option<CapBaseline>; 2],
-    ) -> Result<SliceMemory, String> {
-        let mut memory = slice.final_memory(owner, &self.fd, slice_before)?;
-        let CapEvents {
-            max,
-            oom,
-            kills,
-            cap_at_peak,
-        } = scope.scope_cap_events(scope_before)?;
-        memory.cap_at_peak = memory.cap_at_peak.or(cap_at_peak);
-        memory.kills = memory.kills.saturating_add(kills);
-        memory.max = memory.max.saturating_add(max);
-        memory.local_oom = memory.local_oom.saturating_add(oom);
-        Ok(memory)
-    }
-
     /// Take the baseline before spawning the gated worker. A peak that already reached the cap
     /// cannot tell whether this attempt reached it as well.
     pub(crate) fn cap_baseline(&self) -> Option<CapBaseline> {
@@ -288,17 +273,6 @@ impl HeldUnit {
             let max = machine::parse::keyed(&events, "max")?;
             Some(CapBaseline { max, limit })
         })
-    }
-
-    fn scope_cap_events(&self, baseline: Option<CapBaseline>) -> Result<CapEvents, String> {
-        let (unit, invocation) = self.scope.as_ref().ok_or("no pinned launcher scope")?;
-        let events = local_cap_events(&self.fd, &self.dir, baseline)?;
-        let shown = properties(unit, &["ControlGroup", "ControlGroupId", "InvocationID"])?;
-        let current = scope_identity(unit, &self.dir, &self.fd, &shown)?;
-        if current.as_ref() != Some(invocation) {
-            return Err(not_this_scope(unit));
-        }
-        Ok(events)
     }
 
     /// Pin an owned cgroup while the command is still gated. Scope group-kill policy is checked
@@ -368,12 +342,19 @@ impl HeldUnit {
     }
 
     pub(crate) fn kill_evidence(&self) -> (Result<bool, String>, Option<FailedScope>) {
-        let (result, failed) = self
+        let recorded = self
             .scope
             .as_ref()
             .map_or((Ok(false), None), |(unit, invocation)| {
                 scope_killed(unit, invocation)
             });
+        self.with_oomd_marks(recorded)
+    }
+
+    fn with_oomd_marks(
+        &self,
+        (result, failed): (Result<bool, String>, Option<FailedScope>),
+    ) -> (Result<bool, String>, Option<FailedScope>) {
         let attempted = self.marked("user.oomd_ooms");
         let killed = self.marked("user.oomd_kill");
         if result == Ok(true) || attempted == Ok(true) || killed == Ok(true) {
@@ -468,16 +449,10 @@ pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
     )
 }
 
-pub(super) fn verify_monitor(unit: &str) -> Result<(), String> {
-    let output = properties(
-        unit,
-        &["ManagedOOMMemoryPressure", "ManagedOOMMemoryPressureLimit"],
-    )?;
-    let pressure = output.lines().any(|l| l == "ManagedOOMMemoryPressure=kill");
+pub(super) fn verify_monitor(unit: &str, output: &str) -> Result<(), String> {
+    let pressure = property(output, "ManagedOOMMemoryPressure") == Some("kill");
     let scale = u64::from(u32::MAX);
-    let limit = output
-        .lines()
-        .find_map(|l| l.strip_prefix("ManagedOOMMemoryPressureLimit="))
+    let limit = property(output, "ManagedOOMMemoryPressureLimit")
         .and_then(|s| s.parse::<u32>().ok())
         .map(|n| (u64::from(n) * 10_000 + scale / 2) / scale);
     if !pressure || limit != Some(4_000) {
@@ -499,20 +474,23 @@ enum ScopeRecord {
 fn scope_record(unit: &str, expected: &str) -> Result<(ScopeRecord, Option<FailedScope>), String> {
     let names = ["LoadState", "ActiveState", "Result", "InvocationID"];
     let shown = properties(unit, &names)?;
-    if property(&shown, "LoadState") == Some("not-found") {
-        return Ok((ScopeRecord::Gone, None));
+    Ok(scope_record_from(expected, &shown))
+}
+
+fn scope_record_from(expected: &str, shown: &str) -> (ScopeRecord, Option<FailedScope>) {
+    if property(shown, "LoadState") == Some("not-found") {
+        return (ScopeRecord::Gone, None);
     }
-    let Some(invocation) = property(&shown, "InvocationID").filter(|id| valid_invocation(id))
-    else {
-        return Ok((ScopeRecord::Unidentified, None));
+    let Some(invocation) = property(shown, "InvocationID").filter(|id| valid_invocation(id)) else {
+        return (ScopeRecord::Unidentified, None);
     };
     if invocation != expected {
-        return Ok((ScopeRecord::Other, None));
+        return (ScopeRecord::Other, None);
     }
-    let result = property(&shown, "Result").filter(|result| !result.is_empty());
-    let failed = (result.is_some() && property(&shown, "ActiveState") == Some("failed"))
+    let result = property(shown, "Result").filter(|result| !result.is_empty());
+    let failed = (result.is_some() && property(shown, "ActiveState") == Some("failed"))
         .then(|| FailedScope(invocation.to_owned()));
-    Ok((ScopeRecord::Ours(result.map(str::to_owned)), failed))
+    (ScopeRecord::Ours(result.map(str::to_owned)), failed)
 }
 
 fn scope_killed(unit: &str, expected: &str) -> (Result<bool, String>, Option<FailedScope>) {
@@ -520,15 +498,18 @@ fn scope_killed(unit: &str, expected: &str) -> (Result<bool, String>, Option<Fai
         Ok(read) => read,
         Err(why) => return (Err(why), None),
     };
-    let result = match record {
+    (judge_scope_kill(unit, record), failed)
+}
+
+fn judge_scope_kill(unit: &str, record: ScopeRecord) -> Result<bool, String> {
+    match record {
         // Default CollectMode keeps failed units. The held inode still supplies the oomd marks.
         ScopeRecord::Gone => Ok(false),
         ScopeRecord::Unidentified | ScopeRecord::Other => Err(not_this_scope(unit)),
         ScopeRecord::Ours(result) => result
             .map(|result| result == "oom-kill")
             .ok_or_else(|| format!("{unit} has no readable systemd result")),
-    };
-    (result, failed)
+    }
 }
 
 fn not_this_scope(unit: &str) -> String {

@@ -214,34 +214,61 @@ owns = ["shared/**"]
     }
 }
 
-#[test]
-fn normalized_typecheck_roots_cover_git_ignored_program_sources() {
-    for name in ["./app", "app/", "."] {
-        let sample = fixture("");
-        let root = sample.dir.path();
-        let path = root.join("fastgate.toml");
-        let original = fs::read_to_string(&path).unwrap();
-        let mut config = original.replace(r#"root = "app""#, &format!("root = {name:?}"));
+const ROOT_VARIANTS: [(&str, &str); 3] = [
+    ("leading-dot-types", "./app"),
+    ("trailing-slash-types", "app/"),
+    ("workspace-types", "."),
+];
+
+fn configure_root_variants(root: &Path) {
+    use std::fmt::Write;
+
+    let path = root.join("fastgate.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    let (base, units) = original.split_once("[target.app-types]").unwrap();
+    let (app, _) = units.split_once("[target.peer-types]").unwrap();
+    let mut config = base.to_owned();
+    for (target, name) in ROOT_VARIANTS {
+        let mut unit = app.replace(r#"root = "app""#, &format!("root = {name:?}"));
         if name == "." {
-            config = config
-                .replacen(r#"executable = "./tsc""#, r#"executable = "./app/tsc""#, 1)
-                .replacen(
+            unit = unit
+                .replace(r#"executable = "./tsc""#, r#"executable = "./app/tsc""#)
+                .replace(
                     r#"project-file = "tsconfig.json""#,
                     r#"project-file = "app/tsconfig.json""#,
-                    1,
                 );
         }
-        fs::write(path, config).unwrap();
-        fs::write(root.join("app/b.ts"), "export const value = 1;").unwrap();
-        let named = &["app-types"];
-        run(&sample, root, "0", 0, named);
-        assert_eq!(
-            decision(&run(&sample, root, "0", 0, named), "app-types"),
-            "hit"
-        );
-        fs::write(root.join("app/b.ts"), "export const broken = '';").unwrap();
-        let edited = run(&sample, root, "0", 1, named);
-        assert_eq!(decision(&edited, "app-types"), "miss", "{edited}");
+        writeln!(config, "[target.{target}]{unit}").unwrap();
+    }
+    fs::write(path, config).unwrap();
+}
+
+#[test]
+fn normalized_typecheck_roots_cover_git_ignored_program_sources() {
+    let sample = fixture("");
+    let root = sample.dir.path();
+    configure_root_variants(root);
+    let ignored = root.join("app/b.ts");
+    fs::write(&ignored, "export const value = 1;").unwrap();
+    let cold = run(&sample, root, "0", 0, &[]);
+    let checks = resolution::checks(&sample, root);
+    assert_eq!(checks, ROOT_VARIANTS.len(), "{cold}");
+    let repeat = run(&sample, root, "0", 0, &[]);
+    assert_eq!(resolution::checks(&sample, root), checks, "{repeat}");
+    fs::write(ignored, "export const broken = '';").unwrap();
+    let edited = run(&sample, root, "0", 1, &[]);
+    for (target, _) in ROOT_VARIANTS {
+        assert_eq!(decision(&cold, target), "miss", "{cold}");
+        assert_eq!(decision(&repeat, target), "hit", "{repeat}");
+        assert_eq!(decision(&edited, target), "miss", "{edited}");
+        let unit = edited["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|unit| unit["name"] == target)
+            .expect("the named typechecker reported a fresh verdict");
+        assert_eq!(unit["status"], "failed", "{unit}");
+        assert_eq!(unit["findings"][0]["rule"], "TS2322", "{unit}");
     }
 }
 

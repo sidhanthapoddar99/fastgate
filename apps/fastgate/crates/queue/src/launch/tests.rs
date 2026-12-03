@@ -1,4 +1,5 @@
 mod blocked_checkout;
+mod cancel_job;
 mod cutoff_wait;
 mod startup_ack;
 

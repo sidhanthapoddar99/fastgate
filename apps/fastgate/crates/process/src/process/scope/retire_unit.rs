@@ -1,6 +1,6 @@
 //! Retirement calls address a systemd activation, even if its unit name is reused.
 
-use super::manager_command;
+use super::{invocation_path, manager_command};
 use crate::client::{self, Capture, RunError, valid_invocation};
 use rustix::fd::OwnedFd;
 use serde::Deserialize;
@@ -123,14 +123,7 @@ pub(super) fn object(invocation: &str, deadline: Instant) -> Result<String, Stri
 /// Clear a failed activation without addressing any later activation of the same unit name.
 pub fn reset_failed_invocation(invocation: &str, deadline: Instant) -> Result<(), String> {
     let path = object(invocation, deadline)?;
-    let id = invocation.to_ascii_lowercase();
-    // systemd's bus label encoding escapes an initial digit as _3 followed by that digit.
-    let label = if id.as_bytes()[0].is_ascii_digit() {
-        format!("_3{id}")
-    } else {
-        id
-    };
-    if path != format!("{ROOT}/unit/{label}") {
+    if path != invocation_path::for_invocation(invocation)? {
         return Err("systemd did not return the requested invocation object".into());
     }
     call(&path, UNIT, "ResetFailed", &[] as &[&str], deadline).map(drop)
@@ -209,7 +202,7 @@ pub fn retire_invocation_unless(
     deadline: Instant,
     stopped: &dyn Fn() -> bool,
 ) -> Result<StopSubmitted, RetirementError> {
-    let object = object(invocation, deadline)
+    let object = invocation_path::for_invocation(invocation)
         .map_err(|why| RetirementError::new(RetirementStage::InvocationLookup, why))?;
     retire_object_with(&object, deadline, stopped, request_kill, request_stop)
 }
@@ -284,6 +277,8 @@ fn retry_stop(
 }
 
 fn request_kill(object: &str, deadline: Instant) -> KillAttempt {
+    // A restarted unit can keep the same cgroup inode. The manager checks the invocation
+    // when dispatching Kill, and the caller's pin proves whether the cgroup was unlinked.
     let mut command = command(object, UNIT, "Kill", &["si", "all", "9"], deadline);
     client::plain_busctl_stderr(&mut command);
     match client::run_until(&mut command, Capture::Stderr, deadline) {

@@ -41,8 +41,7 @@ impl AdmittedJob {
 }
 
 impl AdmittedJob {
-    /// Record a grant that was never submitted to a launcher. A launch with uncertain
-    /// ownership must go through recovery before its grant can be judged.
+    /// Record a pristine grant or a reserved launch proved to have retired before exec.
     pub fn finish_unstarted(self, why: String) -> Result<Job> {
         let registration = self.grant().registration;
         let result = self.0.store.record_job_without_launch(&registration, why)?;

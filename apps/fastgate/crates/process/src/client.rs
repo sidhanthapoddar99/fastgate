@@ -1,5 +1,7 @@
 //! A user-manager client has one process and output deadline.
 
+mod manager_properties;
+
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::io::{self, Read};
@@ -317,6 +319,9 @@ pub fn properties(
     names: &[&str],
     end: Instant,
 ) -> Result<String, String> {
+    if let Some(fields) = manager_properties::read(cmd, unit, names, end) {
+        return Ok(fields);
+    }
     cmd.args(["--user", "show"]);
     for name in names {
         cmd.args(["-p", name]);

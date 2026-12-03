@@ -89,14 +89,23 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     let first = slice.create("first", 256 << 20, 100).expect("first unit");
     let first_bound = bind_live(&slice, &first);
     let _old = first_bound.pin(&slice.dir).expect("hold the first inode");
-    let stale = super::super::oom::properties(&slice.name, CREATED_PROPERTIES)
+    let stale = slice
+        .launcher_properties()
         .expect("original manager fields");
+    let verified = slice.bind_launcher_from(&first, &stale);
+    let bad_pressure = slice.bind_launcher_from(
+        &first,
+        &stale.replace(
+            "ManagedOOMMemoryPressure=kill",
+            "ManagedOOMMemoryPressure=auto",
+        ),
+    );
     slice
         .stop_owned(&first_bound, false)
         .expect("retire first unit");
     let second = slice.create("second", 256 << 20, 100).expect("replacement");
     let second_bound = bind_live(&slice, &second);
-    let result = slice.created_from(&description("first"), &stale);
+    let result = slice.bind_launcher_from(&first, &stale);
     let mut record = crate::store::LaunchRecord::admitted();
     record.slice_dir = Some(slice.dir());
     record.slice_ownership = first;
@@ -107,6 +116,14 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
         .stop_owned(&second_bound, false)
         .expect("retire replacement");
 
+    assert_eq!(
+        verified.expect("verified ownership and pressure").0,
+        record.slice_ownership
+    );
+    assert!(matches!(
+        bad_pressure,
+        Err(why) if why.contains("did not apply ManagedOOMMemoryPressure=kill")
+    ));
     assert!(matches!(result, Err(why) if why.contains("changed before pinning")));
     assert_eq!(before_first_bind, Presence::Retiring);
     assert!(matches!(after_first_bind, Presence::Unknown(_)));

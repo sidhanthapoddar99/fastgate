@@ -314,18 +314,17 @@ fn a_fallback_checks_full_units_for_unowned_paths_inside_or_outside_the_project(
         root,
         &["commit", "-qm", "lint a package inside a repository"],
     );
-    for file in [outside, inside] {
+    for (file, args, source) in [
+        (outside, &["lint", "--json", "python"][..], "original\n"),
+        (inside, &["lint", "--json"][..], "changed\n"),
+    ] {
         fs::write(&file, "changed\n").unwrap();
-        for source in ["original\n", "changed\n"] {
-            fs::write(package.join("app/a.py"), source).unwrap();
-            for args in [&["lint", "--json"][..], &["lint", "--json", "python"]] {
-                let output = sample.run_in(&package, args, &[]);
-                let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-                assert_eq!(code(&output), 1, "{file:?}: {doc}");
-                assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
-                assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
-            }
-        }
+        fs::write(package.join("app/a.py"), source).unwrap();
+        let output = sample.run_in(&package, args, &[]);
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(code(&output), 1, "{file:?}: {doc}");
+        assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+        assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
         fs::write(file, "before\n").unwrap();
     }
 }

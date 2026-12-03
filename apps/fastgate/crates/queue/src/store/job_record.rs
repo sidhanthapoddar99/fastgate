@@ -442,9 +442,22 @@ impl Store {
         let Some((ledger, job)) = self.granted_job(registration)? else {
             return Err(refused(&registration.run, "its job record disappeared"));
         };
-        ledger.move_staged_job(job, Move::NoLaunch(registration, why), |_| {
+        let launch = self.registered_launch(registration)?;
+        let receipt = launch.retired_unstarted_ack(registration);
+        let event = match receipt {
+            Some(receipt) => Move::RetireUnstarted(registration, receipt, why),
+            None => Move::NoLaunch(registration, why),
+        };
+        ledger.move_staged_job(job, event, |_| {
             let record = self.registered_launch(registration)?;
-            if !record.pristine_for(registration) {
+            let unstarted = match receipt {
+                Some(receipt) => {
+                    record.retired_unstarted_ack(registration) == Some(receipt)
+                        && !self.has_pending_monitor(&registration.run, &record)?
+                }
+                None => record.pristine_for(registration),
+            };
+            if !unstarted {
                 return Err(refused(
                     &registration.run,
                     "a launch may already own this grant",

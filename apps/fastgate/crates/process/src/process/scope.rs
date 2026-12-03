@@ -22,6 +22,7 @@ pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
 mod claim;
 pub(crate) mod fault;
+mod invocation_path;
 pub mod name;
 mod recover;
 mod retire_unit;
