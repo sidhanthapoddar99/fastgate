@@ -11,6 +11,7 @@ mod rules;
 mod socket;
 mod start;
 mod table;
+mod transport;
 pub(super) use decode::record;
 
 use super::Parsed;
@@ -23,7 +24,7 @@ use std::{
 
 /// The questions one traced command asked of the file tree. A log exists only for a trace that
 /// ended complete: every process exited, every call returned and every line was read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct QuestionLog {
     root: PathBuf,
     cwd: PathBuf,
@@ -124,7 +125,7 @@ impl QuestionLog {
 }
 
 /// One path that one call named. A call that named two paths, such as `rename`, gives two.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Question {
     /// The call's place in the log, counted from 0 in the order the calls returned.
     pub order: u64,
@@ -194,7 +195,9 @@ pub enum AccessRequest {
 }
 
 /// What a call did with the object its path names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Act {
     /// Opened it: `open`, `openat`, `openat2` or `creat`. The flags say for what.
     Open,
@@ -218,7 +221,7 @@ pub enum Act {
 }
 
 /// Where a call's path starts, as it was when the call ran.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Base {
     /// The path is absolute, so it starts at `/` whatever the call's directory.
     Root,
@@ -244,14 +247,18 @@ impl Base {
 
 /// Whether the kernel follows a link in a call's last component. Links in earlier components are
 /// always followed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Follow {
     Follow,
     NoFollow,
 }
 
 /// How a call returned.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Outcome {
     Ok,
     /// Failed with this error, by its name, such as `ENOENT` or `ENOTDIR`.
@@ -287,7 +294,9 @@ impl Outcome {
 }
 
 /// strace's name for an open descriptor.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Kernel {
     /// The object's path. A real name may end in ` (deleted)`.
     Path(PathBuf),

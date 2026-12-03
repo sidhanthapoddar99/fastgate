@@ -36,6 +36,7 @@ fn assert_refused(document: Value, json: bool) {
     let mut file = tempfile::tempfile().unwrap();
     let worker = JobPacket {
         evidence: None,
+        tree: None,
         timings: Default::default(),
         document,
         text: "summary: passed\n".into(),
@@ -108,6 +109,7 @@ fn cap_failure_packet(target: &str, part: Option<&str>, cause: &str, cap: Option
     document["diagnostics"] = json!([{"severity": "error", "cause": cause}]);
     let worker = JobPacket {
         evidence: None,
+        tree: None,
         timings: Default::default(),
         document,
         text: "summary: failed\n".into(),
@@ -284,6 +286,7 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
         Packet {
             worker: JobPacket {
                 evidence: None,
+                tree: None,
                 timings: Default::default(),
                 document,
                 text: String::new(),
@@ -323,6 +326,7 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
         Packet {
             worker: JobPacket {
                 evidence: None,
+                tree: None,
                 timings: Default::default(),
                 document,
                 text: String::new(),

@@ -4,9 +4,10 @@
 use super::spec::{Failure, Outcome};
 use fastgate_diag::{Diagnostic, codes::cli as code, render};
 use serde_json::{Map, Value, json};
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 
 mod bounded;
+mod job_tree;
 pub use bounded::Bounded;
 
 /// The version of the document shape. From the first published release, fields are only ever
@@ -43,6 +44,8 @@ pub struct JobPacket {
     pub evidence: Option<super::worker::JobEvidence>,
     #[serde(default, skip_serializing_if = "JobTimings::is_none")]
     pub timings: JobTimings,
+    #[serde(skip)]
+    pub tree: Option<super::worker::TreeEvidence>,
 }
 
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
@@ -54,6 +57,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
                     render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
                     outcome.evidence.as_ref(),
                     outcome.timings.as_ref(),
+                    outcome.tree.as_ref(),
                 )
             },
             |_| {
@@ -68,6 +72,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
             pack_job(
                 failed(false, command, &diags, exit),
                 failed(true, command, &diags, exit),
+                None,
                 None,
                 None,
             )
@@ -91,6 +96,7 @@ fn pack_job(
     json: Printed,
     evidence: Option<&super::worker::JobEvidence>,
     timings: Option<&crate::runview::record::Pending>,
+    tree: Option<&super::worker::TreeEvidence>,
 ) -> io::Result<Printed> {
     if text.exit != json.exit {
         return Err(io::Error::other(
@@ -102,11 +108,15 @@ fn pack_job(
         text: text.stdout,
         diagnostics: text.stderr,
         evidence: evidence.cloned(),
+        tree: None,
         timings: timings
             .cloned()
             .map_or(JobTimings::None, |rows| JobTimings::Pending(Box::new(rows))),
     };
-    let stdout = encode_job(&mut packet)?;
+    let mut stdout = encode_job(&mut packet)?;
+    if let Some(tree) = tree {
+        job_tree::append(&mut stdout, tree);
+    }
     Ok(Printed {
         signal: None,
         run_document: None,
@@ -146,8 +156,15 @@ pub fn bounded_run_json(doc: &mut Value, limit: usize) -> io::Result<String> {
 pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket, usize)> {
     file.rewind()?;
     let mut bytes = Vec::new();
-    file.take((JOB_PACKET_LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)?;
+    let mut reader = BufReader::new(file);
+    reader
+        .by_ref()
+        .take((JOB_PACKET_LIMIT + 2) as u64)
+        .read_until(job_tree::SEPARATOR, &mut bytes)?;
+    let has_tree = bytes.last() == Some(&job_tree::SEPARATOR);
+    if has_tree {
+        bytes.pop();
+    }
     if bytes.len() > JOB_PACKET_LIMIT {
         return Err(io::Error::other("the worker report exceeded its limit"));
     }
@@ -162,6 +179,9 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
     } else {
         return Err(io::Error::other("the worker report exceeded its limit"));
     };
+    if has_tree {
+        packet.tree = job_tree::read(reader);
+    }
     Ok((packet, report_bytes))
 }
 

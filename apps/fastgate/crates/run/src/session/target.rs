@@ -409,7 +409,7 @@ fn launcher(
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let watched = super::observation::target(req, t)?;
+    let mut watched = super::observation::target(req, t)?;
     let result_cache = req.observation.is_some_and(|plan| plan.result_cache);
     let explicit = ((watched.is_none() || result_cache)
         && t.part.is_none()
@@ -450,6 +450,9 @@ fn launcher(
         });
         env.insert("CARGO_BUILD_JOBS".into(), jobs.to_string());
     }
+    if let Some(watched) = watched.as_mut().filter(|watched| watched.narrow) {
+        route.recording_roots(&mut watched.recorder, req, t.run, cwd, &env);
+    }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
@@ -457,13 +460,56 @@ fn launcher(
         .with_artifact_capture(req.root, req.cache_artifacts);
     let launcher = match watched {
         Some(watched) if uses_explicit_environment => launcher
-            .with_recorder(watched.recorder, true)
+            .with_recorder(watched.recorder, true, watched.narrow)
             .with_explicit_environment(),
-        Some(watched) => launcher.with_recorder(watched.recorder, watched.environment.is_some()),
+        Some(watched) => launcher.with_recorder(
+            watched.recorder,
+            watched.environment.is_some(),
+            watched.narrow,
+        ),
         None if uses_explicit_environment => launcher.with_explicit_environment(),
         None => launcher,
     };
     Ok((folder, super::staging::constrain(launcher, req, t.run)?))
+}
+
+impl Route {
+    fn recording_roots(
+        &self,
+        recorder: &mut fastgate_observe::Recorder,
+        req: &Request<'_>,
+        run: &Run,
+        cwd: &std::path::Path,
+        env: &BTreeMap<String, String>,
+    ) {
+        let mut paths = match builds::recording_outputs(req.root, run) {
+            Ok(paths) => paths,
+            Err(why) => {
+                recorder.refuse(fastgate_observe::Unkeyable::UnsupportedOperation(why));
+                return;
+            }
+        };
+        match self {
+            Self::Studio(entry) => paths.push(entry.target.clone()),
+            Self::Native(
+                Placement::Ram(path)
+                | Placement::RamBuildDir(path)
+                | Placement::DiskBuildDir(path, _),
+            ) => paths.push(path.clone()),
+            Self::Native(Placement::Disk(_) | Placement::Mixed) => {}
+        }
+        if matches!(run.kind, fastgate_config::RunKind::Go(_)) {
+            paths.extend(Source::disk_path(cwd, env));
+        }
+        for path in paths
+            .into_iter()
+            .filter_map(|path| path.canonicalize().ok())
+        {
+            if path != req.root && path != cwd && path.parent().is_some() {
+                recorder.scratch(path);
+            }
+        }
+    }
 }
 
 fn drive(

@@ -85,12 +85,15 @@ pub(in crate::commands::run) struct Credit {
     pub(super) origin: String,
     pub(super) declared: bool,
     pub(super) counts: PassCounts,
+    pub(super) tree: Option<super::tree::TreeHit>,
 }
 
 impl Credit {
     /// The cache row a run shows for this target.
     pub(in crate::commands::run) fn note(&self) -> Note<'_> {
-        let label = if self.declared {
+        let label = if self.tree.is_some() {
+            "tree"
+        } else if self.declared {
             "declared"
         } else {
             "verified"
@@ -132,10 +135,9 @@ pub(in crate::commands::run) enum Answer {
 pub(in crate::commands::run) fn answer(source: &Source<'_, '_>, target: &str) -> Answer {
     let started = Instant::now();
     match lookup(source, target, None) {
-        Plan::Hit(hit) => Answer::Hit {
-            credit: hit.credit,
-            lane: LANE,
-            validate: started.elapsed(),
+        Plan::Hit(hit) => {
+            let validate = hit.credit.tree.as_ref().map_or_else(|| started.elapsed(), |tree| tree.validate);
+            Answer::Hit { credit: hit.credit, lane: LANE, validate }
         },
         Plan::Run(pending) => pending.answer(),
     }
@@ -149,6 +151,9 @@ pub(in crate::commands::run) fn lookup(
 ) -> Plan {
     if !source.work.result_reuse {
         return Plan::Run(Pending::default());
+    }
+    if super::tree::enabled(source.work.loaded) {
+        return super::tree::lookup(source, target, part);
     }
     match prepare::prepare(source, target, part) {
         Ok((record, lookup)) => decide(target, record, lookup),
@@ -167,6 +172,7 @@ fn decide(target: &str, mut record: Recording, lookup: Lookup) -> Plan {
                 origin,
                 declared: record.declared.is_some(),
                 counts,
+                tree: None,
             };
             record.miss = Some("another part could not be reused".into());
             Plan::Hit(Hit {
@@ -191,15 +197,15 @@ fn decide(target: &str, mut record: Recording, lookup: Lookup) -> Plan {
 fn unkeyable(why: String) -> Plan {
     Plan::Run(Pending {
         note: Some(why),
-        record: None,
+        ..Pending::default()
     })
 }
 
 impl Pending {
     fn recording(record: Recording) -> Self {
         Self {
-            note: None,
             record: Some(record),
+            ..Self::default()
         }
     }
 
@@ -210,7 +216,7 @@ impl Pending {
                 Some(origin) => (format!("sampled for a rerun of run {origin}"), Some(origin)),
                 None => (record.miss.unwrap_or_else(|| "cache miss".into()), None),
             },
-            (None, None) => ("result reuse is off for this run".into(), None),
+            (None, None) => (self.tree.unwrap_or_else(|| "result reuse is off for this run".into()), None),
         };
         Answer::Miss { why, sampled }
     }

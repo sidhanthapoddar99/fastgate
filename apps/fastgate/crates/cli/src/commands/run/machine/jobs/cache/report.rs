@@ -80,11 +80,16 @@ impl Credit {
 
 /// Keep the hit's log and cache row in the run's own folder, then report it as the job's result.
 pub(super) fn deliver(
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     work: &Work<'_>,
     plan: &TargetJob,
     credit: &Credit,
 ) -> Result<LeafOutcome, Failure> {
+    if credit.tree.is_some() {
+        let origin = driver.home.path(fastgate_home::Area::Runs)
+            .join(work.project.folder_name()).join(&credit.origin);
+        return packet(work, plan, credit.outcome(work, &origin, plan.part.as_deref()));
+    }
     let dir = report_directory(driver.home, work.project, work.run_id, Some(plan))?;
     let notes = [credit.note()];
     dir.replace(
@@ -106,6 +111,10 @@ pub(super) fn deliver(
     } else {
         outcome
     };
+    packet(work, plan, outcome)
+}
+
+fn packet(work: &Work<'_>, plan: &TargetJob, outcome: Outcome) -> Result<LeafOutcome, Failure> {
     let printed = emit::job_result("run", Ok(outcome));
     let mut packet =
         rustix::fs::memfd_create(c"fastgate-ordinary-result", rustix::fs::MemfdFlags::CLOEXEC)

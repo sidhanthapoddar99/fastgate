@@ -33,6 +33,8 @@ pub struct TargetJob {
     #[serde(default)]
     pub record_result: bool,
     #[serde(default)]
+    pub record_tree: bool,
+    #[serde(default)]
     pub cache_artifacts: bool,
 }
 
@@ -72,6 +74,7 @@ impl TargetJob {
             &self.staging,
             &self.logs,
             self.record_result,
+            self.record_tree,
             self.cache_artifacts,
         ))
     }
@@ -94,6 +97,14 @@ pub struct JobEvidence {
 pub struct CacheRefusal {
     pub why: String,
     pub incomplete: bool,
+}
+
+/// Narrow evidence from this exact retired job. This travels only on the anonymous descriptor.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TreeEvidence {
+    pub identity: fastgate_observe::RunIdentity,
+    pub logs: Result<Vec<fastgate_observe::QuestionLog>, String>,
 }
 
 /// The effective recipe used for admission. It travels only in the worker's anonymous
@@ -161,6 +172,7 @@ mod tests {
             },
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
+            record_tree: false,
             cache_artifacts: false,
         };
         let current = job.selection.clone();
@@ -182,6 +194,7 @@ mod tests {
             },
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
+            record_tree: false,
             cache_artifacts: false,
         };
         assert!(!WorkerPlan::Target(job).matches(&current));

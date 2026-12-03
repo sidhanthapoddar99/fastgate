@@ -12,7 +12,7 @@ pub(super) struct Planned {
 }
 
 pub(super) fn plan(
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     graph: &mut Graph<Registration>,
     drafts: &mut BTreeMap<JobId, (Request, Draft)>,
     logs: LogDirectory,
@@ -44,7 +44,7 @@ pub(super) fn plan(
     Ok(planned)
 }
 
-fn target_jobs(driver: &Driver<'_, '_>, target: &str) -> Vec<JobId> {
+fn target_jobs(driver: &Driver<'_, '_, '_>, target: &str) -> Vec<JobId> {
     match driver.parts(target) {
         Some(parts) => parts
             .iter()
@@ -60,7 +60,7 @@ fn target_jobs(driver: &Driver<'_, '_>, target: &str) -> Vec<JobId> {
 impl Planned {
     fn keep_group(
         &mut self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         graph: &mut Graph<Registration>,
         drafts: &mut BTreeMap<JobId, (Request, Draft)>,
         logs: LogDirectory,
@@ -86,6 +86,7 @@ impl Planned {
                 cache::Plan::Hit(hit) => hit.run_with_parts(),
             };
             draft.plan.record_result = pending.traces();
+            draft.plan.record_tree = pending.records_tree();
             draft.plan.cache_artifacts = pending.collects_artifacts();
             self.pending.insert(id, pending);
         }
@@ -94,7 +95,7 @@ impl Planned {
 }
 
 fn report_hit(
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     draft: &Draft,
     hit: cache::Hit,
 ) -> Result<reports::Packet, Failure> {

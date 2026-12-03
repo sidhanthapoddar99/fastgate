@@ -10,14 +10,14 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Event {
     pid: u32,
     pub(super) order: u64,
     kind: EventKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum EventKind {
     Change,
     AccessContext(AccessChange),
@@ -27,7 +27,7 @@ enum EventKind {
     StartupBoundary,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum AccessChange {
     User(u32),
     Group(u32),

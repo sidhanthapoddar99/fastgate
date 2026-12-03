@@ -2,13 +2,11 @@
 //! inputs, `--cache` also traces a target that does not, and `--no-cache` leaves every store
 //! alone, the automatic prune included.
 
+use super::listing;
 use crate::common::{LIGHT_JOBS, Sample, code, fixture::DISK_RESERVE, guard_off, stdout};
 use fastgate_home::{CacheShare, Home, Located, ProjectId, Source};
-use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::SystemTime;
 
 const GUARD_OFF: &str = "reuse needs the memory guard, and FASTGATE_GUARD is off";
 const UNTRACED: &str = "the target declares no cache-inputs, so its pass needs a traced run, \
@@ -272,21 +270,4 @@ fn no_cache_leaves_the_project_cache_untouched() {
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert!(pass.exists(), "the automatic prune ran");
     assert_eq!(listing(&project_cache), before);
-}
-
-/// Every path under `root` with its length and modification time.
-fn listing(root: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
-    let mut found = BTreeMap::new();
-    let mut pending = vec![root.to_owned()];
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(&dir).unwrap() {
-            let entry = entry.unwrap();
-            let meta = entry.metadata().unwrap();
-            if meta.is_dir() {
-                pending.push(entry.path());
-            }
-            found.insert(entry.path(), (meta.len(), meta.modified().unwrap()));
-        }
-    }
-    found
 }

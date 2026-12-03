@@ -263,13 +263,33 @@ pub fn start_recorded_prefix(
     names: &[&str],
     isolated: bool,
 ) -> Result<ClosedPrefix, String> {
+    start_closed_prefix(slice, marker, names, isolated, Descriptors::NullInput)
+}
+
+/// Starts closed while retaining fastgate's stdin pipe to hold the measured helper at EOF.
+pub fn start_sampled_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+) -> Result<ClosedPrefix, String> {
+    start_closed_prefix(slice, marker, names, isolated, Descriptors::Pipes)
+}
+
+fn start_closed_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+    descriptors: Descriptors,
+) -> Result<ClosedPrefix, String> {
     let argv = startup_prefix(
         slice,
         marker,
         names,
         Environment {
             isolated,
-            descriptors: Descriptors::NullInput,
+            descriptors,
             ..Environment::default()
         },
     )?;

@@ -11,6 +11,7 @@ pub use tracer::{NarrowStart, Trace, WriteTraceDiagnostics};
 use crate::{Evidence, Policy, Presence, QuestionLog, RunIdentity, Unkeyable, probe, trace};
 use classification::Classifier;
 use fastgate_process::ClosedLaunch;
+use fastgate_process::process::capture::RecordedLaunchFacts;
 use mode::{Mode, Setup};
 use std::{
     collections::BTreeMap,
@@ -220,6 +221,34 @@ impl Recorder {
     /// the audited or ordinary command's own program never started.
     pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) -> bool {
         self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET)
+    }
+
+    /// Settles a narrow producer with the launch sample measured before sending it EOF.
+    pub fn ended_sampled(
+        &mut self,
+        trace: Trace,
+        exit: Option<i32>,
+        killed: bool,
+        facts: Option<&RecordedLaunchFacts>,
+    ) {
+        let index = self.questions.len();
+        self.ended(trace, exit, killed);
+        let bound = self
+            .questions
+            .get_mut(index)
+            .zip(facts)
+            .is_some_and(|(log, facts)| {
+                if log.verify_access_context(Some(facts.identity())).is_err() {
+                    return false;
+                }
+                log.bind_recorded_launch(facts.cgroup(), facts.digest(), Some(facts.helper_pid()));
+                log.recorded_launches().is_some()
+            });
+        if !bound {
+            self.refuse(Unkeyable::UnsupportedOperation(
+                "the recorded producer's launch facts could not be verified".into(),
+            ));
+        }
     }
 
     pub fn ended_before(

@@ -649,5 +649,7 @@ fn incomplete(error: io::Error) -> Failed {
     Failed::Incomplete(error.to_string())
 }
 
+pub use launch::HeldLaunch;
+
 #[cfg(test)]
 mod tests;

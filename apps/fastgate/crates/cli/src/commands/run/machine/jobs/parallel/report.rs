@@ -16,7 +16,7 @@ use std::fmt::Write;
 use std::time::Duration;
 
 pub(super) fn render_selection(
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     dir: &Folder,
     mut batch: Batch,
     mut warnings: Vec<Diagnostic>,
@@ -167,7 +167,7 @@ fn missing_note(name: &str, result: &Settled, absence: Absence<'_>) -> String {
 }
 
 fn render(
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     target: &str,
     names: &[String],
     dir: &Folder,
@@ -343,6 +343,7 @@ fn render(
                 filter_missed,
                 cases: Vec::new(),
             }),
+            tree: None,
             timings: Default::default(),
         },
         exit: merged.exit,
@@ -569,7 +570,7 @@ impl Merge {
         }
     }
 
-    fn stopped(&self, driver: &Driver<'_, '_>, target: &str, trigger: Option<&JobId>) -> Value {
+    fn stopped(&self, driver: &Driver<'_, '_, '_>, target: &str, trigger: Option<&JobId>) -> Value {
         let name = match trigger {
             Some(JobId::Part { parent, name }) if parent == target => name.as_str(),
             _ => return Value::Null,
@@ -591,7 +592,7 @@ impl Merge {
         stop
     }
 
-    fn text(&self, driver: &Driver<'_, '_>, status: &str, target: &str, doc: &Value) -> String {
+    fn text(&self, driver: &Driver<'_, '_, '_>, status: &str, target: &str, doc: &Value) -> String {
         let mut text = format!("fastgate run: {}\n", driver.work.picked.header);
         if let Some(why) = doc["cache"][0]["why"].as_str() {
             let _ = writeln!(text, "  cache {target} — {why}");
@@ -655,6 +656,7 @@ mod tests {
                     filter_missed: missed,
                     cases: Vec::new(),
                 }),
+                tree: None,
                 timings: Default::default(),
             },
         }

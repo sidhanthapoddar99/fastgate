@@ -1,6 +1,6 @@
 //! Composes and starts one workload under the launcher, with the recorder inside its guard.
 
-use super::{Ended, Launcher, lock, owned, scope};
+use super::{Ended, Launcher, lock, owned, recording::Capture, scope};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_observe::{Evidence, Recorder, Trace, Unkeyable};
@@ -13,7 +13,26 @@ use std::{
     time::Instant,
 };
 
-type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
+pub(super) struct ChildArgs {
+    pub(super) words: Vec<String>,
+    pub(super) marker: PathBuf,
+    pub(super) environment: Vec<(String, String)>,
+    pub(super) capture: Capture,
+}
+
+impl ChildArgs {
+    pub(super) fn delegate(&mut self, delegated: bool) -> fastgate_diag::Result<()> {
+        if delegated {
+            let end = self
+                .words
+                .iter()
+                .position(|arg| arg == "--")
+                .ok_or_else(|| crate::guard::unavailable("delegation requires a target scope"))?;
+            self.words.insert(end, "--property=Delegate=memory".into());
+        }
+        Ok(())
+    }
+}
 
 pub(crate) enum WriteProfile {
     Prepare {
@@ -167,16 +186,24 @@ impl Launcher {
         self
     }
 
-    pub(crate) fn with_recorder(mut self, recorder: Recorder, isolated: bool) -> Self {
+    pub(crate) fn with_recorder(
+        mut self,
+        recorder: Recorder,
+        isolated: bool,
+        narrow: bool,
+    ) -> Self {
         lock(&self.charges).require_cgroup();
         self.recorder = Mutex::new(Some(recorder));
         self.isolated = isolated;
+        self.narrow = narrow;
         self
     }
 
     pub(crate) fn observation(&self) -> Option<Evidence> {
         let mut evidence = lock(&self.recorder).take()?.finish();
-        evidence.hide_private_paths(|path| self.redactor.apply(path) != path);
+        if self.redactor.has_private_values() {
+            evidence.hide_private_paths(|path| self.redactor.contains_private_value(path));
+        }
         Some(evidence)
     }
 
@@ -201,6 +228,9 @@ impl Launcher {
                 }
             });
         }
+        if self.narrow {
+            return Ok(None);
+        }
         let mut state = lock(&self.recorder);
         let Some(recorder) = state.as_mut() else {
             return Ok(None);
@@ -215,7 +245,13 @@ impl Launcher {
     }
 
     /// Ends the trace. True only when the trace proves the command's own program never started.
-    pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) -> bool {
+    pub(super) fn stop_trace(&self, capture: Capture, ended: Option<&Ended>) -> bool {
+        let Capture {
+            trace,
+            facts,
+            narrow,
+            ..
+        } = capture;
         if let Some(boundary) = &self.writes
             && let Some(audit) = &boundary.audit
         {
@@ -229,6 +265,10 @@ impl Launcher {
             return false;
         };
         match ended {
+            Some(ended) if narrow => {
+                recorder.ended_sampled(trace, ended.exit, ended.killed, facts.as_ref());
+                false
+            }
             Some(ended) => recorder.ended(trace, ended.exit, ended.killed),
             None => {
                 recorder.refuse(Unkeyable::IncompleteTrace);
@@ -307,12 +347,16 @@ impl Launcher {
         &self,
         argv: &[String],
         mut env: Vec<(String, String)>,
-        trace: Option<&Trace>,
         deadline: Option<Instant>,
         delegated: bool,
     ) -> fastgate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self.log_path.with_extension(format!("guard{n}"));
+        if let Some(mut args) = self.sampled_command(argv, &env, &marker, deadline)? {
+            args.delegate(delegated)?;
+            return Ok(args);
+        }
+        let trace = self.begin_trace(&env, deadline)?;
         let sealed = self
             .writes
             .as_ref()
@@ -344,43 +388,42 @@ impl Launcher {
         } else {
             scope::start_prefix(slice.as_deref(), &marker, &names)
         };
-        let mut full = prefix.map_err(|why| {
+        let full = prefix.map_err(|why| {
             if slice.is_some() {
                 crate::guard::unavailable(&why)
             } else {
                 Box::new(Diagnostic::error(&code::CANNOT_START, why))
             }
         })?;
-        if delegated {
-            let end = full
-                .iter()
-                .position(|arg| arg == "--")
-                .ok_or_else(|| crate::guard::unavailable("delegation requires a target scope"))?;
-            full.insert(end, "--property=Delegate=memory".into());
-        }
-        if let Some(trace) = trace {
-            full.extend(trace.prefix());
-        }
-        full.extend(sealed.into_iter().flatten());
-        full.extend(explicit.into_iter().flatten());
-        full.extend(self.wrap.iter().cloned());
-        full.extend(argv.iter().cloned());
-        // bash -p preserves non-shell Unix keys in the inherited environment. They cannot
-        // bind a variable in the guard-off acknowledgement shell.
+        // Bash preserves non-shell Unix keys in the inherited environment. They cannot bind a
+        // variable in the guard-off acknowledgement shell.
         env.extend(scope::guard_env(&carried));
-        Ok((full, marker, env))
+        let mut args = ChildArgs {
+            words: full,
+            marker,
+            environment: env,
+            capture: Capture::ordinary(trace),
+        };
+        args.delegate(delegated)?;
+        if let Some(trace) = &args.capture.trace {
+            args.words.extend(trace.prefix());
+        }
+        args.words.extend(sealed.into_iter().flatten());
+        args.words.extend(explicit.into_iter().flatten());
+        args.words.extend(self.wrap.iter().cloned());
+        args.words.extend(argv.iter().cloned());
+        Ok(args)
     }
 
     pub(super) fn spawn(
         &self,
-        full: &[String],
-        env: &[(String, String)],
+        args: &mut ChildArgs,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<Child> {
-        let mut cmd = Command::new(&full[0]);
-        cmd.args(&full[1..]);
+        let mut cmd = Command::new(&args.words[0]);
+        cmd.args(&args.words[1..]);
         cmd.current_dir(&self.root)
-            .envs(env.iter().map(|(k, v)| (k, v)))
+            .envs(args.environment.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -388,19 +431,26 @@ impl Launcher {
         if let Some(check) = &self.work_check {
             check(owned::WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
-        let fault = |e: &std::io::Error| start_error(&full[0], e);
+        let fault = |e: &std::io::Error| start_error(&args.words[0], e);
         if let Some(slice) = lock(&self.slice).as_ref() {
             slice
                 .prepare(deadline)
                 .map_err(|why| fault(&std::io::Error::other(why)))?;
         }
-        owned::launch(
+        owned::launch_sampled(
             || cmd.spawn(),
             deadline,
             |pid| self.hold_producer(pid, deadline).map_err(|e| fault(&e)),
             |authorize| match &self.work_check {
                 Some(check) => check(owned::WorkPhase::Handoff, deadline, authorize),
                 None => authorize(),
+            },
+            |pid| {
+                if let Err(why) = args.capture.measure(pid, deadline) {
+                    self.note(&format!(
+                        "Narrow recorder could not measure its producer: {why}"
+                    ));
+                }
             },
             fault,
         )

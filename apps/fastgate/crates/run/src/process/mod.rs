@@ -9,6 +9,7 @@ pub(crate) use artifacts::executable_stamps;
 mod charges;
 mod launch;
 pub(crate) use launch::WriteProfile;
+mod recording;
 pub mod redact;
 use charges::Charges;
 pub use fastgate_process::process::{Retire, guard, owned, scope, tree};
@@ -73,6 +74,7 @@ pub struct Launcher {
     exited: Mutex<Vec<Child>>,
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
+    narrow: bool,
     artifacts: artifacts::Capture,
     isolated: bool,
     explicit: bool,
@@ -156,6 +158,7 @@ impl Launcher {
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
+            narrow: false,
             artifacts: artifacts::Capture::default(),
             isolated: false,
             explicit: false,
@@ -320,15 +323,13 @@ impl Launcher {
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         let env = self.child_env(extra_env);
-        let trace = self.begin_trace(&env, deadline)?;
-        let (full, marker, env) =
-            self.command_line(argv, env, trace.as_ref(), deadline, delegated)?;
+        let mut args = self.command_line(argv, env, deadline, delegated)?;
         self.note(&format!("$ {program}"));
-        let child = match self.spawn(&full, &env, deadline) {
+        let child = match self.spawn(&mut args, deadline) {
             Ok(child) => child,
             Err(error) => {
                 lock(&self.charges).retired(None, false);
-                self.stop_trace(trace, None);
+                self.stop_trace(args.capture, None);
                 return Err(error);
             }
         };
@@ -348,7 +349,7 @@ impl Launcher {
                 on_err(line);
             },
             &mut || {
-                let workload_exec = scope::workload_observed(pid, &marker);
+                let workload_exec = scope::workload_observed(pid, &args.marker);
                 self.kill_tree();
                 workload_exec
             },
@@ -365,8 +366,11 @@ impl Launcher {
                     killed: true,
                     wall: started.elapsed(),
                 };
-                self.stop_trace(trace, (retire == Ok(Retire::Clean)).then_some(&interrupted));
-                let _ = std::fs::remove_file(&marker);
+                self.stop_trace(
+                    args.capture,
+                    (retire == Ok(Retire::Clean)).then_some(&interrupted),
+                );
+                let _ = std::fs::remove_file(&args.marker);
                 return Err(Box::new(Diagnostic::error(&code::CANNOT_START, failed.why)));
             }
         };
@@ -377,8 +381,8 @@ impl Launcher {
             lock(&self.charges).retired(None, false);
         }
         let ended = self.ended(&drained, started);
-        let never_executed = self.stop_trace(trace, Some(&ended));
-        self.started(&marker, exec)?;
+        let natural = drained.termination == drain::Termination::Natural;
+        let never_executed = self.finish_producer_trace(args, exec, &ended, natural)?;
         if never_executed {
             // The guard execs the tracer, which then looks the program up itself.
             return Err(self.not_executed(exec));
@@ -390,6 +394,25 @@ impl Launcher {
             )));
         }
         Ok(ended)
+    }
+
+    fn finish_producer_trace(
+        &self,
+        args: launch::ChildArgs,
+        exec: &str,
+        ended: &Ended,
+        natural: bool,
+    ) -> fastgate_diag::Result<bool> {
+        if args.capture.narrow {
+            let verified = self.started(&args.marker, exec);
+            let never_executed =
+                self.stop_trace(args.capture, (natural && verified.is_ok()).then_some(ended));
+            verified?;
+            return Ok(never_executed);
+        }
+        let never_executed = self.stop_trace(args.capture, Some(ended));
+        self.started(&args.marker, exec)?;
+        Ok(never_executed)
     }
 
     /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
@@ -535,6 +558,9 @@ impl Launcher {
         };
         self.verify_reader_mounts();
         let faults = std::mem::take(&mut *lock(&self.faults));
+        if self.narrow && (retire != Retire::Clean || !faults.is_empty()) {
+            self.refuse_observation(fastgate_observe::Unkeyable::IncompleteTrace);
+        }
         Finished {
             peak_bytes,
             retire,

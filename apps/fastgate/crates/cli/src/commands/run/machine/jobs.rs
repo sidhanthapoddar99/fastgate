@@ -2,7 +2,7 @@
 
 mod cache;
 mod parallel;
-pub(in crate::commands::run) use cache::{any_eligible, ineligible};
+pub(in crate::commands::run) use cache::{any_eligible, ineligible, tree};
 mod reports;
 mod staging;
 
@@ -267,6 +267,8 @@ pub(super) fn dispatch(
     let handoff_waits = Mutex::default();
     let pending_timings = Mutex::default();
     let selection_memo = SelectionMemo::default();
+    let tree_store = tree::Resources::default();
+    let tree = tree::Session::new(&tree_store);
     let driver = Driver {
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
@@ -279,6 +281,7 @@ pub(super) fn dispatch(
         handoff_waits: &handoff_waits,
         timings: &pending_timings,
         selection_memo: &selection_memo,
+        tree: &tree,
     };
     let mut timings = Vec::new();
     let outcome = driver.run(selection, warnings);
@@ -343,6 +346,10 @@ pub(super) fn dispatch(
             })
         }
     }?;
+    if let Err(why) = tree.publish() {
+        let diagnostic = Diagnostic::warning(&fastgate_diag::codes::home::PASS_NOT_STORED, why);
+        eprint!("{}", fastgate_diag::render::text(&diagnostic));
+    }
     let waits = handoff_waits
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -367,7 +374,7 @@ fn record_status(
     Ok(Outcome::supervised(printed))
 }
 
-struct Driver<'a, 'run> {
+struct Driver<'a, 'run, 'tree> {
     recipe: Recipe,
     ctx: &'a Ctx<'a>,
     home: &'a Home,
@@ -379,6 +386,7 @@ struct Driver<'a, 'run> {
     handoff_waits: &'a Mutex<BTreeMap<RunId, HandoffWait>>,
     timings: &'a Mutex<Vec<record::Pending>>,
     selection_memo: &'a SelectionMemo,
+    tree: &'a tree::Session<'tree>,
 }
 
 enum Delivery {
@@ -388,7 +396,7 @@ enum Delivery {
     PerPart(Vec<Diagnostic>),
 }
 
-impl Driver<'_, '_> {
+impl Driver<'_, '_, '_> {
     fn run(
         &self,
         selection: Selection<'_>,
@@ -459,6 +467,7 @@ impl Driver<'_, '_> {
             invocation: self.invocation.clone(),
             logs,
             record_result: false,
+            record_tree: false,
             cache_artifacts: false,
         };
         let mut cache = match plan {
@@ -472,6 +481,7 @@ impl Driver<'_, '_> {
             cache::Plan::Run(pending) => pending,
         };
         assignment.record_result = cache.traces();
+        assignment.record_tree = cache.records_tree();
         assignment.cache_artifacts = cache.collects_artifacts();
         let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         fund_gate_worker(self.queue, self.work, &mut request)?;
@@ -691,6 +701,9 @@ impl Driver<'_, '_> {
             )
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
+        if prepared.plan.record_tree {
+            self.tree.begin(self, &prepared.plan, &prepared.run);
+        }
         self.work.share_checkout()?;
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);

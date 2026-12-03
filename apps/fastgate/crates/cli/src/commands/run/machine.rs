@@ -6,7 +6,7 @@ use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 mod jobs;
-pub(super) use jobs::{any_eligible, ineligible};
+pub(super) use jobs::{any_eligible, ineligible, tree};
 
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -184,6 +184,7 @@ pub(super) struct Work<'a> {
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub result_reuse: bool,
+    pub tree_sample: Option<fastgate_tree::Digest>,
     /// Whether a target that declares no inputs may be traced to key its pass. A trace changes how
     /// a program runs, and one that uses ptrace, as a leak checker or a debugger test does, then
     /// fails or hangs, so only a run that asks for it traces.

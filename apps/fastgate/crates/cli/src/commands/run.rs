@@ -357,23 +357,26 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
     // `--no-cache` touches no verdict store, so it also skips the prune on exit.
     let automatic =
         !audit && !m.get_flag("no-cache") && ctx.run_worker.is_none() && nothing.is_none();
-    let activity = super::cache::Activity::start(&home, &project, automatic)?;
-    let _ = ctx.cache_activity.set(activity);
-    // The run's start, kept from here to its history row, because a queue run's ID does not say it.
-    let started = SystemTime::now();
-    let mut run_id = new_run_id(started);
-    prepare_stream(
-        ctx,
-        Stream {
+    let delay_activity = ctx.run_worker.is_none() && !audit && machine::tree::enabled(loaded);
+    let start_activity = |run_id: &str| -> Result<(), Failure> {
+        let activity = super::cache::Activity::start(&home, &project, automatic)?;
+        let _ = ctx.cache_activity.set(activity);
+        prepare_stream(ctx, Stream {
             loaded,
             home: &home,
             project: &project,
-            run_id: &run_id,
+            run_id,
             picked: &picked,
             filter: filter.as_ref(),
             log: log_flag(m),
-        },
-    );
+        });
+        Ok(())
+    };
+    let started = SystemTime::now();
+    let mut run_id = new_run_id(started);
+    if !delay_activity {
+        start_activity(&run_id)?;
+    }
     let mut entered_staging = None;
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(&home)?;
@@ -427,12 +430,11 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                 let eligible = reuse && machine::any_eligible(loaded, &picked.targets, trace);
                 let hold = ordinary_cache::hold(&loaded.root, eligible || verify_warm.is_some())?;
                 let off = reuse_off(guard, verify_warm, &hold, eligible);
-                let _pressure = fastgate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| reuse_notes(bypass, args, &picked, loaded, off, (eligible, trace)))
                     .unwrap_or_default();
                 let commit = head_of(&loaded.root);
-                let work = machine::Work {
+                let mut work = machine::Work {
                     loaded,
                     project: &project,
                     picked: &picked,
@@ -442,6 +444,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                     commit: commit.as_deref(),
                     rerun: &rerun,
                     result_reuse: eligible && off.is_none(),
+                    tree_sample: None,
                     trace_undeclared: trace,
                     // A warm comparison keeps the checkout exclusive through its fresh runs.
                     checkout: verify_warm.is_none().then_some(&hold),
@@ -453,6 +456,13 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
                     explain_cache: !audit && m.get_flag("why"),
                     worker_command: None,
                 };
+                if delay_activity {
+                    if verify_warm.is_none() && let Some(outcome) = machine::tree::early(&home, &mut work) {
+                        return Ok(outcome.diagnostics(warnings));
+                    }
+                    start_activity(&run_id)?;
+                }
+                let _pressure = fastgate_queue::pressure::record(&queue, &home);
                 return warm::launch(
                     ctx,
                     &home,
@@ -466,6 +476,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool, (guard, loaded): &Prepared) -
     } else {
         None
     };
+    if delay_activity {
+        start_activity(&run_id)?;
+    }
     let staging = entered_staging.as_ref().map(|proof| proof.assignment());
     let producer_started =
         matches!(staging, Some(session::Staging::Produce { .. })).then(std::time::SystemTime::now);
@@ -712,6 +725,15 @@ fn worker_evidence(
             [session::PartReport::Result { reason, .. }] => *reason,
             _ => None,
         };
+        if job.record_tree
+            && let [recorded] = target.observations.as_slice()
+        {
+            outcome = outcome.job_tree(crate::frame::worker::TreeEvidence {
+                identity: recorded.identity().clone(),
+                logs: recorded.questions().map(<[_]>::to_vec)
+                    .map_err(ordinary_cache::observation_fault),
+            });
+        }
         outcome = outcome.job_evidence(crate::frame::worker::JobEvidence {
             reason,
             filter_missed: target.filter_missed,
@@ -836,7 +858,7 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let observations = if run.job.is_some_and(|job| job.record_result) {
+    let observations = if run.job.is_some_and(|job| job.record_result || job.record_tree) {
         Some(session::Observations {
             policy: fastgate_observe::Policy::project(run.loaded.root.clone()),
             targets: picked
@@ -846,6 +868,7 @@ fn targets(
                 .collect(),
             audit: false,
             result_cache: true,
+            narrow: run.job.is_some_and(|job| job.record_tree),
         })
     } else {
         match super::audit::observations(run.loaded, &picked.targets, run.audit) {
