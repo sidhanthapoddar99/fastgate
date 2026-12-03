@@ -812,7 +812,14 @@ fn visible_mount(id: &[u8], path: &Path) -> io::Result<bool> {
             Ok(stat.stx_mnt_id == id)
         }
         Err(rxio::Errno::NOENT) => Ok(false),
-        _ => Err(io::Error::other("a prepare mount could not be located")),
+        Ok(_) => Err(io::Error::other(format!(
+            "the mount ID for `{}` was unavailable",
+            path.display()
+        ))),
+        Err(why) => Err(io::Error::other(format!(
+            "could not inspect the mount at `{}`: {why}",
+            path.display()
+        ))),
     }
 }
 
