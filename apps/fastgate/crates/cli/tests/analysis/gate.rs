@@ -83,9 +83,14 @@ fn configure(sample: Sample) -> Sample {
 }
 
 fn gate(sample: &Sample, args: &[&str], expected: i32) -> Value {
+    gate_with_env(sample, args, expected, &[])
+}
+
+fn gate_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, &str)]) -> Value {
     let mut words = vec!["gate"];
     words.extend_from_slice(args);
-    let (doc, out) = sample.json_env(&words, &[LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")]);
+    let defaults = [LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")];
+    let (doc, out) = sample.json_env(&words, &[&defaults, env].concat());
     assert_eq!(code(&out), expected, "{doc}");
     assert_eq!(doc["ok"], expected == 0, "{doc}");
     assert_eq!(doc["exit_code"], expected, "{doc}");

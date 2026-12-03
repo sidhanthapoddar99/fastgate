@@ -3,6 +3,8 @@
 //! A retry needs positive evidence that the tool did not run. A failed exec in the private
 //! trace or a known tracer startup refusal corroborated by an empty stream provides that proof.
 
+mod descriptors;
+mod sanitizer;
 mod startup;
 
 use super::Capture;
@@ -37,6 +39,14 @@ pub(super) fn run(
     };
     if let Some(why) = recording.unavailable() {
         return attempt.unrecorded(why.to_owned());
+    }
+    if sanitizer::requested(capture.command) {
+        return attempt.unrecorded("ASan or LSan cannot run under the narrow recorder".into());
+    }
+    if recording.preserve_inheritance()
+        && let Some(why) = descriptors::refusal()
+    {
+        return attempt.unrecorded(why);
     }
     match Places::of(capture.command, target.root) {
         Ok(places) => attempt.traced(&places),

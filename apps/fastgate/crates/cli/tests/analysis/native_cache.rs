@@ -2,6 +2,7 @@
 
 mod python;
 mod resolution;
+mod shadow;
 
 pub(super) use resolution::{TSC, probe_controls, recorded_tsc};
 

@@ -244,6 +244,10 @@ impl<'a> Cache<'a> {
             unit,
             Ctx {
                 limit: job.limit,
+                control: fastgate_lint::Control {
+                    recording: None,
+                    ..ctx.control
+                },
                 ..ctx
             },
         ) {

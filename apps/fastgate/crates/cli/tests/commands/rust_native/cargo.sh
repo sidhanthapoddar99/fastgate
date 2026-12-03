@@ -17,6 +17,10 @@ emit_artifact() {
   for input do
     cat -- "$input" >/dev/null
   done
+  if [ "${FG_FIXTURE_EXCLUSIVE_ARTIFACTS:-}" = 1 ]; then
+    # A shell's noclobber redirection can inspect the old name before it opens it.
+    "${FASTGATE_HOME%/*}/fixture-tools/fixture-create-artifacts" "$artifact_output" "$artifact_sidecar"
+  fi
   : > "$artifact_output"
   {
     printf '%s:' "$artifact_output"
@@ -118,8 +122,13 @@ case "$1" in
         test -n "$generated"
         set -- "$@" "$generated"
       fi
-      emit_artifact "$package" lib src/lib.rs "$CARGO_TARGET_DIR/libfixture-fixture.rmeta" \
-        "$CARGO_TARGET_DIR/fixture-fixture.d" "$@"
+      suffix=
+      if [ "${FG_FIXTURE_EXCLUSIVE_ARTIFACTS:-}" = 1 ]; then
+        # Give this invocation only its own output files.
+        suffix="-$$"
+      fi
+      emit_artifact "$package" lib src/lib.rs "$CARGO_TARGET_DIR/libfixture-fixture$suffix.rmeta" \
+        "$CARGO_TARGET_DIR/fixture-fixture$suffix.d" "$@"
     fi
     printf '%s\n' '{"reason":"build-finished","success":true}'
     ;;

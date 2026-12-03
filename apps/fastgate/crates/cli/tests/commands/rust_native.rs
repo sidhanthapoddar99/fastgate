@@ -92,13 +92,15 @@ fn executable(path: &Path, contents: &str) {
 }
 
 fn report(sample: &Sample, args: &[&str], expected: i32) -> Value {
-    let output = sample.run_env(
-        &[args, &["--json"]].concat(),
-        &[
-            crate::common::LIGHT_JOBS,
-            ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
-        ],
-    );
+    report_with_env(sample, args, expected, &[])
+}
+
+fn report_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, &str)]) -> Value {
+    let defaults = [
+        crate::common::LIGHT_JOBS,
+        ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+    ];
+    let output = sample.run_env(&[args, &["--json"]].concat(), &[&defaults, env].concat());
     let text = String::from_utf8_lossy(&output.stdout);
     assert_eq!(code(&output), expected, "{text}");
     serde_json::from_str(&text).expect("command report")

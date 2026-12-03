@@ -10,8 +10,6 @@ mod selection;
 use fastgate_answer as _;
 use fastgate_passes as _;
 use fastgate_reuse as _;
-use fastgate_tree as _;
-use fastgate_walk as _;
 
 fn main() -> std::process::ExitCode {
     fastgate_process::sandbox::launch::dispatch()

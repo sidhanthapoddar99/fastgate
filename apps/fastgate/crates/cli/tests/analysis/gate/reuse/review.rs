@@ -1,13 +1,41 @@
 //! Native tool reads and directory walks that change the gate's verdict.
 
 use super::{RUN, fixture, gate, git, guard_off};
-use crate::common::{Sample, code};
+use crate::common::{Sample, code, fx_shadow};
 use serde_json::Value;
 use std::{fs, path::Path};
+
+const FRESH: &[&str] = &["--all", "--rerun"];
+
+fn invoke(sample: &Sample, shadow: bool, exit: i32) -> Value {
+    if shadow {
+        super::super::gate_with_env(sample, FRESH, exit, &[("PATH", &fx_shadow::path(sample))])
+    } else {
+        gate(sample, RUN, exit)
+    }
+}
 
 fn warm(sample: &Sample) {
     gate(sample, RUN, 0);
     gate(sample, RUN, 0);
+}
+
+fn prepare(sample: &Sample, shadow: bool) {
+    if shadow {
+        fx_shadow::enable(sample);
+        invoke(sample, true, 0);
+    } else {
+        warm(sample);
+    }
+}
+
+fn shape(sample: &Sample, shadow: bool, doc: &Value, paths: &[(&str, &str)]) {
+    if shadow {
+        let details = &doc["rungs"][0]["details"];
+        for (unit, path) in paths {
+            fx_shadow::check_path(sample, details, "lint", unit, path);
+        }
+    }
 }
 
 fn unit<'a>(doc: &'a Value, target: &str) -> &'a Value {
@@ -32,6 +60,10 @@ fn a_plugin_in_an_oxlint_override_can_change_the_verdict() {
     if guard_off() {
         return;
     }
+    plugin_changes(false);
+}
+
+fn plugin_changes(shadow: bool) {
     let plugin = "app/generated/plugin.cjs";
     let sample = fixture(|root, _| {
         fs::create_dir(root.join("app/generated")).unwrap();
@@ -42,13 +74,15 @@ fn a_plugin_in_an_oxlint_override_can_change_the_verdict() {
         );
         write(root, plugin, "module.exports = { verdict: 'accept' };");
     });
-    warm(&sample);
+    prepare(&sample, shadow);
     write(
         sample.dir.path(),
         plugin,
         "module.exports = { verdict: 'reject' };",
     );
-    require_failed(&gate(&sample, RUN, 1), "app-lint");
+    let doc = invoke(&sample, shadow, 1);
+    require_failed(&doc, "app-lint");
+    shape(&sample, shadow, &doc, &[("app-lint", plugin)]);
 }
 
 #[test]
@@ -56,6 +90,10 @@ fn new_ignored_mts_configs_change_both_ox_verdicts() {
     if guard_off() {
         return;
     }
+    configs_appear(false);
+}
+
+fn configs_appear(shadow: bool) {
     let sample = fixture(|root, _| {
         write(
             root,
@@ -70,7 +108,7 @@ fn new_ignored_mts_configs_change_both_ox_verdicts() {
             "{config} exists before warmup"
         );
     }
-    warm(&sample);
+    prepare(&sample, shadow);
     write(
         root,
         "app/oxlint.config.mts",
@@ -81,9 +119,18 @@ fn new_ignored_mts_configs_change_both_ox_verdicts() {
         "app/oxfmt.config.mts",
         "export default { singleQuote: true };",
     );
-    let doc = gate(&sample, RUN, 1);
+    let doc = invoke(&sample, shadow, 1);
     require_failed(&doc, "app-lint");
     require_failed(&doc, "app-format");
+    shape(
+        &sample,
+        shadow,
+        &doc,
+        &[
+            ("app-lint", "app/oxlint.config.mts"),
+            ("app-format", "app/oxfmt.config.mts"),
+        ],
+    );
 }
 
 #[test]
@@ -91,8 +138,12 @@ fn typecheck_only_oxlint_cannot_report_a_lint_pass() {
     if guard_off() {
         return;
     }
+    invalid_lint_mode(false);
+}
+
+fn invalid_lint_mode(shadow: bool) {
     let sample = fixture(|_, _| {});
-    warm(&sample);
+    prepare(&sample, shadow);
     let config = sample.dir.path().join("fastgate.toml");
     let text = fs::read_to_string(&config).unwrap();
     fs::write(
@@ -103,7 +154,12 @@ fn typecheck_only_oxlint_cannot_report_a_lint_pass() {
         ),
     )
     .unwrap();
-    let (doc, out) = sample.json(&["check"]);
+    let args = if shadow {
+        &["lint", "--no-cache", "app-lint"][..]
+    } else {
+        &["check"]
+    };
+    let (doc, out) = sample.json_env(args, &[("PATH", &fx_shadow::path(&sample))]);
     assert_eq!(code(&out), 2, "{doc}");
     assert_eq!(doc["exit_code"], 2, "{doc}");
     let diagnostics = doc["diagnostics"].to_string();
@@ -111,6 +167,9 @@ fn typecheck_only_oxlint_cannot_report_a_lint_pass() {
         diagnostics.contains("FG9008") && diagnostics.contains("type-check-only"),
         "{doc}"
     );
+    if shadow {
+        println!("app-lint rejected --type-check-only before a native unit could run (FG9008 / 2)");
+    }
 }
 
 #[test]
@@ -118,6 +177,10 @@ fn a_tailwind_stylesheet_edit_changes_the_formatter_verdict() {
     if guard_off() {
         return;
     }
+    stylesheet_changes(false);
+}
+
+fn stylesheet_changes(shadow: bool) {
     let sample = fixture(|root, _| {
         write(root, "app/a.ts", "export const style = 'bg-brand block';\n");
         write(
@@ -127,13 +190,15 @@ fn a_tailwind_stylesheet_edit_changes_the_formatter_verdict() {
         );
         write(root, "app/theme.css", "@import \"tailwindcss\";\n");
     });
-    warm(&sample);
+    prepare(&sample, shadow);
     write(
         sample.dir.path(),
         "app/theme.css",
         "@import \"tailwindcss\";\n@theme { --color-brand: #123456; }\n",
     );
-    require_failed(&gate(&sample, RUN, 1), "app-format");
+    let doc = invoke(&sample, shadow, 1);
+    require_failed(&doc, "app-format");
+    shape(&sample, shadow, &doc, &[("app-format", "app/theme.css")]);
 }
 
 #[test]
@@ -141,6 +206,10 @@ fn a_custom_formatter_walk_detects_a_new_file_hidden_from_git() {
     if guard_off() {
         return;
     }
+    hidden_file_appears(false);
+}
+
+fn hidden_file_appears(shadow: bool) {
     let sample = fixture(|root, config| {
         fs::create_dir(root.join("app/src")).unwrap();
         write(root, "app/src/a.ts", "export const clean = 1;\n");
@@ -162,11 +231,11 @@ fn a_custom_formatter_walk_detects_a_new_file_hidden_from_git() {
             ],
         );
     });
-    warm(&sample);
+    prepare(&sample, shadow);
     let root = sample.dir.path();
     write(root, "app/src/extra.ts", "export const ugly = 1;\n");
     git(root, &["check-ignore", "-q", "app/src/extra.ts"]);
-    let doc = gate(&sample, RUN, 3);
+    let doc = invoke(&sample, shadow, 3);
     assert_eq!(unit(&doc, "app-format")["status"], "not-run", "{doc}");
     let diagnostics = doc["rungs"][0]["details"]["diagnostics"].to_string();
     assert!(
@@ -174,6 +243,37 @@ fn a_custom_formatter_walk_detects_a_new_file_hidden_from_git() {
             && diagnostics.contains("formatter reports disagree when checking the same files"),
         "{doc}"
     );
+    shape(&sample, shadow, &doc, &[("app-format", "app/src/extra.ts")]);
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_oxlint_plugin() {
+    plugin_changes(true);
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_ox_configs() {
+    configs_appear(true);
+}
+
+#[test]
+#[ignore = "requires queue admission for forced-fresh FX acceptance"]
+fn fx_shadow_invalid_oxlint_mode() {
+    invalid_lint_mode(true);
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_oxfmt_stylesheet() {
+    stylesheet_changes(true);
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_oxfmt_hidden_file() {
+    hidden_file_appears(true);
 }
 
 #[test]
