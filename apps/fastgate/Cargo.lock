@@ -916,10 +916,12 @@ dependencies = [
  "fastgate-answer",
  "fastgate-diag",
  "fastgate-home",
+ "fastgate-observe",
  "fastgate-passes",
  "fastgate-segment",
  "fastgate-tree",
  "fastgate-walk",
+ "rustix",
  "tempfile",
 ]
 

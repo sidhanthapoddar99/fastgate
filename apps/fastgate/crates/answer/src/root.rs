@@ -1,5 +1,6 @@
 //! A pinned root: a directory held open, below which every label is answered.
 
+mod access;
 mod label;
 mod mounts;
 mod parents;

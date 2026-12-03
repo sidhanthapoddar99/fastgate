@@ -24,7 +24,7 @@ mod walked;
 mod witness;
 
 pub use credit::{Credit, RunCredit, RunStart};
-pub use enrol::{Enrolment, enrol};
+pub use enrol::{Enrolment, enrol, enrol_reads};
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
 pub use scratch::{ArtifactProof, CargoScratch};
