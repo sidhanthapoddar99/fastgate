@@ -108,6 +108,37 @@ fn the_project_schema_and_loader_expect_literal_cache_directory_names() {
 }
 
 #[test]
+fn the_global_tree_cache_setting_agrees_with_the_loader() {
+    let global = schema::global();
+    let home = tempfile::tempdir().expect("home");
+    let config = home.path().join("fastgate.toml");
+    for (text, expected) in [
+        ("", Some("off")),
+        ("[cache]\nkeep-days = 7\n", Some("off")),
+        ("[cache]\ntree = 'off'\n", Some("off")),
+        ("[cache]\ntree = 'shadow'\n", Some("shadow")),
+        ("[cache]\ntree = 'on'\n", Some("on")),
+        ("[cache]\ntree = 'Shadow'\n", None),
+        ("[cache]\ntree = true\n", None),
+    ] {
+        assert_eq!(valid(&global, text), expected.is_some(), "schema on {text}");
+        std::fs::write(&config, text).expect("global config");
+        let loaded = fastgate_config::load_global(home.path());
+        if let Some(expected) = expected {
+            let loaded = loaded.expect("valid global setting");
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            let cache = serde_json::to_value(loaded.global.cache).expect("cache values");
+            assert_eq!(cache["tree"], expected, "loader on {text}");
+        } else {
+            let faults = loaded.expect_err("invalid global setting");
+            assert!(faults.iter().any(|fault| {
+                fault.location.as_ref().and_then(|loc| loc.key.as_deref()) == Some("cache.tree")
+            }));
+        }
+    }
+}
+
+#[test]
 fn session_environment_names_are_exact_and_cannot_remove_run_controls() {
     let project = schema::project();
     let fragment = schema::fragment();

@@ -26,7 +26,7 @@ pub struct GlobalFile {
     /// Retained native build output on tmpfs, across all checkouts on this machine.
     #[serde(default)]
     pub builds: Builds,
-    /// Retention of completed run folders and reusable cache entries.
+    /// Native question-tree recording and retention of completed runs and reusable cache entries.
     #[serde(default)]
     pub cache: CacheRetention,
     /// This machine's log setting for every project. A project's own `[log]` wins over it.
@@ -34,7 +34,7 @@ pub struct GlobalFile {
     pub log: LogSection,
 }
 
-/// `[cache]`: retention in the fastgate home. Sizes refer to file contents, in bytes.
+/// `[cache]`: question-tree recording and retention in the fastgate home. Sizes are in bytes.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CacheRetention {
@@ -44,6 +44,9 @@ pub struct CacheRetention {
     pub max_pass_bytes: u64,
     /// Bytes of trace history and check memos to keep per project. Zero drops all history.
     pub max_trace_bytes: u64,
+    /// `off` disables recording and `shadow` records without using the tree to decide results.
+    /// `on` is reserved for tree-based reuse.
+    pub tree: CacheTree,
 }
 
 impl Default for CacheRetention {
@@ -52,7 +55,30 @@ impl Default for CacheRetention {
             keep_days: std::num::NonZeroU32::new(30).unwrap(),
             max_pass_bytes: 512 << 20,
             max_trace_bytes: 64 << 20,
+            tree: CacheTree::default(),
         }
+    }
+}
+
+/// The native question-tree mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CacheTree {
+    #[default]
+    Off,
+    Shadow,
+    On,
+}
+
+impl crate::Loaded {
+    /// The already validated question-tree mode from the selected machine settings.
+    pub fn cache_tree(&self) -> CacheTree {
+        self.layers
+            .iter()
+            .filter(|layer| layer.kind == crate::LayerKind::Global)
+            .find_map(|layer| layer.tree.at(&["cache", "tree"]))
+            .and_then(|node| crate::de::read(node, "cache.tree", &crate::de::Sink::default()))
+            .unwrap_or_default()
     }
 }
 

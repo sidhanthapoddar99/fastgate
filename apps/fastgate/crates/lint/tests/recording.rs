@@ -228,7 +228,7 @@ const FIXTURE: &str = "FG_TEST_LINT_INHERITED_DESCRIPTOR";
 const SECRET: &str = "inherited-secret";
 
 #[test]
-fn a_descriptor_inherited_from_the_parent_is_invisible_to_the_unit() {
+fn an_inherited_descriptor_keeps_the_plain_capture() {
     if std::env::var_os(FIXTURE).is_some() {
         return inherited_descriptor();
     }
@@ -238,7 +238,7 @@ fn a_descriptor_inherited_from_the_parent_is_invisible_to_the_unit() {
     let out = std::process::Command::new("/bin/bash")
         .args(["-c", r#"exec 9<"$2"; exec "$0" --exact "$1" --nocapture"#])
         .arg(std::env::current_exe().expect("test executable"))
-        .arg("recording::a_descriptor_inherited_from_the_parent_is_invisible_to_the_unit")
+        .arg("recording::an_inherited_descriptor_keeps_the_plain_capture")
         .arg(dir.path().join(SECRET))
         .env(FIXTURE, "1")
         .output()
@@ -257,8 +257,6 @@ fn inherited_descriptor() {
         "the fixture holds descriptor 9"
     );
     let (p, unit) = project();
-    // Reading an unrequested inherited descriptor is outside the native tool contract. A
-    // recorded launch deliberately removes that input, even if it affects such a tool's result.
     let plain = run(&p, &unit, None);
     assert_eq!(
         plain.status(),
@@ -270,24 +268,19 @@ fn inherited_descriptor() {
         "{:?}",
         plain.findings()
     );
-    let recording = recording();
+    let recording = Recording::shadow();
     let recorded = run(&p, &unit, Some(&recording));
-    assert_eq!(
-        recorded.status(),
-        Status::Passed,
-        "{:?}",
-        recorded.findings()
-    );
+    assert_eq!(verdict(&plain), verdict(&recorded));
     let record = recording.take(&unit.name).expect("the unit's record");
-    let log = record
-        .check
-        .log
-        .recorded()
-        .unwrap_or_else(|| panic!("{}", record.check.log.note()));
-    assert!(
-        log.questions()
-            .iter()
-            .all(|question| !question.path.ends_with(SECRET)),
-        "the unit never named the inherited file"
-    );
+    assert!(record.check.log.note().contains("inheritable descriptor"));
+}
+
+#[test]
+fn the_recorded_checker_still_receives_eof_through_a_pipe() {
+    let (p, unit) = project();
+    p.set("fake.sh", &format!("[ -p /dev/stdin ] || exit 18\n{TSC}"));
+    let plain = run(&p, &unit, None);
+    assert_eq!(plain.status(), Status::Passed);
+    let recorded = run(&p, &unit, Some(&recording()));
+    assert_eq!(verdict(&plain), verdict(&recorded));
 }

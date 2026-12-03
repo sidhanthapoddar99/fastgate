@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 pub struct Recording {
     /// Why no child can be recorded, when the pinned tracer is not there.
     unavailable: Option<String>,
+    preserve_inheritance: bool,
     state: Mutex<State>,
 }
 
@@ -191,6 +192,19 @@ impl Recording {
         Self::probed(tracer_supported())
     }
 
+    /// Observe the native verdict. Leave the launch alone if closing it would remove a descriptor
+    /// that the plain checker could have inherited.
+    pub fn shadow() -> Self {
+        Self {
+            preserve_inheritance: true,
+            ..Self::new()
+        }
+    }
+
+    pub(super) fn preserve_inheritance(&self) -> bool {
+        self.preserve_inheritance
+    }
+
     /// A recording for the given answer of the tracer check. Without the tracer, each unit runs
     /// as it would unrecorded and its record says why it was not recorded.
     pub fn probed(supported: io::Result<bool>) -> Self {
@@ -201,6 +215,7 @@ impl Recording {
         };
         Self {
             unavailable,
+            preserve_inheritance: false,
             state: Mutex::default(),
         }
     }

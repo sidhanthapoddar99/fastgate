@@ -5,7 +5,7 @@ mod schedule;
 
 use super::super::queue;
 use super::probe::Observation;
-use super::{Kind, cache, header, pick::Pick};
+use super::{Kind, cache, header, pick::Pick, shadow};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_config::Loaded;
@@ -210,7 +210,9 @@ pub(super) fn check(
         .receipts
         .start_scan(&loaded.root, threads)
         .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
-    let (results, skipped, warnings) = schedule::run(&jobs, ctx, home, project, &mut cache);
+    let shadow = shadow::Run::new(loaded, home, project, lease.run(), pick.kind);
+    let (results, skipped, warnings) =
+        schedule::run(&jobs, ctx, home, project, &mut cache, shadow.as_ref());
     observed.cache_records.replace(cache.batch.records);
     let report = super::outcome(
         json,

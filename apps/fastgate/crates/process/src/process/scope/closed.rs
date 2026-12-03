@@ -1,8 +1,8 @@
 //! The token of a closed launch, the only proof a recorder accepts that a workload holds no
 //! inherited descriptor.
 
-/// Proof that the workload after a launch prefix starts with `/dev/null` on stdin, fastgate's own
-/// pipes on stdout and stderr, and no other descriptor. The startup shell closes every inherited
+/// Proof that the workload after a launch prefix starts with empty stdin from `/dev/null` or
+/// a pipe, fastgate's own pipes on stdout and stderr, and no other descriptor. The startup shell closes every inherited
 /// descriptor above stderr and checks the table through `/proc` before it writes its readiness
 /// marker, and exits 125 when the check fails, so the workload never starts unclosed. Such a
 /// process cannot read a byte of any file without opening it first, so a recorder may leave reads,

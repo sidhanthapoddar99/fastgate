@@ -1,7 +1,7 @@
 //! Inputs that affect a Clippy verdict independently of the Rust files it checked.
 
-use super::{CONFIG, LIB, git, project, report};
-use crate::common::Sample;
+use super::{CONFIG, LIB, git, project, report, report_with_env};
+use crate::common::{Sample, fx_shadow};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -67,6 +67,10 @@ fn requires_fresh_failure(sample: &Sample, finding: &str) {
 #[test]
 #[ignore = "requires reuse to bind recorded reads of Git-ignored compiler data"]
 fn ignored_non_rust_dependency_invalidates_a_clippy_hit() {
+    ignored_compiler_input(false);
+}
+
+fn ignored_compiler_input(shadow: bool) {
     let sample = project();
     let root = sample.dir.path();
     let flag = "src/flag.bin";
@@ -75,14 +79,24 @@ fn ignored_non_rust_dependency_invalidates_a_clippy_hit() {
     commit(root);
     fs::write(root.join(flag), b"x").unwrap();
     git(root, &["check-ignore", "--", flag]);
-    warm(&sample);
+    prepare(&sample, shadow);
 
     fs::write(root.join(flag), b"xx").unwrap();
-    requires_fresh_failure(&sample, "E0308");
+    if shadow {
+        let doc = shadow_report(&sample, BYPASS_GATE, 1);
+        assert_lint_failure(&doc, "E0308");
+        fx_shadow::check_path(&sample, &lint(&doc)["details"], "lint", "clippy", flag);
+    } else {
+        requires_fresh_failure(&sample, "E0308");
+    }
 }
 
 #[test]
 fn a_warmed_text_dependency_stays_out_of_clippy_coverage() {
+    text_input_coverage(false);
+}
+
+fn text_input_coverage(shadow: bool) {
     let sample = project();
     let root = sample.dir.path();
     let (clippy, _) = CONFIG.split_once("[target.format]").unwrap();
@@ -94,10 +108,14 @@ fn a_warmed_text_dependency_stays_out_of_clippy_coverage() {
     )
     .unwrap();
     commit(root);
-    warm(&sample);
+    prepare(&sample, shadow);
 
     fs::write(root.join("src/sample.rs"), "fn broken( {\n").unwrap();
-    let doc = report(&sample, &["gate", "--changed"], 3);
+    let doc = if shadow {
+        shadow_report(&sample, &["gate", "--changed", "--rerun"], 3)
+    } else {
+        report(&sample, &["gate", "--changed"], 3)
+    };
     for rung in &doc["rungs"].as_array().unwrap()[..2] {
         assert_eq!(rung["status"], "could-not-run", "{rung:#}");
         assert!(
@@ -107,6 +125,50 @@ fn a_warmed_text_dependency_stays_out_of_clippy_coverage() {
             "{rung:#}"
         );
     }
+    if shadow {
+        let doc = shadow_report(&sample, BYPASS_GATE, 0);
+        fx_shadow::check_path(
+            &sample,
+            &lint(&doc)["details"],
+            "lint",
+            "clippy",
+            "src/sample.rs",
+        );
+    }
+}
+
+fn prepare(sample: &Sample, shadow: bool) {
+    if shadow {
+        fx_shadow::enable(sample);
+        fx_shadow::prepare_compiler_outputs(sample);
+        shadow_report(sample, BYPASS_GATE, 0);
+    } else {
+        warm(sample);
+    }
+}
+
+fn shadow_report(sample: &Sample, args: &[&str], expected: i32) -> Value {
+    report_with_env(
+        sample,
+        args,
+        expected,
+        &[
+            ("PATH", &fx_shadow::path(sample)),
+            ("FG_FIXTURE_EXCLUSIVE_ARTIFACTS", "1"),
+        ],
+    )
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_clippy_ignored_compiler_input() {
+    ignored_compiler_input(true);
+}
+
+#[test]
+#[ignore = "requires the closed recorder for forced-fresh FX acceptance"]
+fn fx_shadow_clippy_text_coverage() {
+    text_input_coverage(true);
 }
 
 fn add_path_dependency(root: &Path) {

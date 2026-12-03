@@ -1,5 +1,7 @@
 //! The public changed-only check through Git, the queue and the native report parser.
 
+mod shadow;
+
 use crate::common;
 use crate::common::{Sample, code, git};
 use std::fs;
