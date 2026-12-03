@@ -1,7 +1,7 @@
 //! Start the runner inside the same owned tree as the lease. Only the starter can publish its
 //! final output, once the queue has confirmed the runner and all of its children have ended.
 
-use super::super::queue::project;
+use super::super::queue::{fixture_memory, project};
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
@@ -22,6 +22,7 @@ use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 const FIRST_MEMORY: u64 = 4 << 30;
+const FIXTURE_MEMORY: &str = "FG_TEST_COLD_MEMORY_MIB";
 
 pub(super) fn verify_scope(
     queue: &Queue,
@@ -469,7 +470,8 @@ pub(super) fn request(
         })
         .transpose()?;
     let ceiling = memory_ceiling(queue, cap, checkout_cap)?;
-    let memory = queue.cold_memory_for_run(cold_memory(queue).min(ceiling))?;
+    let memory = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY).min(ceiling);
+    let memory = queue.cold_memory_for_run(memory)?;
     let request = Request {
         run: RunId::new(work.run_id)?,
         project,
@@ -512,23 +514,10 @@ fn fund_lone_gate_worker(
 ) -> Result<(), Failure> {
     if work.worker_command.is_some() {
         let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
-        queue.raise_memory_from_history(request, cold_memory(queue).min(ceiling))?;
+        let memory = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY).min(ceiling);
+        queue.raise_memory_from_history(request, memory)?;
     }
     Ok(())
-}
-
-/// Lightweight fixtures can exercise concurrent grants under a real cgroup cap.
-fn cold_memory(queue: &Queue) -> u64 {
-    if let fastgate_queue::Probe::Fixed(_) = &queue.probe {
-        std::env::var("FG_TEST_COLD_MEMORY_MIB")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .and_then(|mib| mib.checked_mul(1 << 20))
-            .filter(|bytes| *bytes >= 256 << 20)
-            .unwrap_or(FIRST_MEMORY)
-    } else {
-        FIRST_MEMORY
-    }
 }
 
 enum Supervised {

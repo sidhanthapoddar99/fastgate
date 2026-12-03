@@ -266,6 +266,7 @@ pub fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
         .env("FASTGATE_HOME", home)
         .env("FASTGATE_PRIVATE_QUEUE", runtime.path())
         .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime.path()));
+    super::fixture_admission(&mut cmd);
     (cmd, runtime)
 }
 

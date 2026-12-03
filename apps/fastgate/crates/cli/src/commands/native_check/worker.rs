@@ -64,11 +64,14 @@ pub(super) fn run(
         None => {
             let budget = queue.limits.budget(&queue.machine()?)?;
             let limit = cap.strictest(checkout_cap).resolved(&budget);
-            let cold = pick
-                .kind
-                .initial_memory()
-                .min(limit.memory.unwrap_or(u64::MAX));
-            let memory = queue.cold_memory_for_run(cold)?;
+            let initial = pick.kind.initial_memory();
+            let estimate = if queue.child_memory_budget().is_none() {
+                queue::fixture_memory(&queue, "FG_TEST_NATIVE_MEMORY_MIB", initial)
+            } else {
+                initial
+            };
+            let memory =
+                queue.cold_memory_for_run(estimate.min(limit.memory.unwrap_or(u64::MAX)))?;
             let jobs = pick.jobs(loaded);
             let threads_max = queue.child_thread_share().map_or(u32::MAX, |share| {
                 nested_threads_max(jobs.iter().map(|job| job.unit), share)

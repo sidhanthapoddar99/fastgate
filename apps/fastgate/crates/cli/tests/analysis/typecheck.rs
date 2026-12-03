@@ -172,7 +172,7 @@ timeout = "60s"
 "#
     ));
     fs::write(config, text).unwrap();
-    let (doc, out) = sample.json(&["run", "outer"]);
+    let (doc, out) = sample.json_env(&["run", "outer"], &[("FG_TEST_COLD_MEMORY_MIB", "4096")]);
     let children = (0..4)
         .map(|n| {
             fs::read_to_string(sample.home.path().join(format!("child-{n}.json")))
@@ -406,7 +406,13 @@ fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
     let file = sample.dir.path().join("fastgate.toml");
     let config = fs::read_to_string(&file).unwrap();
     fs::write(file, format!("{config}\n[share]\nmemory = \"2GiB\"\n")).unwrap();
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    let out = sample
+        .command()
+        .args(["typecheck", "web-types", "--json"])
+        .env_remove(crate::common::NATIVE_MEMORY)
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["memory_bytes"], 2_u64 << 30, "{doc}");
 }
