@@ -118,9 +118,10 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 - `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. It is the `parity` row of `scripts/gate/_targets.sh`. The oracle uses Bash and Perl to relay native byte streams. The row is marked `worker`, so its test rung runs `scripts/test/parity.sh`, the worker `ctl parity` runs. `FASTGATE_PARITY_STUDIO` in `.env` names the checkout; with none, the worker says "skipped: no Studio checkout" and exits 3. `scripts/release/versions.sh` refreshes the harness's separate `Cargo.lock` with every raised version. The harness uses only library crates, whose fixed version leaves that lock unchanged; the refresh stays for a crate that takes the workspace version again.
 - Exit 3 means "could not run" in the copied gate scripts, so a skipped check is never read as a pass. `scripts/test/test.sh` runs a `worker` row through its own worker and exits 3 when one could not run. `scripts/gate/all.sh` runs the rest of the ladder after a rung exits 3, keeps no receipt, and ends with exit 3. `scripts/release/merge.sh` lands nothing on exit 3 and says why.
 - `template-core scripts/common/_test-settings.sh`: the local queue gate applies compiler and test-worker caps after resolving CTL settings so an inner worker stays within its verified grant.
+- `template-core scripts/gate/_queue.sh`: the native test target starts Cargo in the app for its linker config. Its disposable Go cache uses the queue's capped tmpfs for grants of at least 16 GiB and falls back to slot disk otherwise.
+- `template-core scripts/worktree/_trim.sh` and `template-core scripts/worktree/worktree.sh`: trim recognizes Cargo 1.100 and retained native build roots. It keeps the newest modern units, holds checkout and Cargo locks, and skips mounts. Remove trims its freed slot and the weekly scan covers the pool.
 - `template-core scripts/gate/_lock.sh`: the checkout lock makes queued waits visible to worktree commands. The queue takes it exclusively for cached tests so input verification can trust the checkout. The legacy lid uses `--expand-environment=no` to preserve arguments.
-- `template-core scripts/gate/all.sh`: route the selected ladder after its receipt check, then take the legacy lock and lid or borrow the verified queue grant for the rungs.
-- `template-core scripts/gate/_receipt.sh` and `scripts/gate/all.sh` stage queued gate receipts until both the pin and the payload pass, so a refused or failed run cannot supply cached passes.
+- `template-core scripts/gate/all.sh` routes the selected ladder after its receipt check, then takes the legacy lock and lid or borrows the verified queue grant. With `template-core scripts/gate/_receipt.sh` it waits for the pin and payload to pass before publishing receipts.
 - `template-core scripts/gate/lint.sh`, `template-core scripts/gate/typecheck.sh`, `template-core scripts/gate/dead.sh`, `template-core scripts/gate/fuzz.sh` and `template-core scripts/gate/perf.sh`: a named compiling rung enters the same guard as the ladder.
 - `template-core scripts/test/test.sh`: `_queue.sh` runs fastgate's suite with the verified active pin. `TEST_RESULTS_CACHE=1` keeps the pinned Cargo cache adapter for branch runs with a compatible pin and checkout lock.
 - `scripts/test/parity.sh` uses the same worker guard so a direct parity command and a ladder rung agree on the resource boundary. The `ctl` dispatch and help changes register the project-owned `gate-queue` verb.
@@ -133,7 +134,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 
 | Area | Pick |
 |---|---|
-| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `apps/fastgate/rust-toolchain.toml` and `.mise.toml` |
+| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `apps/fastgate/rust-toolchain.toml` and `.mise.toml`. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
 | Argument parser | clap 4.6.10 |
 | Config readers | toml 1.2.3 (with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
 | Globs | globset 0.4.22, one engine for rules and includes |
@@ -173,7 +174,7 @@ An unresolved run keeps legacy closed. Use `ctl gate-queue settle RUN` to check 
 TEST_MEMORY=1G ./ctl gate-queue legacy -- bun --no-env-file test ./scripts/gate/tests/queue-live.test.ts
 ```
 
-The TESTING section of `.env` sets the cores, the compiler jobs and the memory budget of every gate and test run. The RUST section sets the debug info of the dev and test builds `ctl` starts. Keep it empty, so a cargo you run yourself builds the same way. Leave `CARGO_INCREMENTAL` on, because a test build after a small edit then takes seconds instead of a minute. Never export one `CARGO_TARGET_DIR` for every checkout, because the checkouts then wait on one build lock and rebuild each other's crates.
+The TESTING section of `.env` sets the cores, the compiler jobs and the memory budget of every gate and test run. The RUST section sets the debug info of the dev and test builds `ctl` starts. Keep it empty, so a cargo you run yourself builds the same way. Leave incremental compilation on for workspace crates so small edits build quickly. The workspace disables it for dependencies because their inputs rarely change and their incremental state adds writes to a fresh build. Never export one `CARGO_TARGET_DIR` for every checkout, because the checkouts then wait on one build lock and rebuild each other's crates.
 
 The rungs the gate runs are the `Gate ladder` row above and `RUNGS` in `scripts/gate/all.sh`. `ctl check` fails when the two differ, because the audit reads the row and the gate runs the list. To switch on `dead`, `audit`, `build` or `e2e`, add the name to both, in ladder order, with Sid's yes. `clones`, `fuzz` and `perf` run by name and are never listed. A project verb is a `scripts/<group>/<name>.sh` worker plus a `run` line and a help row in `ctl`, so `ctl --help` shows it.
 

@@ -365,6 +365,7 @@ SH
         expect(result.stdout).toContain('rust-runner = "fastgate"');
         expect(result.stdout).toContain("threads = 1");
         expect(result.stdout).toContain('CARGO_BUILD_JOBS = "2"');
+        expect(result.stdout).toContain('cwd = "apps/fastgate"');
         expect(result.stdout).toContain('manifest = "apps/fastgate/Cargo.toml"');
         expect(result.stdout).not.toContain("tests = true");
       } else if (runner === "cache") {
@@ -409,6 +410,41 @@ test("plain fastgate tests get distinct Go fixture caches that retire on exit", 
     const paths = result.stdout.trimEnd().split("\n");
     expect(paths).toHaveLength(2);
     expect(new Set(paths).size).toBe(2);
+  } finally {
+    await rm(checkout, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["large grant on tmpfs", "17179869184", "tmpfs", "ram"],
+  ["small grant on tmpfs", "8589934592", "tmpfs", "disk"],
+  ["large grant on disk", "17179869184", "ext2/ext3", "disk"],
+])("Go fixture cache placement with a %s", async (_label, bytes, filesystem, parent) => {
+  const checkout = await mkdtemp(join(tmpdir(), "fg-gate-go-placement-"));
+  try {
+    const result = await bash(`
+      source scripts/gate/_queue.sh
+      FG_GATE_ROUTE=queued
+      FASTGATE_LEASE_MEMORY=$2
+      FG_TEST_RUNTIME="$1/disk"
+      TMPDIR="$1/ram"
+      mkdir -p "$TMPDIR"
+      filesystem=$3
+      stat() { printf '%s\\n' "$filesystem"; }
+      path=$(fg_gate_go_fixture bash -c 'test -d "$FG_TEST_GO_CACHE" && printf "%s" "$FG_TEST_GO_CACHE"')
+      [[ $path == "$1/$4"/go-cache.* && ! -e $path ]]
+    `, [checkout, bytes, filesystem, parent]);
+    expect(result.code, result.stderr).toBe(0);
+  } finally {
+    await rm(checkout, { recursive: true, force: true });
+  }
+});
+
+test("Cargo worktree trim keeps warm units and refuses active or unproved roots", async () => {
+  const checkout = await mkdtemp(join(tmpdir(), "fg-cargo-worktree-trim-"));
+  try {
+    const result = await bash('bash scripts/gate/tests/worktree-trim.sh "$1"', [checkout]);
+    expect(result.code, result.stderr + result.stdout).toBe(0);
   } finally {
     await rm(checkout, { recursive: true, force: true });
   }
