@@ -141,6 +141,8 @@ fg_queue_verify_inner() { export FASTGATE_LEASE_THREADS=8 RUST_TEST_THREADS=8 TE
 fg_gate_memory_high() { :; }
 test_allowed_cores() { echo 0-7; }
 `);
+  // The pin and manager are fakes here. Test the rung verdicts across the lane boundary.
+  await appendFile(join(hooks, "_lanes.sh"), '\nfg_lane_run() { shift; "$@"; }\n');
   await writeFile(join(hooks, "queue-enter.sh"), [
     'export FG_CTL_QUEUE_SESSION="$1"',
     ': > "$1/payload-start"',

@@ -47,6 +47,7 @@ pub(super) fn locate(
             None
         }
         Kernel::Deleted(_) | Kernel::Object(_) => Some(Start::Pathless),
+        Kernel::FileSystem { .. } => None,
     }
 }
 
@@ -63,7 +64,7 @@ fn working(trace: &mut Parsed, pid: u32, text: &str) -> Option<Start> {
             trace.incomplete_because(MARKED_CWD);
             None
         }
-        Some(Kernel::Object(_)) => None,
+        Some(Kernel::Object(_) | Kernel::FileSystem { .. }) => None,
     }
 }
 

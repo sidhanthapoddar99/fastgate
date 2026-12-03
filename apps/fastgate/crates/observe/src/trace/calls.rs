@@ -467,9 +467,18 @@ fn fd_path(fd: &str) -> Option<PathBuf> {
 }
 
 fn pipe_identity(fd: &str) -> Option<u64> {
-    let (number, object) = fd.trim().split_once("<pipe:[")?;
+    let (number, object) = fd.trim().split_once('<')?;
     let _ = number.parse::<u32>().ok()?;
-    object.strip_suffix("]>")?.parse().ok()
+    pipe_name(object.strip_suffix('>')?)
+}
+
+/// The inode of an anonymous pipe in strace's descriptor annotation.
+pub(super) fn pipe_name(object: &str) -> Option<u64> {
+    object
+        .strip_prefix("pipe:[")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()
 }
 
 fn descriptor_identity(fd: &str) -> Option<&str> {

@@ -1,7 +1,7 @@
 //! The strict decoder: each malformation and each limit is an error, never a smaller shape.
 
-use crate::common::{Bytes, flat, root_record};
-use fastgate_tree::{Digest, Error, Shape};
+use crate::common::{Bytes, checkout, flat, root_record};
+use fastgate_tree::{Ask, Digest, Error, Shape};
 use std::collections::HashMap;
 
 const READ: u8 = 1 << 2;
@@ -20,6 +20,12 @@ fn decode(root: Vec<u8>, nodes: Vec<Vec<u8>>) -> fastgate_tree::Result<Shape> {
 fn with_node(node: Vec<u8>) -> fastgate_tree::Result<Shape> {
     let root = root_record(&[(b"checkout", ENTER, Some(Digest::of(&node)))]);
     decode(root, vec![node])
+}
+
+fn node_with_ask(ask: &[u8]) -> Vec<u8> {
+    let mut node = Bytes::new(b"shape");
+    node.u32(1).field(b"a").field(ask).field(&[]);
+    node.0
 }
 
 #[test]
@@ -67,13 +73,37 @@ fn unknown_tags_and_ask_bits_are_refused() {
     node.u32(0);
     assert_eq!(with_node(node.0), Err(Error::UnknownTag));
     assert_eq!(
-        with_node(flat(&[(b"a", 0x81, None)])),
-        Err(Error::BadAsk(0x81))
+        with_node(node_with_ask(&[0, 0, 2])),
+        Err(Error::BadAsk(0x2_0000))
+    );
+    assert_eq!(
+        with_node(node_with_ask(&[1, 0, 1])),
+        Err(Error::BadAsk(0x1_0001))
     );
     assert_eq!(with_node(flat(&[(b"a", 0, None)])), Err(Error::BadAsk(0)));
     let mut root = Bytes::new(b"shape-root");
     root.u32(2).u32(0);
     assert_eq!(decode(root.0, vec![]), Err(Error::BadField("format")));
+}
+
+#[test]
+fn filesystem_directory_anchor_and_lease_questions_keep_distinct_canonical_bytes() {
+    for (bytes, ask) in [
+        (&[0x80][..], Ask::FILESYSTEM_KIND),
+        (&[0, 0x80][..], Ask::DIRECTORY_ANCHOR),
+        (
+            &[0, 0x80, 1][..],
+            Ask::DIRECTORY_ANCHOR | Ask::LEASE_ANCESTOR_STAT,
+        ),
+    ] {
+        let node = node_with_ask(bytes);
+        let shape = with_node(node.clone()).unwrap();
+        assert_eq!(shape.ask(shape.find(&checkout("a")).unwrap()), ask);
+        assert!(shape.encode().contains(&(Digest::of(&node), node)));
+    }
+    for bytes in [&[0x80, 0][..], &[0, 0x80, 0][..], &[0, 0, 1, 0][..]] {
+        assert_eq!(with_node(node_with_ask(bytes)), Err(Error::BadField("ask")));
+    }
 }
 
 #[test]

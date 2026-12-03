@@ -1,6 +1,6 @@
 //! Projects only operations on the pinned Cargo executable's own bookkeeping.
 
-use super::{Act, Kernel, Question, target};
+use super::{Act, Base, Kernel, Question, target};
 use crate::CargoBookkeeping;
 use crate::cargo::{Effect, NAMES};
 use std::collections::BTreeMap;
@@ -34,6 +34,10 @@ impl Bookkeeping {
         if let Some(&program) = self.active.get(&parent) {
             self.active.insert(child, program);
         }
+    }
+
+    pub(super) fn owns_filesystem_query(&self, call: &Question, path: &Path) -> bool {
+        self.active.get(&call.pid) == Some(&Program::Cargo) && self.paths.owns_filesystem_path(path)
     }
 
     fn exec(&mut self, pid: u32, path: &Path) {
@@ -76,8 +80,7 @@ impl Bookkeeping {
                         || matches!(&call.kernel, Some(Kernel::Path(actual)) if actual == &path))
             }
             Act::Stat => !call.is_access(),
-            Act::FileSystem => index < 2,
-            Act::Change => database_mutation(call, index, effect),
+            Act::Change => bookkeeping_change(call, index, effect),
             _ => false,
         };
         if supported && call.outcome.is_ok() {
@@ -93,9 +96,15 @@ impl Bookkeeping {
     }
 }
 
-fn database_mutation(call: &Question, index: usize, effect: &Effect) -> bool {
+fn bookkeeping_change(call: &Question, index: usize, effect: &Effect) -> bool {
     if index < 2 {
-        return false;
+        // The lock coordinates Cargo's cache. Its name must already have been observed,
+        // and retirement still checks that the bookkeeping inode did not change.
+        return call.call == "flock"
+            && call.outcome.is_ok()
+            && matches!(call.base, Base::Descriptor(_))
+            && call.path.as_os_str().is_empty()
+            && effect.present;
     }
     match call.call {
         "ftruncate" | "ftruncate64" => effect.present,

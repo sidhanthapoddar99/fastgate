@@ -10,7 +10,9 @@ pub(crate) use scratch_outputs::ScratchOutputs;
 pub use scratch_outputs::{ScratchOutput, ScratchOutputKind};
 
 use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
-use fastgate_tree::{AccessAnswers, DirectoryIdentity, Label, LabelId, Lane, Listing, Root, Shape};
+use fastgate_tree::{
+    AccessAnswers, DirectoryIdentity, FileSystemKind, Label, LabelId, Lane, Listing, Root, Shape,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -35,6 +37,7 @@ pub struct Present {
     link: Option<Vec<u8>>,
     listing: Option<Listing>,
     access: AccessAnswers,
+    filesystem_kind: Option<FileSystemKind>,
 }
 
 impl Present {
@@ -44,6 +47,7 @@ impl Present {
             link,
             listing: None,
             access: AccessAnswers::default(),
+            filesystem_kind: None,
         }
     }
 
@@ -53,6 +57,7 @@ impl Present {
             link: None,
             listing: Some(listing),
             access: AccessAnswers::default(),
+            filesystem_kind: None,
         }
     }
 
@@ -63,6 +68,15 @@ impl Present {
 
     pub(crate) fn access(&self) -> &AccessAnswers {
         &self.access
+    }
+
+    pub(crate) fn with_filesystem_kind(mut self, filesystem_kind: FileSystemKind) -> Self {
+        self.filesystem_kind = Some(filesystem_kind);
+        self
+    }
+
+    pub(crate) fn filesystem_kind(&self) -> Option<FileSystemKind> {
+        self.filesystem_kind
     }
 
     pub fn stamp(&self) -> &Stamp {

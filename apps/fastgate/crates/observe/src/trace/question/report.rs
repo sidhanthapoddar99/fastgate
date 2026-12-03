@@ -38,7 +38,7 @@ impl QuestionLog {
 fn kernel_path(question: &Question) -> Option<&Path> {
     match &question.kernel {
         Some(Kernel::Path(path) | Kernel::Deleted(path)) => Some(path),
-        Some(Kernel::Object(_)) | None => None,
+        Some(Kernel::Object(_) | Kernel::FileSystem { .. }) | None => None,
     }
 }
 

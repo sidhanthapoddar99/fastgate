@@ -78,6 +78,7 @@ fn charge_question(total: usize, question: &Question) -> Option<usize> {
         None => 0,
         Some(Kernel::Path(path) | Kernel::Deleted(path)) => path.capacity(),
         Some(Kernel::Object(name)) => name.capacity(),
+        Some(Kernel::FileSystem { .. }) => 0,
     };
     let outcome = match &question.outcome {
         Outcome::Ok => 0,

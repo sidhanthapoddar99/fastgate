@@ -4,6 +4,8 @@ use crate::cargo::NAMES;
 use std::fs;
 use std::os::unix::fs::symlink;
 
+mod filesystem;
+
 struct Setup {
     _directory: tempfile::TempDir,
     home: PathBuf,
@@ -90,6 +92,36 @@ fn only_the_six_direct_cargo_bookkeeping_files_are_projected() {
             Err(unsupported(REWRITE))
         );
     }
+}
+
+#[test]
+fn cargo_package_flocks_keep_only_verified_lock_bookkeeping() {
+    let setup = Setup::new();
+    for (name, projected) in [
+        (".package-cache", true),
+        (".package-cache-mutate", true),
+        (".global-cache", false),
+    ] {
+        let path = setup.home.join(name);
+        let read = open(&path, &path, "O_RDONLY|O_CLOEXEC");
+        let lock = format!("1 flock(4<{}>, LOCK_SH) = 0\n", path.display());
+        let events = format!("{read}{lock}");
+        let log = setup.finish(&events, Some(setup.capture())).unwrap();
+        assert_eq!(
+            log.questions().iter().all(|q| q.call != "flock"),
+            projected,
+            "{name}"
+        );
+    }
+    let path = setup.home.join(".package-cache");
+    let other = Path::new("/usr/bin/sh");
+    let events = format!(
+        "1 execve(\"{}\", [\"sh\"], 0x0) = 0\n1 flock(4<{}>, LOCK_SH) = 0\n",
+        other.display(),
+        path.display()
+    );
+    let log = setup.finish(&events, Some(setup.capture())).unwrap();
+    assert!(log.questions().iter().any(|q| q.call == "flock"));
 }
 
 #[test]

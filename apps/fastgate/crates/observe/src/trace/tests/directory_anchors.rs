@@ -1,5 +1,5 @@
-use super::narrow::log;
-use super::{Act, Base, Kernel, Path, QuestionLog};
+use super::narrow::{log, refusal};
+use super::{Act, Base, Kernel, Path, QuestionLog, Unkeyable};
 
 const OPEN: &str =
     "1 openat(AT_FDCWD</p>, \"/p/anchor\", O_RDONLY|O_DIRECTORY|O_CLOEXEC) = 3</p/anchor>\n";
@@ -69,9 +69,17 @@ fn an_unnamed_or_relocated_directory_handle_cannot_prove_anchor_use() {
 }
 
 #[test]
+fn a_directory_anchor_cannot_admit_descriptor_filesystem_queries() {
+    let events = format!("{OPEN}1 fstatfs(3</p/anchor>, 0x1) = 0\n");
+    assert_eq!(
+        refusal(&events),
+        Unkeyable::UnsupportedOperation("a descriptor filesystem query".into())
+    );
+}
+
+#[test]
 fn metadata_and_lock_uses_remain_ordinary_descriptor_questions() {
     for (stronger_use, act) in [
-        ("1 fstatfs(7</p/anchor>, 0x1) = 0\n", Act::FileSystem),
         (
             "1 fgetxattr(7</p/anchor>, \"user.example\", NULL, 0) = -1 ENODATA (No data available)\n",
             Act::Attributes,

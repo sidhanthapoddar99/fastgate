@@ -54,7 +54,7 @@ fn open(trace: &mut Parsed, question: &Question) -> Made {
     let spelled = target(question);
     let file = match &question.kernel {
         Some(Kernel::Path(path) | Kernel::Deleted(path)) => Some(normal(path)),
-        Some(Kernel::Object(_)) | None => None,
+        Some(Kernel::Object(_) | Kernel::FileSystem { .. }) | None => None,
     };
     if writes::null_sink(&spelled) || file.as_deref().is_some_and(writes::null_sink) {
         return Made::Question;

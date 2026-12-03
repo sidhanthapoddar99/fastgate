@@ -8,7 +8,8 @@ use fastgate_answer::{
     Stamp, host_pseudo, shared_temp_traversal,
 };
 use fastgate_tree::{
-    AccessAnswers, Answer, Ask, Digest, Kind as TreeKind, Listing, Meta, Name, Object,
+    AccessAnswers, Answer, Ask, Digest, FileSystemKind, Kind as TreeKind, Listing, Meta, Name,
+    Object,
 };
 use rustix::io::Errno;
 use std::fmt;
@@ -88,6 +89,7 @@ struct Details {
     device: Option<Result<(), Failure>>,
     access: AccessProof,
     access_queries: AccessAnswers,
+    filesystem_kind: Option<FileSystemKind>,
 }
 
 #[derive(Debug)]
@@ -200,6 +202,11 @@ impl Observation {
             if self.details.access_queries != root.access_queries(path, &stamp, ask)? {
                 return Err(Failure::Moved);
             }
+            if ask.contains(Ask::FILESYSTEM_KIND)
+                && self.details.filesystem_kind != Some(root.filesystem_kind(path, &stamp)?)
+            {
+                return Err(Failure::Moved);
+            }
         }
         Ok(())
     }
@@ -285,6 +292,8 @@ fn lease_ancestor(
 }
 
 #[cfg(test)]
+mod filesystem_kind_tests;
+#[cfg(test)]
 mod pseudo_tests;
 
 impl Details {
@@ -299,6 +308,9 @@ impl Details {
             return Err(Refused::Unsettled.into());
         }
         let mut details = Self::default();
+        if ask.contains(Ask::FILESYSTEM_KIND) {
+            details.filesystem_kind = Some(root.filesystem_kind(path, stamp)?);
+        }
         match stamp.kind() {
             Kind::File if wants_metadata(ask) => details.read_file(root, path, ask, stamp),
             Kind::Link => {
@@ -382,6 +394,9 @@ impl Details {
         }
         if ask.contains(Ask::LIST) && stamp.kind() == Kind::Directory {
             object.listing = Some(needed(&self.listing)?.clone());
+        }
+        if ask.contains(Ask::FILESYSTEM_KIND) {
+            object.filesystem_kind = Some(self.filesystem_kind.ok_or(Failure::MissingDetail)?);
         }
         object.link.clone_from(&self.link);
         Ok(Answer::present(object))

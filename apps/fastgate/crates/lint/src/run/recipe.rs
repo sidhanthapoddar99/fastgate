@@ -122,7 +122,7 @@ fn command(
         cores: ctx.threads,
         limit: ctx.limit,
         checker_arg: None,
-        cargo_bookkeeping: false,
+        cargo: None,
         target: process::Target {
             unit: &unit.name,
             root: ctx.root,

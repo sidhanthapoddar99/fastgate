@@ -21,7 +21,7 @@ pub enum Error {
     /// A root is not one of the known classes, or its tool, lane or step count is invalid.
     BadRoot,
     /// Ask bits that are empty or hold a bit this format does not know.
-    BadAsk(u16),
+    BadAsk(u32),
     /// Two names, roots, labels, rows, fields or units that must differ are equal.
     Duplicate(&'static str),
     /// Names, roots, labels or rows that are not in their one order.
@@ -61,7 +61,9 @@ impl fmt::Display for Error {
             Self::BadField(what) => write!(f, "the {what} field is malformed"),
             Self::BadName => f.write_str("a name is empty, too long, `.`, `..`, or holds NUL or /"),
             Self::BadRoot => f.write_str("a root is not one of the known classes"),
-            Self::BadAsk(bits) => write!(f, "ask bits {bits:#04x} are empty or unknown"),
+            Self::BadAsk(bits) => {
+                write!(f, "ask bits {bits:#04x} are empty, unknown or incompatible")
+            }
             Self::Duplicate(what) => write!(f, "two {what} are equal"),
             Self::Unsorted(what) => write!(f, "the {what} are out of order"),
             Self::TooDeep => f.write_str("a path is deeper than 64 directories"),

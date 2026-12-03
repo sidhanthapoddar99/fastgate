@@ -62,10 +62,18 @@ fg_gate_ladder_plan() {
 }
 
 fg_gate_suite_plan() {
-  local parity=0 wrapper=0
+  local parity=0 wrapper=0 share memory_width
   [[ $1 == 0 ]] || parity=$(( FG_GATE_THREADS / 5 ))
   [[ $1 == 0 || $parity != 0 ]] || parity=1
   [[ $2 == 0 ]] || wrapper=1
+  if (( parity > 0 )) && [[ ${3:-0} == 1 ]]; then
+    # A runner that can grow benefits from the oracle finishing sooner.
+    share=$(( FG_GATE_THREADS / 3 ))
+    memory_width=$(( (FG_GATE_MEMORY - wrapper * 512) / TEST_JOB_MIB - 3 ))
+    (( share <= FG_GATE_THREADS - wrapper - 4 )) || share=$(( FG_GATE_THREADS - wrapper - 4 ))
+    (( share <= memory_width )) || share=$memory_width
+    (( share <= parity )) || parity=$share
+  fi
   PARITY_LANE_THREADS=$parity
   PARITY_LANE_MEMORY=$(( parity * TEST_JOB_MIB ))
   WRAPPER_LANE_MEMORY=$(( wrapper * 512 ))

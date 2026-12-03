@@ -14,6 +14,8 @@ use crate::trace::{Parsed, calls, fields};
 use crate::{Unkeyable, forbidden};
 use std::path::{Path, PathBuf};
 
+mod filesystem;
+
 const NAMELESS_EXEC: &str = "an exec of a file with no name";
 
 pub(in crate::trace) fn record(
@@ -61,6 +63,12 @@ pub(in crate::trace) fn record(
 /// A call that is not a path call: `ioctl`, a call with a narrow rule, or one the other modes'
 /// rules read.
 fn other(trace: &mut Parsed, pid: u32, name: &str, args: &[&str], result: &str) -> Option<()> {
+    if matches!(name, "fstatfs" | "fstatfs64") {
+        trace.faults.insert(Unkeyable::UnsupportedOperation(
+            "a descriptor filesystem query".into(),
+        ));
+        return Some(());
+    }
     if matches!(name, "fstat" | "fstat64") {
         if matches!(args.first().and_then(|arg| named(arg)),
             Some(Kernel::Path(path)) if path.starts_with("/proc"))
@@ -131,9 +139,7 @@ impl Call<'_> {
             Start::Pathless
                 if matches!(
                     self.name,
-                    "fstatfs"
-                        | "fstatfs64"
-                        | "fgetxattr"
+                    "fgetxattr"
                         | "flistxattr"
                         | "flock"
                         | "fchmod"
@@ -232,11 +238,16 @@ impl Call<'_> {
         })
     }
 
-    /// strace's name for the descriptor an open returned.
+    /// Replies which carry evidence in addition to the return code.
     fn returned(&self, asks: Asks) -> Option<Kernel> {
-        (asks.act == Act::Open && self.outcome.is_ok())
-            .then(|| named(self.result))
-            .flatten()
+        if !self.outcome.is_ok() {
+            return None;
+        }
+        match asks.act {
+            Act::Open => named(self.result),
+            Act::FileSystem => filesystem::decode(self.args.last()?),
+            _ => None,
+        }
     }
 }
 
@@ -250,6 +261,11 @@ pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option
         let target = question.base.directory().join(&question.path);
         trace.faults.insert(Unkeyable::ForbiddenPath);
         return Some(Some(target));
+    }
+    // Authorize the actual spelling before a proc link can turn it into a different path.
+    // An unsuccessful probe still gives its ordinary path lookup outcome, but no filesystem reply.
+    if question.act == Act::FileSystem && question.outcome.is_ok() {
+        return filesystem::record(trace, question);
     }
     // An empty statx pathname without AT_EMPTY_PATH fails before looking up the base.
     if question.call == "statx"
@@ -329,6 +345,6 @@ fn private(question: &Question) -> bool {
         || forbidden(&question.path)
         || question.kernel.as_ref().is_some_and(|kernel| match kernel {
             Kernel::Path(path) | Kernel::Deleted(path) => forbidden(path),
-            Kernel::Object(_) => false,
+            Kernel::Object(_) | Kernel::FileSystem { .. } => false,
         })
 }

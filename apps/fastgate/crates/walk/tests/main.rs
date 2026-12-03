@@ -1,6 +1,7 @@
 //! The walk's replay and closed-launch fixtures share one harness.
 
 mod credit;
+mod filesystem;
 mod walk;
 mod walk_narrow;
 mod walk_private_scratch;

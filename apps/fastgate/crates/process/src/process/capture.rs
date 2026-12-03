@@ -280,12 +280,20 @@ impl Session {
         let (mut child, staged, spawned) =
             self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
         let pid = child.id() as i32;
-        launch.measure(child.id(), deadline);
         let retired = || {
             if let (Some(compiler), Some(staged)) = (gate.compiler(), staged) {
                 compiler.retired(staged, Instant::now() + GRACE);
             }
         };
+        if let Err(timeout) = launch.measure(child.id(), deadline, limit) {
+            // Keep the helper gated until its tree has been retired.
+            let _input_gate = child.stdin.take();
+            let retirement = self.retire(child, slice, true);
+            let _ = std::fs::remove_file(&marker);
+            retirement?;
+            retired();
+            return Err(timeout);
+        }
         let writer = match write_input(&mut child, launch.into_input(), deadline) {
             Ok(writer) => writer,
             Err(why) => {

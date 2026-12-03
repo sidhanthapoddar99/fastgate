@@ -112,7 +112,7 @@ fn a_small_recipe_and_its_pass_have_these_digests() {
     recipe.set("unit", unit).unwrap();
     recipe.set("env:CI", Value::Unset).unwrap();
     let mut weak = Bytes::new(b"weak");
-    weak.u32(1).u32(9).u32(2).field(b"env:CI").field(b"unset");
+    weak.u32(1).u32(10).u32(2).field(b"env:CI").field(b"unset");
     weak.field(b"unit").field(b"bytes").field(b"lint:oxlint");
     assert_eq!(recipe.weak(), weak.digest());
     assert_eq!(recipe.weak().hex(), WEAK);
@@ -125,5 +125,5 @@ fn a_small_recipe_and_its_pass_have_these_digests() {
 // Worked out apart from the crate, with Python's hashlib over the same framing.
 const SHAPE: &str = "42dd7dca8ef33cd53050247fbc569aa8b7b7cc741257392e63e472db72c0f5b3";
 const ANSWERS: &str = "b12ea3bffbc91d5fbe35cd9539d276afc505420a9206edd7ce19b514ee431468";
-const WEAK: &str = "fd494f25b0197e3406310ce365c243047d6e24d9bb97f31ac2470e74d966c0f1";
-const PASS: &str = "3dac4dc694900814fd0c08b234a102a0e328ff726be7e54c30c434a8460070b9";
+const WEAK: &str = "b9b1cefd18671637b0d9ca1adc6b1c996662a2fd7b864317bb4aa6587e2ff66a";
+const PASS: &str = "98cbca70ee1436a258890536d9f94ff63092fe209c49a36c323f7c0d41cd38f4";

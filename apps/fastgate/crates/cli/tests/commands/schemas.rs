@@ -12,6 +12,7 @@ use crate::common::{Sample, code, split};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 
 fn schemas_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/commands")
@@ -60,15 +61,23 @@ fn promised(does: &str, failing: bool) -> i32 {
 
 /// Runs one example under `--json`: it exits as promised, stderr is empty, the document passes `v`
 /// and names `path`, and every next step in it runs.
-fn run_json(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str, exit: i32) {
+fn run_json(
+    sample: &Sample,
+    v: &jsonschema::Validator,
+    path: &str,
+    run: &str,
+    exit: i32,
+    output: Option<Output>,
+) {
     let (env, mut args) = split(run);
-    let streaming = args.contains(&"--events");
-    if !streaming && !args.contains(&"--json") {
-        // Before a `--`, after which every word belongs to the command being run.
-        let at = args.iter().position(|a| *a == "--").unwrap_or(args.len());
-        args.insert(at, "--json");
-    }
-    let out = sample.run_env(&args, &env);
+    let at = args.iter().position(|a| *a == "--").unwrap_or(args.len());
+    let streaming = args[..at].contains(&"--events");
+    let out = output.unwrap_or_else(|| {
+        if !streaming && !args[..at].contains(&"--json") {
+            args.insert(at, "--json");
+        }
+        sample.run_env(&args, &env)
+    });
     assert_eq!(
         code(&out),
         exit,
@@ -237,14 +246,24 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
             schema.as_ref()
         };
         if let Some(validator) = validator {
-            let json_sample = (path == "init" && !fails).then(init_sample);
-            run_json(
-                json_sample.as_ref().unwrap_or(&sample),
-                validator,
-                path,
-                &run,
-                exit,
-            );
+            let already_structured = split(&run)
+                .1
+                .into_iter()
+                .take_while(|arg| *arg != "--")
+                .any(|arg| matches!(arg, "--json" | "--events"));
+            if already_structured {
+                run_json(text_sample, validator, path, &run, exit, Some(out));
+            } else {
+                let json_sample = (path == "init" && !fails).then(init_sample);
+                run_json(
+                    json_sample.as_ref().unwrap_or(&sample),
+                    validator,
+                    path,
+                    &run,
+                    exit,
+                    None,
+                );
+            }
         }
     }
 }

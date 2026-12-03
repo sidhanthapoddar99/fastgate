@@ -101,8 +101,6 @@ pub(super) const PATH_CALLS: &[(&str, &[Asks])] = &[
     ("readlinkat", &[at(Act::ReadLink, 1, None, Link::NoFollow)]),
     ("statfs", &[FILE_SYSTEM]),
     ("statfs64", &[FILE_SYSTEM]),
-    ("fstatfs", &[descriptor(Act::FileSystem)]),
-    ("fstatfs64", &[descriptor(Act::FileSystem)]),
     ("fgetxattr", &[descriptor(Act::Attributes)]),
     ("flistxattr", &[descriptor(Act::Attributes)]),
     ("flock", &[ON_DESCRIPTOR]),

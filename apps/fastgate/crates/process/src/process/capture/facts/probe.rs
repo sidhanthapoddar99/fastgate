@@ -1,7 +1,8 @@
 //! The helper announces itself in argv and blocks on stdin before it execs the tool.
 
 use super::{RecordedLaunchFacts, bounded, invalid, status};
-use rustix::process::{Pid, getpgid};
+use crate::process::tree;
+use rustix::process::{Pid, WaitId, WaitIdOptions, getpgid, waitid};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -15,7 +16,9 @@ use std::{
 
 const HELPER: &str = "__fastgate-recorded-exec";
 const TRACER: &str = "/usr/bin/strace";
-const BUDGET: Duration = Duration::from_millis(250);
+const OBSERVE_EXIT: WaitIdOptions = WaitIdOptions::EXITED
+    .union(WaitIdOptions::NOHANG)
+    .union(WaitIdOptions::NOWAIT);
 
 pub(in crate::process::capture) type Sample = Arc<Mutex<Option<io::Result<RecordedLaunchFacts>>>>;
 
@@ -102,19 +105,29 @@ impl Probe {
     }
 
     pub(in crate::process::capture) fn measure(&self, leader: u32, deadline: Instant) {
-        let result = self.wait(leader, deadline.min(Instant::now() + BUDGET));
+        // The owned pipe holds the helper until sampling finishes. Guard and tracer startup
+        // can be delayed by other work, so use the capture's deadline for that handshake.
+        let result = self.wait(leader, deadline);
         *super::super::lock(&self.result) = Some(result);
     }
 
     fn wait(&self, leader: u32, deadline: Instant) -> io::Result<RecordedLaunchFacts> {
+        let child = Pid::from_raw(leader.cast_signed())
+            .ok_or_else(|| invalid("invalid recorded launch process identity"))?;
         loop {
             let remaining = deadline
                 .checked_duration_since(Instant::now())
                 .ok_or_else(|| invalid("the recorded launch did not reach its facts sample"))?;
             if let Some(helper) = self.find(leader)?
-                && waiting_on_stdin(helper)
+                && waiting_on_stdin(helper)?
             {
                 return sample(leader, helper);
+            }
+            // Observe exit without reaping. Capture still owns this PID and its process group.
+            match waitid(WaitId::Pid(child), OBSERVE_EXIT) {
+                Ok(Some(_)) => return Err(invalid("the recorded launcher exited before sampling")),
+                Ok(None) | Err(rustix::io::Errno::INTR) => {}
+                Err(why) => return Err(why.into()),
             }
             std::thread::sleep(remaining.min(Duration::from_millis(1)));
         }
@@ -127,27 +140,40 @@ impl Probe {
                 return Ok(None);
             };
             let task = task(pid);
-            if self.matches(&task) {
+            if self.matches(&task)? {
                 return Ok(Some(pid));
             }
             let children = task.join("task").join(pid.to_string()).join("children");
-            if let Ok(text) = bounded(&children, 1024) {
-                pending.extend(
+            match bounded(&children, 1024) {
+                Ok(text) => pending.extend(
                     text.split_ascii_whitespace()
                         .filter_map(|id| id.parse::<u32>().ok()),
-                );
+                ),
+                Err(why)
+                    if tree::gone(&why)
+                        && (why.kind() != io::ErrorKind::NotFound || !task.try_exists()?) => {}
+                Err(why) => return Err(why),
             }
         }
         Err(invalid("the recorded launch's helper tree was not bounded"))
     }
 
-    fn matches(&self, task: &Path) -> bool {
-        let mut prefix = vec![0; self.prefix.len()];
-        File::open(task.join("cmdline"))
-            .and_then(|mut file| file.read_exact(&mut prefix))
-            .is_ok()
-            && prefix == self.prefix
-            && image(&task.join("exe")).is_ok_and(|image| image == self.image)
+    fn matches(&self, task: &Path) -> io::Result<bool> {
+        Ok(
+            cmdline_matches(File::open(task.join("cmdline")), &self.prefix)?
+                && image(&task.join("exe"))? == self.image,
+        )
+    }
+}
+
+fn cmdline_matches(source: io::Result<impl Read>, expected: &[u8]) -> io::Result<bool> {
+    let mut prefix = vec![0; expected.len()];
+    let read = source.and_then(|mut file| file.read_exact(&mut prefix));
+    match read {
+        Ok(()) => Ok(prefix == expected),
+        // A short-lived startup child can disappear between the open and the read.
+        Err(why) if tree::gone(&why) || why.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(why) => Err(why),
     }
 }
 
@@ -180,15 +206,18 @@ fn image(path: &Path) -> io::Result<(u64, u64)> {
     Ok((metadata.dev(), metadata.ino()))
 }
 
-fn waiting_on_stdin(pid: u32) -> bool {
-    bounded(&task(pid).join("syscall"), 512).is_ok_and(|row| {
-        let mut fields = row.split_ascii_whitespace();
-        fields
-            .next()
-            .and_then(|field| field.parse::<libc::c_long>().ok())
-            == Some(libc::SYS_read)
-            && matches!(fields.next(), Some("0x0" | "0"))
-    })
+fn waiting_on_stdin(pid: u32) -> io::Result<bool> {
+    let row = match bounded(&task(pid).join("syscall"), 512) {
+        Ok(row) => row,
+        Err(why) if why.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+        Err(why) => return Err(why),
+    };
+    let mut fields = row.split_ascii_whitespace();
+    Ok(fields
+        .next()
+        .and_then(|field| field.parse::<libc::c_long>().ok())
+        == Some(libc::SYS_read)
+        && matches!(fields.next(), Some("0x0" | "0")))
 }
 
 fn sample(leader: u32, helper: u32) -> io::Result<RecordedLaunchFacts> {
@@ -210,7 +239,7 @@ fn sample(leader: u32, helper: u32) -> io::Result<RecordedLaunchFacts> {
         ));
     }
     let facts = RecordedLaunchFacts::capture(&task, helper)?;
-    if !waiting_on_stdin(helper) {
+    if !waiting_on_stdin(helper)? {
         return Err(invalid(
             "the recorded helper left its facts gate during the sample",
         ));
@@ -221,3 +250,6 @@ fn sample(leader: u32, helper: u32) -> io::Result<RecordedLaunchFacts> {
 fn task(pid: u32) -> PathBuf {
     PathBuf::from(format!("/proc/{pid}"))
 }
+
+#[cfg(test)]
+mod tests;

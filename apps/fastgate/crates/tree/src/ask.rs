@@ -7,7 +7,7 @@ use std::fmt;
 use std::ops::{BitOr, BitOrAssign};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Ask(u16);
+pub struct Ask(u32);
 
 /// The exact nonempty union of permissions checked by one access call.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -46,11 +46,15 @@ impl Ask {
     pub const ENTER: Self = Self(1 << 5);
     /// Enumerated a directory. Answered by the digest of every name and type, sorted.
     pub const LIST: Self = Self(1 << 6);
-    /// Observed the stable identity and permissions of an authenticated lease TMPDIR ancestor.
-    pub const LEASE_ANCESTOR_STAT: Self = Self(1 << 7);
+    /// Read the filesystem type and mount flags of a named object.
+    pub const FILESYSTEM_KIND: Self = Self(1 << 7);
 
     /// Opened a directory handle used only as a path anchor.
     pub const DIRECTORY_ANCHOR: Self = Self(1 << 15);
+    /// Observed the stable identity and permissions of an authenticated lease TMPDIR ancestor.
+    pub const LEASE_ANCESTOR_STAT: Self = Self(1 << 16);
+
+    const KNOWN: u32 = 0x0001_ffff;
 
     pub const fn is_lease_ancestor_stat(self) -> bool {
         self.contains(Self::LEASE_ANCESTOR_STAT)
@@ -75,32 +79,43 @@ impl Ask {
             .filter(move |&mode| self.contains(Self::access(mode)))
     }
 
-    /// Bits read from a store: at least one, and only known ones.
-    pub fn from_bits(bits: u16) -> Result<Self> {
+    /// Bits read from a store: a nonempty combination of compatible, known questions.
+    pub fn from_bits(bits: u32) -> Result<Self> {
         let ask = Self(bits);
-        if bits != 0 && (!ask.contains(Self::LEASE_ANCESTOR_STAT) || ask.is_lease_ancestor_stat()) {
+        if bits != 0
+            && bits & !Self::KNOWN == 0
+            && (!ask.contains(Self::LEASE_ANCESTOR_STAT) || ask.is_lease_ancestor_stat())
+        {
             Ok(ask)
         } else {
             Err(Error::BadAsk(bits))
         }
     }
 
-    pub const fn bits(self) -> u16 {
+    pub const fn bits(self) -> u32 {
         self.0
     }
 
+    /// The shortest little-endian encoding keeps older one- and two-byte questions intact.
     pub(crate) fn encode<S: Sink>(self, frame: &mut Frame<S>) {
-        if let Ok(bits) = u8::try_from(self.0) {
-            frame.u8(bits);
+        let bytes = self.0.to_le_bytes();
+        let len = if bytes[2] != 0 {
+            3
+        } else if bytes[1] != 0 {
+            2
         } else {
-            frame.field(&self.0.to_le_bytes());
-        }
+            1
+        };
+        frame.field(&bytes[..len]);
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
         match *bytes {
-            [low] => Self::from_bits(u16::from(low)),
-            [low, high] if high != 0 => Self::from_bits(u16::from_le_bytes([low, high])),
+            [low] => Self::from_bits(u32::from(low)),
+            [low, high] if high != 0 => Self::from_bits(u32::from_le_bytes([low, high, 0, 0])),
+            [low, middle, high] if high != 0 => {
+                Self::from_bits(u32::from_le_bytes([low, middle, high, 0]))
+            }
             _ => Err(Error::BadField("ask")),
         }
     }
@@ -150,7 +165,7 @@ impl fmt::Debug for Ask {
             "LINK",
             "ENTER",
             "LIST",
-            "LEASE_ANCESTOR_STAT",
+            "FILESYSTEM_KIND",
         ];
         let mut set: Vec<_> = (0..NAMES.len())
             .filter(|bit| self.0 & (1 << bit) != 0)
@@ -163,6 +178,9 @@ impl fmt::Debug for Ask {
         if self.contains(Self::DIRECTORY_ANCHOR) {
             set.push("DIRECTORY_ANCHOR".into());
         }
+        if self.contains(Self::LEASE_ANCESTOR_STAT) {
+            set.push("LEASE_ANCESTOR_STAT".into());
+        }
         write!(f, "Ask({})", set.join("|"))
     }
 }
@@ -173,9 +191,10 @@ mod tests {
 
     #[test]
     fn lease_ancestor_stat_can_only_be_combined_with_directory_traversal() {
-        let bit = 1 << 7;
+        let bit = Ask::LEASE_ANCESTOR_STAT.bits();
         assert!(Ask::from_bits(bit).is_ok());
         assert!(Ask::from_bits(bit | Ask::ENTER.bits()).is_ok());
+        assert!(Ask::from_bits(bit | Ask::DIRECTORY_ANCHOR.bits()).is_ok());
         for extra in [
             Ask::EXISTS,
             Ask::STAT,
@@ -183,6 +202,7 @@ mod tests {
             Ask::EXEC,
             Ask::LINK,
             Ask::LIST,
+            Ask::FILESYSTEM_KIND,
             Ask::access(AccessMode::EXECUTE),
         ] {
             assert!(Ask::from_bits(bit | extra.bits()).is_err(), "{extra:?}");

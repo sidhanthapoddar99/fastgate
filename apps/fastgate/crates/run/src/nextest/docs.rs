@@ -27,8 +27,10 @@ pub(super) fn run(
     filter: Option<&Filter>,
     phase: &mut Phase,
     sink: &mut dyn ResultSink,
+    width: u32,
 ) -> Executed {
-    let cargo = crate::cargo_test::doctests(settings);
+    let mut cargo = crate::cargo_test::doctests(settings);
+    cargo.threads = std::num::NonZeroU32::new(width);
     crate::cargo_test::CargoTestRunner::automatic_docs(&cargo).execute(ctx, filter, phase, sink)
 }
 

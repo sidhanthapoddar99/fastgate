@@ -289,7 +289,7 @@ fn private_log(log: &QuestionLog, private: &impl Fn(&str) -> bool) -> bool {
                     || match &question.kernel {
                         Some(Kernel::Path(path) | Kernel::Deleted(path)) => named(path),
                         Some(Kernel::Object(name)) => private(name),
-                        None => false,
+                        Some(Kernel::FileSystem { .. }) | None => false,
                     }
             })
 }

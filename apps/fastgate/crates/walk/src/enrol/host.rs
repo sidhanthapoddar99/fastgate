@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 /// Host answers sampled independently at enrolment.
 #[derive(Default)]
 pub struct HostBefore {
-    pseudo: BTreeMap<(Label, u16), Option<HostPseudo>>,
+    pseudo: BTreeMap<(Label, u32), Option<HostPseudo>>,
     temp: BTreeMap<Label, Option<SharedTemp>>,
     lease_ancestors: BTreeMap<Label, Option<LeaseAncestor>>,
     directory_anchors: BTreeMap<(Label, bool), Option<DirectoryAnchor>>,

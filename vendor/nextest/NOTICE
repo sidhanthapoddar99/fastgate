@@ -40,6 +40,8 @@ Runner adaptation
   configured filters, group lookup and partitions.
 - Use fast-gate's judged failure and timing history to order tests with equal
   configured priority. Keep nextest's test groups and admission rules.
+- Inside a gate, wait for proved capacity after the weighted queue assigns a
+  case. The existing group, timeout and exclusive test rules still apply.
 - Delegate an attempt's launch, pipe capture, timeout and retirement to the
   fast-gate process guard. Apply the absolute deadline before child
   ownership and pass the active lease check to the payload gate.
