@@ -7,8 +7,8 @@ use fastgate_config::project::RunIgnored;
 use fastgate_process::deadline::MonotonicDeadline;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
 use std::io::{self, Write};
+use std::time::{Duration, Instant};
 
 pub(super) const COMMAND: &str = "__fastgate-native-nextest";
 pub(super) const REQUEST: &str = "fork.request.json";
@@ -40,12 +40,39 @@ pub(super) fn read_cases(folder: &Folder, expected: [u8; 32]) -> Option<RustCase
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Wait only for an optional receipt. Without its digest the scheduler's completion cannot
+/// authorize the file, even if its writer finishes after the wait ends.
+pub(super) fn write_cases_before(
+    folder: Folder,
+    until: Instant,
+    build: impl FnOnce() -> Option<RustCaseEvidence> + Send + 'static,
+) -> Option<[u8; 32]> {
+    fastgate_observe::probe::remaining(until).ok()?;
+    let (completed, receive) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("fastgate Rust case receipt".into())
+        .spawn(move || {
+            let digest = build().and_then(|evidence| {
+                fastgate_observe::probe::remaining(until).ok()?;
+                write_cases(&folder, CASES, &evidence).ok()
+            });
+            let _ = completed.send(digest);
+        })
+        .ok()?;
+    receive
+        .recv_timeout(fastgate_observe::probe::remaining(until).ok()?)
+        .ok()
+        .flatten()
+}
+
 struct CaseBytes(Vec<u8>);
 
 impl Write for CaseBytes {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > MAX_RECORD.saturating_sub(self.0.len()) {
-            return Err(io::Error::other("the Rust case receipt exceeded its record limit"));
+            return Err(io::Error::other(
+                "the Rust case receipt exceeded its record limit",
+            ));
         }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -148,4 +175,57 @@ pub(super) fn read_optional<T: serde::de::DeserializeOwned>(
         .read_bounded(name, MAX_RECORD)?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(|why| why.to_string()))
         .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nextest::Observation;
+
+    #[test]
+    fn a_blocked_case_receipt_does_not_block_scheduler_completion() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = Folder::claim(&root.path().join("receipt")).unwrap();
+        let (release, writer) = std::sync::mpsc::channel::<()>();
+        // The simulated writer cannot proceed before this call returns.
+        let digest = write_cases_before(
+            folder,
+            Instant::now() + Duration::from_millis(25),
+            move || {
+                let _ = writer.recv();
+                None
+            },
+        );
+        assert_eq!(digest, None);
+        drop(release);
+    }
+
+    #[test]
+    fn a_replaced_case_receipt_does_not_match_its_completion() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = Folder::claim(&root.path().join("receipt")).unwrap();
+        let mut evidence = RustCaseEvidence {
+            started_unix_ns: 1,
+            producer: Observation {
+                root: root.path().to_owned(),
+                cwd: root.path().to_owned(),
+                questions: Vec::new(),
+                outputs: Vec::new(),
+                projected_openings: Vec::new(),
+                go_startup_probes: Vec::new(),
+                unmarked_groups: 0,
+                recorded_launches: None,
+                payload_order: None,
+                access_without_identity: true,
+            },
+            executables: Vec::new(),
+            cases: Vec::new(),
+        };
+        let digest = write_cases(&folder, CASES, &evidence).unwrap();
+        assert_eq!(read_cases(&folder, digest), Some(evidence.clone()));
+        evidence.started_unix_ns = 2;
+        let replacement = write_cases(&folder, CASES, &evidence).unwrap();
+        assert_eq!(read_cases(&folder, digest), None);
+        assert_eq!(read_cases(&folder, replacement), Some(evidence));
+    }
 }

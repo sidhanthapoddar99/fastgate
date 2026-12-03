@@ -4,8 +4,8 @@ pub(super) mod build;
 pub(crate) mod case_records;
 mod collector;
 pub(super) mod native;
-mod profile;
 mod producer;
+mod profile;
 mod results;
 mod wire;
 
@@ -71,13 +71,32 @@ fn supervised(
         .checked_add(ctx.run.timeout)
         .ok_or_else(|| failed(ctx, "the target deadline overflowed"))?;
     let producer = Producer::create(ctx.scratch, ctx.launcher)?;
-    stage(runner, pass, filter, &producer.folder, deadline, capacity)?;
+    let record_cases = filter.is_none()
+        && !matches!(runner.schedule, Schedule::Around(_))
+        && ctx.launcher.records_rust_cases();
+    stage(
+        runner,
+        pass,
+        filter,
+        &producer.folder,
+        deadline,
+        capacity,
+        record_cases,
+    )?;
     let path = producer
         .folder
         .path()
         .to_str()
         .ok_or_else(|| failed(ctx, "the native runner input path is not UTF-8"))?;
-    let argv = [exe, wire::COMMAND.into(), path.into()];
+    let mut argv = Vec::new();
+    use fastgate_process::process::scope;
+    if record_cases
+        && let Ok(fences) = std::env::var(scope::CTL_FENCE_COPIES_ENV)
+        && !fences.is_empty()
+    {
+        argv.extend(scope::scheduler_prefix(fences));
+    }
+    argv.extend([exe, wire::COMMAND.into(), path.into()]);
     let reply = observe(ctx, &producer.folder, &argv, deadline, sink)?;
     match reply {
         wire::Reply::Unavailable { reason } => Ok(Attempt::Unavailable(reason)),
@@ -115,9 +134,7 @@ fn supervised(
                 first_failure,
                 warning,
                 case_evidence,
-                record_cases: filter.is_none()
-                    && !matches!(runner.schedule, Schedule::Around(_))
-                    && ctx.launcher.records_rust_cases(),
+                record_cases,
             };
             Ok(Attempt::Executed(Box::new(result.finish(
                 runner,
@@ -137,6 +154,7 @@ fn stage(
     folder: &Folder,
     deadline: Instant,
     capacity: Option<Plan>,
+    record_cases: bool,
 ) -> Result<()> {
     let ctx = pass.ctx;
     let mut width = crate::test_width(runner.settings.threads, ctx.width);
@@ -155,10 +173,7 @@ fn stage(
         case_cap: ctx.case_cap().unwrap_or(ctx.run.timeout),
         width: width as usize,
         capacity,
-        case_recording: (filter.is_none()
-            && !matches!(runner.schedule, Schedule::Around(_))
-            && ctx.launcher.records_rust_cases())
-        .then(|| ctx.root.to_owned()),
+        case_recording: record_cases.then(|| ctx.root.to_owned()),
         config_filter: runner.settings.filter.clone(),
         filter: filter.cloned(),
         run_ignored: runner.settings.run_ignored,
@@ -282,10 +297,13 @@ impl Completed {
             .map(|why| Diagnostic::warning(&code::NEXTEST_CONFIG, pass.ctx.launcher.redact(&why)))
             .collect();
         let rust_cases = if self.record_cases && faults.is_empty() {
-            let evidence = self.case_evidence
+            let evidence = self
+                .case_evidence
                 .and_then(|digest| read_case_evidence(pass.ctx, folder, digest, &cases, &report));
             if evidence.is_none() {
-                pass.ctx.launcher.note("Rust case recording withheld incomplete evidence");
+                pass.ctx
+                    .launcher
+                    .note("Rust case recording withheld incomplete evidence");
             }
             evidence
         } else {
@@ -331,7 +349,11 @@ fn read_case_evidence(
         .map(|row| &row.id)
         .collect();
     let mut unique = std::collections::BTreeSet::new();
-    if !evidence.cases.iter().all(|record| unique.insert(&record.id)) {
+    if !evidence
+        .cases
+        .iter()
+        .all(|record| unique.insert(&record.id))
+    {
         return None;
     }
     let executables: std::collections::BTreeSet<_> = evidence

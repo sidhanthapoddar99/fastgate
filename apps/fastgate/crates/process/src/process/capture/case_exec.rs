@@ -25,6 +25,11 @@ impl CaseTrace {
     }
 }
 
+/// An inherited descriptor may be part of an ordinary workload and must not be closed for a trace.
+pub fn has_closed_case_descriptors() -> bool {
+    recorded::verify_closed(None).is_ok()
+}
+
 pub(super) fn spawn(
     work: &Command,
     group: &CaseGroup<'_>,

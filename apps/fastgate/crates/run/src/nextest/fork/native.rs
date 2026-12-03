@@ -8,7 +8,7 @@ use inventory::{Build, Setup, with_setup};
 use super::super::capacity;
 use super::{collector::Collector, producer, results, wire};
 use crate::{contract::CasePriority, folder::Folder};
-use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT};
+use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT, has_closed_case_descriptors};
 use nextest_runner::ReportUuid;
 use nextest_runner::config::core::EvaluatableProfile;
 use nextest_runner::config::elements::{
@@ -53,7 +53,11 @@ pub fn dispatch() -> Option<ExitCode> {
 
 fn launch(path: &Path) -> Result<i32, String> {
     let folder = Folder::open_private(path)?;
-    let request = wire::read(&folder, wire::REQUEST)?;
+    let mut request: wire::Request = wire::read(&folder, wire::REQUEST)?;
+    if request.case_recording.is_some() && !has_closed_case_descriptors() {
+        request.case_recording = None;
+        eprintln!("Rust case recording requires a closed inherited descriptor table");
+    }
     fastgate_process::process::tree::become_subreaper()?;
     let mut reply = match CaseGroups::open() {
         Ok(groups) => prepared(&folder, &request, groups)

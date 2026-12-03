@@ -52,7 +52,7 @@ use std::{
     pin::Pin,
     process::{ExitStatus, Stdio},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     process::Child,
@@ -318,12 +318,12 @@ impl<'a> ExecutorContext<'a> {
             .await
         {
             Ok(run_status) => run_status,
-            Err(error) => InternalExecuteStatus {
+            Err((error, completed_at)) => InternalExecuteStatus {
                 test,
                 slow_after: None,
                 output: ChildExecutionOutput::StartError(error),
                 result: ExecutionResult::ExecFail,
-                stopwatch_end: stopwatch.snapshot(),
+                stopwatch_end: stopwatch.snapshot_at(completed_at.unwrap_or_else(Instant::now)),
             },
         }
     }
@@ -334,7 +334,7 @@ impl<'a> ExecutorContext<'a> {
         stopwatch: &mut StopwatchStart,
         resp_tx: &UnboundedSender<ExecutorEvent<'a>>,
         req_rx: &mut UnboundedReceiver<RunUnitRequest<'a>>,
-    ) -> Result<InternalExecuteStatus<'a>, ChildStartError> {
+    ) -> Result<InternalExecuteStatus<'a>, (ChildStartError, Option<Instant>)> {
         let ctx = self.test_execute_context();
         let mut cmd = test.test_instance.make_command(
             &ctx,
@@ -429,13 +429,14 @@ impl<'a> ExecutorContext<'a> {
         let captured = self
             .managed
             .run_case(
-                test.test_instance.id().to_string(),
+                || test.test_instance.id().to_string(),
                 cmd.into_command(),
                 cap,
                 leak.period,
             )
             .await;
-        let (result, output) = match captured {
+        let completed_at = captured.completed_at;
+        let (result, output) = match captured.outcome {
             Ok(output) => {
                 let leak_result = if output.survivors {
                     LeakTimeoutResult::Fail
@@ -464,9 +465,9 @@ impl<'a> ExecutorContext<'a> {
                 }),
             ),
             Err(error) => {
-                return Err(ChildStartError::Spawn(Arc::new(std::io::Error::other(
-                    format!("{error:?}"),
-                ))));
+                let error =
+                    ChildStartError::Spawn(Arc::new(std::io::Error::other(format!("{error:?}"))));
+                return Err((error, completed_at));
             }
         };
         Ok(InternalExecuteStatus {
@@ -478,7 +479,7 @@ impl<'a> ExecutorContext<'a> {
                 errors: None,
             },
             result,
-            stopwatch_end: stopwatch.snapshot(),
+            stopwatch_end: stopwatch.snapshot_at(completed_at.unwrap_or_else(Instant::now)),
         })
     }
 }

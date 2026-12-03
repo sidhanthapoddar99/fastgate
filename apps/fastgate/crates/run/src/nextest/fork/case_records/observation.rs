@@ -133,6 +133,7 @@ pub enum ObservedKernel {
     Path(#[serde(with = "path")] PathBuf),
     Deleted(#[serde(with = "path")] PathBuf),
     Object(String),
+    FileSystem { magic: u64, flags: u64 },
 }
 
 impl From<&Kernel> for ObservedKernel {
@@ -141,6 +142,10 @@ impl From<&Kernel> for ObservedKernel {
             Kernel::Path(path) => Self::Path(path.clone()),
             Kernel::Deleted(path) => Self::Deleted(path.clone()),
             Kernel::Object(object) => Self::Object(object.clone()),
+            Kernel::FileSystem { magic, flags } => Self::FileSystem {
+                magic: *magic,
+                flags: *flags,
+            },
         }
     }
 }

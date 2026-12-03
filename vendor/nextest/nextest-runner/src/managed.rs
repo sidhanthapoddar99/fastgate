@@ -12,16 +12,30 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-type CaseCapture = dyn Fn(
-        &CaseGroups,
-        &str,
-        Command,
-        Instant,
-        Duration,
-        ByteBudget,
-    ) -> Result<RawOutput, Failed>
-    + Send
-    + Sync;
+type CaseCapture =
+    dyn Fn(&CaseGroups, &str, Command, Instant, Duration, ByteBudget) -> CapturedCase + Send + Sync;
+
+/// A case verdict and the time the guard settled it, before any recording work.
+pub struct CapturedCase {
+    pub outcome: Result<RawOutput, Failed>,
+    pub(crate) completed_at: Option<Instant>,
+}
+
+impl CapturedCase {
+    pub fn guard_finished(outcome: Result<RawOutput, Failed>) -> Self {
+        Self {
+            outcome,
+            completed_at: Some(Instant::now()),
+        }
+    }
+
+    fn ordinary(outcome: Result<RawOutput, Failed>) -> Self {
+        Self {
+            outcome,
+            completed_at: None,
+        }
+    }
+}
 
 /// Shares the capture deadline and output allowance among scheduler tasks.
 #[derive(Clone)]
@@ -75,14 +89,7 @@ impl Managed {
     /// A capture adapter for real cases, after nextest has assembled the final command.
     pub fn with_case_capture(
         mut self,
-        capture: impl Fn(
-            &CaseGroups,
-            &str,
-            Command,
-            Instant,
-            Duration,
-            ByteBudget,
-        ) -> Result<RawOutput, Failed>
+        capture: impl Fn(&CaseGroups, &str, Command, Instant, Duration, ByteBudget) -> CapturedCase
         + Send
         + Sync
         + 'static,
@@ -117,17 +124,21 @@ impl Managed {
         settings_cap: Option<Duration>,
         leak_grace: Option<Duration>,
     ) -> Result<RawOutput, Failed> {
-        self.capture(command, settings_cap, leak_grace, None).await
+        self.capture(command, settings_cap, leak_grace, None)
+            .await
+            .outcome
     }
 
     pub(crate) async fn run_case(
         &self,
-        id: String,
+        id: impl FnOnce() -> String,
         command: Command,
         settings_cap: Option<Duration>,
         leak_grace: Duration,
-    ) -> Result<RawOutput, Failed> {
-        self.capture(command, settings_cap, Some(leak_grace), Some(id)).await
+    ) -> CapturedCase {
+        let id = self.case_capture.as_ref().map(|_| id());
+        self.capture(command, settings_cap, Some(leak_grace), id)
+            .await
     }
 
     async fn capture(
@@ -136,7 +147,7 @@ impl Managed {
         settings_cap: Option<Duration>,
         leak_grace: Option<Duration>,
         id: Option<String>,
-    ) -> Result<RawOutput, Failed> {
+    ) -> CapturedCase {
         let limit = self.case_cap.min(settings_cap.unwrap_or(self.case_cap));
         let deadline = Instant::now()
             .checked_add(limit)
@@ -153,21 +164,27 @@ impl Managed {
             let _claim = active.enter()?;
             let Some(grace) = leak_grace else {
                 // Discovery runs in the guarded target before any test is scheduled.
-                return capture_case(command, deadline, Duration::from_secs(2), bytes);
+                let outcome = capture_case(command, deadline, Duration::from_secs(2), bytes);
+                return Ok(CapturedCase::ordinary(outcome));
             };
             let groups = groups.ok_or_else(|| {
                 Failed::Incomplete("case execution requires a guarded case cgroup".into())
             })?;
-            let result = match (capture, id) {
+            let captured = match (capture, id) {
                 (Some(capture), Some(id)) => capture(&groups, &id, command, deadline, grace, bytes),
-                _ => groups.capture(command, deadline, grace, bytes),
+                _ => CapturedCase::ordinary(groups.capture(command, deadline, grace, bytes)),
             };
-            if matches!(result, Err(Failed::Incomplete(_))) {
+            if matches!(captured.outcome, Err(Failed::Incomplete(_))) {
                 active.refuse();
             }
-            result
+            Ok(captured)
         })
         .await
-        .map_err(|err| Failed::Incomplete(format!("the capture worker stopped: {err}")))?
+        .unwrap_or_else(|err| {
+            Err(Failed::Incomplete(format!(
+                "the capture worker stopped: {err}"
+            )))
+        })
+        .unwrap_or_else(|failure| CapturedCase::ordinary(Err(failure)))
     }
 }

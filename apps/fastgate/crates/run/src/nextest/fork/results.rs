@@ -68,9 +68,8 @@ pub(super) fn run(
         }
         Err(why) => return incomplete(format!("native execution did not settle: {why:?}")),
     };
-    let case_evidence = recording.and_then(|(collector, folder)| {
-        collector.finish(folder, &selected, &evidence.passed, managed.deadline())
-    });
+    let case_evidence = recording
+        .and_then(|(collector, folder)| collector.finish(folder, &selected, &evidence.passed));
     wire::Reply::Completed {
         exit,
         selected,

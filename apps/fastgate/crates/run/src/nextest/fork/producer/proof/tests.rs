@@ -142,3 +142,47 @@ fn a_configured_compiler_cache_refuses_producer_evidence() {
     .unwrap();
     assert!(!crate::builds::seed::direct_compiler_supported(&fixture.root).unwrap());
 }
+
+#[test]
+fn a_nonexclusive_open_cannot_relabel_an_imported_executable() {
+    use fastgate_observe::{Base, Follow, Outcome};
+
+    let fixture = Crate::new();
+    let generation = Generation::claim(&fixture.cargo).unwrap();
+    let roots = generation.open(&fixture.cargo).unwrap();
+    let original = fixture.root.join("old-test");
+    let installed = roots.target().join("test");
+    let call = |order, path: &Path, call, act, flags: &str| Question {
+        order,
+        path: path.to_owned(),
+        call,
+        act,
+        flags: flags.to_owned(),
+        base: Base::Root,
+        follow: Follow::Follow,
+        outcome: Outcome::Ok,
+        pid: 1,
+        kernel: None,
+    };
+    for destination in [installed.clone(), roots.target().join("other/../test")] {
+        for operation in ["linkat", "renameat"] {
+            let mut opened = call(1, &installed, "openat", Act::Open, "O_RDONLY|O_CREAT");
+            opened.kernel = Some(Kernel::Path(installed.clone()));
+            let log = QuestionLog::from_parts(
+                fixture.root.clone(),
+                fixture.root.clone(),
+                vec![
+                    call(0, &original, operation, Act::Change, ""),
+                    call(0, &destination, operation, Act::Change, ""),
+                    opened,
+                    call(2, &installed, "execve", Act::Exec, ""),
+                ],
+                Vec::new(),
+                0,
+            );
+            let made = made_in_trace(&roots, &log);
+            assert!(!made.created.contains(&installed));
+            assert!(!made.executed.contains(&installed));
+        }
+    }
+}

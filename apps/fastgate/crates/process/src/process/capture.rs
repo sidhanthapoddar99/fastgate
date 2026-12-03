@@ -22,7 +22,7 @@ mod launch;
 mod pipe;
 pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
-pub use case_exec::{CaseTrace, dispatch_case};
+pub use case_exec::{CaseTrace, dispatch_case, has_closed_case_descriptors};
 pub use case_group::CaseGroups;
 use launch::Launch;
 pub use launch::{Recorded, Recorder};

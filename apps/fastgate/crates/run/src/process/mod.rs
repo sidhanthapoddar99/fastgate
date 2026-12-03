@@ -149,6 +149,10 @@ impl Launcher {
         if env.contains_key(case_plan) || std::env::var_os(case_plan).is_some() {
             environment.insert(case_plan.into(), String::new());
         }
+        let fence_copies = fastgate_process::process::scope::CTL_FENCE_COPIES_ENV;
+        if env.contains_key(fence_copies) || std::env::var_os(fence_copies).is_some() {
+            environment.insert(fence_copies.into(), String::new());
+        }
         #[cfg(feature = "test-scratch")]
         if std::env::var_os("FG_TEST_RUST_CASE_RECEIPT").is_some() {
             environment.insert("FG_TEST_RUST_CASE_RECEIPT".into(), String::new());

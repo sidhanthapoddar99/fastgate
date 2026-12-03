@@ -142,6 +142,32 @@ fn each_failed_lookup_keeps_its_exact_errno() {
 }
 
 #[test]
+fn descriptor_metadata_changes_keep_the_kernel_name_and_outcome() {
+    let questions = asked(concat!(
+        "1 fchmod(3</p/mode>, 0644) = 0\n",
+        "1 fchown(3</p/owner>, 1000, 1000) = 0\n",
+        "1 fchown32(3</p/group>, 1000, 1001) = 0\n",
+        "1 fsetxattr(3</p/attr>, \"user.name\", \"value\", 5, 0) = 0\n",
+        "1 fremovexattr(3</p/attr>, \"user.missing\") = -1 ENODATA (No data available)\n",
+    ));
+    let expected = [
+        ("fchmod", "/p/mode", Outcome::Ok),
+        ("fchown", "/p/owner", Outcome::Ok),
+        ("fchown32", "/p/group", Outcome::Ok),
+        ("fsetxattr", "/p/attr", Outcome::Ok),
+        ("fremovexattr", "/p/attr", error("ENODATA")),
+    ];
+    assert_eq!(questions.len(), expected.len());
+    for (question, (call, name, outcome)) in questions.iter().zip(expected) {
+        assert_eq!(question.call, call);
+        assert_eq!(question.act, Act::Change);
+        assert_eq!(question.base, Base::Descriptor(PathBuf::from(name)));
+        assert!(question.path.as_os_str().is_empty());
+        assert_eq!(question.outcome, outcome);
+    }
+}
+
+#[test]
 fn fchdir_moves_the_base_of_a_later_relative_call() {
     let questions = asked(concat!(
         "1 openat(AT_FDCWD</p>, \"sub\", O_RDONLY|O_DIRECTORY) = 3</p/sub>\n",

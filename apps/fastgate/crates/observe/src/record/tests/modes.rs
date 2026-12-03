@@ -120,7 +120,13 @@ fn the_narrow_filter_leaves_out_reads_and_keeps_fchdir() {
         "fanotify_init",
         "bpf",
         "ftruncate",
+        "?ftruncate64",
         "fallocate",
+        "fchmod",
+        "fchown",
+        "?fchown32",
+        "fsetxattr",
+        "fremovexattr",
         "ioctl",
     ] {
         assert!(calls.contains(&kept), "{kept} is not traced");

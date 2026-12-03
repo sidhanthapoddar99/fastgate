@@ -37,6 +37,26 @@ function queuedTrial(fixture: Fixture, errorLog: string) {
   ])).then(async result => ({ ...result, err: (await readMarker(errorLog)) ?? result.err }));
 }
 
+test("closing child fence copies preserves parent locks and unrelated descriptors", () => withFixture(async fixture => {
+  const result = await outcome(spawn(fixture, ["bash", "-ec", `
+    source scripts/gate/_queue-fd.sh
+    exec {fence}>>"$1" {other}<"$2"
+    flock -s "$fence"
+    copies=$(fg_queue_fence_copies "$BASHPID" "$fence")
+    (
+      ! fg_queue_close_fence_copies "$fence:0:0"
+      [[ -L /proc/$BASHPID/fd/$fence ]]
+      fg_queue_close_fence_copies "$copies"
+      [[ ! -L /proc/$BASHPID/fd/$fence ]]
+      [[ -L /proc/$BASHPID/fd/$other ]]
+      ! flock -xn "$1" true
+    )
+    [[ -L /proc/$BASHPID/fd/$fence ]]
+    ! flock -xn "$1" true
+  `, "fixture", fixture.fullLock, "/dev/null"]));
+  expect(result.code, result.err).toBe(0);
+}));
+
 async function waitForQueuedLock(fixture: Fixture, lock: string, errorLog: string, job: ReturnType<typeof queuedTrial>) {
   const waiting = async () => (await readMarker(errorLog))?.split("\n").some(
     line => line.includes("gate queue: waiting for ") && line.endsWith(`(${lock})`),

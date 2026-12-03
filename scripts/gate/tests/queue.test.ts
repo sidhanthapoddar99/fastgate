@@ -321,20 +321,32 @@ test("CTL's native handoff leaves the checkout lock for the verified pin", async
       fake_pin() {
         if [[ $2 == --help ]]; then echo --max-threads --max-memory; return; fi
         [[ $* == *"--max-threads 4 --max-memory 8192MiB --all" ]]
+        [[ -n $FG_CTL_FENCE_COPIES ]] || return 1
+        (
+          fg_queue_close_fence_copies "$FG_CTL_FENCE_COPIES" || exit 1
+          [[ ! -L /proc/$BASHPID/fd/$mode_fd && ! -L /proc/$BASHPID/fd/$FG_QUEUE_HEAVY_FD &&
+            ! -L /proc/$BASHPID/fd/$GATE_LOCK_FD ]] || exit 1
+          ! flock -nx "$fence_root/mode.lock" true
+        ) || return 1
         flock -n -x "$FG_LOCK_FIXTURE" -c true
       }
       source scripts/gate/_queue-native.sh
       fg_queue_open_state() { :; }
       fg_queue_has_active() { :; }
-      fg_queue_admission_take() { :; }
+      fg_queue_admission_take() { exec {mode_fd}>"$fence_root/mode.lock"; flock -s "$mode_fd"; }
       fg_queue_active_pin() { FG_QUEUE_BINARY=fake_pin FG_QUEUE_PROFILE_WIDTH=4 FG_QUEUE_PROFILE_MEMORY=8192; }
       gate_checkout_busy_take() { exec {checkout_fd}>"$FG_LOCK_FIXTURE"; flock -s "$checkout_fd"; }
-      fg_queue_legacy_fence() { :; }
+      fg_queue_legacy_fence() {
+        exec {FG_QUEUE_HEAVY_FD}>"$fence_root/heavy.lock" {GATE_LOCK_FD}>"$fence_root/gate.lock"
+        flock -s "$FG_QUEUE_HEAVY_FD"
+        flock -s "$GATE_LOCK_FD"
+      }
       fg_queue_refuse_outer_lock() { :; }
       test_allowed_cores() { echo 0-3; }
       test_core_count() { echo 4; }
       fg_gate_go_fixture() { "$@"; }
       CTL_ROOT=$PWD
+      fence_root=$1
       fg_gate_native_ladder --all
     `, [scratch]);
     expect(result.code, result.stderr).toBe(0);

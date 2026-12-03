@@ -86,7 +86,7 @@ pub(super) fn wait_for_helper(
 }
 
 pub(super) fn placed_outputs(gate: &mut UnixStream) -> io::Result<(OwnedFd, OwnedFd)> {
-    verify_closed(gate.as_raw_fd())?;
+    verify_closed(Some(gate.as_raw_fd()))?;
     // The tracer has detached by the time the helper reaches this gate. Placing the
     // helper's PID afterwards leaves the tracer outside the case's own cgroup.
     gate.write_all(&std::process::id().to_ne_bytes())?;
@@ -97,7 +97,7 @@ pub(super) fn placed_outputs(gate: &mut UnixStream) -> io::Result<(OwnedFd, Owne
     Ok((stdout, stderr))
 }
 
-fn verify_closed(gate: i32) -> io::Result<()> {
+pub(super) fn verify_closed(gate: Option<i32>) -> io::Result<()> {
     let entries = Dir::new(File::open("/proc/self/fd")?)?;
     let scanning = entries.fd()?.as_raw_fd();
     for entry in entries {
@@ -109,7 +109,7 @@ fn verify_closed(gate: i32) -> io::Result<()> {
         let fd = std::str::from_utf8(name)
             .ok()
             .and_then(|name| name.parse::<i32>().ok());
-        if !fd.is_some_and(|fd| fd == gate || fd == scanning) {
+        if !fd.is_some_and(|fd| Some(fd) == gate || fd == scanning) {
             return Err(io::Error::other(
                 "the recorded case inherited an open descriptor",
             ));

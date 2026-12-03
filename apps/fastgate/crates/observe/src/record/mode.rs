@@ -30,6 +30,8 @@ const WRITE_SYSCALLS: &str = concat!(
 /// makes a run unkeyable. It leaves out `read`, the `pread` and `readv` families, `mmap`,
 /// `fstat`, `sendfile`, `splice` and `copy_file_range`: they act only on a descriptor, and a
 /// closed launch's tree holds no descriptor that it did not open with a call this filter keeps.
+/// Descriptor calls that change metadata stay too. A peer may observe new permissions,
+/// ownership or attributes even when no process opened the file for writing.
 /// `fchdir` is listed by name because strace's `%file` and `%process` classes leave it out.
 /// `ioctl` stays so a clone of another file's extents is seen.
 const NARROW_SYSCALLS: &str = concat!(
@@ -37,7 +39,8 @@ const NARROW_SYSCALLS: &str = concat!(
     "mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
     "io_uring_setup,io_uring_enter,io_uring_register,io_setup,io_submit,",
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,",
-    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ftruncate,fallocate,ioctl,",
+    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ioctl,",
+    "ftruncate,?ftruncate64,fallocate,fchmod,fchown,?fchown32,fsetxattr,fremovexattr,",
     "umask,personality,capget,capset,getrlimit,setrlimit,prlimit64,rt_sigaction,rt_sigprocmask,",
     "?arch_prctl,?fstat,?fstat64,?fstatfs,?fstatfs64,?landlock_restrict_self"
 );

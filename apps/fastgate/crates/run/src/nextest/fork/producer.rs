@@ -25,7 +25,8 @@ const READY: &str = "inventory.json";
 struct Claim {
     generation: Generation,
     run_id: String,
-    cargo: PathBuf,
+    toolchain: cargo::Toolchain,
+    workspace: PathBuf,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,18 +71,28 @@ pub(super) fn record(
     let scratch = folder.claim_child("rust-producer")?;
     let generation = Generation::claim(&scratch)?;
     let roots = generation.open(&scratch)?;
+    let toolchain = cargo::Toolchain::select(cwd, until)?;
+    let request: wire::Request = wire::read(folder, wire::REQUEST)?;
+    let workspace = request
+        .cargo
+        .producer_workspace(toolchain.cargo(), cwd, until)?;
+    if !workspace.starts_with(root.canonicalize().map_err(|why| why.to_string())?) {
+        return Err("the Rust producer workspace is outside the checkout".into());
+    }
     let claim = Claim {
         generation,
         run_id: run_id.to_string(),
-        cargo: cargo::executable(cwd, until)?,
+        toolchain,
+        workspace,
     };
     wire::write(&scratch, CLAIM, &claim)?;
-    let start = launch(folder, &scratch, root, cwd, &claim.cargo, until)?;
+    let start = launch(folder, &scratch, root, cwd, &claim, until)?;
     let prepared: Prepared = wire::read(&scratch, READY)?;
-    let executables = validate(&roots, &prepared, start.questions.as_ref());
+    let observed = start.questions.filter(|log| claim.toolchain.observed(log));
+    let executables = validate(&roots, &prepared, observed.as_ref());
     let questions = match executables.is_empty() {
         true => None,
-        false => start.questions,
+        false => observed,
     };
     Ok(Product {
         prepared,
@@ -102,7 +113,7 @@ fn launch(
     scratch: &Folder,
     root: &Path,
     cwd: &Path,
-    program: &Path,
+    claim: &Claim,
     until: Instant,
 ) -> Result<RecordedStart, String> {
     let exe = std::env::current_exe().map_err(|why| why.to_string())?;
@@ -115,7 +126,12 @@ fn launch(
         .canonicalize()
         .map_err(|why| why.to_string())?;
     let session = Session::in_lease_tree(|_| Ok(())).map_err(|why| format!("{why:?}"))?;
-    let cargo = cargo::bookkeeping(&cwd, program);
+    let cargo = cargo::bookkeeping(&cwd, claim.toolchain.cargo()).map(|bookkeeping| {
+        bookkeeping.with_filesystem_paths(
+            Some(&claim.workspace),
+            &[scratch.join("cargo-target"), scratch.join("cargo-build")],
+        )
+    });
     let mut trace = None;
     let mut unix_ns = 0;
     let mut recorder = |closed| {
@@ -188,8 +204,8 @@ pub(super) fn dispatch(path: &Path) -> Result<i32, String> {
             "Rust producer evidence requires Cargo's own compiler without a wrapper".into(),
         );
     }
-    if claim.cargo != cargo::executable(&cwd, until)? {
-        return Err("the selected Cargo executable changed before production".into());
+    if claim.toolchain != cargo::Toolchain::select(&cwd, until)? {
+        return Err("the selected Cargo and rustc pair changed before production".into());
     }
     let run_id = claim
         .run_id
@@ -197,13 +213,17 @@ pub(super) fn dispatch(path: &Path) -> Result<i32, String> {
         .map_err(|why| format!("invalid Rust run ID: {why}"))?;
     let read = |bytes: Vec<u8>| String::from_utf8(bytes).map_err(|why| why.to_string());
     let metadata = read(request.cargo.producer_metadata(
-        &claim.cargo,
+        claim.toolchain.cargo(),
         roots.target(),
         roots.build(),
         until,
     )?)?;
+    let reported: Workspace = serde_json::from_str(&metadata).map_err(|why| why.to_string())?;
+    if reported.workspace_root != claim.workspace {
+        return Err("recorded Cargo metadata disagrees with the workspace lockfile proof".into());
+    }
     let messages = read(request.cargo.producer_binaries(
-        &claim.cargo,
+        claim.toolchain.cargo(),
         roots.target(),
         roots.build(),
         until,
@@ -233,6 +253,11 @@ pub(super) fn dispatch(path: &Path) -> Result<i32, String> {
         },
     )?;
     Ok(0)
+}
+
+#[derive(Deserialize)]
+struct Workspace {
+    workspace_root: PathBuf,
 }
 
 fn snapshot(
