@@ -1,6 +1,7 @@
 //! End-to-end reuse against the pass store and live filesystem.
 
 mod compaction;
+mod devices;
 mod fixture;
 mod measurement;
 mod permissions;

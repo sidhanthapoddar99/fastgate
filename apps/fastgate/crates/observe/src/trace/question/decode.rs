@@ -126,6 +126,12 @@ impl Call<'_> {
                     .insert(Unkeyable::UnsupportedOperation(NAMELESS_EXEC.into()));
                 return Some(None);
             }
+            Start::Pathless if self.name == "faccessat2" => {
+                trace.faults.insert(Unkeyable::UnsupportedOperation(
+                    "an access probe of an unnamed descriptor".into(),
+                ));
+                return Some(None);
+            }
             Start::Pathless => return Some(None),
         };
         let flags = self.flags(asks)?;
@@ -176,6 +182,20 @@ impl Call<'_> {
         if self.name == "ioctl" {
             return self.args.get(1).map(|request| (*request).to_owned());
         }
+        if matches!(self.name, "access" | "faccessat" | "faccessat2") {
+            let mode = self.args.get(asks.path? + 1)?;
+            return match self.name {
+                "faccessat2" => {
+                    let flags = self.args.get(3)?;
+                    Some(if *flags == "0" {
+                        (*mode).to_owned()
+                    } else {
+                        format!("{mode}|{flags}")
+                    })
+                }
+                _ => Some((*mode).to_owned()),
+            };
+        }
         let Some(index) = asks.flags else {
             return Some(String::new());
         };
@@ -217,7 +237,13 @@ pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option
     }
     match procfs::map(trace, &mut question) {
         Mapped::Kept => {}
-        Mapped::Nothing => return Some(None),
+        Mapped::Nothing => {
+            if question.act == Act::Open {
+                super::launch::startup_boundary(trace, question.pid);
+            }
+            return Some(None);
+        }
+
         Mapped::Refused(why) => {
             trace
                 .faults

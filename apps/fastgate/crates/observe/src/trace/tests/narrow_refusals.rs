@@ -409,3 +409,52 @@ fn audit_and_ordinary_readings_keep_their_rules() {
     let connect = "1 bind(3<UNIX:[1]>, {sa_family=AF_UNIX, sun_path=\"/p/s\"}, 5) = 0\n1 connect(4<UNIX:[2]>, {sa_family=AF_UNIX, sun_path=\"/p/s\"}, 5) = 0\n";
     assert!(audit(connect).faults.contains(&Unkeyable::Network));
 }
+
+const GO_BOOT_READS: &str = concat!(
+    "1 openat(AT_FDCWD</p>, \"/sys/kernel/mm/transparent_hugepage/hpage_pmd_size\", O_RDONLY) = 3</sys/kernel/mm/transparent_hugepage/hpage_pmd_size>\n",
+    "1 openat(AT_FDCWD</p>, \"/proc/self/cgroup\", O_RDONLY|O_CLOEXEC) = 3</proc/1/cgroup>\n",
+    "1 openat(AT_FDCWD</p>, \"/proc/self/mountinfo\", O_RDONLY|O_CLOEXEC) = 3</proc/1/mountinfo>\n",
+    "1 openat(AT_FDCWD</p>, \"/sys/fs/cgroup/unit/worker/cpu.max\", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)\n",
+);
+
+#[test]
+fn the_first_go_cpu_probe_names_the_measured_cgroup() {
+    let mut questions = log(GO_BOOT_READS);
+    questions.bind_recorded_launch(Path::new("/unit/worker"), [1; 32], None);
+    assert_eq!(questions.go_startup_probes(), [(0, 3)]);
+    assert!(
+        questions
+            .questions()
+            .iter()
+            .any(|q| q.path == Path::new("/proc/self/mountinfo"))
+    );
+}
+
+#[test]
+fn an_open_before_the_go_probe_stops_startup_recognition() {
+    let open = "1 openat(AT_FDCWD</p>, \"config\", O_RDONLY) = 3</p/config>\n";
+    for fixture in [
+        format!("{open}{GO_BOOT_READS}"),
+        GO_BOOT_READS.replace("/unit/worker", "/unit/other"),
+    ] {
+        let mut questions = log(&fixture);
+        questions.bind_recorded_launch(Path::new("/unit/worker"), [1; 32], None);
+        assert!(questions.go_startup_probes().is_empty());
+    }
+}
+
+#[test]
+fn a_later_mountinfo_read_cannot_join_the_go_probe() {
+    let repeated = "1 openat(AT_FDCWD</p>, \"/proc/self/mountinfo\", O_RDONLY|O_CLOEXEC) = 3</proc/1/mountinfo>\n";
+    let mut questions = log(&format!("{GO_BOOT_READS}{repeated}"));
+    questions.bind_recorded_launch(Path::new("/unit/worker"), [1; 32], None);
+    assert_eq!(questions.go_startup_probes(), [(0, 3)]);
+    assert_eq!(
+        questions
+            .questions()
+            .iter()
+            .filter(|q| q.path == Path::new("/proc/self/mountinfo"))
+            .count(),
+        2
+    );
+}

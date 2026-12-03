@@ -4,6 +4,7 @@
 mod cwd;
 mod decode;
 mod launch;
+pub(super) use launch::startup_boundary;
 mod output;
 mod procfs;
 mod rules;
@@ -29,6 +30,7 @@ pub struct QuestionLog {
     questions: Vec<Question>,
     outputs: Vec<Question>,
     projected_openings: Vec<Question>,
+    go_startup_probes: Vec<(u64, u64)>,
     unmarked_groups: usize,
     recorded_launches: Option<Vec<[u8; 32]>>,
     launch_events: Vec<launch::Event>,
@@ -51,6 +53,7 @@ impl QuestionLog {
             questions,
             outputs,
             projected_openings: Vec::new(),
+            go_startup_probes: Vec::new(),
             unmarked_groups,
             recorded_launches: None,
             launch_events: Vec::new(),
@@ -87,6 +90,12 @@ impl QuestionLog {
         &self.projected_openings
     }
 
+    /// Successful exec and mountinfo open orders from matching Go CPU startup sequences.
+    /// The walker must still prove the executable uses the matching Go runtime.
+    pub fn go_startup_probes(&self) -> &[(u64, u64)] {
+        &self.go_startup_probes
+    }
+
     /// How many fanotify groups the tree made. A group reports nothing until it is marked, and a
     /// mark refuses the log, so each of these stayed silent.
     pub fn unmarked_groups(&self) -> usize {
@@ -105,9 +114,11 @@ impl QuestionLog {
         mut self,
         launches: Option<Vec<[u8; 32]>>,
         projected_openings: Vec<Question>,
+        go_startup_probes: Vec<(u64, u64)>,
     ) -> Self {
         self.recorded_launches = launches;
         self.projected_openings = projected_openings;
+        self.go_startup_probes = go_startup_probes;
         self
     }
 }
@@ -131,8 +142,8 @@ pub struct Question {
     pub path: PathBuf,
     /// Whether the kernel follows a link in the last component.
     pub follow: Follow,
-    /// The call's flags as strace printed them, joined by `|`: the open flags of an open, the
-    /// `AT_` flags of a call that takes them, or empty.
+    /// The call's flags as strace printed them, joined by `|`: open flags, an access mask and
+    /// its lookup flags, the `AT_` flags of other calls, or empty.
     pub flags: String,
     pub outcome: Outcome,
     /// strace's name for the descriptor a successful open returned. `None` for a call that
@@ -145,6 +156,41 @@ impl Question {
     pub fn flag(&self, name: &str) -> bool {
         self.flags.split('|').any(|flag| flag == name)
     }
+
+    /// Whether this is one of Linux's access probes.
+    pub fn is_access(&self) -> bool {
+        self.act == Act::Stat && matches!(self.call, "access" | "faccessat" | "faccessat2")
+    }
+
+    /// Decodes the permission mask of an access call whose kernel lookup flags we can replay.
+    pub fn access_request(&self) -> Option<AccessRequest> {
+        if !self.is_access() {
+            return None;
+        }
+        let mut mode = 0;
+        let mut exists = false;
+        for flag in self.flags.split('|') {
+            match flag {
+                "F_OK" | "0" => exists = true,
+                "X_OK" => mode |= fastgate_tree::AccessMode::EXECUTE.bits(),
+                "W_OK" => mode |= fastgate_tree::AccessMode::WRITE.bits(),
+                "R_OK" => mode |= fastgate_tree::AccessMode::READ.bits(),
+                "AT_EACCESS" | "AT_SYMLINK_NOFOLLOW" if self.call == "faccessat2" => {}
+                _ => return None,
+            }
+        }
+        match (exists, fastgate_tree::AccessMode::from_bits(mode)) {
+            (true, None) => Some(AccessRequest::Exists),
+            (false, Some(mode)) => Some(AccessRequest::Permission(mode)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessRequest {
+    Exists,
+    Permission(fastgate_tree::AccessMode),
 }
 
 /// What a call did with the object its path names.
@@ -350,6 +396,7 @@ impl Asked {
             questions: self.questions,
             outputs: self.outputs,
             projected_openings: Vec::new(),
+            go_startup_probes: Vec::new(),
             unmarked_groups: self.groups,
             recorded_launches: None,
             launch_events: self.launch_events,
@@ -400,9 +447,9 @@ impl Parsed {
         if let Some(why) = self.faults.into_iter().next() {
             return Err(why);
         }
-        self.questions
-            .map(Asked::finish)
-            .ok_or(Unkeyable::IncompleteTrace)
+        let log = self.questions.ok_or(Unkeyable::IncompleteTrace)?.finish();
+        launch::unmeasurable_access_context(&log.launch_events, &log.questions)?;
+        Ok(log)
     }
 
     /// The finished log of a narrow trace, whatever its faults, for a recorder that keeps them

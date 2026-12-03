@@ -42,5 +42,5 @@ pub use pseudo::{HostPseudo, host_pseudo};
 pub use read::{GuardedRead, Lease, LeaseProof, NoLease};
 pub use refused::Refused;
 pub use resolve::{End, LastLink, Resolution, Step};
-pub use root::{FileSystem, Root};
+pub use root::{FileSystem, KernelDevice, Root};
 pub use stamp::{Coarse, Kind, Moment, STAMP_LEN, Stamp};

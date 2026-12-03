@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_tree::AccessMode;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -73,4 +74,32 @@ fn available<T>(result: std::io::Result<T>) -> bool {
             false
         }
     }
+}
+
+#[test]
+fn access_x_ok_misses_after_execute_permission_is_removed() {
+    let fixture = Fixture::new();
+    fixture.tree.write("script", b"#!/bin/sh\nexit 0\n");
+    let script = fixture.tree.root.join("script");
+    let mode = |bits| {
+        fs::set_permissions(&script, Permissions::from_mode(bits)).unwrap();
+        fixture.tree.settled(Path::new("script"));
+    };
+    mode(0o700);
+    let facts = Facts::new();
+    let units = [unit("access X_OK", &facts), unit("access F_OK", &facts)];
+    for (unit, ask) in units
+        .iter()
+        .zip([Ask::access(AccessMode::EXECUTE), Ask::EXISTS])
+    {
+        let shape = shape([("script".into(), ask)]);
+        fixture.publish(&shape, fixture.record(&shape, unit, portable()));
+    }
+    for result in &fixture.validate(&units).units {
+        claim(result);
+    }
+    mode(0o600);
+    let batch = fixture.validate(&units);
+    assert!(matches!(batch.units[0], Lookup::Miss(_)));
+    claim(&batch.units[1]);
 }

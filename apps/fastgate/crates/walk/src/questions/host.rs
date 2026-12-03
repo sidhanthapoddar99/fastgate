@@ -3,7 +3,7 @@
 use super::{Walker, errno_name, kernel_name};
 use crate::Refusal;
 use fastgate_answer::{LastLink, Refused, host_pseudo};
-use fastgate_observe::{Act, Kernel, Question};
+use fastgate_observe::{AccessRequest, Act, Kernel, Question};
 use fastgate_tree::{Ask, Kind};
 use std::path::Path;
 
@@ -58,6 +58,9 @@ impl Walker<'_, '_> {
 }
 
 fn ask(question: &Question) -> Option<Ask> {
+    if question.access_request() == Some(AccessRequest::Exists) {
+        return Some(Ask::EXISTS);
+    }
     match question.act {
         Act::Open if question.flags.split('|').all(read_flag) => Some(if question.flag("O_PATH") {
             Ask::STAT

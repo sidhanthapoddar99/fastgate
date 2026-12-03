@@ -21,7 +21,7 @@ pub enum Error {
     /// A root is not one of the known classes, or its tool, lane or step count is invalid.
     BadRoot,
     /// Ask bits that are empty or hold a bit this format does not know.
-    BadAsk(u8),
+    BadAsk(u16),
     /// Two names, roots, labels, rows, fields or units that must differ are equal.
     Duplicate(&'static str),
     /// Names, roots, labels or rows that are not in their one order.

@@ -36,25 +36,32 @@ impl Snapshot {
         })
     }
 
-    pub(super) fn verify_recorded(&self) -> io::Result<()> {
+    pub(super) fn verify_recorded(&self) -> io::Result<(u32, u32)> {
         self.require("NoNewPrivs", "1")?;
         self.require("Seccomp", "2")?;
         self.require("Seccomp_filters", "1")?;
         for name in ["CapPrm", "CapEff", "CapAmb"] {
             self.require(name, "0000000000000000")?;
         }
-        for name in ["Uid", "Gid"] {
-            let values: Vec<_> = self.field(name)?.split_ascii_whitespace().collect();
-            if values.len() != 4 || values.iter().any(|&value| value != values[0]) {
-                return Err(invalid(
-                    "the traced helper's numeric credentials can change on exec",
-                ));
-            }
-        }
         for name in ["Umask", "Groups", "CapInh", "CapBnd", "SigBlk", "SigIgn"] {
             self.field(name)?;
         }
-        Ok(())
+        Ok((self.equal_ids("Uid")?, self.equal_ids("Gid")?))
+    }
+
+    fn equal_ids(&self, name: &str) -> io::Result<u32> {
+        let values: Vec<_> = self.field(name)?.split_ascii_whitespace().collect();
+        let [first, rest @ ..] = values.as_slice() else {
+            return Err(invalid("the traced helper has no numeric credentials"));
+        };
+        if rest.len() != 3 || rest.iter().any(|value| value != first) {
+            return Err(invalid(
+                "the traced helper's numeric credentials can change on exec",
+            ));
+        }
+        first
+            .parse()
+            .map_err(|_| invalid("the traced helper's numeric credentials are invalid"))
     }
 
     pub(super) fn verify_unfiltered(&self) -> io::Result<()> {

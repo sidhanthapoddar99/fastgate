@@ -1,6 +1,8 @@
 //! Projects only proc queries covered by the separately verified recorded launcher.
 
-use super::{Act, Kernel, Question, QuestionLog, plain, target};
+mod go_startup;
+
+use super::{AccessRequest, Act, Kernel, Question, QuestionLog, plain, target};
 use crate::{
     Unkeyable,
     trace::{Parsed, writes},
@@ -18,12 +20,40 @@ pub(super) struct Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EventKind {
     Change,
+    AccessContext(AccessChange),
     TimerSlack(u64),
     ProcMetadata,
     Dumpability,
+    StartupBoundary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccessChange {
+    User(u32),
+    Group(u32),
+    Other,
+}
+
+impl AccessChange {
+    fn preserves(self, identity: Option<(u32, u32)>) -> bool {
+        identity.is_some_and(|(user, group)| match self {
+            Self::User(requested) => user == requested,
+            Self::Group(requested) => group == requested,
+            Self::Other => false,
+        })
+    }
 }
 
 impl QuestionLog {
+    /// Confirms that any credential setter preceding an access probe leaves the measured launch
+    /// credentials intact. The caller supplies the sampled equal real, effective, saved and
+    /// filesystem IDs, or no identity if it could not obtain that evidence.
+    pub fn verify_access_context(&self, identity: Option<(u32, u32)>) -> Result<(), Unkeyable> {
+        verify_access_context(&self.launch_events, &self.questions, |change| {
+            change.preserves(identity)
+        })
+    }
+
     /// Attaches a recorded launch sample and projects supported reads of its launch attributes
     /// and resource budget. The caller must have measured the stopped producer itself. A cgroup
     /// path is the absolute membership name in the verified unified cgroup mount.
@@ -59,6 +89,7 @@ impl QuestionLog {
         if metadata_unproved {
             return;
         }
+        self.go_startup_probes = go_startup::probes(self, &scope);
         self.questions.retain(|question| {
             let path = target(question);
             if helper == Some(question.pid)
@@ -107,8 +138,10 @@ impl QuestionLog {
         // procfs generates bytes when the descriptor is read, which can be after its
         // open and after a later mutation. A narrow log has no read events.
         self.launch_events.iter().all(|event| {
-            !matches!(event.kind, EventKind::Change | EventKind::Dumpability)
-                || bootstrap.is_some_and(|range| inside(*event, range))
+            !matches!(
+                event.kind,
+                EventKind::Change | EventKind::AccessContext(_) | EventKind::Dumpability
+            ) || bootstrap.is_some_and(|range| inside(*event, range))
         })
     }
 
@@ -127,6 +160,16 @@ impl QuestionLog {
             field,
             fastgate_tree::Value::List(launches.iter().map(|digest| digest.to_vec()).collect()),
         )
+    }
+}
+
+pub(in crate::trace) fn startup_boundary(trace: &mut Parsed, pid: u32) {
+    if let Some(asked) = trace.questions.as_mut() {
+        asked.launch_events.push(Event {
+            pid,
+            order: trace.at as u64,
+            kind: EventKind::StartupBoundary,
+        });
     }
 }
 
@@ -164,6 +207,9 @@ fn resource(question: &Question, path: &Path, scope: &Path) -> bool {
 }
 
 fn resource_access(question: &Question, path: &Path) -> bool {
+    if question.is_access() && question.access_request() != Some(AccessRequest::Exists) {
+        return false;
+    }
     match question.act {
         Act::Open if question.outcome.is_ok() => {
             matches!(&question.kernel, Some(Kernel::Path(resolved)) if resolved == path)
@@ -175,7 +221,9 @@ fn resource_access(question: &Question, path: &Path) -> bool {
 }
 
 fn own_cgroup(question: &Question, path: &Path) -> bool {
-    path == Path::new("/proc/self/cgroup") && question.outcome.is_ok()
+    path == Path::new("/proc/self/cgroup")
+        && question.outcome.is_ok()
+        && (!question.is_access() || question.access_request() == Some(AccessRequest::Exists))
 }
 
 fn attribute(question: &Question, path: &Path) -> bool {
@@ -213,13 +261,15 @@ pub(super) fn attribute_call(
         ));
         return true;
     }
-    let states = matches!(name, "umask" | "setrlimit" | "capset")
-        || name.starts_with("set") && credential_call(name)
-        || option_changed(name, args);
+    let access_context = access_context_changed(name, args);
+    let states =
+        access_context || matches!(name, "umask" | "setrlimit") || option_changed(name, args);
     let kind = if name == "prctl" && args.first() == Some(&"PR_GET_TIMERSLACK") {
         result.parse().ok().map(EventKind::TimerSlack)
     } else if name == "prctl" && args.first() == Some(&"PR_SET_DUMPABLE") {
         Some(EventKind::Dumpability)
+    } else if access_context && !result.starts_with("-1 ") {
+        Some(EventKind::AccessContext(access_change(name, args)))
     } else {
         states.then_some(EventKind::Change)
     };
@@ -245,6 +295,57 @@ pub(super) fn attribute_call(
                     | "rt_sigprocmask"
                     | "arch_prctl"
             ))
+}
+
+pub(super) fn unmeasurable_access_context(
+    events: &[Event],
+    questions: &[Question],
+) -> Result<(), Unkeyable> {
+    verify_access_context(events, questions, |change| change != AccessChange::Other)
+}
+
+fn verify_access_context(
+    events: &[Event],
+    questions: &[Question],
+    allowed: impl Fn(AccessChange) -> bool,
+) -> Result<(), Unkeyable> {
+    let last_probe = questions.iter().rev().find(|question| question.is_access());
+    if last_probe.is_some_and(|probe| {
+        events.iter().any(|event| {
+            event.order < probe.order
+                && matches!(event.kind, EventKind::AccessContext(change) if !allowed(change))
+        })
+    }) {
+        return Err(Unkeyable::UnsupportedOperation(
+            "an access probe under a changed security context".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn access_change(name: &str, args: &[&str]) -> AccessChange {
+    let number = args.first().and_then(|number| number.parse::<u32>().ok());
+    match (name.trim_end_matches("32"), number) {
+        ("setuid", Some(id)) => AccessChange::User(id),
+        ("setgid", Some(id)) => AccessChange::Group(id),
+        _ => AccessChange::Other,
+    }
+}
+
+fn access_context_changed(name: &str, args: &[&str]) -> bool {
+    matches!(name, "capset" | "landlock_restrict_self")
+        || name.starts_with("set") && credential_call(name)
+        || name == "prctl"
+            && matches!(
+                args.first(),
+                Some(
+                    &"PR_SET_SECCOMP"
+                        | &"PR_SET_SECUREBITS"
+                        | &"PR_SET_KEEPCAPS"
+                        | &"PR_CAPBSET_DROP"
+                        | &"PR_CAP_AMBIENT"
+                )
+            )
 }
 
 pub(super) fn proc_metadata(trace: &mut Parsed, pid: u32) {

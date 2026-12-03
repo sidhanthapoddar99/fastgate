@@ -2,7 +2,7 @@
 
 use crate::live::{Ending, Live};
 
-use crate::{Refusal, Seen, Walked};
+use crate::{Refusal, Seen, Walked, walked::Present};
 use fastgate_answer::{Coarse, Kind, LastLink, Lease, Memo, Moment, Stamp};
 use fastgate_tree::{Answer, Ask, Digest, Label, LabelId, Lane};
 use std::collections::BTreeMap;
@@ -122,7 +122,12 @@ impl Check<'_> {
             missing => return self.missing(&path, missing),
         };
         let stamp = present.stamp();
-        let content = if stamp.kind() == Kind::File {
+        let permission_probe = ask.accesses().next().is_some();
+        if permission_probe && (!self.settled(label, stamp) || !self.access(&path, ask, present)?) {
+            return Ok(None);
+        }
+        let content_asked = ask.intersects(Ask::STAT | Ask::READ | Ask::EXEC);
+        let content = if stamp.kind() == Kind::File && content_asked {
             let Some(content) = self.file(&path, label, stamp, ask)? else {
                 return Ok(None);
             };
@@ -133,6 +138,16 @@ impl Check<'_> {
             return Ok(None);
         };
         Ok(Some(crate::walked::answer::present(present, ask, content)))
+    }
+
+    fn access(&mut self, path: &Path, ask: Ask, present: &Present) -> Result<bool, Refusal> {
+        let trail = self.live.resolve(path, LastLink::Stop)?;
+        let Ending::Found { spot, stamp } = trail.end else {
+            return Ok(false);
+        };
+        Ok(spot.path == path
+            && &stamp == present.stamp()
+            && &self.live.access(&spot, &stamp, ask)? == present.access())
     }
 
     fn missing(&self, path: &Path, seen: &Seen) -> Result<Option<Answer>, Refusal> {
