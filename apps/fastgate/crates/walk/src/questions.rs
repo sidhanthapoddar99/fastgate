@@ -8,6 +8,7 @@
 //! through is entered, except the checkout and the
 //! folders above it, which say where the checkout is and not what the run asked.
 
+mod access;
 mod changes;
 mod exec;
 mod host;
@@ -31,6 +32,7 @@ pub(crate) struct Walker<'w, 'r> {
     collect: &'w mut Collect<'r>,
     changes: Changes,
     certified: Certified,
+    go_cpu: exec::GoCpuProbes,
 }
 
 /// Walks every call of `log` and the folders of the run's outputs.
@@ -53,10 +55,13 @@ pub(crate) fn walk(
         collect,
         changes,
         certified,
+        go_cpu: exec::GoCpuProbes::of(log),
     };
     let questions = log.questions();
     for (index, question) in questions.iter().enumerate() {
-        walker.question(question, changes::role(questions, index))?;
+        if !walker.go_cpu.is_resource_open(question.order) {
+            walker.question(question, changes::role(questions, index))?;
+        }
     }
     for output in log.outputs() {
         walker.folder_of(output)?;
@@ -75,6 +80,7 @@ pub(crate) fn input(
         collect,
         changes: Changes::default(),
         certified: Certified::default(),
+        go_cpu: exec::GoCpuProbes::default(),
     };
     let trail = walker.live.resolve(path, LastLink::Follow)?;
     walker.steps(&trail)?;
@@ -151,19 +157,17 @@ impl Walker<'_, '_> {
         let last = last_link(question.follow);
         let trail = self.live.resolve(&changes::spelled(question), last)?;
         Self::refuse_fifo(question, &trail.end)?;
-        let null_device = match &trail.end {
-            Ending::Found { spot, stamp } if question.act == Act::Open => {
-                self.live.is_null_device(spot, *stamp)?
-            }
-            _ => false,
-        };
-        if writes && !null_device {
+        let device = self.kernel_device(question, &trail)?;
+        if writes && device != Some(fastgate_answer::KernelDevice::Null) {
             return Err(refuse_change(question, trail.end.path()));
         }
         self.steps(&trail)?;
         let (label, found) = self.end(&trail)?;
-        let ask = outcome::ask(question, found, null_device)
-            .map_err(|miss| miss_of(question, &trail, found, miss))?;
+        let ask = match self.access(question, &trail, found)? {
+            Some(ask) => ask,
+            None => outcome::ask(question, found, device.is_some())
+                .map_err(|miss| miss_of(question, &trail, found, miss))?,
+        };
         self.collect.ask(&label, ask)?;
         if matches!(found, Found::Object(Kind::File))
             && self.collect.roots().in_artifacts(trail.end.path())
@@ -172,6 +176,32 @@ impl Walker<'_, '_> {
         }
         self.follow_up(question, &trail, &label, ask)?;
         self.verify(question, &trail)
+    }
+
+    fn kernel_device(
+        &self,
+        question: &Question,
+        trail: &Trail,
+    ) -> Result<Option<fastgate_answer::KernelDevice>, Refusal> {
+        let Ending::Found { spot, stamp } = &trail.end else {
+            return Ok(None);
+        };
+        if question.act != Act::Open || !question.outcome.is_ok() {
+            return Ok(None);
+        }
+        let unsupported = || Refusal::Unanswered {
+            order: question.order,
+            call: question.call,
+            path: spot.path.clone(),
+        };
+        if spot.path == Path::new("/dev/tty") {
+            return Err(unsupported());
+        }
+        let device = self.live.kernel_device(spot, *stamp)?;
+        if device.is_some() && question.kernel.is_none() {
+            return Err(unsupported());
+        }
+        Ok(device)
     }
 
     fn refuse_fifo(question: &Question, end: &Ending) -> Result<(), Refusal> {
@@ -265,6 +295,7 @@ impl Walker<'_, '_> {
         };
         if question.act == Act::Exec && question.outcome.is_ok() {
             exec::interpreters(self, spot, *stamp)?;
+            self.go_cpu.prove(self.live, question.order, spot, *stamp)?;
         }
         if question.outcome.errno() == Some("ENOEXEC")
             && !exec::unrunnable(self.live, spot, *stamp)?

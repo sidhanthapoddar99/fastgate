@@ -44,7 +44,8 @@ fn entries(mut w: Frame<Vec<u8>>, shape: &Shape, labels: &Range<u32>) -> Vec<u8>
     w.count(labels.len());
     for rec in &shape.labels[labels.start as usize..labels.end as usize] {
         let name = rec.name.as_ref().expect("a node's labels have names");
-        w.field(name.as_bytes()).u8(rec.ask.bits());
+        w.field(name.as_bytes());
+        rec.ask.encode(&mut w);
         w.maybe(child_digest(shape, rec.child).as_ref());
     }
     w.bytes()
@@ -58,7 +59,8 @@ pub(crate) fn encode_root(shape: &Shape) -> Vec<u8> {
     let mut w = writer(ROOT);
     w.u32(FORMAT).count(shape.roots.len());
     for (root, rec) in shape.roots.iter().zip(&shape.labels) {
-        w.field(root.class().as_bytes()).u8(rec.ask.bits());
+        w.field(root.class().as_bytes());
+        rec.ask.encode(&mut w);
         w.maybe(child_digest(shape, rec.child).as_ref());
     }
     w.bytes()
@@ -140,7 +142,7 @@ impl<F: FnMut(&Digest) -> Option<Vec<u8>>> Decoder<F> {
         if self.labels > MAX_LABELS {
             return Err(Error::TooManyLabels);
         }
-        let ask = Ask::from_bits(r.u8("ask")?)?;
+        let ask = Ask::decode(r.field()?)?;
         let child = r.maybe("child")?;
         if child.is_some() != ask.has_child() {
             return Err(Error::NonCanonical(

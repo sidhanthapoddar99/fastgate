@@ -50,6 +50,12 @@ fn check(object: &Object, ask: Ask, raw: bool) -> Result<(), &'static str> {
     )?;
     fits(object.link.is_some(), wants_link, "link target")?;
     fits(object.listing.is_some(), wants_listing, "listing")?;
+    if !ask
+        .accesses()
+        .eq(object.access.entries().map(|(mode, _)| mode))
+    {
+        return Err("access outcomes");
+    }
     values(object, ask)?;
     if raw {
         fits(object.raw.is_some(), true, "raw metadata")?;
@@ -100,6 +106,9 @@ fn object_digest(object: &Object, raw: bool) -> Digest {
     }
     if let Some(listing) = &object.listing {
         hash.field(b"names").digest(&listing.digest(raw));
+    }
+    for (mode, errno) in object.access.entries() {
+        hash.field(b"access").u8(mode.bits()).u32(errno.into());
     }
     if let (true, Some(meta)) = (raw, &object.raw) {
         raw_meta(hash.field(b"raw"), meta);

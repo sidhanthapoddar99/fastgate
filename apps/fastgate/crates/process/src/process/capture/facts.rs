@@ -21,6 +21,7 @@ pub struct RecordedLaunchFacts {
     cgroup: PathBuf,
     helper_pid: u32,
     no_new_privileges: bool,
+    identity: (u32, u32),
 }
 
 impl RecordedLaunchFacts {
@@ -43,9 +44,14 @@ impl RecordedLaunchFacts {
         self.helper_pid
     }
 
+    /// The sampled user and group IDs. Real, effective, saved and filesystem IDs agree.
+    pub fn identity(&self) -> (u32, u32) {
+        self.identity
+    }
+
     fn capture(task: &Path, helper_pid: u32) -> io::Result<Self> {
         let status = status::Snapshot::read(task)?;
-        status.verify_recorded()?;
+        let identity = status.verify_recorded()?;
         let bound = Fingerprint::read(task, &status)?;
         let cgroup = cgroup(task)?;
         let again = status::Snapshot::read(task)?;
@@ -68,6 +74,7 @@ impl RecordedLaunchFacts {
             cgroup,
             helper_pid,
             no_new_privileges: true,
+            identity,
         })
     }
 }

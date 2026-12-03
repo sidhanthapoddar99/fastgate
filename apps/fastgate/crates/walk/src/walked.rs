@@ -7,7 +7,7 @@ mod collect;
 pub(crate) use collect::Collect;
 
 use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
-use fastgate_tree::{Label, LabelId, Lane, Listing, Root, Shape};
+use fastgate_tree::{AccessAnswers, Label, LabelId, Lane, Listing, Root, Shape};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,7 @@ pub struct Present {
     stamp: Stamp,
     link: Option<Vec<u8>>,
     listing: Option<Listing>,
+    access: AccessAnswers,
 }
 
 impl Present {
@@ -37,6 +38,7 @@ impl Present {
             stamp,
             link,
             listing: None,
+            access: AccessAnswers::default(),
         }
     }
 
@@ -45,7 +47,17 @@ impl Present {
             stamp,
             link: None,
             listing: Some(listing),
+            access: AccessAnswers::default(),
         }
+    }
+
+    pub(crate) fn with_access(mut self, access: AccessAnswers) -> Self {
+        self.access = access;
+        self
+    }
+
+    pub(crate) fn access(&self) -> &AccessAnswers {
+        &self.access
     }
 
     pub fn stamp(&self) -> &Stamp {

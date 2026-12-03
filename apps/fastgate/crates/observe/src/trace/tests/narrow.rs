@@ -45,6 +45,77 @@ fn error(name: &str) -> Outcome {
 }
 
 #[test]
+fn access_probes_preserve_the_permission_mask_and_lookup_flags() {
+    use fastgate_tree::AccessMode;
+    let questions = asked(concat!(
+        "1 access(\"name\", F_OK) = 0\n",
+        "1 faccessat(AT_FDCWD</p>, \"name\", R_OK|W_OK) = 0\n",
+        "1 faccessat2(AT_FDCWD</p>, \"name\", X_OK, AT_EACCESS|AT_SYMLINK_NOFOLLOW) = 0\n",
+        "1 faccessat2(AT_FDCWD</p>, \"name\", F_OK, AT_EMPTY_PATH) = 0\n",
+    ));
+    assert_eq!(
+        questions[0].access_request(),
+        Some(crate::AccessRequest::Exists)
+    );
+    assert_eq!(
+        questions[1].access_request(),
+        AccessMode::from_bits(6).map(crate::AccessRequest::Permission)
+    );
+    assert_eq!(
+        questions[2].access_request(),
+        Some(crate::AccessRequest::Permission(AccessMode::EXECUTE))
+    );
+    assert_eq!(questions[2].follow, Follow::NoFollow);
+    assert_eq!(questions[3].access_request(), None);
+}
+
+#[test]
+fn access_probes_after_credential_or_policy_changes_are_refused() {
+    for change in [
+        "1 setfsuid(1234) = 1000\n",
+        "1 landlock_restrict_self(3, 0) = 0\n",
+    ] {
+        let events = format!("{change}1 access(\"name\", X_OK) = 0\n");
+        assert_eq!(
+            refusal(&events),
+            unsupported("an access probe under a changed security context")
+        );
+    }
+}
+
+#[test]
+fn a_seccomp_filter_install_after_an_access_probe_still_refuses_the_trace() {
+    let events = concat!(
+        "1 access(\"name\", X_OK) = 0\n",
+        "1 seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, 0x7fff) = 0\n",
+    );
+    assert_eq!(refusal(events), unsupported("seccomp"));
+}
+
+#[test]
+fn access_after_reasserting_the_measured_ids_has_the_same_security_context() {
+    let events = concat!(
+        "1 setgid(1000) = 0\n",
+        "1 setuid(1000) = 0\n",
+        "1 access(\"name\", X_OK) = 0\n",
+    );
+    let log = log(events);
+    assert!(log.verify_access_context(Some((1000, 1000))).is_ok());
+    assert!(log.verify_access_context(Some((1000, 1001))).is_err());
+    assert!(log.verify_access_context(None).is_err());
+}
+
+#[test]
+fn an_access_probe_of_an_unnamed_descriptor_is_refused() {
+    let events =
+        "1 faccessat2(3<pipe:[1]>, \"\", X_OK, AT_EMPTY_PATH) = -1 EACCES (Permission denied)\n";
+    assert_eq!(
+        refusal(events),
+        unsupported("an access probe of an unnamed descriptor")
+    );
+}
+
+#[test]
 fn each_failed_lookup_keeps_its_exact_errno() {
     let questions = asked(concat!(
         "1 newfstatat(AT_FDCWD</p>, \"file/x\", 0x7ffd, 0) = -1 ENOTDIR (Not a directory)\n",

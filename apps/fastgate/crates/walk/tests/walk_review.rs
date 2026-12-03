@@ -2,7 +2,7 @@
 
 use crate::walk::{asked, fixture};
 use fastgate_observe::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
-use fastgate_tree::{Ask, Root};
+use fastgate_tree::{AccessMode, Ask, Root};
 use fastgate_walk::{Certified, Refusal, Roots, Walked, walk};
 use rustix::fs::{CWD, Mode, mkfifoat};
 use std::fs;
@@ -46,6 +46,29 @@ fn replay(
             stable_paths: true,
         },
     )
+}
+
+#[test]
+fn access_questions_record_existence_and_permission_probes() {
+    let temp = fixture();
+    let path = temp.path().join("script");
+    fs::write(&path, b"#!/bin/sh\n").unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    fs::set_permissions(&path, mode).unwrap();
+    let roots = Roots::new(temp.path()).unwrap();
+    for (flags, ask) in [
+        ("F_OK", Ask::EXISTS),
+        ("R_OK", Ask::access(AccessMode::READ)),
+        ("W_OK", Ask::access(AccessMode::WRITE)),
+        ("X_OK", Ask::access(AccessMode::EXECUTE)),
+        ("R_OK|X_OK", Ask::access(AccessMode::from_bits(5).unwrap())),
+    ] {
+        let mut probe = question(1, &path, Act::Stat, "access");
+        probe.flags = flags.to_owned();
+        let walked = replay(&roots, vec![probe], Vec::new())
+            .unwrap_or_else(|error| panic!("{flags}: {error}"));
+        asked(walked.shape(), Root::Checkout, b"script", ask);
+    }
 }
 
 #[test]
@@ -201,7 +224,15 @@ fn a_successful_permission_probe_requires_the_permission_it_checked() {
     let mut access = question(1, &path, Act::Stat, "access");
     access.flags = "X_OK".into();
     let roots = Roots::new(checkout).unwrap();
-    assert!(replay(&roots, vec![access], Vec::new()).is_err());
+    assert!(replay(&roots, vec![access.clone()], Vec::new()).is_err());
+    access.outcome = Outcome::Error("EACCES".into());
+    let walked = replay(&roots, vec![access], Vec::new()).unwrap();
+    asked(
+        walked.shape(),
+        Root::Checkout,
+        b"file",
+        Ask::access(AccessMode::EXECUTE),
+    );
 }
 
 #[test]

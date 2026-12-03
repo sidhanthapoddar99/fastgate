@@ -1,12 +1,35 @@
 //! Ask bits: what a run did with one name. The answer a name gets depends on them, and every
 //! answer digest hashes them, so a changed question can never reuse an old answer.
 
+use crate::frame::{Frame, Sink};
 use crate::{Error, Result};
 use std::fmt;
 use std::ops::{BitOr, BitOrAssign};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Ask(u8);
+pub struct Ask(u16);
+
+/// The exact nonempty union of permissions checked by one access call.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct AccessMode(u8);
+
+impl AccessMode {
+    pub const READ: Self = Self(4);
+    pub const WRITE: Self = Self(2);
+    pub const EXECUTE: Self = Self(1);
+
+    pub const fn from_bits(bits: u8) -> Option<Self> {
+        if bits > 0 && bits < 8 {
+            Some(Self(bits))
+        } else {
+            None
+        }
+    }
+
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+}
 
 impl Ask {
     /// Looked the name up. Answered by absent, denied with the error, or the object's kind.
@@ -24,10 +47,22 @@ impl Ask {
     /// Enumerated a directory. Answered by the digest of every name and type, sorted.
     pub const LIST: Self = Self(1 << 6);
 
-    const KNOWN: u8 = 0x7f;
+    const KNOWN: u16 = 0x7f7f;
+
+    /// A permission probe does not open or execute the checked object. Each mask has its own
+    /// bit so a conjunction cannot be confused with separately observed permissions.
+    pub const fn access(mode: AccessMode) -> Self {
+        Self(1 << (7 + mode.bits()))
+    }
+
+    pub fn accesses(self) -> impl Iterator<Item = AccessMode> {
+        (1..8)
+            .map(AccessMode)
+            .filter(move |&mode| self.contains(Self::access(mode)))
+    }
 
     /// Bits read from a store: at least one, and only known ones.
-    pub fn from_bits(bits: u8) -> Result<Self> {
+    pub fn from_bits(bits: u16) -> Result<Self> {
         if bits != 0 && bits & !Self::KNOWN == 0 {
             Ok(Self(bits))
         } else {
@@ -35,8 +70,24 @@ impl Ask {
         }
     }
 
-    pub const fn bits(self) -> u8 {
+    pub const fn bits(self) -> u16 {
         self.0
+    }
+
+    pub(crate) fn encode<S: Sink>(self, frame: &mut Frame<S>) {
+        if let Ok(bits) = u8::try_from(self.0) {
+            frame.u8(bits);
+        } else {
+            frame.field(&self.0.to_le_bytes());
+        }
+    }
+
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
+        match *bytes {
+            [low] => Self::from_bits(u16::from(low)),
+            [low, high] if high != 0 => Self::from_bits(u16::from_le_bytes([low, high])),
+            _ => Err(Error::BadField("ask")),
+        }
     }
 
     /// Whether every bit of `other` is set.
@@ -77,10 +128,14 @@ impl BitOrAssign for Ask {
 impl fmt::Debug for Ask {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const NAMES: [&str; 7] = ["EXISTS", "STAT", "READ", "EXEC", "LINK", "ENTER", "LIST"];
-        let set: Vec<_> = (0..7)
+        let mut set: Vec<_> = (0..7)
             .filter(|bit| self.0 & (1 << bit) != 0)
-            .map(|bit| NAMES[bit])
+            .map(|bit| NAMES[bit].to_owned())
             .collect();
+        set.extend(
+            self.accesses()
+                .map(|mode| format!("ACCESS({})", mode.bits())),
+        );
         write!(f, "Ask({})", set.join("|"))
     }
 }

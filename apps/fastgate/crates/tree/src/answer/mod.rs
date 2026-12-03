@@ -13,7 +13,7 @@ mod own;
 pub use fold::{Fold, Projection};
 pub use listing::{Listing, RawEntry};
 
-use crate::{Digest, Error, Result};
+use crate::{AccessMode, Digest, Error, Result};
 
 /// One label's answer.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -52,6 +52,41 @@ impl Errno {
 
     pub fn get(self) -> i32 {
         i32::from(self.0)
+    }
+}
+
+/// Outcomes of the exact requested access masks. An unasked mask has no outcome.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccessAnswers([Option<u16>; 7]);
+
+impl AccessAnswers {
+    /// Combines observations of one object only if all repeated probes agree.
+    pub fn merge(&mut self, next: &Self) -> Option<()> {
+        for (held, next) in self.0.iter_mut().zip(next.0) {
+            if let Some(next) = next {
+                match held {
+                    Some(held) if *held != next => return None,
+                    Some(_) => {}
+                    None => *held = Some(next),
+                }
+            }
+        }
+        Some(())
+    }
+
+    pub fn set(&mut self, mode: AccessMode, errno: Option<Errno>) {
+        self.0[usize::from(mode.bits() - 1)] = Some(errno.map_or(0, |errno| errno.0));
+    }
+
+    pub fn result(&self, mode: AccessMode) -> Option<Option<Errno>> {
+        self.0[usize::from(mode.bits() - 1)].map(|code| (code != 0).then_some(Errno(code)))
+    }
+
+    pub(super) fn entries(&self) -> impl Iterator<Item = (AccessMode, u16)> + '_ {
+        self.0.iter().enumerate().filter_map(|(i, code)| {
+            let mode = AccessMode::from_bits((i + 1) as u8)?;
+            Some((mode, (*code)?))
+        })
     }
 }
 
@@ -129,6 +164,7 @@ pub struct Object {
     pub link: Option<Vec<u8>>,
     pub listing: Option<Listing>,
     pub raw: Option<RawMeta>,
+    pub access: AccessAnswers,
 }
 
 impl Object {
@@ -141,6 +177,7 @@ impl Object {
             link: None,
             listing: None,
             raw: None,
+            access: AccessAnswers::default(),
         }
     }
 }

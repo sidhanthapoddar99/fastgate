@@ -15,6 +15,7 @@ pub(crate) use trail::{Ending, Spot, Step, Trail};
 
 use crate::Refusal;
 use fastgate_answer::{End, GuardedRead, LastLink, Lease, Listing, Refused, Root as Pinned, Stamp};
+use fastgate_tree::{AccessAnswers, Ask};
 use rustix::io::Errno;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -185,12 +186,19 @@ impl Live {
             .map_err(|why| refused(spot.path.clone(), why))
     }
 
-    pub fn is_null_device(&self, spot: &Spot, stamp: Stamp) -> Result<bool, Refusal> {
-        if spot.path != Path::new("/dev/null") {
-            return Ok(false);
-        }
+    pub fn access(&self, spot: &Spot, stamp: &Stamp, ask: Ask) -> Result<AccessAnswers, Refusal> {
         let (root, label) = self.below(spot);
-        root.is_null_device(label, stamp)
+        root.access_queries(label, stamp, ask)
+            .map_err(|why| refused(spot.path.clone(), why))
+    }
+
+    pub fn kernel_device(
+        &self,
+        spot: &Spot,
+        stamp: Stamp,
+    ) -> Result<Option<fastgate_answer::KernelDevice>, Refusal> {
+        let (root, label) = self.below(spot);
+        root.kernel_device(label, stamp)
             .map_err(|why| refused(spot.path.clone(), why))
     }
 

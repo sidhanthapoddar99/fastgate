@@ -170,7 +170,8 @@ impl<'s> Fold<'s> {
                 hash.field(&places[i]);
             }
             let (own, child) = self.entry(i as u32)?;
-            hash.u8(shape.labels[i].ask.bits()).digest(&own);
+            shape.labels[i].ask.encode(&mut hash);
+            hash.digest(&own);
             hash.maybe(child.as_ref());
         }
         hash.digest(&facts.digest());
@@ -220,7 +221,9 @@ impl<'s> Fold<'s> {
             let (own, child) = self.entry(label)?;
             let rec = &shape.labels[label as usize];
             let name = rec.name.as_ref().expect("a node's labels have names");
-            hash.field(name.as_bytes()).u8(rec.ask.bits()).digest(&own);
+            hash.field(name.as_bytes());
+            rec.ask.encode(&mut hash);
+            hash.digest(&own);
             hash.maybe(child.as_ref());
         }
         Ok(hash.finish())

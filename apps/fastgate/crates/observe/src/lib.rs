@@ -6,6 +6,7 @@ mod executable;
 pub mod ordinary;
 pub use executable::{
     interpreter as executable_interpreter, read_interpreter as executable_interpreter_file,
+    static_go_cpu_startup,
 };
 pub mod probe;
 mod readonly;
@@ -16,7 +17,9 @@ pub use classify::{External, Policy, forbidden};
 pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};
 pub use readonly::{ReadOnlyRoot, RootIdentity};
 pub use record::{NarrowStart, Recorder, TRACER, Trace, WriteTraceDiagnostics, tracer_supported};
-pub use trace::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog, WriteEvidence};
+pub use trace::{
+    AccessRequest, Act, Base, Follow, Kernel, Outcome, Question, QuestionLog, WriteEvidence,
+};
 
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};

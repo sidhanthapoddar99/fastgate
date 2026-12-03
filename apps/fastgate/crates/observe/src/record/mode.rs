@@ -39,7 +39,7 @@ const NARROW_SYSCALLS: &str = concat!(
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,",
     "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ftruncate,fallocate,ioctl,",
     "umask,personality,capget,capset,getrlimit,setrlimit,prlimit64,rt_sigaction,rt_sigprocmask,",
-    "?arch_prctl,?fstat,?fstat64"
+    "?arch_prctl,?fstat,?fstat64,?landlock_restrict_self"
 );
 
 /// What a trace records. Each mode has its own strace filter and its own reading of the stream.

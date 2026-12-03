@@ -300,7 +300,8 @@ mod tests {
             Record {
                 log: Log::Recorded(
                     QuestionLog::from_parts(cwd.clone(), cwd, vec![], vec![], 0)
-                        .with_launch_evidence(Some(vec![[1; 32]]), openings),
+                        // The fixture projects openings with no exec or Go startup sequence.
+                        .with_launch_evidence(Some(vec![[1; 32]]), openings, Vec::new()),
                 ),
                 cost: Default::default(),
                 initial_execs: vec![],
