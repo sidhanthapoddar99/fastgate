@@ -7,7 +7,7 @@ mod collect;
 pub(crate) use collect::Collect;
 
 use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
-use fastgate_tree::{AccessAnswers, Label, LabelId, Lane, Listing, Root, Shape};
+use fastgate_tree::{AccessAnswers, FileSystemKind, Label, LabelId, Lane, Listing, Root, Shape};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +30,7 @@ pub struct Present {
     link: Option<Vec<u8>>,
     listing: Option<Listing>,
     access: AccessAnswers,
+    filesystem_kind: Option<FileSystemKind>,
 }
 
 impl Present {
@@ -39,6 +40,7 @@ impl Present {
             link,
             listing: None,
             access: AccessAnswers::default(),
+            filesystem_kind: None,
         }
     }
 
@@ -48,6 +50,7 @@ impl Present {
             link: None,
             listing: Some(listing),
             access: AccessAnswers::default(),
+            filesystem_kind: None,
         }
     }
 
@@ -58,6 +61,15 @@ impl Present {
 
     pub(crate) fn access(&self) -> &AccessAnswers {
         &self.access
+    }
+
+    pub(crate) fn with_filesystem_kind(mut self, filesystem_kind: FileSystemKind) -> Self {
+        self.filesystem_kind = Some(filesystem_kind);
+        self
+    }
+
+    pub(crate) fn filesystem_kind(&self) -> Option<FileSystemKind> {
+        self.filesystem_kind
     }
 
     pub fn stamp(&self) -> &Stamp {

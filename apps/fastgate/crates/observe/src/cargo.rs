@@ -24,6 +24,8 @@ const PATH: OFlags = OFlags::PATH.union(OFlags::CLOEXEC);
 #[derive(Clone)]
 pub struct CargoBookkeeping {
     home: PathBuf,
+    lockfile: Option<PathBuf>,
+    scratch: Vec<PathBuf>,
     pub(crate) cargo: PathBuf,
     pub(crate) clippy: PathBuf,
     pub(crate) helper: PathBuf,
@@ -52,11 +54,34 @@ impl CargoBookkeeping {
             clippy_image,
             files: files(&root)?,
             home,
+            lockfile: None,
+            scratch: Vec::new(),
             cargo,
             clippy,
             helper: std::env::current_exe()?,
         };
         Ok(state)
+    }
+
+    /// Add the workspace learned from pinned Cargo metadata and the build directories selected
+    /// by this launch. An unverifiable path is never authorized for a filesystem question.
+    pub fn with_filesystem_paths(mut self, workspace: Option<&Path>, scratch: &[PathBuf]) -> Self {
+        self.lockfile = workspace.and_then(|root| direct(root.join("Cargo.lock")).ok());
+        self.scratch = scratch
+            .iter()
+            .filter_map(|path| direct(path.clone()).ok())
+            .collect();
+        self
+    }
+
+    pub(crate) fn owns_filesystem_path(&self, path: &Path) -> bool {
+        path.is_absolute()
+            && !path.starts_with("/proc")
+            && !path.starts_with("/sys")
+            && !path.components().any(|part| part == Component::ParentDir)
+            && (self.lockfile.as_deref() == Some(path)
+                || path.starts_with(&self.home)
+                || self.scratch.iter().any(|root| path.starts_with(root)))
     }
 
     pub(crate) fn index(&self, path: &Path) -> Option<usize> {

@@ -2,8 +2,8 @@
 
 use crate::common::{checkout, full_x, label, listing, object, present, shape};
 use fastgate_tree::{
-    Answer, Ask, Digest, Errno, Error, Facts, Fold, Kind, Listing, Meta, Object, Projection,
-    RawEntry, RawMeta, Root, Shape, Time,
+    Answer, Ask, Digest, Errno, Error, Facts, FileSystemKind, Fold, Kind, Listing, Meta, Object,
+    Projection, RawEntry, RawMeta, Root, Shape, Time,
 };
 use std::collections::BTreeMap;
 
@@ -35,6 +35,50 @@ fn an_added_ask_bit_changes_x() {
     assert_ne!(xs[0], xs[1]);
     assert_ne!(xs[0], xs[2]);
     assert_ne!(xs[1], xs[2]);
+}
+
+fn filesystem_x(magic: u64, flags: u64) -> Digest {
+    let q = shape(&[(checkout("Cargo.lock"), Ask::FILESYSTEM_KIND)]);
+    let file = Answer::present(Object {
+        filesystem_kind: Some(FileSystemKind { magic, flags }),
+        ..Object::new(Kind::Regular)
+    });
+    x_with(&q, "Cargo.lock", &file).unwrap()
+}
+
+#[test]
+fn a_different_filesystem_type_changes_x() {
+    assert_ne!(filesystem_x(0xef53, 0x1020), filesystem_x(0x6969, 0x1020));
+}
+
+#[test]
+fn different_mount_flags_change_x() {
+    assert_ne!(filesystem_x(0xef53, 0x1020), filesystem_x(0xef53, 0x1021));
+}
+
+#[test]
+fn only_a_filesystem_kind_question_requires_mount_fields() {
+    let q = shape(&[(checkout("Cargo.lock"), Ask::FILESYSTEM_KIND)]);
+    let mut file = Object::new(Kind::Regular);
+    assert!(matches!(
+        x_with(&q, "Cargo.lock", &Answer::present(file.clone())),
+        Err(Error::AnswerMismatch {
+            field: "filesystem kind",
+            ..
+        })
+    ));
+    file.filesystem_kind = Some(FileSystemKind {
+        magic: 0xef53,
+        flags: 0x1020,
+    });
+    let q = shape(&[(checkout("Cargo.lock"), Ask::EXISTS)]);
+    assert!(matches!(
+        x_with(&q, "Cargo.lock", &Answer::present(file)),
+        Err(Error::AnswerMismatch {
+            field: "filesystem kind",
+            ..
+        })
+    ));
 }
 
 #[test]

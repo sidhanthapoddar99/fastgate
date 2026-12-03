@@ -19,6 +19,11 @@ pub use fastgate_process::process::capture::Failed;
 pub use recording::{Cost, Log, Record, Recording, UnitRecord};
 pub(crate) use recording::{Role, Target};
 
+#[derive(Clone, Copy)]
+pub(crate) struct CargoLaunch<'a> {
+    pub workspace: Option<&'a Path>,
+}
+
 /// One child of a unit: what to start, where, and under which grant.
 pub(crate) struct Launch<'a> {
     pub argv: &'a [String],
@@ -28,7 +33,7 @@ pub(crate) struct Launch<'a> {
     /// The index of the compiler's width argument, counted from the program.
     pub checker_arg: Option<usize>,
     /// The pinned Cargo binary is the child program, without a configured launcher.
-    pub cargo_bookkeeping: bool,
+    pub cargo: Option<CargoLaunch<'a>>,
     /// The recorded unit the child belongs to, when the context records.
     pub target: Target<'a>,
 }
@@ -53,7 +58,7 @@ pub(crate) fn run(
         limit: launch.limit,
         control,
         checker_arg: launch.checker_arg,
-        cargo_bookkeeping: launch.cargo_bookkeeping,
+        cargo: launch.cargo,
     };
     let run = || match control.recording {
         Some(recording) => traced::run(&capture, recording, launch.target),
@@ -93,7 +98,7 @@ struct Capture<'a> {
     limit: Duration,
     control: Control<'a>,
     checker_arg: Option<usize>,
-    cargo_bookkeeping: bool,
+    cargo: Option<CargoLaunch<'a>>,
 }
 
 struct ClosedOutput {
@@ -181,7 +186,7 @@ mod tests {
             cores: 1,
             limit,
             checker_arg: None,
-            cargo_bookkeeping: false,
+            cargo: None,
             target: Target {
                 unit: "unit",
                 root: Path::new("."),

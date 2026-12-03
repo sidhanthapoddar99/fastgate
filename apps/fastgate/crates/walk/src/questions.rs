@@ -12,6 +12,7 @@ mod access;
 mod cargo;
 mod changes;
 mod exec;
+mod filesystem;
 mod host;
 mod listing;
 mod outcome;
@@ -110,6 +111,11 @@ impl Walker<'_, '_> {
         let names = changes::names(question);
         check_names(&names)?;
         let path = changes::spelled(question);
+        if question.act == Act::FileSystem
+            && let Some(Kernel::FileSystem { magic, flags }) = &question.kernel
+        {
+            return self.filesystem(question, &path, *magic, *flags);
+        }
         if fastgate_tree::host_pseudo_path(&path) {
             return self.host(question, &path);
         }
@@ -473,5 +479,6 @@ fn kernel_name(kernel: &Kernel) -> String {
         Kernel::Path(path) => path.display().to_string(),
         Kernel::Deleted(path) => format!("{} (deleted)", path.display()),
         Kernel::Object(object) => object.clone(),
+        Kernel::FileSystem { .. } => "filesystem reply".to_owned(),
     }
 }

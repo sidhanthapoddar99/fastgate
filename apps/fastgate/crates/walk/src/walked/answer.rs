@@ -23,5 +23,6 @@ pub(crate) fn present(present: &Present, ask: Ask, digest: Option<Digest>) -> An
     object.link = present.link().map(<[u8]>::to_vec);
     object.listing = present.listing().cloned();
     object.access.clone_from(present.access());
+    object.filesystem_kind = present.filesystem_kind();
     Answer::present(object)
 }

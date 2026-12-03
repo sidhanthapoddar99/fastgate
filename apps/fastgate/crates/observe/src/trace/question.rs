@@ -166,7 +166,8 @@ pub struct Question {
     /// The call's place in the log, counted from 0 in the order the calls returned.
     pub order: u64,
     pub pid: u32,
-    /// The system call, as strace names it.
+    /// The system call, as strace names it, or the equivalent path operation when a call
+    /// depends on a link the recorder independently checked.
     pub call: &'static str,
     pub act: Act,
     /// Where `path` starts.
@@ -323,7 +324,7 @@ impl Outcome {
     }
 }
 
-/// strace's name for an open descriptor.
+/// Kernel evidence carried separately from the path a syscall asked about.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kernel {
     /// The object's path. A real name may end in ` (deleted)`.
@@ -333,6 +334,8 @@ pub enum Kernel {
     Deleted(PathBuf),
     /// An object with no path, such as a pipe, a socket or an anonymous inode, as strace names it.
     Object(String),
+    /// The filesystem type and mount flags reported to verified Cargo by a successful statfs.
+    FileSystem { magic: u64, flags: u64 },
 }
 
 impl Kernel {
@@ -340,7 +343,7 @@ impl Kernel {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::Path(path) => Some(path),
-            Self::Deleted(_) | Self::Object(_) => None,
+            Self::Deleted(_) | Self::Object(_) | Self::FileSystem { .. } => None,
         }
     }
 }

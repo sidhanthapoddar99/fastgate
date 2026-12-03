@@ -36,6 +36,10 @@ impl Bookkeeping {
         }
     }
 
+    pub(super) fn owns_filesystem_query(&self, call: &Question, path: &Path) -> bool {
+        self.active.get(&call.pid) == Some(&Program::Cargo) && self.paths.owns_filesystem_path(path)
+    }
+
     fn exec(&mut self, pid: u32, path: &Path) {
         let first = !std::mem::replace(&mut self.started, true);
         let prior = self.active.remove(&pid);
@@ -76,7 +80,6 @@ impl Bookkeeping {
                         || matches!(&call.kernel, Some(Kernel::Path(actual)) if actual == &path))
             }
             Act::Stat => !call.is_access(),
-            Act::FileSystem => index < 2,
             Act::Change => database_mutation(call, index, effect),
             _ => false,
         };

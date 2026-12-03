@@ -2,6 +2,7 @@
 
 mod compaction;
 mod devices;
+mod filesystem_kind;
 mod fixture;
 mod measurement;
 mod permissions;

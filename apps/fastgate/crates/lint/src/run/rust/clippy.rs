@@ -44,7 +44,7 @@ pub(in super::super) fn run(
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
-    let out = invoke::call(unit, ctx, &words, &environment)?;
+    let out = invoke::cargo_check(unit, ctx, &words, &environment, &workspace.workspace_root)?;
     let mut report = parse::clippy_report(
         &out.stdout,
         Place {

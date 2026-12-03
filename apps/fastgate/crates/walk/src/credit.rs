@@ -142,7 +142,28 @@ impl Check<'_> {
         } else {
             return Ok(None);
         };
+        if ask.contains(Ask::FILESYSTEM_KIND) && !self.filesystem_kind(&path, present)? {
+            return Ok(None);
+        }
         Ok(Some(crate::walked::answer::present(present, ask, content)))
+    }
+
+    fn filesystem_kind(&mut self, path: &Path, present: &Present) -> Result<bool, Refusal> {
+        let Some(recorded) = present.filesystem_kind() else {
+            return Ok(false);
+        };
+        let trail = self.live.resolve(path, LastLink::Stop)?;
+        let Ending::Found { spot, stamp } = trail.end else {
+            return Ok(false);
+        };
+        if spot.path != path
+            || &stamp != present.stamp()
+            || self.live.filesystem_kind(&spot, &stamp)? != recorded
+        {
+            return Ok(false);
+        }
+        self.lease_reason(LeaseProof::Unavailable)?;
+        Ok(true)
     }
 
     fn shared_temp(

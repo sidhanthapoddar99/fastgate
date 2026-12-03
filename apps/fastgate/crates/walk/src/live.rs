@@ -192,6 +192,16 @@ impl Live {
             .map_err(|why| refused(spot.path.clone(), why))
     }
 
+    pub fn filesystem_kind(
+        &self,
+        spot: &Spot,
+        stamp: &Stamp,
+    ) -> Result<fastgate_tree::FileSystemKind, Refusal> {
+        let (root, label) = self.below(spot);
+        root.filesystem_kind(label, stamp)
+            .map_err(|why| refused(spot.path.clone(), why))
+    }
+
     pub fn kernel_device(
         &self,
         spot: &Spot,
