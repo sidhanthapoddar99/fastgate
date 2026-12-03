@@ -32,7 +32,7 @@ pub fn fragment() -> Value {
     }
     if let Some(defs) = v.get_mut("$defs").and_then(Value::as_object_mut) {
         for (name, def) in defs.iter_mut() {
-            if name != "RuleDef"
+            if !matches!(name.as_str(), "RuleDef" | "GateCoverageExemption")
                 && let Some(def) = def.as_object_mut()
             {
                 def.remove("required");

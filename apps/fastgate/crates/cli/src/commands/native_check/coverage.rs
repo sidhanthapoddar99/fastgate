@@ -49,8 +49,12 @@ fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure>
             let units = loaded
                 .config
                 .checks
-                .values()
-                .map(|check| &check.unit)
+                .iter()
+                .filter(|(name, _)| {
+                    loaded.config.model.targets[*name].selection
+                        != fastgate_select::SelectionKind::OptIn
+                })
+                .map(|(_, check)| &check.unit)
                 .filter(|unit| unit.tool == Tool::Tsc && unit.from_root(path).is_some());
             inputs::javascript_typecheck(&loaded.root, path, units).map_err(|why| {
                 Diagnostic::error(&lint::UNCOVERED_SOURCE, format!("{path}: {why}")).into()
@@ -61,14 +65,29 @@ fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure>
     }
 }
 
-pub(super) fn uncovered(pick: &Pick, results: &[UnitResult]) -> Option<Diagnostic> {
+pub(super) fn uncovered(
+    loaded: &Loaded,
+    pick: &Pick,
+    results: &[UnitResult],
+) -> Option<Diagnostic> {
+    use fastgate_select::Rung;
+
+    if results.iter().any(|unit| unit.status() == Status::Failed) {
+        return None;
+    }
+    let rung = match pick.kind {
+        Kind::Lint => Rung::Lint,
+        Kind::Typecheck => Rung::Typecheck,
+    };
     let missing: Vec<_> = pick
         .gate_sources
         .iter()
         .filter(|path| {
-            !results
-                .iter()
-                .any(|unit| unit.status() != Status::NotRun && unit.covered_paths().contains(*path))
+            !results.iter().any(|unit| {
+                unit.status() == Status::Passed
+                    && loaded.config.model.targets[unit.name()].rung == rung
+                    && unit.covered_paths().contains(*path)
+            })
         })
         .collect();
     (!missing.is_empty()).then(|| {

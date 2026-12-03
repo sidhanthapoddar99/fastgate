@@ -37,7 +37,7 @@ pub(super) fn resolve(
         ));
     }
     refuse_unread_settings(at, tool, faults);
-    let unit = Unit {
+    let mut unit = Unit {
         name: name.to_owned(),
         tool,
         root: optional(&target.root).unwrap_or_default(),
@@ -56,7 +56,14 @@ pub(super) fn resolve(
         });
     }
     let timeout = timeout_of(target.timeout.as_ref(), faults);
-    (before == faults.len()).then_some(Check { unit, timeout })
+    if before != faults.len() {
+        return None;
+    }
+    unit.root = fastgate_lint::inputs::normalize(&unit.root).expect("validated unit root");
+    unit.project_file = unit
+        .project_file
+        .map(|file| fastgate_lint::inputs::normalize(&file).expect("validated project file"));
+    Some(Check { unit, timeout })
 }
 
 fn optional(value: &Option<Sourced<String>>) -> Option<String> {

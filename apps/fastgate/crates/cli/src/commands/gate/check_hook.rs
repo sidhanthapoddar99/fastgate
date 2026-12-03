@@ -9,6 +9,9 @@ use std::process::Command;
 
 mod log;
 
+pub(super) const MODE_ENV: &str = "FASTGATE_GATE_MODE";
+pub(super) const BASE_ENV: &str = "FASTGATE_GATE_BASE";
+
 pub(super) fn run(
     outcome: Outcome,
     loaded: &Loaded,
@@ -27,8 +30,9 @@ pub(super) fn run(
     command
         .args(args)
         .current_dir(&loaded.root)
-        .env("FASTGATE_GATE_MODE", mode.name())
-        .env("FASTGATE_GATE_BASE", base.unwrap_or_default());
+        .env(MODE_ENV, mode.name())
+        .env(BASE_ENV, base.unwrap_or_default())
+        .env("_FASTGATE_REDACT_OUTPUT", "1");
 
     lease.verify_capture_scope()?;
     let session = Session::in_lease_tree(|path| lease.register_scratch(path).map_err(|d| d.cause))
@@ -52,17 +56,22 @@ pub(super) fn run(
             Ok(_) => errors[0].to_string(),
         };
         let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
-        return Ok(outcome.diagnostic(
-            Diagnostic::error(
-                &codes::queue::COMMAND_NOT_RUN,
-                "gate-check could not reach a settled result with complete output",
-            )
-            .note(redactor.apply(&reason)),
-        ));
+        let diagnostic = Diagnostic::error(
+            &codes::queue::COMMAND_NOT_RUN,
+            "gate-check could not reach a settled result with complete output",
+        )
+        .note(redactor.apply(&reason));
+        return Ok(outcome.diagnostic(with_excerpt(diagnostic, path)));
     }
     match code.expect("checked for a capture error") {
         Some(0) => Ok(outcome),
-        Some(130) => Ok(outcome.exit(Exit::Interrupted)),
+        Some(130) => {
+            let diagnostic =
+                Diagnostic::error(&codes::queue::CANCELLED, "gate-check was interrupted");
+            Ok(outcome
+                .exit(Exit::Interrupted)
+                .diagnostic(with_excerpt(diagnostic, path)))
+        }
         code => {
             let diagnostic = match code {
                 Some(code) if code != 3 => Diagnostic::error(
@@ -74,12 +83,15 @@ pub(super) fn run(
                     "gate-check could not run to a verdict",
                 ),
             };
-            let diagnostic = match log::excerpt(path) {
-                Ok(summary) if !summary.is_empty() => diagnostic.note(summary),
-                Ok(_) => diagnostic,
-                Err(_) => diagnostic.note("the saved log excerpt could not be read"),
-            };
-            Ok(outcome.diagnostic(diagnostic))
+            Ok(outcome.diagnostic(with_excerpt(diagnostic, path)))
         }
+    }
+}
+
+fn with_excerpt(diagnostic: Diagnostic, path: &Path) -> Diagnostic {
+    match log::excerpt(path) {
+        Ok(summary) if !summary.is_empty() => diagnostic.note(summary),
+        Ok(_) => diagnostic,
+        Err(_) => diagnostic.note("the saved log excerpt could not be read"),
     }
 }

@@ -1,8 +1,7 @@
 //! Merges one config tree into another, keeping the source of every value.
 //!
 //! Tables merge key by key at every depth. An array or a plain value is one leaf: it is never
-//! merged element by element. The one exception is the top-level `rule` list, because rules are
-//! ordered entries, not one setting: its lists join.
+//! merged element by element. Top-level rules and gate coverage exemptions join across layers.
 
 use crate::tree::{Node, Value, join_key};
 use fastgate_diag::{Diagnostic, codes};
@@ -11,15 +10,15 @@ use fastgate_diag::{Diagnostic, codes};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Policy {
     /// Parts of one config, such as the project file and its includes. A leaf set in both is an
-    /// error, because which should win is not written down. Rules join, the base's first.
+    /// error, because which should win is not written down. Joined lists put the base first.
     Disjoint,
     /// A higher layer over a lower one, such as the extra JSON over the project file. The top's
-    /// leaf wins. Its rules go first, because the first matching rule wins.
+    /// leaf wins. Its entries go first in joined lists, because the first matching rule wins.
     Over,
 }
 
-/// The key whose list joins instead of being replaced.
-const JOINED: &str = "rule";
+/// Top-level keys whose lists join instead of being replaced.
+const JOINED: &[&str] = &["rule", "gate-coverage-exempt"];
 
 /// Merges `top` into `base`. Faults (only under [`Policy::Disjoint`]) are pushed to `faults`.
 pub fn merge(base: &mut Node, top: Node, policy: Policy, faults: &mut Vec<Diagnostic>) {
@@ -41,7 +40,7 @@ fn merge_at(base: &mut Node, top: Node, policy: Policy, key: &str, faults: &mut 
                 }
             }
         }
-        (Value::Array(b), Value::Array(mut t)) if key == JOINED => match policy {
+        (Value::Array(b), Value::Array(mut t)) if JOINED.contains(&key) => match policy {
             Policy::Disjoint => b.append(&mut t),
             Policy::Over => {
                 t.append(b);

@@ -11,6 +11,7 @@ mod record;
 mod trace;
 
 pub use classify::{External, Policy, forbidden};
+pub use dep_info::rustc_dep_info_paths;
 pub use readonly::{ReadOnlyRoot, RootIdentity};
 pub use record::{Recorder, TRACER, Trace, tracer_supported};
 pub use trace::WriteEvidence;

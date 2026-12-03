@@ -13,40 +13,41 @@ fn compile(pattern: &Pattern) -> fastgate_diag::Result<Glob> {
     let bad = |why: String| {
         Box::new(Diagnostic::error(&codes::select::BAD_GLOB, why).at(pattern.source.clone()))
     };
-    let glob = &pattern.glob;
+    project_glob(&pattern.glob).map_err(bad)
+}
+
+/// Compile a repository-relative path pattern with the same rules as selection.
+pub fn project_glob(glob: &str) -> Result<Glob, String> {
     if glob.is_empty() {
-        return Err(bad("the glob is empty".into()));
+        return Err("the glob is empty".into());
     }
     if glob.starts_with('~') || glob.contains('$') {
-        return Err(bad(
-            "selection globs use literal paths in the repository".into()
-        ));
+        return Err("selection globs use literal paths in the repository".into());
     }
     if glob.starts_with('/') {
-        return Err(bad(format!(
+        return Err(format!(
             "`{glob}` starts with `/`; globs are relative to the project root"
-        )));
+        ));
     }
     if glob.split('/').any(|part| part == "." || part == "..") {
-        return Err(bad(format!(
+        return Err(format!(
             "`{glob}` holds a `.` or `..` component, which no changed path has"
-        )));
+        ));
     }
-    // globset reads a `**` inside a name as `*`, which stays in one folder; a port from a shell
-    // `case` that wrote `foo**` meant to cross folders, so the glob is refused, not reinterpreted.
+    // globset reads a ** inside a name as *, which stays in one folder.
     if glob
         .split('/')
         .any(|part| part.contains("**") && part != "**")
     {
-        return Err(bad(format!(
+        return Err(format!(
             "`{glob}` has `**` inside a name; `**` must be a whole path component, as in `a/**/b`"
-        )));
+        ));
     }
     GlobBuilder::new(glob)
         .literal_separator(true)
         .backslash_escape(true)
         .build()
-        .map_err(|e| bad(format!("`{glob}` is not a valid glob: {}", e.kind())))
+        .map_err(|e| format!("`{glob}` is not a valid glob: {}", e.kind()))
 }
 
 /// A set whose globs compiled one by one but not together, which happens only past a size limit.

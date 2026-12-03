@@ -220,7 +220,6 @@ pub(super) fn check(
         &skipped,
         &cache.batch.notes,
     )
-    .diagnostics(super::coverage::uncovered(pick, &results))
     .diagnostics(warnings)
     .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
     let report = report

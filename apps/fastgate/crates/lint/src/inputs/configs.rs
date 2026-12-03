@@ -46,26 +46,38 @@ pub fn javascript_typecheck<'a>(
     file: &str,
     units: impl IntoIterator<Item = &'a Unit>,
 ) -> Result<bool, String> {
-    let explicit = units.into_iter().filter_map(|unit| {
-        unit.project_file
-            .as_ref()
-            .map(|file| unit.cwd(root).join(file))
-    });
-    for config in explicit {
-        if chains::check_js(&config)?.unwrap_or(false) {
-            return Ok(true);
-        }
-    }
+    let explicit: BTreeSet<_> = units
+        .into_iter()
+        .filter_map(|unit| {
+            unit.project_file
+                .as_ref()
+                .map(|file| unit.cwd(root).join(file))
+        })
+        .collect();
     let source = root.join(file);
     let Some(parent) = source.parent() else {
         return Ok(false);
     };
     for dir in parent.ancestors().take_while(|dir| dir.starts_with(root)) {
+        let mut scoped = false;
+        for config in explicit
+            .iter()
+            .filter(|config| config.parent() == Some(dir))
+        {
+            match chains::check_js(config, &source)? {
+                Some(true) => return Ok(true),
+                Some(false) => scoped = true,
+                None => {}
+            }
+        }
         for name in ["tsconfig.json", "jsconfig.json"] {
             let path = dir.join(name);
             if path.try_exists().map_err(|error| error.to_string())? {
-                return Ok(chains::check_js(&path)?.unwrap_or(false));
+                return Ok(chains::check_js(&path, &source)?.unwrap_or(false));
             }
+        }
+        if scoped {
+            return Ok(false);
         }
     }
     Ok(false)

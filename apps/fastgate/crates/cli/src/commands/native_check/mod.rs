@@ -334,6 +334,8 @@ fn outcome(
     cache: &[cache::Note],
 ) -> Outcome {
     let kind = pick.kind;
+    let uncovered = coverage::uncovered(loaded, pick, results);
+    let no_work = results.is_empty() && uncovered.is_none();
     let summary = Summary::of(results);
     let exit = match summary.exit() {
         None => Exit::Passed,
@@ -342,8 +344,10 @@ fn outcome(
     };
     let mut text = if json {
         String::new()
-    } else if results.is_empty() {
+    } else if no_work {
         format!("no changed file required {} checks\n", kind.label())
+    } else if results.is_empty() {
+        String::new()
     } else {
         match worker::report::text(kind, results) {
             Ok(text) => text,
@@ -360,7 +364,9 @@ fn outcome(
         .field("root", &loaded.root)
         .field(
             "outcome",
-            if results.is_empty() {
+            if uncovered.is_some() {
+                "could-not-run"
+            } else if no_work {
                 "no-work"
             } else {
                 "checked"
@@ -379,5 +385,5 @@ fn outcome(
     } else {
         report
     };
-    report.exit(exit)
+    report.diagnostics(uncovered).exit(exit)
 }

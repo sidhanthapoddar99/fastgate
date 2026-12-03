@@ -39,6 +39,11 @@ pub(crate) fn read(file: &Path, base: &Path) -> Result<Inputs, Unkeyable> {
     parse(&buf, base).ok_or_else(fault)
 }
 
+/// The source paths in a rustc Make dep-info sidecar, relative to its Cargo workspace.
+pub fn rustc_dep_info_paths(file: &Path, workspace: &Path) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    read(file, workspace).map(|inputs| inputs.paths)
+}
+
 fn fault() -> Unkeyable {
     Unkeyable::UnsupportedOperation("cargo-dep-info".to_owned())
 }

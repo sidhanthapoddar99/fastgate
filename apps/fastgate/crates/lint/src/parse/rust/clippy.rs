@@ -7,18 +7,31 @@ use std::path::Path;
 
 pub(crate) struct Clippy {
     pub success: bool,
-    pub files: Vec<String>,
+    pub artifacts: Vec<Artifact>,
     pub packages: BTreeSet<String>,
     pub findings: Vec<Finding>,
+}
+
+pub(crate) struct Artifact {
+    pub source: String,
+    pub outputs: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "reason", rename_all = "kebab-case")]
 enum Record {
-    CompilerArtifact { package_id: String, target: Target },
-    CompilerMessage { message: Message },
+    CompilerArtifact {
+        package_id: String,
+        target: Target,
+        filenames: Vec<String>,
+    },
+    CompilerMessage {
+        message: Message,
+    },
     BuildScriptExecuted,
-    BuildFinished { success: bool },
+    BuildFinished {
+        success: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -53,23 +66,31 @@ pub(crate) fn read(
     place: Place<'_>,
     selected: &BTreeSet<String>,
 ) -> Result<Clippy, String> {
-    let mut files = BTreeSet::new();
+    let mut artifacts = Vec::new();
     let mut findings = Vec::new();
     let mut packages = BTreeSet::new();
     let mut lines = output.lines().filter(|line| !line.trim().is_empty());
     while let Some(line) = lines.next() {
         match serde_json::from_str(line).map_err(super::super::json_error)? {
-            Record::CompilerArtifact { package_id, target } => {
+            Record::CompilerArtifact {
+                package_id,
+                target,
+                filenames,
+            } => {
                 let source = Path::new(&target.src_path);
                 if !source.is_absolute() {
                     return Err("a Cargo artifact has a relative source path".into());
                 }
                 if selected.contains(&package_id)
-                    && let Some(file) = local_path(place, &target.src_path)
-                    && !target.kind.iter().any(|kind| kind == "custom-build")
+                    && let Some(source) = local_path(place, &target.src_path)
                 {
-                    files.insert(file);
-                    packages.insert(package_id);
+                    artifacts.push(Artifact {
+                        source,
+                        outputs: filenames,
+                    });
+                    if !target.kind.iter().any(|kind| kind == "custom-build") {
+                        packages.insert(package_id);
+                    }
                 }
             }
             Record::CompilerMessage { message } => findings.extend(finding(message, place)?),
@@ -80,7 +101,7 @@ pub(crate) fn read(
                 }
                 return Ok(Clippy {
                     success,
-                    files: files.into_iter().collect(),
+                    artifacts,
                     findings,
                     packages,
                 });
@@ -145,15 +166,15 @@ mod tests {
     }
 
     #[test]
-    fn cargo_artifacts_supply_unique_local_coverage_even_when_fresh() {
+    fn cargo_artifacts_identify_selected_local_outputs_even_when_fresh() {
         let output = concat!(
-            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/checkout/workspace/src/lib.rs"},"fresh":true}"#,
+            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/checkout/workspace/src/lib.rs"},"filenames":["/target/libexample-a.rmeta"],"fresh":true}"#,
             "\n",
-            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/checkout/workspace/src/lib.rs"},"fresh":false}"#,
+            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/checkout/workspace/src/lib.rs"},"filenames":["/target/libexample-b.rmeta"],"fresh":false}"#,
             "\n",
-            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/registry/dep/src/lib.rs"}}"#,
+            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/registry/dep/src/lib.rs"},"filenames":[]}"#,
             "\n",
-            r#"{"reason":"compiler-artifact","package_id":"local-dependency","target":{"kind":["lib"],"src_path":"/checkout/shared/src/lib.rs"}}"#,
+            r#"{"reason":"compiler-artifact","package_id":"local-dependency","target":{"kind":["lib"],"src_path":"/checkout/shared/src/lib.rs"},"filenames":[]}"#,
             "\n",
             r#"{"reason":"build-script-executed","out_dir":"/checkout/workspace/target"}"#,
             "\n",
@@ -161,7 +182,10 @@ mod tests {
         );
         let report = read(output, place(), &selected()).expect("Cargo report");
         assert!(report.success);
-        assert_eq!(report.files, ["workspace/src/lib.rs"]);
+        assert_eq!(report.artifacts.len(), 2);
+        assert_eq!(report.artifacts[0].source, "workspace/src/lib.rs");
+        assert_eq!(report.artifacts[0].outputs, ["/target/libexample-a.rmeta"]);
+        assert_eq!(report.artifacts[1].outputs, ["/target/libexample-b.rmeta"]);
         assert_eq!(report.packages, selected());
         assert!(report.findings.is_empty());
     }
@@ -174,7 +198,7 @@ mod tests {
 {"reason":"build-finished","success":false}"#;
         let report = read(output, place(), &selected()).expect("Cargo report");
         assert!(!report.success);
-        assert!(report.files.is_empty());
+        assert!(report.artifacts.is_empty());
         let [warning, error] = report.findings.as_slice() else {
             panic!("expected the warning and error");
         };

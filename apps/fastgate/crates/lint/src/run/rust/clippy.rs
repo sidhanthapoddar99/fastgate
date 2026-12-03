@@ -1,5 +1,7 @@
 //! Cargo chooses the build targets. Only a finished build with per-package coverage can pass.
 
+mod dependencies;
+
 use super::super::{Ctx, Watch, invoke};
 use super::metadata::{self, Package, Workspace};
 use crate::finding::{Finding, Level, Place};
@@ -38,7 +40,10 @@ pub(in super::super) fn run(
             words.push(format!("--package={}", packages[0].name));
         }
     }
-    let environment = build_environment(unit, ctx, argv.env)?;
+    let target_dir = build_dir(unit, ctx)?;
+    let mut environment = argv.env;
+    environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
+    environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
     let out = invoke::call(unit, ctx, &words, &environment)?;
     let mut report = parse::clippy_report(
         &out.stdout,
@@ -73,7 +78,14 @@ pub(in super::super) fn run(
     }
     deny_warnings(&mut report.findings);
     charge(unit, ctx, &report.findings)?;
-    record(unit, ctx, watch, result, report.files, report.findings)
+    let files = dependencies::read(
+        ctx.root,
+        &workspace.workspace_root,
+        Path::new(&target_dir),
+        &report.artifacts,
+    )
+    .map_err(|why| invoke::unreadable(unit, &why))?;
+    record(unit, ctx, watch, result, files, report.findings)
 }
 
 fn failed_build(
@@ -113,17 +125,6 @@ fn deny_warnings(findings: &mut Vec<Finding>) {
             ..Finding::new(Level::Error, "Warnings fail this Clippy check")
         });
     }
-}
-
-fn build_environment(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    mut environment: Vec<(String, String)>,
-) -> invoke::Result<Vec<(String, String)>> {
-    let target_dir = build_dir(unit, ctx)?;
-    environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
-    environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir));
-    Ok(environment)
 }
 
 fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {

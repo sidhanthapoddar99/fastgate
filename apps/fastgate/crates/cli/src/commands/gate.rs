@@ -7,7 +7,7 @@ mod report;
 mod supervisor;
 
 use super::load_args::load_args;
-use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use fastgate_queue::Class;
 use report::Report;
@@ -91,7 +91,27 @@ pub const SPEC: Spec = Spec {
         schema: Some(include_str!("../../../../schemas/commands/gate.json")),
         ..Doc::EMPTY
     }],
-    env: super::run::RUN_VARS,
+    env: GATE_VARS,
+};
+
+const GATE_VARS: &[EnvVar] = &{
+    let run = super::run::RUN_VARS;
+    let mut vars = [EnvVar {
+        name: check_hook::MODE_ENV,
+        meaning: "the gate comparison mode, set for the repository check hook",
+        default: None,
+    }; super::run::RUN_VARS.len() + 2];
+    let mut index = 0;
+    while index < run.len() {
+        vars[index] = run[index];
+        index += 1;
+    }
+    vars[index + 1] = EnvVar {
+        name: check_hook::BASE_ENV,
+        meaning: "the gate comparison commit, set for the repository check hook",
+        default: None,
+    };
+    vars
 };
 
 fn command() -> Command {

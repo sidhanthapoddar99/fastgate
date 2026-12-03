@@ -189,7 +189,7 @@ fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
         .find(|finding| finding["rule"] == "dead_code")
         .expect("native warning");
     assert_eq!(warning["level"], "warning");
-    assert_eq!(doc["units"][0]["checked"], 1);
+    assert_eq!(doc["units"][0]["checked"], 2);
 }
 
 #[test]
@@ -220,4 +220,52 @@ fn rust_native_gate_bypasses_lint_cache_for_rerun_and_merge() {
         assert_eq!(code(&output), 0, "{doc:#}");
         assert_eq!(decisions(&doc), ["bypassed", "bypassed"], "{doc:#}");
     }
+}
+
+#[test]
+fn gate_counts_clippy_submodule_coverage_but_refuses_orphans() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("build.rs"), "fn main() {}\n").unwrap();
+    git(root, &["add", "build.rs"]);
+    git(root, &["commit", "-qm", "declare a build script"]);
+    fs::write(root.join("build.rs"), "fn main() { /* changed */ }\n").unwrap();
+    fs::write(
+        root.join("src/child.rs"),
+        "pub fn child() { /* changed */ }\n",
+    )
+    .unwrap();
+    let doc = report(&sample, &["gate", "--changed"], 0);
+    assert_eq!(doc["rungs"][0]["status"], "passed");
+    assert_eq!(doc["rungs"][1]["status"], "passed");
+    fs::write(root.join("src/orphan.rs"), "pub fn orphan() {}\n").unwrap();
+    let doc = report(&sample, &["gate", "--changed"], 3);
+    for rung in &doc["rungs"].as_array().unwrap()[..2] {
+        assert_eq!(rung["status"], "could-not-run");
+        let diagnostics = rung["details"]["diagnostics"].to_string();
+        assert!(diagnostics.contains("src/orphan.rs"), "{rung}");
+        assert!(!diagnostics.contains("src/child.rs"), "{rung}");
+    }
+}
+
+#[test]
+fn a_rust_compile_error_stops_the_changed_ladder() {
+    let sample = project();
+    let root = sample.dir.path();
+    let (without_format, _) = CONFIG.split_once("[target.format]").unwrap();
+    fs::write(root.join("fastgate.toml"), without_format).unwrap();
+    git(
+        root,
+        &["commit", "-qam", "use Clippy as the only lint unit"],
+    );
+    fs::write(
+        sample.dir.path().join("src/lib.rs"),
+        format!("{LIB}// bad-type\n"),
+    )
+    .unwrap();
+    let doc = report(&sample, &["gate", "--changed"], 1);
+    let rows = doc["rungs"].as_array().unwrap();
+    assert_eq!(rows[0]["status"], "failed");
+    assert!(rows[1..].iter().all(|row| row["status"] == "not-run"));
+    assert!(!doc.to_string().contains("FG9016"));
 }

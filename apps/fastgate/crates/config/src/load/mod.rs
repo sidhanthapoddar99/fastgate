@@ -364,7 +364,8 @@ fn follows(d: &Diagnostic, faults: &[Diagnostic]) -> bool {
         };
         let under =
             key == fk || key.starts_with(&format!("{fk}.")) || key.starts_with(&format!("{fk}["));
-        under && (!key.starts_with("rule[") || f.file == at.file)
+        let joined = key.starts_with("rule[") || key.starts_with("gate-coverage-exempt[");
+        under && (!joined || f.file == at.file)
     })
 }
 

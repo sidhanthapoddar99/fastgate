@@ -1,6 +1,6 @@
 //! Execute a native rung inside a verified ladder lease.
 
-use super::{cache, coverage, outcome, pick::Pick, probe::Observation, settle, worker};
+use super::{cache, outcome, pick::Pick, probe::Observation, settle, worker};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_config::Loaded;
 use fastgate_git::Repo;
@@ -21,7 +21,6 @@ pub(in crate::commands) fn borrowed(
     let mut observed = Observation::take(loaded, repo, pick, !no_work)?;
     let mut result = if no_work {
         outcome(false, reference, loaded, pick, &[], &[], &[])
-            .diagnostics(coverage::uncovered(pick, &[]))
     } else {
         let (lease, home, project) = scope;
         let eligible = !observed.cache_paths.is_empty();

@@ -36,7 +36,16 @@ case "$1" in
       printf '// modified by fixture compiler\n' >> src/lib.rs
     fi
     if ! grep -q 'no-package' src/lib.rs; then
-      printf '{"reason":"compiler-artifact","package_id":"fixture","target":{"src_path":"%s/src/lib.rs","kind":["lib"]}}\n' "$PWD"
+      output="$CARGO_TARGET_DIR/libfixture-fixture.rmeta"
+      : > "$output"
+      printf '%s: src/lib.rs src/child.rs\n' "$output" > "$CARGO_TARGET_DIR/fixture-fixture.d"
+      printf '{"reason":"compiler-artifact","package_id":"fixture","target":{"src_path":"%s/src/lib.rs","kind":["lib"]},"filenames":["%s"]}\n' "$PWD" "$output"
+      if [ -f build.rs ]; then
+        build_script="$CARGO_TARGET_DIR/build_script_build"
+        : > "$build_script"
+        printf '%s: build.rs\n' "$build_script" > "$build_script.d"
+        printf '{"reason":"compiler-artifact","package_id":"fixture","target":{"src_path":"%s/build.rs","kind":["custom-build"]},"filenames":["%s"]}\n' "$PWD" "$build_script"
+      fi
     fi
     printf '%s\n' '{"reason":"build-finished","success":true}'
     ;;

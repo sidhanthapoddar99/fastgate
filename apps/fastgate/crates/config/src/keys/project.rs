@@ -46,7 +46,7 @@ pub struct ProjectFile {
     /// Optional command, run from the project root in the final gate rung after
     /// fastgate's own check. The command runs even when the diff selects no work.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
+    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
     pub gate_check: Option<Sourced<Vec<String>>>,
     /// Reasoned exceptions to native source coverage in changed and delta gates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -131,16 +131,7 @@ impl GateCoverageExemption {
         }
         let mut set = globset::GlobSetBuilder::new();
         for path in &self.paths {
-            if path.is_empty() || path.starts_with('/') || path.split('/').any(|part| part == "..")
-            {
-                return Err("coverage exemption paths must be project-relative globs".into());
-            }
-            set.add(
-                globset::GlobBuilder::new(path)
-                    .literal_separator(true)
-                    .build()
-                    .map_err(|error| format!("invalid coverage exemption glob: {error}"))?,
-            );
+            set.add(fastgate_select::matcher::project_glob(path)?);
         }
         set.build().map_err(|error| error.to_string())
     }

@@ -134,37 +134,130 @@ fn tsc(path: &Path, text: &str, missing: &mut Vec<PathBuf>) -> Result<Vec<PathBu
         .collect()
 }
 
-pub(super) fn check_js(path: &Path) -> Result<Option<bool>, String> {
-    effective_check_js(path, 0)
+/// Whether a project with this config checks this JS file, or does not govern it.
+pub(super) fn check_js(path: &Path, source: &Path) -> Result<Option<bool>, String> {
+    let mut remaining = MAX_CHAIN;
+    let config = JsProject::read(path, &mut remaining)?;
+    config
+        .includes(path, source)
+        .map(|includes| includes.then_some(config.check_js.unwrap_or(false)))
 }
 
-fn effective_check_js(path: &Path, depth: usize) -> Result<Option<bool>, String> {
-    use jsonc_parser::JsonValue;
-    if depth >= MAX_CHAIN {
-        return Err("the TypeScript config chain does not terminate".into());
-    }
-    let text = read(path)?.ok_or("the TypeScript config is missing")?;
-    let doc = jsonc_parser::parse_to_value(&text, &Default::default())
-        .map_err(|_| "invalid TypeScript config")?;
-    let Some(JsonValue::Object(doc)) = doc else {
-        return Err("invalid TypeScript config".into());
-    };
-    if let Some(value) = doc
-        .get_object("compilerOptions")
-        .and_then(|opts| opts.get("checkJs"))
-    {
-        return match value {
-            JsonValue::Boolean(value) => Ok(Some(*value)),
-            _ => Err("TypeScript checkJs must be a boolean".into()),
-        };
-    }
-    let parents = tsc(path, &text, &mut Vec::new())?;
-    for parent in parents.iter().rev() {
-        if let Some(value) = effective_check_js(parent, depth + 1)? {
-            return Ok(Some(value));
+#[derive(Default)]
+struct JsProject {
+    check_js: Option<bool>,
+    files: Option<JsPatterns>,
+    include: Option<JsPatterns>,
+    exclude: Option<JsPatterns>,
+}
+
+impl JsProject {
+    fn read(path: &Path, remaining: &mut usize) -> Result<Self, String> {
+        use jsonc_parser::JsonValue;
+        if *remaining == 0 {
+            return Err("the TypeScript config chain does not terminate".into());
         }
+        *remaining -= 1;
+        let text = read(path)?.ok_or("the TypeScript config is missing")?;
+        let doc = jsonc_parser::parse_to_value(&text, &Default::default())
+            .map_err(|_| "invalid TypeScript config")?;
+        let Some(JsonValue::Object(doc)) = doc else {
+            return Err("invalid TypeScript config".into());
+        };
+        let check_js = match doc
+            .get_object("compilerOptions")
+            .and_then(|opts| opts.get("checkJs"))
+        {
+            Some(JsonValue::Boolean(value)) => Some(*value),
+            Some(_) => return Err("TypeScript checkJs must be a boolean".into()),
+            None => None,
+        };
+        let patterns = |key| match doc.get(key) {
+            Some(JsonValue::Array(values)) if strings(values).len() == values.len() => {
+                Ok(Some(JsPatterns {
+                    folder: path.parent().expect("config parent").to_path_buf(),
+                    values: strings(values),
+                }))
+            }
+            None => Ok(None),
+            _ => Err(format!("invalid TypeScript {key}")),
+        };
+        let mut project = Self {
+            check_js,
+            files: patterns("files")?,
+            include: patterns("include")?,
+            exclude: patterns("exclude")?,
+        };
+        for parent in tsc(path, &text, &mut Vec::new())?.into_iter().rev() {
+            let inherited = Self::read(&parent, remaining)?;
+            project.check_js = project.check_js.or(inherited.check_js);
+            project.files = project.files.or(inherited.files);
+            project.include = project.include.or(inherited.include);
+            project.exclude = project.exclude.or(inherited.exclude);
+        }
+        Ok(project)
     }
-    Ok(None)
+
+    fn includes(&self, path: &Path, source: &Path) -> Result<bool, String> {
+        if self.files.as_ref().is_some_and(|files| {
+            files.values.iter().any(|file| {
+                crate::finding::lexical(&files.folder.join(file.replace('\\', "/"))) == source
+            })
+        }) {
+            return Ok(true);
+        }
+        let included = match &self.include {
+            Some(include) => include.matches(source)?,
+            None => {
+                self.files.is_none()
+                    && path
+                        .parent()
+                        .is_some_and(|parent| source.starts_with(parent))
+            }
+        };
+        if !included {
+            return Ok(false);
+        }
+        self.exclude.as_ref().map_or(Ok(true), |exclude| {
+            exclude.matches(source).map(|excluded| !excluded)
+        })
+    }
+}
+
+struct JsPatterns {
+    folder: PathBuf,
+    values: Vec<String>,
+}
+
+impl JsPatterns {
+    fn matches(&self, source: &Path) -> Result<bool, String> {
+        for value in &self.values {
+            let path = crate::finding::lexical(&self.folder.join(value.replace('\\', "/")));
+            let pattern = path.to_str().ok_or("non-UTF-8 TypeScript project path")?;
+            let has_wildcards = pattern.contains(['*', '?']);
+            if has_wildcards {
+                let mut escaped = String::new();
+                for letter in pattern.chars() {
+                    if matches!(letter, '[' | ']' | '{' | '}') {
+                        escaped.push('\\');
+                    }
+                    escaped.push(letter);
+                }
+                let matched = globset::GlobBuilder::new(&escaped)
+                    .literal_separator(true)
+                    .build()
+                    .map_err(|error| format!("invalid TypeScript project pattern: {error}"))?
+                    .compile_matcher()
+                    .is_match(source);
+                if matched {
+                    return Ok(true);
+                }
+            } else if source.starts_with(path) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 fn typescript_path(

@@ -96,7 +96,13 @@
         "type": "string"
       },
       "description": "Optional command, run from the project root in the final gate rung after\nfastgate's own check. The command runs even when the diff selects no work.",
-      "minItems": 1
+      "minItems": 1,
+      "prefixItems": [
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
     },
     "gate-coverage-exempt": {
       "type": "array",
@@ -400,7 +406,12 @@
           "description": "Why these source files are intentionally outside the selected checks.",
           "pattern": "\\S"
         }
-      }
+      },
+      "required": [
+        "paths",
+        "rungs",
+        "reason"
+      ]
     },
     "GateCoverageRung": {
       "type": "string",
