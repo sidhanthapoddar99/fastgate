@@ -1,6 +1,7 @@
 //! Look up an ordinary pass before admission and publish only after the exact job retires.
 
 mod grant;
+mod lookup;
 mod prepare;
 mod report;
 mod steps;
@@ -9,7 +10,7 @@ pub(super) use prepare::can_prepare_locally;
 use super::{Driver, Failure, LeafOutcome, TargetJob, Work, reports};
 use crate::commands::run::ordinary_cache::declared::Declared;
 use crate::runview::cache::{self, Decision, Note};
-use fastgate_cache::ordinary::{Attempt, Lookup, PassCounts, Results};
+use fastgate_cache::ordinary::{Attempt, PassCounts, Results};
 use std::{borrow::Cow, time::Duration};
 
 struct Recording {
@@ -36,10 +37,6 @@ enum Proof {
 }
 
 impl Proof {
-    fn needs_grant(self) -> bool {
-        self.needs_artifacts() || matches!(self, Self::Junit)
-    }
-
     fn needs_artifacts(self) -> bool {
         matches!(self, Self::Compiled | Self::Go)
     }
@@ -51,9 +48,7 @@ pub(super) enum Plan {
 }
 
 pub(super) struct Hit {
-    origin: String,
-    declared: bool,
-    counts: PassCounts,
+    credit: lookup::Credit,
     fallthrough: Pending,
 }
 
@@ -101,50 +96,13 @@ impl Pending {
     }
 }
 
+/// The worker's decision for a target or one of its parts, before its job is admitted.
 pub(super) fn plan(driver: &Driver<'_, '_>, target: &str, part: Option<&str>) -> Plan {
-    if !driver.work.result_reuse || !driver.queue.scopes {
+    if !driver.queue.scopes {
         return Plan::Run(Pending::default());
     }
-    match prepare::prepare(driver, target, part) {
-        Ok((mut record, lookup)) => match lookup {
-            Lookup::Hit(origin) => {
-                let Some(counts) = record.results.pass_counts(&record.selector, &origin) else {
-                    return unkeyable(
-                        "the passing result's case counts could not be verified".into(),
-                    );
-                };
-                let declared = record.declared.is_some();
-                record.miss = Some("another part could not be reused".into());
-                Plan::Hit(Hit {
-                    origin,
-                    declared,
-                    counts,
-                    fallthrough: Pending {
-                        note: None,
-                        record: Some(record),
-                    },
-                })
-            }
-            Lookup::Sample(origin) => {
-                record.sampled = Some(origin);
-                Plan::Run(Pending {
-                    note: None,
-                    record: Some(record),
-                })
-            }
-            Lookup::Miss(why) => {
-                record.miss = Some(why);
-                Plan::Run(Pending {
-                    note: None,
-                    record: Some(record),
-                })
-            }
-            Lookup::Disabled => {
-                unkeyable("a sampled verdict disagreed, so the target's cache is disabled".into())
-            }
-        },
-        Err(why) => unkeyable(why),
-    }
+    let source = lookup::Source::worker(driver.work, driver.home, driver.selection_memo);
+    lookup::lookup(&source, target, part)
 }
 
 impl Hit {
@@ -153,20 +111,13 @@ impl Hit {
     }
 }
 
-fn unkeyable(why: String) -> Plan {
-    Plan::Run(Pending {
-        note: Some(why),
-        record: None,
-    })
-}
-
 pub(super) fn hit(
     driver: &Driver<'_, '_>,
     work: &Work<'_>,
     plan: &TargetJob,
     hit: Hit,
 ) -> Result<LeafOutcome, Failure> {
-    report::deliver(driver, work, plan, hit)
+    report::deliver(driver, work, plan, &hit.credit)
 }
 
 impl Recording {

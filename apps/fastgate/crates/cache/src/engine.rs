@@ -18,9 +18,27 @@ type Hash = [u8; 32];
 
 /// SHA-256 of the current executable. The home memo is only a speedup.
 pub fn engine_digest(home: &Home) -> io::Result<Hash> {
+    running(home, Memo::Kept)
+}
+
+/// [`engine_digest`] for a caller that must write nothing under the home, such as one that credits
+/// a stored pass without running. It reads the memo without making any file and keeps no digest it
+/// computed, so while the home has none for this image, each call hashes the whole image.
+pub fn engine_digest_read_only(home: &Home) -> io::Result<Hash> {
+    running(home, Memo::ReadOnly)
+}
+
+/// Whether a digest computed for the running image is kept in the home's memo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Memo {
+    Kept,
+    ReadOnly,
+}
+
+fn running(home: &Home, mode: Memo) -> io::Result<Hash> {
     let mut image = File::open("/proc/self/exe")?;
     let observation = Observation::verified(&image);
-    digest(&mut image, home, observation, hash)
+    digest(&mut image, home, observation, mode, hash)
 }
 
 struct Observation {
@@ -72,29 +90,27 @@ fn digest(
     image: &mut File,
     home: &Home,
     observation: Option<Observation>,
+    mode: Memo,
     full: impl FnOnce(&mut File) -> io::Result<Hash>,
 ) -> io::Result<Hash> {
     let Some(observation) = observation else {
         return full(image);
     };
-    if let Some(digest) = memo::lookup(
-        home,
-        &observation.stamp.key,
-        &observation.boot,
-        observation.began,
-    ) && observation.recheck(image).is_some()
+    let read = match mode {
+        Memo::Kept => memo::lookup,
+        Memo::ReadOnly => memo::lookup_unchanged,
+    };
+    let (stamp, boot) = (&observation.stamp.key, &observation.boot);
+    if let Some(digest) = read(home, stamp, boot, observation.began)
+        && observation.recheck(image).is_some()
     {
         return Ok(digest);
     }
     let digest = full(image)?;
-    if let Some(now) = observation.recheck(image) {
-        memo::remember(
-            home,
-            &observation.stamp.key,
-            &observation.boot,
-            now,
-            &digest,
-        );
+    if mode == Memo::Kept
+        && let Some(now) = observation.recheck(image)
+    {
+        memo::remember(home, stamp, boot, now, &digest);
     }
     Ok(digest)
 }

@@ -37,8 +37,28 @@ pub struct UnitResult {
 }
 
 impl UnitResult {
-    /// Credit a stored pass after its declared receipt was verified for the current checkout.
+    /// Credit a stored pass after its record was verified for the current checkout. The record's
+    /// covered paths become this result's coverage, so its checked count must name exactly that
+    /// many paths; a record whose count and set disagree is refused rather than trusted.
     pub fn from_verified_pass(
+        name: &str,
+        tool: &str,
+        version: &str,
+        files: usize,
+        checked: usize,
+        covered_paths: BTreeSet<String>,
+    ) -> Option<Self> {
+        if checked != covered_paths.len() {
+            return None;
+        }
+        let mut pass = Self::from_counted_pass(name, tool, version, files, checked)?;
+        pass.covered_paths = covered_paths;
+        Some(pass)
+    }
+
+    /// Credit a stored pass whose record keeps counts only. It proves the verdict but not which
+    /// sources were checked, so it covers no path under the gate's coverage rule.
+    pub fn from_counted_pass(
         name: &str,
         tool: &str,
         version: &str,
@@ -99,8 +119,8 @@ impl UnitResult {
         self.checked
     }
 
-    /// The source paths this invocation proved it checked. Older stored passes
-    /// carry counts only and do not supply this evidence.
+    /// The source paths this invocation, or the stored pass it was credited from, proved it
+    /// checked. A pass stored with counts only supplies none.
     pub fn covered_paths(&self) -> &BTreeSet<String> {
         &self.covered_paths
     }

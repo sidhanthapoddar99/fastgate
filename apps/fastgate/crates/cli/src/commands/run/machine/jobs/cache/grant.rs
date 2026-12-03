@@ -43,9 +43,12 @@ pub(super) fn resolve(
         Lookup::Hit(origin) => {
             let counts = record.results.pass_counts(&record.selector, &origin)?;
             Some(Hit {
-                origin,
-                counts,
-                declared: record.declared.is_some(),
+                credit: super::lookup::Credit {
+                    target: target.into(),
+                    origin,
+                    declared: record.declared.is_some(),
+                    counts,
+                },
                 fallthrough: Pending::default(),
             })
         }

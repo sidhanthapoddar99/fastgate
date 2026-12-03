@@ -19,7 +19,7 @@ use fastgate_lint::{Summary, UnitResult, report};
 use fastgate_select::Rung;
 use serde::Serialize;
 
-mod coverage;
+pub(super) mod coverage;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) enum Kind {
