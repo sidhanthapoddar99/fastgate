@@ -23,7 +23,7 @@ pub mod run;
 pub mod shared;
 pub mod wait;
 
-pub use check::{Checked, Measured, check_file};
+pub use check::{Checked, Measured, check_file, shares_in_file, waits_in_file};
 pub use lang::Lang;
 pub use policy::{Enforce, Patch, Policy, Rule, Settings};
 pub use run::{Ctx, check};

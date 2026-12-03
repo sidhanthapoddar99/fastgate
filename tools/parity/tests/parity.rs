@@ -2,7 +2,8 @@
 //! history of main. Each fails on any target Studio selects that fastgate does not, and on any
 //! extra target without an accepted explanation. Each writes its report to target/parity/<check>.md.
 
-use fastgate_parity::compare::{Case, case, compare, compare_batched};
+use fastgate_parity::compare::{Case, case, compare_answers, compare_batched};
+use fastgate_parity::oracle::Answer;
 use fastgate_parity::runtime::test_threads;
 use fastgate_parity::studio::Studio;
 use fastgate_parity::{arms, oracle, side};
@@ -34,20 +35,40 @@ fn check_2_a_path_per_crossing_arm_that_only_that_arm_decides() {
     let sh = fs::read_to_string(studio.root.join("scripts/common/targets.sh")).expect("targets.sh");
     let arms = arms::star_arms(&sh);
     assert!(arms.len() > 40, "found {} arms with a star", arms.len());
-    let paths: Vec<String> = arms.iter().map(|a| arms::arm_path(&a.pattern)).collect();
+    let cases: Vec<Case> = arms
+        .iter()
+        .map(|arm| {
+            let path = arms::arm_path(&arm.pattern);
+            case(format!("`{path}` for arm `{}`", arm.pattern), vec![path])
+        })
+        .collect();
+    let paths: Vec<_> = cases
+        .iter()
+        .map(|case| case.changes.paths.clone())
+        .collect();
     // Each path must get another answer from Studio once its arm is gone, or it proves nothing
     // about the port of that arm.
-    let with_arm = oracle::run_cases(
-        &studio.root,
-        &paths.iter().map(|p| vec![p.clone()]).collect::<Vec<_>>(),
-        1,
-    );
+    let with_arm = oracle::run_cases(&studio.root, &paths, 1);
+    assert_arm_witnesses(&studio, &sh, &arms, &paths, &with_arm);
+    compare_answers("2-path-per-arm", &studio, &compiled, &cases, &with_arm).assert_passes();
+}
+
+fn assert_arm_witnesses(
+    studio: &Studio,
+    source: &str,
+    arms: &[arms::Arm],
+    paths: &[Vec<String>],
+    with_arm: &[Answer],
+) {
+    assert_eq!(arms.len(), paths.len(), "one path per arm");
+    assert_eq!(with_arm.len(), paths.len(), "one oracle answer per path");
     let tmp = tempfile::tempdir().expect("a temporary folder");
     let mut unproven = Vec::new();
-    for ((arm, path), before) in arms.iter().zip(&paths).zip(&with_arm) {
+    for ((arm, path), before) in arms.iter().zip(paths).zip(with_arm) {
         let file = tmp.path().join("targets.sh");
-        fs::write(&file, arms::without(&sh, arm)).expect("the changed copy");
-        let after = &oracle::run_cases_with(&studio.root, Some(&file), &[vec![path.clone()]])[0];
+        fs::write(&file, arms::without(source, arm)).expect("the changed copy");
+        let after =
+            &oracle::run_cases_with(&studio.root, Some(&file), std::slice::from_ref(path))[0];
         if after == before {
             unproven.push(arm.pattern.as_str());
         }
@@ -59,12 +80,6 @@ fn check_2_a_path_per_crossing_arm_that_only_that_arm_decides() {
         arms::UNOBSERVABLE,
         "the arms whose path Studio answers alike without them"
     );
-    let cases: Vec<Case> = arms
-        .iter()
-        .zip(paths)
-        .map(|(a, path)| case(format!("`{path}` for arm `{}`", a.pattern), vec![path]))
-        .collect();
-    compare("2-path-per-arm", &studio, &compiled, &cases).assert_passes();
 }
 
 #[test]
@@ -84,7 +99,7 @@ fn check_2_every_literal_arm_as_a_path_of_its_own() {
         .into_iter()
         .map(|p| case(p.clone(), vec![p]))
         .collect();
-    compare("2-literal-arms", &studio, &compiled, &cases).assert_passes();
+    compare_batched("2-literal-arms", &studio, &compiled, &cases, 1).assert_passes();
 }
 
 #[test]
@@ -102,7 +117,7 @@ fn check_3_two_hundred_commits_of_main() {
             )
         })
         .collect();
-    let report = compare("3-history-of-main", &studio, &compiled, &cases);
+    let report = compare_batched("3-history-of-main", &studio, &compiled, &cases, 1);
     println!(
         "fallback to every default target: oracle {} of 200, fastgate {} of 200",
         report.fallback_oracle, report.fallback_fastgate

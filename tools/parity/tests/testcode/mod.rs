@@ -3,7 +3,7 @@
 
 use fastgate_parity::runtime::test_threads;
 use fastgate_parity::studio::Studio;
-use fastgate_testcode::{Checked, Lang, Policy, check_file};
+use fastgate_testcode::Lang;
 
 /// Where a file's code comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,20 +37,20 @@ pub fn origin(path: &str, text: &str) -> Origin {
 }
 
 /// One file's results.
-pub struct File {
+pub struct File<T> {
     pub path: String,
     pub lang: Lang,
     pub origin: Origin,
-    pub checked: Checked,
+    pub analysis: T,
 }
 
 /// Every test file read, and those that could not be read, with why.
-pub struct Inventory {
-    pub files: Vec<File>,
+pub struct Inventory<T> {
+    pub files: Vec<File<T>>,
     pub unread: Vec<(String, String)>,
 }
 
-impl Inventory {
+impl<T> Inventory<T> {
     /// The report's line on its coverage: complete, or the files left out and why.
     pub fn coverage(&self) -> String {
         if self.unread.is_empty() {
@@ -69,13 +69,26 @@ impl Inventory {
 }
 
 /// What reading one candidate gave.
-enum Read {
-    Kept(File),
+enum Read<T> {
+    Kept(File<T>),
     Empty,
     Unread(String, String),
 }
 
-pub fn read_all(studio: &Studio) -> Inventory {
+pub fn read_findings<T: Send>(
+    studio: &Studio,
+    analyze: impl Fn(&str, Lang, &str) -> Result<Vec<T>, String> + Sync,
+) -> Inventory<Vec<T>> {
+    read_all(studio, |path, lang, text| {
+        let found = analyze(path, lang, text)?;
+        Ok((!found.is_empty()).then_some(found))
+    })
+}
+
+pub fn read_all<T: Send>(
+    studio: &Studio,
+    analyze: impl Fn(&str, Lang, &str) -> Result<Option<T>, String> + Sync,
+) -> Inventory<T> {
     let candidates: Vec<(String, Lang)> = studio
         .tracked()
         .into_iter()
@@ -84,14 +97,14 @@ pub fn read_all(studio: &Studio) -> Inventory {
     let chunks: Vec<_> = candidates
         .chunks(candidates.len().div_ceil(test_threads()).max(1))
         .collect();
-    let read: Vec<Read> = std::thread::scope(|s| {
+    let read: Vec<Read<T>> = std::thread::scope(|s| {
         let handles: Vec<_> = chunks
             .iter()
             .map(|chunk| {
                 s.spawn(|| {
                     chunk
                         .iter()
-                        .map(|(path, lang)| one(studio, path, *lang))
+                        .map(|(path, lang)| one(studio, path, *lang, &analyze))
                         .collect::<Vec<_>>()
                 })
             })
@@ -115,7 +128,12 @@ pub fn read_all(studio: &Studio) -> Inventory {
     inventory
 }
 
-fn one(studio: &Studio, path: &str, lang: Lang) -> Read {
+fn one<T>(
+    studio: &Studio,
+    path: &str,
+    lang: Lang,
+    analyze: &impl Fn(&str, Lang, &str) -> Result<Option<T>, String>,
+) -> Read<T> {
     let bytes = match std::fs::read(studio.root.join(path)) {
         Ok(b) => b,
         Err(e) => return Read::Unread(path.to_owned(), e.to_string()),
@@ -123,23 +141,16 @@ fn one(studio: &Studio, path: &str, lang: Lang) -> Read {
     let Ok(text) = String::from_utf8(bytes) else {
         return Read::Unread(path.to_owned(), "not UTF-8 text".to_owned());
     };
-    let checked = match check_file(path, lang, &text, &Policy::default()) {
-        Ok(c) => c,
-        Err(why) => return Read::Unread(path.to_owned(), why),
-    };
-    if checked.tests.is_empty()
-        && checked.waits.is_empty()
-        && checked.shares.is_empty()
-        && checked.broken.is_none()
-    {
-        return Read::Empty;
+    match analyze(path, lang, &text) {
+        Ok(Some(analysis)) => Read::Kept(File {
+            path: path.to_owned(),
+            lang,
+            origin: origin(path, &text),
+            analysis,
+        }),
+        Ok(None) => Read::Empty,
+        Err(why) => Read::Unread(path.to_owned(), why),
     }
-    Read::Kept(File {
-        path: path.to_owned(),
-        lang,
-        origin: origin(path, &text),
-        checked,
-    })
 }
 
 /// Writes a report under the harness's `target/parity/`.

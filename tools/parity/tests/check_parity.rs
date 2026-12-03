@@ -16,13 +16,13 @@
 //!   parity checks must explain each of those targets, so the unit follows an explained extra.
 
 use fastgate_diag::Location;
-use fastgate_parity::oracle::{run_cases, run_checks};
+use fastgate_parity::oracle::{Answer, run_cases, run_checks};
 use fastgate_parity::runtime::test_threads;
 use fastgate_parity::side::load;
 use fastgate_parity::studio::Studio;
 use fastgate_select::{
     Changes, Compiled, Fate, Name, Pattern, Plan, Rung, SelectionKind, Target, Why, for_rung, full,
-    reach::reach, select,
+    reach::reach, select, trace,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -129,25 +129,34 @@ fn model_with_units(
 fn cases(base: &Compiled, tracked: &[String]) -> Vec<Vec<String>> {
     let mut by_owner: BTreeMap<String, String> = BTreeMap::new();
     for path in tracked {
-        let changes = Changes {
-            paths: vec![path.clone()],
-            outside: Vec::new(),
-        };
-        let Ok(plan) = select(base, &changes) else {
-            continue;
-        };
-        if let Fate::Owned { owner, .. } = &plan.paths[0].fate {
-            by_owner
-                .entry(owner.clone())
-                .or_insert_with(|| path.clone());
+        let traced = trace(base, path).unwrap_or_else(|fault| panic!("{path}: {fault:?}"));
+        if let Fate::Owned { owner, .. } = traced.fate {
+            by_owner.entry(owner).or_insert_with(|| path.clone());
         }
     }
-    let singles: Vec<String> = by_owner.into_values().collect();
+    let singles: Vec<String> = by_owner
+        .into_iter()
+        .map(|(owner, path)| owner_witness(base, &owner, path))
+        .collect();
     let mut out: Vec<Vec<String>> = singles.iter().map(|p| vec![p.clone()]).collect();
     out.extend(singles.windows(2).map(|w| w.to_vec()));
     out.push(vec!["fastgate-parity/no-owner.txt".to_owned()]);
     out.push(Vec::new());
     out
+}
+
+fn owner_witness(base: &Compiled, owner: &str, path: String) -> String {
+    let changes = Changes {
+        paths: vec![path.clone()],
+        outside: Vec::new(),
+    };
+    let plan = select(base, &changes).expect("a plan for the owner's representative path");
+    let fate = plan.paths.first().map(|t| &t.fate);
+    assert!(
+        matches!(fate, Some(Fate::Owned { owner: actual, .. }) if actual.as_str() == owner),
+        "{path}: the plan did not confirm owner {owner}"
+    );
+    path
 }
 
 /// What fastgate answered for one case: the rung's units, the test targets its test plan runs,
@@ -250,15 +259,40 @@ fn explained(
         })
 }
 
+struct Witnesses {
+    paths: Vec<Vec<String>>,
+    studio_tests: Vec<Answer>,
+    workers: usize,
+}
+
+impl Witnesses {
+    fn new(base: &Compiled, studio: &Studio) -> Self {
+        let paths = cases(base, &studio.tracked());
+        let workers = test_threads();
+        let studio_tests = run_cases(&studio.root, &paths, workers);
+        assert_eq!(studio_tests.len(), paths.len(), "one test answer per case");
+        Self {
+            paths,
+            studio_tests,
+            workers,
+        }
+    }
+}
+
 /// Each case where the two sides differ beyond the explained extras, with both answers.
-fn differences(base: &Compiled, studio: &Studio, rung: (&str, Rung), map: Mapping) -> Vec<String> {
-    let cases = cases(base, &studio.tracked());
-    let workers = test_threads();
-    let oracle = run_checks(&studio.root, rung.0, &cases, workers);
-    let studio_tests = run_cases(&studio.root, &cases, workers);
-    let compiled = model_with_units(base, &oracle[cases.len() - 1], rung.1, map);
+fn differences(
+    base: &Compiled,
+    studio: &Studio,
+    witnesses: &Witnesses,
+    rung: (&str, Rung),
+    map: Mapping,
+) -> Vec<String> {
+    let cases = &witnesses.paths;
+    let oracle = run_checks(&studio.root, rung.0, cases, witnesses.workers);
+    assert_eq!(oracle.len(), cases.len(), "one check answer per case");
+    let compiled = model_with_units(base, oracle.last().expect("the full run"), rung.1, map);
     let mut out = Vec::new();
-    for ((case, want), studio_tests) in cases.iter().zip(&oracle).zip(&studio_tests) {
+    for ((case, want), studio_tests) in cases.iter().zip(&oracle).zip(&witnesses.studio_tests) {
         let got = fastgate(&compiled, rung.1, case);
         let extra_tests: BTreeSet<String> = got
             .tests
@@ -282,8 +316,9 @@ fn differences(base: &Compiled, studio: &Studio, rung: (&str, Rung), map: Mappin
 fn each_check_rung_selects_the_units_studio_checks() {
     let studio = Studio::locate();
     let base = load(&studio.root);
+    let witnesses = Witnesses::new(&base, &studio);
     for rung in [("lint", Rung::Lint), ("typecheck", Rung::Typecheck)] {
-        let found = differences(&base, &studio, rung, check_target);
+        let found = differences(&base, &studio, &witnesses, rung, check_target);
         assert!(
             found.is_empty(),
             "{} against {}:\n{}",
@@ -304,7 +339,8 @@ fn a_wrong_mapping_is_seen() {
     }
     let studio = Studio::locate();
     let base = load(&studio.root);
-    let found = differences(&base, &studio, ("lint", Rung::Lint), wrong);
+    let witnesses = Witnesses::new(&base, &studio);
+    let found = differences(&base, &studio, &witnesses, ("lint", Rung::Lint), wrong);
     assert!(
         !found.is_empty(),
         "a mapping that drops platform-api must differ from Studio"

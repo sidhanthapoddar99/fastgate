@@ -5,12 +5,14 @@
 //! `target/parity/testcode-shared-studio.md`.
 
 use fastgate_parity::studio::Studio;
-use fastgate_testcode::{Rule, Share};
+use fastgate_testcode::{Rule, Share, shares_in_file};
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use testcode::{File, Origin, read_all, write_report};
+use testcode::{File, Origin, read_findings, write_report};
 
 mod testcode;
+
+type SharedFile = File<Vec<Share>>;
 
 const RULES: [Rule; 4] = [
     Rule::TestFixedPort,
@@ -19,19 +21,19 @@ const RULES: [Rule; 4] = [
     Rule::TestSharedDatabase,
 ];
 
-fn all(files: &[File]) -> Vec<(&File, &Share)> {
+fn all(files: &[SharedFile]) -> Vec<(&SharedFile, &Share)> {
     files
         .iter()
-        .flat_map(|f| f.checked.shares.iter().map(move |s| (f, s)))
+        .flat_map(|f| f.analysis.iter().map(move |s| (f, s)))
         .collect()
 }
 
-fn table(files: &[File]) -> String {
+fn table(files: &[SharedFile]) -> String {
     let mut rows: BTreeMap<(Origin, &str), (usize, [usize; 4])> = BTreeMap::new();
-    for f in files.iter().filter(|f| !f.checked.shares.is_empty()) {
+    for f in files {
         let row = rows.entry((f.origin, f.lang.name())).or_default();
         row.0 += 1;
-        for s in &f.checked.shares {
+        for s in &f.analysis {
             let i = RULES
                 .iter()
                 .position(|r| *r == s.rule)
@@ -54,7 +56,7 @@ fn table(files: &[File]) -> String {
 }
 
 /// How each rule's findings split: bound or connected, where a path lands.
-fn kinds(files: &[File]) -> String {
+fn kinds(files: &[SharedFile]) -> String {
     let mut by: BTreeMap<(&str, String), usize> = BTreeMap::new();
     for (_, s) in all(files) {
         let how = match s.place {
@@ -70,7 +72,7 @@ fn kinds(files: &[File]) -> String {
     out
 }
 
-fn line(f: &File, s: &Share) -> String {
+fn line(f: &SharedFile, s: &Share) -> String {
     let test = s
         .test
         .as_deref()
@@ -91,7 +93,7 @@ const HEAD: &str =
 
 /// The ten likeliest to collide: what a test takes before what it reaches, a database or a
 /// port before a path; Studio's own code before vendored code.
-fn worst(files: &[File], n: usize) -> String {
+fn worst(files: &[SharedFile], n: usize) -> String {
     let mut list = all(files);
     list.sort_by(|a, b| {
         (a.0.origin, a.1.weight(), &a.0.path, a.1.line).cmp(&(
@@ -110,14 +112,14 @@ fn worst(files: &[File], n: usize) -> String {
 }
 
 /// Every finding, worst first, for the record and the cross-check with the isolation audit.
-fn every(files: &[File]) -> String {
+fn every(files: &[SharedFile]) -> String {
     worst(files, usize::MAX)
 }
 
 #[test]
 fn studios_shared_state_through_the_test_code_rules() {
     let studio = Studio::locate();
-    let inventory = read_all(&studio);
+    let inventory = read_findings(&studio, shares_in_file);
     let files = &inventory.files;
     assert!(
         !all(files).is_empty(),
