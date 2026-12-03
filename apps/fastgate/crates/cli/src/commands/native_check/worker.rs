@@ -164,7 +164,8 @@ pub(super) fn check(
         lease.run().to_string(),
     );
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
-    let serial = pick.short_capture_batch();
+    let jobs = pick.jobs(loaded);
+    let serial = pick.short_capture_batch(&jobs);
     let session = if serial {
         lease.verify_capture_scope()?;
         Session::in_lease_tree(register)
@@ -208,8 +209,7 @@ pub(super) fn check(
         .receipts
         .start_scan(&loaded.root, threads)
         .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
-    let (results, skipped, warnings) =
-        schedule::run(&pick.jobs(loaded), ctx, home, project, &mut cache);
+    let (results, skipped, warnings) = schedule::run(&jobs, ctx, home, project, &mut cache);
     observed.cache_records.replace(cache.batch.records);
     let report = super::outcome(
         json,

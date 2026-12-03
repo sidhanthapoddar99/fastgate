@@ -1,6 +1,37 @@
 use super::{LIB, code, fs, project, report};
 
 #[test]
+fn a_rust_edit_selecting_every_lint_unit_skips_cargo_graph_discovery() {
+    let sample = project();
+    let helper = sample.home.path().join("probe-bin");
+    let called = sample.home.path().join("graph-was-read");
+    fs::create_dir(&helper).unwrap();
+    super::executable(
+        &helper.join("cargo"),
+        "#!/bin/sh\nprintf 'called\\n' > \"$FG_GRAPH_MARKER\"\nexit 1\n",
+    );
+    fs::write(
+        sample.dir.path().join("src/lib.rs"),
+        format!("{LIB}// one edit\n"),
+    )
+    .unwrap();
+    let path = format!("{}:{}", helper.display(), std::env::var("PATH").unwrap());
+    let (doc, out) = sample.json_env(
+        &["lint", "--no-cache"],
+        &[
+            crate::common::LIGHT_JOBS,
+            ("PATH", &path),
+            ("FG_GRAPH_MARKER", called.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let units = doc["units"].as_array().unwrap();
+    assert_eq!(units.len(), 2);
+    assert_eq!(units[1]["checked"], 1);
+    assert!(!called.exists());
+}
+
+#[test]
 fn named_clippy_units_are_no_work_on_a_clean_tree() {
     let sample = project();
     for args in [["lint", "clippy"], ["typecheck", "rust-types"]] {

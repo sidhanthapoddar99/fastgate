@@ -1,0 +1,178 @@
+//! Select the changed units and widen the selection when the Cargo graph can add work.
+
+use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure, on_rung};
+use crate::frame::spec::Failure;
+use fastgate_config::Loaded;
+use fastgate_git::Repo;
+use fastgate_select::{
+    Changes, Plan, Planned, SelectionKind, UnverifiedInput, Why, for_changed_link,
+    for_rung_with_inputs_and_configs, select_checks,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn selected(
+    kind: Kind,
+    loaded: &Loaded,
+    changes: &Changes,
+    repo: &Repo,
+    link: Option<&str>,
+    unverified: &[UnverifiedInput],
+    configs: &ConfigInputs,
+) -> Result<Vec<UnitPick>, Failure> {
+    if !loaded
+        .config
+        .checks
+        .keys()
+        .any(|name| on_rung(kind, loaded, name))
+    {
+        return Err(failure(format!(
+            "the config declares no native {} unit",
+            kind.label()
+        )));
+    }
+    let compiled = &loaded.compiled;
+    let select =
+        |plan: Option<&Plan>| select_rungs(kind, loaded, changes, link, unverified, configs, plan);
+    if link.is_some() {
+        return select(None);
+    }
+    let plan = select_checks(compiled, changes)?;
+    if changes.paths.len() == 1
+        && changes.outside.is_empty()
+        && let Ok(picks) = select(Some(&plan))
+        && includes_all_units(kind, loaded, &picks)
+    {
+        return Ok(picks);
+    }
+    let widened = crate::selection::cargo::widen(loaded, changes, Some(&repo.top), plan, false);
+    select(Some(&widened))
+}
+
+fn includes_all_units(kind: Kind, loaded: &Loaded, picks: &[UnitPick]) -> bool {
+    // Cargo can add consumers. Its unavailable-graph reason can only widen
+    // Clippy, whose scope is already full, so all units here means the same work.
+    let count = loaded
+        .compiled
+        .model()
+        .targets
+        .values()
+        .filter(|target| {
+            kind.rungs().contains(&target.rung) && target.selection != SelectionKind::OptIn
+        })
+        .count();
+    picks.len() == count
+}
+
+fn select_rungs(
+    kind: Kind,
+    loaded: &Loaded,
+    changes: &Changes,
+    link: Option<&str>,
+    unverified: &[UnverifiedInput],
+    configs: &ConfigInputs,
+    plan: Option<&Plan>,
+) -> Result<Vec<UnitPick>, Failure> {
+    let compiled = &loaded.compiled;
+    let mut selected = Vec::new();
+    for &rung in kind.rungs() {
+        if !compiled
+            .model()
+            .targets
+            .values()
+            .any(|target| target.rung == rung)
+        {
+            continue;
+        }
+        let lane = match (link, plan) {
+            (Some(link), _) => for_changed_link(compiled, changes, rung, link)?,
+            (_, Some(plan)) => for_rung_with_inputs_and_configs(
+                compiled,
+                plan.clone(),
+                rung,
+                unverified,
+                &configs.changed,
+            )?,
+            (None, None) => return Err(failure("no project selection was verified")),
+        };
+        selected.extend(runnable(
+            kind,
+            loaded,
+            lane,
+            !changes.outside.is_empty(),
+            &configs.global,
+        )?);
+    }
+    Ok(selected)
+}
+
+fn runnable(
+    kind: Kind,
+    loaded: &Loaded,
+    lane: Plan,
+    outside: bool,
+    global: &BTreeSet<String>,
+) -> Result<Vec<UnitPick>, Failure> {
+    let mut run: BTreeMap<_, _> = lane
+        .run
+        .into_iter()
+        .map(|unit| {
+            let pick = planned(kind, loaded, unit, outside, global)?;
+            Ok((pick.name.clone(), pick))
+        })
+        .collect::<Result<_, Failure>>()?;
+    for covered in lane.covered {
+        let pick = planned(kind, loaded, covered.target, outside, global)?;
+        // A declared cover can only replace full native evidence when its own invocation
+        // can establish the same check across the full set.
+        if matches!(pick.scope, UnitScope::Full)
+            && !run.get(&covered.by).is_some_and(|by| {
+                matches!(by.scope, UnitScope::Full)
+                    && loaded.config.checks[&by.name]
+                        .unit
+                        .same_invocation(&loaded.config.checks[&pick.name].unit)
+            })
+        {
+            run.insert(pick.name.clone(), pick);
+        }
+    }
+    Ok(run.into_values().collect())
+}
+
+fn planned(
+    kind: Kind,
+    loaded: &Loaded,
+    unit: Planned,
+    outside: bool,
+    global: &BTreeSet<String>,
+) -> Result<UnitPick, Failure> {
+    if !loaded.config.checks.contains_key(&unit.name) {
+        return Err(failure(format!(
+            "selected target `{}` has no native {} runner",
+            unit.name,
+            kind.name()
+        )));
+    }
+    let tool = loaded.config.checks[&unit.name].unit.tool;
+    let full = kind.whole_unit()
+        || tool == fastgate_lint::Tool::Clippy
+        || outside
+        || unit.reasons.iter().any(|r| match r.why {
+            Why::Unowned
+            | Why::OutsideRoot
+            | Why::NoTargetReached { .. }
+            | Why::FullRun
+            | Why::UnverifiedInput
+            | Why::TrackedLinkChanged
+            | Why::CargoGraphUnavailable => true,
+            Why::ToolConfig => {
+                tool != fastgate_lint::Tool::Rustfmt
+                    || r.path.as_ref().is_some_and(|path| global.contains(path))
+            }
+            Why::Reads { .. }
+            | Why::Owner { .. }
+            | Why::Selects { .. }
+            | Why::Follows { .. }
+            | Why::CargoGraph { .. } => false,
+        });
+    Ok(UnitPick::new(unit.name, full))
+}

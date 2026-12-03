@@ -5,15 +5,19 @@ use crate::frame::spec::Failure;
 use fastgate_config::{EXTRA_FILE, Loaded};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_git::{Changed, Inventory, Repo};
-use fastgate_lint::{Job, Scope};
-use fastgate_select::{
-    Changes, Outcome, Plan, Planned, UnverifiedInput, Why, for_changed_link,
-    for_rung_with_inputs_and_configs, select_checks,
-};
+use fastgate_lint::{Job, Scope, Tool};
+use fastgate_select::{Changes, Outcome, UnverifiedInput, select_checks};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+mod selection;
+use selection::selected;
+
+#[cfg(test)]
+#[path = "pick_tests.rs"]
+mod tests;
 
 #[derive(PartialEq, Eq, Serialize)]
 pub(in crate::commands) struct Pick {
@@ -185,12 +189,8 @@ impl Pick {
                     .all(|job| matches!(job.scope, Scope::Changed(_))))
     }
 
-    pub(super) fn short_capture_batch(&self) -> bool {
-        self.paths.len() == 1
-            && self.outside.is_empty()
-            && (self.units.len() == 1
-                || self.units.len() == 2
-                    && self.units.iter().all(|u| u.scope == UnitScope::Changed))
+    pub(super) fn short_capture_batch(&self, jobs: &[Job<'_>]) -> bool {
+        self.paths.len() == 1 && self.outside.is_empty() && short_capture_jobs(jobs)
     }
 
     pub(super) fn jobs<'a>(&'a self, loaded: &'a Loaded) -> Vec<Job<'a>> {
@@ -240,6 +240,19 @@ impl Pick {
     }
 }
 
+fn short_capture_jobs(jobs: &[Job<'_>]) -> bool {
+    let [first, second] = jobs else {
+        return jobs.len() == 1;
+    };
+    let changed = |job: &Job<'_>| matches!(job.scope, Scope::Changed(_));
+    let rust_pair = |clippy: &Job<'_>, format: &Job<'_>| {
+        clippy.unit.tool == Tool::Clippy && format.unit.tool == Tool::Rustfmt && changed(format)
+    };
+    // Clippy uses a full unit scope even when one file selected it. Both
+    // checks run serially and retire their trees under the same lease.
+    (changed(first) && changed(second)) || rust_pair(first, second) || rust_pair(second, first)
+}
+
 fn named(
     kind: Kind,
     loaded: &Loaded,
@@ -275,136 +288,6 @@ fn named(
         target.to_owned(),
         full || kind.whole_unit() || tool == fastgate_lint::Tool::Clippy,
     )])
-}
-
-fn selected(
-    kind: Kind,
-    loaded: &Loaded,
-    changes: &Changes,
-    repo: &Repo,
-    link: Option<&str>,
-    unverified: &[UnverifiedInput],
-    configs: &ConfigInputs,
-) -> Result<Vec<UnitPick>, Failure> {
-    if !loaded
-        .config
-        .checks
-        .keys()
-        .any(|name| on_rung(kind, loaded, name))
-    {
-        return Err(failure(format!(
-            "the config declares no native {} unit",
-            kind.label()
-        )));
-    }
-    let compiled = &loaded.compiled;
-    let plan = link
-        .is_none()
-        .then(|| select_checks(compiled, changes))
-        .transpose()?
-        .map(|plan| crate::selection::cargo::widen(loaded, changes, Some(&repo.top), plan, false));
-    let mut selected = Vec::new();
-    for &rung in kind.rungs() {
-        if !compiled
-            .model()
-            .targets
-            .values()
-            .any(|target| target.rung == rung)
-        {
-            continue;
-        }
-        let lane = match (link, &plan) {
-            (Some(link), _) => for_changed_link(compiled, changes, rung, link)?,
-            (_, Some(plan)) => for_rung_with_inputs_and_configs(
-                compiled,
-                plan.clone(),
-                rung,
-                unverified,
-                &configs.changed,
-            )?,
-            (None, None) => return Err(failure("no project selection was verified")),
-        };
-        selected.extend(runnable(
-            kind,
-            loaded,
-            lane,
-            !changes.outside.is_empty(),
-            &configs.global,
-        )?);
-    }
-    Ok(selected)
-}
-
-fn runnable(
-    kind: Kind,
-    loaded: &Loaded,
-    lane: Plan,
-    outside: bool,
-    global: &BTreeSet<String>,
-) -> Result<Vec<UnitPick>, Failure> {
-    let mut run: BTreeMap<_, _> = lane
-        .run
-        .into_iter()
-        .map(|unit| {
-            let pick = planned(kind, loaded, unit, outside, global)?;
-            Ok((pick.name.clone(), pick))
-        })
-        .collect::<Result<_, Failure>>()?;
-    for covered in lane.covered {
-        let pick = planned(kind, loaded, covered.target, outside, global)?;
-        // A declared cover can only replace full native evidence when its own invocation
-        // can establish the same check across the full set.
-        if matches!(pick.scope, UnitScope::Full)
-            && !run.get(&covered.by).is_some_and(|by| {
-                matches!(by.scope, UnitScope::Full)
-                    && loaded.config.checks[&by.name]
-                        .unit
-                        .same_invocation(&loaded.config.checks[&pick.name].unit)
-            })
-        {
-            run.insert(pick.name.clone(), pick);
-        }
-    }
-    Ok(run.into_values().collect())
-}
-
-fn planned(
-    kind: Kind,
-    loaded: &Loaded,
-    unit: Planned,
-    outside: bool,
-    global: &BTreeSet<String>,
-) -> Result<UnitPick, Failure> {
-    if !loaded.config.checks.contains_key(&unit.name) {
-        return Err(failure(format!(
-            "selected target `{}` has no native {} runner",
-            unit.name,
-            kind.name()
-        )));
-    }
-    let tool = loaded.config.checks[&unit.name].unit.tool;
-    let full = kind.whole_unit()
-        || tool == fastgate_lint::Tool::Clippy
-        || outside
-        || unit.reasons.iter().any(|r| match r.why {
-            Why::Unowned
-            | Why::OutsideRoot
-            | Why::NoTargetReached { .. }
-            | Why::FullRun
-            | Why::UnverifiedInput
-            | Why::TrackedLinkChanged
-            | Why::CargoGraphUnavailable => true,
-            Why::ToolConfig => {
-                tool != fastgate_lint::Tool::Rustfmt
-                    || r.path.as_ref().is_some_and(|path| global.contains(path))
-            }
-            Why::Reads { .. }
-            | Why::Owner { .. }
-            | Why::Selects { .. }
-            | Why::Follows { .. }
-            | Why::CargoGraph { .. } => false,
-        });
-    Ok(UnitPick::new(unit.name, full))
 }
 
 fn on_rung(kind: Kind, loaded: &Loaded, name: &str) -> bool {
