@@ -79,6 +79,7 @@ pub struct Launcher {
     narrow: bool,
     stable_temp: Option<stable_temp::StableTemp>,
     avoid_stable_temp: AtomicBool,
+    rust_case_recording: bool,
     artifacts: artifacts::Capture,
     isolated: bool,
     explicit: bool,
@@ -148,6 +149,20 @@ impl Launcher {
         if env.contains_key(width_plan) || std::env::var_os(width_plan).is_some() {
             environment.insert(width_plan.into(), String::new());
         }
+        let case_plan = "FG_RUST_CASE_RECORDING";
+        let rust_case_recording = std::env::var_os(case_plan).is_some_and(|value| value == "1")
+            && std::env::var_os("CTL_MERGE").is_none_or(|value| value != "1");
+        if env.contains_key(case_plan) || std::env::var_os(case_plan).is_some() {
+            environment.insert(case_plan.into(), String::new());
+        }
+        let fence_copies = fastgate_process::process::scope::CTL_FENCE_COPIES_ENV;
+        if env.contains_key(fence_copies) || std::env::var_os(fence_copies).is_some() {
+            environment.insert(fence_copies.into(), String::new());
+        }
+        #[cfg(feature = "test-scratch")]
+        if std::env::var_os("FG_TEST_RUST_CASE_RECEIPT").is_some() {
+            environment.insert("FG_TEST_RUST_CASE_RECEIPT".into(), String::new());
+        }
         Self {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
@@ -172,11 +187,19 @@ impl Launcher {
             narrow: false,
             stable_temp: None,
             avoid_stable_temp: AtomicBool::new(false),
+            rust_case_recording,
             artifacts: artifacts::Capture::default(),
             isolated: false,
             explicit: false,
             writes: None,
         }
+    }
+
+    pub(crate) fn records_rust_cases(&self) -> bool {
+        self.rust_case_recording
+            && self.wrap.is_empty()
+            && lock(&self.recorder).is_none()
+            && !self.has_sealed_writes()
     }
 
     #[cfg(test)]

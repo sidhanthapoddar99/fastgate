@@ -123,6 +123,7 @@ pub(super) const PATH_CALLS: &[(&str, &[Asks])] = &[
     ("fsetxattr", &[ON_DESCRIPTOR]),
     ("fremovexattr", &[ON_DESCRIPTOR]),
     ("ftruncate", &[ON_DESCRIPTOR]),
+    ("ftruncate64", &[ON_DESCRIPTOR]),
     ("fallocate", &[ON_DESCRIPTOR]),
     ("mkdir", &[CHANGE_NAME]),
     ("mknod", &[CHANGE_NAME]),

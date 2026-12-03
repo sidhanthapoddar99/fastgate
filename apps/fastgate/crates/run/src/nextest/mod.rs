@@ -27,6 +27,7 @@ pub(crate) use docs::is_doc;
 mod events;
 mod fault;
 mod fork;
+pub use fork::case_records::{CaseRecord, Observation};
 mod list;
 mod period;
 #[cfg(test)]
@@ -341,6 +342,7 @@ impl NextestRunner<'_> {
             faults,
             warnings,
             prior_attempts,
+            rust_cases: None,
         }
     }
 

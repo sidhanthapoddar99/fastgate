@@ -7,6 +7,7 @@ source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-lock.sh"
+source "$CTL_ROOT/scripts/gate/_queue-fd.sh"
 source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
 source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
 source "$CTL_ROOT/scripts/gate/_queue-output.sh"
@@ -20,6 +21,7 @@ fg_queue_open_state
 
 fg_queue_run() {
   local source=$1 label=$2 worktree=$3
+  local GATE_CHECKOUT_FD FG_QUEUE_HEAVY_FD GATE_LOCK_FD
   shift 3
   [[ $1 == -- ]] || fg_queue_unavailable "expected -- followed by a command"
   shift
@@ -51,13 +53,16 @@ fg_queue_run() {
 fg_queue_execute() {
   local source=$1 label=$2 worktree=$3 memory=$4 width=$5 build=$6 tests=$7 test_cache=$8
   shift 8
-  local staged session id rc=0 interrupted=0 parent=$BASHPID reader=""
+  local staged session id rc=0 interrupted=0 parent=$BASHPID reader="" fence_copies
+  fence_copies=$(fg_queue_fence_copies "$parent" "$mode_fd" "$FG_QUEUE_HEAVY_FD" "$GATE_LOCK_FD" "${GATE_CHECKOUT_FD:-}") ||
+    fg_queue_unavailable "cannot verify the acquired queue fences"
   staged=$(mktemp -d "$FG_QUEUE_STATE/ctl-XXXXXXXX") ||
     fg_queue_unavailable "cannot register the queue invocation"
   id=${staged##*/}
   session="$FG_QUEUE_STATE/pending/$id"
   # Bind the pin and cache eligibility to the same checkout lock as this launch.
   printf '%s\n%s\n%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" "$test_cache" "$source" > "$staged/request"
+  printf '%s\n' "$fence_copies" > "$staged/fence-copies"
   local -a priority=()
   [[ ${CTL_MERGE:-} != 1 ]] || priority=(--landing)
   # Keep the wrapper alive when the foreground process group is interrupted.

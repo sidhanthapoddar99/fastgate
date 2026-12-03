@@ -230,6 +230,7 @@ fn execution(inventory: Listing, end: Option<RunEnd>, faults: Vec<Diagnostic>) -
         faults,
         tool: ToolObservation::NotApplicable,
         prior_attempts: Vec::new(),
+        rust_cases: None,
         warnings: Vec::new(),
     }
 }

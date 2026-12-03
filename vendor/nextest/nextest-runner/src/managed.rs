@@ -12,6 +12,31 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+type CaseCapture =
+    dyn Fn(&CaseGroups, &str, Command, Instant, Duration, ByteBudget) -> CapturedCase + Send + Sync;
+
+/// A case verdict and the time the guard settled it, before any recording work.
+pub struct CapturedCase {
+    pub outcome: Result<RawOutput, Failed>,
+    pub(crate) completed_at: Option<Instant>,
+}
+
+impl CapturedCase {
+    pub fn guard_finished(outcome: Result<RawOutput, Failed>) -> Self {
+        Self {
+            outcome,
+            completed_at: Some(Instant::now()),
+        }
+    }
+
+    fn ordinary(outcome: Result<RawOutput, Failed>) -> Self {
+        Self {
+            outcome,
+            completed_at: None,
+        }
+    }
+}
+
 /// Shares the capture deadline and output allowance among scheduler tasks.
 #[derive(Clone)]
 pub struct Managed {
@@ -20,7 +45,8 @@ pub struct Managed {
     bytes: ByteBudget,
     active: Arc<Active>,
     lease: Option<Arc<str>>,
-    groups: Arc<CaseGroups>,
+    groups: Option<Arc<CaseGroups>>,
+    case_capture: Option<Arc<CaseCapture>>,
     capacity: Option<Capacity>,
 }
 
@@ -32,19 +58,44 @@ impl Managed {
         lease: Option<String>,
         groups: CaseGroups,
     ) -> Self {
+        let mut managed = Self::for_discovery(deadline, case_cap, bytes, lease);
+        managed.groups = Some(Arc::new(groups));
+        managed
+    }
+
+    /// Prepare an inventory without allocating case cgroups in the recorded discovery process.
+    pub fn for_discovery(
+        deadline: Instant,
+        case_cap: Duration,
+        bytes: usize,
+        lease: Option<String>,
+    ) -> Self {
         Self {
             deadline,
             case_cap,
             bytes: ByteBudget::new(bytes),
             active: Arc::default(),
             lease: lease.map(Arc::from),
-            groups: Arc::new(groups),
+            groups: None,
+            case_capture: None,
             capacity: None,
         }
     }
 
     pub fn deadline(&self) -> Instant {
         self.deadline
+    }
+
+    /// A capture adapter for real cases, after nextest has assembled the final command.
+    pub fn with_case_capture(
+        mut self,
+        capture: impl Fn(&CaseGroups, &str, Command, Instant, Duration, ByteBudget) -> CapturedCase
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.case_capture = Some(Arc::new(capture));
+        self
     }
 
     /// A smaller initial case budget backed by a read-only source of released gate capacity.
@@ -69,10 +120,34 @@ impl Managed {
 
     pub(crate) async fn run(
         &self,
-        mut command: Command,
+        command: Command,
         settings_cap: Option<Duration>,
         leak_grace: Option<Duration>,
     ) -> Result<RawOutput, Failed> {
+        self.capture(command, settings_cap, leak_grace, None)
+            .await
+            .outcome
+    }
+
+    pub(crate) async fn run_case(
+        &self,
+        id: impl FnOnce() -> String,
+        command: Command,
+        settings_cap: Option<Duration>,
+        leak_grace: Duration,
+    ) -> CapturedCase {
+        let id = self.case_capture.as_ref().map(|_| id());
+        self.capture(command, settings_cap, Some(leak_grace), id)
+            .await
+    }
+
+    async fn capture(
+        &self,
+        mut command: Command,
+        settings_cap: Option<Duration>,
+        leak_grace: Option<Duration>,
+        id: Option<String>,
+    ) -> CapturedCase {
         let limit = self.case_cap.min(settings_cap.unwrap_or(self.case_cap));
         let deadline = Instant::now()
             .checked_add(limit)
@@ -83,20 +158,33 @@ impl Managed {
         }
         let bytes = self.bytes.clone();
         let active = Arc::clone(&self.active);
-        let groups = Arc::clone(&self.groups);
+        let groups = self.groups.clone();
+        let capture = self.case_capture.clone();
         tokio::task::spawn_blocking(move || {
             let _claim = active.enter()?;
             let Some(grace) = leak_grace else {
                 // Discovery runs in the guarded target before any test is scheduled.
-                return capture_case(command, deadline, Duration::from_secs(2), bytes);
+                let outcome = capture_case(command, deadline, Duration::from_secs(2), bytes);
+                return Ok(CapturedCase::ordinary(outcome));
             };
-            let result = groups.capture(command, deadline, grace, bytes);
-            if matches!(result, Err(Failed::Incomplete(_))) {
+            let groups = groups.ok_or_else(|| {
+                Failed::Incomplete("case execution requires a guarded case cgroup".into())
+            })?;
+            let captured = match (capture, id) {
+                (Some(capture), Some(id)) => capture(&groups, &id, command, deadline, grace, bytes),
+                _ => CapturedCase::ordinary(groups.capture(command, deadline, grace, bytes)),
+            };
+            if matches!(captured.outcome, Err(Failed::Incomplete(_))) {
                 active.refuse();
             }
-            result
+            Ok(captured)
         })
         .await
-        .map_err(|err| Failed::Incomplete(format!("the capture worker stopped: {err}")))?
+        .unwrap_or_else(|err| {
+            Err(Failed::Incomplete(format!(
+                "the capture worker stopped: {err}"
+            )))
+        })
+        .unwrap_or_else(|failure| CapturedCase::ordinary(Err(failure)))
     }
 }

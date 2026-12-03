@@ -9,48 +9,136 @@ use std::os::unix::{ffi::OsStringExt, net::UnixStream, process::CommandExt};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+mod recorded;
+
 const EXEC: &str = "__fastgate-case-exec";
 const PREFIX: &[u8] = b"FASTGATE_CASE_ENV_";
 
-pub(super) fn spawn(work: &Command, group: &CaseGroup<'_>, deadline: Instant) -> io::Result<Child> {
-    let (mut controller, gate) = UnixStream::pair()?;
-    let fd: OwnedFd = gate.into();
-    let mut helper = Command::new(std::env::current_exe()?);
-    helper
-        .env_clear()
-        .envs(carried(work))
-        .arg(EXEC)
-        .arg(work.get_program())
-        .args(work.get_args())
-        .process_group(0)
-        .stdin(Stdio::from(fd))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(cwd) = work.get_current_dir() {
-        helper.current_dir(cwd);
+/// A detached tracing prefix whose child execs the case helper in the original PID.
+pub struct CaseTrace {
+    argv: Vec<String>,
+}
+
+impl CaseTrace {
+    pub fn detached(argv: Vec<String>) -> Self {
+        Self { argv }
     }
-    let mut child = super::super::reaper::spawn(&mut helper)?;
-    // Close the parent's copy of the child's descriptor before awaiting EOF from exec.
-    drop(helper);
-    match release(&mut controller, group, child.id(), deadline) {
-        Ok(()) => Ok(child),
+}
+
+/// An inherited descriptor may be part of an ordinary workload and must not be closed for a trace.
+pub fn has_closed_case_descriptors() -> bool {
+    recorded::verify_closed(None).is_ok()
+}
+
+pub(super) fn spawn(
+    work: &Command,
+    group: &CaseGroup<'_>,
+    deadline: Instant,
+    trace: Option<CaseTrace>,
+) -> io::Result<Child> {
+    let mut held = match trace {
+        Some(trace) => match recording_start(work, trace, deadline)? {
+            Some(held) => held,
+            None => hold(work, None)?,
+        },
+        None => hold(work, None)?,
+    };
+    match release(&mut held.gate, group, &mut held.child, deadline, held.pipes) {
+        Ok(()) => Ok(held.child),
         Err(why) => {
-            let _ = child.kill();
-            let _ = super::super::owned::reap(child);
+            let _ = super::super::owned::reap(held.child);
             Err(why)
         }
     }
 }
 
+struct Held {
+    gate: UnixStream,
+    child: Child,
+    pipes: Option<recorded::Pipes>,
+}
+
+fn recording_start(
+    work: &Command,
+    trace: CaseTrace,
+    deadline: Instant,
+) -> io::Result<Option<Held>> {
+    if let Ok(mut held) = hold(work, Some(trace)) {
+        if recorded::wait_for_helper(&mut held.gate, held.child.id(), deadline).is_ok() {
+            return Ok(Some(held));
+        }
+        // The helper cannot exec until release sends its go byte. Retry the untouched case
+        // only after reaping this attempt, and within the same deadline.
+        super::super::owned::reap(held.child).map_err(io::Error::other)?;
+    }
+    remaining(deadline)?;
+    Ok(None)
+}
+
+fn hold(work: &Command, trace: Option<CaseTrace>) -> io::Result<Held> {
+    let (controller, gate) = UnixStream::pair()?;
+    let fd: OwnedFd = gate.into();
+    let (mut helper, pipes) = helper(trace)?;
+    helper
+        .env_clear()
+        .envs(carried(work))
+        .arg(EXEC)
+        .arg(if pipes.is_some() {
+            "recorded"
+        } else {
+            "ordinary"
+        })
+        .arg(work.get_program())
+        .args(work.get_args())
+        .process_group(0)
+        .stdin(Stdio::from(fd));
+    if let Some(cwd) = work.get_current_dir() {
+        helper.current_dir(cwd);
+    }
+    let child = super::super::reaper::spawn(&mut helper)?;
+    // Close the parent's copy of the child's descriptor before awaiting EOF from exec.
+    drop(helper);
+    Ok(Held {
+        gate: controller,
+        child,
+        pipes,
+    })
+}
+
+fn helper(trace: Option<CaseTrace>) -> io::Result<(Command, Option<recorded::Pipes>)> {
+    let exe = std::env::current_exe()?;
+    let Some(trace) = trace else {
+        let mut helper = Command::new(exe);
+        helper.stdout(Stdio::piped()).stderr(Stdio::piped());
+        return Ok((helper, None));
+    };
+    let (program, args) = trace
+        .argv
+        .split_first()
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut tracer = Command::new(program);
+    tracer
+        .args(args)
+        .arg(exe)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok((tracer, Some(recorded::Pipes::new()?)))
+}
+
 fn release(
     gate: &mut UnixStream,
     group: &CaseGroup<'_>,
-    pid: u32,
+    child: &mut Child,
     deadline: Instant,
+    pipes: Option<recorded::Pipes>,
 ) -> io::Result<()> {
-    group.place(pid)?;
+    group.place(child.id())?;
     remaining(deadline)?;
-    gate.write_all(b"g")?;
+    if let Some(pipes) = pipes {
+        pipes.release(gate, child, deadline)?;
+    } else {
+        gate.write_all(b"g")?;
+    }
     confirm_exec(deadline, |timeout, bytes| {
         gate.set_read_timeout(Some(timeout))?;
         gate.read(bytes)
@@ -130,14 +218,22 @@ fn dispatch_placed_case() -> Option<ExitCode> {
 }
 
 fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
+    let mode = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     let program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     let fd = rustix::io::fcntl_dupfd_cloexec(io::stdin(), 3)?;
     let mut gate = UnixStream::from(fd);
-    let mut go = [0];
-    gate.read_exact(&mut go)?;
-    if go != *b"g" {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
+    let pipes = match mode.as_encoded_bytes() {
+        b"recorded" => Some(recorded::placed_outputs(&mut gate)?),
+        b"ordinary" => {
+            let mut go = [0];
+            gate.read_exact(&mut go)?;
+            if go != *b"g" {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            None
+        }
+        _ => return Err(io::ErrorKind::InvalidData.into()),
+    };
     let restored = std::env::vars_os().filter_map(|(key, value)| {
         key.as_encoded_bytes()
             .strip_prefix(PREFIX)
@@ -149,6 +245,11 @@ fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
         .envs(restored)
         .args(args)
         .stdin(Stdio::null());
+    if let Some((stdout, stderr)) = pipes {
+        command
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr));
+    }
     gate.write_all(b"r")?;
     let failure = command.exec();
     let _ = gate.write_all(b"e");

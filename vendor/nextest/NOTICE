@@ -38,6 +38,9 @@ Runner adaptation
   blocking capture tasks take owned commands and keep the capture session.
 - List test cases through fast-gate's capture API, then use nextest's parser,
   configured filters, group lookup and partitions.
+- Replay a verified Rust producer's discovery output through the same parser.
+  A host-supplied case recorder can capture an individual attempt without
+  taking over its exit, timeout or leak verdict.
 - Use fast-gate's judged failure and timing history to order tests with equal
   configured priority. Keep nextest's test groups and admission rules.
 - Inside a gate, wait for proved capacity after the weighted queue assigns a

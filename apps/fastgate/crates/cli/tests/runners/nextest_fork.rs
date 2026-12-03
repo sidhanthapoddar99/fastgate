@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::fs;
 
 mod borrowed;
+mod recording;
 
 const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
 

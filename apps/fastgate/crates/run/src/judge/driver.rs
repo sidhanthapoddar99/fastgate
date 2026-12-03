@@ -112,6 +112,7 @@ pub fn drive<R: Runner>(
             tool: executed.tool,
             tool_required: caps.grain == Grain::Case,
             prior_attempts: executed.prior_attempts,
+            rust_cases: executed.rust_cases,
             streamed: sink.results,
             faults: executed.faults,
             warnings: executed.warnings,

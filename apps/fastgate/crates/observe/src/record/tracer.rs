@@ -59,10 +59,39 @@ impl Trace {
     }
 
     /// Records the question log of the command `launch` starts closed, in `cwd`, for the checkout
-    /// at `root`. Reads, mappings and `fstat` go untraced, which only a closed launch makes safe,
+    /// at `root`. Reads and mappings go untraced, which only a closed launch makes safe,
     /// so a narrow trace needs the launch's token.
     pub fn narrow(root: PathBuf, cwd: PathBuf, launch: ClosedLaunch) -> io::Result<Self> {
         Self::narrow_with_scratch(root, cwd, Vec::new(), launch)
+    }
+
+    /// A closed case launch waits for cgroup placement in fastgate's own helper.
+    /// Recording starts at the verified exec of the case program.
+    pub fn narrow_case(
+        root: PathBuf,
+        cwd: PathBuf,
+        program: PathBuf,
+        launch: ClosedLaunch,
+    ) -> io::Result<Self> {
+        drop(launch);
+        let helper = std::env::current_exe()?;
+        if !program.is_absolute() || program.to_str().is_none() || helper.to_str().is_none() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if !tracer_supported()? {
+            return Err(io::Error::other(
+                "the supported strace recorder is unavailable",
+            ));
+        }
+        Self::start(
+            cwd,
+            None,
+            Setup::Case {
+                root,
+                helper,
+                program,
+            },
+        )
     }
 
     /// [`Trace::narrow`] for tools that keep their own work in `scratch`, such as Cargo's build
@@ -182,6 +211,15 @@ impl Trace {
 
     pub fn prefix(&self) -> Vec<String> {
         self.mode.argv(STRACE, &self.output_name())
+    }
+
+    /// The case helper must retain the PID that the case supervisor waits on.
+    pub fn detached_prefix(&self) -> Vec<String> {
+        let mut argv = self.prefix();
+        if self.mode == Mode::Narrow {
+            argv.insert(2, "-D".into());
+        }
+        argv
     }
 
     /// The private output sink given to strace. A startup diagnostic can name this exact sink.

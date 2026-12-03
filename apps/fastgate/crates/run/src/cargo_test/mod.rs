@@ -290,6 +290,7 @@ impl Observation {
             faults: Vec::new(),
             warnings: Vec::new(),
             prior_attempts: Vec::new(),
+            rust_cases: None,
         }
     }
 
@@ -323,6 +324,7 @@ impl Observation {
             faults,
             warnings: Vec::new(),
             prior_attempts: Vec::new(),
+            rust_cases: None,
         }
     }
 }

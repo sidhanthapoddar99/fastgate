@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod case;
+
 const LINE_LIMIT: usize = 64 * 1024;
 pub(crate) const TRACE_LIMIT: usize = 128 * 1024 * 1024;
 const PATH_LIMIT: usize = 100_000;
@@ -33,7 +35,7 @@ pub(crate) fn decode(
         writes: record_writes.then(WriteEvidence::default),
         ..Parsed::default()
     };
-    settle(source, root, parsed)
+    settle(source, root, parsed, None)
 }
 
 /// Reads a closed launch's stream into its question log. `cwd` is where the first process
@@ -53,11 +55,43 @@ pub(crate) fn decode_narrow(
         ),
         ..Parsed::default()
     };
-    settle(source, cwd, parsed)
+    settle(source, cwd, parsed, None)
 }
 
-fn settle(mut source: impl BufRead, root: &Path, mut parsed: Parsed) -> Parsed {
-    let read = consume(&mut source, root, &mut parsed);
+pub(crate) fn decode_case(
+    source: impl BufRead,
+    cwd: &Path,
+    root: PathBuf,
+    helper: PathBuf,
+    program: PathBuf,
+) -> Parsed {
+    let parsed = Parsed {
+        questions: Some(Asked::new(root, cwd.to_owned(), Vec::new(), None)),
+        ..Parsed::default()
+    };
+    settle(
+        source,
+        cwd,
+        parsed,
+        Some(case::Bootstrap::new(helper, program)),
+    )
+}
+
+fn settle(
+    mut source: impl BufRead,
+    root: &Path,
+    mut parsed: Parsed,
+    mut bootstrap: Option<case::Bootstrap>,
+) -> Parsed {
+    let read = consume(&mut source, &mut parsed, |parsed, text, total| {
+        if let Some(pending) = &mut bootstrap {
+            if !pending.observe(text)? {
+                return Some(());
+            }
+            bootstrap = None;
+        }
+        parsed.line(text, total, root)
+    });
     let read_failed = read.is_err();
     if read_failed
         || parsed.primary_exit.is_none()
@@ -91,7 +125,11 @@ fn settle(mut source: impl BufRead, root: &Path, mut parsed: Parsed) -> Parsed {
     parsed
 }
 
-fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::Result<usize> {
+fn consume(
+    source: &mut impl BufRead,
+    parsed: &mut Parsed,
+    mut event: impl FnMut(&mut Parsed, &str, usize) -> Option<()>,
+) -> io::Result<usize> {
     let mut total = 0;
     let mut line = Vec::new();
     loop {
@@ -114,7 +152,7 @@ fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::R
         if newline.is_some() {
             if std::str::from_utf8(&line[..line.len() - 1])
                 .ok()
-                .and_then(|text| parsed.line(text, total, root))
+                .and_then(|text| event(parsed, text, total))
                 .is_none()
             {
                 parsed.incomplete();

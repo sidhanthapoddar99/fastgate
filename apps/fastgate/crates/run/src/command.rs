@@ -99,6 +99,7 @@ impl Runner for CommandRunner<'_> {
             faults: Vec::new(),
             tool: ToolObservation::NotApplicable,
             prior_attempts: Vec::new(),
+            rust_cases: None,
             warnings: Vec::new(),
         }
     }
