@@ -1,0 +1,271 @@
+//! Try to credit the locked gate selection before admitting any worker lane.
+
+use super::{
+    check_hook,
+    plan::{Inputs, Mode, Selection},
+    report::{Report, Row},
+    supervisor::fault,
+};
+use crate::commands::{
+    check,
+    native_check::{self, Kind},
+    run,
+};
+use crate::frame::spec::{Failure, Outcome};
+use crate::runview::{self, EmptyPlan};
+use clap::ArgMatches;
+use fastgate_home::{Home, ProjectId};
+use fastgate_queue::{Lease, launch::Interrupt};
+use fastgate_reuse::BatchTiming;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Default, Serialize)]
+pub(super) struct Phases {
+    pub(super) start_and_lock_ms: u64,
+    pub(super) git_selection_ms: u64,
+    seal_and_candidates_ms: u64,
+    pass_a_ms: u64,
+    pass_b_ms: u64,
+    marks_ms: u64,
+    lookups_ms: u64,
+    coverage_ms: u64,
+    built_in_check_ms: u64,
+    hook_grant_ms: Option<u64>,
+    hook_body_ms: Option<u64>,
+    pub(super) report_ms: u64,
+}
+
+pub(super) fn millis(elapsed: Duration) -> u64 {
+    elapsed.as_millis().try_into().unwrap_or(u64::MAX)
+}
+
+impl Phases {
+    fn native(&mut self, timing: BatchTiming, coverage: Duration, test: Duration) {
+        self.seal_and_candidates_ms = millis(timing.seal_and_candidates);
+        self.pass_a_ms = millis(timing.pass_a);
+        self.pass_b_ms = millis(timing.pass_b);
+        self.marks_ms = millis(timing.marks);
+        self.lookups_ms = millis(timing.lookups + test);
+        self.coverage_ms = millis(coverage);
+    }
+}
+
+pub(super) struct Probe<'a, 'm> {
+    pub(super) args: &'a ArgMatches,
+    pub(super) mode: &'a Mode<'m>,
+    pub(super) selection: &'a Selection,
+    pub(super) home: &'a Home,
+    pub(super) project: &'a ProjectId,
+    pub(super) interrupt: &'a Interrupt,
+}
+
+pub(super) struct Credit {
+    outcomes: [Outcome; 3],
+    elapsed: [Duration; 3],
+    binding: String,
+}
+
+impl Probe<'_, '_> {
+    pub(super) fn lookup(&self, phases: &mut Phases) -> Option<(Credit, BTreeSet<String>)> {
+        let Selection { inputs, tests } = self.selection;
+        let tests = tests.as_ref().ok()?;
+        let (ambient, threads) = lane_environment();
+        let selection = Instant::now();
+        let lint = inputs.native(Kind::Lint).ok()?;
+        let typecheck = inputs.native(Kind::Typecheck).ok()?;
+        let binding = inputs.binding(Some(tests)).ok()?;
+        phases.git_selection_ms += millis(selection.elapsed());
+        let (test, test_time) = self.tests(tests, &ambient)?;
+        if self.interrupt.requested() {
+            return None;
+        }
+        let native_start = Instant::now();
+        let ([lint_row, typecheck_row], timing, coverage) = native_check::credited_batch(
+            self.mode.reference().unwrap_or("all"),
+            &inputs.loaded,
+            [&lint, &typecheck],
+            self.home,
+            self.project,
+            (&ambient, threads),
+        )?;
+        let native_time = native_start.elapsed();
+        phases.native(timing, coverage, test_time);
+        let selection = Instant::now();
+        let current = Inputs::load(self.args, self.mode).ok()?;
+        let picked = current.tests(self.mode, false).ok()?;
+        if current.loaded.project != inputs.loaded.project
+            || current.loaded.consulted_files != inputs.loaded.consulted_files
+            || current.native(Kind::Lint).ok()? != lint
+            || current.native(Kind::Typecheck).ok()? != typecheck
+            || current.binding(Some(&picked)).ok()? != binding
+        {
+            return None;
+        }
+        phases.git_selection_ms += millis(selection.elapsed());
+        let samples = draw_samples([&lint_row, &typecheck_row], tests)?;
+        Some((
+            Credit {
+                outcomes: [lint_row, typecheck_row, test],
+                elapsed: [native_time, native_time, test_time],
+                binding,
+            },
+            samples,
+        ))
+    }
+
+    fn tests(
+        &self,
+        picked: &runview::Picked,
+        ambient: &BTreeMap<OsString, OsString>,
+    ) -> Option<(Outcome, Duration)> {
+        let at = Instant::now();
+        let loaded = &self.selection.inputs.loaded;
+        let outcome = match runview::nothing_to_run(picked) {
+            Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
+                Outcome::new().field("outcome", "no-work")
+            }
+            Some(EmptyPlan::NoTargets) => return None,
+            None => {
+                if !matches!(
+                    fastgate_run::guard::Guard::from_env().ok()?,
+                    fastgate_run::guard::Guard::Required
+                ) {
+                    return None;
+                }
+                run::gate_test_hits(
+                    loaded,
+                    picked,
+                    self.home,
+                    self.project,
+                    run::ordinary_cache::keyed_environment(ambient.clone().into_iter(), true)
+                        .collect(),
+                )
+                .ok()?
+            }
+        };
+        Some((outcome, at.elapsed()))
+    }
+
+    pub(super) fn finish(
+        &self,
+        credit: Credit,
+        report: &mut Report,
+        mut phases: Phases,
+        admit_hook: impl FnOnce(&Interrupt) -> Result<Option<Lease>, Failure>,
+    ) {
+        let inputs = &self.selection.inputs;
+        for (i, ((name, outcome), elapsed)) in ["lint", "typecheck", "run"]
+            .into_iter()
+            .zip(credit.outcomes)
+            .zip(credit.elapsed)
+            .enumerate()
+        {
+            report.rungs[i] = Row::outcome(name, Ok(outcome), elapsed);
+        }
+        let at = Instant::now();
+        let builtin = check::gate(&inputs.loaded, inputs.tracked());
+        phases.built_in_check_ms = millis(at.elapsed());
+        let checked = self.hook(builtin, &credit.binding, report, &mut phases, admit_hook);
+        report.rungs[3] = Row::outcome("check", checked, at.elapsed());
+        report.phases = Some(phases);
+        if self.interrupt.requested() {
+            report.interrupt_worker();
+        }
+    }
+
+    fn hook(
+        &self,
+        builtin: Outcome,
+        binding: &str,
+        report: &mut Report,
+        phases: &mut Phases,
+        admit: impl FnOnce(&Interrupt) -> Result<Option<Lease>, Failure>,
+    ) -> Result<Outcome, Failure> {
+        let inputs = &self.selection.inputs;
+        if builtin.exit_code(true) != 0
+            || inputs.loaded.project.gate_check.is_none()
+            || self.interrupt.requested()
+        {
+            return Ok(builtin);
+        }
+        let at = Instant::now();
+        let lease = admit(self.interrupt)?;
+        phases.hook_grant_ms = Some(millis(at.elapsed()));
+        let Some(mut lease) = lease else {
+            return Ok(builtin);
+        };
+        report.lease = Some(lease.run().to_string());
+        if self.interrupt.requested() {
+            return Ok(builtin);
+        }
+        let at = Instant::now();
+        let current = Inputs::load(self.args, self.mode)?;
+        let picked = current.tests(self.mode, false)?;
+        let current_binding = current.binding(Some(&picked))?;
+        phases.git_selection_ms += millis(at.elapsed());
+        if current_binding != binding {
+            return Err(fault(
+                "the gate plan changed while waiting for its check hook grant",
+            ));
+        }
+        if self.interrupt.requested() {
+            return Ok(builtin);
+        }
+        let outcome = check_hook::payload::run(
+            builtin,
+            &current.loaded,
+            &mut lease,
+            self.mode,
+            current.base(),
+            self.interrupt,
+        )?;
+        phases.hook_body_ms = outcome.parts().1["hook_body_ms"].as_u64();
+        Ok(outcome)
+    }
+}
+
+fn draw_samples(native: [&Outcome; 2], tests: &runview::Picked) -> Option<BTreeSet<String>> {
+    let rate = run::ordinary_cache::sample_rate().ok()?;
+    let native = native.into_iter().flat_map(|row| {
+        row.parts().1["cache"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|note| note["target"].as_str())
+            .map(|name| (name, rate))
+    });
+    let tests = tests
+        .targets
+        .iter()
+        .map(|name| (name.as_str(), rate.for_declared()));
+    let mut sampled = BTreeSet::new();
+    for (name, rate) in native.chain(tests) {
+        if rate.sample().ok()? {
+            sampled.insert(name.to_owned());
+        }
+    }
+    Some(sampled)
+}
+
+/// Build the recipe's view of the queue-owned variables. Their values are projected in the
+/// same way the worker projects its real grant values. No command runs with these placeholders.
+fn lane_environment() -> (BTreeMap<OsString, OsString>, usize) {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut ambient: BTreeMap<_, _> = std::env::vars_os().collect();
+    ambient.insert(
+        "XDG_RUNTIME_DIR".into(),
+        fastgate_queue::scope::payload_runtime(),
+    );
+    for key in fastgate_queue::LEASE_ENV_NAMES
+        .into_iter()
+        .filter(|name| *name != fastgate_queue::SLOTS_ENV)
+    {
+        ambient.insert(key.into(), threads.to_string().into());
+    }
+    ambient.insert("FG_TEMP_CONTROL".into(), "/run/fastgate/run-recipe".into());
+    ambient.insert("TMPDIR".into(), "/run/fastgate/run-recipe/data".into());
+    (ambient, threads)
+}

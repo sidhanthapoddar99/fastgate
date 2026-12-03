@@ -1,6 +1,6 @@
 //! Look up native verdicts at one read-only cut before a checker or writer starts.
 
-use super::{coverage, facts, weak};
+use super::{coverage, environment::Variables, facts, weak_with};
 use crate::commands::native_check::{cache::Note, coverage::Claim, pick::Pick, shadow::record};
 use crate::commands::run::ordinary_cache::sample_rate;
 use crate::runview::cache::Decision;
@@ -8,17 +8,21 @@ use fastgate_config::Loaded;
 use fastgate_home::{Home, ProjectId};
 use fastgate_lint::{Ctx, Job, Scope, UnitResult};
 use fastgate_passes::{Checkout, Miss as StoreMiss, Store};
-use fastgate_reuse::{Hit, Lookup, Miss, Unit, open_existing_store, validate_batch};
-use fastgate_tree::{Digest, Facts, Root};
+use fastgate_reuse::{BatchTiming, Hit, Lookup, Miss, Unit, open_existing_store, validate_batch};
+use fastgate_tree::{Digest, Facts};
 use fastgate_walk::Roots;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 pub(in super::super) struct Plan {
     entries: BTreeMap<String, Choice>,
     pub generation: Option<u64>,
     validate: Duration,
+    pub(in super::super) timing: BatchTiming,
+    pub(in super::super) coverage_time: Duration,
 }
+
+pub(in super::super) type Group<'a> = (&'a Pick, &'a [Job<'a>], Ctx<'a>);
 
 pub(in super::super) enum Choice {
     Hit(Box<Accepted>),
@@ -33,6 +37,7 @@ pub(in super::super) struct Accepted {
 }
 
 impl Plan {
+    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn read(
         loaded: &Loaded,
         pick: &Pick,
@@ -40,44 +45,76 @@ impl Plan {
         ctx: Ctx<'_>,
         home: &Home,
         project: &ProjectId,
+        gate_samples: Option<&BTreeSet<String>>,
+    ) -> Self {
+        let mut plan = Self::for_groups(
+            loaded,
+            &[(pick, jobs, ctx)],
+            (home, project),
+            &std::env::vars_os().collect(),
+        );
+        plan.draw_samples(gate_samples);
+        plan
+    }
+
+    pub(in super::super) fn for_groups(
+        loaded: &Loaded,
+        groups: &[Group<'_>],
+        (home, project): (&Home, &ProjectId),
+        inherited: &Variables,
     ) -> Self {
         let start = Instant::now();
         let mut plan = Self {
             entries: BTreeMap::new(),
             generation: None,
             validate: Duration::ZERO,
+            timing: BatchTiming::default(),
+            coverage_time: Duration::ZERO,
         };
-        if let Err(why) = plan.validate(loaded, jobs, ctx, home, project) {
-            for job in jobs {
+        if let Err(why) = plan.validate(loaded, groups, home, project, inherited) {
+            for job in groups.iter().flat_map(|(_, jobs, _)| jobs.iter()) {
                 plan.entries
                     .insert(job.unit.name.clone(), miss(why.clone()));
             }
         }
         plan.validate = start.elapsed();
-        plan.require_coverage(loaded, pick);
-        plan.draw_samples();
+        let coverage = Instant::now();
+        for (pick, _, _) in groups {
+            plan.require_coverage(loaded, pick);
+        }
+        plan.coverage_time = coverage.elapsed();
         plan
     }
 
     fn validate(
         &mut self,
         loaded: &Loaded,
-        jobs: &[Job<'_>],
-        ctx: Ctx<'_>,
+        groups: &[Group<'_>],
         home: &Home,
         project: &ProjectId,
+        inherited: &Variables,
     ) -> Result<(), String> {
+        let Some((_, _, ctx)) = groups.first() else {
+            return Ok(());
+        };
+        if groups.iter().all(|(_, jobs, _)| jobs.is_empty()) {
+            return Ok(());
+        }
+        let started = Instant::now();
         let store = open_existing_store(home, project)
             .map_err(|why| why.cause)?
             .ok_or("no native tree store has been initialized")?;
         let checkout = Checkout::of(ctx.root).map_err(|why| why.to_string())?;
         let roots = record::roots(ctx.root).map_err(|why| why.to_string())?;
-        let candidates = self.candidates(&store, &checkout, loaded, jobs, ctx);
+        let candidates = self.candidates(&store, &checkout, loaded, groups, inherited);
         self.generation = Some(store.generation());
         let (roots, candidates) = self.one_cut(&roots, home, project, candidates);
         let queries: Vec<_> = candidates.iter().map(Candidate::query).collect();
+        let preparation = started.elapsed();
         let batch = validate_batch(&store, &checkout, &roots, &queries, ctx.threads)
             .map_err(|why| why.cause)?;
+        self.timing = batch.timing;
+        self.timing.seal_and_candidates += preparation;
         for (candidate, found) in candidates.iter().zip(batch.units) {
             self.accept(loaded, candidate, found);
         }
@@ -91,29 +128,20 @@ impl Plan {
         project: &ProjectId,
         candidates: Vec<Candidate<'a>>,
     ) -> (Roots, Vec<Candidate<'a>>) {
-        let cargo = Root::artifact("cargo").expect("valid artifact class");
         let mut selected = roots.clone();
         let mut compatible = Vec::new();
         for candidate in candidates {
             let unit = candidate.job.unit;
-            let candidate_roots = match record::cargo_roots(roots, home, project, unit) {
-                Ok(roots) => roots,
+            match record::cargo_roots(&selected, home, project, unit) {
+                Ok(roots) => {
+                    selected = roots;
+                    compatible.push(candidate);
+                }
                 Err(why) => {
                     self.entries
                         .insert(unit.name.clone(), miss(why.to_string()));
-                    continue;
                 }
-            };
-            match (selected.place(&cargo), candidate_roots.place(&cargo)) {
-                (None, Some(_)) => selected = candidate_roots,
-                (Some(selected), Some(other)) if selected != other => {
-                    let why = "the rung validates a different Cargo artifact directory";
-                    self.entries.insert(unit.name.clone(), miss(why.into()));
-                    continue;
-                }
-                _ => {}
             }
-            compatible.push(candidate);
         }
         (selected, compatible)
     }
@@ -123,12 +151,15 @@ impl Plan {
         store: &Store,
         checkout: &Checkout,
         loaded: &Loaded,
-        jobs: &'a [Job<'a>],
-        ctx: Ctx<'_>,
+        groups: &[Group<'a>],
+        inherited: &Variables,
     ) -> Vec<Candidate<'a>> {
         let mut candidates = Vec::new();
-        for job in jobs {
-            match Candidate::new(store, checkout, loaded, job, ctx) {
+        for (job, ctx) in groups
+            .iter()
+            .flat_map(|(_, jobs, ctx)| jobs.iter().map(move |job| (job, *ctx)))
+        {
+            match Candidate::new(store, checkout, loaded, job, ctx, inherited) {
                 Ok(request) => candidates.extend(request),
                 Err(why) => {
                     self.entries.insert(job.unit.name.clone(), miss(why));
@@ -200,10 +231,14 @@ impl Plan {
         }
     }
 
-    fn draw_samples(&mut self) {
+    fn draw_samples(&mut self, gate_samples: Option<&BTreeSet<String>>) {
         let rate = sample_rate();
-        for entry in self.entries.values_mut() {
+        for (target, entry) in &mut self.entries {
             if let Choice::Hit(hit) = entry {
+                if let Some(samples) = gate_samples {
+                    hit.sample = samples.contains(target);
+                    continue;
+                }
                 match rate.and_then(|rate| {
                     rate.sample()
                         .map_err(|_| "the sample draw could not be read")
@@ -295,8 +330,9 @@ impl<'a> Candidate<'a> {
         loaded: &Loaded,
         job: &'a Job<'a>,
         ctx: Ctx<'_>,
+        inherited: &Variables,
     ) -> Result<Vec<Self>, String> {
-        let exact = weak(store, loaded, job, ctx)?;
+        let exact = weak_with(store, loaded, job, ctx, inherited)?;
         let facts = facts(job.unit.tool, checkout).map_err(|why| why.to_string())?;
         let mut candidates = vec![Self {
             job,
@@ -310,7 +346,7 @@ impl<'a> Candidate<'a> {
                 scope: Scope::Full,
                 limit: job.limit,
             };
-            if let Ok(recipe) = weak(store, loaded, &full, ctx) {
+            if let Ok(recipe) = weak_with(store, loaded, &full, ctx, inherited) {
                 candidates.push(Self {
                     job,
                     weak: recipe.weak,
@@ -359,7 +395,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn ordinary_units_and_one_artifact_directory_share_the_cut() {
+    fn ordinary_units_and_multiple_artifact_directories_share_the_cut() {
         let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
         std::fs::create_dir_all(&scratch).unwrap();
         let fixture = tempfile::tempdir_in(scratch.canonicalize().unwrap()).unwrap();
@@ -404,22 +440,26 @@ mod tests {
             entries: BTreeMap::new(),
             generation: None,
             validate: Duration::ZERO,
+            timing: BatchTiming::default(),
+            coverage_time: Duration::ZERO,
         };
         let (roots, candidates) = plan.one_cut(&roots, &home, &project, candidates);
-        let cargo = Root::artifact("cargo").unwrap();
-        let target = fastgate_lint::run::clippy_target_dir(&home, &project, &first.cwd(&checkout));
-        assert_eq!(roots.place(&cargo), Some(target.as_path()));
+        for unit in [&first, &other] {
+            let target =
+                fastgate_lint::run::clippy_target_dir(&home, &project, &unit.cwd(&checkout));
+            assert_eq!(
+                roots.place(&record::cargo_class(&target)),
+                Some(target.as_path())
+            );
+        }
         assert_eq!(
             candidates
                 .iter()
                 .map(|c| c.job.unit.name.as_str())
                 .collect::<Vec<_>>(),
-            ["ordinary", "first", "same"]
+            ["ordinary", "first", "other", "same"]
         );
-        assert!(matches!(
-            plan.entries.get("other"),
-            Some(Choice::Fresh { .. })
-        ));
+        assert!(plan.entries.is_empty());
     }
 
     fn check(name: &str, tool: Tool, root: &str) -> Check {

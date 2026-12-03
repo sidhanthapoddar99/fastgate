@@ -36,6 +36,7 @@ pub(in crate::commands::native_check) fn check(
     project: &fastgate_home::ProjectId,
     reuse: cache::Reuse,
     access: cache::Access,
+    gate_samples: Option<&std::collections::BTreeSet<String>>,
     confirm: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<Outcome, Failure> {
     let jobs = pick.jobs(loaded);
@@ -59,7 +60,7 @@ pub(in crate::commands::native_check) fn check(
     };
     let mut lookup = access
         .looks_up_tree()
-        .then(|| lookup::Plan::read(loaded, pick, &jobs, recipe_ctx, home, project));
+        .then(|| lookup::Plan::read(loaded, pick, &jobs, recipe_ctx, home, project, gate_samples));
     if let Some(plan) = lookup.as_mut().filter(|plan| plan.ready()) {
         confirm()?;
         return Ok(lease_report(
@@ -185,7 +186,7 @@ fn lease_report(report: Outcome, lease: &Lease) -> Outcome {
         .field("memory_bytes", lease.memory())
 }
 
-fn hit_report(
+pub(in crate::commands::native_check) fn hit_report(
     json: bool,
     reference: &str,
     loaded: &Loaded,

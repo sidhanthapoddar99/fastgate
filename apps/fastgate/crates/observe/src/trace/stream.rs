@@ -44,9 +44,10 @@ pub(crate) fn decode_narrow(
     cwd: &Path,
     root: PathBuf,
     scratch: Vec<PathBuf>,
+    cargo: Option<crate::CargoBookkeeping>,
 ) -> Parsed {
     let parsed = Parsed {
-        questions: Some(Asked::new(root, cwd.to_owned(), scratch)),
+        questions: Some(Asked::new(root, cwd.to_owned(), scratch, cargo)),
         ..Parsed::default()
     };
     settle(source, cwd, parsed)

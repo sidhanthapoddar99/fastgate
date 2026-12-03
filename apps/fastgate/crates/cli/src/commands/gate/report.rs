@@ -9,9 +9,11 @@ use crate::runview::verdict;
 use fastgate_diag::{Diagnostic, render};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::time::Instant;
 use std::{path::PathBuf, time::Duration};
 
 mod insights;
+mod timing;
 
 #[cfg(test)]
 mod tests;
@@ -57,6 +59,8 @@ pub(super) struct Report {
     pub(super) lane: Option<Lane>,
     failure: Option<u8>,
     diagnostics: Vec<Value>,
+    #[serde(skip)]
+    pub(super) phases: Option<super::all_hit::Phases>,
     #[serde(skip)]
     insights: Option<fastgate_status::insights::Snapshot>,
     #[serde(skip)]
@@ -211,6 +215,7 @@ impl Report {
             lane: None,
             failure: None,
             diagnostics: Vec::new(),
+            phases: None,
             insights: None,
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
@@ -304,7 +309,8 @@ impl Report {
         }
         self.diagnostics.extend(worker.diagnostics);
         if lane == Lane::Suite {
-            self.insight_memory.extend(worker.leaf_insight_memory.into_iter().take(128));
+            self.insight_memory
+                .extend(worker.leaf_insight_memory.into_iter().take(128));
         }
         self.failure = worker.failure;
         Ok(())
@@ -362,20 +368,24 @@ impl Report {
 
     pub(super) fn worker(mut self, warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
         self.add(warnings);
-        let encode = |report: &Self| serde_json::to_value(report)
-            .map_err(std::io::Error::other)
-            .and_then(|value| emit::bounded_json(&value, REPORT_LIMIT));
+        let encode = |report: &Self| {
+            serde_json::to_value(report)
+                .map_err(std::io::Error::other)
+                .and_then(|value| emit::bounded_json(&value, REPORT_LIMIT))
+        };
         let stdout = match encode(&self) {
             Err(_) if !self.leaf_insight_memory.is_empty() => {
                 self.leaf_insight_memory.clear();
                 encode(&self)
             }
             result => result,
-        }.map_err(|error| fault(error.to_string()))?;
+        }
+        .map_err(|error| fault(error.to_string()))?;
         Ok(printed(self.exit(), stdout, String::new()))
     }
 
     pub(super) fn publish(mut self, json: bool, warnings: Vec<Diagnostic>) -> Outcome {
+        let start = Instant::now();
         self.add(warnings);
         let exit = self.exit();
         if json {
@@ -399,12 +409,16 @@ impl Report {
             document["root"] = json!(self.root);
             document["lease"] = json!(self.lease);
             document["rungs"] = json!(rungs);
-            if let Some(suggestions) = self.insights.as_ref().and_then(crate::commands::insights::suggestions) {
+            if let Some(suggestions) = self
+                .insights
+                .as_ref()
+                .and_then(crate::commands::insights::suggestions)
+            {
                 document["insights"] = json!(suggestions);
             }
             return printed(
                 exit,
-                serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n",
+                timing::document(&document, self.phases, start) + "\n",
                 String::new(),
             );
         }
@@ -426,7 +440,9 @@ impl Report {
             _ => "could not run in full",
         };
         let _ = writeln!(text, "fastgate gate {verdict} (exit {exit})");
-        if self.show_insights && let Some(snapshot) = &self.insights {
+        if self.show_insights
+            && let Some(snapshot) = &self.insights
+        {
             text.push_str(&crate::commands::insights::text(snapshot));
         }
         let errors = self

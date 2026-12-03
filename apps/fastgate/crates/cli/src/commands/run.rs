@@ -20,7 +20,7 @@ use fastgate_run::guard::{GUARD_ENV, Guard};
 mod disks;
 mod gate;
 mod machine;
-pub(super) use gate::{gate_request, gate_tests};
+pub(super) use gate::{gate_request, gate_test_hits, gate_tests};
 pub(crate) mod ordinary_cache;
 #[cfg(test)]
 mod reuse_tests;
@@ -447,6 +447,7 @@ fn execute(
                     commit: commit.as_deref(),
                     rerun: &rerun,
                     result_reuse: eligible && off.is_none(),
+                    gate_samples: None,
                     trace_undeclared: trace,
                     // A warm comparison keeps the checkout exclusive through its fresh runs.
                     checkout: verify_warm.is_none().then_some(&hold),

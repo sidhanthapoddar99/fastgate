@@ -31,6 +31,7 @@ mod read;
 mod refused;
 mod resolve;
 mod root;
+mod shared_temp;
 mod stamp;
 #[cfg(test)]
 mod touched;
@@ -43,4 +44,5 @@ pub use read::{GuardedRead, Lease, LeaseProof, NoLease};
 pub use refused::Refused;
 pub use resolve::{End, LastLink, Resolution, Step};
 pub use root::{FileSystem, KernelDevice, Root};
+pub use shared_temp::{SharedTemp, same_shared_temp, shared_temp_path, shared_temp_traversal};
 pub use stamp::{Coarse, Kind, Moment, STAMP_LEN, Stamp};

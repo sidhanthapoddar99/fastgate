@@ -201,6 +201,7 @@ impl Recorder {
                 .map(|_| Setup::Narrow {
                     root: root.clone(),
                     scratch: self.scratch.clone(),
+                    cargo: None,
                 })
                 .ok_or_else(|| {
                     Unkeyable::UnsupportedOperation("a narrow trace without a closed launch".into())

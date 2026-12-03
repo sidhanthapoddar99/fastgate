@@ -27,7 +27,13 @@ pub(super) fn prepare(
 ) -> Result<(Recording, Lookup), String> {
     let loaded = source.work.loaded;
     let (shape, environment) = classify(loaded, source, target, part)?;
-    let rate = source.rate?;
+    let rate = if let Some(samples) = source.work.gate_samples {
+        let points = if samples.contains(target) { 10_000 } else { 0 };
+        fastgate_cache::ordinary::SampleRate::from_basis_points(points)
+            .expect("sampling endpoints are valid")
+    } else {
+        source.rate?
+    };
     let open = match source.caller {
         Caller::Worker => Results::open,
         Caller::Batch => Results::open_without_writes,

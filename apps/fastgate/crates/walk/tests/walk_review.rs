@@ -323,3 +323,33 @@ fn the_linux_null_device_is_safe_as_an_output_sink() {
     let walked = replay(&roots, vec![open(1, null, "O_WRONLY")], Vec::new()).unwrap();
     asked(walked.shape(), Root::Host, b"dev/null", Ask::READ);
 }
+
+#[test]
+fn a_terminal_temp_chdir_keeps_the_full_directory_question() {
+    let temp = fixture();
+    let roots = Roots::new(temp.path()).unwrap();
+    let chdir = question(1, Path::new("/tmp"), Act::Chdir, "chdir");
+    let walked = replay(&roots, vec![chdir], Vec::new()).unwrap();
+    asked(walked.shape(), Root::Host, b"tmp", Ask::ENTER | Ask::EXISTS);
+}
+
+#[test]
+fn a_missing_child_keeps_the_full_shared_parent_question() {
+    let temp = fixture();
+    let roots = Roots::new(temp.path()).unwrap();
+    let path = Path::new("/tmp").join(temp.path().file_name().unwrap());
+    let mut missing = question(1, &path, Act::Stat, "newfstatat");
+    missing.outcome = Outcome::Error("ENOENT".into());
+    let walked = replay(&roots, vec![missing], Vec::new()).unwrap();
+    asked(walked.shape(), Root::Host, b"tmp", Ask::ENTER | Ask::EXISTS);
+}
+
+#[test]
+fn a_direct_creation_keeps_the_shared_temp_namespace_question() {
+    let temp = fixture();
+    let roots = Roots::new(temp.path()).unwrap();
+    let path = Path::new("/tmp").join(temp.path().file_name().unwrap());
+    let output = open(1, &path, "O_WRONLY|O_CREAT|O_EXCL");
+    let walked = replay(&roots, vec![output], Vec::new()).unwrap();
+    asked(walked.shape(), Root::Host, b"tmp", Ask::ENTER | Ask::EXISTS);
+}

@@ -229,6 +229,14 @@ pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option
         trace.faults.insert(Unkeyable::ForbiddenPath);
         return Some(Some(target));
     }
+    // An empty statx pathname without AT_EMPTY_PATH fails before looking up the base.
+    if question.call == "statx"
+        && question.path.as_os_str().is_empty()
+        && !question.flag("AT_EMPTY_PATH")
+        && question.outcome.errno() == Some("ENOENT")
+    {
+        return Some(None);
+    }
     if super::launch::writes_pseudo_target(&question) {
         trace.faults.insert(Unkeyable::UnsupportedOperation(
             "a write to a pseudo-file".into(),
@@ -258,6 +266,15 @@ pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option
     };
     if private(&question) {
         trace.faults.insert(Unkeyable::ForbiddenPath);
+        return Some(Some(target));
+    }
+    if trace
+        .questions
+        .as_mut()?
+        .cargo
+        .as_mut()
+        .is_some_and(|cargo| cargo.project(&question))
+    {
         return Some(Some(target));
     }
     let made = output::classify(trace, &question);

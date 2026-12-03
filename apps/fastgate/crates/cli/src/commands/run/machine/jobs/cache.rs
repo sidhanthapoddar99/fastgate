@@ -2,7 +2,7 @@
 
 mod eligible;
 mod grant;
-mod lookup;
+pub(in crate::commands::run) mod lookup;
 mod prepare;
 mod report;
 mod steps;

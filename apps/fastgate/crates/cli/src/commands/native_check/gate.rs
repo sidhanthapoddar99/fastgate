@@ -1,5 +1,8 @@
 //! Execute a native rung inside a verified ladder lease.
 
+mod batch;
+pub(in crate::commands) use batch::credited_batch;
+
 use super::{cache, outcome, pick::Pick, probe::Observation, settle, worker};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_config::{Loaded, global::CacheTree};
@@ -15,6 +18,7 @@ pub(in crate::commands) fn borrowed(
     pick: &Pick,
     scope: (&Lease, &Home, &ProjectId),
     bypass: Option<&'static str>,
+    gate_samples: Option<&std::collections::BTreeSet<String>>,
     refresh: impl FnOnce() -> Result<(Loaded, Repo, Pick), Failure>,
 ) -> Result<Outcome, Failure> {
     let no_work = pick.no_work(loaded);
@@ -62,6 +66,7 @@ pub(in crate::commands) fn borrowed(
             project,
             reuse,
             access,
+            gate_samples,
             || {
                 confirm
                     .take()

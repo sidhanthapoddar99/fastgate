@@ -36,3 +36,50 @@ fn real_host_file_is_read_on_its_kernel_mount() {
     assert!(object.content.is_some());
     assert!(observation.operational_mount());
 }
+
+#[test]
+fn a_shared_temp_traversal_does_not_need_a_settled_listing() {
+    let root = Root::pin(Path::new("/tmp")).unwrap();
+    let current = *root.stamp();
+    let the_ctime_has_not_passed = Coarse::from_nanos(current.changed());
+    let mut observed = Observation::read(
+        &root,
+        Path::new(""),
+        Ask::ENTER,
+        Ok(current),
+        the_ctime_has_not_passed,
+    )
+    .expect("pure traversal does not ask for directory contents");
+    assert!(observed.no_lease(Ask::ENTER));
+    assert!(
+        observed
+            .confirm(&root, Path::new(""), Ask::ENTER, Ok(current))
+            .is_ok()
+    );
+    let other = Root::pin(Path::new("/dev/shm")).unwrap();
+    assert!(matches!(
+        observed.confirm(&root, Path::new(""), Ask::ENTER, Ok(*other.stamp())),
+        Err(Failure::Refused(Refused::Changed))
+    ));
+    assert!(observed.answer(Ask::ENTER | Ask::LIST).is_err());
+}
+
+#[test]
+fn substantive_shared_temp_answers_still_need_the_whole_stamp() {
+    let root = Root::pin(Path::new("/tmp")).unwrap();
+    let current = *root.stamp();
+    let the_ctime_has_not_passed = Coarse::from_nanos(current.changed());
+    for extra in [Ask::STAT, Ask::LIST, Ask::EXISTS, Ask::READ] {
+        let observed = Observation::read(
+            &root,
+            Path::new(""),
+            Ask::ENTER | extra,
+            Ok(current),
+            the_ctime_has_not_passed,
+        );
+        assert!(matches!(
+            observed,
+            Err(Failure::Refused(Refused::Unsettled))
+        ));
+    }
+}

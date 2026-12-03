@@ -148,6 +148,13 @@ impl Outcome {
         }
     }
 
+    pub(crate) fn omit_fields(mut self, keys: &[&str]) -> Self {
+        for key in keys {
+            self.fields.remove(*key);
+        }
+        self
+    }
+
     pub fn diagnostic(mut self, d: Diagnostic) -> Self {
         self.diagnostics.push(d);
         self

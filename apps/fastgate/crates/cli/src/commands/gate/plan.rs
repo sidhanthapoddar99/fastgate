@@ -185,6 +185,13 @@ impl Inputs {
         }
     }
 
+    pub(super) fn tracked(&self) -> &[String] {
+        match &self.scope {
+            Scope::Changed(_, inventory) => &inventory.tracked,
+            Scope::All { tracked } => tracked,
+        }
+    }
+
     /// The digest a lane worker must reproduce before it runs its lane: the checkout, its HEAD and
     /// index, the selection and the bytes of every changed and config file.
     pub(super) fn binding(&self, tests: Option<&Picked>) -> Result<String, Failure> {

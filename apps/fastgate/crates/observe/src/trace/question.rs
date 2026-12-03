@@ -1,6 +1,7 @@
 //! The narrow recorder's question log: every path call of a closed launch's process tree, in the
 //! order the calls ended, with where each started, what it asked and its exact outcome.
 
+mod cargo;
 mod cwd;
 mod decode;
 mod launch;
@@ -364,11 +365,17 @@ pub(super) struct Asked {
     clock: cwd::Clock,
     /// The directories the unit's tools keep their own work in, by real path.
     scratch: Vec<PathBuf>,
+    cargo: Option<cargo::Bookkeeping>,
     launch_events: Vec<launch::Event>,
 }
 
 impl Asked {
-    pub(super) fn new(root: PathBuf, cwd: PathBuf, scratch: Vec<PathBuf>) -> Self {
+    pub(super) fn new(
+        root: PathBuf,
+        cwd: PathBuf,
+        scratch: Vec<PathBuf>,
+        cargo: Option<crate::CargoBookkeeping>,
+    ) -> Self {
         Self {
             root,
             cwd,
@@ -381,12 +388,19 @@ impl Asked {
             groups: 0,
             clock: cwd::Clock::default(),
             scratch,
+            cargo: cargo.map(cargo::Bookkeeping::new),
             launch_events: Vec::new(),
         }
     }
 
     pub(super) fn len(&self) -> usize {
         self.questions.len() + self.outputs.len()
+    }
+
+    pub(super) fn cargo_inherit(&mut self, parent: u32, child: u32) {
+        if let Some(cargo) = self.cargo.as_mut() {
+            cargo.inherit(parent, child);
+        }
     }
 
     fn push(&mut self, question: Question) {
@@ -484,7 +498,13 @@ impl Parsed {
         if let Some(why) = self.faults.into_iter().next() {
             return Err(why);
         }
-        let log = self.questions.ok_or(Unkeyable::IncompleteTrace)?.finish();
+        let asked = self.questions.ok_or(Unkeyable::IncompleteTrace)?;
+        if asked.cargo.as_ref().is_some_and(|cargo| !cargo.verified()) {
+            return Err(Unkeyable::UnsupportedOperation(
+                "Cargo bookkeeping identity could not be verified".into(),
+            ));
+        }
+        let log = asked.finish();
         launch::unmeasurable_access_context(&log.launch_events, &log.questions)?;
         Ok(log)
     }

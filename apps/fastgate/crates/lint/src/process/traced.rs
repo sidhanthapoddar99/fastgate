@@ -9,11 +9,11 @@ mod startup;
 
 use super::recording::{Child, Cost, Recording, Target};
 use super::{Capture, ClosedOutput};
-use fastgate_observe::{Trace, Unkeyable};
+use fastgate_observe::{CargoBookkeeping, Trace, Unkeyable};
 use fastgate_process::ClosedLaunch;
 use fastgate_process::process::capture::{DiagnosticBudget, Failed, Output, RecordedLaunchFacts};
 use startup::Failure;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -48,7 +48,7 @@ pub(super) fn run(
     {
         return attempt.unrecorded(why);
     }
-    match Places::of(capture.command, target.root) {
+    match Places::of(capture.command, target.root, capture.cargo_bookkeeping) {
         Ok(places) => attempt.traced(&places),
         Err(why) => attempt.unrecorded(why),
     }
@@ -225,10 +225,11 @@ struct Places {
     root: PathBuf,
     cwd: PathBuf,
     scratch: Vec<PathBuf>,
+    cargo: Option<CargoBookkeeping>,
 }
 
 impl Places {
-    fn of(command: &Command, root: &Path) -> Result<Self, String> {
+    fn of(command: &Command, root: &Path, cargo: bool) -> Result<Self, String> {
         let real = |path: &Path, what: &str| {
             path.canonicalize()
                 .map_err(|why| format!("could not resolve {what}: {why}"))
@@ -246,22 +247,45 @@ impl Places {
                 }
             }
         }
-        let cwd = command.get_current_dir().unwrap_or(Path::new("."));
+        let cwd = real(
+            command.get_current_dir().unwrap_or(Path::new(".")),
+            "the child's directory",
+        )?;
         Ok(Self {
             root: real(root, "the checkout")?,
-            cwd: real(cwd, "the child's directory")?,
+            cargo: cargo.then(|| cargo_bookkeeping(command, &cwd)).flatten(),
+            cwd,
             scratch,
         })
     }
 
     fn trace(&self, launch: ClosedLaunch) -> io::Result<Trace> {
-        Trace::narrow_with_scratch(
+        Trace::narrow_with_cargo(
             self.root.clone(),
             self.cwd.clone(),
             self.scratch.clone(),
+            self.cargo.clone(),
             launch,
         )
     }
+}
+
+fn cargo_bookkeeping(command: &Command, cwd: &Path) -> Option<CargoBookkeeping> {
+    let env = |key: &str| -> Option<OsString> {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == OsStr::new(key))
+            .map(|(_, value)| value.map(OsStr::to_owned))
+            .unwrap_or_else(|| std::env::var_os(key))
+    };
+    if ["LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH"]
+        .into_iter()
+        .any(|key| env(key).is_some_and(|value| !value.is_empty()))
+    {
+        return None;
+    }
+    let home = fastgate_process::cargo::home(cwd, env("CARGO_HOME"), env("HOME"))?;
+    CargoBookkeeping::capture(home, command.get_program().into()).ok()
 }
 
 #[cfg(test)]

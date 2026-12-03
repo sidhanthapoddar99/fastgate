@@ -1,6 +1,7 @@
 //! Dispatch the ready jobs of a selected invocation through their own leases.
 
 mod cache;
+pub(in crate::commands::run) use cache::lookup as ordinary_lookup;
 mod parallel;
 pub(in crate::commands::run) use cache::{any_eligible, ineligible};
 mod reports;

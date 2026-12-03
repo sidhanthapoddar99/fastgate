@@ -17,10 +17,6 @@ pub(super) enum Ending {
     Unsettled(String),
     /// The gate's foreground interrupt stopped it; why its retirement was not proved, when it was
     /// not.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only the scope payload sees the gate's interrupt")
-    )]
     Interrupted(Option<String>),
 }
 
