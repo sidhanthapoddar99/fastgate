@@ -246,7 +246,35 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
-        self.run_producer(argv, extra_env, cap, on_line, on_err, false)
+        self.run_producer(
+            argv,
+            extra_env,
+            cap,
+            &mut |line| on_line(line_text(line)),
+            &mut |line| on_err(line_text(line)),
+            false,
+        )
+    }
+
+    /// Gives both streams to the caller with their original line endings.
+    pub(crate) fn run_capturing(
+        &self,
+        argv: &[String],
+        cap: Option<Duration>,
+        out: &mut dyn FnMut(&str),
+        err: &mut dyn FnMut(&str),
+    ) -> fastgate_diag::Result<Ended> {
+        self.run_producer(
+            argv,
+            &[],
+            cap,
+            &mut |line| {
+                out(line);
+                true
+            },
+            err,
+            false,
+        )
     }
 
     pub(crate) fn run_delegated(
@@ -256,7 +284,14 @@ impl Launcher {
         cap: Duration,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
-        self.run_producer(argv, extra_env, Some(cap), on_line, &mut |_| {}, true)
+        self.run_producer(
+            argv,
+            extra_env,
+            Some(cap),
+            &mut |line| on_line(line_text(line)),
+            &mut |_| {},
+            true,
+        )
     }
 
     fn run_producer(
@@ -305,11 +340,11 @@ impl Launcher {
             started,
             &mut |line| {
                 if on_line(line) {
-                    self.note(line);
+                    self.note(line_text(line));
                 }
             },
             &mut |line| {
-                self.note(line);
+                self.note(line_text(line));
                 on_err(line);
             },
             &mut || {
@@ -536,6 +571,10 @@ impl Launcher {
     pub fn scoped(&self) -> bool {
         lock(&self.slice).is_some()
     }
+}
+
+fn line_text(line: &str) -> &str {
+    line.trim_end_matches(['\n', '\r'])
 }
 
 fn confirm_reaped(retired: Retire, all_reaped: bool) -> Retire {

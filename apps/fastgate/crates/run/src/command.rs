@@ -4,6 +4,7 @@
 
 pub mod gradle;
 
+use crate::case::output::Output;
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::contract::{
     Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
@@ -108,14 +109,7 @@ impl CommandRunner<'_> {
     fn run(&self, ctx: &RunCtx<'_>, sink: &mut dyn ResultSink) -> fastgate_diag::Result<RunEnd> {
         let argv = gradle::cold(self.argv);
         if !self.junit {
-            let ended = ctx
-                .launcher
-                .run(&argv, &[], ctx.case_cap(), &mut |_| true)?;
-            let end = whole_end(ctx.target, &ended);
-            for r in end.report.rows().unwrap_or_default() {
-                sink.case(r.clone());
-            }
-            return Ok(end);
+            return run_whole(ctx, &argv, sink);
         }
         // A fresh path in the target's own folder: no other run reads or writes it, and fastgate
         // never removes a file it did not name.
@@ -166,6 +160,36 @@ impl CommandRunner<'_> {
             no_cases: false,
         })
     }
+}
+
+fn run_whole(
+    ctx: &RunCtx<'_>,
+    argv: &[String],
+    sink: &mut dyn ResultSink,
+) -> fastgate_diag::Result<RunEnd> {
+    const STREAM_LIMIT: usize = 128 * 1024;
+    let mut stdout = Output::<STREAM_LIMIT>::default();
+    let mut stderr = Output::<STREAM_LIMIT>::default();
+    let ended = ctx.launcher.run_capturing(
+        argv,
+        ctx.case_cap(),
+        &mut |line| stdout.push(&ctx.launcher.redact(line)),
+        &mut |line| stderr.push(&ctx.launcher.redact(line)),
+    )?;
+    let mut end = whole_end(ctx.target, &ended);
+    if let Report::Read(rows) = &mut end.report
+        && let Some(row) = rows.first_mut()
+    {
+        if row.reported != Reported::Passed {
+            let (out, out_dropped) = stdout.finish();
+            let (err, err_dropped) = stderr.finish();
+            row.output = out;
+            row.output.push_str(&err);
+            row.output_bytes_dropped = out_dropped.saturating_add(err_dropped);
+        }
+        sink.case(row.clone());
+    }
+    Ok(end)
 }
 
 /// How a command with no report ended: one case named `id`, its own time, its exit status as its

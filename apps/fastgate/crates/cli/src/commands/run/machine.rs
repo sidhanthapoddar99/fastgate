@@ -721,7 +721,7 @@ fn settled_run(
         Printed {
             signal: None,
             run_document: None,
-            stdout: emit::bounded_json(&packet.document, emit::JOB_REPORT_LIMIT)
+            stdout: emit::bounded_run_json(&mut packet.document, emit::JOB_REPORT_LIMIT)
                 .map_err(output_fault)?,
             stderr: String::new(),
             exit,
@@ -793,7 +793,8 @@ fn with_handoff_waits(
         let mut doc: serde_json::Value =
             serde_json::from_str(&printed.stdout).map_err(output_fault)?;
         doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
-        printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
+        printed.stdout = emit::bounded_run_json(&mut doc, emit::JOB_REPORT_LIMIT)
+            .map_err(output_fault)?;
     } else {
         if let Some(doc) = &mut printed.run_document {
             doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;

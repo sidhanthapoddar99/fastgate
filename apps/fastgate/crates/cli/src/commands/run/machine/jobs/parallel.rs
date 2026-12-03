@@ -886,6 +886,7 @@ impl Batch {
 
     fn retain_report(&mut self, mut result: Settled) -> Settled {
         if let Settled::Judged(packet) = &mut result {
+            self.make_report_room(packet);
             let Some(bytes) = self
                 .report_bytes
                 .checked_add(packet.bytes)
@@ -909,6 +910,22 @@ impl Batch {
             }
         }
         result
+    }
+
+    fn make_report_room(&mut self, packet: &mut reports::Packet) {
+        let limit = crate::frame::emit::JOB_REPORT_LIMIT;
+        if self.report_bytes.saturating_add(packet.bytes) <= limit {
+            return;
+        }
+        packet.omit_failure_output();
+        for prior in self.results.values_mut() {
+            if self.report_bytes.saturating_add(packet.bytes) <= limit {
+                break;
+            }
+            if let Settled::Judged(prior) = prior {
+                self.report_bytes -= prior.omit_failure_output();
+            }
+        }
     }
 
     fn retain_hits(&mut self, hits: BTreeMap<JobId, reports::Packet>) -> Result<(), Failure> {

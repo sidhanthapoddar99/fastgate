@@ -352,7 +352,12 @@ fn agree_with_exit(doc: &mut Value, exit: u8) {
 }
 
 fn event_summary(printed: &mut Printed, doc: &mut Value, seq: u64, elapsed_ms: u64) {
-    printed.stdout = match wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), doc) {
+    let summary = |doc: &Value| wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), doc);
+    let encoded = match summary(doc) {
+        Err(_) if crate::runview::failure_output::omit(doc) > 0 => summary(doc),
+        result => result,
+    };
+    printed.stdout = match encoded {
         Ok(summary) => summary,
         Err(_) => {
             let fault =

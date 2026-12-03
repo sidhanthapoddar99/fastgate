@@ -652,8 +652,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_new_receipt_cannot_displace_settled_results_at_the_report_budget() {
+    fn report_batch() -> Batch {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("fastgate.toml");
         std::fs::write(
@@ -666,7 +665,7 @@ mod tests {
         ))
         .unwrap()
         .config;
-        let mut batch = Batch {
+        Batch {
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
             frozen: Default::default(),
             stages: BTreeMap::new(),
@@ -679,7 +678,12 @@ mod tests {
             timing_bytes: 0,
             publication: Publication::Complete,
             spans: BTreeMap::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_new_receipt_cannot_displace_settled_results_at_the_report_budget() {
+        let mut batch = report_batch();
         let mut first = part(0, false, 1);
         first.bytes = JOB_REPORT_LIMIT;
         let first = batch.retain_report(Settled::Judged(Box::new(first)));
@@ -689,6 +693,28 @@ mod tests {
             Settled::Unjudged(_)
         ));
         assert_eq!(batch.report_bytes, JOB_REPORT_LIMIT);
+    }
+
+    #[test]
+    fn failure_output_can_make_room_for_a_judged_receipt() {
+        let mut batch = report_batch();
+        let id = JobId::Target("t".into());
+        let mut first = part(1, false, 0);
+        first.bytes = JOB_REPORT_LIMIT;
+        first.worker.document["failure_output"] = json!({
+            "cases": [{"target": "t", "case": "case", "text": "retained details"}],
+            "bytes_dropped": 0
+        });
+        let settled = batch.retain_report(Settled::Judged(Box::new(first)));
+        batch.results.insert(id.clone(), settled);
+        assert!(matches!(
+            batch.retain_report(Settled::Judged(Box::new(part(0, false, 1)))),
+            Settled::Judged(_)
+        ));
+        let Settled::Judged(first) = &batch.results[&id] else {
+            panic!("settled report was displaced")
+        };
+        assert_eq!(first.worker.document["failure_output"]["bytes_dropped"], 16);
     }
 
     #[test]

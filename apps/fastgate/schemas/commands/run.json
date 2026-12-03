@@ -169,6 +169,28 @@
           "type": "boolean",
           "description": "The text output cut failures at --max-output lines; the logs hold the rest."
         },
+        "failure_output": {
+          "type": "object",
+          "required": ["cases", "bytes_dropped"],
+          "additionalProperties": false,
+          "properties": {
+            "cases": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["target", "case", "text"],
+                "additionalProperties": false,
+                "properties": {
+                  "target": { "type": "string" },
+                  "case": { "type": "string" },
+                  "text": { "type": "string" }
+                }
+              }
+            },
+            "bytes_dropped": { "type": "integer", "minimum": 0 }
+          },
+          "description": "Captured case messages and output with secrets masked. The byte count includes text dropped at capture and report limits."
+        },
         "effective_width": {
           "type": ["number", "null"],
           "minimum": 0,

@@ -84,6 +84,40 @@ fn embedded_nextest_agrees_on_pass_failure_and_ignore() {
 }
 
 #[test]
+fn bundled_failure_output_keeps_the_whole_assertion_and_both_streams() {
+    let sample = project(
+        r#"#[test]
+        fn fails() {
+            println!("fixture stdout");
+            eprintln!("fixture stderr");
+            assert_eq!(1, 2, "first\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth");
+        }"#,
+    );
+    let doc = run(&sample, 1);
+    assert!(
+        doc["targets"][0]["tool"]
+            .as_str()
+            .unwrap()
+            .starts_with("fastgate nextest")
+    );
+    let log = std::path::Path::new(doc["log"]["path"].as_str().unwrap());
+    let run_log = fs::read_to_string(log).expect("run.log");
+    let report = fs::read_to_string(log.with_file_name("report.json")).expect("report.json");
+    let saved: Value = serde_json::from_str(&report).unwrap();
+    let full = saved["failure_output"]["cases"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    for marker in [
+        "first\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth",
+        "fixture stdout",
+        "fixture stderr",
+    ] {
+        assert!(run_log.contains(marker), "missing {marker:?} in {run_log}");
+        assert!(full.contains(marker), "missing {marker:?} in {report}");
+    }
+}
+
+#[test]
 fn embedded_nextest_passes_hyphenated_sibling_binary_variables() {
     let sample = project("");
     let dir = sample.dir.path();

@@ -1,6 +1,7 @@
 //! One case's result in one shape for every runner.
 
 pub mod junit;
+pub(crate) mod output;
 
 use serde::Serialize;
 use std::fmt;
@@ -66,6 +67,9 @@ pub struct CaseResult {
     /// What the case printed, when it failed, as the runner kept it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub output: String,
+    /// Captured text omitted at the runner's limit. The final run report accounts for it.
+    #[serde(skip)]
+    pub output_bytes_dropped: usize,
     /// The runner's one-line message, such as a panic's place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -140,6 +144,7 @@ impl CaseResult {
             reported,
             duration,
             output: String::new(),
+            output_bytes_dropped: 0,
             message: None,
             earlier: Vec::new(),
             retries: None,

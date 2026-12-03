@@ -112,8 +112,9 @@ impl Limits {
     }
 }
 
-/// Waits for `child`, giving each stdout line to `out` and each stderr line to `err`, and calling
-/// `kill` once when a deadline passes. The limits must have passed [`Limits::check`].
+/// Waits for `child`, giving each stdout line to `out` and each stderr line to `err` with
+/// its original ending, and calling `kill` once when a deadline passes.
+/// The limits must have passed [`Limits::check`].
 pub fn wait(
     child: Child,
     limits: &Limits,

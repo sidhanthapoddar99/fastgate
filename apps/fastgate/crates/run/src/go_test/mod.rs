@@ -169,7 +169,7 @@ impl GoRunner<'_> {
             &argv,
             &options.environment(),
             ctx.target_cap(),
-            &mut |line| results.line(line, sink),
+            &mut |line| results.line(line, sink, &|text| ctx.launcher.redact(text)),
         )?;
         if let Some(capture) = capture
             && ended.exit == Some(0)

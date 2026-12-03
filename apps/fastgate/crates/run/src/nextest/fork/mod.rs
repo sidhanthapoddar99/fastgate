@@ -231,6 +231,7 @@ impl Completed {
     ) -> Executed {
         let mut faults = Vec::new();
         let report = results::report(pass, folder, &mut faults);
+        super::log_report(pass.ctx, None, &report);
         let mut cases = match runner.schedule {
             Schedule::Around(ids) => ids.to_vec(),
             _ => self.selected,

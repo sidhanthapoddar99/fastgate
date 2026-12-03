@@ -1,6 +1,7 @@
 //! Keep terminal events for top-level cases. The package and parent test account for subtests.
 
 use super::protocol::{self, Packages};
+use crate::case::output::Output;
 use crate::{CaseId, CaseResult, Reported, contract::ResultSink};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,12 +16,17 @@ pub(super) struct Results {
     pub packages: Packages,
     pub fault: Option<String>,
     failed: BTreeSet<String>,
-    output: BTreeMap<CaseId, String>,
+    output: BTreeMap<CaseId, Output<OUTPUT_LIMIT>>,
 }
 
 impl Results {
-    pub fn line(&mut self, line: &str, sink: &mut dyn ResultSink) -> bool {
-        match self.read(line) {
+    pub fn line(
+        &mut self,
+        line: &str,
+        sink: &mut dyn ResultSink,
+        redact: &dyn Fn(&str) -> String,
+    ) -> bool {
+        match self.read(line, redact) {
             Ok(Some(result)) => {
                 sink.case(result.clone());
                 self.rows.push(result);
@@ -33,7 +39,11 @@ impl Results {
         true
     }
 
-    fn read(&mut self, line: &str) -> Result<Option<CaseResult>, String> {
+    fn read(
+        &mut self,
+        line: &str,
+        redact: &dyn Fn(&str) -> String,
+    ) -> Result<Option<CaseResult>, String> {
         let event = protocol::read(line)?;
         self.packages.event(&event)?;
         if event.test.is_empty() {
@@ -45,7 +55,10 @@ impl Results {
         let top = event.test.split('/').next().expect("test name");
         let id = CaseId(format!("{} {top}", event.package));
         if event.action == "output" {
-            append(self.output.entry(id).or_default(), &event.output);
+            self.output
+                .entry(id)
+                .or_default()
+                .push(&redact(&event.output));
             return Ok(None);
         }
         if top != event.test {
@@ -64,7 +77,7 @@ impl Results {
         let output = self.output.remove(&row.id);
         if reported == Reported::Failed {
             self.failed.insert(event.package);
-            row.output = output.unwrap_or_default();
+            (row.output, row.output_bytes_dropped) = output.unwrap_or_default().finish();
         }
         Ok(Some(row))
     }
@@ -74,11 +87,6 @@ impl Results {
             .failed()
             .find(|name| !self.failed.contains(*name))
     }
-}
-
-fn append(before: &mut String, new: &str) {
-    let take = new.floor_char_boundary((OUTPUT_LIMIT - before.len()).min(new.len()));
-    before.push_str(&new[..take]);
 }
 
 #[cfg(test)]
@@ -100,7 +108,7 @@ mod tests {
             r#"{"Action":"fail","Package":"example.test/a"}"#,
         ]
         .into_iter()
-        .filter_map(|line| results.read(line).expect("Go JSON event"))
+        .filter_map(|line| results.read(line, &str::to_owned).expect("Go JSON event"))
         .collect::<Vec<_>>();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id.0, "example.test/b TestSame");
