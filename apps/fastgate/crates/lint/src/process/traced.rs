@@ -7,11 +7,11 @@ mod descriptors;
 mod sanitizer;
 mod startup;
 
-use super::Capture;
 use super::recording::{Child, Cost, Recording, Target};
+use super::{Capture, ClosedOutput};
 use fastgate_observe::{Trace, Unkeyable};
 use fastgate_process::ClosedLaunch;
-use fastgate_process::process::capture::{DiagnosticBudget, Failed, Output};
+use fastgate_process::process::capture::{DiagnosticBudget, Failed, Output, RecordedLaunchFacts};
 use startup::Failure;
 use std::ffi::OsStr;
 use std::io;
@@ -81,7 +81,11 @@ impl Attempt<'_> {
                     Err(why)
                 }
             };
-            self.capture.closed(&mut recorder, budget.capture())
+            self.capture.closed(
+                &mut recorder,
+                budget.capture(),
+                self.recording.preserve_inheritance(),
+            )
         };
         match fault {
             Some(why) => {
@@ -96,11 +100,11 @@ impl Attempt<'_> {
     fn settle(
         &self,
         trace: Option<Trace>,
-        output: Result<Output, Failed>,
+        captured: ClosedOutput,
         budget: DiagnosticBudget,
     ) -> Result<Output, Failed> {
-        match (trace, output) {
-            (Some(trace), Ok(output)) => self.finished(trace, output, budget),
+        match (trace, captured.output) {
+            (Some(trace), Ok(output)) => self.finished(trace, output, budget, captured.facts),
             (None, output) => {
                 self.refused("the closed launch asked the recorder for no trace", None);
                 budget.commit()?;
@@ -120,6 +124,7 @@ impl Attempt<'_> {
         trace: Trace,
         output: Output,
         budget: DiagnosticBudget,
+        facts: Option<RecordedLaunchFacts>,
     ) -> Result<Output, Failed> {
         let ended = Instant::now();
         let sink = trace.output_name();
@@ -139,7 +144,16 @@ impl Attempt<'_> {
             return Err(failed);
         }
         let child = match log {
-            Ok(log) => Child::Recorded(log),
+            Ok(mut log) => {
+                if let Some(facts) = facts {
+                    log.bind_recorded_launch(
+                        facts.cgroup(),
+                        facts.digest(),
+                        Some(facts.helper_pid()),
+                    );
+                }
+                Child::Recorded(log)
+            }
             Err(why) => Child::Refused(reason(&why)),
         };
         let cost = Cost::of(self.started, Some(ended));

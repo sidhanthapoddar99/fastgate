@@ -66,6 +66,16 @@ impl Fixture {
         self.tree.record(&self.store, shape, unit, lane)
     }
 
+    pub fn record_with_answers(
+        &self,
+        shape: &Shape,
+        unit: &Unit<'_>,
+        lane: Lane,
+        answers: Digest,
+    ) -> PassRecord {
+        record(&self.store, shape, unit, lane, answers)
+    }
+
     pub fn publish(&self, shape: &Shape, record: PassRecord) {
         let attempt = self.store.begin(&record.weak).expect("begin");
         let mut batch = Batch::new();
@@ -137,23 +147,33 @@ impl Tree {
 
     fn record(&self, store: &Store, shape: &Shape, unit: &Unit<'_>, lane: Lane) -> PassRecord {
         let answers = expected(shape, &self.root, unit.facts, &lane);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("time")
-            .as_millis() as u64;
-        PassRecord {
-            key: store.strong_key(&pass_digest(&unit.weak, &answers)),
-            weak: unit.weak,
-            shape: shape.digest(),
-            answers,
-            coverage: Coverage::new().digest(),
-            counts: Counts::default(),
-            run: "fixture".into(),
-            lane,
-            started_ms: now,
-            finished_ms: now,
-            version: None,
-        }
+        record(store, shape, unit, lane, answers)
+    }
+}
+
+fn record(
+    store: &Store,
+    shape: &Shape,
+    unit: &Unit<'_>,
+    lane: Lane,
+    answers: Digest,
+) -> PassRecord {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_millis() as u64;
+    PassRecord {
+        key: store.strong_key(&pass_digest(&unit.weak, &answers)),
+        weak: unit.weak,
+        shape: shape.digest(),
+        answers,
+        coverage: Coverage::new().digest(),
+        counts: Counts::default(),
+        run: "fixture".into(),
+        lane,
+        started_ms: now,
+        finished_ms: now,
+        version: None,
     }
 }
 

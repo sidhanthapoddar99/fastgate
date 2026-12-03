@@ -37,6 +37,10 @@ pub enum Refused {
     Capabilities,
     /// This boot's ID could not be read, so no moment can be dated.
     BootUnknown,
+    /// A host pseudo-file's provider is not the kernel mount or the question is unsupported.
+    PseudoFilesystem,
+    /// A pseudo-file has more content than the host answer bound permits.
+    PseudoTooLarge,
 }
 
 impl fmt::Display for Refused {
@@ -57,6 +61,10 @@ impl fmt::Display for Refused {
             Self::SetId => f.write_str("the executable has a set-user-ID or set-group-ID bit"),
             Self::Capabilities => f.write_str("the executable carries file capabilities"),
             Self::BootUnknown => f.write_str("this boot's ID could not be read"),
+            Self::PseudoFilesystem => {
+                f.write_str("the host pseudo-filesystem question could not be proved")
+            }
+            Self::PseudoTooLarge => f.write_str("host pseudo-file content exceeds 64 KiB"),
         }
     }
 }

@@ -223,6 +223,15 @@ impl Sample {
         args: &[&str],
         env: &[(&str, &str)],
     ) -> (Value, Output) {
+        self.json_with_umask(args, env, -1)
+    }
+
+    pub fn json_with_umask(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        umask: i32,
+    ) -> (Value, Output) {
         let fixture = self.command();
         let output = Command::new("/usr/bin/python3")
             .current_dir(self.dir.path())
@@ -235,8 +244,9 @@ impl Sample {
             .envs(env.iter().copied())
             .args([
                 "-c",
-                "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:], close_fds=True))",
+                "import subprocess, sys; sys.exit(subprocess.call(sys.argv[2:], close_fds=True, umask=int(sys.argv[1])))",
             ])
+            .arg(umask.to_string())
             .arg(fixture.get_program())
             .args(args)
             .arg("--json")

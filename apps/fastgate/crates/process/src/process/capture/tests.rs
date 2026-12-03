@@ -370,6 +370,7 @@ fn a_redirected_capture_cannot_start_closed() {
         input_pipe: false,
         isolated: false,
         words: Vec::new(),
+        facts: None,
     };
     let wall = std::cell::Cell::new(None);
     let result = session.run_with_gate(

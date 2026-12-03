@@ -1,6 +1,7 @@
 //! Shared selection and supervised execution for native Git-based checks.
 
 mod cache;
+mod fifo;
 mod gate;
 pub(super) mod pick;
 mod probe;
@@ -20,6 +21,7 @@ use clap::{Arg, ArgMatches, Command};
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
 use fastgate_git::Repo;
+use fastgate_lint::inputs::receipt::FileReceipts;
 use fastgate_lint::{Summary, UnitResult, report};
 use fastgate_select::Rung;
 use serde::Serialize;
@@ -173,9 +175,15 @@ fn execute(
     } else {
         None
     };
+    let warm_window = job
+        .as_ref()
+        .filter(|job| {
+            job.unit.tool == fastgate_lint::Tool::Mypy && warm::mode(m) == Some(warm::Mode::Credit)
+        })
+        .and_then(|_| warm_window(&loaded.root));
     let prepared = job
         .as_ref()
-        .filter(|_| warm::mode(m) == Some(warm::Mode::Credit))
+        .filter(|_| warm_window.is_some())
         .map(|job| mypy::Qualified::prepare(&loaded, &repo, job, &pick.files, &seal));
     let (qualified, unavailable) = match prepared {
         Some(Ok(qualified)) => (qualified, None),
@@ -185,6 +193,9 @@ fn execute(
     if let Some(qualified) = &qualified
         && let Some(pass) = qualified.try_pass()
         && observed.confirm(m, reference, &loaded, &pick, true).is_ok()
+        && warm_window
+            .as_ref()
+            .is_some_and(FileReceipts::legacy_can_reuse)
     {
         return Ok((
             warm_outcome(reference, &loaded, &pick, pass),
@@ -216,11 +227,12 @@ fn execute(
     let cache_paths = std::mem::take(&mut observed.cache_paths);
     let mut receipt = observed.finish()?;
     if ctx.run_worker.is_none() {
-        report = worker::warnings(
-            report,
-            ctx.json,
-            settle(&mut receipt, &loaded, &repo, &cache_paths)?,
-        )?;
+        let (warnings, has_fifo) = settle(&mut receipt, &loaded, &repo, &cache_paths)?;
+        report = worker::warnings(report, ctx.json, warnings)?;
+        if has_fifo {
+            // This verdict is fresh. The warm lane cannot prove its own FIFO use.
+            return Ok((report, receipt));
+        }
         if let Some(qualified) = qualified {
             qualified.compare(&receipt.live, &mut report);
         } else if let Some((why, job)) = unavailable.zip(job.as_ref()) {
@@ -239,18 +251,34 @@ fn settle(
     loaded: &Loaded,
     repo: &Repo,
     cache_paths: &std::collections::BTreeMap<String, fastgate_lint::run::CacheWatch>,
-) -> Result<Vec<Diagnostic>, Failure> {
-    receipt.live.verify_publication().map_err(|why| {
+) -> Result<(Vec<Diagnostic>, bool), Failure> {
+    let has_fifo = receipt.live.publication_has_fifo().map_err(|why| {
         probe::drift(format!(
             "the native inputs could not be verified at publication. {why}"
         ))
     })?;
-    cache::finish(
-        std::mem::take(&mut receipt.cache),
-        loaded,
-        repo,
-        cache_paths,
-    )
+    if receipt.fifo == fifo::FifoProof::Opened {
+        return Err(probe::drift("a native checker opened a FIFO"));
+    }
+    let records = std::mem::take(&mut receipt.cache);
+    if has_fifo {
+        if records
+            .iter()
+            .any(|record| matches!(record, cache::Pending::Hit(_)))
+        {
+            return Err(probe::drift(
+                "a FIFO was found after legacy reuse chose a verdict",
+            ));
+        }
+        return Ok((Vec::new(), true));
+    }
+    Ok((cache::finish(records, loaded, repo, cache_paths)?, false))
+}
+
+fn warm_window(root: &std::path::Path) -> Option<FileReceipts> {
+    let receipts = FileReceipts::default();
+    receipts.start_scan(root, 1).ok()?;
+    receipts.legacy_can_reuse().then_some(receipts)
 }
 
 fn cache_access(

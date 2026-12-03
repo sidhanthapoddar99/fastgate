@@ -2,10 +2,12 @@
 
 mod access;
 mod ancestors;
+mod fifo;
 mod roots;
 
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
+pub use fifo::FifoProbe;
 pub(crate) use roots::{Roots, nearest_package};
 use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat,
@@ -17,7 +19,10 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// A worker starts one window. The foreground scans only after the worker's tree is retired.
 #[derive(Debug, Deserialize, Serialize)]
@@ -43,12 +48,13 @@ impl Window {
         })
     }
 
-    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<()> {
+    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
             window: self,
             visited: Mutex::new(HashSet::new()),
+            fifo: AtomicBool::new(false),
         };
         let mut tasks = Vec::new();
         for tree in &roots.trees {
@@ -56,7 +62,11 @@ impl Window {
         }
         for entry in &roots.entries {
             let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
-            self.check(&statat(CWD, entry, AtFlags::SYMLINK_NOFOLLOW)?)?;
+            let meta = statat(CWD, entry, AtFlags::SYMLINK_NOFOLLOW)?;
+            self.check(&meta)?;
+            if FileType::from_raw_mode(meta.st_mode) == FileType::Fifo {
+                scanner.fifo.store(true, Ordering::Relaxed);
+            }
         }
         // Open the first few levels once so a large project or package can occupy several lanes.
         for _ in 0..3 {
@@ -71,13 +81,15 @@ impl Window {
         }
         fastgate_findings::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
-            .collect()
+            .collect::<io::Result<()>>()?;
+        Ok(scanner.fifo.into_inner())
     }
 }
 
 struct Scanner<'a> {
     window: &'a Window,
     visited: Mutex<HashSet<(u64, u64)>>,
+    fifo: AtomicBool,
 }
 
 impl Scanner<'_> {
@@ -127,6 +139,7 @@ impl Scanner<'_> {
                 FileType::Directory => todo.push(child),
                 FileType::Symlink => self.link(&child, todo)?,
                 FileType::RegularFile => {}
+                FileType::Fifo => self.fifo.store(true, Ordering::Relaxed),
                 _ => return Err(invalid()),
             }
         }
@@ -142,6 +155,7 @@ impl Scanner<'_> {
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),
             FileType::RegularFile => {}
+            FileType::Fifo => self.fifo.store(true, Ordering::Relaxed),
             _ => return Err(invalid()),
         }
         Ok(())
@@ -189,13 +203,18 @@ impl Scanner<'_> {
 
 impl Window {
     fn check(&self, meta: &Stat) -> io::Result<()> {
-        if (meta.st_ctime, meta.st_ctime_nsec as i64) >= self.not_before
-            || (meta.st_mtime, meta.st_mtime_nsec as i64) >= self.not_before
-        {
-            return Err(io::Error::other("a native input changed during the check"));
-        }
+        unchanged(meta, self.not_before)?;
         self.reader.check(meta)
     }
+}
+
+fn unchanged(meta: &Stat, not_before: (i64, i64)) -> io::Result<()> {
+    if (meta.st_ctime, meta.st_ctime_nsec as i64) >= not_before
+        || (meta.st_mtime, meta.st_mtime_nsec as i64) >= not_before
+    {
+        return Err(io::Error::other("a native input changed during the check"));
+    }
+    Ok(())
 }
 
 fn invalid() -> io::Error {

@@ -6,7 +6,7 @@ mod collect;
 
 pub(crate) use collect::Collect;
 
-use fastgate_answer::{Kind, Moment, Stamp};
+use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
 use fastgate_tree::{Label, LabelId, Lane, Listing, Root, Shape};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +19,8 @@ pub enum Seen {
     /// Looking the name up failed with this error, other than `ENOENT`.
     Denied(i32),
     Present(Present),
+    /// A stamp-free, post-retirement observation of an allowed host setting.
+    HostPseudo(HostPseudo),
 }
 
 /// An object the walk found, its stamp, and what the questions about it need beyond the stamp.

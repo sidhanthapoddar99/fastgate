@@ -1,5 +1,6 @@
 //! Dispatch one checker at a time while keeping the report in selection order.
 
+use super::super::fifo::FifoProof;
 use fastgate_diag::Diagnostic;
 use fastgate_home::{Home, ProjectId, Store};
 use fastgate_lint::{Job, UnitResult};
@@ -10,8 +11,8 @@ pub(in super::super) fn run(
     jobs: &[Job<'_>],
     home: &Home,
     project: &ProjectId,
-    mut check: impl FnMut(&Job<'_>) -> (Option<UnitResult>, bool),
-) -> (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>) {
+    mut check: impl FnMut(&Job<'_>) -> (Option<UnitResult>, bool, FifoProof),
+) -> (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>, FifoProof) {
     let mut warnings = Vec::new();
     let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
         warnings.push(
@@ -22,9 +23,11 @@ pub(in super::super) fn run(
     });
     let mut outcomes = vec![None; jobs.len()];
     let mut timings = Vec::new();
+    let mut fifo = FifoProof::Clear;
     for index in order(&history) {
         let job = &jobs[index];
-        let (result, fresh) = check(job);
+        let (result, fresh, proof) = check(job);
+        fifo = fifo.and(proof);
         if fresh
             && let Some(unit) = &result
             && unit.status() != fastgate_lint::Status::NotRun
@@ -48,7 +51,7 @@ pub(in super::super) fn run(
             None => skipped.push(job.unit.name.clone()),
         }
     }
-    (results, skipped, warnings)
+    (results, skipped, warnings, fifo)
 }
 
 fn durations(

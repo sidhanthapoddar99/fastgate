@@ -59,6 +59,51 @@ fn a_fifo_open_does_not_bind_the_bytes_seen_by_the_reader() {
 }
 
 #[test]
+fn a_fifo_path_only_open_cannot_publish_a_pass() {
+    let temp = fixture();
+    let checkout = temp.path();
+    let pipe = checkout.join("pipe");
+    mkfifoat(CWD, &pipe, Mode::RUSR | Mode::WUSR).unwrap();
+    let roots = Roots::new(checkout).unwrap();
+    assert!(replay(&roots, vec![open(1, &pipe, "O_PATH")], Vec::new()).is_err());
+}
+
+#[test]
+fn pseudo_host_reads_and_missing_probes_get_host_labels() {
+    let temp = fixture();
+    let roots = Roots::new(temp.path()).unwrap();
+    let proc = Path::new("/proc/filesystems");
+    let missing = Path::new("/sys/devices/system/node/node4294967295");
+    let mut probe = question(2, missing, Act::Stat, "access");
+    probe.outcome = Outcome::Error("ENOENT".into());
+    let result = replay(&roots, vec![open(1, proc, "O_RDONLY"), probe], Vec::new()).unwrap();
+    asked(result.shape(), Root::Host, b"proc/filesystems", Ask::READ);
+    asked(
+        result.shape(),
+        Root::Host,
+        b"sys/devices/system/node/node4294967295",
+        Ask::EXISTS,
+    );
+    assert_eq!(
+        result.lane().projection(),
+        fastgate_tree::Projection::Portable
+    );
+    assert!(!result.lane().is_strict());
+}
+
+#[test]
+fn pseudo_host_mismatches_and_writes_are_refused() {
+    let temp = fixture();
+    let roots = Roots::new(temp.path()).unwrap();
+    let proc = Path::new("/proc/filesystems");
+    let mut mismatch = open(1, proc, "O_RDONLY");
+    mismatch.outcome = Outcome::Error("ENOENT".into());
+    mismatch.kernel = None;
+    assert!(replay(&roots, vec![mismatch], Vec::new()).is_err());
+    assert!(replay(&roots, vec![open(1, proc, "O_RDWR")], Vec::new()).is_err());
+}
+
+#[test]
 fn a_fifos_kind_alone_does_not_reproduce_enxio() {
     let temp = fixture();
     let checkout = temp.path();
@@ -208,13 +253,14 @@ fn a_label_from_another_shape_has_no_observation_of_its_own() {
 }
 
 #[test]
-fn o_path_on_a_fifo_only_binds_metadata() {
+fn lookup_without_opening_a_fifo_only_binds_metadata() {
     let temp = fixture();
     let checkout = temp.path();
     let pipe = checkout.join("pipe");
     mkfifoat(CWD, &pipe, Mode::RUSR | Mode::WUSR).unwrap();
     let roots = Roots::new(checkout).unwrap();
-    let walked = replay(&roots, vec![open(1, &pipe, "O_PATH")], Vec::new()).unwrap();
+    let lookup = question(1, &pipe, Act::Stat, "newfstatat");
+    let walked = replay(&roots, vec![lookup], Vec::new()).unwrap();
     let id = asked(walked.shape(), Root::Checkout, b"pipe", Ask::STAT);
     assert!(!walked.shape().ask(id).contains(Ask::READ));
 }

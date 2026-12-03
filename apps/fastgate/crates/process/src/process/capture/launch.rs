@@ -2,12 +2,17 @@
 //! or closed, for a recorder that must see every input the workload opens.
 
 use super::compiler::Compiler;
-use super::{ByteBudget, CaptureOutput, Failed, Gate, Output, Session, WorkCheck};
+use super::facts::{Probe, Sample};
+use super::{
+    ByteBudget, CaptureOutput, Failed, Gate, Output, RecordedLaunchFacts, Session, WorkCheck,
+};
 use crate::process::scope::{self, ClosedLaunch, Descriptors};
 use std::ffi::OsStr;
+use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Takes the token of one closed launch and gives back the words that go before the tool, such as
@@ -21,6 +26,7 @@ pub struct Recorded<'s, 'r> {
     session: &'s Session,
     recorder: &'r mut Recorder<'r>,
     input_pipe: bool,
+    sample: Option<Sample>,
 }
 
 impl Session {
@@ -30,6 +36,7 @@ impl Session {
             session: self,
             recorder,
             input_pipe: false,
+            sample: None,
         }
     }
 
@@ -46,6 +53,17 @@ impl Session {
 }
 
 impl Recorded<'_, '_> {
+    /// Measure the recorded launch before releasing the tool. The tool still receives empty
+    /// stdin, and unavailable evidence does not invalidate its own report.
+    pub fn with_launch_facts(mut self) -> Self {
+        self.sample = Some(Sample::default());
+        self
+    }
+
+    pub fn take_launch_facts(&mut self) -> Option<io::Result<RecordedLaunchFacts>> {
+        super::lock(self.sample.as_ref()?).take()
+    }
+
     /// [`Session::run_checked`], started closed. A closed workload reads no input.
     pub fn run_checked(
         &mut self,
@@ -55,7 +73,7 @@ impl Recorded<'_, '_> {
         bytes: impl Into<ByteBudget>,
         check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
-        let launch = self.closed(isolated)?;
+        let launch = self.closed(command, isolated)?;
         self.session.run_with_gate(
             command,
             launch,
@@ -76,7 +94,7 @@ impl Recorded<'_, '_> {
         cpu: &dyn super::CompilerCpu,
         checker_arg: usize,
     ) -> Result<Output, Failed> {
-        let launch = self.closed(false)?;
+        let launch = self.closed(command, false)?;
         self.session.run_with_gate(
             command,
             launch,
@@ -90,12 +108,29 @@ impl Recorded<'_, '_> {
         )
     }
 
-    fn closed(&mut self, isolated: bool) -> Result<Launch, Failed> {
-        let words = (self.recorder)(ClosedLaunch::issue()).map_err(Failed::Start)?;
+    fn closed(&mut self, command: &Command, isolated: bool) -> Result<Launch, Failed> {
+        if let Some(sample) = self.sample.as_ref() {
+            *super::lock(sample) = None;
+        }
+        let mut words = (self.recorder)(ClosedLaunch::issue()).map_err(Failed::Start)?;
+        let facts = self.sample.as_ref().and_then(|sample| {
+            if !self.input_pipe {
+                *super::lock(sample) =
+                    Some(Err(io::Error::other("launch facts need an EOF input pipe")));
+                return None;
+            }
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let tag = format!(
+                "fastgate-launch-facts-{}",
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            );
+            Probe::add(&mut words, tag, sample.clone(), command, isolated)
+        });
         Ok(Launch::Closed {
             isolated,
             words,
             input_pipe: self.input_pipe,
+            facts,
         })
     }
 }
@@ -109,6 +144,7 @@ pub(super) enum Launch {
         isolated: bool,
         words: Vec<String>,
         input_pipe: bool,
+        facts: Option<Probe>,
     },
 }
 
@@ -180,6 +216,7 @@ impl Launch {
                 isolated,
                 words,
                 input_pipe,
+                ..
             } => {
                 let descriptors = if *input_pipe {
                     Descriptors::Pipes
@@ -209,6 +246,15 @@ impl Launch {
         match self {
             Self::Inherited { input, .. } => input,
             Self::Closed { .. } => Vec::new(),
+        }
+    }
+
+    pub(super) fn measure(&self, leader: u32, deadline: std::time::Instant) {
+        if let Self::Closed {
+            facts: Some(probe), ..
+        } = self
+        {
+            probe.measure(leader, deadline);
         }
     }
 }

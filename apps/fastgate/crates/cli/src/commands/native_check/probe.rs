@@ -16,6 +16,7 @@ pub(super) struct Observation {
     pub(super) ignores: Option<String>,
     pub(super) receipts: FileReceipts,
     pub(super) cache_records: std::cell::RefCell<Vec<super::cache::Pending>>,
+    pub(super) fifo: std::cell::Cell<super::fifo::FifoProof>,
 }
 
 impl Observation {
@@ -61,6 +62,7 @@ impl Observation {
             ignores,
             receipts: FileReceipts::default(),
             cache_records: Default::default(),
+            fifo: Default::default(),
         })
     }
 
@@ -72,6 +74,7 @@ impl Observation {
         Ok(super::worker::report::Evidence {
             live,
             cache: self.cache_records.into_inner(),
+            fifo: self.fifo.into_inner(),
         })
     }
 

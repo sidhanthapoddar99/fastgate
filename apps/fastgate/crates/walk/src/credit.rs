@@ -116,6 +116,9 @@ impl Check<'_> {
         let ask = self.walk.shape().ask(id);
         let present = match self.walk.seen_at(id).ok_or_else(unobserved)? {
             Seen::Present(present) => present,
+            // A post-retirement re-read supplies the shape and answer but cannot prove that
+            // a mutable kernel setting held those bytes while the unit ran.
+            Seen::HostPseudo(_) => return Ok(None),
             missing => return self.missing(&path, missing),
         };
         let stamp = present.stamp();
@@ -148,7 +151,7 @@ impl Check<'_> {
         match seen {
             Seen::Absent => Ok(Some(Answer::Absent)),
             Seen::Denied(errno) => Ok(Some(Answer::denied(*errno)?)),
-            Seen::Present(_) => Ok(None),
+            Seen::Present(_) | Seen::HostPseudo(_) => Ok(None),
         }
     }
 

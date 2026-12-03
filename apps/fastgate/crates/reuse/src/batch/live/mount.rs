@@ -30,7 +30,7 @@ pub(super) fn read<T>(
             End::Missing { errno, .. } => return at(root, below, Err(Refused::Errno(errno))),
             End::Crossed { label, .. } if !label.as_os_str().is_empty() => {
                 let mount = Root::pin(&root.path().join(label))?;
-                if mount.file_system().name() == Some("proc") {
+                if mount.file_system().is_pseudo() {
                     return Err(Failure::Root);
                 }
                 pinned = Some(mount);

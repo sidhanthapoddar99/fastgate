@@ -4,8 +4,8 @@
 //!
 //! Each root a lookup walks through is entered, `/` included. A lookup that reaches another mount's
 //! root continues below it, under that mount pinned at its path, and one that leaves a root by `..` or an absolute link target starts again at `/` with
-//! the links it has followed counted, so the kernel's limit holds across mounts. Nothing in the
-//! `/proc` file system is answered, because its objects describe processes and have no stamps.
+//! the links it has followed counted, so the kernel's limit holds across mounts. Procfs and sysfs
+//! objects have no ordinary stamps. The walker handles permitted host pseudo-files separately.
 
 mod errno;
 mod trail;
@@ -162,11 +162,17 @@ impl Live {
                 path: path.to_owned(),
             });
         }
+        if path.starts_with("/sys") {
+            return Err(refused(path.to_owned(), Refused::PseudoFilesystem));
+        }
         let root = Pinned::pin(path).map_err(|why| refused(path.to_owned(), why))?;
         if root.file_system().name() == Some("proc") {
             return Err(Refusal::Proc {
                 path: path.to_owned(),
             });
+        }
+        if root.file_system().is_pseudo() {
+            return Err(refused(path.to_owned(), Refused::PseudoFilesystem));
         }
         self.anchors.push(root);
         Ok(self.anchors.len() - 1)

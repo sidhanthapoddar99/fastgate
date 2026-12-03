@@ -5,6 +5,28 @@ use super::narrow::{END, START, asked, log, narrow, refusal, unsupported};
 use super::*;
 
 #[test]
+fn launch_attribute_syscalls_cannot_read_another_tasks_state() {
+    for call in [
+        "prlimit64(5000, RLIMIT_FSIZE, NULL, {rlim_cur=2048, rlim_max=4096}) = 0",
+        "capget({version=_LINUX_CAPABILITY_VERSION_3, pid=5000}, NULL) = 0",
+    ] {
+        let why = refusal(&format!("1 {call}\n"));
+        assert_eq!(why, unsupported("a launch-attribute call for another task"));
+    }
+    log("1 prlimit64(0, RLIMIT_FSIZE, NULL, {rlim_cur=2048, rlim_max=4096}) = 0\n");
+}
+
+#[test]
+fn an_own_fd_alias_cannot_reopen_an_unlinked_input() {
+    let why = refusal(concat!(
+        "1 openat(AT_FDCWD</p>, \"config\", O_RDONLY) = 7</p/config>\n",
+        "1 unlink(\"/p/config\") = 0\n",
+        "1 openat(AT_FDCWD</p>, \"/proc/self/fd/7\", O_RDONLY) = 8</p/config>(deleted)\n",
+    ));
+    assert_eq!(why, unsupported("a /proc link the log cannot place"));
+}
+
+#[test]
 fn a_successful_fanotify_init_keeps_the_log() {
     let log = narrow(
         "1 fanotify_init(FAN_CLASS_NOTIF|FAN_REPORT_FID, O_RDONLY) = 3<anon_inode:[fanotify]>\n",
@@ -224,8 +246,7 @@ fn a_proc_descriptor_link_takes_the_kernels_name_or_is_refused() {
         [
             Path::new("a.ts"),
             Path::new("/p/a.ts"),
-            Path::new("/usr/bin/tool"),
-            Path::new("/proc/self/maps")
+            Path::new("/usr/bin/tool")
         ]
     );
     for events in [
@@ -244,7 +265,7 @@ fn a_proc_descriptor_link_takes_the_kernels_name_or_is_refused() {
 
 #[test]
 fn a_path_in_another_processs_proc_directory_is_refused() {
-    let foreign = unsupported("a path in the /proc directory of a process outside the traced tree");
+    let foreign = unsupported("a path in the /proc directory of another process");
     for events in [
         "1 openat(AT_FDCWD</p>, \"/proc/4242/root/etc/hosts\", O_RDONLY) = 3</etc/hosts>\n",
         "1 openat(4</proc/4242>, \"status\", O_RDONLY) = 3</proc/4242/status>\n",
@@ -257,6 +278,114 @@ fn a_path_in_another_processs_proc_directory_is_refused() {
         asked("1 openat(AT_FDCWD</p>, \"/proc/cpuinfo\", O_RDONLY) = 3</proc/cpuinfo>\n")[0].path,
         Path::new("/proc/cpuinfo")
     );
+}
+
+#[test]
+fn own_maps_and_memory_counters_are_not_question_paths() {
+    let questions = asked(concat!(
+        "1 openat(AT_FDCWD</p>, \"/proc/self/maps\", O_RDONLY) = 3</proc/1/maps>\n",
+        "1 openat(AT_FDCWD</p>, \"/proc/thread-self/statm\", O_RDONLY) = 4</proc/1/task/1/statm>\n",
+        "1 newfstatat(AT_FDCWD</p>, \"/proc/self/fd/\", 0x1, 0) = 0\n",
+    ));
+    assert!(questions.is_empty(), "{questions:#?}");
+}
+
+#[test]
+fn a_forked_childs_proc_directory_is_foreign_even_inside_the_recorded_tree() {
+    let events = concat!(
+        "1 clone(child_stack=NULL, flags=SIGCHLD) = 2\n",
+        "1 readlink(\"/proc/2/cwd\", \"\"..., 4096) = 2\n",
+        "2 +++ exited with 0 +++\n",
+    );
+    assert_eq!(
+        refusal(events),
+        unsupported("a path in the /proc directory of another process")
+    );
+}
+
+#[test]
+fn a_thread_can_read_its_thread_groups_own_proc_directory() {
+    let questions = asked(concat!(
+        "1 clone(child_stack=NULL, flags=CLONE_THREAD|CLONE_VM|CLONE_SIGHAND) = 2\n",
+        "2 openat(AT_FDCWD</p>, \"/proc/1/maps\", O_RDONLY) = 3</proc/1/maps>\n",
+        "2 +++ exited with 0 +++\n",
+    ));
+    assert!(questions.is_empty(), "{questions:#?}");
+}
+
+#[test]
+fn a_write_to_own_proc_state_refuses_before_the_noise_projection() {
+    let events =
+        "1 openat(AT_FDCWD</p>, \"/proc/self/statm\", O_WRONLY) = -1 EACCES (Permission denied)\n";
+    assert_eq!(refusal(events), unsupported("a write to a pseudo-file"));
+}
+
+#[test]
+fn only_the_measured_cgroups_scope_and_ancestors_are_projected() {
+    let mut log = log(concat!(
+        "1 openat(AT_FDCWD</p>, \"/proc/self/cgroup\", O_RDONLY) = 3</proc/1/cgroup>\n",
+        "1 openat(AT_FDCWD</p>, \"/sys/fs/cgroup/unit/payload/memory.max\", O_RDONLY) = 4</sys/fs/cgroup/unit/payload/memory.max>\n",
+        "1 openat(AT_FDCWD</p>, \"/sys/fs/cgroup/unit/cpu.max\", O_RDONLY) = -1 ENOENT (No such file or directory)\n",
+        "1 openat(AT_FDCWD</p>, \"/sys/fs/cgroup/peer/cpu.max\", O_RDONLY) = 5</sys/fs/cgroup/peer/cpu.max>\n",
+        "1 openat(AT_FDCWD</p>, \"/sys/fs/cgroup/unit/cgroup.procs\", O_RDONLY) = 6</sys/fs/cgroup/unit/cgroup.procs>\n",
+    ));
+    log.bind_recorded_launch(Path::new("/unit/payload"), [9; 32], None);
+    assert_eq!(log.projected_openings().len(), 2);
+    assert_eq!(log.recorded_launches(), Some([[9; 32]].as_slice()));
+    let names: Vec<_> = log.questions()[1..]
+        .iter()
+        .map(|q| q.path.as_path())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            Path::new("/sys/fs/cgroup/peer/cpu.max"),
+            Path::new("/sys/fs/cgroup/unit/cgroup.procs")
+        ]
+    );
+}
+
+#[test]
+fn a_tool_that_changes_its_launch_state_cannot_project_its_status_read() {
+    let read = "1 openat(AT_FDCWD</p>, \"/proc/self/status\", O_RDONLY) = 3</proc/1/status>\n";
+    let mut unchanged = log(read);
+    let mut changed = log(&format!("1 umask(077) = 022\n{read}"));
+    let mut changed_after_open = log(&format!("{read}1 umask(077) = 022\n"));
+    unchanged.bind_recorded_launch(Path::new("/"), [1; 32], None);
+    changed.bind_recorded_launch(Path::new("/"), [1; 32], None);
+    changed_after_open.bind_recorded_launch(Path::new("/"), [1; 32], None);
+    assert_eq!(unchanged.questions().len(), 1);
+    assert_eq!(changed.questions()[1].path, Path::new("/proc/self/status"));
+    assert_eq!(
+        changed_after_open.questions()[1].path,
+        Path::new("/proc/self/status")
+    );
+}
+
+#[test]
+fn the_recipe_includes_timer_slack_measured_before_the_payload_exec() {
+    let make = |slack: &str| {
+        let mut questions = log(&format!(
+            "{slack}1 execve(\"/bin/check\", [\"check\"], 0x1 /* 0 vars */) = 0\n"
+        ));
+        questions.bind_recorded_launch(Path::new("/"), [1; 32], Some(1));
+        questions.recorded_launches().map(<[_]>::to_vec)
+    };
+    let a = make("1 prctl(PR_GET_TIMERSLACK) = 50000\n").unwrap();
+    let b = make("1 prctl(PR_GET_TIMERSLACK) = 100000\n").unwrap();
+    assert_ne!(a, b);
+    assert!(make("").is_none());
+}
+
+#[test]
+fn changed_dumpability_with_a_proc_metadata_read_withholds_launch_proof() {
+    let mut questions = log(concat!(
+        "1 prctl(PR_SET_DUMPABLE, SUID_DUMP_DISABLE) = 0\n",
+        "1 openat(AT_FDCWD</p>, \"/proc/self/maps\", O_RDONLY) = 4</proc/1/maps>\n",
+        "1 fstat(4</proc/1/maps>, {st_mode=S_IFREG|0444, ...}) = 0\n"
+    ));
+    questions.bind_recorded_launch(Path::new("/"), [1; 32], None);
+    assert!(questions.recorded_launches().is_none());
 }
 
 #[test]

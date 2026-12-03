@@ -1,5 +1,6 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
+pub use super::recent::FifoProbe;
 use super::recent::{Ancestors, Roots, Window};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -83,12 +84,23 @@ impl FileReceipt {
     }
 
     pub fn verify_publication(&self) -> io::Result<()> {
+        if self.publication_has_fifo()? {
+            return Err(invalid(
+                "a native input root contains a FIFO without an open proof",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Verifies the publication window and identifies incidental FIFO leaves so the caller
+    /// can require an independent open proof.
+    pub fn publication_has_fifo(&self) -> io::Result<bool> {
         self.verify()?;
         if let Some(window) = &self.window {
             self.ancestors.verify(window)?;
-            window.verify(&self.roots)?;
+            return window.verify(&self.roots);
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Stable across checks of the same files. The observation window is verified separately.
@@ -137,6 +149,20 @@ impl FileReceipts {
         all.ancestors.record(&roots)?;
         all.roots.add(roots);
         Ok(())
+    }
+
+    /// A legacy lookup must prove that its publication roots contain no FIFOs before it reads
+    /// the verdict store. The ordinary publication window is checked again at retirement.
+    pub fn legacy_can_reuse(&self) -> bool {
+        self.0.lock().ok().and_then(|receipt| {
+            receipt.window.as_ref()?;
+            receipt.publication_has_fifo().ok()
+        }) == Some(false)
+    }
+
+    /// A per-check view of the existing pre-launch scan cutoff.
+    pub fn fifo_probe(&self) -> Option<FifoProbe> {
+        self.0.lock().ok()?.window.as_ref().map(FifoProbe::new)
     }
 
     pub fn add(&self, receipt: FileReceipt) -> io::Result<()> {

@@ -1,0 +1,223 @@
+//! The helper announces itself in argv and blocks on stdin before it execs the tool.
+
+use super::{RecordedLaunchFacts, bounded, invalid, status};
+use rustix::process::{Pid, getpgid};
+use std::{
+    ffi::OsString,
+    fs::{self, File},
+    io::{self, Read},
+    os::unix::{fs::MetadataExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const HELPER: &str = "__fastgate-recorded-exec";
+const TRACER: &str = "/usr/bin/strace";
+const BUDGET: Duration = Duration::from_millis(250);
+
+pub(in crate::process::capture) type Sample = Arc<Mutex<Option<io::Result<RecordedLaunchFacts>>>>;
+
+pub(in crate::process::capture) struct Probe {
+    prefix: Vec<u8>,
+    image: (u64, u64),
+    result: Sample,
+}
+
+pub(in crate::process::capture) fn dispatch() -> Option<ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != HELPER {
+        return None;
+    }
+    if let Err(why) = exec(args) {
+        eprintln!("fastgate: could not exec the recorded tool: {why}");
+    }
+    Some(ExitCode::from(125))
+}
+
+fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
+    let _tag = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+    let program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+    // The narrow trace attributes this getter to the held helper before the tool execs.
+    rustix::thread::current_timer_slack()?;
+    let mut byte = [0];
+    loop {
+        match rustix::io::read(io::stdin(), &mut byte) {
+            Ok(0) => break,
+            Ok(_) | Err(rustix::io::Errno::INTR) => continue,
+            Err(why) => return Err(why.into()),
+        }
+    }
+    Err(Command::new(program).args(args).exec())
+}
+
+impl Probe {
+    pub(in crate::process::capture) fn add(
+        words: &mut Vec<String>,
+        tag: String,
+        result: Sample,
+        command: &Command,
+        isolated: bool,
+    ) -> Option<Self> {
+        let prepared = verify_loader(command, isolated)
+            .and_then(|()| Self::prepare(words, tag, result.clone()));
+        match prepared {
+            Ok(probe) => Some(probe),
+            Err(why) => {
+                *super::super::lock(&result) = Some(Err(why));
+                None
+            }
+        }
+    }
+
+    fn prepare(words: &mut Vec<String>, tag: String, result: Sample) -> io::Result<Self> {
+        let eligible = words.first().is_some_and(|word| word == TRACER)
+            && words.iter().position(|word| word == "--") == words.len().checked_sub(1)
+            && words.iter().any(|word| word == "--seccomp-bpf")
+            && status::Snapshot::read(Path::new("/proc/thread-self"))
+                .and_then(|status| status.verify_unfiltered())
+                .is_ok();
+        if !eligible {
+            return Err(invalid(
+                "the recorded launch security mode could not be bound",
+            ));
+        }
+        let image = image(Path::new("/proc/self/exe"))?;
+        let binary = std::env::current_exe()?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| invalid("the recorded launch helper path is not UTF-8"))?;
+        if self::image(Path::new(&binary))? != image {
+            return Err(invalid("the recorded launch helper path changed image"));
+        }
+        let args = [binary, HELPER.into(), tag];
+        let prefix = args.iter().flat_map(|arg| arg.bytes().chain([0])).collect();
+        words.extend(args);
+        Ok(Self {
+            prefix,
+            image,
+            result,
+        })
+    }
+
+    pub(in crate::process::capture) fn measure(&self, leader: u32, deadline: Instant) {
+        let result = self.wait(leader, deadline.min(Instant::now() + BUDGET));
+        *super::super::lock(&self.result) = Some(result);
+    }
+
+    fn wait(&self, leader: u32, deadline: Instant) -> io::Result<RecordedLaunchFacts> {
+        loop {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .ok_or_else(|| invalid("the recorded launch did not reach its facts sample"))?;
+            if let Some(helper) = self.find(leader)?
+                && waiting_on_stdin(helper)
+            {
+                return sample(leader, helper);
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(1)));
+        }
+    }
+
+    fn find(&self, leader: u32) -> io::Result<Option<u32>> {
+        let mut pending = vec![leader];
+        for _ in 0..32 {
+            let Some(pid) = pending.pop() else {
+                return Ok(None);
+            };
+            let task = task(pid);
+            if self.matches(&task) {
+                return Ok(Some(pid));
+            }
+            let children = task.join("task").join(pid.to_string()).join("children");
+            if let Ok(text) = bounded(&children, 1024) {
+                pending.extend(
+                    text.split_ascii_whitespace()
+                        .filter_map(|id| id.parse::<u32>().ok()),
+                );
+            }
+        }
+        Err(invalid("the recorded launch's helper tree was not bounded"))
+    }
+
+    fn matches(&self, task: &Path) -> bool {
+        let mut prefix = vec![0; self.prefix.len()];
+        File::open(task.join("cmdline"))
+            .and_then(|mut file| file.read_exact(&mut prefix))
+            .is_ok()
+            && prefix == self.prefix
+            && image(&task.join("exe")).is_ok_and(|image| image == self.image)
+    }
+}
+
+fn verify_loader(command: &Command, isolated: bool) -> io::Result<()> {
+    let loader_variable = |name: &std::ffi::OsStr| name.as_encoded_bytes().starts_with(b"LD_");
+    let overrides: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+    if overrides
+        .iter()
+        .any(|(name, value)| loader_variable(name) && value.is_some())
+        || (!isolated
+            && std::env::vars_os().any(|(name, _)| {
+                loader_variable(&name) && !overrides.contains_key(name.as_os_str())
+            }))
+    {
+        return Err(invalid(
+            "a loader environment override could affect the facts helper",
+        ));
+    }
+    match fs::symlink_metadata("/etc/ld.so.preload") {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(why) => Err(why),
+        Ok(_) => Err(invalid(
+            "a loader preload file could affect the facts helper",
+        )),
+    }
+}
+
+fn image(path: &Path) -> io::Result<(u64, u64)> {
+    let metadata = fs::metadata(path)?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+fn waiting_on_stdin(pid: u32) -> bool {
+    bounded(&task(pid).join("syscall"), 512).is_ok_and(|row| {
+        let mut fields = row.split_ascii_whitespace();
+        fields
+            .next()
+            .and_then(|field| field.parse::<libc::c_long>().ok())
+            == Some(libc::SYS_read)
+            && matches!(fields.next(), Some("0x0" | "0"))
+    })
+}
+
+fn sample(leader: u32, helper: u32) -> io::Result<RecordedLaunchFacts> {
+    let task = task(helper);
+    let tracer = status::Snapshot::read(&task)?.tracer;
+    let grouped = |pid| {
+        let pid = i32::try_from(pid)
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or_else(|| invalid("invalid launch sample process identity"))?;
+        getpgid(Some(pid)).map_err(io::Error::from)
+    };
+    if grouped(helper)? != grouped(leader)?
+        || grouped(tracer)? != grouped(leader)?
+        || std::fs::read_link(self::task(tracer).join("exe"))? != Path::new(TRACER)
+    {
+        return Err(invalid(
+            "the recorded launch facts did not come from its tracee",
+        ));
+    }
+    let facts = RecordedLaunchFacts::capture(&task, helper)?;
+    if !waiting_on_stdin(helper) {
+        return Err(invalid(
+            "the recorded helper left its facts gate during the sample",
+        ));
+    }
+    Ok(facts)
+}
+
+fn task(pid: u32) -> PathBuf {
+    PathBuf::from(format!("/proc/{pid}"))
+}

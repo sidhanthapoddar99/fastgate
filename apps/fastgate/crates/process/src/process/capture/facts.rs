@@ -1,0 +1,184 @@
+//! Launch facts sampled from the traced helper while its standard input is still gated.
+
+mod probe;
+mod status;
+
+pub(super) use probe::dispatch;
+pub(super) use probe::{Probe, Sample};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+/// A measured point in a closed recorded launch. Callers bind the digest to the recipe and
+/// verify that the trace did not subsequently change any bound launch attribute.
+#[derive(Debug)]
+pub struct RecordedLaunchFacts {
+    digest: [u8; 32],
+    cgroup: PathBuf,
+    helper_pid: u32,
+    no_new_privileges: bool,
+}
+
+impl RecordedLaunchFacts {
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    /// A unified cgroup path from the kernel, rooted at the cgroup mount's root. This is scope
+    /// evidence for resource projection, and is deliberately outside the recipe digest.
+    pub fn cgroup(&self) -> &Path {
+        &self.cgroup
+    }
+
+    pub fn no_new_privileges(&self) -> bool {
+        self.no_new_privileges
+    }
+
+    /// Process identity for locating the measured helper's exec boundary in the recording.
+    pub fn helper_pid(&self) -> u32 {
+        self.helper_pid
+    }
+
+    fn capture(task: &Path, helper_pid: u32) -> io::Result<Self> {
+        let status = status::Snapshot::read(task)?;
+        status.verify_recorded()?;
+        let bound = Fingerprint::read(task, &status)?;
+        let cgroup = cgroup(task)?;
+        let again = status::Snapshot::read(task)?;
+        if bound != Fingerprint::read(task, &again)?
+            || status.tracer != again.tracer
+            || cgroup != self::cgroup(task)?
+        {
+            return Err(invalid(
+                "the traced helper's launch facts changed during the sample",
+            ));
+        }
+        let bytes = serde_json::to_vec(&bound).map_err(io::Error::other)?;
+        let digest = Sha256::new()
+            .chain_update(b"fastgate-recorded-launch-facts-v1\0")
+            .chain_update(bytes)
+            .finalize()
+            .into();
+        Ok(Self {
+            digest,
+            cgroup,
+            helper_pid,
+            no_new_privileges: true,
+        })
+    }
+}
+
+#[derive(PartialEq, Eq, Serialize)]
+struct Fingerprint<'a> {
+    status: &'a status::Bound,
+    limits: Vec<(&'static str, u64, u64)>,
+    personality: u32,
+    security: String,
+}
+
+impl<'a> Fingerprint<'a> {
+    fn read(task: &Path, status: &'a status::Snapshot) -> io::Result<Self> {
+        let personality = u32::from_str_radix(bounded(&task.join("personality"), 64)?.trim(), 16)
+            .map_err(|_| invalid("unrecognised process personality"))?;
+        Ok(Self {
+            status: &status.bound,
+            limits: limits(&bounded(&task.join("limits"), 4096)?)?,
+            personality,
+            security: bounded(&task.join("attr/current"), 4096)?,
+        })
+    }
+}
+
+fn cgroup(task: &Path) -> io::Result<PathBuf> {
+    let text = bounded(&task.join("cgroup"), 4096)?;
+    let path = text
+        .trim_end_matches('\n')
+        .strip_prefix("0::/")
+        .filter(|path| !path.contains(['\r', '\n', '\0']))
+        .ok_or_else(|| invalid("the traced helper has no unique cgroup v2 membership"))?;
+    if !path.is_empty()
+        && path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(invalid(
+            "the traced helper's cgroup name is not a canonical path",
+        ));
+    }
+    Ok(Path::new("/").join(path))
+}
+
+const LIMIT_ROWS: [(&str, Option<&str>); 16] = [
+    ("Max cpu time", Some("seconds")),
+    ("Max file size", Some("bytes")),
+    ("Max data size", Some("bytes")),
+    ("Max stack size", Some("bytes")),
+    ("Max core file size", Some("bytes")),
+    ("Max resident set", Some("bytes")),
+    ("Max processes", Some("processes")),
+    ("Max open files", Some("files")),
+    ("Max locked memory", Some("bytes")),
+    ("Max address space", Some("bytes")),
+    ("Max file locks", Some("locks")),
+    ("Max pending signals", Some("signals")),
+    ("Max msgqueue size", Some("bytes")),
+    ("Max nice priority", None),
+    ("Max realtime priority", None),
+    ("Max realtime timeout", Some("us")),
+];
+
+fn limits(text: &str) -> io::Result<Vec<(&'static str, u64, u64)>> {
+    let mut lines = text.lines();
+    if lines.next().is_none_or(|line| {
+        line.split_whitespace().collect::<Vec<_>>()
+            != ["Limit", "Soft", "Limit", "Hard", "Limit", "Units"]
+    }) {
+        return Err(invalid("unrecognised process limits header"));
+    }
+    let read = |value: Option<&str>| match value {
+        Some("unlimited") => Ok(u64::MAX),
+        Some(value) => value
+            .parse()
+            .map_err(|_| invalid("unrecognised process limit value")),
+        None => Err(invalid("missing process limit value")),
+    };
+    let mut out = Vec::with_capacity(LIMIT_ROWS.len());
+    for (name, unit) in LIMIT_ROWS {
+        let line = lines
+            .next()
+            .and_then(|line| line.strip_prefix(name))
+            .filter(|line| line.starts_with(char::is_whitespace))
+            .ok_or_else(|| invalid("unrecognised process limit field"))?;
+        let mut values = line.split_whitespace();
+        out.push((name, read(values.next())?, read(values.next())?));
+        if values.next() != unit || values.next().is_some() {
+            return Err(invalid("unrecognised process limit units"));
+        }
+    }
+    if lines.next().is_some() {
+        return Err(invalid("unrecognised extra process limit field"));
+    }
+    Ok(out)
+}
+
+fn bounded(path: &Path, cap: usize) -> io::Result<String> {
+    let mut data = Vec::new();
+    File::open(path)?
+        .take(cap as u64 + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > cap {
+        return Err(invalid("process launch evidence exceeds its size limit"));
+    }
+    String::from_utf8(data).map_err(|_| invalid("process launch evidence is not UTF-8"))
+}
+
+fn invalid(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+#[cfg(test)]
+mod tests;

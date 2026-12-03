@@ -33,11 +33,13 @@ const WRITE_SYSCALLS: &str = concat!(
 /// `fchdir` is listed by name because strace's `%file` and `%process` classes leave it out.
 /// `ioctl` stays so a clone of another file's extents is seen.
 const NARROW_SYSCALLS: &str = concat!(
-    "%file,%process,%network,%ipc,fchdir,getdents,getdents64,pipe,pipe2,",
+    "%file,%process,%network,%ipc,%creds,fchdir,getdents,getdents64,pipe,pipe2,",
     "mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
     "io_uring_setup,io_uring_enter,io_uring_register,io_setup,io_submit,",
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,",
-    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ftruncate,fallocate,ioctl"
+    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ftruncate,fallocate,ioctl,",
+    "umask,personality,capget,capset,getrlimit,setrlimit,prlimit64,rt_sigaction,rt_sigprocmask,",
+    "?arch_prctl,?fstat,?fstat64"
 );
 
 /// What a trace records. Each mode has its own strace filter and its own reading of the stream.

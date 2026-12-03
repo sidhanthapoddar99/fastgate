@@ -1,8 +1,9 @@
 //! A shape observation and its cost. A complete shape does not establish a reusable verdict.
 
-use fastgate_lint::UnitRecord;
+use super::super::fifo::{self, FifoProof};
+use fastgate_lint::{Ctx, Log, UnitRecord};
 use fastgate_run::process::redact::Redactor;
-use fastgate_tree::Label;
+use fastgate_tree::{Label, Recipe};
 use fastgate_walk::{Certified, Refusal, Roots, Walked};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -18,6 +19,7 @@ pub(super) struct Record<'a> {
     shape_digest: Option<String>,
     label_count: Option<usize>,
     label_digests: Vec<String>,
+    launch_facts_digest: Option<String>,
     /// The unit and its completed shadow analysis, before publication.
     elapsed_ms: f64,
     /// Known observation overhead. Additional time inside traced children requires a plain baseline.
@@ -31,9 +33,10 @@ impl<'a> Record<'a> {
         started: Instant,
         analysis: Instant,
         finalize: Duration,
+        evidence: Proof,
         redactor: &Redactor,
     ) -> Self {
-        let (shape_digest, label_count, label_digests, refusal) = match shape {
+        let (shape_digest, label_count, label_digests, walk_refusal) = match shape {
             Ok(walked) => {
                 let shape = walked.shape();
                 (
@@ -48,6 +51,7 @@ impl<'a> Record<'a> {
             }
             Err(why) => (None, None, Vec::new(), Some(redactor.apply(&why))),
         };
+        let refusal = walk_refusal.or_else(|| evidence.refusal().map(str::to_owned));
         Self {
             format: 1,
             unit,
@@ -56,17 +60,58 @@ impl<'a> Record<'a> {
             shape_digest,
             label_count,
             label_digests,
+            launch_facts_digest: evidence.launch_facts_digest,
             elapsed_ms: millis(started.elapsed()),
             added_ms: millis(finalize + analysis.elapsed()),
         }
     }
 }
 
+pub(super) struct Proof {
+    pub(super) fifo: FifoProof,
+    launch_facts_digest: Option<String>,
+}
+
+impl Proof {
+    pub(super) fn measure(captured: Option<&UnitRecord>, ctx: Ctx<'_>) -> Self {
+        Self {
+            fifo: fifo::verify(captured, ctx.control.receipts, ctx.root),
+            launch_facts_digest: captured.and_then(launch_digest),
+        }
+    }
+
+    pub(super) fn refusal(&self) -> Option<&'static str> {
+        match self.fifo {
+            FifoProof::Opened => Some("the native unit opened a FIFO"),
+            FifoProof::Unproven => Some("the recorded opens could not exclude a FIFO"),
+            FifoProof::Clear if self.launch_facts_digest.is_none() => {
+                Some("the recorded launch facts could not be verified")
+            }
+            FifoProof::Clear => None,
+        }
+    }
+}
+
+fn launch_digest(unit: &UnitRecord) -> Option<String> {
+    let mut recipe = Recipe::new();
+    unit.probe
+        .log
+        .recorded()?
+        .bind_launch_recipe(&mut recipe, "version-launches")
+        .ok()?;
+    unit.check
+        .log
+        .recorded()?
+        .bind_launch_recipe(&mut recipe, "check-launches")
+        .ok()?;
+    Some(recipe.weak().hex())
+}
+
 pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked, Refusal>, String> {
     let mut logs = Vec::new();
     for (part, record) in [("version probe", captured.probe), ("check", captured.check)] {
         match record.log {
-            fastgate_lint::Log::Recorded(log) => logs.push(log),
+            Log::Recorded(log) => logs.push(log),
             other => return Err(format!("{part}: {}", other.note())),
         }
     }

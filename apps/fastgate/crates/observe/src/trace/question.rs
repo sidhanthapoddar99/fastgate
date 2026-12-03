@@ -3,6 +3,7 @@
 
 mod cwd;
 mod decode;
+mod launch;
 mod output;
 mod procfs;
 mod rules;
@@ -27,7 +28,10 @@ pub struct QuestionLog {
     cwd: PathBuf,
     questions: Vec<Question>,
     outputs: Vec<Question>,
+    projected_openings: Vec<Question>,
     unmarked_groups: usize,
+    recorded_launches: Option<Vec<[u8; 32]>>,
+    launch_events: Vec<launch::Event>,
 }
 
 impl QuestionLog {
@@ -46,7 +50,10 @@ impl QuestionLog {
             cwd,
             questions,
             outputs,
+            projected_openings: Vec::new(),
             unmarked_groups,
+            recorded_launches: None,
+            launch_events: Vec::new(),
         }
     }
 
@@ -75,10 +82,33 @@ impl QuestionLog {
         &self.outputs
     }
 
+    /// Successful opens omitted from the shape while binding a recorded launch.
+    pub fn projected_openings(&self) -> &[Question] {
+        &self.projected_openings
+    }
+
     /// How many fanotify groups the tree made. A group reports nothing until it is marked, and a
     /// mark refuses the log, so each of these stayed silent.
     pub fn unmarked_groups(&self) -> usize {
         self.unmarked_groups
+    }
+
+    /// Digests of measured launch attributes, in producer order. A missing value means at least
+    /// one producer did not prove its recorded context.
+    pub fn recorded_launches(&self) -> Option<&[[u8; 32]]> {
+        self.recorded_launches.as_deref()
+    }
+
+    /// Preserves already measured launch proofs when concatenating retired producer logs.
+    #[must_use]
+    pub fn with_launch_evidence(
+        mut self,
+        launches: Option<Vec<[u8; 32]>>,
+        projected_openings: Vec<Question>,
+    ) -> Self {
+        self.recorded_launches = launches;
+        self.projected_openings = projected_openings;
+        self
     }
 }
 
@@ -252,6 +282,7 @@ pub(super) struct Asked {
     clock: cwd::Clock,
     /// The directories the unit's tools keep their own work in, by real path.
     scratch: Vec<PathBuf>,
+    launch_events: Vec<launch::Event>,
 }
 
 impl Asked {
@@ -268,6 +299,7 @@ impl Asked {
             groups: 0,
             clock: cwd::Clock::default(),
             scratch,
+            launch_events: Vec::new(),
         }
     }
 
@@ -302,18 +334,25 @@ impl Asked {
             .iter()
             .chain(&self.outputs)
             .map(|question| question.order)
+            .chain(self.launch_events.iter().map(|event| event.order))
             .collect();
         lines.sort_unstable();
         lines.dedup();
         for question in self.questions.iter_mut().chain(&mut self.outputs) {
             question.order = lines.partition_point(|&line| line < question.order) as u64;
         }
+        for event in &mut self.launch_events {
+            event.order = lines.partition_point(|&line| line < event.order) as u64;
+        }
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
             questions: self.questions,
             outputs: self.outputs,
+            projected_openings: Vec::new(),
             unmarked_groups: self.groups,
+            recorded_launches: None,
+            launch_events: self.launch_events,
         }
     }
 }

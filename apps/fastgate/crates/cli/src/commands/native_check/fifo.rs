@@ -1,0 +1,170 @@
+//! Evidence that a retired native checker did not open a FIFO.
+
+use fastgate_lint::{
+    UnitRecord,
+    inputs::receipt::{FifoProbe, FileReceipts},
+};
+use fastgate_observe::{Act, Kernel, Question};
+use rustix::fs::{
+    CWD, FileType, Mode, OFlags, PROC_SUPER_MAGIC, ResolveFlags, fstat, fstatfs, openat2,
+};
+use rustix::io::Errno;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum FifoProof {
+    Clear,
+    Opened,
+    #[default]
+    Unproven,
+}
+
+impl FifoProof {
+    pub(super) fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Opened, _) | (_, Self::Opened) => Self::Opened,
+            (Self::Unproven, _) | (_, Self::Unproven) => Self::Unproven,
+            (Self::Clear, Self::Clear) => Self::Clear,
+        }
+    }
+}
+
+pub(super) fn verify(
+    capture: Option<&UnitRecord>,
+    receipts: Option<&FileReceipts>,
+    root: &Path,
+) -> FifoProof {
+    let (Some(capture), Some(mut probe)) = (capture, receipts.and_then(FileReceipts::fifo_probe))
+    else {
+        return FifoProof::Unproven;
+    };
+    let mut proof = FifoProof::Clear;
+    for record in [&capture.probe, &capture.check] {
+        if let Some(log) = record.log.recorded() {
+            proof = proof.and(logged(log, &mut probe, root));
+        } else if record.cost.children != 0 {
+            proof = proof.and(FifoProof::Unproven);
+        }
+        if proof == FifoProof::Opened {
+            break;
+        }
+    }
+    proof
+}
+
+fn logged(log: &fastgate_observe::QuestionLog, probe: &mut FifoProbe, root: &Path) -> FifoProof {
+    let regular = log
+        .questions()
+        .iter()
+        .chain(log.outputs())
+        .filter(|question| question.act == Act::Open)
+        .map(|question| open(probe, root, question));
+    let verdict = regular.fold(FifoProof::Clear, FifoProof::and);
+    log.projected_openings()
+        .iter()
+        .filter(|question| !scope_resource(question))
+        .fold(verdict, |proof, question| {
+            proof.and(open(probe, root, question))
+        })
+}
+
+fn open(probe: &mut FifoProbe, root: &Path, question: &Question) -> FifoProof {
+    if let Some(errno) = question.outcome.errno() {
+        return if errno == "ENXIO" {
+            let name = question.base.directory().join(&question.path);
+            if matches!(probe.is_fifo(root, &name), Ok(true)) {
+                FifoProof::Opened
+            } else {
+                FifoProof::Unproven
+            }
+        } else {
+            FifoProof::Clear
+        };
+    }
+    // Linux ignores O_CREAT and O_EXCL with O_PATH. O_DIRECTORY still requires a directory.
+    if question.flag("O_DIRECTORY")
+        || !question.flag("O_PATH")
+            && (question.flag("O_TMPFILE") || question.flag("O_CREAT") && question.flag("O_EXCL"))
+    {
+        return FifoProof::Clear;
+    }
+    match &question.kernel {
+        Some(Kernel::Path(path)) if path == &question.path && own_proc_file(path) => {
+            FifoProof::Clear
+        }
+        Some(Kernel::Path(path)) => match probe.is_fifo(root, path) {
+            Ok(true) => FifoProof::Opened,
+            Ok(false) => FifoProof::Clear,
+            Err(_) => FifoProof::Unproven,
+        },
+        _ => FifoProof::Unproven,
+    }
+}
+
+fn scope_resource(question: &Question) -> bool {
+    const CGROUP2: i64 = 0x6367_7270;
+    const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
+    let mount = Path::new("/sys/fs/cgroup");
+    let Some(Kernel::Path(path)) = &question.kernel else {
+        return false;
+    };
+    let Ok(relative) = path.strip_prefix(mount) else {
+        return false;
+    };
+    let Ok(root) = openat2(
+        CWD,
+        mount,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        NO_LINKS,
+    ) else {
+        return false;
+    };
+    if !fstatfs(&root).is_ok_and(|fs| fs.f_type == CGROUP2) {
+        return false;
+    }
+    // These openings were independently matched to kernel controllers of the producer's
+    // own scope. Its scope can be retired already. A cgroup2 lookup rules out mount crossings.
+    match openat2(
+        &root,
+        relative,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        NO_LINKS | ResolveFlags::BENEATH | ResolveFlags::NO_XDEV,
+    ) {
+        Ok(fd) => regular_type(fd),
+        Err(Errno::NOENT) => true,
+        Err(_) => false,
+    }
+}
+
+fn own_proc_file(path: &Path) -> bool {
+    let Ok(name) = path.strip_prefix("/proc/self") else {
+        return false;
+    };
+    if !matches!(
+        name.to_str(),
+        Some("mountinfo" | "status" | "limits" | "personality" | "timerslack_ns" | "cgroup")
+    ) {
+        return false;
+    }
+    // The recorder emits this identical spelling only after confirming the actual kernel
+    // target was that endpoint of the producer's own proc directory. Its pid has retired.
+    let live = Path::new("/proc")
+        .join(std::process::id().to_string())
+        .join(name);
+    let open = openat2(
+        CWD,
+        live,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    );
+    open.is_ok_and(|fd| {
+        fstatfs(&fd).is_ok_and(|fs| fs.f_type == PROC_SUPER_MAGIC) && regular_type(fd)
+    })
+}
+
+fn regular_type(fd: impl rustix::fd::AsFd) -> bool {
+    fstat(fd).is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile)
+}

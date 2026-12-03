@@ -122,6 +122,7 @@ pub(super) fn run(
                 .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
             observed.cache_records.replace(receipt.cache);
+            observed.fifo.set(receipt.fifo);
             Ok(report)
         }
     }
@@ -159,15 +160,6 @@ pub(super) fn check(
     tree: bool,
     confirm: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<Outcome, Failure> {
-    let mut cache = cache::Cache::new(
-        loaded,
-        observed,
-        repo,
-        pick,
-        (home, project),
-        reuse,
-        lease.run().to_string(),
-    );
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
     let jobs = pick.jobs(loaded);
     let serial = pick.short_capture_batch(&jobs);
@@ -215,8 +207,17 @@ pub(super) fn check(
         .receipts
         .start_scan(&loaded.root, threads)
         .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
+    let mut cache = cache::Cache::new(
+        loaded,
+        observed,
+        repo,
+        (pick, &jobs),
+        (home, project),
+        reuse,
+        lease.run().to_string(),
+    );
     let shadow = shadow::Run::new(loaded, home, project, lease.run(), pick.kind);
-    let (results, skipped, warnings) = shadow::schedule(
+    let (results, skipped, warnings, fifo) = shadow::schedule(
         shadow.as_ref(),
         &jobs,
         ctx,
@@ -231,14 +232,14 @@ pub(super) fn check(
         },
         || {
             confirm()?;
-            observed.receipts.verify_publication().map_err(|why| {
-                super::probe::drift(format!(
-                    "native tree publication could not verify its inputs: {why}"
-                ))
-            })
+            observed
+                .receipts
+                .verify_publication()
+                .map_err(|why| super::probe::drift(why.to_string()))
         },
     )?;
     observed.cache_records.replace(cache.batch.records);
+    observed.fifo.set(fifo);
     let report = super::outcome(
         json,
         reference,

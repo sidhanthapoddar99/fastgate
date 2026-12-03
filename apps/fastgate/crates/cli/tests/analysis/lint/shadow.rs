@@ -37,6 +37,62 @@ fn shadow_keeps_pass_and_failure_verdicts_and_records_the_shape() {
 }
 
 #[test]
+fn the_recorded_recipe_binds_the_tools_umask_and_no_new_privileges() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let script = r#"
+while read -r label value rest; do
+    case "$label" in
+        Umask:) actual_mask=$value ;;
+        NoNewPrivs:) no_new_privs=$value ;;
+    esac
+done < /proc/self/status
+[ "$no_new_privs" = 1 ] && [ "$actual_mask" = "$EXPECTED_MASK" ] || exit 12
+"#;
+    let tool = RUFF
+        .lines()
+        .filter(|line| !line.contains("calls.log"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(root.join("app/ruff"), format!("{script}\n{tool}")).unwrap();
+    fs::write(root.join("app/b.py"), "clean\n").unwrap();
+    set_mode(&sample, "shadow");
+    let run = |umask, mask| {
+        let settings = root.join(".fastgate-settings");
+        let (doc, output) = sample.json_with_umask(
+            &[
+                "lint",
+                "python",
+                "--no-cache",
+                "--config-dir",
+                settings.to_str().unwrap(),
+            ],
+            &[("PATH", "/usr/bin:/bin"), ("EXPECTED_MASK", mask)],
+            umask,
+        );
+        assert_eq!(code(&output), 0, "{doc}");
+        let evidence = record(&sample, &doc);
+        assert_eq!(
+            evidence["launch_facts_digest"].as_str().map(str::len),
+            Some(64),
+            "{evidence}"
+        );
+        evidence
+    };
+    let private = run(0o077, "0077");
+    let repeated = run(0o077, "0077");
+    let shared = run(0o022, "0022");
+    assert_eq!(
+        private["launch_facts_digest"],
+        repeated["launch_facts_digest"]
+    );
+    assert_ne!(
+        private["launch_facts_digest"],
+        shared["launch_facts_digest"]
+    );
+}
+
+#[test]
 fn a_sanitizer_refusal_uses_the_fresh_verdict() {
     let sample = fixture();
     fs::write(sample.dir.path().join("app/b.py"), "bad\n# changed\n").unwrap();
@@ -55,6 +111,27 @@ fn a_sanitizer_refusal_uses_the_fresh_verdict() {
             .contains("ASan or LSan"),
         "{evidence}"
     );
+}
+
+#[test]
+fn a_launcher_with_a_missing_interpreter_has_the_plain_start_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = fixture();
+    let root = sample.dir.path();
+    let config = root.join("fastgate.toml");
+    let launcher = root.join("app/missing-interpreter");
+    fs::write(&launcher, "#!/fastgate-absent-interpreter\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    let text = fs::read_to_string(&config).unwrap().replace(
+        "launcher = [\"sh\"]",
+        "launcher = [\"./missing-interpreter\"]",
+    );
+    fs::write(config, text).unwrap();
+    let plain = run(&sample, 3, &[]);
+    set_mode(&sample, "shadow");
+    let shadow = run(&sample, 3, &[]);
+    assert_eq!(verdict(&plain), verdict(&shadow));
 }
 
 #[test]
@@ -84,9 +161,11 @@ fn set_mode(sample: &Sample, mode: &str) {
 fn run(sample: &Sample, exit: i32, env: &[(&str, &str)]) -> Value {
     let config = sample.dir.path().join(".fastgate-settings");
     let config = config.to_str().unwrap();
+    let mut environment = vec![("PATH", "/usr/bin:/bin")];
+    environment.extend_from_slice(env);
     let (doc, output) = sample.json_with_closed_inheritance(
         &["lint", "python", "--no-cache", "--config-dir", config],
-        env,
+        &environment,
     );
     assert_eq!(code(&output), exit, "{doc}");
     doc

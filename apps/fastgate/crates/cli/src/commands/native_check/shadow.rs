@@ -3,7 +3,7 @@
 mod credit;
 mod record;
 
-use super::{Kind, cache, pick::Pick, worker::schedule};
+use super::{Kind, cache, fifo::FifoProof, pick::Pick, worker::schedule};
 use crate::frame::spec::Failure;
 use fastgate_config::{Loaded, global::CacheTree};
 use fastgate_diag::Diagnostic;
@@ -37,7 +37,7 @@ pub(super) struct Note {
     comparison: &'static str,
 }
 
-type Scheduled = (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>);
+type Scheduled = (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>, FifoProof);
 
 pub(super) fn schedule(
     shadow: Option<&Run>,
@@ -49,7 +49,8 @@ pub(super) fn schedule(
 ) -> Result<Scheduled, Failure> {
     let Some(shadow) = shadow else {
         return Ok(schedule::run(jobs, scope.home, scope.project, |job| {
-            cache.run(job, ctx)
+            let (result, fresh) = cache.run(job, ctx);
+            (result, fresh, FifoProof::Unproven)
         }));
     };
     let state = credit::Resources::open(&scope, &shadow.recording);
@@ -58,7 +59,10 @@ pub(super) fn schedule(
         .ok()
         .map(|resources| resources.writer(&scope));
     let results = schedule::run(jobs, scope.home, scope.project, |job| match &mut writer {
-        Some(writer) => (shadow.credit(writer, job, ctx), true),
+        Some(writer) => {
+            let (result, proof) = shadow.credit(writer, job, ctx);
+            (result, true, proof)
+        }
         None => shadow.observe(
             job,
             ctx,
@@ -68,7 +72,11 @@ pub(super) fn schedule(
     });
     if let Some(writer) = writer {
         let verified = confirm();
-        writer.finish(verified.is_ok(), cache, &shadow.redactor);
+        writer.finish(
+            verified.is_ok() && results.3 != FifoProof::Opened,
+            cache,
+            &shadow.redactor,
+        );
         verified?;
     }
     Ok(results)
@@ -105,7 +113,7 @@ impl Run {
         ctx: Ctx<'_>,
         cache: &mut cache::Cache<'_>,
         unavailable: Option<&str>,
-    ) -> (Option<UnitResult>, bool) {
+    ) -> (Option<UnitResult>, bool, FifoProof) {
         let started = Instant::now();
         let result = if unavailable.is_some() {
             (cache::fresh(job, self.context(ctx)), true)
@@ -115,20 +123,22 @@ impl Run {
         let recording = self.recording.take(&job.unit.name);
         let analysis = Instant::now();
         let finalize = finish_cost(recording.as_ref());
+        let evidence = record::Proof::measure(recording.as_ref(), ctx);
+        let proof = evidence.fifo;
         let walk = if result.1 {
             let roots = record::roots(ctx.root).map_err(|why| why.to_string());
             roots.and_then(|roots| walk(recording, &roots))
         } else {
             Err("the existing native cache supplied the verdict".into())
         };
-        self.artifact(job, &walk, started, analysis, finalize);
+        self.artifact(job, &walk, started, analysis, finalize, evidence);
         if let Some(why) = unavailable {
             cache
                 .batch
                 .notes
                 .push(note(job, "not-stored", "unavailable", why, &self.redactor));
         }
-        result
+        (result.0, result.1, proof)
     }
 
     fn credit(
@@ -136,21 +146,24 @@ impl Run {
         writer: &mut credit::Writer<'_>,
         job: &Job<'_>,
         ctx: Ctx<'_>,
-    ) -> Option<UnitResult> {
+    ) -> (Option<UnitResult>, FifoProof) {
         let started = Instant::now();
         let attempt = writer.begin(job, ctx);
         let result = cache::fresh(job, self.context(ctx));
         let captured = self.recording.take(&job.unit.name);
         let analysis = Instant::now();
         let finalize = finish_cost(captured.as_ref());
+        let evidence = record::Proof::measure(captured.as_ref(), ctx);
+        let proof = evidence.fifo;
         let launch = attempt
             .as_ref()
             .ok()
-            .and_then(|begun| captured.as_ref().map(|logs| begun.verify_launches(logs)));
+            .zip(captured.as_ref())
+            .map(|(begun, logs)| verify_credit(begun, logs, &evidence));
         let walk = walk(captured, writer.roots());
-        self.artifact(job, &walk, started, analysis, finalize);
+        self.artifact(job, &walk, started, analysis, finalize, evidence);
         writer.stage(job, attempt, result.as_ref(), walk, launch);
-        result
+        (result, proof)
     }
 
     fn artifact(
@@ -160,6 +173,7 @@ impl Run {
         started: Instant,
         analysis: Instant,
         finalize: Duration,
+        evidence: record::Proof,
     ) {
         let Some(dir) = &self.dir else { return };
         let shape = walk
@@ -167,11 +181,46 @@ impl Run {
             .map_err(Clone::clone)
             .and_then(|result| result.as_ref().map_err(ToString::to_string));
         let unit = &job.unit.name;
-        let artifact = record::Record::of(unit, shape, started, analysis, finalize, &self.redactor);
+        let artifact = record::Record::of(
+            unit,
+            shape,
+            started,
+            analysis,
+            finalize,
+            evidence,
+            &self.redactor,
+        );
         if let Ok(bytes) = serde_json::to_vec(&artifact) {
             let _ = fastgate_home::atomic::write(&dir.join(format!("{unit}.json")), &bytes);
         }
     }
+}
+
+fn verify_credit(
+    begun: &credit::Begun<'_>,
+    logs: &UnitRecord,
+    evidence: &record::Proof,
+) -> Result<(), String> {
+    if let Some(why) = evidence.refusal() {
+        return Err(why.to_owned());
+    }
+    // A retired launch sample is diagnostic until the lookup can independently measure
+    // the same facts. A projection must not be stored under the unmeasured recipe.
+    if needs_lookup_facts(logs) {
+        return Err("the projected openings require launch facts in the lookup recipe".into());
+    }
+    begun.verify_launches(logs)
+}
+
+fn needs_lookup_facts(logs: &UnitRecord) -> bool {
+    [&logs.probe, &logs.check]
+        .into_iter()
+        .filter_map(|part| part.log.recorded())
+        .flat_map(fastgate_observe::QuestionLog::projected_openings)
+        .any(|question| {
+            let path = question.base.directory().join(&question.path);
+            path.starts_with("/proc") && path != Path::new("/proc/self/cgroup")
+        })
 }
 
 type Walk = Result<Result<Walked, Refusal>, String>;
@@ -220,5 +269,52 @@ fn named_note(
         decision: crate::runview::cache::Decision::Miss,
         why: redactor.apply(why),
         shadow: Some(Note { tree, comparison }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_lint::{Log, Record};
+    use fastgate_observe::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
+
+    #[test]
+    fn projected_launch_attributes_need_a_lookup_sample_and_resources_do_not() {
+        let record = |paths: &[&str]| {
+            let cwd = PathBuf::from("/checkout");
+            let openings = paths
+                .iter()
+                .map(|path| Question {
+                    order: 0,
+                    pid: 1,
+                    call: "openat",
+                    act: Act::Open,
+                    base: Base::Root,
+                    path: path.into(),
+                    follow: Follow::Follow,
+                    flags: "O_RDONLY".into(),
+                    outcome: Outcome::Ok,
+                    kernel: Some(Kernel::Path(path.into())),
+                })
+                .collect();
+            Record {
+                log: Log::Recorded(
+                    QuestionLog::from_parts(cwd.clone(), cwd, vec![], vec![], 0)
+                        .with_launch_evidence(Some(vec![[1; 32]]), openings),
+                ),
+                cost: Default::default(),
+                initial_execs: vec![],
+            }
+        };
+        let unit = |check| UnitRecord {
+            probe: record(&[]),
+            version: None,
+            check,
+        };
+        assert!(needs_lookup_facts(&unit(record(&["/proc/self/status"]))));
+        assert!(!needs_lookup_facts(&unit(record(&[
+            "/proc/self/cgroup",
+            "/sys/fs/cgroup/cpu.max"
+        ]))));
     }
 }

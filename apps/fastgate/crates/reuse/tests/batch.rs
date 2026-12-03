@@ -4,6 +4,7 @@ mod compaction;
 mod fixture;
 mod measurement;
 mod permissions;
+mod pseudo;
 
 use fastgate_passes::Miss as StoreMiss;
 use fastgate_reuse::{Lookup, Miss};

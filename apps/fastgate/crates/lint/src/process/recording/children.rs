@@ -93,7 +93,13 @@ impl Children {
 }
 
 fn initial_exec(log: &QuestionLog) -> Option<PathBuf> {
-    let question = log.questions().first()?;
+    // Binding the measured helper removes its exec from the trace. Its loader questions
+    // can still precede the first remaining exec, which belongs to the requested tool.
+    let question = if log.recorded_launches().is_some() {
+        log.questions().iter().find(|entry| entry.act == Act::Exec)
+    } else {
+        log.questions().first()
+    }?;
     (question.act == Act::Exec && question.outcome.is_ok()).then(|| {
         question
             .base
