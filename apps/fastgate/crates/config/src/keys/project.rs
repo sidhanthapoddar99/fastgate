@@ -199,6 +199,10 @@ pub struct ProjectSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
     pub result_cache_clock_ttl: Option<Sourced<String>>,
+    /// Show new or worsening performance insights after a text run. Defaults to true.
+    /// False silences the text suggestions while preserving the structured reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_insights: Option<Sourced<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

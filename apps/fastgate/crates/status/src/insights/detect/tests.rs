@@ -1,0 +1,298 @@
+use super::*;
+
+fn case(name: &str, ms: u64) -> Case {
+    Case {
+        name: name.into(),
+        group: None,
+        program: None,
+        timings_ms: vec![ms],
+        log_bytes: Vec::new(),
+    }
+}
+
+fn rust_case(program: &str, name: &str, ms: u64) -> Case {
+    Case {
+        program: Some(program.into()),
+        ..case(&format!("{program} {name}"), ms)
+    }
+}
+
+fn target(cases: Vec<Case>) -> Target {
+    Target {
+        name: "suite".into(),
+        kind: UnitKind::Test,
+        wall_ms: Vec::new(),
+        width: Some(2),
+        cases,
+        log_bytes: Vec::new(),
+        memory: None,
+    }
+}
+
+fn only(input: &Input, code: &str) -> Vec<Insight> {
+    detect(input)
+        .into_iter()
+        .filter(|finding| finding.code == code)
+        .collect()
+}
+
+#[test]
+fn a_pole_must_exceed_the_shared_work_floor_at_the_observed_width() {
+    let mut suite = target(vec![
+        case("slow", 5_000),
+        case("b", 4_250),
+        case("c", 4_250),
+    ]);
+    suite.wall_ms = vec![10_000];
+    let mut input = Input {
+        targets: vec![suite],
+        ..Input::default()
+    };
+    let findings = only(&input, LONG_POLE);
+    assert_eq!(findings[0].subject.as_deref(), Some("slow"));
+    assert_eq!(findings[0].evidence["peer_floor_ms"], 4_250);
+    assert_eq!(findings[0].evidence["program_scope"], 0);
+
+    input.targets[0].width = Some(1);
+    assert!(only(&input, LONG_POLE).is_empty());
+    input.targets[0].width = None;
+    assert!(only(&input, LONG_POLE).is_empty());
+    input.targets[0].width = Some(2);
+    input.targets[0].cases[1].timings_ms[0] += 1;
+    assert!(only(&input, LONG_POLE).is_empty());
+    input.targets[0].cases[1].timings_ms[0] -= 1;
+    input.targets[0].cases[0].timings_ms[0] -= 1;
+    assert!(only(&input, LONG_POLE).is_empty());
+}
+
+#[test]
+fn a_small_case_cannot_bound_a_much_longer_measured_target() {
+    let mut suite = target(vec![case("interesting", 5_000), case("peer", 100)]);
+    suite.wall_ms = vec![60_000];
+    let mut input = Input {
+        targets: vec![suite],
+        ..Input::default()
+    };
+    assert!(only(&input, LONG_POLE).is_empty());
+    input.targets[0].wall_ms = vec![10_000];
+    let proven = only(&input, LONG_POLE);
+    assert_eq!(proven[0].evidence["target_median_wall_ms"], 10_000);
+    assert_eq!(proven[0].evidence["wall_share_bp"], 5_000);
+    input.targets[0].wall_ms.clear();
+    assert!(only(&input, LONG_POLE).is_empty());
+}
+
+#[test]
+fn only_an_identified_rust_executable_can_supply_a_program_pole() {
+    let mut cases = vec![
+        rust_case("db::integration", "live_concurrent::runs", 24_000),
+        rust_case("db::integration", "live_concurrent::peer", 14_000),
+    ];
+    cases.extend(
+        (0..14).map(|number| rust_case("other::integration", &format!("test_{number}"), 10_000)),
+    );
+    let mut input = Input {
+        targets: vec![target(cases)],
+        ..Input::default()
+    };
+    let findings = only(&input, LONG_POLE);
+    assert_eq!(findings[0].evidence["program_scope"], 1);
+    assert_eq!(
+        findings[0].subject.as_deref(),
+        Some("db::integration live_concurrent::runs")
+    );
+    assert!(
+        findings[0]
+            .message
+            .contains("estimated minimum for the executable db::integration")
+    );
+    for case in &mut input.targets[0].cases {
+        case.program = None;
+    }
+    assert!(only(&input, LONG_POLE).is_empty());
+}
+
+#[test]
+fn the_top_two_percent_must_account_for_thirty_percent_of_case_time() {
+    let mut cases = vec![case("slowest", 1_500), case("next", 1_500)];
+    cases.extend((0..98).map(|i| case(&format!("case_{i}"), if i < 70 { 100 } else { 0 })));
+    let mut input = Input {
+        targets: vec![target(cases)],
+        ..Input::default()
+    };
+    let findings = only(&input, LONG_TAIL);
+    assert_eq!(findings[0].evidence["tail_cases"], 2);
+    assert_eq!(findings[0].evidence["share_bp"], 3_000);
+    input.targets[0].cases[0].timings_ms[0] -= 1;
+    assert!(only(&input, LONG_TAIL).is_empty());
+}
+
+#[test]
+fn concentration_shows_a_multi_case_module_at_the_share_and_time_boundaries() {
+    let mut input = Input {
+        targets: vec![target(vec![
+            rust_case("app::integration", "analysis::gate::first", 1_000),
+            rust_case("app::integration", "analysis::gate::nested::second", 1_000),
+            case("other", 18_000),
+        ])],
+        ..Input::default()
+    };
+    let findings = only(&input, CONCENTRATION);
+    assert_eq!(findings.len(), 2);
+    assert_eq!(
+        findings[0].subject.as_deref(),
+        Some("app::integration analysis::gate")
+    );
+    assert_eq!(findings[0].evidence["share_bp"], 1_000);
+    assert_eq!(findings[1].subject.as_deref(), Some("integration programs"));
+    input.targets[0].cases[2].timings_ms[0] += 1;
+    assert!(only(&input, CONCENTRATION).is_empty());
+    input.targets[0].cases[2].timings_ms[0] = 10_000;
+    input.targets[0].cases[0].timings_ms[0] -= 1;
+    assert!(only(&input, CONCENTRATION).is_empty());
+}
+
+#[test]
+fn concentration_counts_named_integration_executables_and_excludes_unit_programs() {
+    let input = Input {
+        targets: vec![target(vec![
+            rust_case("app::integration", "general::case", 1_000),
+            rust_case("app::extra", "general::case", 2_000),
+            rust_case("app::bin/command", "general::case", 1_000),
+            rust_case("app::doctest", "general::case", 1_000),
+            rust_case("app", "general::case", 1_000),
+        ])],
+        ..Input::default()
+    };
+    let findings = only(&input, CONCENTRATION);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].evidence["group_case_ms"], 3_000);
+    assert_eq!(findings[0].evidence["share_bp"], 5_000);
+}
+
+#[test]
+fn imbalance_compares_one_gate_and_requires_shorter_peers() {
+    let mut input = Input {
+        gates: vec![Gate {
+            wall_ms: 10_000,
+            targets: vec![("leading".into(), 7_000), ("peer".into(), 4_200)],
+        }],
+        ..Input::default()
+    };
+    let findings = only(&input, IMBALANCE);
+    assert_eq!(findings[0].target, "leading");
+    assert_eq!(findings[0].evidence["share_bp"], 7_000);
+    input.gates[0].targets[1].1 += 1;
+    assert!(only(&input, IMBALANCE).is_empty());
+    input.gates[0].targets[1].1 = 0;
+    input.gates[0].wall_ms = 6_999;
+    assert!(only(&input, IMBALANCE).is_empty());
+    input.gates[0].targets.pop();
+    assert!(only(&input, IMBALANCE).is_empty());
+}
+
+#[test]
+fn trend_compares_two_medians_and_checks_both_growth_floors() {
+    let mut target = target(vec![case("changed", 0)]);
+    target.kind = UnitKind::Lint;
+    target.wall_ms = vec![2_500, 2_500, 2_450, 2_000, 2_000, 1_950];
+    target.cases[0].timings_ms = vec![1_025, 1_025, 1_025, 800, 800, 800];
+    let mut input = Input {
+        targets: vec![target],
+        ..Input::default()
+    };
+    let findings = only(&input, TREND);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].kind, UnitKind::Lint);
+    assert_eq!(findings[0].evidence["growth_bp"], 2_500);
+    assert_eq!(
+        findings[0].next,
+        ["fastgate", "status", "--machine", "--json"]
+    );
+    input.targets[0].wall_ms[0] -= 1;
+    assert!(only(&input, TREND).is_empty());
+    input.targets[0].wall_ms = vec![99_000, 2_000, 2_000, 2_000, 2_000, 2_000];
+    assert!(only(&input, TREND).is_empty());
+}
+
+#[test]
+fn variance_needs_a_spread_and_enough_samples() {
+    let mut target = target(vec![case("variable", 0)]);
+    target.cases[0].timings_ms = vec![1_000, 500, 500, 500, 500];
+    let mut input = Input {
+        targets: vec![target],
+        ..Input::default()
+    };
+    let findings = only(&input, VARIANCE);
+    assert_eq!(findings[0].subject.as_deref(), Some("variable"));
+    assert_eq!(findings[0].evidence["p95_over_median_bp"], 20_000);
+    input.targets[0].cases[0].timings_ms[0] -= 1;
+    assert!(only(&input, VARIANCE).is_empty());
+    input.targets[0].cases[0].timings_ms = vec![95_000, 500, 500, 500];
+    assert!(only(&input, VARIANCE).is_empty());
+}
+
+#[test]
+fn target_logs_surface_large_output_or_growth() {
+    let mut suite = target(Vec::new());
+    suite.log_bytes = vec![1_048_576];
+    let mut input = Input {
+        targets: vec![suite],
+        ..Input::default()
+    };
+    let findings = only(&input, LOGS);
+    assert_eq!(findings[0].evidence["output_bytes"], 1_048_576);
+    input.targets[0].log_bytes[0] -= 1;
+    assert!(only(&input, LOGS).is_empty());
+    input.targets[0].log_bytes = vec![786_432, 524_288, 524_288, 524_288];
+    let findings = only(&input, LOGS);
+    assert_eq!(findings[0].evidence["growth_bytes"], 262_144);
+    input.targets[0].log_bytes[0] -= 1;
+    assert!(only(&input, LOGS).is_empty());
+}
+
+#[test]
+fn captured_case_output_has_lower_thresholds_than_target_logs() {
+    let mut suite = target(vec![case("noisy", 0)]);
+    suite.cases[0].log_bytes = vec![64 * 1024];
+    let mut input = Input {
+        targets: vec![suite],
+        ..Input::default()
+    };
+    let findings = only(&input, LOGS);
+    assert_eq!(findings[0].evidence["output_bytes"], 64 * 1024);
+    assert!(findings[0].message.contains("captured output"));
+    input.targets[0].cases[0].log_bytes[0] -= 1;
+    assert!(only(&input, LOGS).is_empty());
+    input.targets[0].cases[0].log_bytes = vec![48 * 1024, 32 * 1024, 32 * 1024, 32 * 1024];
+    let findings = only(&input, LOGS);
+    assert_eq!(findings[0].evidence["growth_bytes"], 16 * 1024);
+    input.targets[0].cases[0].log_bytes[0] -= 1;
+    assert!(only(&input, LOGS).is_empty());
+}
+
+#[test]
+fn memory_uses_an_exact_nonzero_grant_and_keeps_tmpfs_as_context() {
+    let mut target = target(Vec::new());
+    target.memory = Some(Memory {
+        peak_bytes: 850,
+        grant_bytes: 1_000,
+        tmpdir_peak_bytes: Some(100),
+        tmpdir_limit_bytes: None,
+        scratch_peak_bytes: None,
+        scratch_limit_bytes: Some(400),
+        shmem_peak_bytes: Some(200),
+    });
+    let mut input = Input {
+        targets: vec![target],
+        ..Input::default()
+    };
+    let findings = only(&input, MEMORY);
+    assert_eq!(findings[0].evidence["share_bp"], 8_500);
+    assert_eq!(findings[0].evidence["shmem_peak_bytes"], 200);
+    assert!(!findings[0].evidence.contains_key("tmpdir_limit_bytes"));
+    input.targets[0].memory.as_mut().unwrap().peak_bytes -= 1;
+    assert!(only(&input, MEMORY).is_empty());
+    input.targets[0].memory.as_mut().unwrap().grant_bytes = 0;
+    assert!(only(&input, MEMORY).is_empty());
+}

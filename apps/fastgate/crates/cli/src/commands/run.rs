@@ -661,6 +661,7 @@ struct Stream<'a> {
 fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
         live.run_id(s.run_id);
+        live.show_insights(s.loaded.show_insights());
         live.remember(runview::explain::Retention::new(
             &s.loaded.root,
             s.project.clone(),

@@ -1,5 +1,24 @@
 # Flaky and slow tests
 
+## Read performance insights
+
+After work runs, `fastgate run --json` and `fastgate gate --json` may include an `insights` array. Each suggestion has a code, unit kind, target, optional subject, evidence with units in the key names, and a `next` argument vector. Use the Analytics page of `fastgate tui` or `fastgate status --machine --json` to read the project's saved suggestions, including after a cache hit. Insights are advisory and leave the selection and verdict alone.
+
+The terminal reports up to three new or worsening suggestions. Set `show-insights = false` under `[project]` in `fastgate.toml` to silence those lines. Structured suggestions remain available.
+
+| Code | Evidence and action |
+|---|---|
+| FG6910 | One case bounds its target or executable lane at the observed width. Inspect the case and split independent work or replace real-time waits. |
+| FG6911 | A small share of cases accounts for a large share of case time. Inspect the slowest cases and split the work that can run independently. |
+| FG6912 | One module or executable accounts for a large share of a target's case time. Plan a sub-target with its own lane. |
+| FG6913 | One target bounds the measured gate. Review its target plan and split independent work. |
+| FG6914 | A recent case or unit median rose relative to older comparable samples. Examine which inputs or work changed. |
+| FG6915 | Comparable samples vary substantially. Check for real-time waiting, shared resources, and load-sensitive assertions. |
+| FG6916 | Recorded output is large or growing. Open the target log and quiet routine output. |
+| FG6917 | The measured peak approaches the verified memory grant. Review the grant and tmpfs evidence before raising the memory share. |
+
+Use the evidence scope when acting. An executable-lane estimate and a full target wall time describe different measurements. Memory and tmpfs numbers come from the same verified grant.
+
 fastgate treats a test that needs a retry, or that grows slow, as a failure, because a check that passes only sometimes, or only on an idle machine, proves nothing.
 
 ## A case that passed only after a retry

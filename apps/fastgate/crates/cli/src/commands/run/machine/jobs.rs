@@ -347,7 +347,7 @@ pub(super) fn dispatch(
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let settled = super::with_handoff_waits(ctx, settled, waits)?;
-    record::defer(ctx.live, home, work.project, &work.loaded.root, timings);
+    super::keep_timings(ctx, home, work, &settled, timings);
     Ok(Dispatch::Finished(Box::new(settled)))
 }
 
@@ -732,6 +732,7 @@ impl Driver<'_, '_> {
             ..*self.work
         };
         let mut peaks = [None];
+        let grant_memory = job.grant().grant.memory;
         let retired = job.retire_observed(*started, self.interrupt, |slice| {
             sample_peaks(slice, &work, &mut peaks);
         })?;
@@ -762,6 +763,7 @@ impl Driver<'_, '_> {
             history: prepared.history,
             whole_command,
             retired,
+            grant_memory,
             interrupted: self.interrupt.requested(),
             warnings: prepared.warnings,
             peak: peaks[0],
@@ -822,6 +824,7 @@ struct Leaf {
     history: Option<WorkloadHistory>,
     whole_command: bool,
     retired: RetiredJob,
+    grant_memory: u64,
     interrupted: bool,
     warnings: Vec<Diagnostic>,
     peak: Option<u64>,

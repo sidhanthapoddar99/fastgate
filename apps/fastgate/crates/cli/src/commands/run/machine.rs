@@ -341,13 +341,20 @@ fn serial(
     if matches!(finished.0.ended, Ended::Retired(_)) {
         fastgate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let (outcome, timings) = finish(
+    let (outcome, mut timings) = finish(
         ctx,
         output,
         (&finished.0, finished.1),
         warnings,
         work.picked.targets.iter().zip(peaks),
     )?;
+    if let Some(timing) = &mut timings
+        && let [target] = work.picked.targets.as_slice()
+    {
+        timing.memory = fastgate_status::insights::MemorySample::from_finished(
+            target, fastgate_status::insights::UnitKind::Test, lease.memory(), &finished.0,
+        );
+    }
     let waits = finished
         .0
         .handoff_wait
@@ -359,16 +366,36 @@ fn serial(
         })
         .collect();
     let outcome = with_handoff_waits(ctx, outcome, waits)?;
-    if let Some(timings) = timings {
-        crate::runview::record::defer(
-            ctx.live,
-            home,
-            work.project,
-            &work.loaded.root,
-            vec![timings],
-        );
-    }
+    keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
     Ok(outcome)
+}
+
+fn keep_timings(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    work: &Work<'_>,
+    outcome: &Outcome,
+    rows: Vec<crate::runview::record::Pending>,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    use crate::runview::record::{self, History};
+    if ctx.live.is_none() && work.worker_command.is_some() {
+        if let Some(receipts) = ctx.insight_receipts {
+            let mut receipts = receipts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            receipts.extend(rows.iter().filter_map(|row| row.memory.clone()).take(128));
+        }
+        // The native ladder consumes this verified run before its outer report is written.
+        History {
+            home: home.clone(),
+            project: work.project.clone(),
+            root: work.loaded.root.clone(),
+            rows,
+        }.settle(outcome.exit_code(true));
+    } else {
+        record::defer(ctx.live, home, work.project, &work.loaded.root, rows);
+    }
 }
 
 fn reserve_prepare_cache(

@@ -207,7 +207,7 @@
   ◆ fastgate  0.1.52  ·  forge                                                                                    updated 3.0s ago
 
 ╭────────────────────╮
-│   1 Now         2  │  Analytics   per project: runs, times, cache hits and build disk
+│   1 Now         2  │  Analytics   per project: runs, cache hits, build disk and suggestions
 │   2 Live queue  2  │ ╭ Projects · runs and times: the newest 100 on this machine · hits: all time ──────────────────────────────╮
 │   3 Machine        │ │  project                   runs  pass/fail  median   trend         hits     saved    CPU      memory     │
 │   4 History        │ │ ▌fastgate-77ab01cd23ef     24    22 / 2     6m31s    ▇█████        61       1h35m    unknown  unknown    │
@@ -222,12 +222,12 @@
 │                    │ │                                                                                                          │
 │                    │ │                                                                                                          │
 │                    │ │                                                                                                          │
-│                    │ │                                                                                                          │
-│                    │ │                                                                                                          │
-│                    │ │                                                                                                          │
-│                    │ │                                                                                                          │
-│                    │ │                                                                                                          │
-│                    │ │                                                                                                          │
+│                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                    │ ╭ Project insights · read 2.0s ago ────────────────────────────────────────────────────────────────────────╮
+│                    │ │ FG6910 Split this long test so other workers can help.                                                   │
+│                    │ │ fastgate-77ab01cd23ef · fastgate · live_concurrent                                                       │
+│                    │ │ FG6916 Quiet this target's log. Keep the output needed to diagnose failures.                             │
+│                    │ │ studio-3c1d2e4f5a6b · web                                                                                │
 │                    │ │                                                                                                          │
 │                    │ │                                                                                                          │
 │                    │ │                                                                                                          │

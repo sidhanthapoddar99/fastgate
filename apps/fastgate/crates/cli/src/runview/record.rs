@@ -50,6 +50,9 @@ pub struct Pending {
     pub timing: Timing,
     pub targets: Vec<TargetRow>,
     pub cases: Vec<CaseRow>,
+    // Added only by the coordinator after it verifies the leaf's receipt.
+    #[serde(skip)]
+    pub memory: Option<fastgate_status::insights::MemorySample>,
 }
 
 #[derive(Debug)]
@@ -128,6 +131,7 @@ impl Pending {
                 .map(|target| target_row(target, report.stopped.as_ref()))
                 .collect(),
             cases: case_rows(report),
+            memory: None,
         }
     }
 

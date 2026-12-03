@@ -60,8 +60,9 @@ fn command() -> Command {
              show the machine status document the live view draws: the queue's leases and waiting \
              runs with why each waits, the machine's CPU, memory, pressure and swap, fastgate's \
              own share from its runs' slices, recent results and per-target times from the store, \
-             per-project numbers, the config in force here, and what fastgate can use on this \
-             machine. A part that could not be read says unknown and why, never 0 or idle. It \
+             per-project numbers and cached suggestions, the config in force here, and what \
+             fastgate can use on this machine. A part that could not be read says unknown and why, \
+             never 0 or idle. It \
              reads only: it takes no queue lock and writes nothing.",
         )
         .arg(

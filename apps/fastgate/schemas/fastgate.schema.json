@@ -176,6 +176,10 @@
           "description": "Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.",
           "minLength": 1,
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "show-insights": {
+          "type": "boolean",
+          "description": "Show new or worsening performance insights after a text run. Defaults to true.\nFalse silences the text suggestions while preserving the structured reports."
         }
       }
     },

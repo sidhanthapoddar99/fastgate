@@ -146,7 +146,12 @@ impl Reader {
         Self::open_wait(path, steps, BUSY_TIMEOUT)
     }
 
-    fn open_wait(path: &Path, steps: &[Migration], wait: Duration) -> fastgate_diag::Result<Self> {
+    /// Open for reading with a caller-selected bound on lock waits.
+    pub fn open_wait(
+        path: &Path,
+        steps: &[Migration],
+        wait: Duration,
+    ) -> fastgate_diag::Result<Self> {
         Self::checked(path, steps, |path| {
             let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX
@@ -219,6 +224,11 @@ impl Reader {
     /// The read-only connection, for queries.
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    /// A mutable handle to the read-only connection, for connection-local query controls.
+    pub fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     /// Runs `read` in one read transaction. Every query in it sees the store as it stood at the

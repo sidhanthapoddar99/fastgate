@@ -393,6 +393,44 @@
    ]
   }
  },
+ "insights": {
+  "state": "read",
+  "read_at_ms": 1764590401000,
+  "projects": [
+   {
+    "project": "fastgate-77ab01cd23ef",
+    "read_at_ms": 1764590381000,
+    "suggestions": [
+     {
+      "code": "FG6910",
+      "target": "fastgate",
+      "kind": "test",
+      "subject": "live_concurrent",
+      "evidence": {"case_median_ms": 24000, "target_width": 12},
+      "message": "Split this long test so other workers can help.",
+      "next": ["fastgate", "run", "fastgate", "--case", "live_concurrent"],
+      "strength": 24000
+     }
+    ]
+   },
+   {
+    "project": "studio-3c1d2e4f5a6b",
+    "read_at_ms": 1764590386000,
+    "suggestions": [
+     {
+      "code": "FG6916",
+      "target": "web",
+      "kind": "test",
+      "subject": null,
+      "evidence": {"log_bytes": 1048576},
+      "message": "Quiet this target's log. Keep the output needed to diagnose failures.",
+      "next": ["fastgate", "last", "web"],
+      "strength": 1048576
+     }
+    ]
+   }
+  ]
+ },
  "config": {
   "state": "read",
   "root": "/work/fastgate/.worktrees/slot-6",

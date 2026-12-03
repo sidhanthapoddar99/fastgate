@@ -8,6 +8,7 @@
     {
       "type": "object",
       "properties": {
+        "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" } },
         "verdict": { "$ref": "#/$defs/verdict" },
         "next_action": { "$ref": "#/$defs/next_action" },
         "root": {

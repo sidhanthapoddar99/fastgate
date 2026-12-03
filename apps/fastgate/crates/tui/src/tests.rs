@@ -18,11 +18,11 @@ const SCREENS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/screens.txt");
 const W: u16 = 132;
 const H: u16 = 40;
 
-fn fixture() -> Status {
+pub(super) fn fixture() -> Status {
     serde_json::from_str(FIXTURE).expect("the fixture is a status document")
 }
 
-fn app(status: Status) -> App {
+pub(super) fn app(status: Status) -> App {
     let mut app = App::new(Theme::exact(Scheme::Violet));
     app.now_ms = status.at_ms + 3_000;
     app.status = Some(status);
@@ -30,7 +30,7 @@ fn app(status: Status) -> App {
 }
 
 /// The screen as text, one line per row, trailing blanks cut.
-fn screen(app: &App, w: u16, h: u16) -> String {
+pub(super) fn screen(app: &App, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).expect("a test terminal");
     term.draw(|f| ui::draw(f, app)).expect("a frame");
     let buf = term.backend().buffer();
@@ -128,6 +128,7 @@ fn unknown() -> Status {
     s.history = Part::Unknown { why: why() };
     s.timings = Part::Unknown { why: why() };
     s.analytics = Part::Unknown { why: why() };
+    s.insights = Some(Part::Unknown { why: why() });
     s.config = Part::Unknown { why: why() };
     s.capabilities
         .iter_mut()

@@ -5,6 +5,7 @@
 
 mod agent;
 mod foreground;
+mod insights;
 mod live;
 mod log;
 mod observe;
@@ -86,6 +87,7 @@ struct State {
     waits: usize,
     retention: Option<crate::runview::explain::Retention>,
     timings: Option<crate::runview::record::History>,
+    show_insights: bool,
     progress: observe::Progress,
 }
 
@@ -140,8 +142,19 @@ impl Stream {
         }
         let elapsed_ms = self.live.elapsed_ms();
         let written = self.close_writer();
+        let (timings, show_insights) = {
+            let mut state = self.live.lock();
+            (state.timings.take(), state.show_insights)
+        };
+        let advice = insights::after_work(
+            timings.as_ref(),
+            self.live.mode,
+            show_insights,
+            printed.exit,
+            &mut doc,
+        );
         self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
-        let timings = self.live.lock().timings.take();
+        printed.stdout.push_str(&advice);
         finish_report(printed, doc, written.log, elapsed_ms, timings, deliver)
     }
 
@@ -230,6 +243,10 @@ impl Live {
 
     pub fn keep_timings(&self, timings: crate::runview::record::History) {
         self.lock().timings = Some(timings);
+    }
+
+    pub fn show_insights(&self, enabled: bool) {
+        self.lock().show_insights = enabled;
     }
 
     pub fn run_id(&self, run_id: &str) {
@@ -353,7 +370,15 @@ fn agree_with_exit(doc: &mut Value, exit: u8) {
 
 fn event_summary(printed: &mut Printed, doc: &mut Value, seq: u64, elapsed_ms: u64) {
     let summary = |doc: &Value| wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), doc);
-    let encoded = match summary(doc) {
+    let mut encoded = summary(doc);
+    if encoded.is_err()
+        && doc
+            .as_object_mut()
+            .is_some_and(|fields| fields.remove("insights").is_some())
+    {
+        encoded = summary(doc);
+    }
+    let encoded = match encoded {
         Err(_) if crate::runview::failure_output::omit(doc) > 0 => summary(doc),
         result => result,
     };
