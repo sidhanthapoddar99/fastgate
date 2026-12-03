@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Native gate admission takes its own leases. Keep the CTL handoff and legacy
 # fences around that supervisor without placing it inside a second lease.
+# The route is opt-in: GATE_NATIVE=1 in the TESTING settings. Unset or 0 returns
+# 125 before any queue or pin work, so the CTL ladder runs; any other value refuses.
 fg_gate_native_ladder() (
+  case ${GATE_NATIVE:-0} in
+    1) ;;
+    0) return 125 ;;
+    *) die "GATE_NATIVE wants 0 or 1 (got: $GATE_NATIVE)" ;;
+  esac
   [[ -z ${FG_CTL_QUEUE_SESSION:-}${FG_CTL_LEGACY:-}${GATE_LID:-} ]] || return 125
   fg_queue_open_state
   fg_queue_has_active || return 125
