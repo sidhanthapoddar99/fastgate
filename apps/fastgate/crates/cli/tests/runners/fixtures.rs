@@ -24,6 +24,9 @@ fn snapshot(dir: &Path) -> (String, Vec<u8>, Vec<String>) {
 #[ignore = "run only as a child of a_sample_never_writes_to_the_callers_repository"]
 fn sample_child() {
     let witness = std::env::var_os(CHILD).expect("run only as a child");
+    let base = tempfile::tempdir().expect("an empty template directory");
+    let copy = tempfile::tempdir().expect("a private fixture repository");
+    common::sample_repo::populate_with_fresh_template(copy.path(), base.path());
     let _sample = common::Sample::new();
     std::fs::write(witness, "ran").expect("report the child fixture ran");
 }
@@ -63,4 +66,37 @@ fn a_sample_never_writes_to_the_callers_repository() {
         before,
         "the caller's repository changed"
     );
+}
+
+#[test]
+fn samples_keep_their_own_git_state_after_copying_the_template() {
+    let modified = common::Sample::new();
+    let peer = common::Sample::new();
+    let before = snapshot(peer.dir.path());
+    assert_ne!(modified.home.path(), peer.home.path());
+
+    let dir = modified.dir.path();
+    std::fs::write(dir.join("fastgate.toml"), "# private change\n").expect("edit the config");
+    common::git(dir, &["commit", "-qam", "change only this sample"]);
+    common::git(dir, &["config", "fixture.local", "modified"]);
+
+    let fresh = common::Sample::new();
+    assert_eq!(snapshot(peer.dir.path()), before);
+    assert_eq!(snapshot(fresh.dir.path()), before);
+    assert_eq!(
+        std::fs::read(peer.dir.path().join(".git/config")).expect("peer config"),
+        std::fs::read(fresh.dir.path().join(".git/config")).expect("fresh config"),
+    );
+    let status = common::git_command(fresh.dir.path(), &["status", "--porcelain"])
+        .output()
+        .expect("git status runs");
+    assert!(
+        status.status.success() && status.stdout.is_empty(),
+        "{status:?}"
+    );
+    let history = common::git_command(fresh.dir.path(), &["log", "--format=%s", "main"])
+        .output()
+        .expect("git log runs");
+    assert!(history.status.success(), "{history:?}");
+    assert_eq!(history.stdout, b"edit .gitignore\nsample\n");
 }

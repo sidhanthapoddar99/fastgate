@@ -152,10 +152,13 @@ fn a_target_reports_the_source_and_value_of_its_write_charge() {
 
 #[test]
 fn a_command_receives_its_exact_cpu_grant_alone_and_beside_a_default_leaf() {
-    let s = Sample::new();
+    let s = command_width_sample();
     std::fs::write(
         s.dir.path().join("fastgate.toml"),
         r#"
+[share]
+cpu = "4"
+
 [target.wide]
 runner = "command"
 threads = 3
@@ -172,13 +175,12 @@ command = ["sh", "width-proof", "default"]
         r#"printf '%s' "$FASTGATE_LEASE_THREADS" > "$1""#,
     )
     .expect("command witness");
+    let wide = s.dir.path().join("wide");
     for targets in [&["run", "wide"][..], &["run", "wide", "default"][..]] {
         let (doc, out) = s.json(targets);
         assert_eq!(code(&out), 0, "{doc}");
-        assert_eq!(
-            std::fs::read_to_string(s.dir.path().join("wide")).unwrap(),
-            "3"
-        );
+        assert_eq!(std::fs::read_to_string(&wide).unwrap(), "3");
+        std::fs::remove_file(&wide).expect("remove this run's width witness");
     }
     assert_eq!(
         std::fs::read_to_string(s.dir.path().join("default")).unwrap(),

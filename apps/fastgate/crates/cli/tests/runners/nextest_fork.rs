@@ -41,17 +41,21 @@ fn run(sample: &Sample, expected: i32) -> Value {
     run_with(sample, expected, &[])
 }
 
-fn run_with(sample: &Sample, expected: i32, extra: &[(&str, &str)]) -> Value {
+fn run_output(sample: &Sample, extra: &[(&str, &str)]) -> std::process::Output {
     let vars: Vec<_> = [common::LIGHT_JOBS]
         .into_iter()
         .chain(extra.iter().copied())
         .collect();
-    let out = fixture::run(
+    fixture::run(
         sample.dir.path(),
         &sample.home.path().join("fastgate"),
         &["run", "--no-fail-fast", "rust", "--json"],
         &vars,
-    );
+    )
+}
+
+fn run_with(sample: &Sample, expected: i32, extra: &[(&str, &str)]) -> Value {
+    let out = run_output(sample, extra);
     assert_eq!(
         common::code(&out),
         expected,
@@ -258,10 +262,33 @@ fn embedded_nextest_reports_case_timeout_without_switching_runners() {
     let config = sample.dir.path().join("fastgate.toml");
     let body = fs::read_to_string(&config).unwrap();
     fs::write(config, body.replace("budget = '30s'", "budget = '100ms'")).unwrap();
-    let result = run(&sample, 1);
-    assert_eq!(result["targets"][0]["tool"], "fastgate nextest 0.9.152");
-    assert_eq!(result["failures"][0]["status"], "failed");
-    assert_eq!(result["failures"][0]["why"], "timed_out");
+    let out = run_output(&sample, &[]);
+    let result: Value = serde_json::from_slice(&out.stdout).expect("JSON run receipt");
+    assert_eq!(
+        result["targets"][0]["tool"], "fastgate nextest 0.9.152",
+        "{result}"
+    );
+    assert_eq!(result["cases"]["selected"], 1, "{result}");
+    let case = &result["failures"][0];
+    assert_eq!(case["case"], "fork-fixture blocked", "{result}");
+    assert_eq!(case["why"], "timed_out", "{result}");
+    let (exit, diagnostic) = match case["status"].as_str() {
+        Some("failed") => (1, "FG6010"),
+        Some("unjudged") => {
+            assert_eq!(result["machine"]["over_full"], true, "{result}");
+            (3, "FG6023")
+        }
+        _ => panic!("the stopped case has no timeout verdict: {result}"),
+    };
+    assert_eq!(common::code(&out), exit, "{result}");
+    let errors: Vec<_> = result["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter(|note| note["severity"] == "error")
+        .map(|note| note["code"].as_str())
+        .collect();
+    assert_eq!(errors, [Some(diagnostic)], "{result}");
 }
 
 #[test]

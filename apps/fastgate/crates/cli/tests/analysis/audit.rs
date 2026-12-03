@@ -3,6 +3,17 @@
 use crate::common;
 use crate::common::{LIGHT_JOBS, Sample};
 use serde_json::Value;
+use std::path::Path;
+
+fn fixture_audit_log(sample: &Sample, doc: &Value) -> String {
+    let Some(path) = doc["log"].as_str().map(Path::new) else {
+        return "the audit did not report a log".into();
+    };
+    if !path.starts_with(sample.home.path()) {
+        return "the audit log path is outside the fixture home".into();
+    }
+    std::fs::read_to_string(path).unwrap_or_else(|why| format!("could not read audit log: {why}"))
+}
 
 #[test]
 fn ordinary_input_audit_removes_inherited_session_state() {
@@ -399,10 +410,11 @@ environment = ["INPUT_CHOICE"]
     assert!(
         recorded["audit"]["runs"][0]["inputs"]
             .as_array()
-            .unwrap()
-            .iter()
+            .into_iter()
+            .flatten()
             .any(|input| { input["path"] == "fixture-one" && input["kind"] == "content" }),
-        "{recorded:#}"
+        "{recorded:#}\n{}",
+        fixture_audit_log(&sample, &recorded)
     );
 
     for env in [&[("INPUT_CHOICE", "fixture-two")][..], &[]] {
@@ -593,12 +605,17 @@ environment = []
     let (audit, _) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
     let providers: std::collections::BTreeSet<_> = audit["audit"]["runs"][0]["inputs"]
         .as_array()
-        .unwrap()
-        .iter()
+        .into_iter()
+        .flatten()
         .filter(|input| input["path"] == "input")
         .filter_map(|input| input["source"]["external"]["provider"].as_str())
         .collect();
-    assert_eq!(providers.len(), 2, "{audit:#}");
+    assert_eq!(
+        providers.len(),
+        2,
+        "{audit:#}\n{}",
+        fixture_audit_log(&sample, &audit)
+    );
     std::fs::remove_file(&a).unwrap();
     std::os::unix::fs::symlink(&right, &a).unwrap();
 

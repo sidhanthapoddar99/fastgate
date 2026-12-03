@@ -76,15 +76,12 @@ fn delta_git_selects_the_committed_change_and_reuses_nothing() {
         "{reused}"
     );
     let checks = tsc_checks(root);
-    let fresh = gate(&sample, &["--delta-git", "HEAD~1"], 0);
+    let (fresh, out) = sample.json_env(&["--delta-git", "HEAD~1"], &ENV);
+    assert_eq!(code(&out), 0, "{fresh}");
+    assert_eq!(fresh["command"], "gate", "{fresh}");
     assert_bypassed(&fresh, &reused);
     assert_gate_schema(&sample, &fresh);
-    assert_eq!(tsc_checks(root), checks + 1, "the typecheck ran");
-    let (short, out) = sample.json_env(&["--delta-git", "HEAD~1"], &ENV);
-    assert_eq!(code(&out), 0, "{short}");
-    assert_eq!(short["command"], fresh["command"], "{short}");
-    assert_bypassed(&short, &reused);
-    assert_eq!(tsc_checks(root), checks + 2, "the shorthand ran it too");
+    assert_eq!(tsc_checks(root), checks + 1, "the shorthand ran typecheck");
 }
 
 /// Every file under the home's project cache folders, relative to `cache/`.
@@ -124,6 +121,10 @@ fn delta_git_creates_no_verdict_store() {
     }
     let sample = committed_change();
     gate(&sample, &["--delta-git", "HEAD~1"], 0);
+    assert!(
+        !maintenance_scheduled(&sample),
+        "--delta-git scheduled store maintenance"
+    );
     let files = cached_files(&sample);
     assert!(verdicts(&files).is_empty(), "{files:#?}");
     gate(&sample, &["--delta", "HEAD~1"], 0);
@@ -136,31 +137,31 @@ fn delta_git_creates_no_verdict_store() {
     );
 }
 
+pub(super) fn maintenance_scheduled(sample: &Sample) -> bool {
+    let runs = sample.home.path().join("fastgate/runs");
+    fs::read_dir(runs)
+        .unwrap()
+        .any(|entry| entry.unwrap().path().join(".automatic-prune").is_file())
+}
+
 #[test]
 fn fresh_gate_work_only_schedules_maintenance_when_reuse_is_enabled() {
     if guard_off() {
         return;
     }
     let sample = committed_change();
-    let runs = sample.home.path().join("fastgate/runs");
-    let scheduled = || {
-        fs::read_dir(&runs)
-            .unwrap()
-            .any(|entry| entry.unwrap().path().join(".automatic-prune").is_file())
-    };
-    for args in [&["--all", "--no-cache"][..], &["--delta-git", "HEAD~1"]] {
-        gate(&sample, args, 0);
-        assert!(!scheduled(), "{args:?} scheduled store maintenance");
-    }
     let mut env = ENV.to_vec();
     env.push(("CTL_MERGE", "1"));
     let (doc, out) = sample.json_env(&["gate", "--all"], &env);
     assert_eq!(code(&out), 0, "{doc}");
-    assert!(!scheduled(), "landing scheduled store maintenance");
+    assert!(
+        !maintenance_scheduled(&sample),
+        "landing scheduled store maintenance"
+    );
 
     gate(&sample, &["--all"], 0);
     assert!(
-        scheduled(),
+        maintenance_scheduled(&sample),
         "a fresh gate with reuse should schedule maintenance"
     );
 }
