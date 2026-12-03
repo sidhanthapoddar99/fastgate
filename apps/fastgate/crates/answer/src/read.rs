@@ -90,6 +90,34 @@ impl Root {
     pub fn read_exec(&self, label: &Path, lease: &dyn Lease) -> Result<GuardedRead, Refused> {
         guarded(self, label, Want::Exec, lease, &Probe::LIVE)
     }
+
+    /// Reads a bounded file format through this root and checks that the handle still names
+    /// the observed file. For executable formats this also rejects set-id and capability bits.
+    pub fn inspect<T>(
+        &self,
+        label: &Path,
+        expected: Stamp,
+        executable: bool,
+        read: impl FnOnce(&File) -> T,
+    ) -> Result<T, Refused> {
+        let checked = check_label(label)?;
+        let before = self.stat(label)?;
+        if before != expected || before.kind() != Kind::File {
+            return Err(Refused::Changed);
+        }
+        let file = ordinary_file(self, checked)?;
+        if Stamp::of_on(&file, self.mount())? != before {
+            return Err(Refused::Changed);
+        }
+        if executable {
+            exec_bits(&file, &before)?;
+        }
+        let value = read(&file);
+        if Stamp::of_on(&file, self.mount())? != before || self.stat(label)? != before {
+            return Err(Refused::Changed);
+        }
+        Ok(value)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,8 +172,7 @@ fn open_settled(
     if before.kind() != Kind::File {
         return Err(Refused::Kind(before.kind()));
     }
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY;
-    let file = File::from(root.open(checked, flags)?);
+    let file = ordinary_file(root, checked)?;
     let held = lease.take(file.as_fd()).map_err(Refused::Errno)?;
     let first = Stamp::of_on(&file, root.mount())?;
     if first != before {
@@ -155,6 +182,11 @@ fn open_settled(
         return Err(Refused::Unsettled);
     }
     Ok((file, held, first))
+}
+
+fn ordinary_file(root: &Root, label: &[u8]) -> Result<File, Refused> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY;
+    root.open(label, flags).map(File::from)
 }
 
 fn hash(mut file: &File) -> Result<([u8; 32], u64), Refused> {

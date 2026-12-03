@@ -14,7 +14,7 @@ pub(crate) use sys::{HANDLE, link_target, open as open_below};
 use crate::{Kind, Refused, Stamp};
 use fastgate_tree::forbidden;
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
-use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -85,6 +85,20 @@ impl Root {
             return Err(Refused::Kind(stamp.kind()));
         }
         Ok((stamp, link_target(&link)?))
+    }
+
+    /// Checks the opened object against the observed stamp and the Linux null device's numbers.
+    /// A read answer for the null sink must repeat this check when it is rebuilt.
+    pub fn is_null_device(&self, label: &Path, expected: Stamp) -> Result<bool, Refused> {
+        if expected.kind() != Kind::CharDevice {
+            return Ok(false);
+        }
+        let fd = self.open(check_label(label)?, HANDLE)?;
+        if Stamp::of_on(&fd, self.mount())? != expected {
+            return Err(Refused::Changed);
+        }
+        let stat = statx(&fd, "", AtFlags::EMPTY_PATH, StatxFlags::TYPE).map_err(Refused::Errno)?;
+        Ok((stat.stx_rdev_major, stat.stx_rdev_minor) == (1, 3))
     }
 
     pub(crate) fn fd(&self) -> BorrowedFd<'_> {

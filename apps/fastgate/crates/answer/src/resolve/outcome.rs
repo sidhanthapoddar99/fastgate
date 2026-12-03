@@ -40,8 +40,18 @@ pub enum End {
     /// [`Root::resolve_after`](crate::Root::resolve_after), and `hops` the links followed so far, which count toward the
     /// kernel's limit there too.
     Escaped { rest: PathBuf, hops: u32 },
-    /// No answer at `label`: a forbidden name, which is never opened, a mount crossing, or an
-    /// object whose stamp could not be taken.
+    /// The lookup reached `label`, the root of another mount, which this root never answers
+    /// below. `rest` is what remains of the path below that mount's root, relative, for the
+    /// caller to resolve under a root pinned there with
+    /// [`Root::resolve_mount_after`](crate::Root::resolve_mount_after) and the same `hops`.
+    /// Only that opt-in resolver produces this variant.
+    Crossed {
+        label: PathBuf,
+        rest: PathBuf,
+        hops: u32,
+    },
+    /// No answer at `label`: a forbidden name, which is never opened, or an object whose stamp
+    /// could not be taken.
     Refused { label: PathBuf, why: Refused },
 }
 

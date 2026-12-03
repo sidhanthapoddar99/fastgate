@@ -1,0 +1,169 @@
+//! What a walk gives back: the shape of the run's questions, what the walk saw at each label, the
+//! lane the pass can stand in, where each root was, and what the run made and set aside.
+
+pub(crate) mod answer;
+mod collect;
+
+pub(crate) use collect::Collect;
+
+use fastgate_answer::{Kind, Moment, Stamp};
+use fastgate_tree::{Label, LabelId, Lane, Listing, Root, Shape};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// What the walk saw at one label once the run had ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// No such name.
+    Absent,
+    /// Looking the name up failed with this error, other than `ENOENT`.
+    Denied(i32),
+    Present(Present),
+}
+
+/// An object the walk found, its stamp, and what the questions about it need beyond the stamp.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Present {
+    stamp: Stamp,
+    link: Option<Vec<u8>>,
+    listing: Option<Listing>,
+}
+
+impl Present {
+    pub(crate) fn new(stamp: Stamp, link: Option<Vec<u8>>) -> Self {
+        Self {
+            stamp,
+            link,
+            listing: None,
+        }
+    }
+
+    pub(crate) fn listed(stamp: Stamp, listing: Listing) -> Self {
+        Self {
+            stamp,
+            link: None,
+            listing: Some(listing),
+        }
+    }
+
+    pub fn stamp(&self) -> &Stamp {
+        &self.stamp
+    }
+
+    /// A link's raw target, read between two equal stamps of the link.
+    pub fn link(&self) -> Option<&[u8]> {
+        self.link.as_deref()
+    }
+
+    /// A listed folder's names, without `.`, `..` and the names the run made in it.
+    pub fn listing(&self) -> Option<&Listing> {
+        self.listing.as_ref()
+    }
+}
+
+/// A walk's result. Every label of the shape has what the walk saw there.
+#[derive(Clone, Debug)]
+pub struct Walked {
+    shape: Shape,
+    seen: Vec<Seen>,
+    lane: Lane,
+    places: BTreeMap<Root, PathBuf>,
+    deferred: Vec<PathBuf>,
+    made: Vec<PathBuf>,
+    checkout: PathBuf,
+    checkout_bound: bool,
+    uncredited_scratch: Vec<PathBuf>,
+    walk_entry: Moment,
+}
+
+impl Walked {
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    /// What the walk saw at `label`, when its shape contains the label.
+    pub fn seen(&self, label: &Label) -> Option<&Seen> {
+        self.seen_at(self.shape.find(label)?)
+    }
+
+    pub(crate) fn seen_at(&self, label: LabelId) -> Option<&Seen> {
+        self.seen.get(label.index())
+    }
+
+    /// The strongest lane the walk's proof allows. A credit or a read can only weaken it.
+    pub fn lane(&self) -> &Lane {
+        &self.lane
+    }
+
+    /// The directory of each root the shape names, in this checkout.
+    pub fn places(&self) -> &BTreeMap<Root, PathBuf> {
+        &self.places
+    }
+
+    /// The names in a build lane's artifacts the run changed, or asked about after it changed
+    /// them. Their proof is the artifacts' own, not the walk's, so the pass needs it before it is
+    /// kept.
+    pub fn deferred(&self) -> &[PathBuf] {
+        &self.deferred
+    }
+
+    /// The names the run made new: its outputs, by the spelling it used or the kernel's name.
+    pub fn made(&self) -> &[PathBuf] {
+        &self.made
+    }
+
+    pub(crate) fn checkout(&self) -> &Path {
+        &self.checkout
+    }
+
+    pub(crate) fn checkout_bound(&self) -> bool {
+        self.checkout_bound
+    }
+
+    pub(crate) fn uncredited_scratch(&self) -> &[PathBuf] {
+        &self.uncredited_scratch
+    }
+
+    pub(crate) fn walk_entry(&self) -> &Moment {
+        &self.walk_entry
+    }
+
+    pub(crate) fn observation(&self, path: &Path) -> Option<(Label, &Seen)> {
+        let (root, base) = self
+            .places
+            .iter()
+            .filter(|(_, base)| path.starts_with(base))
+            .max_by_key(|(_, base)| base.components().count())?;
+        let below = path.strip_prefix(base).ok()?;
+        let label = Label::new(root.clone(), below.as_os_str().as_bytes()).ok()?;
+        let id = self.shape.find(&label)?;
+        Some((label, self.seen_at(id)?))
+    }
+
+    /// The absolute path of `label` in this checkout.
+    pub fn path(&self, label: &Label) -> Option<PathBuf> {
+        let base = self.places.get(label.root())?;
+        let below = Path::new(std::ffi::OsStr::from_bytes(&label.path())).to_owned();
+        Some(if below.as_os_str().is_empty() {
+            base.clone()
+        } else {
+            base.join(below)
+        })
+    }
+}
+
+use std::os::unix::ffi::OsStrExt;
+
+/// The tree's name for a kind the live tree reports.
+pub(crate) fn tree_kind(kind: Kind) -> fastgate_tree::Kind {
+    use fastgate_tree::Kind as Tree;
+    match kind {
+        Kind::File => Tree::Regular,
+        Kind::Directory => Tree::Directory,
+        Kind::Link => Tree::Symlink,
+        Kind::Fifo => Tree::Fifo,
+        Kind::Socket => Tree::Socket,
+        Kind::CharDevice => Tree::CharDevice,
+        Kind::BlockDevice => Tree::BlockDevice,
+    }
+}

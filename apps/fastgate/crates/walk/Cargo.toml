@@ -5,12 +5,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 fastgate-answer.workspace = true
 fastgate-diag.workspace = true
 fastgate-observe.workspace = true
 fastgate-tree.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 fastgate-process = { workspace = true, features = ["test-scratch"] }
