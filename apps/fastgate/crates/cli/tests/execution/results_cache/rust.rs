@@ -133,3 +133,4 @@ fn test_program(dir: PathBuf) -> Option<PathBuf> {
 mod review;
 pub(super) use review::{append, assert_failure, assert_hit_after_prime};
 mod eviction;
+mod linker;

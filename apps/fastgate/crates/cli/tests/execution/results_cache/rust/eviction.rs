@@ -7,7 +7,9 @@ const NAMES: [&str; 3] = ["t", "second", "third"];
 #[test]
 #[ignore = "requires the user systemd manager, on-disk checkout, and Rust toolchain"]
 fn all_three_declared_passes_survive_a_forced_ram_bucket_eviction() {
-    let fixture = Sample::on_disk();
+    // Keep the fixture on checkout disk, outside the app's inherited Cargo settings.
+    let logs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../logs");
+    let fixture = Sample::on_disk_at(&logs);
     prepare_targets(&fixture);
     let run = |name, flag| {
         let (doc, out) = run_named(&fixture, name, flag, &[("FASTGATE_SEED_BUILDS", "0")]);

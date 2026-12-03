@@ -32,7 +32,8 @@ usage() { print_help "worktree" "named worktrees on a fixed pool of warm slots u
                                  rebased or squashed in). Keeps the branch, the slot and its builds
   trim [--days N] [--dry-run]    in every slot, delete Cargo outputs that no build used for N days
                                  (default: WORKTREE_TRIM_DAYS). create and remove run it on their own
-                                 when the last trim is more than 7 days old
+                                 when the last pool trim is more than 7 days old.
+                                 remove trims its freed slot between pool scans.
 
 create and remove refuse, and trim skips the slot, while anything ctl started there still runs: a
 process it recorded, a container of the slot's compose project, or a gate run.
@@ -60,13 +61,16 @@ wt_refuse_busy() {
   die "stop it there first with ctl stop, which stops its dev apps and its containers, the data core included, or let the gate finish; then run the command again"
 }
 
-# wt_auto_trim — the weekly trim that create and remove run, so nobody has to remember it. Its
-# output goes to stderr, so create's stdout stays the one path. A failed trim never undoes the
-# command that ran it; the next create or remove tries again.
+# A due scan covers the pool. Otherwise only remove trims its freed slot.
+# Output goes to stderr, so create's stdout stays the one path.
 wt_auto_trim() {
-  wt_trim_due || return 0
-  say "· no trim in the last $WT_TRIM_EVERY_DAYS days, so this command trims too: Cargo outputs unused for $WT_TRIM_DAYS days" >&2
-  ( wt_trim "$WT_TRIM_DAYS" 0 ) >&2 || warn "the trim failed; the next create or remove tries it again"
+  local removed=${1:-}
+  if wt_trim_due; then
+    say "· no pool trim in the last $WT_TRIM_EVERY_DAYS days; trimming Cargo outputs unused for $WT_TRIM_DAYS days" >&2
+    ( wt_trim "$WT_TRIM_DAYS" 0 ) >&2 || warn "the pool trim failed; the next create or remove tries it again"
+  elif [[ -n $removed ]]; then
+    ( wt_trim "$WT_TRIM_DAYS" 0 "$removed" ) >&2 || warn "the trim of slot-$removed failed"
+  fi
 }
 
 wt_create() {
@@ -143,8 +147,8 @@ wt_remove() {
   wt_detach "$slot" || die "git could not detach slot-$n; nothing else changed"
   [[ -z $(wt_current_branch "$slot") ]] || die "slot-$n is still on a branch after detaching; check it by hand"
   wt_drop_old_links
-  ok "freed slot-$n: it keeps its builds, and branch $name is kept"
-  wt_auto_trim
+  ok "freed slot-$n: it keeps its warm builds, and branch $name is kept"
+  wt_auto_trim "$n"
 }
 
 # wt_build_kib <slot folder> — the disk use, in KiB, of the slot's builds: its Cargo profiles,

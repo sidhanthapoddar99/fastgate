@@ -6,6 +6,7 @@ rust-runner = "fastgate"
 
 [target.fastgate]
 runner = "rust"
+cwd = "apps/fastgate"
 manifest = "apps/fastgate/Cargo.toml"
 budget = "2m"
 timeout = "15m"
@@ -89,7 +90,7 @@ paths = ["ctl", "scripts/**", ".cargo/**", ".mise.toml", ".env.template", ".giti
 owner = "gate"
 
 [[rule]]
-paths = ["apps/fastgate/Cargo.toml", "apps/fastgate/Cargo.lock", "apps/fastgate/rust-toolchain.toml", "apps/fastgate/schemas/**", "apps/fastgate/crates/*/Cargo.toml", "apps/fastgate/crates/{config,diag,findings,git,home,lint,observe,process,select,testcode,tree}/**"]
+paths = ["apps/fastgate/.cargo/**", "apps/fastgate/Cargo.toml", "apps/fastgate/Cargo.lock", "apps/fastgate/rust-toolchain.toml", "apps/fastgate/schemas/**", "apps/fastgate/crates/*/Cargo.toml", "apps/fastgate/crates/{config,diag,findings,git,home,lint,observe,process,select,testcode,tree}/**"]
 owner = "parity-inputs"
 
 [[rule]]

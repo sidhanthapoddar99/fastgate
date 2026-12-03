@@ -131,6 +131,8 @@ changed_owner() {
         echo "everything|workspace manifest or lockfile used by parity"
       fi
       return ;;
+    apps/fastgate/.cargo/*)
+      echo "everything|Cargo settings used by parity"; return ;;
     apps/fastgate/rust-toolchain|apps/fastgate/rust-toolchain.toml|apps/fastgate/schemas/fastgate.schema.json)
       echo "everything|toolchain or schema used by parity"; return ;;
     apps/fastgate/*)

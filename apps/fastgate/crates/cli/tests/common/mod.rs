@@ -50,7 +50,11 @@ impl Sample {
     }
 
     pub fn on_disk() -> Self {
-        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        Self::on_disk_at(&std::env::current_dir().unwrap())
+    }
+
+    pub fn on_disk_at(parent: &std::path::Path) -> Self {
+        let dir = tempfile::tempdir_in(parent).unwrap();
         let sample = Self::at(dir, Self::tmp_home());
         fixture::configure_home(&sample.home.path().join("fastgate"));
         sample
