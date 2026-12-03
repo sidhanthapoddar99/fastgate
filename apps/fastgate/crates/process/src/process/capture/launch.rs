@@ -102,9 +102,9 @@ impl Launch {
 
     /// A closed launch checks that stdout and stderr are pipes, so output redirected anywhere else
     /// is refused here with its reason, never started with inherited descriptors instead.
-    pub(super) fn admits(&self, output: &CaptureOutput) -> Result<(), Failed> {
+    pub(super) fn admits(&self, output: &CaptureOutput<'_>) -> Result<(), Failed> {
         match (self, output) {
-            (Self::Closed { .. }, CaptureOutput::Redirected(_)) => Err(Failed::Start(
+            (Self::Closed { .. }, CaptureOutput::Redirected(..)) => Err(Failed::Start(
                 "a recorded capture must start closed, with fastgate's own pipes on stdout and \
                  stderr, so its output cannot be redirected"
                     .into(),

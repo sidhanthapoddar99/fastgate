@@ -10,6 +10,9 @@ for a in "$@"; do
   case "$a" in
     --check) check=1 ;;
     --threads) next=skip ;;
+    --ignore-path=*) if [ "${fixture_recorded:-}" = 1 ]; then
+      cat "${a#*=}" >/dev/null || exit 2
+    fi ;;
     -*) ;;
     *) paths="$paths $a" ;;
   esac
@@ -23,9 +26,22 @@ if [ "$(cat state 2>/dev/null)" = ignored ] || [ -z "$files" ]; then
   exit 2
 fi
 n=0 bad=0
+fixture_format() {
+  [ "${fixture_recorded:-}" = 1 ] || return 1
+  if grep -Fqs 'singleQuote: true' oxfmt.config.mts; then
+    grep -Fq '"' "$1"
+  elif grep -Fqs '"sortTailwindcss"' .oxfmtrc.json && grep -Fqs -- '--color-brand:' theme.css; then
+    grep -Fq 'bg-brand block' "$1"
+  else
+    return 1
+  fi
+}
 for f in $files; do
   n=$((n + 1))
-  if grep -q ugly "$f"; then bad=$((bad + 1)); if [ $check = 1 ]; then echo "$f (0ms)"; else echo "$f"; fi; fi
+  if grep -q ugly "$f" || fixture_format "$f"; then
+    bad=$((bad + 1))
+    if [ $check = 1 ]; then echo "$f (0ms)"; else echo "$f"; fi
+  fi
 done
 if [ $check = 1 ]; then
   if [ $bad -gt 0 ]; then printf '\nFormat issues found in above %s files. Run without `--check` to fix.\n' $bad

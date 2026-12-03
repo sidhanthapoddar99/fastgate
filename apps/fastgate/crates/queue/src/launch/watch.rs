@@ -13,6 +13,8 @@ pub enum StartWait {
     For(Duration),
     /// The shared absolute cutoff of a launch with an existing budget.
     Until(MonotonicDeadline),
+    /// An owned live command must both start and exit before this absolute cutoff.
+    LiveUntil(MonotonicDeadline),
     Unlimited,
 }
 
@@ -21,6 +23,7 @@ pub enum StartWait {
 pub(super) enum StartWindow {
     No,
     Until(MonotonicDeadline),
+    LiveUntil(MonotonicDeadline),
     LaneUntil(MonotonicDeadline),
     Unlimited,
 }
@@ -78,6 +81,7 @@ impl StartWait {
                 StartWindow::Until(MonotonicDeadline::after(cap).ok_or_else(clock_limit)?)
             }
             Self::Until(cutoff) => StartWindow::Until(cutoff),
+            Self::LiveUntil(cutoff) => StartWindow::LiveUntil(cutoff),
             Self::Unlimited => StartWindow::Unlimited,
         };
         window.deadline()?;
@@ -98,7 +102,7 @@ impl StartWindow {
 
     pub(super) fn cutoff(self) -> Option<MonotonicDeadline> {
         match self {
-            Self::Until(cutoff) | Self::LaneUntil(cutoff) => Some(cutoff),
+            Self::Until(cutoff) | Self::LiveUntil(cutoff) | Self::LaneUntil(cutoff) => Some(cutoff),
             Self::No | Self::Unlimited => None,
         }
     }
@@ -106,6 +110,13 @@ impl StartWindow {
     pub(super) fn lane_cutoff(self) -> Option<MonotonicDeadline> {
         match self {
             Self::LaneUntil(cutoff) => Some(cutoff),
+            _ => None,
+        }
+    }
+
+    pub(super) fn live_cutoff(self) -> Option<MonotonicDeadline> {
+        match self {
+            Self::LiveUntil(cutoff) => Some(cutoff),
             _ => None,
         }
     }
@@ -122,7 +133,7 @@ impl StartWindow {
 
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         match self {
-            Self::Until(cutoff) | Self::LaneUntil(cutoff) => {
+            Self::Until(cutoff) | Self::LiveUntil(cutoff) | Self::LaneUntil(cutoff) => {
                 cutoff.instant().map(Some).ok_or_else(clock_limit)
             }
             Self::No | Self::Unlimited => Ok(None),
