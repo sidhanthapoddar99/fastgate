@@ -316,7 +316,7 @@ test("CTL's native handoff leaves the checkout lock for the verified pin", async
   const scratch = await mkdtemp(join(root, "logs", "native-handoff-"));
   try {
     const result = await bash(`
-      export FG_LOCK_FIXTURE="$1/checkout.lock"
+      export FG_LOCK_FIXTURE="$1/checkout.lock" GATE_NATIVE=1
       unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY
       fake_pin() {
         if [[ $2 == --help ]]; then echo --max-threads --max-memory; return; fi
@@ -342,6 +342,35 @@ test("CTL's native handoff leaves the checkout lock for the verified pin", async
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+for (const [setting, code, said] of [
+  ["unset", 125, ""],
+  ["0", 125, ""],
+  ["yes", 1, "GATE_NATIVE wants 0 or 1 (got: yes)\n"],
+] as const) {
+  test(`a capable active pin keeps the CTL ladder when GATE_NATIVE is ${setting}`, async () => {
+    const result = await bash(`
+      unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY GATE_NATIVE
+      [[ $1 == unset ]] || export GATE_NATIVE=$1
+      source scripts/gate/_queue-native.sh
+      die() { printf '%s\\n' "$*" >&2; exit 1; }
+      touched() { echo "touched $1"; exit 9; }
+      fake_pin() { touched pin; }
+      fg_queue_open_state() { touched state; }
+      fg_queue_has_active() { touched active; }
+      fg_queue_refuse_outer_lock() { touched lock; }
+      fg_queue_admission_take() { touched admission; }
+      fg_queue_active_pin() { FG_QUEUE_BINARY=fake_pin FG_QUEUE_PROFILE_WIDTH=4 FG_QUEUE_PROFILE_MEMORY=8192; }
+      fg_queue_legacy_fence() { touched fence; }
+      rc=0
+      fg_gate_native_ladder --all || rc=$?
+      exit "$rc"
+    `, [setting]);
+    expect(result.code, result.stdout + result.stderr).toBe(code);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(said);
+  });
+}
 
 for (const [name, route, source, compatible, cache, merge, pinExit, runner] of [
   ["verified pin", "queued", "active", "1", "0", "0", 0, "pin"],
