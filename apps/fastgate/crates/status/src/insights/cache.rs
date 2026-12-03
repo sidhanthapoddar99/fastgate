@@ -288,9 +288,7 @@ fn load_project(base: &Path, folder: &str) -> io::Result<Option<Saved>> {
 fn directory(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => Ok(true),
-        Ok(_) => Err(io::Error::other(
-            "an insight path is not a directory",
-        )),
+        Ok(_) => Err(io::Error::other("an insight path is not a directory")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
