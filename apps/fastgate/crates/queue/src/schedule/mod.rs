@@ -145,6 +145,10 @@ pub enum Reason {
         dir: PathBuf,
         need: u64,
         room: u64,
+        #[serde(skip)]
+        limit: u64,
+        #[serde(skip)]
+        reserved: u64,
     },
     /// A filesystem this run writes to is below its free-space floor.
     DiskFloor {

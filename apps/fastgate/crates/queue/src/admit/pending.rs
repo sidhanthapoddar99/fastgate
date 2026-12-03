@@ -4,7 +4,7 @@ use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
 use crate::model::{self, Grant, Registration, Ticket, now_ms};
-use crate::schedule::{Reason, Verdict};
+use crate::schedule::Verdict;
 use crate::store::{Admission, TicketFile};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::{
@@ -12,13 +12,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod reclaim;
+
 pub(super) struct Pending {
     pub(super) ticket: Ticket,
     file: TicketFile,
     slice: Option<crate::scope::Slice>,
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
-    last_wait: Option<Reason>,
+    last_wait: Option<String>,
+    reclaims: reclaim::Attempts,
     last_disk_sweep: Cell<Option<Instant>>,
 }
 
@@ -175,6 +178,7 @@ impl Queue {
             disk_reader,
             started,
             last_wait: None,
+            reclaims: reclaim::Attempts::default(),
             last_disk_sweep: Cell::new(None),
         })
     }
@@ -182,13 +186,12 @@ impl Queue {
     pub(super) fn attempt(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
         self.attempt_once(pending, waiting_for).map_err(|fault| {
             if fault.code.id != code::CANCELLED.id
-                && let Some(reason) = &pending.last_wait
+                && let Some(why) = &pending.last_wait
                 && waiting_for
                     .mode()
                     .deadline()
                     .is_some_and(|end| Instant::now() >= end)
             {
-                let why = crate::view::reason_text(reason);
                 return Box::new(Diagnostic::error(
                     &code::COMMAND_NOT_RUN,
                     format!(
@@ -359,8 +362,19 @@ impl Queue {
         admission
             .release()
             .map_err(|error| internal(&error.to_string()))?;
-        if let Verdict::Waits { reason, .. } = &reason {
-            pending.last_wait = Some(reason.clone());
+        let run = &pending.ticket.run;
+        waiting_for.check(run)?;
+        let Verdict::Waits {
+            reason: cause,
+            place,
+        } = &reason
+        else {
+            return Err(internal("the waiting plan has no refusal"));
+        };
+        let (why, replan) = pending.reclaims.describe(cause);
+        pending.last_wait = Some(why.clone());
+        if replan {
+            return Ok(None);
         }
         let short = if pending.ticket.allocation_parent().is_none() {
             cache_shortfall(&reason)
@@ -373,12 +387,11 @@ impl Queue {
                 return Ok(None);
             }
         }
-        let run = &pending.ticket.run;
         waiting_for.check(run)?;
         let poll = waiting_for
             .mode()
             .poll()
-            .ok_or_else(|| would_wait(run, &reason))?;
+            .ok_or_else(|| would_wait(run, *place, &why))?;
         pending.file.touch()?;
         Ok(Some(Step::Waits(reason, poll)))
     }

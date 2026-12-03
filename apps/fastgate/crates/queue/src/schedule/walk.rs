@@ -298,6 +298,8 @@ fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, u64>) -> Result<(), Reason> {
                 dir: b.dir.clone(),
                 need,
                 room,
+                limit: m.max,
+                reserved: used,
             });
         }
     }

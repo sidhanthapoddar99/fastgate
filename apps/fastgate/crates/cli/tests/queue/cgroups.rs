@@ -1,6 +1,8 @@
 //! A caller under a cgroup limit: its run's slice is capped at the run's own grant, and a limit
 //! lowered below a waiting run's ask ends the wait.
 
+mod reclaim;
+
 use super::*;
 use crate::common::{Sample, stderr};
 use std::os::unix::fs::PermissionsExt;
@@ -24,6 +26,12 @@ impl Capped {
     }
 
     fn with_env(&self, s: &Sample, max: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut cmd = self.payload(s, max, env);
+        cmd.arg(env!("CARGO_BIN_EXE_fastgate")).args(args);
+        cmd
+    }
+
+    fn payload(&self, s: &Sample, max: &str, env: &[(&str, &str)]) -> Command {
         let mut cmd = Command::new("systemd-run");
         cmd.args([
             "--user",
@@ -46,8 +54,6 @@ impl Capped {
         .arg(format!("XDG_RUNTIME_DIR={}", s.runtime().display()))
         .arg("FASTGATE_PRIVATE_QUEUE=1")
         .args(env.iter().map(|(key, value)| format!("{key}={value}")))
-        .arg(env!("CARGO_BIN_EXE_fastgate"))
-        .args(args)
         .current_dir(s.dir.path());
         cmd
     }
