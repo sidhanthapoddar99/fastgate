@@ -76,12 +76,7 @@ impl Supervisor<'_> {
         // When the end was asked for, and whether SIGKILL has gone out.
         let mut ending: Option<(Instant, bool)> = None;
         let mut exited: Option<(Instant, MonotonicDeadline)> = None;
-        let live = self.call.live_cutoff().is_some();
-        let grace = if live {
-            fastgate_process::process::capture::GRACE
-        } else {
-            GRACE
-        };
+        let grace = self.grace();
         let pidfd = match procs::pin(self.child.id()) {
             Ok(fd) => Some(fd),
             Err(why) => {
@@ -91,66 +86,113 @@ impl Supervisor<'_> {
             }
         };
         loop {
-            if let Some((at, _)) = exited {
-                let sleep = if ending.is_none() && live {
-                    POLL.min(grace.saturating_sub(at.elapsed()))
-                } else {
-                    POLL
-                };
-                std::thread::sleep(sleep);
-            } else if self.child_exited(pidfd.as_ref()) {
-                let stamp = self.observe_exit();
-                exited = Some((stamp.instant().unwrap_or_else(Instant::now), stamp));
-                if ending.is_none()
-                    && self
-                        .call
-                        .live_cutoff()
-                        .is_some_and(|cutoff| stamp >= cutoff)
-                {
-                    self.end_now(&mut ending, Signal::KILL);
-                }
-            }
+            self.wait_for_exit(pidfd.as_ref(), &mut exited, &mut ending, grace);
             if ending.is_none() {
-                match self.why_end() {
-                    Ok(Some(signal)) => self.end_now(&mut ending, signal),
-                    Ok(None) => {}
-                    Err(why) => {
-                        self.trouble(&why);
-                        self.end_now(&mut ending, Signal::TERM);
-                    }
-                }
+                self.end_if_asked(&mut ending);
             }
-            if let Some((at, stamp)) = exited {
-                match self.others() {
-                    Ok(0) => return self.finish(stamp),
-                    Ok(n) if ending.is_none() && at.elapsed() >= grace => {
-                        self.note(&format!("left {n}"));
-                        let signal = if live { Signal::KILL } else { Signal::TERM };
-                        self.end_now(&mut ending, signal);
-                    }
-                    Ok(_) => {}
-                    Err(why) => {
-                        self.trouble(&why);
-                        if ending.is_none() {
-                            self.end_now(&mut ending, Signal::TERM);
-                        }
-                    }
-                }
+            if let Some((at, stamp)) = exited
+                && self.descendants_gone(at, &mut ending, grace)
+            {
+                return self.finish(stamp);
             }
             self.refresh_group_identity(&mut ending);
-            match ending {
-                Some((at, false)) if at.elapsed() > GRACE => {
-                    self.signal(Signal::KILL);
-                    ending = Some((at, true));
-                }
-                Some((at, true)) if at.elapsed() > GRACE * 2 => {
-                    self.trouble("the run could not be verified gone after SIGKILL");
-                    return 3;
-                }
-                Some((_, true)) if self.call.tree != Tree::Child => self.signal(Signal::KILL),
-                _ => {}
+            if let Some(code) = self.escalate(&mut ending) {
+                return code;
             }
         }
+    }
+
+    /// A live cutoff gives an on-time body the capture's own descendant grace, so the lane and
+    /// the owned scope judge the same run alike; other launches keep the queue's grace.
+    fn grace(&self) -> Duration {
+        if self.call.live_cutoff().is_some() {
+            fastgate_process::process::capture::GRACE
+        } else {
+            GRACE
+        }
+    }
+
+    /// Before the leader exits, notice its exit and stamp it, and end the run at once when the
+    /// exit came after a live cutoff. After it exits, wait one poll, shortened under a live
+    /// cutoff so the grace ends on time.
+    fn wait_for_exit(
+        &mut self,
+        pidfd: Option<&rustix::fd::OwnedFd>,
+        exited: &mut Option<(Instant, MonotonicDeadline)>,
+        ending: &mut Option<(Instant, bool)>,
+        grace: Duration,
+    ) {
+        let cutoff = self.call.live_cutoff();
+        if let Some((at, _)) = *exited {
+            let sleep = if ending.is_none() && cutoff.is_some() {
+                POLL.min(grace.saturating_sub(at.elapsed()))
+            } else {
+                POLL
+            };
+            std::thread::sleep(sleep);
+        } else if self.child_exited(pidfd) {
+            let stamp = self.observe_exit();
+            *exited = Some((stamp.instant().unwrap_or_else(Instant::now), stamp));
+            if ending.is_none() && cutoff.is_some_and(|cutoff| stamp >= cutoff) {
+                self.end_now(ending, Signal::KILL);
+            }
+        }
+    }
+
+    fn end_if_asked(&mut self, ending: &mut Option<(Instant, bool)>) {
+        match self.why_end() {
+            Ok(Some(signal)) => self.end_now(ending, signal),
+            Ok(None) => {}
+            Err(why) => {
+                self.trouble(&why);
+                self.end_now(ending, Signal::TERM);
+            }
+        }
+    }
+
+    /// After the leader exited: true once no other process is left. A descendant still there
+    /// after the grace is ended, with SIGKILL under a live cutoff and SIGTERM otherwise.
+    fn descendants_gone(
+        &mut self,
+        at: Instant,
+        ending: &mut Option<(Instant, bool)>,
+        grace: Duration,
+    ) -> bool {
+        match self.others() {
+            Ok(0) => return true,
+            Ok(n) if ending.is_none() && at.elapsed() >= grace => {
+                self.note(&format!("left {n}"));
+                let live = self.call.live_cutoff().is_some();
+                let signal = if live { Signal::KILL } else { Signal::TERM };
+                self.end_now(ending, signal);
+            }
+            Ok(_) => {}
+            Err(why) => {
+                self.trouble(&why);
+                if ending.is_none() {
+                    self.end_now(ending, Signal::TERM);
+                }
+            }
+        }
+        false
+    }
+
+    /// Once the end was asked for: SIGKILL after the grace, and exit 3 when the run still could
+    /// not be verified gone after twice the grace.
+    fn escalate(&mut self, ending: &mut Option<(Instant, bool)>) -> Option<i32> {
+        match *ending {
+            Some((at, false)) if at.elapsed() > GRACE => {
+                self.signal(Signal::KILL);
+                *ending = Some((at, true));
+            }
+            Some((at, true)) if at.elapsed() > GRACE * 2 => {
+                self.trouble("the run could not be verified gone after SIGKILL");
+                return Some(3);
+            }
+            Some((_, true)) if self.call.tree != Tree::Child => self.signal(Signal::KILL),
+            _ => {}
+        }
+        None
     }
 
     fn observe_exit(&mut self) -> MonotonicDeadline {
