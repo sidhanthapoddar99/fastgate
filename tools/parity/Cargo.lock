@@ -311,6 +311,7 @@ name = "fastgate-observe"
 version = "0.0.0"
 dependencies = [
  "fastgate-process",
+ "fastgate-tree",
  "nix",
  "rustix",
  "serde",
@@ -374,6 +375,13 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "fastgate-tree"
+version = "0.0.0"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]

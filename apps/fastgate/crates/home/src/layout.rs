@@ -130,10 +130,19 @@ pub enum CacheShare {
     Results,
     /// Path-trimmed Go build artifacts owned and keyed by Go.
     Go,
+    /// The shared pass store: what each passing run asked, its pass records found by the strong
+    /// key, refusals, quarantines, pending marks and one seal per checkout, under one generation.
+    Tree,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 4] = [Self::Lint, Self::TestCode, Self::Results, Self::Go];
+    pub const ALL: [CacheShare; 5] = [
+        Self::Lint,
+        Self::TestCode,
+        Self::Results,
+        Self::Go,
+        Self::Tree,
+    ];
 
     /// The subfolder's name inside the project's cache folder.
     pub const fn name(self) -> &'static str {
@@ -142,6 +151,7 @@ impl CacheShare {
             Self::TestCode => "testcode",
             Self::Results => "results",
             Self::Go => "go",
+            Self::Tree => "tree",
         }
     }
 
@@ -152,6 +162,7 @@ impl CacheShare {
             Self::TestCode => "fastgate-testcode",
             Self::Results => "fastgate-cache",
             Self::Go => "fastgate-run",
+            Self::Tree => "fastgate-passes",
         }
     }
 }
@@ -181,11 +192,23 @@ mod tests {
     }
 
     #[test]
-    fn every_cache_share_has_one_unique_name_and_an_owner() {
-        let mut names = BTreeSet::new();
+    fn every_cache_share_has_one_unique_name_and_its_own_owner() {
+        let (mut names, mut owners) = (BTreeSet::new(), BTreeSet::new());
         for share in CacheShare::ALL {
             assert!(names.insert(share.name()), "{} twice", share.name());
+            assert!(
+                owners.insert(share.owner()),
+                "{} owns two shares",
+                share.owner()
+            );
             assert!(share.owner().starts_with("fastgate-"));
         }
+    }
+
+    #[test]
+    fn the_pass_store_owns_the_tree_share() {
+        assert!(CacheShare::ALL.contains(&CacheShare::Tree));
+        assert_eq!(CacheShare::Tree.name(), "tree");
+        assert_eq!(CacheShare::Tree.owner(), "fastgate-passes");
     }
 }
