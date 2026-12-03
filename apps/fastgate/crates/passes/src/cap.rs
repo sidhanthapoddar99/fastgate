@@ -9,15 +9,21 @@ use crate::error::At;
 use crate::store::existing_tree;
 use fastgate_home::{Home, ProjectId};
 use std::io;
+use std::sync::atomic::Ordering;
 
 pub const PROJECT_CAP_BYTES: u64 = 512 << 20;
 pub const MAX_SEGMENTS: usize = 64;
 pub(crate) const MAX_SEGMENT_BYTES: u64 = 256 << 20;
 
 impl Store {
+    /// Refresh the legacy results inventory on an already borrowed store.
+    pub fn set_results_bytes(&self, bytes: u64) {
+        self.results_bytes.store(bytes, Ordering::Relaxed);
+    }
+
     /// Supplies the caller's latest legacy results size for subsequent publications.
-    pub fn with_results_bytes(mut self, bytes: u64) -> Self {
-        self.results_bytes = bytes;
+    pub fn with_results_bytes(self, bytes: u64) -> Self {
+        self.set_results_bytes(bytes);
         self
     }
 
@@ -65,13 +71,14 @@ impl Store {
     }
 
     fn fits(&self, replaced: u64, incoming: u64) -> fastgate_diag::Result<bool> {
-        if self.results_bytes >= PROJECT_CAP_BYTES {
+        let results_bytes = self.results_bytes.load(Ordering::Relaxed);
+        if results_bytes >= PROJECT_CAP_BYTES {
             return Ok(false);
         }
         Ok(self
             .bytes()?
             .saturating_sub(replaced)
-            .saturating_add(self.results_bytes)
+            .saturating_add(results_bytes)
             .saturating_add(incoming)
             <= PROJECT_CAP_BYTES)
     }

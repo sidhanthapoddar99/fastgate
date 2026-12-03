@@ -2,6 +2,7 @@
 
 mod fifo;
 mod shadow;
+mod tree;
 
 use crate::common;
 use crate::common::{Sample, code, git};
@@ -32,7 +33,10 @@ exit "$exit_code"
 "#;
 
 fn fixture() -> Sample {
-    let sample = Sample::new();
+    configure(Sample::new())
+}
+
+fn configure(sample: Sample) -> Sample {
     let root = sample.dir.path();
     fs::write(
         root.join("fastgate.toml"),

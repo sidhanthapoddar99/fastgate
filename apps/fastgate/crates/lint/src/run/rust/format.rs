@@ -6,7 +6,21 @@ use crate::inputs::{self, Paths, rust as configs};
 use crate::result::{Evidence, Invocation, UnitResult};
 use crate::{Mode, Unit};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RustfmtSource {
+    pub path: String,
+    pub config: Option<PathBuf>,
+    pub edition: RustfmtEdition,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RustfmtEdition {
+    Config,
+    Explicit(String),
+    Manifest(PathBuf),
+}
 
 pub(in super::super) fn run(
     unit: &Unit,
@@ -29,17 +43,13 @@ pub(in super::super) fn run(
     }
     let mut groups = BTreeMap::<Option<String>, Vec<String>>::new();
     let mut workspaces = Vec::new();
-    let scope = config_scope(unit, ctx.root, scope)?;
-    for file in all {
-        let source = ctx.root.join(&file);
-        let (paths, effective) = configs::format_configs(ctx.root, &source)
-            .map_err(|why| invoke::unreadable(unit, &why))?;
-        let config_changed = matches!(scope, Scope::Changed(changed) if
-            paths.iter().any(|path| changed.contains(&inputs::configs::shown(ctx.root, path))));
-        if scope.allows(&file) || config_changed {
-            let edition = edition(unit, ctx, &source, effective.as_deref(), &mut workspaces)?;
-            groups.entry(edition).or_default().push(file);
-        }
+    let sources =
+        sources(unit, ctx.root, &all, scope).map_err(|why| invoke::unreadable(unit, &why))?;
+    for input in sources {
+        let input = input.map_err(|why| invoke::unreadable(unit, &why))?;
+        let source = ctx.root.join(&input.path);
+        let edition = input.edition.resolve(unit, ctx, &source, &mut workspaces)?;
+        groups.entry(edition).or_default().push(input.path);
     }
     let files: Vec<_> = groups.values().flatten().cloned().collect();
     if files.is_empty() {
@@ -53,6 +63,41 @@ pub(in super::super) fn run(
         }
     }
     Ok(Some(evidence))
+}
+
+/// Resolve the parent-side inputs that choose rustfmt's edition argument before launching it.
+pub(in super::super) fn sources<'a>(
+    unit: &'a Unit,
+    root: &'a Path,
+    paths: &'a [String],
+    scope: Scope<'a>,
+) -> Result<impl Iterator<Item = Result<RustfmtSource, String>> + 'a, String> {
+    let scope = config_scope(unit, root, scope)?;
+    Ok(paths
+        .iter()
+        .filter(|path| path.ends_with(".rs"))
+        .filter_map(move |path| selected(unit, root, path, scope).transpose()))
+}
+
+fn selected(
+    unit: &Unit,
+    root: &Path,
+    path: &str,
+    scope: Scope<'_>,
+) -> Result<Option<RustfmtSource>, String> {
+    let source = root.join(path);
+    let (watched, config) = configs::format_configs(root, &source)?;
+    let config_changed = matches!(scope, Scope::Changed(changed) if
+        watched.iter().any(|path| changed.contains(&inputs::configs::shown(root, path))));
+    if !scope.allows(path) && !config_changed {
+        return Ok(None);
+    }
+    let edition = edition_source(unit, root, &source, config.as_deref())?;
+    Ok(Some(RustfmtSource {
+        path: path.to_owned(),
+        config,
+        edition,
+    }))
 }
 
 fn observe(
@@ -87,12 +132,11 @@ fn observe(
         .map_err(|why| invoke::unreadable(unit, why))
 }
 
-fn config_scope<'a>(unit: &Unit, root: &Path, scope: Scope<'a>) -> invoke::Result<Scope<'a>> {
+fn config_scope<'a>(unit: &Unit, root: &Path, scope: Scope<'a>) -> Result<Scope<'a>, String> {
     let Scope::Changed(changes) = scope else {
         return Ok(scope);
     };
-    let configs =
-        configs::shared_configs(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
+    let configs = configs::shared_configs(unit, root)?;
     Ok(
         if configs
             .iter()
@@ -105,41 +149,52 @@ fn config_scope<'a>(unit: &Unit, root: &Path, scope: Scope<'a>) -> invoke::Resul
     )
 }
 
-fn edition(
+fn edition_source(
     unit: &Unit,
-    ctx: &Ctx<'_>,
+    root: &Path,
     source: &Path,
     effective: Option<&Path>,
-    workspaces: &mut Vec<Workspace>,
-) -> invoke::Result<Option<String>> {
+) -> Result<RustfmtEdition, String> {
     if let Some(config) = effective
-        && configs::has_edition(config).map_err(|why| invoke::unreadable(unit, &why))?
+        && configs::has_edition(config)?
     {
-        return Ok(None);
+        return Ok(RustfmtEdition::Config);
     }
     if let Some(edition) = unit
         .args
         .iter()
         .find_map(|arg| arg.strip_prefix("--edition="))
     {
-        return Ok(Some(edition.to_owned()));
+        return Ok(RustfmtEdition::Explicit(edition.to_owned()));
     }
-    let manifest = configs::manifest(ctx.root, source)
-        .map_err(|why| invoke::unreadable(unit, &why))?
-        .ok_or_else(|| {
-            invoke::unreadable(
-                unit,
-                "a Rust source has no Cargo manifest; configure its edition",
-            )
-        })?;
-    let package = package(unit, ctx, &manifest, workspaces)?;
-    Ok(Some(
-        package
-            .targets
-            .iter()
-            .find(|target| target.src_path == source)
-            .map_or_else(|| package.edition.clone(), |target| target.edition.clone()),
-    ))
+    configs::manifest(root, source)?
+        .map(RustfmtEdition::Manifest)
+        .ok_or_else(|| "a Rust source has no Cargo manifest; configure its edition".into())
+}
+
+impl RustfmtEdition {
+    fn resolve(
+        self,
+        unit: &Unit,
+        ctx: &Ctx<'_>,
+        source: &Path,
+        workspaces: &mut Vec<Workspace>,
+    ) -> invoke::Result<Option<String>> {
+        match self {
+            Self::Config => Ok(None),
+            Self::Explicit(edition) => Ok(Some(edition)),
+            Self::Manifest(manifest) => {
+                let package = package(unit, ctx, &manifest, workspaces)?;
+                Ok(Some(
+                    package
+                        .targets
+                        .iter()
+                        .find(|target| target.src_path == source)
+                        .map_or_else(|| package.edition.clone(), |target| target.edition.clone()),
+                ))
+            }
+        }
+    }
 }
 
 fn package<'a>(

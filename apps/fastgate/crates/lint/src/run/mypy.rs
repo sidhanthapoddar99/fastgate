@@ -59,7 +59,15 @@ pub(super) fn run(
     let deps =
         inputs::diagnostic_paths(&report.report.dependencies, &report.report.findings, place)
             .map_err(|why| invoke::unreadable(unit, why))?;
-    verified(unit, result, files, report, &deps)
+    let witness: Vec<_> = report
+        .report
+        .dependencies
+        .iter()
+        .map(|path| crate::finding::slashed(&crate::finding::lexical(&cwd.join(path))))
+        .collect();
+    let mut evidence = verified(unit, result, files, report, &deps)?;
+    evidence.witness(witness);
+    Ok(evidence)
 }
 
 fn bind_cache_imports(ctx: &Ctx<'_>, place: Place<'_>, files: &[String], reported: &[String]) {

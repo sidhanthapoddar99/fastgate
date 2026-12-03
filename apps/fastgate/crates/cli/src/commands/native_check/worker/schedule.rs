@@ -1,19 +1,17 @@
 //! Dispatch one checker at a time while keeping the report in selection order.
 
-use super::super::{fifo::FifoProof, shadow};
+use super::super::fifo::FifoProof;
 use fastgate_diag::Diagnostic;
 use fastgate_home::{Home, ProjectId, Store};
-use fastgate_lint::{Ctx, Job, UnitResult};
+use fastgate_lint::{Job, UnitResult};
 use std::cmp::Reverse;
 use std::time::Duration;
 
-pub(super) fn run(
+pub(in super::super) fn run(
     jobs: &[Job<'_>],
-    ctx: Ctx<'_>,
     home: &Home,
     project: &ProjectId,
-    cache: &mut super::super::cache::Cache<'_>,
-    shadow: Option<&shadow::Run>,
+    mut check: impl FnMut(&Job<'_>) -> (Option<UnitResult>, bool, FifoProof),
 ) -> (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>, FifoProof) {
     let mut warnings = Vec::new();
     let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
@@ -28,12 +26,7 @@ pub(super) fn run(
     let mut fifo = FifoProof::Clear;
     for index in order(&history) {
         let job = &jobs[index];
-        let (result, fresh, proof) = if let Some(shadow) = shadow {
-            shadow.observe(job, ctx, cache)
-        } else {
-            let (result, fresh) = cache.run(job, ctx);
-            (result, fresh, FifoProof::Unproven)
-        };
+        let (result, fresh, proof) = check(job);
         fifo = fifo.and(proof);
         if fresh
             && let Some(unit) = &result

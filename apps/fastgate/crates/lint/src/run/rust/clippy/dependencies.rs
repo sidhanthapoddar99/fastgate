@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Inputs {
     pub(super) read: Vec<String>,
     pub(super) checked: Vec<String>,
+    pub(super) witness: BTreeSet<PathBuf>,
 }
 
 pub(super) fn read(
@@ -24,6 +25,7 @@ pub(super) fn read(
 ) -> Result<Inputs, String> {
     let mut read = BTreeSet::new();
     let mut checked = BTreeSet::new();
+    let mut witness = BTreeSet::new();
     for artifact in artifacts {
         let source = root.join(&artifact.source);
         let paths = artifact_inputs(workspace, build_dir, artifact, &source)?;
@@ -37,10 +39,12 @@ pub(super) fn read(
         };
         let modules = modules::checked(root, &source, &paths, &facts);
         checked.extend(modules.iter().map(|path| slashed(path)));
+        witness.extend(paths);
     }
     Ok(Inputs {
         read: read.into_iter().collect(),
         checked: checked.into_iter().collect(),
+        witness,
     })
 }
 

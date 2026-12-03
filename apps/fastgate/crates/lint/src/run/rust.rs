@@ -6,6 +6,8 @@ mod metadata;
 
 pub(super) use clippy::run as clippy;
 pub(super) use format::run as format;
+pub(super) use format::sources as format_sources;
+pub use format::{RustfmtEdition, RustfmtSource};
 
 use super::invoke;
 use crate::{Tool, Unit};

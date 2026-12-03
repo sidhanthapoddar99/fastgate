@@ -181,7 +181,9 @@ fn checked_program(
         .map_err(|why| invoke::unreadable(unit, why))?;
     deps.extend(watch.typescript_project.iter().cloned());
     verify_dependencies(unit, ctx, dependencies)?;
-    verified(unit, result, files, report, &deps)
+    let mut evidence = verified(unit, result, files, report, &deps)?;
+    evidence.witness(after);
+    Ok(evidence)
 }
 
 fn verify_dependencies(unit: &Unit, ctx: &Ctx<'_>, receipt: FileReceipt) -> invoke::Result<()> {

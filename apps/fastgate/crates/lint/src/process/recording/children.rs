@@ -2,7 +2,8 @@
 
 use super::super::join;
 use super::{Child, Cost, Log, Record, retention};
-use fastgate_observe::QuestionLog;
+use fastgate_observe::{Act, QuestionLog};
+use std::path::PathBuf;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -66,12 +67,14 @@ impl Children {
 
     pub(super) fn record(self) -> Record {
         let mut cost = self.cost;
+        let mut initial_execs = Vec::new();
         let log = match self.evidence {
             Evidence::Collecting(part) if part.logs.is_empty() => {
                 Log::NotRecorded("no child of this part ran".into())
             }
             Evidence::Collecting(part) => {
                 let started = Instant::now();
+                initial_execs = part.logs.iter().filter_map(initial_exec).collect();
                 let log = join::logs(part.logs).map_or_else(Log::Refused, Log::Recorded);
                 let elapsed = started.elapsed();
                 cost.elapsed += elapsed;
@@ -81,6 +84,28 @@ impl Children {
             Evidence::Refused(why) => Log::Refused(why),
             Evidence::NotRecorded(why) => Log::NotRecorded(why),
         };
-        Record { log, cost }
+        Record {
+            log,
+            cost,
+            initial_execs,
+        }
     }
+}
+
+fn initial_exec(log: &QuestionLog) -> Option<PathBuf> {
+    // Binding the measured helper removes its exec from the trace. Its loader questions
+    // can still precede the first remaining exec, which belongs to the requested tool.
+    let question = if log.recorded_launches().is_some() {
+        log.questions().iter().find(|entry| entry.act == Act::Exec)
+    } else {
+        log.questions().first()
+    }?;
+    (question.act == Act::Exec && question.outcome.is_ok()).then(|| {
+        question
+            .base
+            .directory()
+            .join(&question.path)
+            .components()
+            .collect()
+    })
 }

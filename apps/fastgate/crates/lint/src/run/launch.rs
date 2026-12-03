@@ -248,7 +248,7 @@ impl Entries {
     }
 }
 
-fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
+pub(super) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
     if name.contains('/') {
         let path = cwd.join(name);
         if path
