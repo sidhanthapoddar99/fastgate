@@ -1,5 +1,8 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
+mod hits;
+pub(in crate::commands) use hits::gate_test_hits;
+
 use super::{cache, machine};
 use crate::commands::gate::{Admission, Lane};
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -73,6 +76,7 @@ pub(in crate::commands) fn gate_tests(
     mut queue: Queue,
     lease: &Lease,
     bypass: Option<&'static str>,
+    gate_samples: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
     let command = test_command(args, picked, bypass.is_none(), ctx.landing);
@@ -95,6 +99,7 @@ pub(in crate::commands) fn gate_tests(
         cache_notes: &cache_notes,
         result_reuse,
         tree_samples: None,
+        gate_samples,
         fail_fast: !ctx.landing && loaded.config.fail_fast,
         // The gate's test rung has traced a target with no declared inputs from the start.
         trace_undeclared: true,
@@ -168,6 +173,7 @@ fn work<'a>(
         rerun: "fastgate gate",
         result_reuse: false,
         tree_samples: None,
+        gate_samples: None,
         trace_undeclared: false,
         // The gate's supervisor holds the checkout for its lanes.
         checkout: None,

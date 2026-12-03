@@ -51,7 +51,11 @@ impl FifoProbe {
             if self.directories.contains(parent) {
                 break;
             }
-            unchanged(&stat(parent)?, self.not_before)?;
+            stat(parent)
+                .and_then(|found| unchanged(&found, self.not_before))
+                .map_err(|error| {
+                    io::Error::new(error.kind(), format!("{}: {error}", parent.display()))
+                })?;
         }
         self.directories
             .extend(path.ancestors().skip(1).map(Path::to_owned));

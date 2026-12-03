@@ -33,15 +33,16 @@ pub(super) fn verify(
     capture: Option<&UnitRecord>,
     receipts: Option<&FileReceipts>,
     root: &Path,
-) -> FifoProof {
+) -> (FifoProof, Option<String>) {
     let (Some(capture), Some(mut probe)) = (capture, receipts.and_then(FileReceipts::fifo_probe))
     else {
-        return FifoProof::Unproven;
+        return (FifoProof::Unproven, None);
     };
     let mut proof = FifoProof::Clear;
+    let mut why = None;
     for record in [&capture.probe, &capture.check] {
         if let Some(log) = record.log.recorded() {
-            proof = proof.and(logged(log, &mut probe, root));
+            proof = proof.and(logged(log, &mut probe, root, &mut why));
         } else if record.cost.children != 0 {
             proof = proof.and(FifoProof::Unproven);
         }
@@ -49,26 +50,36 @@ pub(super) fn verify(
             break;
         }
     }
-    proof
+    (proof, why)
 }
 
-fn logged(log: &fastgate_observe::QuestionLog, probe: &mut FifoProbe, root: &Path) -> FifoProof {
+fn logged(
+    log: &fastgate_observe::QuestionLog,
+    probe: &mut FifoProbe,
+    root: &Path,
+    why: &mut Option<String>,
+) -> FifoProof {
     let regular = log
         .questions()
         .iter()
         .chain(log.outputs())
         .filter(|question| question.act == Act::Open)
-        .map(|question| open(probe, root, question));
+        .map(|question| open(probe, root, question, why));
     let verdict = regular.fold(FifoProof::Clear, FifoProof::and);
     log.projected_openings()
         .iter()
         .filter(|question| !scope_resource(question))
         .fold(verdict, |proof, question| {
-            proof.and(open(probe, root, question))
+            proof.and(open(probe, root, question, why))
         })
 }
 
-fn open(probe: &mut FifoProbe, root: &Path, question: &Question) -> FifoProof {
+fn open(
+    probe: &mut FifoProbe,
+    root: &Path,
+    question: &Question,
+    why: &mut Option<String>,
+) -> FifoProof {
     if let Some(errno) = question.outcome.errno() {
         return if errno == "ENXIO" {
             let name = question.base.directory().join(&question.path);
@@ -95,9 +106,20 @@ fn open(probe: &mut FifoProbe, root: &Path, question: &Question) -> FifoProof {
         Some(Kernel::Path(path)) => match probe.is_fifo(root, path) {
             Ok(true) => FifoProof::Opened,
             Ok(false) => FifoProof::Clear,
-            Err(_) => FifoProof::Unproven,
+            Err(error) => {
+                why.get_or_insert_with(|| format!("{}: {error}", path.display()));
+                FifoProof::Unproven
+            }
         },
-        _ => FifoProof::Unproven,
+        _ => {
+            why.get_or_insert_with(|| {
+                format!(
+                    "{} has no verified descriptor path",
+                    question.path.display()
+                )
+            });
+            FifoProof::Unproven
+        }
     }
 }
 

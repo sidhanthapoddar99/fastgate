@@ -39,6 +39,8 @@ A JUnit command also needs its fresh report to prove zero retries before it can 
 
 Rust and Go tests run fresh with `tree = "on"` until their recorded builds can prove the link from source inputs to the exact test executable. Targets with shared preparation, parts, or a configured result-cache clock TTL also run fresh in this mode while their proofs are unavailable. CTL’s internal test-binary cache still uses the earlier store.
 
+A gate can credit all selected native units at one validation cut in its supervisor. It checks each eligible test pass from the earlier store at its own turn. The supervisor runs the built-in check in process, starts the declared hook in its own grant if present, and writes no pass records. If any selected unit or test needs work, the gate uses its usual lanes. A gate can credit declared command test targets this way when their proof needs no grant.
+
 ## How fastgate knows a pass's inputs
 
 A pass is valid only while its inputs are unchanged, so fastgate must know every input. It learns them in one of two ways.

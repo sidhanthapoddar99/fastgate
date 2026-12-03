@@ -21,7 +21,7 @@ mod disks;
 mod gate;
 mod machine;
 mod storage;
-pub(super) use gate::{gate_request, gate_tests};
+pub(super) use gate::{gate_request, gate_test_hits, gate_tests};
 pub(crate) mod ordinary_cache;
 #[cfg(test)]
 mod reuse_tests;
@@ -484,6 +484,7 @@ fn execute(
                     rerun: &rerun,
                     result_reuse: eligible && off.is_none(),
                     tree_samples: None,
+                    gate_samples: None,
                     trace_undeclared: trace,
                     // A warm comparison keeps the checkout exclusive through its fresh runs.
                     checkout: verify_warm.is_none().then_some(&hold),

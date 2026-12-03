@@ -97,6 +97,10 @@ fn call_with(
         cores: ctx.threads,
         limit: ctx.limit,
         checker_arg: checker_arg.map(|arg| arg + unit.launcher.len() + 1),
+        cargo_bookkeeping: unit.tool == crate::Tool::Clippy
+            && rust.is_some()
+            && unit.launcher.is_empty()
+            && unit.executable.is_none(),
         target: process::Target {
             unit: &unit.name,
             root: ctx.root,

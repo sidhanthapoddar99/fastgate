@@ -81,7 +81,15 @@ fn decode(
             root,
             scratch,
             private_scratch,
-        } => trace::decode_narrow(source, cwd, root, scratch, private_scratch),
+            cargo,
+        } => trace::decode_narrow(
+            source,
+            cwd,
+            root,
+            scratch,
+            private_scratch,
+            cargo.map(|proof| *proof),
+        ),
         Setup::Protected { helper, payload } => {
             trace::decode(source, cwd, scratch, Some((helper, payload)), false, None)
         }

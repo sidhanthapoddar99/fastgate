@@ -22,7 +22,7 @@ use crate::live::{Ending, Live, Spot, Step, Trail, errno_name};
 use crate::walked::{Collect, Present, Seen};
 use crate::{Certified, NO_KERNEL_NAME, Refusal};
 use changes::{Changes, Role};
-use fastgate_answer::{Kind, LastLink, Stamp};
+use fastgate_answer::{Kind, LastLink, Stamp, shared_temp_path};
 use fastgate_observe::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
 use fastgate_tree::{Ask, Label};
 use outcome::{Found, Miss};
@@ -225,11 +225,15 @@ impl Walker<'_, '_> {
         }
         self.steps(&trail)?;
         let (label, found) = self.end(&trail)?;
-        let ask = match self.access(question, &trail, found)? {
+        let mut ask = match self.access(question, &trail, found)? {
             Some(ask) => ask,
             None => outcome::ask(question, found, device.is_some())
                 .map_err(|miss| miss_of(question, &trail, found, miss))?,
         };
+        if ask == Ask::ENTER && shared_temp_path(trail.end.path()) {
+            // A terminal chdir is not merely a hop on the way to another input.
+            ask |= Ask::EXISTS;
+        }
         self.collect.ask(&label, ask)?;
         if matches!(found, Found::Object(Kind::File))
             && self.collect.roots().in_artifacts(trail.end.path())
@@ -345,6 +349,7 @@ impl Walker<'_, '_> {
                 Ok((label, Found::Object(stamp.kind())))
             }
             Ending::Missing { spot, errno } => {
+                self.keep_shared_parent(&spot.path)?;
                 let seen = match *errno {
                     Errno::NOENT => Seen::Absent,
                     errno => Seen::Denied(errno.raw_os_error()),
@@ -353,6 +358,21 @@ impl Walker<'_, '_> {
                 Ok((label, Found::Error(errno_name(*errno))))
             }
         }
+    }
+
+    fn keep_shared_parent(&mut self, missing: &Path) -> Result<(), Refusal> {
+        let Some(parent) = missing.parent().filter(|path| shared_temp_path(path)) else {
+            return Ok(());
+        };
+        let roots = self.collect.roots();
+        if !roots.above_checkout(parent) {
+            let label = roots.label(parent)?;
+            if self.collect.stamp(&label).is_some() {
+                // Replaying a failed child lookup needs this directory's whole stamp.
+                self.collect.ask(&label, Ask::EXISTS)?;
+            }
+        }
+        Ok(())
     }
 
     fn link_target(&self, spot: &Spot, stamp: Stamp) -> Result<Vec<u8>, Refusal> {

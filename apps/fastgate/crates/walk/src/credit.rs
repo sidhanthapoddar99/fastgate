@@ -4,10 +4,10 @@ use crate::live::{Ending, Live};
 
 use crate::{HostBefore, Refusal, Seen, Walked, walked::Present};
 use fastgate_answer::{
-    Coarse, HostPseudo, Kind, LastLink, Lease, LeaseProof, Memo, Moment, Refused, Stamp,
-    host_pseudo,
+    Coarse, HostPseudo, Kind, LastLink, Lease, LeaseProof, Memo, Moment, Refused, SharedTemp,
+    Stamp, host_pseudo, shared_temp_path,
 };
-use fastgate_tree::{Answer, Ask, Digest, Label, LabelId, Lane};
+use fastgate_tree::{Answer, Ask, Digest, Label, LabelId, Lane, Root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -124,6 +124,9 @@ impl Check<'_> {
             missing => return self.missing(&path, missing),
         };
         let stamp = present.stamp();
+        if ask == Ask::ENTER && label.root() == &Root::Host && shared_temp_path(&path) {
+            return self.shared_temp(&path, label, present);
+        }
         let permission_probe = ask.accesses().next().is_some();
         if permission_probe && (!self.settled(label, stamp) || !self.access(&path, ask, present)?) {
             return Ok(None);
@@ -140,6 +143,26 @@ impl Check<'_> {
             return Ok(None);
         };
         Ok(Some(crate::walked::answer::present(present, ask, content)))
+    }
+
+    fn shared_temp(
+        &mut self,
+        path: &Path,
+        label: &Label,
+        present: &Present,
+    ) -> Result<Option<Answer>, Refusal> {
+        let Some(before) = self.proof.host_before.and_then(|host| host.temp(label)) else {
+            return Ok(None);
+        };
+        if SharedTemp::read(path, Some(*present.stamp())) != Ok(before) {
+            return Ok(None);
+        }
+        self.lease_reason(LeaseProof::Unavailable)?;
+        Ok(Some(crate::walked::answer::present(
+            present,
+            Ask::ENTER,
+            None,
+        )))
     }
 
     fn host(
@@ -283,6 +306,9 @@ fn unchanged_host(
 ) -> bool {
     before == Some(walked) && reread().is_ok_and(|current| current == walked)
 }
+
+#[cfg(test)]
+mod shared_temp_tests;
 
 #[cfg(test)]
 mod tests {

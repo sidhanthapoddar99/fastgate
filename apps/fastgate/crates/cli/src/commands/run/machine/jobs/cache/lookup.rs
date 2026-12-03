@@ -52,10 +52,6 @@ impl<'a, 'run> Source<'a, 'run> {
     /// will see, filtered by `keyed_environment`, because a pass is keyed by that worker's
     /// environment and not the caller's: the launcher gives the worker its own temporary folder,
     /// and the lane's lease sets its slot list.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the gate's all-hit batch is its caller")
-    )]
     pub(in crate::commands::run) fn batch(
         work: &'a Work<'run>,
         home: &'a Home,
@@ -63,6 +59,11 @@ impl<'a, 'run> Source<'a, 'run> {
         ambient: Vec<(OsString, OsString)>,
     ) -> Self {
         Self::new(work, home, memo, Caller::Batch, ambient)
+    }
+
+    pub(in crate::commands::run) fn without_sampling(mut self) -> Self {
+        self.rate = Ok(SampleRate::from_basis_points(0).expect("zero is a valid sample rate"));
+        self
     }
 
     fn new(
@@ -93,6 +94,10 @@ pub(in crate::commands::run) struct Credit {
 }
 
 impl Credit {
+    pub(in crate::commands::run) fn single_pass(&self) -> bool {
+        self.counts.passed.get() == 1 && self.counts.skipped == 0
+    }
+
     /// The cache row a run shows for this target.
     pub(in crate::commands::run) fn note(&self) -> Note<'_> {
         let label = if self.tree.is_some() {
@@ -111,10 +116,6 @@ impl Credit {
 }
 
 /// The decision for a caller with no queue job.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the gate's all-hit batch reads it")
-)]
 pub(in crate::commands::run) enum Answer {
     /// The target is credited from its stored pass, checked in `validate`.
     Hit {
@@ -132,10 +133,6 @@ pub(in crate::commands::run) enum Answer {
 
 /// Decide one whole target for a caller with no queue job. It reads the store and the checkout,
 /// and writes nothing.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the gate's all-hit batch is its caller")
-)]
 pub(in crate::commands::run) fn answer(source: &Source<'_, '_>, target: &str) -> Answer {
     let started = Instant::now();
     match lookup(source, target, None) {
@@ -156,11 +153,7 @@ pub(in crate::commands::run) fn answer(source: &Source<'_, '_>, target: &str) ->
 }
 
 /// The one decision for a target or one of its parts.
-pub(in crate::commands::run) fn lookup(
-    source: &Source<'_, '_>,
-    target: &str,
-    part: Option<&str>,
-) -> Plan {
+pub(super) fn lookup(source: &Source<'_, '_>, target: &str, part: Option<&str>) -> Plan {
     if !source.work.result_reuse {
         return Plan::Run(Pending::default());
     }

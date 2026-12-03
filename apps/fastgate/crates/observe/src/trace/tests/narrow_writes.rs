@@ -6,6 +6,8 @@ use super::*;
 
 const REWRITE: &str = "a write to a file the run did not make, outside declared scratch";
 
+mod cargo;
+
 #[test]
 fn an_append_outside_scratch_refuses_and_an_exclusive_create_is_an_output() {
     let append = "1 openat(AT_FDCWD</p>, \"log.txt\", O_WRONLY|O_APPEND) = 3</p/log.txt>\n";

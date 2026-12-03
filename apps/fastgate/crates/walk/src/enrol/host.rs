@@ -2,14 +2,17 @@
 
 use super::rebase;
 use crate::Roots;
-use fastgate_answer::{HostPseudo, host_pseudo};
+use fastgate_answer::{HostPseudo, SharedTemp, host_pseudo, shared_temp_path};
 use fastgate_tree::{Ask, Label, Root, Shape, host_pseudo_ancestor, host_pseudo_path};
 use rustix::io::Errno;
 use std::collections::BTreeMap;
 
-/// The values and exact asks on the permitted kernel mounts at enrolment.
+/// Host answers sampled independently at enrolment.
 #[derive(Default)]
-pub struct HostBefore(BTreeMap<(Label, u16), Option<HostPseudo>>);
+pub struct HostBefore {
+    pseudo: BTreeMap<(Label, u16), Option<HostPseudo>>,
+    temp: BTreeMap<Label, Option<SharedTemp>>,
+}
 
 impl HostBefore {
     pub(super) fn read(roots: &Roots, candidates: &[&Shape]) -> Self {
@@ -26,9 +29,14 @@ impl HostBefore {
                 };
                 if host_pseudo_path(&path) || ask == Ask::ENTER && host_pseudo_ancestor(&path) {
                     before
-                        .0
+                        .pseudo
                         .entry((label, ask.bits()))
                         .or_insert_with(|| host_pseudo(&path, ask).ok().filter(published_value));
+                } else if ask == Ask::ENTER && shared_temp_path(&path) {
+                    before
+                        .temp
+                        .entry(label)
+                        .or_insert_with(|| SharedTemp::read(&path, None).ok());
                 }
             }
         }
@@ -36,7 +44,14 @@ impl HostBefore {
     }
 
     pub(crate) fn value(&self, label: &Label, ask: Ask) -> Option<HostPseudo> {
-        self.0.get(&(label.clone(), ask.bits())).copied().flatten()
+        self.pseudo
+            .get(&(label.clone(), ask.bits()))
+            .copied()
+            .flatten()
+    }
+
+    pub(crate) fn temp(&self, label: &Label) -> Option<SharedTemp> {
+        self.temp.get(label).copied().flatten()
     }
 }
 

@@ -36,7 +36,11 @@ pub(super) fn binding(
                     threads: &threads,
                     cargo_build,
                 };
-                [name.as_bytes().to_vec(), projection.value(key, value, ctx)]
+                let explicit = command.get_envs().any(|(setting, _)| setting == name);
+                [
+                    name.as_bytes().to_vec(),
+                    projection.value(key, value, ctx, explicit),
+                ]
             })
             .collect(),
     )
@@ -79,11 +83,11 @@ struct Projection<'a> {
 }
 
 impl Projection<'_> {
-    fn value(&self, name: &str, value: &OsStr, ctx: Ctx<'_>) -> Vec<u8> {
+    fn value(&self, name: &str, value: &OsStr, ctx: Ctx<'_>, explicit: bool) -> Vec<u8> {
         if self.cargo_build && matches!(name, "CARGO_TARGET_DIR" | "CARGO_BUILD_BUILD_DIR") {
             return vec![2];
         }
-        if self.queue_resource(name, value) {
+        if !explicit && self.queue_resource(name, value) {
             // Grant widths, lease IDs and a lease's scratch spelling vary across otherwise
             // equal runs. This projection applies only inside the verified native scope.
             return vec![3];
@@ -126,6 +130,27 @@ mod tests {
     use super::*;
     use fastgate_lint::{Control, Mode};
     use std::time::Duration;
+
+    #[test]
+    fn a_tool_override_equal_to_the_grant_still_binds_its_value() {
+        let inherited = [("CARGO_BUILD_JOBS".into(), "4".into())].into();
+        let ordinary = Command::new("cargo");
+        let mut explicit = Command::new("cargo");
+        explicit.env("CARGO_BUILD_JOBS", "4");
+        let ctx = Ctx {
+            root: Path::new("/checkout"),
+            project_files: &[],
+            tracked_files: &[],
+            mode: Mode::Check,
+            threads: 4,
+            limit: Duration::from_secs(1),
+            control: Control::default(),
+        };
+        assert_ne!(
+            binding(&ordinary, &inherited, ctx, true),
+            binding(&explicit, &inherited, ctx, true)
+        );
+    }
 
     #[test]
     fn explicit_tool_environment_wins_over_inherited_values() {

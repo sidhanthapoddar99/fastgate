@@ -4,7 +4,7 @@ use crate::maintenance::{
     ORDINARY, record_disable_locked, reset_generation, target_marker, with_ordinary, write_ordinary,
 };
 use crate::{Unkeyable, engine_digest, engine_digest_read_only, key::feed};
-use fastgate_home::{CacheShare, Home, ProjectId, atomic, entry_dir, regular};
+use fastgate_home::{Area, CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 use fastgate_observe::ordinary::InputStamp;
 use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -144,7 +144,41 @@ impl Results {
     /// under the home: it keeps neither the digest of fastgate's own executable nor a stat memo. A
     /// look-up then hashes again what those memos would have spared.
     pub fn open_without_writes(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
-        Self::open_with(home, project, engine_digest_read_only, false)
+        let cache = home.path(Area::Cache);
+        let project_dir = cache.join(project.folder_name());
+        let share = project_dir.join(CacheShare::Results.name());
+        let folder = share.join(ORDINARY);
+        if [&cache, &project_dir, &share, &folder]
+            .into_iter()
+            .any(|path| !std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir()))
+        {
+            return Err(unavailable(io::Error::other(
+                "the ordinary results directory is absent",
+            )));
+        }
+        let claim = format!("{project}\n");
+        let name = project_dir.join(fastgate_home::PROJECT_ID_FILE);
+        if regular::read(&name, claim.len())
+            .map_err(unavailable)?
+            .as_deref()
+            != Some(claim.as_bytes())
+        {
+            return Err(unavailable(io::Error::other(
+                "the ordinary results project claim differs",
+            )));
+        }
+        let keys = home
+            .existing_case_keys()
+            .map_err(unavailable)?
+            .ok_or_else(|| unavailable(io::Error::other("the results key is absent")))?;
+        Ok(Self {
+            folder,
+            engine: engine_digest_read_only(home).map_err(unavailable)?,
+            keys,
+            memo_writes: false,
+            #[cfg(test)]
+            clock: SystemTime::now,
+        })
     }
 
     fn open_with(

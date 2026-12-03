@@ -84,6 +84,12 @@ impl Roots {
         &self.checkout
     }
 
+    pub fn has_artifacts(&self) -> bool {
+        self.named
+            .iter()
+            .any(|(root, _)| matches!(root, Root::Artifact(_)))
+    }
+
     /// The directory of `root`, when it is one of these roots.
     pub fn place(&self, root: &Root) -> Option<&Path> {
         self.bases

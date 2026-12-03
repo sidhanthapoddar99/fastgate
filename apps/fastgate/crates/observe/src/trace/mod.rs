@@ -326,6 +326,9 @@ impl Parsed {
         if sharing.threads {
             self.thread_groups.join(parent, child);
         }
+        if let Some(asked) = self.questions.as_mut() {
+            asked.cargo_inherit(parent, child);
+        }
         if self.writes.is_some() && sharing.files {
             self.shared_files.join(parent, child);
         }

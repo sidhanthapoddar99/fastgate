@@ -3,7 +3,7 @@
 use super::{Seen, Walked};
 use crate::live::{Live, Spot};
 use crate::{Certified, Refusal, Roots};
-use fastgate_answer::{HostPseudo, Moment, Stamp};
+use fastgate_answer::{HostPseudo, Moment, Stamp, same_shared_temp, shared_temp_path};
 use fastgate_tree::{Ask, Label, Lane, Root, ShapeBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
@@ -13,6 +13,7 @@ struct Observed {
     seen: Seen,
     anchor: usize,
     moved: Option<PathBuf>,
+    shared_temp_changed: bool,
 }
 
 pub(crate) struct Collect<'r> {
@@ -67,7 +68,15 @@ impl<'r> Collect<'r> {
 
     fn hold(&mut self, label: Label, spot: &Spot, seen: Seen) -> Result<Label, Refusal> {
         if let Some(held) = self.seen.get_mut(&label) {
-            if combine(&mut held.seen, seen).is_none() {
+            if label.root() == &Root::Host
+                && shared_temp_path(&spot.path)
+                && let (Seen::Present(first), Seen::Present(next)) = (&held.seen, &seen)
+                && first.stamp() != next.stamp()
+                && same_shared_temp(first.stamp(), next.stamp())
+            {
+                // The final union of questions decides whether this partial stamp is enough.
+                held.shared_temp_changed = true;
+            } else if combine(&mut held.seen, seen).is_none() {
                 held.moved = Some(spot.path.clone());
             }
         } else {
@@ -80,6 +89,7 @@ impl<'r> Collect<'r> {
                     seen,
                     anchor: spot.anchor,
                     moved: None,
+                    shared_temp_changed: false,
                 },
             );
         }
@@ -167,6 +177,10 @@ impl<'r> Collect<'r> {
                     label: label.to_string(),
                 })?;
             if let Some(path) = observed.moved {
+                return Err(Refusal::Moved { path });
+            }
+            if observed.shared_temp_changed && shape.ask(id) != Ask::ENTER {
+                let path = Path::new("/").join(std::ffi::OsStr::from_bytes(&label.path()));
                 return Err(Refusal::Moved { path });
             }
             if let Some(reason) = live.reason(observed.anchor) {

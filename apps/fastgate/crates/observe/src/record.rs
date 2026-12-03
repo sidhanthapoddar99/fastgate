@@ -235,6 +235,7 @@ impl Recorder {
                     root: root.clone(),
                     scratch: self.scratch.clone(),
                     private_scratch,
+                    cargo: None,
                 })
                 .ok_or_else(|| {
                     Unkeyable::UnsupportedOperation("a narrow trace without a closed launch".into())

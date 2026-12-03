@@ -1,0 +1,75 @@
+//! Credit both native rungs at the same validation cut.
+
+use super::super::{outcome, pick::Pick, tree::lookup::Plan, worker::hit_report};
+use crate::frame::spec::Outcome;
+use fastgate_config::{Loaded, global::CacheTree};
+use fastgate_home::{Home, ProjectId};
+use fastgate_lint::{Control, Ctx, Mode};
+use fastgate_reuse::BatchTiming;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::time::Duration;
+
+pub(in crate::commands) fn credited_batch(
+    reference: &str,
+    loaded: &Loaded,
+    picks: [&Pick; 2],
+    home: &Home,
+    project: &ProjectId,
+    (ambient, threads): (&BTreeMap<OsString, OsString>, usize),
+) -> Option<([Outcome; 2], BatchTiming, Duration)> {
+    let no_work = picks.map(|pick| pick.no_work(loaded));
+    if loaded.cache_tree() != CacheTree::On && no_work.contains(&false) {
+        return None;
+    }
+    let jobs = std::array::from_fn::<_, 2, _>(|i| {
+        if no_work[i] {
+            Vec::new()
+        } else {
+            picks[i].jobs(loaded)
+        }
+    });
+    let groups = std::array::from_fn::<_, 2, _>(|i| {
+        let pick = picks[i];
+        (
+            pick,
+            jobs[i].as_slice(),
+            context(loaded, pick, project, threads),
+        )
+    });
+    let mut plan = Plan::for_groups(loaded, &groups, (home, project), ambient);
+    if !plan.ready() {
+        return None;
+    }
+    let outcomes = std::array::from_fn(|i| {
+        if no_work[i] {
+            outcome(false, reference, loaded, picks[i], &[], &[], &[])
+        } else {
+            hit_report(false, reference, loaded, picks[i], &jobs[i], &mut plan)
+        }
+    });
+    outcomes
+        .iter()
+        .all(|report| report.exit_code(true) == 0)
+        .then_some((outcomes, plan.timing, plan.coverage_time))
+}
+
+fn context<'a>(
+    loaded: &'a Loaded,
+    pick: &'a Pick,
+    project: &'a ProjectId,
+    threads: usize,
+) -> Ctx<'a> {
+    Ctx {
+        root: &loaded.root,
+        project_files: &pick.files,
+        tracked_files: &pick.tracked,
+        mode: Mode::Check,
+        threads,
+        limit: fastgate_config::DEFAULT_TIMEOUT,
+        control: Control {
+            project: Some(project),
+            ..Control::default()
+        },
+    }
+}

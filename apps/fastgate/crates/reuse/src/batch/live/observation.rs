@@ -3,7 +3,10 @@
 mod access;
 
 use access::AccessProof;
-use fastgate_answer::{Coarse, HostPseudo, Kind, NoLease, Refused, Root, Stamp, host_pseudo};
+use fastgate_answer::{
+    Coarse, HostPseudo, Kind, NoLease, Refused, Root, SharedTemp, Stamp, host_pseudo,
+    shared_temp_traversal,
+};
 use fastgate_tree::{
     AccessAnswers, Answer, Ask, Digest, Kind as TreeKind, Listing, Meta, Name, Object,
 };
@@ -50,6 +53,7 @@ enum Presence {
     Absent,
     Denied(Errno),
     HostPseudo(HostPseudo),
+    SharedTemp(SharedTemp),
 }
 
 impl Presence {
@@ -97,10 +101,18 @@ impl Observation {
         stat: Stat,
         sampled: Coarse,
     ) -> Result<Self, Failure> {
+        if let Some(anchor) = shared_temp_traversal(root.path(), path, ask) {
+            let stamp = stat?;
+            return Ok(Self {
+                presence: Presence::SharedTemp(SharedTemp::read(anchor, Some(stamp))?),
+                mount_strict: root.file_system().operational_reason().is_none(),
+                details: Details::default(),
+            });
+        }
         let presence = Presence::collect(stat)?;
         let mut details = match presence {
             Presence::Present(stamp) => Details::read(root, path, ask, &stamp, sampled)?,
-            Presence::Absent | Presence::Denied(_) | Presence::HostPseudo(_) => Details::default(),
+            _ => Details::default(),
         };
         if let Presence::Present(stamp) = presence {
             details.access.check(root, path, ask, &stamp);
@@ -141,6 +153,15 @@ impl Observation {
         ask: Ask,
         stat: Stat,
     ) -> Result<(), Failure> {
+        if let Presence::SharedTemp(first) = self.presence {
+            let anchor = shared_temp_traversal(root.path(), path, ask).ok_or(Failure::Moved)?;
+            let current = SharedTemp::read(anchor, Some(stat?))?;
+            return if current == first {
+                Ok(())
+            } else {
+                Err(Failure::Moved)
+            };
+        }
         if self.presence != Presence::collect(stat)? {
             return Err(Failure::Moved);
         }
@@ -162,6 +183,10 @@ impl Observation {
                 Answer::denied(errno.raw_os_error()).map_err(|_| Failure::MissingDetail)
             }
             Presence::HostPseudo(found) => found.answer(ask).map_err(Failure::from),
+            Presence::SharedTemp(_) if ask == Ask::ENTER => {
+                Ok(Answer::present(Object::new(TreeKind::Directory)))
+            }
+            Presence::SharedTemp(_) => Err(Failure::MissingDetail),
         }
     }
 
@@ -170,8 +195,9 @@ impl Observation {
     }
 
     pub fn no_lease(&self, ask: Ask) -> bool {
-        wants_metadata(ask)
-            && matches!(&self.details.file, Some(Ok(file)) if file.lease_reason.is_some())
+        matches!(self.presence, Presence::SharedTemp(_))
+            || wants_metadata(ask)
+                && matches!(&self.details.file, Some(Ok(file)) if file.lease_reason.is_some())
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::common::Tree;
-use fastgate_answer::{Kind, STAMP_LEN, Stamp};
+use fastgate_answer::{Kind, STAMP_LEN, SharedTemp, Stamp, same_shared_temp};
 use std::{
     fs::{self, OpenOptions, Permissions},
     io::Write,
@@ -109,4 +109,34 @@ fn a_root_on_a_qualified_file_system_has_no_operational_reason() {
         let reason = file_system.operational_reason().expect("a reason");
         assert!(reason.contains(name), "{reason}");
     }
+}
+
+#[test]
+fn shared_temp_identity_allows_entry_churn_but_binds_the_directory() {
+    let tree = Tree::new();
+    tree.mkdir("anchor");
+    fs::set_permissions(tree.path("anchor"), Permissions::from_mode(0o755)).unwrap();
+    let stamp = |path| tree.root.stat(Path::new(path)).unwrap();
+    let first = stamp("anchor");
+    tree.mkdir("anchor/unrelated");
+    let churned = stamp("anchor");
+    assert_ne!(first, churned);
+    assert!(same_shared_temp(&first, &churned));
+
+    tree.mkdir("replacement");
+    tree.link("alias", "anchor");
+    assert!(!same_shared_temp(&first, &stamp("replacement")));
+    assert!(!same_shared_temp(&first, &stamp("alias")));
+    fs::set_permissions(tree.path("anchor"), Permissions::from_mode(0o700)).unwrap();
+    assert!(!same_shared_temp(&first, &stamp("anchor")));
+}
+
+#[test]
+fn an_arbitrary_tempdir_alias_cannot_be_a_shared_anchor() {
+    let tree = Tree::new();
+    tree.link("alias", "/tmp");
+    assert_eq!(
+        SharedTemp::read(&tree.path("alias"), None),
+        Err(fastgate_answer::Refused::NotALabel)
+    );
 }
