@@ -7,10 +7,13 @@ use rustix::fs::{self, AtFlags, StatxFlags};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     ffi::OsString,
     io,
     path::{Path, PathBuf},
 };
+
+mod unverified;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct ExcludedMounts {
@@ -145,6 +148,7 @@ impl ExcludedMounts {
             local_paths,
             hide_tmp,
             scaffold,
+            masked: unverified::mounts(hide_tmp)?,
             ..ToolView::default()
         };
         self.add_siblings(Path::new("/"), argv, &mut view)?;
@@ -162,7 +166,7 @@ impl ExcludedMounts {
         for entry in std::fs::read_dir(parent)? {
             let entry = entry?;
             let path = entry.path();
-            if matches!(entry.file_name().as_encoded_bytes(), b".env" | b".cswap") {
+            if private_entry(&entry.file_name()) || view.masked.contains(&path) {
                 continue;
             }
             if self.mounts.iter().any(|root| root.path == path)
@@ -173,6 +177,7 @@ impl ExcludedMounts {
             }
             if self.mounts.iter().any(|root| root.path.starts_with(&path))
                 || view.scaffold.iter().any(|dir| dir.starts_with(&path))
+                || view.masked.iter().any(|mask| mask.starts_with(&path))
             {
                 let ancestor = pinned(&path)?;
                 if fs::FileType::from_raw_mode(fs::fstat(&ancestor)?.st_mode)
@@ -309,6 +314,7 @@ struct ToolView {
     local_paths: Vec<PathBuf>,
     hide_tmp: bool,
     scaffold: BTreeSet<PathBuf>,
+    masked: BTreeSet<PathBuf>,
 }
 
 impl ToolView {
@@ -331,6 +337,12 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
+fn private_entry(name: &OsStr) -> bool {
+    matches!(name.as_encoded_bytes(), b".env" | b".cswap")
+}
+
+#[cfg(test)]
+mod inaccessible;
 #[cfg(test)]
 mod tests {
     use super::*;
