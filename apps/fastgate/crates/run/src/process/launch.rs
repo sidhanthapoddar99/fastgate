@@ -327,6 +327,7 @@ impl Launcher {
             scope::start_explicit_prefix(slice.as_deref(), &marker, &names)
         } else if trace.is_some() || sealed.is_some() {
             scope::start_recorded_prefix(slice.as_deref(), &marker, &names, self.isolated)
+                .map(|closed| closed.argv)
         } else if self.isolated {
             scope::start_isolated_prefix(slice.as_deref(), &marker, &names)
         } else {

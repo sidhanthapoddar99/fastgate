@@ -442,5 +442,9 @@ fn tty_probes_and_eventfd_notifications_leave_no_filesystem_mutation() {
     );
 }
 
+mod narrow;
+mod narrow_places;
+mod narrow_refusals;
+mod narrow_writes;
 mod ordinary_descriptors;
 mod write_proof;

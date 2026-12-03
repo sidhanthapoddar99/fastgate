@@ -1,5 +1,6 @@
 //! A trace pipe is cancellable even if someone keeps its writer open.
 
+use super::mode::Setup;
 use crate::trace;
 use nix::{fcntl::OFlag, unistd::pipe2};
 use rustix::{
@@ -11,7 +12,7 @@ use std::{
     fs::File,
     io::{self, BufReader, Read, Write},
     os::fd::OwnedFd,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{Receiver, RecvTimeoutError, sync_channel},
     thread,
     time::Instant,
@@ -25,31 +26,25 @@ pub(super) struct TraceReader {
 
 impl TraceReader {
     pub fn start(
-        root: PathBuf,
+        cwd: PathBuf,
         scratch: Option<PathBuf>,
-        payload: Option<(PathBuf, PathBuf)>,
-        raw: Option<File>,
-        ordinary: Option<crate::ordinary::Observing>,
+        setup: Setup,
     ) -> io::Result<(OwnedFd, Self)> {
         let (rd, writer) = pipe2(OFlag::O_CLOEXEC)?;
         let (cancelled, cancel) = pipe2(OFlag::O_CLOEXEC)?;
         fcntl_setfl(&rd, OFlags::NONBLOCK)?;
-        let record_writes = raw.is_some();
+        let raw = match &setup {
+            Setup::Writes(file) => Some(RawTrace::new(file.try_clone()?)),
+            _ => None,
+        };
         let source = Pipe {
             data: File::from(rd),
             cancelled,
-            raw: raw.map(RawTrace::new),
+            raw,
         };
         let result = spawn("fastgate trace", move || {
             let mut source = BufReader::new(source);
-            let parsed = trace::decode(
-                &mut source,
-                &root,
-                scratch,
-                payload,
-                record_writes,
-                ordinary,
-            );
+            let parsed = decode(&mut source, &cwd, scratch, setup);
             if let Some(error) = source.into_inner().raw.and_then(|raw| raw.error) {
                 return Err(io::Error::other(format!(
                     "raw write trace could not be retained: {error}"
@@ -68,6 +63,26 @@ impl TraceReader {
 
     pub fn finish(self, until: Instant) -> io::Result<trace::Parsed> {
         wait(&self.result, until)?
+    }
+}
+
+fn decode(
+    source: &mut BufReader<Pipe>,
+    cwd: &Path,
+    scratch: Option<PathBuf>,
+    setup: Setup,
+) -> trace::Parsed {
+    match setup {
+        Setup::Audit => trace::decode(source, cwd, scratch, None, false, None),
+        Setup::Ordinary(observing) => {
+            trace::decode(source, cwd, scratch, None, false, Some(observing))
+        }
+        Setup::Narrow { root, scratch } => trace::decode_narrow(source, cwd, root, scratch),
+        Setup::Protected { helper, payload } => {
+            trace::decode(source, cwd, scratch, Some((helper, payload)), false, None)
+        }
+        // The reader keeps its own handle on the raw file.
+        Setup::Writes(_) => trace::decode(source, cwd, scratch, None, true, None),
     }
 }
 

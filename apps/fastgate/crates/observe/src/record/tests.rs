@@ -30,7 +30,7 @@ fn tracer_preflight_respects_the_remaining_producer_budget() {
 
 #[test]
 fn a_retained_writer_cannot_hold_the_trace_open() {
-    let trace = Trace::start("/fixture".into(), None, None, None, None).unwrap();
+    let trace = Trace::start("/fixture".into(), None, Setup::Audit).unwrap();
     let retained = rustix::io::dup(&trace.writer).unwrap();
     let (release, hold) = mpsc::channel::<()>();
     let owner = thread::spawn(move || {
@@ -135,7 +135,7 @@ fn the_pinned_tracer_refuses_system_v_shared_memory() {
         "the recorder requires strace 7.0"
     );
     let root = std::env::current_dir().expect("fixture working directory");
-    let trace = Trace::start(root, None, None, None, None).expect("trace pipe");
+    let trace = Trace::start(root, None, Setup::Audit).expect("trace pipe");
     let prefix = trace.prefix();
     let status = Command::new(&prefix[0])
         .args(&prefix[1..])
@@ -162,3 +162,36 @@ fn the_pinned_tracer_refuses_system_v_shared_memory() {
         observed.faults
     );
 }
+
+#[test]
+fn the_audit_reading_still_refuses_a_real_fanotify_group() {
+    let root = std::env::current_dir().expect("fixture working directory");
+    let trace = Trace::start(root, None, Setup::Audit).expect("trace pipe");
+    let prefix = trace.prefix();
+    let status = Command::new(&prefix[0])
+        .args(&prefix[1..])
+        .args([
+            "/usr/bin/perl",
+            "-e",
+            r#"require "syscall.ph";
+               syscall(&SYS_fanotify_init, 0x200, 0) >= 0 or die "fanotify_init: $!";"#,
+        ])
+        .status()
+        .expect("trace the fanotify fixture");
+    assert!(status.success(), "the fanotify group must be made");
+    let observed = trace
+        .finish(Instant::now() + FIXTURE_DEADLINE)
+        .expect("trace reader");
+    assert!(observed.matches_exit(Some(0)));
+    assert!(
+        observed
+            .faults
+            .contains(&Unkeyable::UnsupportedOperation("fanotify_init".to_owned())),
+        "{:?}",
+        observed.faults
+    );
+}
+
+mod modes;
+mod narrow;
+mod narrow_deleted;

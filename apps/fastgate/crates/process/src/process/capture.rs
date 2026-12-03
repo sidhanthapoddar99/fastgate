@@ -5,7 +5,6 @@ use crate::scratch::Scratch;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -17,10 +16,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod case;
 mod case_exec;
 mod case_group;
+mod launch;
 mod pipe;
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
 pub use case_exec::dispatch_case;
 pub use case_group::CaseGroups;
+use launch::Launch;
+pub use launch::{Recorded, Recorder};
 pub use pipe::OutputPipes;
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -200,8 +202,7 @@ impl Session {
     ) -> Result<Output, Failed> {
         self.run_with_gate(
             command,
-            isolated,
-            input,
+            Launch::Inherited { isolated, input },
             limit,
             CaptureOutput::Bounded(bytes.into()),
             Gate::Standard(check),
@@ -219,8 +220,7 @@ impl Session {
     ) -> Result<Option<i32>, Failed> {
         self.run_with_gate(
             command,
-            false,
-            Vec::new(),
+            Launch::inherited(),
             limit,
             CaptureOutput::Redirected(streams),
             Gate::Standard(Some(check)),
@@ -239,8 +239,7 @@ impl Session {
     ) -> Result<Output, Failed> {
         self.run_with_gate(
             command,
-            false,
-            Vec::new(),
+            Launch::inherited(),
             limit,
             CaptureOutput::Bounded(bytes),
             Gate::Compiler(Compiler {
@@ -254,13 +253,13 @@ impl Session {
     fn run_with_gate(
         &self,
         command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
+        launch: Launch,
         limit: Duration,
         output: CaptureOutput,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, isolated, input, limit, output, gate);
+        launch.admits(&output)?;
+        let run = || self.run_owned(command, launch, limit, output, gate);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -271,8 +270,7 @@ impl Session {
     fn run_owned(
         &self,
         command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
+        launch: Launch,
         limit: Duration,
         output: CaptureOutput,
         gate: Gate<'_>,
@@ -286,7 +284,7 @@ impl Session {
         let slice = self.slice.as_ref().map(|scope| scope.target(index));
         let marker = self.scratch.path().join(format!("ready-{index}"));
         let checker_arg = gate.compiler().map(|compiler| compiler.checker_arg);
-        let mut command = wrapped(command, slice.as_ref(), &marker, isolated, checker_arg)?;
+        let mut command = launch.command(command, slice.as_ref(), &marker, checker_arg)?;
         let (bytes, redirected) = match output {
             CaptureOutput::Bounded(bytes) => (bytes, false),
             CaptureOutput::Redirected([out, err]) => {
@@ -304,7 +302,7 @@ impl Session {
                 compiler.retired(staged, Instant::now() + GRACE);
             }
         };
-        let writer = match write_input(&mut child, input, deadline) {
+        let writer = match write_input(&mut child, launch.into_input(), deadline) {
             Ok(writer) => writer,
             Err(why) => {
                 self.retire(child, slice, true)?;
@@ -595,49 +593,6 @@ pub(super) fn stop_scopes() -> bool {
         }
     }
     proved
-}
-
-fn wrapped(
-    command: &Command,
-    slice: Option<&scope::Slice>,
-    marker: &Path,
-    isolated: bool,
-    checker_arg: Option<usize>,
-) -> Result<Command, Failed> {
-    let mut kept = Vec::new();
-    let mut removed = Vec::new();
-    for (key, value) in command.get_envs() {
-        let name = key
-            .to_str()
-            .filter(|name| scope::valid_name(name))
-            .ok_or_else(|| {
-                Failed::Start("a tool environment key cannot be carried into the launcher".into())
-            })?;
-        match value {
-            Some(value) => kept.push((name, value)),
-            None => removed.push(name),
-        }
-    }
-    let names: Vec<_> = kept.iter().map(|(name, _)| *name).collect();
-    let prefix = scope::capture_prefix(slice, marker, &names, isolated, &removed, checker_arg)
-        .map_err(Failed::Start)?;
-    let mut child = Command::new(&prefix[0]);
-    child
-        .args(&prefix[1..])
-        .arg(command.get_program())
-        .args(command.get_args());
-    if let Some(cwd) = command.get_current_dir() {
-        child.current_dir(cwd);
-    }
-    for (index, (_, value)) in kept.into_iter().enumerate() {
-        child.env(format!("FASTGATE_GUARD_V_{index}"), value);
-    }
-    child
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
-    Ok(child)
 }
 
 fn write_input(

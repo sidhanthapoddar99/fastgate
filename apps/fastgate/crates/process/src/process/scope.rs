@@ -220,8 +220,11 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 /// slice with swap off.
 pub const REFUSED_EXIT: i32 = 125;
 
+mod closed;
 mod start;
-use start::{Descriptors, Environment, check_script, start_transient, wait_script};
+pub use closed::{ClosedLaunch, ClosedPrefix};
+pub(super) use start::{Descriptors, Environment};
+use start::{check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};
 
 /// The variables that carry `env`'s values through the guard's own programs to the command, under
@@ -239,7 +242,7 @@ pub fn start_prefix(
     marker: &Path,
     names: &[&str],
 ) -> Result<Vec<String>, String> {
-    start_prefix_with(slice, marker, names, false, &[])
+    start_prefix_with(slice, marker, names, false)
 }
 
 /// Starts a producer with only the explicitly carried variables exported.
@@ -248,27 +251,31 @@ pub fn start_isolated_prefix(
     marker: &Path,
     names: &[&str],
 ) -> Result<Vec<String>, String> {
-    start_prefix_with(slice, marker, names, true, &[])
+    start_prefix_with(slice, marker, names, true)
 }
 
-/// Starts a recorded or sealed producer with a checked descriptor table and empty standard input.
+/// Starts a recorded or sealed producer with a checked descriptor table and empty standard input,
+/// and gives the token a recorder needs to trust that table.
 pub fn start_recorded_prefix(
     slice: Option<&Slice>,
     marker: &Path,
     names: &[&str],
     isolated: bool,
-) -> Result<Vec<String>, String> {
-    start_with_environment(
+) -> Result<ClosedPrefix, String> {
+    let argv = startup_prefix(
         slice,
         marker,
         names,
         Environment {
             isolated,
-            removed: &[],
             descriptors: Descriptors::NullInput,
             ..Environment::default()
         },
-    )
+    )?;
+    Ok(ClosedPrefix {
+        argv,
+        launch: ClosedLaunch::issue(),
+    })
 }
 
 /// Keep the ordinary three pipes and pass only the explicit environment through the guard.
@@ -277,51 +284,34 @@ pub fn start_explicit_prefix(
     marker: &Path,
     names: &[&str],
 ) -> Result<Vec<String>, String> {
-    start_with_environment(
+    startup_prefix(
         slice,
         marker,
         names,
         Environment {
             isolated: true,
-            removed: &[],
             descriptors: Descriptors::Pipes,
             ..Environment::default()
         },
     )
 }
 
-pub(super) fn start_prefix_with(
+fn start_prefix_with(
     slice: Option<&Slice>,
     marker: &Path,
     names: &[&str],
     isolated: bool,
-    removed: &[&str],
 ) -> Result<Vec<String>, String> {
-    capture_prefix(slice, marker, names, isolated, removed, None)
+    let environment = Environment {
+        isolated,
+        ..Environment::default()
+    };
+    startup_prefix(slice, marker, names, environment)
 }
 
-pub(super) fn capture_prefix(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-    isolated: bool,
-    removed: &[&str],
-    compiler_checker_arg: Option<usize>,
-) -> Result<Vec<String>, String> {
-    start_with_environment(
-        slice,
-        marker,
-        names,
-        Environment {
-            isolated,
-            removed,
-            compiler_checker_arg,
-            ..Environment::default()
-        },
-    )
-}
-
-fn start_with_environment(
+/// The guarded startup in `slice`, or the startup shell alone without one, with the environment
+/// and descriptor policy of `environment`.
+pub(super) fn startup_prefix(
     slice: Option<&Slice>,
     marker: &Path,
     names: &[&str],

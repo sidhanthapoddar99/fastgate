@@ -1,0 +1,203 @@
+//! How a capture starts its workload: inheriting the descriptors fastgate leaves open across exec,
+//! or closed, for a recorder that must see every input the workload opens.
+
+use super::compiler::Compiler;
+use super::{ByteBudget, CaptureOutput, Failed, Gate, Output, Session, WorkCheck};
+use crate::process::scope::{self, ClosedLaunch, Descriptors};
+use std::ffi::OsStr;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// Takes the token of one closed launch and gives back the words that go before the tool, such as
+/// a tracer's own command line. An error stops the capture before anything starts.
+pub type Recorder<'r> = dyn FnMut(ClosedLaunch) -> Result<Vec<String>, String> + 'r;
+
+/// The captures of a session that start closed: `/dev/null` on stdin, fastgate's own pipes on
+/// stdout and stderr, and no other descriptor, checked through `/proc` before the workload starts.
+/// Each capture hands its own token to the recorder.
+pub struct Recorded<'s, 'r> {
+    session: &'s Session,
+    recorder: &'r mut Recorder<'r>,
+}
+
+impl Session {
+    /// Captures through this session that start closed, each behind the recorder's words.
+    pub fn recorded<'s, 'r>(&'s self, recorder: &'r mut Recorder<'r>) -> Recorded<'s, 'r> {
+        Recorded {
+            session: self,
+            recorder,
+        }
+    }
+}
+
+impl Recorded<'_, '_> {
+    /// [`Session::run_checked`], started closed. A closed workload reads no input.
+    pub fn run_checked(
+        &mut self,
+        command: &Command,
+        isolated: bool,
+        limit: Duration,
+        bytes: impl Into<ByteBudget>,
+        check: Option<WorkCheck<'_>>,
+    ) -> Result<Output, Failed> {
+        let launch = self.closed(isolated)?;
+        self.session.run_with_gate(
+            command,
+            launch,
+            limit,
+            CaptureOutput::Bounded(bytes.into()),
+            Gate::Standard(check),
+        )
+    }
+
+    /// [`Session::run_compiler`], started closed. `checker_arg` counts from the tool's program,
+    /// as there; the recorder's words before it are counted here.
+    pub fn run_compiler(
+        &mut self,
+        command: &Command,
+        limit: Duration,
+        bytes: ByteBudget,
+        check: WorkCheck<'_>,
+        cpu: &dyn super::CompilerCpu,
+        checker_arg: usize,
+    ) -> Result<Output, Failed> {
+        let launch = self.closed(false)?;
+        self.session.run_with_gate(
+            command,
+            launch,
+            limit,
+            CaptureOutput::Bounded(bytes),
+            Gate::Compiler(Compiler {
+                check,
+                cpu,
+                checker_arg,
+            }),
+        )
+    }
+
+    fn closed(&mut self, isolated: bool) -> Result<Launch, Failed> {
+        let words = (self.recorder)(ClosedLaunch::issue()).map_err(Failed::Start)?;
+        Ok(Launch::Closed { isolated, words })
+    }
+}
+
+/// One capture's start.
+pub(super) enum Launch {
+    /// The workload inherits what fastgate leaves open across exec, and reads `input` on stdin.
+    Inherited { isolated: bool, input: Vec<u8> },
+    /// The workload starts closed, after the recorder's `words`.
+    Closed { isolated: bool, words: Vec<String> },
+}
+
+impl Launch {
+    /// A plain start: inherited descriptors and no input.
+    pub(super) fn inherited() -> Self {
+        Self::Inherited {
+            isolated: false,
+            input: Vec::new(),
+        }
+    }
+
+    /// A closed launch checks that stdout and stderr are pipes, so output redirected anywhere else
+    /// is refused here with its reason, never started with inherited descriptors instead.
+    pub(super) fn admits(&self, output: &CaptureOutput) -> Result<(), Failed> {
+        match (self, output) {
+            (Self::Closed { .. }, CaptureOutput::Redirected(_)) => Err(Failed::Start(
+                "a recorded capture must start closed, with fastgate's own pipes on stdout and \
+                 stderr, so its output cannot be redirected"
+                    .into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The launcher for `command`: the startup shell, in `slice` when there is one, then this
+    /// launch's words, then the tool. The tool's variables ride past the shell under carrier names.
+    pub(super) fn command(
+        &self,
+        command: &Command,
+        slice: Option<&scope::Slice>,
+        marker: &Path,
+        checker_arg: Option<usize>,
+    ) -> Result<Command, Failed> {
+        let (kept, removed) = carried(command)?;
+        let names: Vec<_> = kept.iter().map(|(name, _)| *name).collect();
+        let environment = self.environment(&removed, checker_arg);
+        let prefix =
+            scope::startup_prefix(slice, marker, &names, environment).map_err(Failed::Start)?;
+        let mut child = Command::new(&prefix[0]);
+        child
+            .args(&prefix[1..])
+            .args(self.words())
+            .arg(command.get_program())
+            .args(command.get_args());
+        if let Some(cwd) = command.get_current_dir() {
+            child.current_dir(cwd);
+        }
+        for (index, (_, value)) in kept.into_iter().enumerate() {
+            child.env(format!("FASTGATE_GUARD_V_{index}"), value);
+        }
+        child
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        Ok(child)
+    }
+
+    /// The startup shell's settings for this launch, with `checker_arg` moved past the words.
+    fn environment<'a>(
+        &self,
+        removed: &'a [&'a str],
+        checker_arg: Option<usize>,
+    ) -> scope::Environment<'a> {
+        let (isolated, descriptors, shift) = match self {
+            Self::Inherited { isolated, .. } => (*isolated, Descriptors::Inherit, 0),
+            Self::Closed { isolated, words } => (*isolated, Descriptors::NullInput, words.len()),
+        };
+        scope::Environment {
+            isolated,
+            removed,
+            descriptors,
+            compiler_checker_arg: checker_arg.map(|index| index + shift),
+        }
+    }
+
+    fn words(&self) -> &[String] {
+        match self {
+            Self::Inherited { .. } => &[],
+            Self::Closed { words, .. } => words,
+        }
+    }
+
+    /// The bytes written to the workload's stdin. A closed workload has `/dev/null` there.
+    pub(super) fn into_input(self) -> Vec<u8> {
+        match self {
+            Self::Inherited { input, .. } => input,
+            Self::Closed { .. } => Vec::new(),
+        }
+    }
+}
+
+/// The tool's variables to set, and those to remove, by names the startup shell can carry.
+type Carried<'c> = (Vec<(&'c str, &'c OsStr)>, Vec<&'c str>);
+
+fn carried(command: &Command) -> Result<Carried<'_>, Failed> {
+    let mut kept = Vec::new();
+    let mut removed = Vec::new();
+    for (key, value) in command.get_envs() {
+        let name = key
+            .to_str()
+            .filter(|name| scope::valid_name(name))
+            .ok_or_else(|| {
+                Failed::Start("a tool environment key cannot be carried into the launcher".into())
+            })?;
+        match value {
+            Some(value) => kept.push((name, value)),
+            None => removed.push(name),
+        }
+    }
+    Ok((kept, removed))
+}
