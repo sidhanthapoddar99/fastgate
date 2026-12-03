@@ -87,6 +87,27 @@ fn seeded_cache() -> Option<PathBuf> {
     Some(cache)
 }
 
+#[test]
+fn go_failure_output_keeps_stderr_and_reports_capture_overflow() {
+    let sample = project(
+        r#"package fixture
+import ("fmt"; "os"; "strings"; "testing")
+func TestBroken(t *testing.T) {
+    fmt.Fprintln(os.Stderr, "go-stderr-only")
+    fmt.Fprintln(os.Stderr, strings.Repeat("x", 9*1024))
+    t.Fail()
+}"#,
+    );
+    let (doc, exit) = run(&sample, sample.dir.path(), &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    let text = doc["failure_output"]["cases"][0]["text"].as_str().unwrap();
+    let log = fs::read_to_string(doc["log"]["path"].as_str().unwrap()).unwrap();
+    for marker in ["go-stderr-only", "bytes dropped"] {
+        assert!(text.contains(marker), "{marker:?} missing from report");
+        assert!(log.contains(marker), "{marker:?} missing from run log");
+    }
+}
+
 fn seed_stdlib(cache: &Path, flags: &[&str]) {
     let out = Command::new("go")
         .args(["build", "-p=2"])

@@ -109,6 +109,12 @@ impl Packet {
         )
     }
 
+    pub(super) fn omit_failure_output(&mut self) -> usize {
+        let freed = crate::runview::failure_output::omit(&mut self.worker.document).min(self.bytes);
+        self.bytes -= freed;
+        freed
+    }
+
     pub(super) fn observe(&self, ctx: &Ctx<'_>) {
         if let Some(live) = ctx.live
             && live.accepts_failures()
@@ -198,7 +204,7 @@ impl Packet {
             return Ok(Outcome::supervised(Printed {
                 signal: None,
                 run_document: None,
-                stdout: emit::bounded_json(&self.worker.document, JOB_REPORT_LIMIT)
+                stdout: emit::bounded_run_json(&mut self.worker.document, JOB_REPORT_LIMIT)
                     .map_err(output_fault)?,
                 stderr: String::new(),
                 exit: self.exit,
@@ -418,7 +424,8 @@ impl<'a> Reports<'a> {
                 run_document: None,
                 exit,
                 stderr: String::new(),
-                stdout: emit::bounded_json(&doc, JOB_REPORT_LIMIT).map_err(output_fault)?,
+                stdout: emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT)
+                    .map_err(output_fault)?,
             }
         } else {
             for packet in &self.packets {
@@ -757,7 +764,8 @@ pub(super) fn not_green(
         doc["ok"] = false.into();
         doc["exit_code"] = exit.into();
         append_warnings(&mut doc, &mut printed.stderr, diags)?;
-        printed.stdout = emit::bounded_json(&doc, JOB_REPORT_LIMIT).map_err(output_fault)?;
+        printed.stdout = emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT)
+            .map_err(output_fault)?;
         printed.stderr.clear();
         return Ok(());
     }
@@ -825,6 +833,13 @@ pub(super) fn bound_failures(doc: &mut Value, packets: &[Packet]) -> Result<(), 
             .any(|p| p.worker.document["truncated"] == true);
     failures.truncate(crate::runview::failures::MAX_FAILURES);
     doc["truncated"] = json!(truncated);
+    let mut details = crate::runview::failure_output::Details::default();
+    for packet in packets {
+        details.merge(&packet.worker.document);
+    }
+    if let Some(details) = details.field() {
+        doc["failure_output"] = details;
+    }
     Ok(())
 }
 

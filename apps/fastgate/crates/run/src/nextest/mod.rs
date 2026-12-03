@@ -465,7 +465,7 @@ impl NextestRunner<'_> {
                 Report::Unreadable(d.cause.clone()),
             ),
         };
-        log_report(ctx, &stream, &report);
+        log_report(ctx, Some(&stream), &report);
         Ok(Attempt {
             ended,
             stream,
@@ -613,13 +613,13 @@ fn keep_fault(ctx: &RunCtx<'_>, prefix: &str, name: &str, text: &str) {
     }
 }
 
-fn log_report(ctx: &RunCtx<'_>, stream: &Stream, report: &Report) {
+fn log_report(ctx: &RunCtx<'_>, stream: Option<&Stream>, report: &Report) {
     let Report::Read(rows) = report else { return };
     for row in rows
         .iter()
         .filter(|r| matches!(r.reported, Reported::Failed | Reported::TimedOut))
     {
-        match stream.logged(&row.id) {
+        match stream.and_then(|stream| stream.logged(&row.id)) {
             None => ctx.launcher.note(&row.log_block()),
             Some(logged) => {
                 if let Some(more) = row.details_beyond(logged) {

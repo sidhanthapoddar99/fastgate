@@ -6,6 +6,7 @@
 
 pub mod fixture;
 pub mod interrupt;
+mod step_logs;
 
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;
@@ -26,6 +27,17 @@ pub struct Sample {
     pub dir: tempfile::TempDir,
     pub home: tempfile::TempDir,
     pub views: tempfile::TempDir,
+}
+
+impl Drop for Sample {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let text = step_logs::captured(self.home.path());
+            if !text.is_empty() {
+                eprint!("{text}");
+            }
+        }
+    }
 }
 
 impl Sample {

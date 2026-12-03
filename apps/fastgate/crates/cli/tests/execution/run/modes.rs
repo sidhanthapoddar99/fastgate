@@ -105,6 +105,26 @@ fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
 }
 
 #[test]
+fn command_failure_output_keeps_an_error_written_only_to_stderr() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fastgate.toml"),
+        "[target.t]\nrunner = 'command'\ncommand = ['sh', '-c', 'echo stderr-only >&2; exit 4']\n",
+    )
+    .expect("config");
+    let out = s.run(&["run", "t", "--agent"]);
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    let log = named_log(&out);
+    let written = std::fs::read_to_string(&log).expect("run.log");
+    assert!(written.contains("stderr-only"), "{written}");
+    let saved = report_beside(&log);
+    let full = saved["failure_output"]["cases"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(full.contains("stderr-only"), "{saved}");
+}
+
+#[test]
 fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
     let s = Sample::new();
     std::fs::write(

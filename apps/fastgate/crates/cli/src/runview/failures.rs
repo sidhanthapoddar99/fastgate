@@ -175,7 +175,11 @@ pub fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -> Optio
         log: event.log,
         run,
     };
-    Some(display.failure(event.result, CaseStatus::Failed, Some(why)))
+    let mut failure = display.failure(event.result, CaseStatus::Failed, Some(why));
+    if why == Why::Failed && event.result.message.is_none() && event.result.output.is_empty() {
+        failure.cause = vec!["the runner has yet to report the failure details".to_owned()];
+    }
+    Some(failure)
 }
 
 pub fn from_document(doc: &serde_json::Value) -> Vec<Failure> {

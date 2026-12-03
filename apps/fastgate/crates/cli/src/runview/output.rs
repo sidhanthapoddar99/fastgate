@@ -137,6 +137,9 @@ fn render(s: &Shown<'_>, cached: Option<Counts>) -> Outcome {
     for (k, v) in fields(s, total, &fails, truncated, cached) {
         o = o.field(k, v);
     }
+    if let Some(details) = super::failure_output::Details::of(&s.report.targets).field() {
+        o = o.field("failure_output", details);
+    }
     if let Some(first) = fails.first() {
         o = o.next(first.rerun.clone());
     } else {

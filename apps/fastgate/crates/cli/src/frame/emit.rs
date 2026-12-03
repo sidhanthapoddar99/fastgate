@@ -106,15 +106,7 @@ fn pack_job(
             .cloned()
             .map_or(JobTimings::None, |rows| JobTimings::Pending(Box::new(rows))),
     };
-    let stdout = match bounded_json(&packet, JOB_REPORT_LIMIT) {
-        Err(_) if matches!(packet.timings, JobTimings::Pending(_)) => {
-            packet.timings = JobTimings::None;
-            let _ = bounded_json(&packet, JOB_REPORT_LIMIT)?;
-            packet.timings = JobTimings::Omitted;
-            bounded_json(&packet, JOB_PACKET_LIMIT)?
-        }
-        result => result?,
-    };
+    let stdout = encode_job(&mut packet)?;
     Ok(Printed {
         signal: None,
         run_document: None,
@@ -122,6 +114,35 @@ fn pack_job(
         stderr: String::new(),
         exit: json.exit,
     })
+}
+
+fn encode_job(packet: &mut JobPacket) -> io::Result<String> {
+    if let Ok(encoded) = bounded_json(packet, JOB_REPORT_LIMIT) {
+        return Ok(encoded);
+    }
+    let timings_omitted = matches!(packet.timings, JobTimings::Pending(_));
+    if timings_omitted {
+        packet.timings = JobTimings::None;
+    }
+    let bounded = match bounded_json(packet, JOB_REPORT_LIMIT) {
+        Err(_) if crate::runview::failure_output::omit(&mut packet.document) > 0 => {
+            bounded_json(packet, JOB_REPORT_LIMIT)
+        }
+        result => result,
+    }?;
+    if timings_omitted {
+        packet.timings = JobTimings::Omitted;
+        return bounded_json(packet, JOB_PACKET_LIMIT);
+    }
+    Ok(bounded)
+}
+
+/// An oversized optional failure transcript must not replace a judged result with an I/O fault.
+pub fn bounded_run_json(doc: &mut Value, limit: usize) -> io::Result<String> {
+    match bounded_json(doc, limit) {
+        Err(_) if crate::runview::failure_output::omit(doc) > 0 => bounded_json(doc, limit),
+        result => result,
+    }
 }
 
 pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket, usize)> {
@@ -263,7 +284,8 @@ fn render_outcome(
     let (text, fields, next) = outcome.parts();
     let diags = outcome.all_diagnostics(json);
     if json {
-        let stdout = bounded_json(&envelope(command, exit, fields, &diags, next), limit)?;
+        let mut document = envelope(command, exit, fields, &diags, next);
+        let stdout = bounded_run_json(&mut document, limit)?;
         return Ok(Printed {
             signal: None,
             run_document: None,

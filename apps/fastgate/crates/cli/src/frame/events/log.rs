@@ -105,11 +105,10 @@ impl LogFile {
 
     /// Publish the report after the final log line so a reader sees a settled result.
     fn finish(mut self, doc: &Value) -> Result<Option<String>, String> {
-        let text = format!(
-            "{}report: {}\n",
-            report_text(doc),
-            self.place.report.display()
-        );
+        use std::fmt::Write as _;
+        let mut text = report_text(doc);
+        crate::runview::failure_output::write_log(&mut text, doc);
+        let _ = writeln!(text, "report: {}", self.place.report.display());
         self.line(&text)
             .map_err(|e| format!("{}: {e}", self.place.log.display()))?;
         let _written = fastgate_home::atomic::write_with(&self.place.report, |file| {

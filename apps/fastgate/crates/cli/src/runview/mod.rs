@@ -7,6 +7,7 @@ pub(crate) mod retained;
 pub mod cache;
 pub mod cap;
 pub mod explain;
+pub mod failure_output;
 pub mod failures;
 pub mod model;
 pub mod order;

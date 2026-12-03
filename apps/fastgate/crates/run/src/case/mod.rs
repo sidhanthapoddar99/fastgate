@@ -1,6 +1,7 @@
 //! One case's result in one shape for every runner.
 
 pub mod junit;
+pub(crate) mod output;
 
 use serde::Serialize;
 use std::fmt;
