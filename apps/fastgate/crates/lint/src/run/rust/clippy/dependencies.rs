@@ -1,5 +1,8 @@
 //! Bind Rust source coverage to the sidecars of the artifacts Cargo just reported.
 
+mod attributes;
+mod modules;
+
 use crate::finding::{lexical, slashed};
 use crate::parse::ClippyArtifact;
 use std::collections::BTreeSet;
@@ -7,49 +10,78 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+/// The local Rust files the build read, and those it compiled as modules of a crate.
+pub(super) struct Inputs {
+    pub(super) read: Vec<String>,
+    pub(super) checked: Vec<String>,
+}
+
 pub(super) fn read(
     root: &Path,
     workspace: &Path,
     build_dir: &Path,
     artifacts: &[ClippyArtifact],
-) -> Result<Vec<String>, String> {
-    let mut files = BTreeSet::new();
+) -> Result<Inputs, String> {
+    let mut read = BTreeSet::new();
+    let mut checked = BTreeSet::new();
     for artifact in artifacts {
         let source = root.join(&artifact.source);
-        let mut found = false;
-        for output in &artifact.outputs {
-            let sidecar = sidecar(build_dir, output).map_err(|why| {
-                format!(
-                    "could not resolve dep-info for `{}`: {why}",
-                    artifact.source
-                )
-            })?;
-            let Some(sidecar) = sidecar else {
-                continue;
-            };
-            let paths = fastgate_observe::rustc_dep_info_paths(&sidecar, workspace)
-                .map_err(|_| format!("could not read dep-info for `{}`", artifact.source))?;
-            let paths: BTreeSet<_> = paths.iter().map(|path| lexical(path)).collect();
-            if !paths.contains(&source) {
-                return Err(format!(
-                    "dep-info did not name its crate root `{}`",
-                    artifact.source
-                ));
-            }
-            found = true;
-            files.extend(paths.iter().filter_map(|path| {
-                let local = path.strip_prefix(root).ok()?;
-                (local.extension()? == "rs").then(|| slashed(local))
-            }));
-        }
-        if !found {
+        let paths = artifact_inputs(workspace, build_dir, artifact, &source)?;
+        read.extend(paths.iter().filter_map(|path| {
+            let local = path.strip_prefix(root).ok()?;
+            (local.extension()? == "rs").then(|| slashed(local))
+        }));
+        let facts = attributes::Facts {
+            features: &artifact.features,
+            test: artifact.test,
+        };
+        let modules = modules::checked(root, &source, &paths, &facts);
+        checked.extend(modules.iter().map(|path| slashed(path)));
+    }
+    Ok(Inputs {
+        read: read.into_iter().collect(),
+        checked: checked.into_iter().collect(),
+    })
+}
+
+/// The lexical paths in every dep-info sidecar of one artifact, which must name its crate root.
+fn artifact_inputs(
+    workspace: &Path,
+    build_dir: &Path,
+    artifact: &ClippyArtifact,
+    source: &Path,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut inputs = BTreeSet::new();
+    let mut found = false;
+    for output in &artifact.outputs {
+        let sidecar = sidecar(build_dir, output).map_err(|why| {
+            format!(
+                "could not resolve dep-info for `{}`: {why}",
+                artifact.source
+            )
+        })?;
+        let Some(sidecar) = sidecar else {
+            continue;
+        };
+        let paths = fastgate_observe::rustc_dep_info_paths(&sidecar, workspace)
+            .map_err(|_| format!("could not read dep-info for `{}`", artifact.source))?;
+        let paths: BTreeSet<_> = paths.iter().map(|path| lexical(path)).collect();
+        if !paths.contains(source) {
             return Err(format!(
-                "Cargo supplied no dep-info for `{}`",
+                "dep-info did not name its crate root `{}`",
                 artifact.source
             ));
         }
+        found = true;
+        inputs.extend(paths);
     }
-    Ok(files.into_iter().collect())
+    if !found {
+        return Err(format!(
+            "Cargo supplied no dep-info for `{}`",
+            artifact.source
+        ));
+    }
+    Ok(inputs)
 }
 
 fn sidecar(build_dir: &Path, output: &str) -> io::Result<Option<PathBuf>> {

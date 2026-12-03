@@ -78,14 +78,14 @@ pub(in super::super) fn run(
     }
     deny_warnings(&mut report.findings);
     charge(unit, ctx, &report.findings)?;
-    let files = dependencies::read(
+    let inputs = dependencies::read(
         ctx.root,
         &workspace.workspace_root,
         Path::new(&target_dir),
         &report.artifacts,
     )
     .map_err(|why| invoke::unreadable(unit, &why))?;
-    record(unit, ctx, watch, result, files, report.findings)
+    record(unit, ctx, watch, result, inputs, report.findings)
 }
 
 fn failed_build(
@@ -203,15 +203,17 @@ fn record(
     ctx: &Ctx<'_>,
     watch: &Watch,
     result: &UnitResult,
-    files: Vec<String>,
+    inputs: dependencies::Inputs,
     findings: Vec<Finding>,
 ) -> invoke::Result<Evidence> {
     let dependencies: Vec<_> = findings
         .iter()
         .filter_map(|finding| finding.file.clone())
         .collect();
-    watch.require(unit, ctx, &files)?;
+    watch.require(unit, ctx, &inputs.read)?;
     watch.require(unit, ctx, &dependencies)?;
+    // Only module files count as checked. A file read as text is an input, not checked Rust.
+    let files = inputs.checked;
     let mut evidence = Evidence::files(result.clone(), &files);
     let exit = if findings.iter().any(|finding| finding.level == Level::Error) {
         InvocationExit::Findings

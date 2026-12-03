@@ -818,6 +818,8 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
+ "tree-sitter",
+ "tree-sitter-rust",
 ]
 
 [[package]]

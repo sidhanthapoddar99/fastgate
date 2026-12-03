@@ -54,7 +54,10 @@ fn an_attributed_module_stays_covered() {
         &["src/api.rs"],
         &[("src/api.rs", "pub fn api() {}\n")],
     );
-    edit(&sample, &[("src/api.rs", "pub fn api() { /* changed */ }\n")]);
+    edit(
+        &sample,
+        &[("src/api.rs", "pub fn api() { /* changed */ }\n")],
+    );
     let doc = report(&sample, &["gate", "--changed"], 0);
     for rung in native_rungs(&doc) {
         assert_eq!(rung["status"], "passed", "{rung}");
@@ -76,7 +79,10 @@ fn a_path_module_and_its_sibling_child_stay_covered() {
         &sample,
         &[
             ("src/generated/api_impl.rs", "mod helper;\n// changed\n"),
-            ("src/generated/helper.rs", "pub fn help() { /* changed */ }\n"),
+            (
+                "src/generated/helper.rs",
+                "pub fn help() { /* changed */ }\n",
+            ),
         ],
     );
     let doc = report(&sample, &["gate", "--changed"], 0);

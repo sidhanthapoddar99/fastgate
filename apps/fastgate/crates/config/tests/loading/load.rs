@@ -632,11 +632,15 @@ fn a_typescript_project_file_is_typed_config_for_the_unit() {
 #[test]
 fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
     // That mode skips the lint rules, so the unit's count of checked files proves no lint ran.
+    let unit = |arg: &str| {
+        format!(
+            "[target.web-lint]\nrung = \"lint\"\nrunner = \"oxlint\"\npaths = [\"src/**\"]\nreads = [\"src/**\"]\nversion = \"1.95.0\"\nargs = [\"{arg}\"]\n"
+        )
+    };
+    let dir = project(&[("fastgate.toml", &unit("--max-warnings=0"))]);
+    assert!(load(Find::Upward(dir.path().into())).is_ok());
     for arg in ["--type-check-only", "--Type-Check-Only"] {
-        let text = format!(
-            "[target.web-lint]\nrung = \"lint\"\nrunner = \"oxlint\"\npaths = [\"src/**\"]\nversion = \"1.95.0\"\nargs = [\"{arg}\"]\n"
-        );
-        let errors = errors(&[("fastgate.toml", &text)]);
+        let errors = errors(&[("fastgate.toml", &unit(arg))]);
         let fault = errors
             .iter()
             .find(|d| d.code.id == "FG9008")

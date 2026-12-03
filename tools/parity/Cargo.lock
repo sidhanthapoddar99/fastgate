@@ -302,6 +302,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+ "tree-sitter",
+ "tree-sitter-rust",
 ]
 
 [[package]]

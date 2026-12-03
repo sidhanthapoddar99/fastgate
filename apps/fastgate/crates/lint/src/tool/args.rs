@@ -347,6 +347,10 @@ pub fn refused_unit_args(tool: Tool, args: &[String]) -> Option<String> {
     if let Some(reason) = refused(tool, args) {
         return Some(reason);
     }
+    let lint_off = |a: &String| a.split('=').next() == Some("--type-check-only");
+    if tool == Tool::Oxlint && args.iter().any(|a| lint_off(&a.to_ascii_lowercase())) {
+        return Some("--type-check-only skips the lint rules a lint unit must run".into());
+    }
     let mut words = args.iter().enumerate().peekable();
     while let Some((index, word)) = words.next() {
         if word == "-" || !word.starts_with('-') {

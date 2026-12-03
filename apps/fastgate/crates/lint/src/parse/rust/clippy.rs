@@ -15,6 +15,10 @@ pub(crate) struct Clippy {
 pub(crate) struct Artifact {
     pub source: String,
     pub outputs: Vec<String>,
+    /// The features Cargo enabled, each passed to rustc as `--cfg feature="..."`.
+    pub features: BTreeSet<String>,
+    /// A test build. Cargo then sets `cfg(test)`, with `--test` or, without a harness, directly.
+    pub test: bool,
 }
 
 #[derive(Deserialize)]
@@ -24,6 +28,10 @@ enum Record {
         package_id: String,
         target: Target,
         filenames: Vec<String>,
+        #[serde(default)]
+        features: BTreeSet<String>,
+        #[serde(default)]
+        profile: Profile,
     },
     CompilerMessage {
         message: Message,
@@ -32,6 +40,12 @@ enum Record {
     BuildFinished {
         success: bool,
     },
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Profile {
+    test: bool,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +90,8 @@ pub(crate) fn read(
                 package_id,
                 target,
                 filenames,
+                features,
+                profile,
             } => {
                 let source = Path::new(&target.src_path);
                 if !source.is_absolute() {
@@ -87,6 +103,8 @@ pub(crate) fn read(
                     artifacts.push(Artifact {
                         source,
                         outputs: filenames,
+                        features,
+                        test: profile.test,
                     });
                     if !target.kind.iter().any(|kind| kind == "custom-build") {
                         packages.insert(package_id);
@@ -170,7 +188,7 @@ mod tests {
         let output = concat!(
             r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/checkout/workspace/src/lib.rs"},"filenames":["/target/libexample-a.rmeta"],"fresh":true}"#,
             "\n",
-            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/checkout/workspace/src/lib.rs"},"filenames":["/target/libexample-b.rmeta"],"fresh":false}"#,
+            r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/checkout/workspace/src/lib.rs"},"filenames":["/target/libexample-b.rmeta"],"features":["serde"],"profile":{"opt_level":"0","test":true},"fresh":false}"#,
             "\n",
             r#"{"reason":"compiler-artifact","package_id":"path+file:///repo#example@0.1.0","target":{"kind":["lib"],"src_path":"/registry/dep/src/lib.rs"},"filenames":[]}"#,
             "\n",
@@ -186,6 +204,12 @@ mod tests {
         assert_eq!(report.artifacts[0].source, "workspace/src/lib.rs");
         assert_eq!(report.artifacts[0].outputs, ["/target/libexample-a.rmeta"]);
         assert_eq!(report.artifacts[1].outputs, ["/target/libexample-b.rmeta"]);
+        assert!(report.artifacts[0].features.is_empty());
+        assert_eq!(
+            report.artifacts[1].features,
+            BTreeSet::from(["serde".to_owned()])
+        );
+        assert!(!report.artifacts[0].test && report.artifacts[1].test);
         assert_eq!(report.packages, selected());
         assert!(report.findings.is_empty());
     }
