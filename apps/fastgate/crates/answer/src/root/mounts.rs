@@ -68,6 +68,11 @@ impl FileSystem {
         self.name.as_deref()
     }
 
+    /// Kernel-managed file trees require an explicit pseudo-filesystem answerer.
+    pub fn is_pseudo(&self) -> bool {
+        matches!(self.name(), Some("proc" | "sysfs" | "cgroup" | "cgroup2"))
+    }
+
     /// Why answers on this file system belong in the operational lane, or `None` when it qualifies
     /// for strict answers.
     pub fn operational_reason(&self) -> Option<&str> {

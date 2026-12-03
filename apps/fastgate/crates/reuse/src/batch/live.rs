@@ -100,7 +100,7 @@ fn with_group<T>(
 fn pin(checkout: &Checkout, roots: &Roots, class: &Class) -> Result<Root, Failure> {
     let path = roots.place(class).ok_or(Failure::Root)?;
     let root = Root::pin(path)?;
-    if root.file_system().name() == Some("proc") {
+    if root.file_system().is_pseudo() {
         return Err(Failure::Root);
     }
     if matches!(class, Class::Checkout) && !matches_checkout(checkout, &root) {
@@ -124,7 +124,7 @@ fn collect(
     sampled: Coarse,
     workers: usize,
 ) {
-    let initial = stat_pass(root, questions, workers);
+    let initial = stat_ordinary(root, questions, workers);
     let chunk = questions.len().div_ceil(workers);
     if workers == 1 || questions.len() == 1 {
         target_values(
@@ -174,6 +174,9 @@ fn observations(
         .iter()
         .zip(stamps)
         .map(|(question, &stat)| {
+            if pseudo(root, question) {
+                return Observation::read_host(&root.path().join(&question.path), question.ask);
+            }
             let collect = |root: &Root, path: &Path, stat| {
                 Observation::read(root, path, question.ask, stat, sampled)
             };
@@ -191,18 +194,51 @@ fn confirm(
     target: &mut [Result<Observation, Failure>],
     workers: usize,
 ) {
-    for (question, stat) in questions.iter().zip(stat_pass(root, questions, workers)) {
+    for (question, stat) in questions
+        .iter()
+        .zip(stat_ordinary(root, questions, workers))
+    {
         let Ok(observed) = &mut target[question.index] else {
             continue;
         };
-        let proof = match stat {
-            Err(Refused::Crossed) => mount::read(root, &question.path, |root, path, stat| {
-                observed.confirm(root, path, question.ask, stat)
-            }),
-            _ => observed.confirm(root, &question.path, question.ask, stat),
+        let proof = if pseudo(root, question) {
+            observed.confirm_host(&root.path().join(&question.path), question.ask)
+        } else {
+            match stat {
+                Err(Refused::Crossed) => mount::read(root, &question.path, |root, path, stat| {
+                    observed.confirm(root, path, question.ask, stat)
+                }),
+                _ => observed.confirm(root, &question.path, question.ask, stat),
+            }
         };
         if let Err(why) = proof {
             target[question.index] = Err(why);
         }
     }
+}
+
+fn pseudo(root: &Root, question: &Question) -> bool {
+    root.path() == Path::new("/")
+        && (question.path.starts_with("proc") || question.path.starts_with("sys"))
+}
+
+fn stat_ordinary(root: &Root, questions: &[Question], workers: usize) -> Vec<observation::Stat> {
+    if root.path() != Path::new("/") {
+        return stat_pass(root, questions, workers);
+    }
+    let ordinary: Vec<_> = questions
+        .iter()
+        .filter(|question| !pseudo(root, question))
+        .collect();
+    let mut stamps = stat_pass(root, &ordinary, workers).into_iter();
+    questions
+        .iter()
+        .map(|question| {
+            if pseudo(root, question) {
+                Err(Refused::PseudoFilesystem)
+            } else {
+                stamps.next().expect("one result per ordinary question")
+            }
+        })
+        .collect()
 }

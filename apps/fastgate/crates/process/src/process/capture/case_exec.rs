@@ -115,6 +115,10 @@ fn carried(work: &Command) -> impl Iterator<Item = (OsString, OsString)> {
 }
 
 pub fn dispatch_case() -> Option<ExitCode> {
+    super::facts::dispatch().or_else(dispatch_placed_case)
+}
+
+fn dispatch_placed_case() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     if args.next()? != EXEC {
         return None;

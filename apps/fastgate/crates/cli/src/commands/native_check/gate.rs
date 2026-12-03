@@ -43,6 +43,7 @@ pub(in crate::commands) fn borrowed(
         !no_work,
     )?;
     let paths = std::mem::take(&mut observed.cache_paths);
-    result = result.diagnostics(settle(&mut observed.finish()?, loaded, repo, &paths)?);
+    let (warnings, _) = settle(&mut observed.finish()?, loaded, repo, &paths)?;
+    result = result.diagnostics(warnings);
     Ok(result)
 }

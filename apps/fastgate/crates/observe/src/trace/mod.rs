@@ -44,6 +44,7 @@ pub(crate) struct Parsed {
     cwd: BTreeMap<u32, PathBuf>,
     shared_cwd: PeerGroups,
     shared_files: PeerGroups,
+    thread_groups: PeerGroups,
     primary_exit: Option<Option<i32>>,
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
@@ -70,6 +71,7 @@ struct Pending {
 struct Sharing {
     cwd: bool,
     files: bool,
+    threads: bool,
 }
 
 #[derive(Default)]
@@ -267,6 +269,7 @@ impl Parsed {
         self.cwd.remove(&pid);
         self.shared_cwd.retire(pid);
         self.shared_files.retire(pid);
+        self.thread_groups.retire(pid);
         if self.pending.remove(&pid).is_some() {
             self.incomplete();
         }
@@ -284,6 +287,7 @@ impl Parsed {
         Sharing {
             cwd: self.shared_cwd.peers(pid).next().is_some(),
             files: self.shared_files.peers(pid).next().is_some(),
+            threads: false,
         }
     }
 
@@ -302,6 +306,9 @@ impl Parsed {
         self.spawned.insert(child);
         if !self.exited.contains(&child) {
             self.live.insert(child);
+        }
+        if sharing.threads {
+            self.thread_groups.join(parent, child);
         }
         if self.writes.is_some() && sharing.files {
             self.shared_files.join(parent, child);

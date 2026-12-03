@@ -29,6 +29,7 @@ mod frame;
 mod keys;
 mod label;
 mod pass;
+mod pseudo;
 mod shape;
 
 pub use answer::{
@@ -41,6 +42,7 @@ pub use frame::Digest;
 pub use keys::{Facts, Gate, Recipe, Value, pass_digest};
 pub use label::{Ident, Label, MAX_NAME, Name, Root, Steps};
 pub use pass::{Check, Counts, Coverage, Lane, PassRecord, Reasons};
+pub use pseudo::{host_pseudo_ancestor, host_pseudo_path};
 pub use shape::{LabelId, NodeId, Shape, ShapeBuilder};
 
 /// The tree's format. It is folded into every shape, W, X and pass digest, so a change to how
@@ -48,7 +50,7 @@ pub use shape::{LabelId, NodeId, Shape, ShapeBuilder};
 pub const FORMAT: u32 = 1;
 
 /// The meaning of a stored pass. Raise it when key, recording or verdict rules change.
-pub const PROOF_VERSION: u32 = 1;
+pub const PROOF_VERSION: u32 = 2;
 /// The deepest path, in directories below its root.
 pub const MAX_DEPTH: usize = 64;
 /// The largest encoded node.

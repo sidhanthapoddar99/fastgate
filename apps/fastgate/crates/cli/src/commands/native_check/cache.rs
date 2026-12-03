@@ -1,7 +1,9 @@
 //! A declared typecheck receipt shares selection and fingerprinting with the other units.
 
+mod preflight;
 mod settle;
 pub(super) mod wire;
+use preflight::Launches;
 pub(super) use settle::finish;
 
 use super::{pick::Pick, probe::Observation};
@@ -119,6 +121,7 @@ pub(super) struct Cache<'a> {
     origin: String,
     kind: super::Kind,
     prepared: Result<Preparation, String>,
+    launches: Launches,
     reuse: Reuse,
     redactor: Redactor,
     pub batch: Batch,
@@ -136,12 +139,13 @@ impl<'a> Cache<'a> {
         loaded: &'a Loaded,
         observed: &'a Observation,
         repo: &'a Repo,
-        pick: &Pick,
+        (pick, jobs): (&Pick, &[Job<'_>]),
         scope: (&Home, &ProjectId),
         reuse: Reuse,
         origin: String,
     ) -> Self {
         let (home, project) = scope;
+        let (reuse, launches) = preflight::check(loaded, observed, jobs, reuse);
         let prepared = open(home, project, matches!(reuse, Reuse::Enabled))
             .map_err(str::to_owned)
             .and_then(|store| {
@@ -165,6 +169,7 @@ impl<'a> Cache<'a> {
             origin,
             kind: pick.kind,
             prepared,
+            launches,
             reuse,
             redactor: fastgate_run::session::run_redactor(&loaded.config, None),
             batch: Batch::default(),
@@ -319,12 +324,11 @@ impl<'a> Cache<'a> {
             [ENABLED, &recipe, ignore],
             prepared.environment.clone(),
         );
-        let launch = fastgate_lint::run::cache_launch(
-            job.unit,
-            ctx.root,
-            &watch.configs,
-            ctx.control.receipts,
-        )?;
+        let launch = self
+            .launches
+            .get(name)
+            .ok_or("the unit's cache launch was not verified")?
+            .clone()?;
         let paths = prepared
             .inputs
             .paths(cache_name)

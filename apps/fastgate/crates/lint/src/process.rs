@@ -8,7 +8,7 @@ mod traced;
 
 use crate::run::Control;
 use fastgate_process::process::capture::{
-    ByteBudget, CompilerCpu, MAX_OUTPUT, Output, Recorder, Session, WorkCheck,
+    ByteBudget, CompilerCpu, MAX_OUTPUT, Output, RecordedLaunchFacts, Recorder, Session, WorkCheck,
 };
 use std::path::Path;
 use std::process::Command;
@@ -89,6 +89,11 @@ struct Capture<'a> {
     checker_arg: Option<usize>,
 }
 
+struct ClosedOutput {
+    output: Result<Output, Failed>,
+    facts: Option<RecordedLaunchFacts>,
+}
+
 impl<'a> Capture<'a> {
     fn plain(&self) -> Result<Output, Failed> {
         self.plain_with_limit(self.limit)
@@ -110,18 +115,31 @@ impl<'a> Capture<'a> {
         )
     }
 
-    fn closed(&self, recorder: &mut Recorder<'_>, bytes: ByteBudget) -> Result<Output, Failed> {
+    fn closed(
+        &self,
+        recorder: &mut Recorder<'_>,
+        bytes: ByteBudget,
+        measure: bool,
+    ) -> ClosedOutput {
         let mut recorded = self.session.recorded_with_eof_pipe(recorder);
-        if let Some((check, cpu, index)) = self.compiler() {
-            return recorded.run_compiler(self.command, self.limit, bytes, check, cpu, index);
+        if measure {
+            recorded = recorded.with_launch_facts();
         }
-        recorded.run_checked(
-            self.command,
-            false,
-            self.limit,
-            bytes,
-            self.control.before_child,
-        )
+        let output = if let Some((check, cpu, index)) = self.compiler() {
+            recorded.run_compiler(self.command, self.limit, bytes, check, cpu, index)
+        } else {
+            recorded.run_checked(
+                self.command,
+                false,
+                self.limit,
+                bytes,
+                self.control.before_child,
+            )
+        };
+        ClosedOutput {
+            output,
+            facts: recorded.take_launch_facts().and_then(Result::ok),
+        }
     }
 
     /// The compiler's loan, when the child takes its width argument under one.

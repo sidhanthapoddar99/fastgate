@@ -119,6 +119,7 @@ pub(super) fn run(
                 .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
             observed.cache_records.replace(receipt.cache);
+            observed.fifo.set(receipt.fifo);
             Ok(report)
         }
     }
@@ -154,15 +155,6 @@ pub(super) fn check(
     project: &fastgate_home::ProjectId,
     reuse: cache::Reuse,
 ) -> Result<Outcome, Failure> {
-    let mut cache = cache::Cache::new(
-        loaded,
-        observed,
-        repo,
-        pick,
-        (home, project),
-        reuse,
-        lease.run().to_string(),
-    );
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
     let jobs = pick.jobs(loaded);
     let serial = pick.short_capture_batch(&jobs);
@@ -210,10 +202,20 @@ pub(super) fn check(
         .receipts
         .start_scan(&loaded.root, threads)
         .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
+    let mut cache = cache::Cache::new(
+        loaded,
+        observed,
+        repo,
+        (pick, &jobs),
+        (home, project),
+        reuse,
+        lease.run().to_string(),
+    );
     let shadow = shadow::Run::new(loaded, home, project, lease.run(), pick.kind);
-    let (results, skipped, warnings) =
+    let (results, skipped, warnings, fifo) =
         schedule::run(&jobs, ctx, home, project, &mut cache, shadow.as_ref());
     observed.cache_records.replace(cache.batch.records);
+    observed.fifo.set(fifo);
     let report = super::outcome(
         json,
         reference,

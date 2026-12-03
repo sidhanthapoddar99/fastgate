@@ -131,6 +131,28 @@ fn folded(shape: &Shape, answers: &[fastgate_tree::Answer]) {
 }
 
 #[test]
+fn a_host_setting_read_after_retirement_teaches_the_shape_without_earning_credit() {
+    let fixture = crate::walk::fixture();
+    let root = fixture.path();
+    let path = Path::new("/proc/sys/vm/overcommit_memory");
+    let start = started(root);
+    let walked = walk(
+        &[log(root, vec![read(path)])],
+        &Roots::new(root).unwrap(),
+        CERTIFIED,
+    )
+    .unwrap();
+    let credit = walked
+        .credit(proof(start, &BTreeMap::new()), &mut Memo::new(), &NoLease)
+        .unwrap();
+    let Credit::ShapeOnly { uncredited, .. } = credit else {
+        panic!("the post-retirement bytes cannot span the run");
+    };
+    let setting = Label::new(Root::Host, b"proc/sys/vm/overcommit_memory").unwrap();
+    assert!(uncredited.contains(&setting));
+}
+
+#[test]
 fn a_matching_earlier_file_stamp_gets_operational_credit_without_a_read_lease() {
     let fixture = crate::walk::fixture();
     let root = fixture.path();

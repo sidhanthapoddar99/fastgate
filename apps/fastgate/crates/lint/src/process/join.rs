@@ -22,20 +22,23 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
         }
         joined.add(&log)?;
     }
-    Ok(QuestionLog::from_parts(
-        root,
-        cwd,
-        joined.questions,
-        joined.outputs,
-        joined.groups,
-    ))
+    Ok(
+        QuestionLog::from_parts(root, cwd, joined.questions, joined.outputs, joined.groups)
+            .with_launch_evidence(
+                (!joined.launch_unverified).then_some(joined.launches),
+                joined.projected_openings,
+            ),
+    )
 }
 
 #[derive(Default)]
 struct Joined {
     questions: Vec<Question>,
     outputs: Vec<Question>,
+    projected_openings: Vec<Question>,
     groups: usize,
+    launches: Vec<[u8; 32]>,
+    launch_unverified: bool,
     pids: BTreeSet<u32>,
     /// The first order the next child's calls may take.
     offset: u64,
@@ -43,10 +46,15 @@ struct Joined {
 
 impl Joined {
     fn add(&mut self, log: &QuestionLog) -> Result<(), String> {
+        match log.recorded_launches() {
+            Some(launches) => self.launches.extend_from_slice(launches),
+            None => self.launch_unverified = true,
+        }
         let pids: BTreeSet<_> = log
             .questions()
             .iter()
             .chain(log.outputs())
+            .chain(log.projected_openings())
             .map(|question| question.pid)
             .collect();
         if let Some(pid) = pids.intersection(&self.pids).next() {
@@ -58,6 +66,7 @@ impl Joined {
         for (from, to) in [
             (log.questions(), &mut self.questions),
             (log.outputs(), &mut self.outputs),
+            (log.projected_openings(), &mut self.projected_openings),
         ] {
             for question in from {
                 let mut question = question.clone();

@@ -10,6 +10,7 @@
 
 mod changes;
 mod exec;
+mod host;
 mod listing;
 mod outcome;
 mod output;
@@ -96,12 +97,20 @@ impl Walker<'_, '_> {
     fn question(&mut self, question: &Question, role: Role) -> Result<(), Refusal> {
         let names = changes::names(question);
         check_names(&names)?;
+        let path = changes::spelled(question);
+        if fastgate_tree::host_pseudo_path(&path) {
+            return self.host(question, &path);
+        }
         if let [spelled, kernel] = names.as_slice()
             && question.act == Act::Open
             && question.outcome.is_ok()
             && spelled == kernel
             && self.changes.own(kernel, question.order, false)
         {
+            Self::refuse_fifo(
+                question,
+                &self.live.resolve(kernel, last_link(question.follow))?.end,
+            )?;
             return Ok(());
         }
         if self.set_aside(question, role, &names)? {
@@ -132,6 +141,7 @@ impl Walker<'_, '_> {
         }
         let last = last_link(question.follow);
         let trail = self.live.resolve(&changes::spelled(question), last)?;
+        Self::refuse_fifo(question, &trail.end)?;
         // A current alias, or a missing ancestor, cannot establish either where the call
         // wrote or which artifact produced its inputs.
         Ok(trail.end.path() == names[0])
@@ -140,6 +150,7 @@ impl Walker<'_, '_> {
     fn ask(&mut self, question: &Question, writes: bool) -> Result<(), Refusal> {
         let last = last_link(question.follow);
         let trail = self.live.resolve(&changes::spelled(question), last)?;
+        Self::refuse_fifo(question, &trail.end)?;
         let null_device = match &trail.end {
             Ending::Found { spot, stamp } if question.act == Act::Open => {
                 self.live.is_null_device(spot, *stamp)?
@@ -161,6 +172,21 @@ impl Walker<'_, '_> {
         }
         self.follow_up(question, &trail, &label, ask)?;
         self.verify(question, &trail)
+    }
+
+    fn refuse_fifo(question: &Question, end: &Ending) -> Result<(), Refusal> {
+        if question.act == Act::Open
+            && question.outcome.is_ok()
+            && let Ending::Found { spot, stamp } = end
+            && stamp.kind() == Kind::Fifo
+        {
+            return Err(Refusal::Unanswered {
+                order: question.order,
+                call: question.call,
+                path: spot.path.clone(),
+            });
+        }
+        Ok(())
     }
 
     /// Records every folder and link a lookup passed through.

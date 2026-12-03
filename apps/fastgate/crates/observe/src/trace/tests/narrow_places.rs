@@ -67,7 +67,6 @@ fn a_call_on_a_removed_descriptor_itself_asks_nothing_but_an_exec_of_one_refuses
         "1 getdents64(5</d/w>(deleted), 0x1 /* 0 entries */, 32768) = 0\n",
         "1 newfstatat(5</d/w>(deleted), \"\", 0x1, AT_EMPTY_PATH) = 0\n",
         "1 ftruncate(7</memfd:x>(deleted), 4) = 0\n",
-        "1 openat(AT_FDCWD</d>, \"/proc/self/fd/7\", O_RDONLY) = 8</memfd:x>(deleted)\n",
     ));
     assert!(questions.is_empty(), "{questions:#?}");
     // The kernel reads the file's first bytes for its interpreter, and a walk cannot.

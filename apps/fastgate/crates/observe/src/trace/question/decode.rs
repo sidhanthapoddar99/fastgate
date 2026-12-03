@@ -59,6 +59,17 @@ pub(in crate::trace) fn record(
 /// A call that is not a path call: `ioctl`, a call with a narrow rule, or one the other modes'
 /// rules read.
 fn other(trace: &mut Parsed, pid: u32, name: &str, args: &[&str], result: &str) -> Option<()> {
+    if matches!(name, "fstat" | "fstat64") {
+        if matches!(args.first().and_then(|arg| named(arg)),
+            Some(Kernel::Path(path)) if path.starts_with("/proc"))
+        {
+            super::launch::proc_metadata(trace, pid);
+        }
+        return Some(());
+    }
+    if super::launch::attribute_call(trace, pid, name, args, result) {
+        return Some(());
+    }
     if name == "ioctl" {
         return ioctl(trace, pid, args, result);
     }
@@ -193,6 +204,17 @@ impl Call<'_> {
 /// path the question names, or `None` inside when it asks nothing of the file tree, and `None`
 /// outside when the trace is not narrow.
 pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option<PathBuf>> {
+    if private(&question) {
+        let target = question.base.directory().join(&question.path);
+        trace.faults.insert(Unkeyable::ForbiddenPath);
+        return Some(Some(target));
+    }
+    if super::launch::writes_pseudo_target(&question) {
+        trace.faults.insert(Unkeyable::UnsupportedOperation(
+            "a write to a pseudo-file".into(),
+        ));
+        return Some(None);
+    }
     match procfs::map(trace, &mut question) {
         Mapped::Kept => {}
         Mapped::Nothing => return Some(None),

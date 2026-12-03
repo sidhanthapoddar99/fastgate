@@ -1,8 +1,9 @@
 //! A shape observation and its cost. A complete shape does not establish a reusable verdict.
 
+use super::fifo::FifoProof;
 use fastgate_lint::{Log, UnitRecord};
 use fastgate_run::process::redact::Redactor;
-use fastgate_tree::Label;
+use fastgate_tree::{Label, Recipe};
 use fastgate_walk::{Certified, Roots, Walked};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -18,6 +19,7 @@ pub(super) struct Record<'a> {
     shape_digest: Option<String>,
     label_count: Option<usize>,
     label_digests: Vec<String>,
+    launch_facts_digest: Option<String>,
     /// The unit and its completed shadow analysis, before publication.
     elapsed_ms: f64,
     /// Known observation overhead. Additional time inside traced children requires a plain baseline.
@@ -31,18 +33,20 @@ impl<'a> Record<'a> {
         captured: Option<UnitRecord>,
         started: Instant,
         fresh: bool,
+        proof: FifoProof,
         redactor: &Redactor,
     ) -> Self {
         let analysis = Instant::now();
         let finalize = captured.as_ref().map_or(Duration::ZERO, |capture| {
             capture.probe.cost.finish + capture.check.cost.finish
         });
+        let launch_facts_digest = captured.as_ref().and_then(launch_digest);
         let shape = if fresh {
             shape(root, captured)
         } else {
             Err("the existing native cache supplied the verdict".into())
         };
-        let (shape_digest, label_count, label_digests, refusal) = match shape {
+        let (shape_digest, label_count, label_digests, walk_refusal) = match shape {
             Ok(walked) => {
                 let shape = walked.shape();
                 (
@@ -57,6 +61,17 @@ impl<'a> Record<'a> {
             }
             Err(why) => (None, None, Vec::new(), Some(redactor.apply(&why))),
         };
+        let refusal = walk_refusal.or_else(|| {
+            let why = match proof {
+                FifoProof::Opened => "the native unit opened a FIFO",
+                FifoProof::Unproven => "the recorded opens could not exclude a FIFO",
+                FifoProof::Clear if launch_facts_digest.is_none() => {
+                    "the recorded launch facts could not be verified"
+                }
+                FifoProof::Clear => return None,
+            };
+            Some(why.to_owned())
+        });
         Self {
             format: 1,
             unit,
@@ -65,10 +80,26 @@ impl<'a> Record<'a> {
             shape_digest,
             label_count,
             label_digests,
+            launch_facts_digest,
             elapsed_ms: millis(started.elapsed()),
             added_ms: millis(finalize + analysis.elapsed()),
         }
     }
+}
+
+fn launch_digest(unit: &UnitRecord) -> Option<String> {
+    let mut recipe = Recipe::new();
+    unit.probe
+        .log
+        .recorded()?
+        .bind_launch_recipe(&mut recipe, "version-launches")
+        .ok()?;
+    unit.check
+        .log
+        .recorded()?
+        .bind_launch_recipe(&mut recipe, "check-launches")
+        .ok()?;
+    Some(recipe.weak().hex())
 }
 
 fn shape(root: &Path, captured: Option<UnitRecord>) -> Result<Walked, String> {

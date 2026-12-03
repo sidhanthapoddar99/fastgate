@@ -3,7 +3,7 @@
 mod access;
 
 use access::AccessProof;
-use fastgate_answer::{Coarse, Kind, NoLease, Refused, Root, Stamp};
+use fastgate_answer::{Coarse, HostPseudo, Kind, NoLease, Refused, Root, Stamp, host_pseudo};
 use fastgate_tree::{Answer, Ask, Digest, Kind as TreeKind, Listing, Meta, Name, Object};
 use rustix::io::Errno;
 use std::fmt;
@@ -47,6 +47,7 @@ enum Presence {
     Present(Stamp),
     Absent,
     Denied(Errno),
+    HostPseudo(HostPseudo),
 }
 
 impl Presence {
@@ -96,7 +97,7 @@ impl Observation {
         let presence = Presence::collect(stat)?;
         let mut details = match presence {
             Presence::Present(stamp) => Details::read(root, path, ask, &stamp, sampled)?,
-            Presence::Absent | Presence::Denied(_) => Details::default(),
+            Presence::Absent | Presence::Denied(_) | Presence::HostPseudo(_) => Details::default(),
         };
         if let Presence::Present(stamp) = presence {
             details.access.check(root, path, ask, &stamp);
@@ -107,6 +108,26 @@ impl Observation {
             mount_strict,
             details,
         })
+    }
+
+    pub fn read_host(path: &Path, ask: Ask) -> Result<Self, Failure> {
+        Ok(Self {
+            presence: Presence::HostPseudo(host_pseudo(path, ask)?),
+            mount_strict: false,
+            details: Details::default(),
+        })
+    }
+
+    pub fn confirm_host(&self, path: &Path, ask: Ask) -> Result<(), Failure> {
+        self.confirm_host_value(host_pseudo(path, ask)?)
+    }
+
+    fn confirm_host_value(&self, found: HostPseudo) -> Result<(), Failure> {
+        if self.presence == Presence::HostPseudo(found) {
+            Ok(())
+        } else {
+            Err(Failure::Moved)
+        }
     }
 
     pub fn confirm(
@@ -132,6 +153,7 @@ impl Observation {
             Presence::Denied(errno) => {
                 Answer::denied(errno.raw_os_error()).map_err(|_| Failure::MissingDetail)
             }
+            Presence::HostPseudo(found) => found.answer(ask).map_err(Failure::from),
         }
     }
 
@@ -144,6 +166,9 @@ impl Observation {
             && matches!(&self.details.file, Some(Ok(file)) if file.lease_reason.is_some())
     }
 }
+
+#[cfg(test)]
+mod pseudo_tests;
 
 impl Details {
     fn read(

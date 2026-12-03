@@ -54,7 +54,7 @@ fn fanotify_mark(trace: &mut Parsed, _: u32, name: &str, _: &[&str], _: &str) ->
 
 fn clone(trace: &mut Parsed, pid: u32, name: &str, args: &[&str], result: &str) -> Option<()> {
     let has = |flag: &str| args.iter().any(|arg| arg.contains(flag));
-    if has("CLONE_NEW") {
+    if has("CLONE_NEW") || has("CLONE_INTO_CGROUP") {
         trace.faults.insert(Unkeyable::UnsupportedOperation(format!(
             "{name} with a namespace flag"
         )));

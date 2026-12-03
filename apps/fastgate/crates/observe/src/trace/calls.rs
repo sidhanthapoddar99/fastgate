@@ -452,6 +452,7 @@ impl Call<'_> {
                 Sharing {
                     cwd: flag("CLONE_FS"),
                     files: flag("CLONE_FILES"),
+                    threads: flag("CLONE_THREAD"),
                 },
             )?;
         }

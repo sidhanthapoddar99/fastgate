@@ -1,5 +1,6 @@
 //! Declared typecheck passes through the Git selection, tools and checkout fence.
 
+mod fifo;
 mod python;
 mod resolution;
 mod shadow;

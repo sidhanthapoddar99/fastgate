@@ -2,7 +2,7 @@
 
 mod record;
 
-use super::{Kind, cache};
+use super::{Kind, cache, fifo};
 use fastgate_config::{Loaded, global::CacheTree};
 use fastgate_home::{Area, Home, ProjectId};
 use fastgate_lint::{Control, Ctx, Job, Recording, UnitResult};
@@ -45,7 +45,7 @@ impl Run {
         job: &Job<'_>,
         ctx: Ctx<'_>,
         cache: &mut cache::Cache<'_>,
-    ) -> (Option<UnitResult>, bool) {
+    ) -> (Option<UnitResult>, bool, fifo::FifoProof) {
         let started = Instant::now();
         let result = cache.run(
             job,
@@ -58,12 +58,15 @@ impl Run {
             },
         );
         let unit = &job.unit.name;
+        let capture = self.recording.take(unit);
+        let proof = fifo::verify(capture.as_ref(), ctx.control.receipts, ctx.root);
         let observation = record::Record::of(
             unit,
             ctx.root,
-            self.recording.take(unit),
+            capture,
             started,
             result.1,
+            proof,
             &self.redactor,
         );
         // A missing artifact means the observation could not be published. The native worker's
@@ -71,6 +74,6 @@ impl Run {
         if let Ok(bytes) = serde_json::to_vec(&observation) {
             let _ = fastgate_home::atomic::write(&self.dir.join(format!("{unit}.json")), &bytes);
         }
-        result
+        (result.0, result.1, proof)
     }
 }

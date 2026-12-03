@@ -16,6 +16,8 @@ mod budget;
 mod case;
 mod case_exec;
 mod case_group;
+mod facts;
+pub use facts::RecordedLaunchFacts;
 mod launch;
 mod pipe;
 pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
@@ -278,6 +280,7 @@ impl Session {
         let (mut child, staged, spawned) =
             self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
         let pid = child.id() as i32;
+        launch.measure(child.id(), deadline);
         let retired = || {
             if let (Some(compiler), Some(staged)) = (gate.compiler(), staged) {
                 compiler.retired(staged, Instant::now() + GRACE);

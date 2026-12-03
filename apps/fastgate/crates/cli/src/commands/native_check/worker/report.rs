@@ -4,6 +4,7 @@ use super::super::{
     Kind,
     cache::{Pending, wire},
     comparison,
+    fifo::FifoProof,
 };
 use super::{fault, report_fault};
 use crate::frame::{
@@ -33,6 +34,7 @@ pub(in super::super) enum Publication<'a> {
 pub(in super::super) struct Evidence {
     pub live: FileReceipt,
     pub cache: Vec<Pending>,
+    pub fifo: FifoProof,
 }
 
 #[derive(serde::Serialize)]
@@ -40,6 +42,7 @@ struct Encoded<'a> {
     live: &'a FileReceipt,
     cache: Vec<Pending<usize>>,
     stamps: Vec<&'a InputStamp>,
+    fifo: FifoProof,
 }
 
 #[derive(serde::Deserialize)]
@@ -47,6 +50,7 @@ struct Decoded {
     live: FileReceipt,
     cache: Vec<Pending<usize>>,
     stamps: Vec<InputStamp>,
+    fifo: FifoProof,
 }
 
 pub(super) fn open_provisional(
@@ -71,6 +75,7 @@ pub(super) fn open_provisional(
     let receipt = Evidence {
         live: decoded.live,
         cache: wire::decode(decoded.cache, &decoded.stamps).map_err(fault)?,
+        fifo: decoded.fifo,
     };
     Ok((
         Printed {
@@ -137,6 +142,7 @@ fn fit_evidence(evidence: &Evidence, limit: usize) -> Option<(String, bool)> {
             live: &evidence.live,
             cache,
             stamps,
+            fifo: evidence.fifo,
         };
         let mut writer = emit::Bounded::new(limit);
         if serde_json::to_writer(&mut writer, &frame).is_ok()
@@ -261,7 +267,7 @@ mod tests {
             Outcome::new(),
             Publication::Provisional(&Evidence {
                 live: observed,
-                cache: Vec::new(),
+                ..Evidence::default()
             }),
         );
         let printed = emit::result(true, "typecheck", Ok(outcome));

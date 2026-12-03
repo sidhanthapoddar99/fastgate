@@ -10,18 +10,18 @@
 //! - `exe` and `fd/<n>` lead to an open file. An open through one returns a descriptor, and the
 //!   kernel's name for it is where it led. A call that returns none cannot be placed.
 //!
-//! Reading one of these links itself, with `readlink`, `lstat` or `O_NOFOLLOW`, asks nothing of
-//! the file tree: its answer is fixed by the exec, the open or the working directory change the
-//! log already holds. Such a call is left out, as a call on a descriptor the tree made is. The
-//! rest of a traced process's `/proc` directory, such as `maps` or `cgroup`, is the process's own
-//! state and stays in the log as asked. A path in the `/proc` directory of a process outside the
-//! traced tree refuses the log.
+//! Successful readlink replies on known self aliases are covered by the launch and the calls
+//! that created those aliases. Own process counters are projected only for known operations.
+//! Other pseudo-files stay in the log for the walk to answer or refuse. Another process's proc
+//! directory is foreign, including a forked child of this run.
 //!
 //! `/dev/fd` and `/dev/stdin`, `/dev/stdout` and `/dev/stderr` are links into `/proc/self/fd`, so
 //! a path through one is placed as the same path through `/proc/self/fd`. Reading one of those
 //! links in `/dev` itself is kept as asked, because it is the same for every process.
 
-use super::{Base, Follow, Kernel, Question, cwd};
+mod own;
+
+use super::{Act, Base, Follow, Kernel, Question, cwd};
 use crate::trace::Parsed;
 use std::path::{Component, Path, PathBuf};
 
@@ -35,22 +35,33 @@ pub(super) enum Mapped {
     Refused(&'static str),
 }
 
-const FOREIGN: &str = "a path in the /proc directory of a process outside the traced tree";
+const FOREIGN: &str = "a path in the /proc directory of another process";
 const UNPLACED: &str = "a /proc link the log cannot place";
 
 pub(super) fn map(trace: &mut Parsed, question: &mut Question) -> Mapped {
     let named = question.base.directory().join(&question.path);
     let named = through_dev(&named, question.follow).unwrap_or(named);
     let parts: Vec<Component<'_>> = named.components().collect();
-    let [Component::RootDir, Component::Normal(proc), rest @ ..] = parts.as_slice() else {
+    let [Component::RootDir, Component::Normal(mount), rest @ ..] = parts.as_slice() else {
         return Mapped::Kept;
     };
-    if *proc != "proc" {
+    if *mount != "proc" && *mount != "sys" {
         return Mapped::Kept;
     }
+    if !super::plain(&named) {
+        return Mapped::Refused(UNPLACED);
+    }
+    if *mount == "sys" {
+        return own::host_access(question);
+    }
     match owner(trace, question.pid, rest) {
-        Owner::Process(pid, tail) => entry(trace, question, pid, tail),
-        Owner::Other => Mapped::Kept,
+        Owner::Process(pid, tail) => {
+            if alias(tail) {
+                return entry(trace, question, pid, tail);
+            }
+            own::process_access(trace, question, tail)
+        }
+        Owner::Other => own::host_access(question),
         Owner::Foreign => Mapped::Refused(FOREIGN),
     }
 }
@@ -92,13 +103,17 @@ fn owner<'a>(trace: &Parsed, caller: u32, parts: &'a [Component<'a>]) -> Owner<'
         return Owner::Foreign;
     };
     let pid = match name.to_str() {
-        Some("self" | "thread-self") => caller,
+        Some("self") => trace.thread_groups.group(caller).unwrap_or(caller),
+        Some("thread-self") => caller,
         Some(text) => match process_number(text) {
             Some(pid) => pid,
             None => return Owner::Other,
         },
         None => return Owner::Other,
     };
+    if !same_process(trace, caller, pid) {
+        return Owner::Foreign;
+    }
     let (pid, rest) = match rest {
         [
             Component::Normal(task),
@@ -110,17 +125,32 @@ fn owner<'a>(trace: &Parsed, caller: u32, parts: &'a [Component<'a>]) -> Owner<'
         },
         _ => (pid, rest),
     };
-    if pid == caller || trace.live.contains(&pid) {
+    if same_process(trace, caller, pid) {
         Owner::Process(pid, rest)
     } else {
         Owner::Foreign
     }
 }
 
+fn same_process(trace: &Parsed, caller: u32, pid: u32) -> bool {
+    let group = |member| trace.thread_groups.group(member).unwrap_or(member);
+    pid == caller || (trace.live.contains(&pid) && group(pid) == group(caller))
+}
+
 fn process_number(text: &str) -> Option<u32> {
     (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
         .then(|| text.parse().ok())
         .flatten()
+}
+
+fn alias(tail: &[Component]) -> bool {
+    match tail {
+        [Component::Normal(name), rest @ ..] => {
+            matches!(name.to_str(), Some("root" | "cwd" | "exe"))
+                || (*name == "fd" && !rest.is_empty())
+        }
+        _ => false,
+    }
 }
 
 fn entry(trace: &mut Parsed, question: &mut Question, pid: u32, tail: &[Component]) -> Mapped {
@@ -151,7 +181,7 @@ fn entry(trace: &mut Parsed, question: &mut Question, pid: u32, tail: &[Componen
 /// A path that continues through a link to a directory: it starts there instead.
 fn through(question: &mut Question, base: Base, start: &Path, rest: &[Component]) -> Mapped {
     if rest.is_empty() && question.follow == Follow::NoFollow {
-        return Mapped::Nothing;
+        return alias_reply(question);
     }
     let mut path = start.to_path_buf();
     path.extend(rest);
@@ -160,12 +190,11 @@ fn through(question: &mut Question, base: Base, start: &Path, rest: &[Component]
     Mapped::Kept
 }
 
-/// A path that ends at a link to an open file: it names what the returned descriptor names. A
-/// descriptor's file with no name left was opened by an earlier call of the tree, so reopening
-/// it asks nothing new; an executable with none left cannot be placed.
+/// A path that ends at a link to an open file: it names what the returned descriptor names.
+/// A file with no name left cannot be answered after the process tree retires.
 fn opened(question: &mut Question, descriptor: bool) -> Mapped {
     if question.follow == Follow::NoFollow {
-        return Mapped::Nothing;
+        return alias_reply(question);
     }
     match &question.kernel {
         Some(Kernel::Path(path)) => {
@@ -173,9 +202,16 @@ fn opened(question: &mut Question, descriptor: bool) -> Mapped {
             question.base = Base::Root;
             Mapped::Kept
         }
-        Some(Kernel::Object(_)) => Mapped::Nothing,
-        Some(Kernel::Deleted(_)) if descriptor => Mapped::Nothing,
-        Some(Kernel::Deleted(_)) | None => Mapped::Refused(UNPLACED),
+        Some(Kernel::Object(_)) if descriptor && question.flag("O_WRONLY") => Mapped::Nothing,
+        Some(Kernel::Object(_) | Kernel::Deleted(_)) | None => Mapped::Refused(UNPLACED),
+    }
+}
+
+fn alias_reply(question: &Question) -> Mapped {
+    if question.act == Act::ReadLink && question.outcome.is_ok() {
+        Mapped::Nothing
+    } else {
+        Mapped::Refused(UNPLACED)
     }
 }
 

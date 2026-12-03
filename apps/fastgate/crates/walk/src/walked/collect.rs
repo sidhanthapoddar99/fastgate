@@ -3,9 +3,10 @@
 use super::{Seen, Walked};
 use crate::live::{Live, Spot};
 use crate::{Certified, Refusal, Roots};
-use fastgate_answer::{Moment, Stamp};
-use fastgate_tree::{Ask, Label, Lane, ShapeBuilder};
+use fastgate_answer::{HostPseudo, Moment, Stamp};
+use fastgate_tree::{Ask, Label, Lane, Root, ShapeBuilder};
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 struct Observed {
@@ -47,6 +48,22 @@ impl<'r> Collect<'r> {
 
     pub fn observe(&mut self, spot: &Spot, seen: Seen) -> Result<Label, Refusal> {
         let label = self.roots.label(&spot.path)?;
+        self.hold(label, spot, seen)
+    }
+
+    pub fn observe_host(&mut self, path: &Path, value: HostPseudo) -> Result<Label, Refusal> {
+        let relative = path
+            .strip_prefix("/")
+            .expect("a host pseudo-path is absolute");
+        let label = Label::new(Root::Host, relative.as_os_str().as_bytes())?;
+        let spot = Spot {
+            path: path.to_owned(),
+            anchor: 0,
+        };
+        self.hold(label, &spot, Seen::HostPseudo(value))
+    }
+
+    fn hold(&mut self, label: Label, spot: &Spot, seen: Seen) -> Result<Label, Refusal> {
         if let Some(held) = self.seen.get_mut(&label) {
             if combine(&mut held.seen, seen).is_none() {
                 held.moved = Some(spot.path.clone());
@@ -178,7 +195,23 @@ fn combine(held: &mut Seen, seen: Seen) -> Option<()> {
             extend(&mut held.link, new.link)?;
             extend(&mut held.listing, new.listing)
         }
+        (Seen::HostPseudo(held), Seen::HostPseudo(new)) => host(held, new),
         (held, seen) if *held == seen => Some(()),
+        _ => None,
+    }
+}
+
+fn host(held: &mut HostPseudo, new: HostPseudo) -> Option<()> {
+    match (held, new) {
+        (
+            HostPseudo::Present { kind, meta, digest },
+            HostPseudo::Present {
+                kind: new_kind,
+                meta: new_meta,
+                digest: new_digest,
+            },
+        ) if *kind == new_kind && *meta == new_meta => extend(digest, new_digest),
+        (held, new) if *held == new => Some(()),
         _ => None,
     }
 }
