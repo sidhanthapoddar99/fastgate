@@ -19,13 +19,19 @@ members = [
   "crates/observe",
   "crates/status",
   "crates/tui",
+  "crates/tree",
+  "crates/segment",
+  "crates/answer",
+  "crates/walk",
+  "crates/passes",
+  "crates/reuse",
 ]
 
 # Only the `fastgate` binary crate takes this version. Every library crate keeps version 0.0.0, so
 # the raise at each landing recompiles one crate and leaves the other programs' builds and their
 # cached results alone. Code that reports the product's version reads it in the binary crate.
 [workspace.package]
-version = "0.1.125"
+version = "0.1.129"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -42,6 +48,7 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 fuser = { version = "=0.19.0", default-features = false }
 clap = "4.6.10"
+fastgate-answer = { path = "crates/answer" }
 fastgate-cache = { path = "crates/cache" }
 fastgate-config = { path = "crates/config" }
 fastgate-db = { path = "crates/db" }
@@ -51,14 +58,19 @@ fastgate-git = { path = "crates/git" }
 fastgate-home = { path = "crates/home" }
 fastgate-lint = { path = "crates/lint" }
 fastgate-observe = { path = "crates/observe" }
+fastgate-passes = { path = "crates/passes" }
 fastgate-process = { path = "crates/process" }
 fastgate-queue = { path = "crates/queue" }
+fastgate-reuse = { path = "crates/reuse" }
 fastgate-run = { path = "crates/run" }
+fastgate-segment = { path = "crates/segment" }
 fastgate-select = { path = "crates/select" }
 fastgate-status = { path = "crates/status" }
 fastgate-testcode = { path = "crates/testcode" }
 fastgate-timings = { path = "crates/timings" }
+fastgate-tree = { path = "crates/tree" }
 fastgate-tui = { path = "crates/tui" }
+fastgate-walk = { path = "crates/walk" }
 globset = "0.4.22"
 jsonc-parser = "0.34.0"
 jsonschema = { version = "0.63.2", default-features = false }

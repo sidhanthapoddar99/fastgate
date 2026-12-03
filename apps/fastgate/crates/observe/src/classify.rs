@@ -4,6 +4,7 @@ use crate::{
     Evidence, Input, InputKind, InputSource, Presence, ReadOnlyRoot, Unkeyable, executable,
     trace::Access,
 };
+pub use fastgate_tree::forbidden;
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
@@ -181,15 +182,6 @@ impl Policy {
             },
         ))
     }
-}
-
-pub fn forbidden(path: &Path) -> bool {
-    path.components().any(|c| {
-        let name = c.as_os_str().as_encoded_bytes();
-        name == b".cswap"
-            || name == b".env"
-            || (name.starts_with(b".env.") && name != b".env.template")
-    })
 }
 
 fn key_path(path: &Path) -> PathBuf {

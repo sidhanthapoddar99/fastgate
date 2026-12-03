@@ -90,7 +90,7 @@ fn create_new_with(
     }
 }
 
-fn made_by_another() -> io::Error {
+pub(crate) fn made_by_another() -> io::Error {
     io::Error::other("another process made it and may not have flushed its folder yet")
 }
 

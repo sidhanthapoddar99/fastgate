@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 fastgate-process.workspace = true
+fastgate-tree.workspace = true
 nix.workspace = true
 rustix.workspace = true
 serde.workspace = true

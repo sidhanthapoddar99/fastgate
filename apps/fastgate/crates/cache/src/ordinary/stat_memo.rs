@@ -24,7 +24,8 @@ impl Results {
     }
 
     pub(super) fn keep_memo(&self, root: &Path, selector: &str, inputs: &[InputStamp]) {
-        if let Ok(data) = serde_json::to_vec(inputs)
+        if self.memo_writes
+            && let Ok(data) = serde_json::to_vec(inputs)
             && data.len() <= MAX_ENTRY
         {
             let _ = write_ordinary(&self.memo_path(root, selector), &data);
