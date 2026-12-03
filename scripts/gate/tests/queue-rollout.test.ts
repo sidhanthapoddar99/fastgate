@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { access, appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { activationFence, firstQueuedCommit, fixtureCheckout, fixtureGit } from "./fixture-env";
-import { ctl, idle, key, outcome, root, spawn, tryTrial, waitForMarker, withFixture, type Fixture } from "./rollout-fixture";
+import { CHILD_HANG_LIMIT, TEST_HANG_LIMIT_MS, waitForMarker } from "./fixture-wait";
+import { ctl, idle, key, outcome, root, spawn, tryTrial, withFixture, type Fixture } from "./rollout-fixture";
 
 test("the renamed executable is accepted as a queue pin", () => withFixture(async (fixture) => {
   const result = await outcome(tryTrial(fixture, "refuse"));
@@ -44,11 +45,11 @@ test("activation refuses a covered run or either legacy guard", () => withFixtur
 }));
 
 test("plain ctl keeps its exclusive mode lock until its legacy worker exits", () => withFixture(async (fixture) => {
-  const job = outcome(spawn(fixture, ["timeout", "15s", ctl, "test", "fastgate"], "hold-legacy"));
   const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
   const activate = () => outcome(spawn(fixture, [join(repo, "ctl"), "gate-queue", "activate", key, "1", "256"], "", repo));
+  const job = outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, ctl, "test", "fastgate"], "hold-legacy"));
   try {
-    await waitForMarker(join(fixture.home, "cargo-ran"));
+    await waitForMarker(join(fixture.home, "cargo-ran"), job);
     const blocked = await activate();
     expect(blocked.code, blocked.err).toBe(3);
     expect(blocked.err).toContain("mode interlock is busy");
@@ -63,7 +64,7 @@ test("plain ctl keeps its exclusive mode lock until its legacy worker exits", ()
   const rollback = await outcome(spawn(fixture, [ctl, "gate-queue", "deactivate"]));
   expect(rollback.code, rollback.err).toBe(0);
   expect(await access(join(fixture.state, "active")).then(() => true, () => false)).toBe(false);
-}), 20_000);
+}), TEST_HANG_LIMIT_MS);
 
 test("activation accepts pre-queue and fenced slots, and rejects unfenced queued slots", () => withFixture(async (fixture) => {
   const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
@@ -216,7 +217,7 @@ test("SIGINT during admission preserves 130 even when the pin wrote no report", 
   const child = tryTrial(fixture, "wait", ["setsid"]);
   const result = outcome(child);
   try {
-    await waitForMarker(join(fixture.home, "waiting"));
+    await waitForMarker(join(fixture.home, "waiting"), result);
     process.kill(-child.pid, "SIGINT");
     const interrupted = await result;
     expect(interrupted.code, interrupted.err).toBe(130);
@@ -225,10 +226,10 @@ test("SIGINT during admission preserves 130 even when the pin wrote no report", 
     if (child.exitCode === null) process.kill(-child.pid, "SIGKILL");
     await result;
   }
-}), 10_000);
+}), TEST_HANG_LIMIT_MS);
 
 test("queued output arrives before exit and the receipt relay only emits the remaining bytes", () => withFixture(async (fixture) => {
-  const child = tryTrial(fixture, "live-output", ["timeout", "10s"]);
+  const child = tryTrial(fixture, "live-output", ["timeout", CHILD_HANG_LIMIT]);
   const errors = new Response(child.stderr).text();
   const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
@@ -255,7 +256,7 @@ test("queued output arrives before exit and the receipt relay only emits the rem
   expect(output).toBe("first output\nlast output\n");
   expect(await errors).toContain("gate queue log:");
   expect(await errors).toContain("gate queue receipt:");
-}), 15_000);
+}), TEST_HANG_LIMIT_MS);
 
 test("settle rejects live, started or unreadable evidence before archiving a missing report", () => withFixture(async (fixture) => {
   const id = "ctl-Abc01234";

@@ -2,58 +2,70 @@ import { expect, test } from "bun:test";
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { availableParallelism, userInfo } from "node:os";
 import { join } from "node:path";
-import { ctl, key, outcome, spawn, tryTrial, waitFor, waitForMarker, withFixture, type Fixture } from "./rollout-fixture";
+import { CHILD_HANG_LIMIT, TEST_HANG_LIMIT_MS, readMarker, waitFor, waitForMarker } from "./fixture-wait";
+import { ctl, key, outcome, spawn, tryTrial, withFixture, type Fixture } from "./rollout-fixture";
 
 function runCtl(fixture: Fixture, ...args: string[]) {
-  return outcome(spawn(fixture, ["timeout", "10s", ctl, "gate-queue", ...args]));
+  return outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, ctl, "gate-queue", ...args]));
 }
 
 function exclusive(fixture: Fixture, lock: string, ...args: string[]) {
-  return outcome(spawn(fixture, ["timeout", "10s", "flock", "-x", ...args, lock, "true"]));
+  return outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, "flock", "-x", ...args, lock, "true"]));
 }
 
 function hold(fixture: Fixture, lock: string, mode: "-s" | "-x", label: string) {
-  return outcome(spawn(fixture, ["timeout", "10s", "flock", mode, lock, "bash", "-ec",
+  return outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, "flock", mode, lock, "bash", "-ec",
     'touch "$FG_FIXTURE/$1-ready"; until [[ -e $FG_FIXTURE/$1-release ]]; do sleep .05; done',
     "fixture", label,
   ]));
 }
 
-async function waitForWriter(fixture: Fixture, lock: string) {
+async function waitForWriter(fixture: Fixture, lock: string, writer: ReturnType<typeof hold>) {
   const info = await outcome(spawn(fixture, ["stat", "-Lc", "%Hd %Ld %i", "--", lock]));
   expect(info.code).toBe(0);
   const [major, minor, inode] = info.out.trim().split(" ");
   const key = [major!, minor!].map(part => Number(part).toString(16).padStart(2, "0")).join(":") + ":" + inode;
-  await waitFor(async () => (await readFile("/proc/locks", "utf8")).split("\n").some(line => {
+  await waitFor(async () => (await readFile("/proc/locks", "utf8")).split("\n").find(line => {
     const [, arrow, kind, , mode, , identity] = line.trim().split(/\s+/);
     return arrow === "->" && kind === "FLOCK" && mode === "WRITE" && identity === key;
-  }), "the exclusive kernel waiter");
+  }), "the exclusive kernel waiter", writer);
+}
+
+function queuedTrial(fixture: Fixture, errorLog: string) {
+  return outcome(tryTrial(fixture, "live-output", [
+    "timeout", CHILD_HANG_LIMIT, "bash", "-c", 'log=$1; shift; exec "$@" 2>"$log"', "fixture", errorLog,
+  ])).then(async result => ({ ...result, err: (await readMarker(errorLog)) ?? result.err }));
+}
+
+async function waitForQueuedLock(fixture: Fixture, lock: string, errorLog: string, job: ReturnType<typeof queuedTrial>) {
+  const waiting = async () => (await readMarker(errorLog))?.split("\n").some(
+    line => line.includes("gate queue: waiting for ") && line.endsWith(`(${lock})`),
+  );
+  const started = () => access(join(fixture.home, "pin-args")).then(() => true, () => false);
+  await waitFor(async () => await waiting() || await started() || undefined, `queued work to reach ${lock}`, job);
+  expect(await waiting()).toBe(true);
+  expect(await started()).toBe(false);
 }
 
 for (const label of ["full-suite", "mode"] as const) {
   test(`new queued work waits behind a pending exclusive ${label} taker`, () => withFixture(async (fixture) => {
     const lock = label === "full-suite" ? fixture.fullLock : join(fixture.state, "mode.lock");
-    const ready = (name: string) => waitForMarker(join(fixture.home, name + "-ready"));
+    const ready = (name: string, worker: ReturnType<typeof hold>) =>
+      waitForMarker(join(fixture.home, name + "-ready"), worker);
     const release = (name: string) => writeFile(join(fixture.home, name + "-release"), "");
     const holder = hold(fixture, lock, "-s", "reader");
     let writer: ReturnType<typeof hold> | undefined;
     let queued: ReturnType<typeof outcome> | undefined;
     try {
-      await ready("reader");
+      await ready("reader", holder);
       writer = hold(fixture, lock, "-x", "writer");
-      await waitForWriter(fixture, lock);
-      queued = outcome(tryTrial(fixture, "live-output", [
-        "timeout", "10s", "bash", "-c", 'exec "$@" 2>"$FG_FIXTURE/late-stderr"', "fixture",
-      ]));
-      const waiting = () => readFile(join(fixture.home, "late-stderr"), "utf8")
-        .then(text => text.includes(lock), () => false);
-      const started = () => access(join(fixture.home, "pin-args")).then(() => true, () => false);
-      await waitFor(async () => await waiting() || await started(), "the later queued admission");
-      expect(await waiting()).toBe(true);
-      expect(await started()).toBe(false);
+      await waitForWriter(fixture, lock, writer);
+      const errorLog = join(fixture.home, "late-stderr");
+      queued = queuedTrial(fixture, errorLog);
+      await waitForQueuedLock(fixture, lock, errorLog, queued);
       await release("reader");
-      await ready("writer");
-      expect(await started()).toBe(false);
+      await ready("writer", writer);
+      expect(await readMarker(join(fixture.home, "pin-args"))).toBeUndefined();
     } finally {
       await release("reader");
       await release("writer");
@@ -63,14 +75,14 @@ for (const label of ["full-suite", "mode"] as const) {
     expect((await holder).code).toBe(0);
     expect((await writer)?.code).toBe(0);
     expect((await queued)?.code).toBe(0);
-  }), 15_000);
+  }), TEST_HANG_LIMIT_MS);
 }
 
 for (const [name, label] of [["fullLock", "full-suite lock"], ["gateLock", "CTL gate lock"]] as const) {
   test(`an older exclusive ${label} taker waits for queued work`, () => withFixture(async (fixture) => {
-    const job = outcome(tryTrial(fixture, "live-output", ["timeout", "10s"]));
+    const job = outcome(tryTrial(fixture, "live-output", ["timeout", CHILD_HANG_LIMIT]));
     try {
-      await waitForMarker(join(fixture.home, "pin-args"));
+      await waitForMarker(join(fixture.home, "pin-args"), job);
       expect((await exclusive(fixture, fixture[name], "-n")).code).toBe(1);
       const old = exclusive(fixture, fixture[name]);
       await writeFile(join(fixture.home, "release"), "");
@@ -80,23 +92,16 @@ for (const [name, label] of [["fullLock", "full-suite lock"], ["gateLock", "CTL 
       await writeFile(join(fixture.home, "release"), "");
       await job;
     }
-  }), 15_000);
+  }), TEST_HANG_LIMIT_MS);
 
   test(`queued work waits for an older exclusive ${label} taker`, () => withFixture(async (fixture) => {
-    const old = outcome(spawn(fixture, ["timeout", "10s", "flock", "-x", fixture[name], "bash", "-ec",
-      'touch "$FG_FIXTURE/old-ready"; until [[ -e $FG_FIXTURE/old-release ]]; do sleep .05; done',
-    ]));
-    await waitForMarker(join(fixture.home, "old-ready"));
-    const errorLog = join(fixture.home, "queued-stderr");
-    const job = outcome(tryTrial(fixture, "live-output", [
-      "timeout", "10s", "bash", "-c", 'exec "$@" 2>"$FG_FIXTURE/queued-stderr"', "fixture",
-    ]));
+    const old = hold(fixture, fixture[name], "-x", "old");
+    let job: ReturnType<typeof queuedTrial> | undefined;
     try {
-      const waiting = () => readFile(errorLog, "utf8").then(text => text.includes(fixture[name]), () => false);
-      const started = () => access(join(fixture.home, "pin-args")).then(() => true, () => false);
-      await waitFor(async () => await waiting() || await started(), "queued work to reach the lock");
-      expect(await waiting()).toBe(true);
-      expect(await started()).toBe(false);
+      await waitForMarker(join(fixture.home, "old-ready"), old);
+      const errorLog = join(fixture.home, "queued-stderr");
+      job = queuedTrial(fixture, errorLog);
+      await waitForQueuedLock(fixture, fixture[name], errorLog, job);
       expect((await runCtl(fixture, "activate", key, "1", "256")).err).toContain("mode interlock is busy");
     } finally {
       await writeFile(join(fixture.home, "old-release"), "");
@@ -104,16 +109,17 @@ for (const [name, label] of [["fullLock", "full-suite lock"], ["gateLock", "CTL 
       await old;
       await job;
     }
-    expect((await job).code).toBe(0);
-  }), 15_000);
+    expect((await old).code).toBe(0);
+    expect((await job)?.code).toBe(0);
+  }), TEST_HANG_LIMIT_MS);
 }
 
 test("the queued fence leaves Studio's separate CTL lock available", () => withFixture(async (fixture) => {
   const studio = join(fixture.home, `neurasutra-studio-gate-${userInfo().uid}.lock`);
   await writeFile(studio, "studio holder\n");
-  const job = outcome(tryTrial(fixture, "live-output", ["timeout", "10s"]));
+  const job = outcome(tryTrial(fixture, "live-output", ["timeout", CHILD_HANG_LIMIT]));
   try {
-    await waitForMarker(join(fixture.home, "pin-args"));
+    await waitForMarker(join(fixture.home, "pin-args"), job);
     expect((await exclusive(fixture, studio, "-n")).code).toBe(0);
     expect(await readFile(studio, "utf8")).toBe("studio holder\n");
   } finally {
@@ -121,16 +127,16 @@ test("the queued fence leaves Studio's separate CTL lock available", () => withF
     await job;
   }
   expect((await job).code).toBe(0);
-}), 15_000);
+}), TEST_HANG_LIMIT_MS);
 
 test("deactivation closes admission and lets an already selected pin settle", () => withFixture(async (fixture) => {
   await writeFile(join(fixture.state, "active"), `${key} 1 256\n`, { mode: 0o600 });
-  const job = outcome(spawn(fixture, ["timeout", "10s", ctl, "gate-queue", "run", "--", "true"], "hold-profile"));
+  const job = outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, ctl, "gate-queue", "run", "--", "true"], "hold-profile"));
   let drain: ReturnType<typeof runCtl> | undefined;
   try {
-    await waitForMarker(join(fixture.home, "profile-ready"));
+    await waitForMarker(join(fixture.home, "profile-ready"), job);
     drain = runCtl(fixture, "deactivate");
-    await waitForMarker(join(fixture.state, "draining"));
+    await waitForMarker(join(fixture.state, "draining"), drain);
     expect(await readdir(join(fixture.state, "pending"))).toEqual([]);
     for (const attempt of [
       await outcome(tryTrial(fixture, "false-pass", ["timeout", "3s"])),
@@ -140,7 +146,7 @@ test("deactivation closes admission and lets an already selected pin settle", ()
       expect(attempt.err).toContain("deactivation is draining");
     }
     await writeFile(join(fixture.home, "profile-release"), "");
-    await waitForMarker(join(fixture.home, "pin-args"));
+    await waitForMarker(join(fixture.home, "pin-args"), job);
     const [id] = await readdir(join(fixture.state, "pending"));
     expect(id).toMatch(/^ctl-/);
     const status = await runCtl(fixture, "status");
@@ -156,12 +162,12 @@ test("deactivation closes admission and lets an already selected pin settle", ()
   expect((await drain)?.code).toBe(0);
   expect((await drain)?.err).toContain("waiting for queued work to settle");
   expect((await runCtl(fixture, "status")).out.trim()).toBe("legacy is the default");
-}), 20_000);
+}), TEST_HANG_LIMIT_MS);
 
 test("a timed-out drain stays closed until pending work is resolved", () => withFixture(async (fixture) => {
-  const job = outcome(tryTrial(fixture, "live-output", ["timeout", "10s"]));
+  const job = outcome(tryTrial(fixture, "live-output", ["timeout", CHILD_HANG_LIMIT]));
   try {
-    await waitForMarker(join(fixture.home, "pin-args"));
+    await waitForMarker(join(fixture.home, "pin-args"), job);
     const timedOut = await outcome(spawn(fixture, [ctl, "gate-queue", "deactivate"], "drain-timeout"));
     expect(timedOut.code).toBe(3);
     expect(timedOut.err).toContain("deactivation is still draining");
@@ -183,7 +189,7 @@ test("a timed-out drain stays closed until pending work is resolved", () => with
   expect((await runCtl(fixture, "settle", id)).err).toContain("never launched its payload");
   expect((await runCtl(fixture, "deactivate")).code).toBe(0);
   expect((await runCtl(fixture, "status")).out.trim()).toBe("legacy is the default");
-}), 15_000);
+}), TEST_HANG_LIMIT_MS);
 
 test("a queued test width can exceed the compiler width", () => withFixture(async (fixture) => {
   const job = await outcome(spawn(fixture, [ctl, "gate-queue", "trial", key, "4", "256", "--", "false"], "refuse"));

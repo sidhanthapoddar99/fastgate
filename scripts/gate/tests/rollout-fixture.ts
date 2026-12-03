@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fixtureEnv } from "./fixture-env";
@@ -159,17 +159,5 @@ export async function withFixture(run: (fixture: Fixture) => Promise<void>, pinN
     await run(fixture);
   } finally {
     await rm(fixture.home, { recursive: true, force: true });
-  }
-}
-
-export async function waitForMarker(path: string) {
-  await waitFor(() => access(path).then(() => true, () => false), path);
-}
-
-export async function waitFor(ready: () => Promise<boolean>, what: string) {
-  const deadline = performance.now() + 5_000;
-  while (!await ready()) {
-    if (performance.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(10);
   }
 }
