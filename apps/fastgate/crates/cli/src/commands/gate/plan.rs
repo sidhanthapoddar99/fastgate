@@ -70,7 +70,10 @@ struct ChangedPaths<'a> {
 
 impl Inputs {
     pub(super) fn load(args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let loaded = crate::selection::load(args)?;
+        Self::from_loaded(crate::selection::load(args)?, mode)
+    }
+
+    pub(super) fn from_loaded(loaded: Loaded, mode: &Mode<'_>) -> Result<Self, Failure> {
         let repo = Repo::open(&loaded.root)?;
         let scope = match mode.reference() {
             Some(reference) => {

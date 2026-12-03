@@ -36,15 +36,16 @@ fn stripped_names_are_absent_even_with_reuse_bypassed() {
         r#"[cache]
 strip-session-env = ["PROJECT_SESSION"]
 [step.verify]
-command = ["/bin/sh", "-c", 'test -z "${HC_TERMINAL_ID+x}${PROJECT_SESSION+x}"']
+command = ["/bin/sh", "-c", 'test -z "${HC_TERMINAL_ID+x}${PROJECT_SESSION+x}" && test "$INVOCATION_ID" = step']
+env = { INVOCATION_ID = "step" }
 inputs = ["input.txt"]
 [target.t]
 runner = "command"
 needs = ["verify"]
 cache-inputs = "declared"
 owns = ["input.txt"]
-command = ["/bin/sh", "-c", 'test "$HC_TERMINAL_ID" = explicit && test -z "${OSC7577_TOKEN+x}${__MISE_SESSION+x}${PROJECT_SESSION+x}"']
-env = { HC_TERMINAL_ID = "explicit" }
+command = ["/bin/sh", "-c", 'test "$HC_TERMINAL_ID" = explicit && test "$INVOCATION_ID" = target && test -z "${OSC7577_TOKEN+x}${__MISE_SESSION+x}${PROJECT_SESSION+x}"']
+env = { HC_TERMINAL_ID = "explicit", INVOCATION_ID = "target" }
 "#,
     );
     let out = sample.run_env(
@@ -64,6 +65,59 @@ env = { HC_TERMINAL_ID = "explicit" }
     assert_eq!(bypass["cache"][0]["decision"], "bypassed", "{bypass}");
 }
 
+#[test]
+fn inherited_shell_depth_and_unit_invocation_are_removed_from_the_workload() {
+    let sample = fixture(
+        r#"[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", '''
+test "${SHLVL:-0}" -lt 8 || { echo inherited-shell-depth; exit 1; }
+test -z "${INVOCATION_ID+x}" || { echo inherited-or-generated-invocation; exit 1; }
+''']
+"#,
+    );
+    let (doc, out) = sample.json_env(
+        &["run", "--no-cache", "t"],
+        &[
+            LIGHT_JOBS,
+            ("SHLVL", "8"),
+            ("INVOCATION_ID", "fixture-unit"),
+        ],
+    );
+    let log = doc["targets"][0]["log"].as_str().unwrap();
+    assert_eq!(
+        code(&out),
+        0,
+        "{doc}\n{}",
+        std::fs::read_to_string(log).unwrap()
+    );
+}
+
+#[test]
+#[ignore = "requires the user systemd manager"]
+fn inherited_lease_slots_are_keyed_when_no_named_slots_are_granted() {
+    let sample = fixture(
+        r#"[target.t]
+runner = "command"
+cache-inputs = "declared"
+owns = ["input.txt"]
+command = ["/bin/sh", "-c", 'test -n "$FASTGATE_LEASE_SLOTS"']
+"#,
+    );
+    for slots in ["fixture=1", "fixture=2"] {
+        let (doc, out) = sample.json_env(
+            &["run", "--cache", "--why", "t"],
+            &[
+                LIGHT_JOBS,
+                ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+                ("FASTGATE_LEASE_SLOTS", slots),
+            ],
+        );
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(doc["cache"][0]["decision"], "miss", "{doc}");
+    }
+}
+
 fn fixture(config: &str) -> Sample {
     let sample = Sample::new();
     std::fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
@@ -81,6 +135,7 @@ fn run(sample: &Sample, shell: &str, result: &str, bypass: bool, project: Option
         ("HC_TERMINAL_ID", shell),
         ("OSC7577_TOKEN", shell),
         ("__MISE_SESSION", shell),
+        ("INVOCATION_ID", shell),
         ("TEST_RESULT", result),
     ];
     env.extend(project.map(|session| ("PROJECT_SESSION", session)));

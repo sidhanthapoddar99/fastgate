@@ -5,6 +5,70 @@ use crate::common::{LIGHT_JOBS, Sample};
 use serde_json::Value;
 
 #[test]
+fn ordinary_input_audit_removes_inherited_session_state() {
+    let sample = Sample::new();
+    let config = format!(
+        r#"{}
+[cache]
+strip-session-env = ["PROJECT_SESSION"]
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", 'test -z "${{HC_TERMINAL_ID+x}}${{PROJECT_SESSION+x}}"']
+"#,
+        common::audit_system_roots()
+    );
+    std::fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    let (doc, out) = sample.json_env(
+        &["audit", "t"],
+        &[
+            LIGHT_JOBS,
+            ("HC_TERMINAL_ID", "fixture-terminal"),
+            ("PROJECT_SESSION", "fixture-project"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{doc}");
+}
+
+#[test]
+fn check_rejects_auditing_removed_names_unless_the_target_sets_them() {
+    let sample = Sample::new();
+    let config = r#"[cache]
+strip-session-env = ["PROJECT_SESSION"]
+[target.t]
+runner = "command"
+command = ["/bin/true"]
+[target.t.audit]
+environment = ["HC_TERMINAL_ID", "PROJECT_SESSION"]
+"#;
+    let file = sample.dir.path().join("fastgate.toml");
+    std::fs::write(&file, config).unwrap();
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(out.status.code(), Some(2), "{doc}");
+    let causes: Vec<_> = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|note| note["cause"].as_str())
+        .collect();
+    assert!(
+        causes.iter().any(|cause| cause.contains("HC_TERMINAL_ID")),
+        "{doc}"
+    );
+    assert!(
+        causes.iter().any(|cause| cause.contains("PROJECT_SESSION")),
+        "{doc}"
+    );
+
+    let explicit = config.replace(
+        "[target.t.audit]",
+        "env = { HC_TERMINAL_ID = 'explicit', PROJECT_SESSION = 'explicit' }\n[target.t.audit]",
+    );
+    std::fs::write(file, explicit).unwrap();
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(out.status.code(), Some(0), "{doc}");
+}
+
+#[test]
 fn a_childs_hidden_input_survives_failure_and_fails_strict_check() {
     let sample = Sample::new();
     let root = sample.dir.path();

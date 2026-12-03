@@ -176,6 +176,9 @@ shopt -s execfail || exit 125
     if environment.isolated {
         text.push_str("while IFS= read -r name; do export -n \"$name\"; done < <(compgen -e)\n");
     }
+    // The scope launcher can set a new invocation ID after fastgate cleaned its own environment.
+    // Remove it here. An explicit workload value is installed from its carrier below.
+    text.push_str("unset -v INVOCATION_ID || exit 125\n");
     for name in environment.removed {
         if !valid_name(name) {
             return Err("the child environment has an unsupported removal".into());

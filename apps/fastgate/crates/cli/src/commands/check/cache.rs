@@ -23,7 +23,7 @@ pub(super) fn inspect(
             Err(why) => diagnostics.push(Diagnostic::error(&codes::git::GIT_FAILED, why.0)),
         }
     }
-    if !loaded.config.runs.is_empty() {
+    if !loaded.config.runs.is_empty() || !loaded.config.checks.is_empty() {
         environment_hints(loaded, hints);
     }
 }
@@ -32,10 +32,17 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
     use crate::commands::run::ordinary_cache::ambient_environment;
     use fastgate_config::session_environment::{is_name, strips};
 
-    let (mut stripped, mut retained): (Vec<_>, Vec<_>) = ambient_environment()
-        .filter_map(|(name, _)| name.into_string().ok())
-        .filter(|name| is_name(name))
-        .partition(|name| strips(name.as_str().as_ref(), &loaded.config.strip_session_env));
+    let mut stripped = Vec::new();
+    let mut retained = Vec::new();
+    let mut unlisted = 0;
+    for (name, _) in ambient_environment() {
+        let remove = strips(&name, &loaded.config.strip_session_env);
+        match name.into_string() {
+            Ok(name) if remove => stripped.push(name),
+            Ok(name) if is_name(&name) => retained.push(name),
+            _ => unlisted += 1,
+        }
+    }
     stripped.sort_unstable();
     retained.sort_unstable();
     if !stripped.is_empty() {
@@ -46,8 +53,13 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
     }
     if !retained.is_empty() {
         hints.push(format!(
-            "ordinary test cache keys retain these inherited variables because tools or tests may read them ({})",
+            "ordinary cache keys retain these inherited variables because tools or tests may read them ({})",
             retained.join(", ")
+        ));
+    }
+    if unlisted > 0 {
+        hints.push(format!(
+            "ordinary cache keys also retain {unlisted} inherited variables whose names are not shell identifiers"
         ));
     }
 }

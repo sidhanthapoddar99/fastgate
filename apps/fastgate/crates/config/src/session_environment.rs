@@ -12,6 +12,8 @@ const BUILTIN: &[&str] = &[
     "WEZTERM_PANE",
     "WT_SESSION",
     "OLDPWD",
+    "SHLVL",
+    "INVOCATION_ID",
     "_P9K_SSH_TTY",
     "__MISE_SESSION",
     "__MISE_ZSH_ACTIVATE_PATH",
@@ -49,6 +51,7 @@ pub(crate) fn schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     ];
     schemars::json_schema!({
         "type": "array",
+        "default": [],
         "items": {
             "type": "string",
             "pattern": NAME,

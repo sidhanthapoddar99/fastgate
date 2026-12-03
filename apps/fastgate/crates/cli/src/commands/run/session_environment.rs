@@ -1,11 +1,17 @@
 //! Remove inherited session state before either the coordinator or a child can observe it.
 
 use crate::frame::spec::Failure;
-use fastgate_config::{Config, session_environment};
+use fastgate_config::{Config, Loaded, session_environment};
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use std::{os::unix::process::CommandExt, process::Command};
 
-pub(crate) fn enter(config: &Config) -> Result<(), Failure> {
+pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
+    let loaded = crate::selection::load(args)?;
+    enter(&loaded.config)?;
+    Ok(loaded)
+}
+
+fn enter(config: &Config) -> Result<(), Failure> {
     let names: Vec<_> = std::env::vars_os()
         .map(|(name, _)| name)
         .filter(|name| session_environment::strips(name, &config.strip_session_env))

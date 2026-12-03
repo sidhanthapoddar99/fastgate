@@ -57,6 +57,22 @@ fn hint_text(doc: &serde_json::Value) -> impl Iterator<Item = &str> {
 }
 
 #[test]
+fn check_counts_unprintable_environment_names_without_disclosing_values() {
+    let sample = with_config(TARGET);
+    let (doc, out) = sample.json_env(
+        &["check"],
+        &[("FIXTURE-NONIDENTIFIER", "fixture-private-value")],
+    );
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(
+        hint_text(&doc).any(|hint| hint.contains("names are not shell identifiers")),
+        "{doc}"
+    );
+    assert!(!doc.to_string().contains("FIXTURE-NONIDENTIFIER"));
+    assert!(!doc.to_string().contains("fixture-private-value"));
+}
+
+#[test]
 fn an_unknown_owner_exits_2() {
     let s = with_config(&format!(
         "[[rule]]\npaths = [\"src/**\"]\nowner = \"ghost\"\n\n{TARGET}"

@@ -57,7 +57,8 @@
         "git-ignore": true,
         "include-ignored": [],
         "default-excludes": true,
-        "exclude": []
+        "exclude": [],
+        "strip-session-env": []
       }
     },
     "log": {
@@ -294,6 +295,7 @@
         },
         "strip-session-env": {
           "type": "array",
+          "default": [],
           "items": {
             "type": "string",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
@@ -301,7 +303,7 @@
               "pattern": "^(CTL_MERGE|HOME|PATH)$|^(FASTGATE_|FG_|GIT_|LD_|XDG_)"
             }
           },
-          "description": "Additional exact environment names to remove before running tests."
+          "description": "Additional exact inherited environment names to remove before launching workloads."
         }
       },
       "description": "`[cache]`: settings for input walks and the inherited run environment."

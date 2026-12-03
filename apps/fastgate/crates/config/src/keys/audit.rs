@@ -59,12 +59,7 @@ fn environment_names<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<Vec<String>>, D::Error> {
     let names = Option::<Vec<String>>::deserialize(input)?;
     for name in names.iter().flatten() {
-        let mut bytes = name.bytes();
-        if !bytes
-            .next()
-            .is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
-            || !bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
-        {
+        if !crate::session_environment::is_name(name) {
             return Err(serde::de::Error::custom(
                 "audit environment entries must be variable names",
             ));

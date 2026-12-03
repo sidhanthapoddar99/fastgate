@@ -191,20 +191,8 @@ fn invoke(
             }
             let run = m.subcommand_matches("run");
             let json = json || run.is_some_and(|m| m.get_flag("events"));
-            if let (Some(run), None) = (run, &run_worker) {
-                let max = run.get_one::<usize>("max-output").copied().unwrap_or(30);
-                stream.get_or_init(|| Foreground::start(run_mode(run, json), max));
-            }
             panic::set_json(json);
-            dispatch(
-                &root,
-                &m,
-                json,
-                run_worker,
-                address,
-                stream.get(),
-                cache_activity,
-            )
+            dispatch(&root, &m, json, run_worker, address, stream, cache_activity)
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
@@ -279,7 +267,7 @@ fn dispatch(
     json: bool,
     run_worker: Option<WorkerPlan>,
     address: Option<&events::worker::Address>,
-    stream: Option<&Foreground>,
+    stream: &OnceCell<Foreground>,
     cache_activity: &std::sync::OnceLock<crate::commands::cache::Activity>,
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
@@ -298,11 +286,20 @@ fn dispatch(
         );
         return emit::failed(json, name, &[d], 3);
     };
+    // Configuration can re-exec to remove session variables. That must happen before the
+    // foreground registers a signal callback or its writer publishes the first event.
+    let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));
+    if name == "run" && run_worker.is_none() {
+        let max = sub.get_one::<usize>("max-output").copied().unwrap_or(30);
+        stream.get_or_init(|| Foreground::start(run_mode(sub, json), max));
+    }
+    let stream = stream.get();
     let admission = admission::Waits::new(stream.map(|stream| stream.live.clone()));
     let ctx = Ctx {
         cache_activity,
         json,
         live: stream.map(|stream| &stream.live),
+        run_config: run_config.as_ref(),
         event_address: address,
         run_worker,
         path: leaf_path(name, sub),

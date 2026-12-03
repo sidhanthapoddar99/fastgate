@@ -107,8 +107,8 @@ pub struct CacheSection {
     #[serde(default)]
     #[schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}}))]
     pub exclude: Vec<Sourced<String>>,
-    /// Additional exact environment names to remove before running tests.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Additional exact inherited environment names to remove before launching workloads.
+    #[serde(default)]
     #[schemars(schema_with = "crate::session_environment::schema")]
     pub strip_session_env: Vec<Sourced<String>>,
 }
