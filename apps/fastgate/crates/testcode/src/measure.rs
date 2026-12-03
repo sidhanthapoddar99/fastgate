@@ -49,6 +49,18 @@ pub fn code_rows(node: Node<'_>) -> BTreeSet<usize> {
     rows
 }
 
+/// The first row a token other than a comment covers.
+pub(crate) fn first_code_row(node: Node<'_>) -> Option<usize> {
+    if is_comment(node) {
+        return None;
+    }
+    if node.child_count() == 0 {
+        return Some(node.start_position().row);
+    }
+    let mut cursor = node.walk();
+    node.children(&mut cursor).find_map(first_code_row)
+}
+
 fn leaves(node: Node<'_>, rows: &mut BTreeSet<usize>) {
     if is_comment(node) {
         return;
@@ -105,6 +117,20 @@ mod tests {
         let src =
             "fn a() {\n\n    // one\n    /* two\n       three */\n    let x = 1; // trailing\n}\n";
         assert_eq!(lines(Lang::Rust, src), Lines { steps: 3, data: 0 });
+    }
+
+    #[test]
+    fn first_code_row_matches_the_first_measured_token() {
+        for text in [
+            "",
+            "// comment",
+            "\n/* one\n   two */\nfn f() {}",
+            "/* a */\nfn {",
+        ] {
+            let tree = Lang::Rust.parse(text).expect("syntax tree");
+            let root = tree.root_node();
+            assert_eq!(first_code_row(root), code_rows(root).first().copied());
+        }
     }
 
     #[test]

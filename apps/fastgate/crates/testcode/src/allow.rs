@@ -3,7 +3,7 @@
 //! naming no known rule, allows nothing and is itself a finding.
 
 use crate::find::children;
-use crate::measure::is_comment;
+use crate::measure::{code_rows, is_comment};
 use crate::policy::Rule;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -71,12 +71,21 @@ impl Allow {
 }
 
 /// Every allow comment in a file, and which rows hold only a comment.
+#[derive(Default)]
 pub struct Allows {
     by_row: BTreeMap<usize, Allow>,
     comment_only: BTreeSet<usize>,
 }
 
 impl Allows {
+    pub(crate) fn for_file(root: Node<'_>, text: &str) -> Self {
+        // An allow can only come from a comment containing this exact source literal.
+        if !text.contains(MARKER) {
+            return Self::default();
+        }
+        Self::new(root, text.as_bytes(), &code_rows(root))
+    }
+
     pub fn new(root: Node<'_>, src: &[u8], code_rows: &BTreeSet<usize>) -> Self {
         let mut comments = Vec::new();
         collect(root, &mut comments);
@@ -146,5 +155,29 @@ mod tests {
         let unknown = Allow::parse("// fastgate: allow long -- why", 0, 0).expect("an allow");
         assert!(unknown.problem().expect("a problem").contains("`long`"));
         assert!(Allow::parse("// nothing here", 0, 0).is_none());
+    }
+
+    #[test]
+    fn the_allow_marker_check_keeps_comment_placement() {
+        use crate::lang::Lang;
+
+        for (text, allowed) in [
+            ("// no marker\n#[test]\nfn f() {}", false),
+            (
+                "const S: &str = \"fastgate: allow test-length -- literal\";\n#[test]\nfn f() {}",
+                false,
+            ),
+            (
+                "// fastgate: allow test-length -- one table\n#[test]\nfn f() {}",
+                true,
+            ),
+        ] {
+            let tree = Lang::Rust.parse(text).expect("syntax tree");
+            let root = tree.root_node();
+            let scan = Allows::for_file(root, text);
+            assert_eq!(scan.allows(Rule::TestLength, 1, 2), allowed);
+            let full = Allows::new(root, text.as_bytes(), &code_rows(root));
+            assert!(scan.all().eq(full.all()));
+        }
     }
 }

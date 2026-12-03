@@ -105,6 +105,51 @@ fn foreign_peers_and_unowned_frames_never_reach_the_presentation() {
 }
 
 #[test]
+fn the_foreground_acknowledges_a_verified_peer_with_buffered_events() {
+    let stream = planned();
+    let (pid, birth) = fastgate_queue::machine::procs::this_process().unwrap();
+    let mut channel =
+        Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
+    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
+    client.send(failed_case("target"));
+    let mut probe = [0];
+    assert_eq!(
+        client.stream.read(&mut probe).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    assert!(!channel.read(pid, birth));
+    assert_eq!(done(&stream), 1);
+    assert_eq!(client.stream.read(&mut probe).unwrap(), 0);
+}
+
+#[test]
+fn a_finishing_worker_keeps_its_connection_open_until_the_foreground_accepts() {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    let stream = planned();
+    let channel = Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
+    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
+    client.send(failed_case("target"));
+    assert!(
+        client.pending.is_empty(),
+        "the socket already has the event"
+    );
+    let (mut peer, _) = channel.listener.accept().unwrap();
+    peer.set_read_timeout(Some(FLUSH_WAIT)).unwrap();
+    let worker = std::thread::spawn(move || drop(client));
+
+    let mut buffered = Vec::new();
+    peer.read_to_end(&mut buffered).unwrap();
+    assert!(!buffered.is_empty());
+    let mut sockets = [PollFd::new(&peer, PollFlags::HUP)];
+    poll(&mut sockets, Some(&Timespec::default())).unwrap();
+    assert!(!sockets[0].revents().contains(PollFlags::HUP));
+    peer.shutdown(Shutdown::Write).unwrap();
+    worker.join().unwrap();
+}
+
+#[test]
 fn a_worker_streams_many_lines_and_the_foreground_takes_each_whole() {
     let stream = planned();
     let (pid, birth) = fastgate_queue::machine::procs::this_process().unwrap();
@@ -207,12 +252,12 @@ fn a_worker_cannot_move_a_target_or_part_its_job_does_not_run() {
 }
 
 fn send_raw(channel: &Channel, bytes: &[u8]) {
-    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
-    client.stream.write_all(bytes).unwrap();
+    let mut peer = UnixStream::connect_addr(&channel.address().socket().unwrap()).unwrap();
+    peer.write_all(bytes).unwrap();
 }
 
 fn send(channel: &Channel, bytes: &[u8]) {
-    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
-    client.stream.write_all(bytes).unwrap();
-    client.stream.write_all(b"\n").unwrap();
+    let mut line = bytes.to_vec();
+    line.push(b'\n');
+    send_raw(channel, &line);
 }
