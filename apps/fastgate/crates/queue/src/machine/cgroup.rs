@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 mod membership;
 mod memory_sample;
 pub(crate) use membership::prove as prove_membership;
+pub(crate) use memory_sample::reclaim;
 
 /// A cgroup's hard limit and the bytes the kernel currently charges to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

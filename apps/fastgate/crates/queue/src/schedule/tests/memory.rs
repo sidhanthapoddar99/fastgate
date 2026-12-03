@@ -40,7 +40,10 @@ fn two_runs_never_spend_the_same_room_in_one_cgroup() {
         Reason::Cgroup {
             dir: PathBuf::from(CG),
             need: 6 * GIB,
-            room
+            room,
+            limit: 8 * GIB,
+            reserved: 6 * GIB,
+            committed: 0,
         }
     );
 }
@@ -60,7 +63,10 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
         Reason::Cgroup {
             dir: PathBuf::from(CG),
             need: 3 * GIB,
-            room: GIB
+            room: GIB,
+            limit: 8 * GIB,
+            reserved: 6 * GIB,
+            committed: 6 * GIB,
         }
     );
     // A lease whose slice sits outside the cgroup counts whole: the cgroup sees none of it.
@@ -74,7 +80,10 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
         Reason::Cgroup {
             dir: PathBuf::from(CG),
             need: 3 * GIB,
-            room: 2 * GIB
+            room: 2 * GIB,
+            limit: 8 * GIB,
+            reserved: 6 * GIB,
+            committed: 6 * GIB,
         }
     );
 }
@@ -93,9 +102,31 @@ fn old_run_usage_cannot_credit_new_ancestor_room() {
         Reason::Cgroup {
             dir: PathBuf::from(CG),
             need: 6 * GIB,
-            room: 2 * GIB
+            room: 2 * GIB,
+            limit: 8 * GIB,
+            reserved: 6 * GIB,
+            committed: 6 * GIB,
         }
     );
+}
+
+#[test]
+fn a_leases_live_charge_cannot_change_its_committed_grant() {
+    let mut lease = live(ticket("a", "p", Class::Edit, (1, 1), 2, 0), 1);
+    lease.lease.ticket.bounds.push(PathBuf::from(CG));
+    let waiter = under(ticket("b", "q", Class::Edit, (1, 1), 6, 1), 8, 1);
+    for used in [2, 3] {
+        lease.memory_now = Some(used * GIB);
+        let plan = plan_at(
+            std::slice::from_ref(&lease),
+            std::slice::from_ref(&waiter),
+            1_000,
+        );
+        assert!(matches!(
+            reason(&plan, "b"),
+            Reason::Cgroup { committed, reserved, .. } if committed == 2 * GIB && reserved == used * GIB
+        ));
+    }
 }
 
 #[test]

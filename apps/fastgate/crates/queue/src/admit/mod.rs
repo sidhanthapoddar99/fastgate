@@ -495,11 +495,7 @@ pub fn budget_line(b: &model::Budget) -> String {
     )
 }
 
-fn would_wait(run: &RunId, v: &Verdict) -> Box<Diagnostic> {
-    let (why, place) = match v {
-        Verdict::Waits { reason, place } => (crate::view::reason_text(reason), *place),
-        Verdict::Granted { .. } => (String::new(), 0),
-    };
+fn would_wait(run: &RunId, place: usize, why: &str) -> Box<Diagnostic> {
     Box::new(
         Diagnostic::error(
             &code::WOULD_WAIT,

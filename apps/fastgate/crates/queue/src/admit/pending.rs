@@ -12,13 +12,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod reclaim;
+
 pub(super) struct Pending {
     pub(super) ticket: Ticket,
     file: TicketFile,
     slice: Option<crate::scope::Slice>,
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
-    last_wait: Option<Reason>,
+    last_wait: Option<String>,
+    reclaims: reclaim::Attempts,
     last_disk_sweep: Cell<Option<Instant>>,
 }
 
@@ -30,6 +33,25 @@ pub(super) enum Step {
 enum Planned {
     Grant(Box<Offer>),
     Wait(Verdict),
+}
+
+/// Each reclaim path gets at most one replan before the caller must wait or refuse.
+#[derive(Default)]
+struct ReclaimPass {
+    replanned_cgroup: bool,
+    tried_ram_cache: bool,
+}
+
+impl Pending {
+    fn cgroup_wait(&mut self, cause: &Reason, pass: &mut ReclaimPass) -> Result<(String, bool)> {
+        if !pass.replanned_cgroup && matches!(cause, Reason::Cgroup { .. }) {
+            self.file.touch()?;
+        }
+        let (why, replan) = self.reclaims.describe(cause, !pass.replanned_cgroup);
+        self.last_wait = Some(why.clone());
+        pass.replanned_cgroup |= replan;
+        Ok((why, replan))
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -175,6 +197,7 @@ impl Queue {
             disk_reader,
             started,
             last_wait: None,
+            reclaims: reclaim::Attempts::default(),
             last_disk_sweep: Cell::new(None),
         })
     }
@@ -182,13 +205,12 @@ impl Queue {
     pub(super) fn attempt(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
         self.attempt_once(pending, waiting_for).map_err(|fault| {
             if fault.code.id != code::CANCELLED.id
-                && let Some(reason) = &pending.last_wait
+                && let Some(why) = &pending.last_wait
                 && waiting_for
                     .mode()
                     .deadline()
                     .is_some_and(|end| Instant::now() >= end)
             {
-                let why = crate::view::reason_text(reason);
                 return Box::new(Diagnostic::error(
                     &code::COMMAND_NOT_RUN,
                     format!(
@@ -285,14 +307,14 @@ impl Queue {
         disk: &crate::disk::ProbeSet,
     ) -> Result<Step> {
         let run = pending.ticket.run.clone();
-        let mut tried_reclaim = false;
+        let mut reclaims = ReclaimPass::default();
         loop {
             let a = waiting_for.admission(&self.store, &run)?;
             let offer = match self.plan_step(&a, pending, waiting_for, disk)? {
                 Planned::Grant(offer) => offer,
                 Planned::Wait(reason) => {
                     if let Some(step) =
-                        self.after_wait(a, pending, waiting_for, reason, &mut tried_reclaim)?
+                        self.after_wait(a, pending, waiting_for, reason, &mut reclaims)?
                     {
                         return Ok(step);
                     }
@@ -318,13 +340,9 @@ impl Queue {
                     let a = waiting_for.admission(&self.store, &run)?;
                     match self.plan_step(&a, pending, waiting_for, &disk)? {
                         Planned::Wait(reason) => {
-                            if let Some(step) = self.after_wait(
-                                a,
-                                pending,
-                                waiting_for,
-                                reason,
-                                &mut tried_reclaim,
-                            )? {
+                            if let Some(step) =
+                                self.after_wait(a, pending, waiting_for, reason, &mut reclaims)?
+                            {
                                 return Ok(step);
                             }
                             continue;
@@ -354,21 +372,32 @@ impl Queue {
         pending: &mut Pending,
         waiting_for: WaitFor<'_>,
         reason: Verdict,
-        tried_reclaim: &mut bool,
+        reclaims: &mut ReclaimPass,
     ) -> Result<Option<Step>> {
         admission
             .release()
             .map_err(|error| internal(&error.to_string()))?;
-        if let Verdict::Waits { reason, .. } = &reason {
-            pending.last_wait = Some(reason.clone());
+        let Verdict::Waits {
+            reason: cause,
+            place,
+        } = &reason
+        else {
+            return Err(internal("the waiting plan has no refusal"));
+        };
+        pending.last_wait = Some(crate::view::reason_text(cause));
+        waiting_for.check(&pending.ticket.run)?;
+        let (why, replan) = pending.cgroup_wait(cause, reclaims)?;
+        if replan {
+            return Ok(None);
         }
         let short = if pending.ticket.allocation_parent().is_none() {
             cache_shortfall(&reason)
         } else {
             0
         };
-        if short > 0 && !*tried_reclaim {
-            *tried_reclaim = true;
+        if short > 0 && !reclaims.tried_ram_cache {
+            pending.file.touch()?;
+            reclaims.tried_ram_cache = true;
             if crate::builds::idle_for_admission(&self.store, short) {
                 return Ok(None);
             }
@@ -378,7 +407,7 @@ impl Queue {
         let poll = waiting_for
             .mode()
             .poll()
-            .ok_or_else(|| would_wait(run, &reason))?;
+            .ok_or_else(|| would_wait(run, *place, &why))?;
         pending.file.touch()?;
         Ok(Some(Step::Waits(reason, poll)))
     }
