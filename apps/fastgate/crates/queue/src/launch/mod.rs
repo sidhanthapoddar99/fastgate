@@ -46,6 +46,7 @@ use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_process::client::RunError;
+use fastgate_process::process::scope::RetirementError;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -455,14 +456,7 @@ impl Lease {
         wait.check_lane_cutoff()?;
         check_time(deadline, None)?;
         if interrupted() {
-            self.retire_unstarted(
-                None,
-                &registration,
-                &ack,
-                &SliceOwnership::Unverified,
-                deadline,
-            )?;
-            return Ok(Launch::Cancelled);
+            return self.cancel_unstarted(&registration, &ack, deadline, None);
         }
         let slice_ownership = match slice.as_ref().zip(cap) {
             Some((slice, cap)) => {
@@ -476,7 +470,7 @@ impl Lease {
                         )
                     })?
                 else {
-                    return Ok(Launch::Cancelled);
+                    return self.cancel_unstarted(&registration, &ack, deadline, None);
                 };
                 owned
             }
@@ -493,7 +487,12 @@ impl Lease {
             (None, None) => true,
         };
         if !confirmed {
-            return Ok(Launch::Cancelled);
+            return self.cancel_unstarted(
+                &registration,
+                &ack,
+                deadline,
+                slice.as_ref().map(|slice| (slice, &slice_ownership)),
+            );
         }
         let foreground = interrupt
             .map(|interrupt| handoff::Foreground::listen(&ack, interrupt.asked.clone()))
@@ -517,14 +516,12 @@ impl Lease {
             (slice.as_ref(), &slice_ownership, lane_gate),
         )?
         else {
-            self.retire_unstarted(
-                slice.as_ref(),
+            return self.cancel_unstarted(
                 &registration,
                 &ack,
-                &slice_ownership,
                 deadline,
-            )?;
-            return Ok(Launch::Cancelled);
+                slice.as_ref().map(|slice| (slice, &slice_ownership)),
+            );
         };
         Ok(Launch::Started(Box::new(Started {
             child,
@@ -564,6 +561,9 @@ impl Lease {
         } else {
             let a = self.store.admission_for_start(deadline)?;
             check_time(deadline, None)?;
+            if self.store.cancelled(registration)? {
+                return Ok(None);
+            }
             self.store
                 .claim_monitor(&a, registration, ack, slice, submitting)?;
         }
@@ -651,18 +651,23 @@ impl Lease {
         }
     }
 
-    fn retire_unstarted(
+    fn cancel_unstarted(
         &self,
-        slice: Option<&Slice>,
         registration: &Registration,
         ack: &Path,
-        ownership: &SliceOwnership,
         deadline: Option<Instant>,
-    ) -> fastgate_diag::Result<()> {
+        submitted: Option<(&Slice, &SliceOwnership)>,
+    ) -> fastgate_diag::Result<Launch> {
         if !self.is_inherited() {
             crate::bounded_io::within(deadline, || {
-                if let Some(slice) = slice {
-                    self.retire_unstarted_slice(slice, registration, ownership)?;
+                if let Some((slice, ownership)) = submitted {
+                    self.retire_unstarted_slice(
+                        slice,
+                        registration,
+                        ack_name(ack),
+                        ownership,
+                        |slice, owner| slice.stop_owned(owner, false),
+                    )?;
                 }
                 let a = self.store.admission()?;
                 self.store
@@ -671,17 +676,19 @@ impl Lease {
             })?;
         }
         let _ = std::fs::remove_file(ack);
-        Ok(())
+        Ok(Launch::Cancelled)
     }
 
     fn retire_unstarted_slice(
         &self,
         slice: &Slice,
         registration: &Registration,
+        ack: &str,
         ownership: &SliceOwnership,
+        stop: impl FnOnce(&Slice, &SliceOwnership) -> Result<(), RetirementError>,
     ) -> fastgate_diag::Result<()> {
-        // Publish the verified inode before asking the manager. A refusal must leave its
-        // charge behind even though a closed startup gate proves the payload never ran.
+        // Keep the bound inode in the monitor claim until retirement. Canonical ownership
+        // implies an attached tree and allows cleanup to discard that sidecar.
         let bound = slice.unstarted_ownership(ownership).map_err(|why| {
             Diagnostic::error(&code::COMMAND_NOT_RUN, why).note("retirement was not proved")
         })?;
@@ -690,11 +697,19 @@ impl Lease {
         };
         {
             let a = self.store.admission()?;
-            let mut record = self.store.registered_launch(registration)?;
-            record.slice_ownership = bound.clone();
-            self.store.write_launch(&a, &registration.run, &record)?;
+            let record = self.store.registered_launch(registration)?;
+            if !record.awaiting_attachment()
+                || record.registered != Some(registration.seq)
+                || record.ack.as_deref() != Some(ack)
+                || record.supervisor.is_some()
+                || record.group.is_some()
+            {
+                return Err(launched_already(&registration.run, record.stage));
+            }
+            self.store
+                .claim_monitor(&a, registration, ack, slice, bound.clone())?;
         }
-        if let Err(error) = slice.stop_owned(&bound, false) {
+        if let Err(error) = stop(slice, &bound) {
             return Err(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
                 format!("retirement was not proved for the unstarted run's slice at {error}"),
@@ -798,9 +813,6 @@ impl Lease {
         }
         if let Some(slice) = slice {
             let a = self.store.admission_for_start(deadline)?;
-            if self.store.cancelled(registration)? {
-                return Ok(false);
-            }
             self.store
                 .claim_monitor(&a, registration, ack, slice, SliceOwnership::claim(ack))?;
         }

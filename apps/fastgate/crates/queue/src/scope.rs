@@ -200,12 +200,11 @@ impl Slice {
     /// Verify the manager's policy once, with the launcher in the direct child scope.
     pub(crate) fn hold_launcher_units(
         &self,
-        owned: &SliceOwnership,
+        receipt: &SliceOwnership,
         memory_high: MemoryHigh,
         deadline: Instant,
         cancelled: impl Fn() -> Result<bool, String>,
-    ) -> Result<Option<[HeldUnit; 2]>, String> {
-        let monitor = owned.pin(&self.dir)?;
+    ) -> Result<Option<(SliceOwnership, [HeldUnit; 2])>, String> {
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(
@@ -214,9 +213,10 @@ impl Slice {
             ));
         }
         memory_high.verify(&self.dir)?;
-        oom::verify_monitor(&self.name)?;
+        let (owner, monitor) = self.bind_launcher_monitor(receipt)?;
         let slice = HeldUnit::from_slice(&self.dir, monitor);
-        Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
+        Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?
+            .map(|scope| (owner, [slice, scope])))
     }
 
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read

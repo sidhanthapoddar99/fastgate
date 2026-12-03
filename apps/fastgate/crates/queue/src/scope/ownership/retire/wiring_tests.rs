@@ -24,12 +24,10 @@ fn assert_one_stop(mode: &str) {
     fs::write(
         &shim,
         r#"#!/bin/sh
+invocation=/org/freedesktop/systemd1/unit/_3123456789abcdef0123456789abcdef0
 case "$*" in
-    *"org.freedesktop.systemd1.Manager GetUnitByInvocationID ay 16 "*)
-        printf '%s\n' '{"type":"o","data":["/org/freedesktop/systemd1/unit/invocation/123456789abcdef0123456789abcdef0"]}'
-        ;;
-    *"org.freedesktop.systemd1.Unit Kill si all 9") ;;
-    *"org.freedesktop.systemd1.Unit Stop s fail")
+    *" $invocation org.freedesktop.systemd1.Unit Kill si all 9") ;;
+    *" $invocation org.freedesktop.systemd1.Unit Stop s fail")
         printf 'stop\n' >> stops
         printf '%s\n' "Call failed: Transaction for app-parent.slice/stop is destructive (app-parent-child.slice has 'start' job queued, but 'stop' is included in transaction)." >&2
         exit 1

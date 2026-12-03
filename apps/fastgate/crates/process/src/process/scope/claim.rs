@@ -1,7 +1,7 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
 use super::fault::{Fault, Kind};
-use super::{CGROUP_ROOT, manager_command, missing, retire_unit, wait_until};
+use super::{CGROUP_ROOT, invocation_path, manager_command, missing, wait_until};
 use crate::cgroup;
 use crate::client::{properties, property, valid_invocation};
 use rustix::fd::OwnedFd;
@@ -206,7 +206,7 @@ impl SliceClaim {
                 if removed() {
                     return Ok(());
                 }
-                retire_unit::object(&identity.invocation, deadline)
+                invocation_path::for_invocation(&identity.invocation)
                     .and_then(|object| stop(&object, &pin))
                     .map_err(|why| Fault::new(Kind::Running, why))?;
                 if wait_until(deadline, Duration::from_millis(20), removed) {

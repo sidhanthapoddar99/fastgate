@@ -360,6 +360,11 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
         cgroup::retirement_file(pin, "cgroup.events", counter_cutoff()).expect("live cgroup");
     assert!(events.is_some_and(|events| events.lines().any(|line| line == "populated 0")));
     let object = retire_unit::object(id, deadline).expect("invocation-addressed unit");
+    assert_eq!(
+        super::invocation_path::for_invocation(id).unwrap(),
+        object,
+        "the direct path must address the activation returned by the manager"
+    );
     let submitted = retire_unit::retire_object_with(
         &object,
         deadline,

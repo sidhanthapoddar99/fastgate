@@ -416,12 +416,11 @@ impl Supervisor<'_> {
         } else {
             [None; 2]
         };
-        let memory = held.final_memory(&slice, &self.resources.scope_owner, &scope, baseline);
-        let (scope_kill, failed_scope) = scope.kill_evidence();
+        let evidence = held.final_evidence(&slice, &self.resources.scope_owner, &scope, baseline);
         self.record_kill_evidence(held.killed());
-        let scope_recorded = self.record_kill_evidence(scope_kill);
-        let failed_scope = failed_scope.filter(|_| scope_recorded);
-        match memory {
+        let scope_recorded = self.record_kill_evidence(evidence.scope_kill);
+        let failed_scope = evidence.failed_scope.filter(|_| scope_recorded);
+        match evidence.memory {
             Ok(memory) => (Some(memory), failed_scope),
             Err(why) => {
                 self.trouble(&why);
