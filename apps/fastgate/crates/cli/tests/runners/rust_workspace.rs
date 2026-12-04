@@ -180,7 +180,10 @@ fn a_compiler_build_failure_is_red() {
     fs::write(sample.dir.path().join("src/lib.rs"), "invalid Rust code").expect("bad source");
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 1, "{doc}");
-    assert!(doc.to_string().contains("Cargo failed to build the tests"), "{doc}");
+    assert!(
+        doc.to_string().contains("Cargo failed to build the tests"),
+        "{doc}"
+    );
 }
 
 #[test]
