@@ -10,7 +10,7 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 /// A finite ancestor also holds the gate's coordinator and resident peers. Leave an eighth
 /// of its configured cap free for those processes, up to 256 MiB. Admission checks current
 /// use separately and can still wait if those processes use more.
-fn ancestor_job_budget(max: u64) -> u64 {
+pub(super) fn ancestor_job_budget(max: u64) -> u64 {
     max.saturating_sub(max.div_ceil(8).min(256 << 20))
 }
 

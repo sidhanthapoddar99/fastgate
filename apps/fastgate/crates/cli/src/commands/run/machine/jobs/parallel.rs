@@ -1,5 +1,6 @@
 //! Drive the selected graph's exact ready tickets through verified retirement.
 
+mod gate_budget;
 mod ordinary;
 mod report;
 
@@ -89,6 +90,7 @@ impl Settled {
 
 struct Batch {
     graph: Graph<Registration>,
+    gate_threads: Option<gate_budget::Threads>,
     frozen: BTreeMap<JobId, (Request, Prepared)>,
     stages: BTreeMap<JobId, staging::Group>,
     steps: Vec<Value>,
@@ -331,12 +333,14 @@ impl Driver<'_, '_, '_> {
         let dir = self.report_directory()?;
         let logs = LogDirectory::Invocation(dir.identity());
         let cached = ordinary::plan(self, &mut graph, &mut drafts, logs)?;
+        let gate_threads = gate_budget::fund(self, &mut drafts)?;
         let frozen = self.freeze(drafts, logs, stages.len() > 1)?;
         for (id, manifest) in manifests {
             stages[&id].declare(self, manifest)?;
         }
         let mut batch = Batch {
             graph,
+            gate_threads,
             frozen,
             stages,
             steps: Vec::new(),
@@ -471,6 +475,7 @@ impl Driver<'_, '_, '_> {
             .stages
             .values()
             .any(staging::Group::awaits_publication);
+        let mut spare_threads = gate_budget::spare_threads(batch);
         let result = batch.graph.submit_ready_where(
             |id| !stage_pending || matches!(id, JobId::Prepare(_)),
             |id| {
@@ -478,6 +483,9 @@ impl Driver<'_, '_, '_> {
                     .frozen
                     .get_mut(id)
                     .ok_or_else(|| fault("the ready node has no frozen job"))?;
+                if let Some(spare) = &mut spare_threads {
+                    gate_budget::reserve_siblings(&mut request.ask, spare);
+                }
                 let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
                 let uses = batch
                     .stages
@@ -488,6 +496,9 @@ impl Driver<'_, '_, '_> {
                 let queue = self.admission_queue(request, plan)?;
                 let ticket = queue.submit_job_with_outputs(request.clone(), &ready, uses)?;
                 let registration = ticket.registration().clone();
+                if let Some(threads) = &mut batch.gate_threads {
+                    threads.claims.insert(id.clone(), ticket.threads_max());
+                }
                 let (_, plan) = batch.frozen.remove(id).expect("a frozen job");
                 batch.registrations.insert(id.clone(), registration.clone());
                 batch.waiting.insert(
@@ -656,8 +667,12 @@ impl Driver<'_, '_, '_> {
                     batch.waiting.insert(id, pending);
                 }
                 JobAdmission::Granted(job) => {
-                    if job.grant().registration != batch.registrations[&id] {
+                    let grant = job.grant();
+                    if grant.registration != batch.registrations[&id] {
                         return Err(fault("the queue granted a different job registration"));
+                    }
+                    if let Some(threads) = &mut batch.gate_threads {
+                        threads.claims.insert(id.clone(), grant.grant.threads);
                     }
                     if let JobId::Target(target) = &id
                         && let Some(cache) = batch.cache.get_mut(&id)
@@ -821,6 +836,9 @@ impl Driver<'_, '_, '_> {
         }
         if let Some((_, end)) = batch.spans.get_mut(&id) {
             *end = Some(Instant::now());
+        }
+        if let Some(threads) = &mut batch.gate_threads {
+            threads.claims.remove(&id);
         }
         batch.results.insert(id, result);
         Ok(())

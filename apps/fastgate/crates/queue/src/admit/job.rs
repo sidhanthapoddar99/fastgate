@@ -52,6 +52,11 @@ impl QueuedJob {
         &self.registration
     }
 
+    /// The published ceiling includes any additional width funded for shared outputs.
+    pub fn threads_max(&self) -> u32 {
+        self.state.pending.ticket.ask.threads_max
+    }
+
     /// Run one admission check. A job waiting for resources returns its handle to the caller.
     pub fn poll(self) -> Result<JobAdmission> {
         self.poll_with(None)

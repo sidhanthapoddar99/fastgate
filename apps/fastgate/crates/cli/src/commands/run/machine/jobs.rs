@@ -643,9 +643,6 @@ impl Driver<'_, '_, '_> {
             Some(crate::frame::worker::StagingJob::Produce { .. })
         );
         let kind = &work.loaded.config.runs[name].kind;
-        if !produces && matches!(kind, RunKind::Nextest(_) | RunKind::CargoTest(_)) {
-            fund_gate_worker(self.queue, &work, &mut request)?;
-        }
         let width = if produces { None } else { kind.command_width() };
         if let Some(width) = width {
             request.ask.threads_min = width;

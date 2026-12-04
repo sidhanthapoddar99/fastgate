@@ -687,6 +687,7 @@ mod tests {
         .config;
         Batch {
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
+            gate_threads: None,
             frozen: Default::default(),
             stages: BTreeMap::new(),
             steps: Vec::new(),

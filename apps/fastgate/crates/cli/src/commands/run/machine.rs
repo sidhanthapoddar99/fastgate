@@ -8,7 +8,7 @@ use crate::runview::Picked;
 mod jobs;
 pub(super) use jobs::{any_eligible, ineligible, ordinary_lookup, tree};
 
-use fastgate_config::Loaded;
+use fastgate_config::{Loaded, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_home::{Home, ProjectId};
 use fastgate_queue::builds::Budget;
@@ -479,6 +479,10 @@ pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
     }
 }
 
+pub(super) fn is_rust(kind: &RunKind) -> bool {
+    matches!(kind, RunKind::CargoTest(_) | RunKind::Nextest(_))
+}
+
 fn verify_command_widths(
     config: &fastgate_config::Config,
     names: &[String],
@@ -577,6 +581,13 @@ pub(super) fn memory_ceiling(
 
 fn fund_gate_worker(queue: &Queue, work: &Work<'_>, request: &mut Request) -> Result<(), Failure> {
     if work.worker_command.is_some() {
+        if selected_leaves(&work.loaded.config, &work.picked.targets).any(|(_, kind)| is_rust(kind))
+        {
+            let (_, memory) = queue.gate_child_budget()?;
+            let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
+            request.ask.memory = memory.min(ceiling);
+            return Ok(());
+        }
         let preferred = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY);
         if preferred > request.ask.memory {
             let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;

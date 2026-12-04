@@ -79,6 +79,9 @@ fg_gate_native_pin() {
 fg_gate_native_execute() {
   local reuse=$1
   shift
+  # Resolve the checkout's tools before the pin dispatches tests into other projects and homes.
+  # The compatibility workers use the same activation through require_tools.
+  activate_tools || return 3
   # The native supervisor acquires the checkout lock exclusively.
   fg_queue_legacy_fence -s
   source "$CTL_ROOT/scripts/gate/_queue-fd.sh"
