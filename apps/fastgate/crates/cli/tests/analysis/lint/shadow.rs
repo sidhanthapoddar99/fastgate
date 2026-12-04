@@ -1,3 +1,5 @@
+mod interrupt;
+
 use super::{RUFF, fixture};
 use crate::common::{Sample, code};
 use serde_json::Value;

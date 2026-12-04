@@ -7,7 +7,7 @@ use fastgate_tree::{Answer, Ask, Digest, Meta, Object};
 pub(crate) fn present(present: &Present, ask: Ask, digest: Option<Digest>) -> Answer {
     let stamp = present.stamp();
     let mut object = Object::new(tree_kind(stamp.kind()));
-    if ask.intersects(Ask::STAT | Ask::READ | Ask::EXEC) {
+    if ask.wants_meta() {
         object.meta = Some(Meta {
             mode: stamp.mode() as u16,
             uid: stamp.uid(),
@@ -24,5 +24,12 @@ pub(crate) fn present(present: &Present, ask: Ask, digest: Option<Digest>) -> An
     object.listing = present.listing().cloned();
     object.access.clone_from(present.access());
     object.filesystem_kind = present.filesystem_kind();
+    if ask.wants_character_device() {
+        object.character_device = stamp.rdev();
+    }
+    object.controlling_terminal_device = ask.contains(Ask::CONTROLLING_TERMINAL_DEVICE);
+    if ask.contains(Ask::STABLE_DIRECTORY) {
+        object.stable_directory = stamp.stable_directory();
+    }
     Answer::present(object)
 }

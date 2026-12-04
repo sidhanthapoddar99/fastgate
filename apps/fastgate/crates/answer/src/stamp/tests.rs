@@ -56,6 +56,8 @@ fn the_byte_layout_is_fixed() {
     stat.stx_mode = 0o100_644;
     stat.stx_ctime.tv_sec = 1;
     stat.stx_ctime.tv_nsec = 5;
+    stat.stx_rdev_major = 5;
+    stat.stx_rdev_minor = 1;
     let bytes = Stamp::from_statx(&stat).unwrap().to_bytes();
     assert_eq!(&bytes[0..8], &[8, 7, 6, 5, 4, 3, 2, 1]);
     assert_eq!(bytes[16], 9);
@@ -63,6 +65,54 @@ fn the_byte_layout_is_fixed() {
     assert_eq!(&bytes[48..56], &1_000_000_005_i64.to_le_bytes());
     assert_eq!(&bytes[56..60], &0o100_644_u32.to_le_bytes());
     assert_eq!(&bytes[72..80], &[0; 8]);
+}
+
+fn terminal() -> Statx {
+    let mut stat = live();
+    stat.stx_mode = 0o020_666;
+    stat.stx_rdev_major = 5;
+    stat.stx_rdev_minor = 0;
+    stat
+}
+
+#[test]
+fn character_device_number_round_trips_in_the_last_eight_bytes() {
+    let mut stat = terminal();
+    stat.stx_rdev_minor = 2;
+    let stamp = Stamp::from_statx(&stat).unwrap();
+    let bytes = stamp.to_bytes();
+    assert_eq!(&bytes[72..80], &[5, 0, 0, 0, 2, 0, 0, 0]);
+    assert_eq!(Stamp::from_bytes(&bytes).unwrap().rdev(), Some((5, 2)));
+    assert_eq!(Stamp::from_statx(&live()).unwrap().rdev(), None);
+}
+
+#[test]
+fn character_device_identity_ignores_times_and_retains_kind_number_and_permissions() {
+    let input = terminal();
+    let expected = Stamp::from_statx(&input).unwrap();
+    let mut timed = input;
+    timed.stx_btime.tv_sec += 1;
+    timed.stx_mtime.tv_sec += 1;
+    timed.stx_ctime.tv_sec += 1;
+    let timed = Stamp::from_statx(&timed).unwrap();
+    assert_ne!(timed, expected);
+    assert!(expected.same_character_device(&timed));
+
+    let edits: [fn(&mut Statx); 8] = [
+        |s| s.stx_mode = 0o100_666,
+        |s| s.stx_rdev_major ^= 1,
+        |s| s.stx_rdev_minor ^= 1,
+        |s| s.stx_mode ^= 1,
+        |s| s.stx_uid ^= 1,
+        |s| s.stx_gid ^= 1,
+        |s| s.stx_nlink ^= 1,
+        |s| s.stx_mnt_id += 1,
+    ];
+    for edit in edits {
+        let mut other = input;
+        edit(&mut other);
+        assert!(!expected.same_character_device(&Stamp::from_statx(&other).unwrap()));
+    }
 }
 
 #[test]

@@ -17,7 +17,10 @@ mod case;
 mod case_exec;
 mod case_group;
 mod facts;
-pub use facts::{RecordedLaunchFacts, expected_recorded_launch_digest, with_recorded_timer_slack};
+pub use facts::{
+    RecordedLaunchFacts, expected_recorded_launch_digest, expected_streaming_launch_digest,
+    with_recorded_timer_slack,
+};
 mod launch;
 mod pipe;
 pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
@@ -277,8 +280,14 @@ impl Session {
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, staged, spawned) =
-            self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
+        let (mut child, staged, spawned) = self.start(
+            &mut command,
+            slice.as_ref(),
+            gate,
+            deadline,
+            limit,
+            launch.detached(),
+        )?;
         let pid = child.id() as i32;
         let retired = || {
             if let (Some(compiler), Some(staged)) = (gate.compiler(), staged) {
@@ -329,6 +338,7 @@ impl Session {
         gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
+        detached: bool,
     ) -> Result<(Child, Option<Staged>, Instant), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
@@ -362,6 +372,7 @@ impl Session {
                     },
                     Some(self.scratch.path()),
                     Some(deadline),
+                    detached,
                     |pid| {
                         if let Some(compiler) = gate.compiler() {
                             staged.set(Some(compiler.reserve(pid, deadline)?));

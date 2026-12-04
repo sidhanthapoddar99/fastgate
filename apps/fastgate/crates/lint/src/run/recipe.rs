@@ -42,6 +42,7 @@ pub fn recipe_commands(
         rust.as_ref(),
         &invoke::version_words(&unit),
         &[],
+        false,
     )?;
     let check = command(
         &unit,
@@ -49,6 +50,7 @@ pub fn recipe_commands(
         rust.as_ref(),
         &argv.words(&unit.args, &operands.given),
         &argv.env,
+        unit.tool == Tool::Clippy,
     )?;
     let launches = launches(unit.tool, &probe, rust.as_ref())?;
     Ok(RecipeCommands {
@@ -113,6 +115,7 @@ fn command(
     rust: Option<&rust::Launch>,
     words: &[String],
     env: &[(String, String)],
+    recorded_clippy: bool,
 ) -> Result<Command, String> {
     let argv = invoke::command_line(unit, rust, None, words);
     let cwd = unit.cwd(ctx.root);
@@ -129,8 +132,11 @@ fn command(
             role: process::Role::Check,
         },
     };
-    process::command(&launch, invoke::environment(unit, ctx, env, rust))
-        .map_err(|_| "could not reconstruct the native launch".into())
+    process::command(
+        &launch,
+        invoke::environment(unit, ctx, env, rust, recorded_clippy),
+    )
+    .map_err(|_| "could not reconstruct the native launch".into())
 }
 
 fn outer_program(command: &Command) -> Result<PathBuf, String> {
@@ -171,6 +177,40 @@ mod tests {
         let before = binding(root);
         fs::write(root.join("nested/rustfmt.toml"), "edition = '2024'\n").unwrap();
         assert_ne!(before, binding(root));
+    }
+
+    #[test]
+    fn the_clippy_tree_recipe_sets_incremental_zero_only_for_the_check() {
+        let fixture = fixture();
+        let unit = Unit {
+            name: "clippy".into(),
+            tool: Tool::Clippy,
+            root: String::new(),
+            paths: Vec::new(),
+            launcher: Vec::new(),
+            executable: None,
+            version: "0.1.100".into(),
+            project_file: None,
+            args: Vec::new(),
+        };
+        let ctx = Ctx {
+            root: fixture.path(),
+            project_files: &[],
+            tracked_files: &[],
+            mode: Mode::Check,
+            threads: 1,
+            limit: Duration::from_secs(1),
+            control: Control::default(),
+        };
+        let commands = recipe_commands(&unit, ctx, Scope::Full).unwrap();
+        let incremental = |command: &Command| {
+            command
+                .get_envs()
+                .find(|(name, _)| *name == "CARGO_INCREMENTAL")
+                .map(|(_, value)| value.map(std::ffi::OsStr::to_owned))
+        };
+        assert_eq!(incremental(&commands.check), Some(Some("0".into())));
+        assert_eq!(incremental(&commands.probe), None);
     }
 
     fn binding(root: &Path) -> impl std::fmt::Debug + PartialEq {

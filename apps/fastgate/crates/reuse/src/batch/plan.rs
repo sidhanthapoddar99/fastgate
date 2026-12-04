@@ -1,4 +1,4 @@
-//! The candidate shapes and the union of questions they ask.
+//! Candidate shapes and the observations their compatible questions share.
 
 use super::Unit;
 use crate::candidates;
@@ -19,7 +19,7 @@ pub(super) struct Plan {
 
 pub(super) struct Candidate {
     pub shape: Shape,
-    /// A shared question index for each label in the shape's label order.
+    /// The observation index for each label in the shape's label order.
     pub questions: Vec<usize>,
 }
 
@@ -74,7 +74,31 @@ impl Plan {
 struct Collect {
     shapes: Vec<Candidate>,
     loaded: HashMap<Digest, Option<usize>>,
-    labels: BTreeMap<Label, (usize, Ask, bool)>,
+    labels: LabelQuestions,
+}
+
+type LabelQuestions = BTreeMap<(Label, ObservationClass), (usize, Ask, bool)>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ObservationClass {
+    Ordinary,
+    StableDirectory,
+    LeaseAncestor,
+    HostParent,
+}
+
+impl ObservationClass {
+    fn of(ask: Ask) -> Self {
+        if ask.stable_directory_only() {
+            Self::StableDirectory
+        } else if ask.is_lease_ancestor_stat() {
+            Self::LeaseAncestor
+        } else if ask.is_host_pseudo_parent() {
+            Self::HostParent
+        } else {
+            Self::Ordinary
+        }
+    }
 }
 
 impl Collect {
@@ -113,16 +137,17 @@ impl Collect {
 
     fn question(&mut self, label: Label, ask: Ask) -> usize {
         let next = self.labels.len();
-        let (index, held, plain_enter) = self.labels.entry(label).or_insert((next, ask, false));
+        let key = (label, ObservationClass::of(ask));
+        let (index, held, plain_enter) = self.labels.entry(key).or_insert((next, ask, false));
         *held |= ask;
         *plain_enter |= ask == Ask::ENTER;
         *index
     }
 }
 
-fn groups(labels: BTreeMap<Label, (usize, Ask, bool)>) -> BTreeMap<Root, Vec<Question>> {
+fn groups(labels: LabelQuestions) -> BTreeMap<Root, Vec<Question>> {
     let mut groups = BTreeMap::<Root, Vec<Question>>::new();
-    for (label, (index, ask, plain_enter)) in labels {
+    for ((label, _), (index, ask, plain_enter)) in labels {
         groups
             .entry(label.root().clone())
             .or_default()
@@ -134,4 +159,45 @@ fn groups(labels: BTreeMap<Label, (usize, Ask, bool)>) -> BTreeMap<Root, Vec<Que
             });
     }
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidates_share_an_observation_only_with_compatible_questions() {
+        let mut collect = Collect::default();
+        let directory = Label::new(Root::artifact("cargo").unwrap(), b"debug").unwrap();
+        let ordinary = collect.question(directory.clone(), Ask::ENTER);
+        let stable = collect.question(directory.clone(), Ask::STABLE_DIRECTORY);
+        assert_ne!(ordinary, stable);
+        assert_eq!(
+            collect.question(
+                directory.clone(),
+                Ask::STABLE_DIRECTORY | Ask::EXISTS | Ask::ENTER
+            ),
+            stable
+        );
+        assert_eq!(
+            collect.question(directory, Ask::STABLE_DIRECTORY | Ask::LIST),
+            ordinary
+        );
+
+        let host = Label::new(Root::Host, b"proc/sys/vm").unwrap();
+        let parent = Ask::HOST_PSEUDO_PARENT | Ask::ENTER;
+        let ancestor = collect.question(host.clone(), parent);
+        let direct = collect.question(host.clone(), Ask::STAT);
+        assert_ne!(ancestor, direct);
+        assert_eq!(collect.question(host, parent), ancestor);
+
+        let lease = Label::new(Root::Host, b"tmp").unwrap();
+        let ancestor = collect.question(lease.clone(), Ask::LEASE_ANCESTOR_STAT);
+        let ordinary = collect.question(lease.clone(), Ask::STAT);
+        assert_ne!(ancestor, ordinary);
+        assert_eq!(
+            collect.question(lease, Ask::LEASE_ANCESTOR_STAT | Ask::ENTER),
+            ancestor
+        );
+    }
 }

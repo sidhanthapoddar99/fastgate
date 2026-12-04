@@ -5,13 +5,14 @@ mod observation;
 
 use super::BatchTiming;
 use super::plan::{Plan, Question};
-use fastgate_answer::{Coarse, Refused, Root, stat_pass};
+use fastgate_answer::{Coarse, Memo, Refused, Root, host_pseudo_question, stat_pass};
 use fastgate_passes::Checkout;
 use fastgate_tree::{Ask, Root as Class};
 use fastgate_walk::Roots;
 use std::path::Path;
 use std::time::Instant;
 
+use observation::ReadContext;
 pub(super) use observation::{Failure, Observation};
 
 /// The two passes start from separately pinned roots. Using A's handles for B could certify a
@@ -21,6 +22,7 @@ pub(super) fn validate(
     roots: &Roots,
     plan: &Plan,
     workers: usize,
+    memo: &Memo,
     timing: &mut BatchTiming,
 ) -> Vec<Result<Observation, Failure>> {
     let workers = workers.clamp(
@@ -34,10 +36,13 @@ pub(super) fn validate(
     let Ok(first_checkout) = pin(checkout, roots, &Class::Checkout) else {
         return observed;
     };
-    let sampled = Coarse::now();
+    let read = ReadContext {
+        sampled: Coarse::now(),
+        memo,
+    };
     for (class, questions) in plan.groups() {
         let _ = with_group(checkout, roots, class, &first_checkout, |root| {
-            collect(root, questions, &mut observed, sampled, workers);
+            collect(root, questions, &mut observed, read, workers);
         });
     }
     timing.pass_a = started.elapsed();
@@ -121,7 +126,7 @@ fn collect(
     root: &Root,
     questions: &[Question],
     target: &mut [Result<Observation, Failure>],
-    sampled: Coarse,
+    read: ReadContext<'_>,
     workers: usize,
 ) {
     let initial = stat_ordinary(root, questions, workers);
@@ -130,7 +135,7 @@ fn collect(
         target_values(
             target,
             questions,
-            observations(root, questions, &initial, sampled),
+            observations(root, questions, &initial, read),
         );
         return;
     }
@@ -141,7 +146,7 @@ fn collect(
             .map(|(qs, stamps)| {
                 (
                     qs,
-                    scope.spawn(move || observations(root, qs, stamps, sampled)),
+                    scope.spawn(move || observations(root, qs, stamps, read)),
                 )
             })
             .collect();
@@ -168,7 +173,7 @@ fn observations(
     root: &Root,
     questions: &[Question],
     stamps: &[observation::Stat],
-    sampled: Coarse,
+    read: ReadContext<'_>,
 ) -> Vec<Result<Observation, Failure>> {
     questions
         .iter()
@@ -178,12 +183,13 @@ fn observations(
                 return Observation::read_host(&root.path().join(&question.path), question.ask);
             }
             let collect = |root: &Root, path: &Path, stat| {
-                let mut observed = Observation::read(root, path, question.ask, stat, sampled)?;
+                let mut observed =
+                    Observation::read_with_memo(root, path, question.ask, stat, read)?;
                 if question.plain_enter
                     && (question.ask.is_lease_ancestor_stat()
                         || question.ask.contains(Ask::DIRECTORY_ANCHOR))
                 {
-                    observed.keep_plain_enter(root, path, stat, sampled);
+                    observed.keep_plain_enter(root, path, stat, read.sampled);
                 }
                 Ok(observed)
             };
@@ -227,6 +233,7 @@ fn confirm(
 fn pseudo(root: &Root, question: &Question) -> bool {
     root.path() == Path::new("/")
         && (question.path.starts_with("proc") || question.path.starts_with("sys"))
+        && host_pseudo_question(&root.path().join(&question.path), question.ask)
 }
 
 fn stat_ordinary(root: &Root, questions: &[Question], workers: usize) -> Vec<observation::Stat> {

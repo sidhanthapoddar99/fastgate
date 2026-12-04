@@ -48,13 +48,19 @@ impl Ask {
     pub const LIST: Self = Self(1 << 6);
     /// Read the filesystem type and mount flags of a named object.
     pub const FILESYSTEM_KIND: Self = Self(1 << 7);
+    /// Opened a controlling-terminal selector from a session without a terminal.
+    pub const CONTROLLING_TERMINAL_DEVICE: Self = Self(1 << 17);
+    /// Opened or inspected a directory whose own entries may change during the run.
+    pub const STABLE_DIRECTORY: Self = Self(1 << 18);
+    /// Traversed a kernel directory on the direct route to a recorded host setting.
+    pub const HOST_PSEUDO_PARENT: Self = Self(1 << 19);
 
     /// Opened a directory handle used only as a path anchor.
     pub const DIRECTORY_ANCHOR: Self = Self(1 << 15);
     /// Observed the stable identity and permissions of an authenticated lease TMPDIR ancestor.
     pub const LEASE_ANCESTOR_STAT: Self = Self(1 << 16);
 
-    const KNOWN: u32 = 0x0001_ffff;
+    const KNOWN: u32 = 0x000f_ffff;
 
     pub const fn is_lease_ancestor_stat(self) -> bool {
         self.contains(Self::LEASE_ANCESTOR_STAT)
@@ -99,14 +105,14 @@ impl Ask {
     /// The shortest little-endian encoding keeps older one- and two-byte questions intact.
     pub(crate) fn encode<S: Sink>(self, frame: &mut Frame<S>) {
         let bytes = self.0.to_le_bytes();
-        let len = if bytes[2] != 0 {
+        let width = if bytes[2] != 0 {
             3
         } else if bytes[1] != 0 {
             2
         } else {
             1
         };
-        frame.field(&bytes[..len]);
+        frame.field(&bytes[..width]);
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
@@ -135,9 +141,27 @@ impl Ask {
         self.intersects(Self(Self::ENTER.0 | Self::LIST.0))
     }
 
+    /// Exists and traversal can use the proved directory identity. Other asks need the full stamp.
+    pub const fn stable_directory_only(self) -> bool {
+        self.contains(Self::STABLE_DIRECTORY)
+            && self.0 & !(Self::STABLE_DIRECTORY.0 | Self::EXISTS.0 | Self::ENTER.0) == 0
+    }
+
+    /// A pure host-parent traversal has no direct observation of the directory itself.
+    pub const fn is_host_pseudo_parent(self) -> bool {
+        self.0 == Self::HOST_PSEUDO_PARENT.0 | Self::ENTER.0
+    }
+
+    /// Whether a permitted character device has a numbered, content-free answer.
+    pub const fn wants_character_device(self) -> bool {
+        self.intersects(Self(Self::READ.0 | Self::CONTROLLING_TERMINAL_DEVICE.0))
+    }
+
     /// Whether the answer holds the object's mode, owner and, for a regular file, its content.
-    pub(crate) const fn wants_meta(self) -> bool {
-        self.intersects(Self(Self::STAT.0 | Self::READ.0 | Self::EXEC.0))
+    pub const fn wants_meta(self) -> bool {
+        self.intersects(Self(
+            Self::STAT.0 | Self::READ.0 | Self::EXEC.0 | Self::CONTROLLING_TERMINAL_DEVICE.0,
+        ))
     }
 }
 
@@ -180,6 +204,15 @@ impl fmt::Debug for Ask {
         }
         if self.contains(Self::LEASE_ANCESTOR_STAT) {
             set.push("LEASE_ANCESTOR_STAT".into());
+        }
+        if self.contains(Self::CONTROLLING_TERMINAL_DEVICE) {
+            set.push("CONTROLLING_TERMINAL_DEVICE".to_owned());
+        }
+        if self.contains(Self::STABLE_DIRECTORY) {
+            set.push("STABLE_DIRECTORY".to_owned());
+        }
+        if self.contains(Self::HOST_PSEUDO_PARENT) {
+            set.push("HOST_PSEUDO_PARENT".to_owned());
         }
         write!(f, "Ask({})", set.join("|"))
     }

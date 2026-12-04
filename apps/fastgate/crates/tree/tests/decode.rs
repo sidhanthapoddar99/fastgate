@@ -35,6 +35,15 @@ fn a_well_formed_shape_decodes() {
 }
 
 #[test]
+fn a_stable_directory_question_round_trips() {
+    let mut node = Bytes::new(b"shape");
+    node.u32(1).field(b"directory").field(&[0, 0, 4]).field(&[]);
+    let record = node.0;
+    let shape = with_node(record.clone()).expect("decode the pinned directory question");
+    assert_eq!(shape.encode()[1].1, record);
+}
+
+#[test]
 fn trailing_bytes_are_refused() {
     let mut node = flat(&[(b"a.rs", READ, None)]);
     node.push(0);
@@ -68,13 +77,16 @@ fn a_nul_or_a_slash_in_a_name_is_refused() {
 }
 
 #[test]
-fn unknown_tags_and_ask_bits_are_refused() {
+fn unknown_tags_and_noncanonical_asks_are_refused() {
     let mut node = Bytes::new(b"shape2");
     node.u32(0);
     assert_eq!(with_node(node.0), Err(Error::UnknownTag));
+    let mut bad_ask = Bytes::new(b"shape");
+    bad_ask.u32(1).field(b"a").field(&[1, 0]).field(&[]);
+    assert_eq!(with_node(bad_ask.0), Err(Error::BadField("ask")));
     assert_eq!(
-        with_node(node_with_ask(&[0, 0, 2])),
-        Err(Error::BadAsk(0x2_0000))
+        with_node(node_with_ask(&[0, 0, 0x10])),
+        Err(Error::BadAsk(0x10_0000))
     );
     assert_eq!(
         with_node(node_with_ask(&[1, 0, 1])),
@@ -87,7 +99,7 @@ fn unknown_tags_and_ask_bits_are_refused() {
 }
 
 #[test]
-fn filesystem_directory_anchor_and_lease_questions_keep_distinct_canonical_bytes() {
+fn special_questions_keep_distinct_canonical_bytes() {
     for (bytes, ask) in [
         (&[0x80][..], Ask::FILESYSTEM_KIND),
         (&[0, 0x80][..], Ask::DIRECTORY_ANCHOR),
@@ -95,12 +107,28 @@ fn filesystem_directory_anchor_and_lease_questions_keep_distinct_canonical_bytes
             &[0, 0x80, 1][..],
             Ask::DIRECTORY_ANCHOR | Ask::LEASE_ANCESTOR_STAT,
         ),
+        (&[0, 0, 2][..], Ask::CONTROLLING_TERMINAL_DEVICE),
+        (&[0, 0, 4][..], Ask::STABLE_DIRECTORY),
     ] {
         let node = node_with_ask(bytes);
         let shape = with_node(node.clone()).unwrap();
         assert_eq!(shape.ask(shape.find(&checkout("a")).unwrap()), ask);
         assert!(shape.encode().contains(&(Digest::of(&node), node)));
     }
+    let child = flat(&[(b"leaf", READ, None)]);
+    let mut parent = Bytes::new(b"shape");
+    parent
+        .u32(1)
+        .field(b"a")
+        .field(&[ENTER, 0, 8])
+        .field(&Digest::of(&child).0);
+    let shape = with_node_chain(vec![child, parent.0.clone()]).unwrap();
+    assert_eq!(
+        shape.ask(shape.find(&checkout("a")).unwrap()),
+        Ask::ENTER | Ask::HOST_PSEUDO_PARENT
+    );
+    assert!(shape.encode().contains(&(parent.digest(), parent.0)));
+
     for bytes in [&[0x80, 0][..], &[0, 0x80, 0][..], &[0, 0, 1, 0][..]] {
         assert_eq!(with_node(node_with_ask(bytes)), Err(Error::BadField("ask")));
     }

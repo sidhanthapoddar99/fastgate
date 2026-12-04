@@ -42,6 +42,7 @@ fn unit(weak: Digest, stamp: Stamp, nodes: Vec<Option<Digest>>) -> SealedUnit {
                 own: Digest::of(b"root"),
                 walks: true,
                 stamp: Some(stamp),
+                memo: None,
             }),
             None,
         ],

@@ -126,6 +126,21 @@ pub struct Meta {
     pub gid: u32,
 }
 
+/// The Linux identity and permissions of a directory whose own entries may change.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct StableDirectory {
+    pub device: (u32, u32),
+    pub inode: u64,
+    pub meta: Meta,
+}
+
+/// The verified kernel filesystem of a traversed host directory.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum HostFilesystem {
+    Proc,
+    Sys,
+}
+
 /// The device and inode of an opened directory. The answer's kind is Directory.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DirectoryIdentity {
@@ -180,6 +195,10 @@ pub struct RawMeta {
 /// - `link`, the raw target, whenever the object is a symbolic link, whatever was asked of it;
 /// - `listing` when a directory was listed;
 /// - `filesystem_kind` when the filesystem type and mount flags were asked for;
+/// - `character_device` for a permitted device's major and minor numbers;
+/// - `controlling_terminal_device` when the device caused an open to fail without a terminal;
+/// - `stable_directory` for a verified directory whose entries are outputs;
+/// - `host_pseudo_parent` for a directory traversed on the way to a kernel setting;
 /// - `raw` for the raw projection, which refuses a present object without it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Object {
@@ -191,6 +210,10 @@ pub struct Object {
     pub link: Option<Vec<u8>>,
     pub listing: Option<Listing>,
     pub filesystem_kind: Option<FileSystemKind>,
+    pub character_device: Option<(u32, u32)>,
+    pub controlling_terminal_device: bool,
+    pub stable_directory: Option<StableDirectory>,
+    pub host_pseudo_parent: Option<HostFilesystem>,
     pub raw: Option<RawMeta>,
     pub access: AccessAnswers,
 }
@@ -206,6 +229,10 @@ impl Object {
             link: None,
             listing: None,
             filesystem_kind: None,
+            character_device: None,
+            controlling_terminal_device: false,
+            stable_directory: None,
+            host_pseudo_parent: None,
             raw: None,
             access: AccessAnswers::default(),
         }

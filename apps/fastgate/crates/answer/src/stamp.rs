@@ -1,8 +1,8 @@
 //! The stamp: what `statx` says about one object, in a fixed 80-byte form, and the settled rule.
 //!
 //! A stamp holds the unique mount ID, the device, the inode, the birth time, the kind and mode, the
-//! owner and group, the link count, the size, and the modification and change times. Stamps are
-//! compared for equality only. The file handle's generation is not in it: no safe binding in the
+//! owner and group, the link count, the size, the modification and change times, and the device
+//! number for a character device. The file handle's generation is not in it: no safe binding in the
 //! pinned crates gives `name_to_handle_at` or `FS_IOC_GETVERSION`, so the birth time, the inode and
 //! the unique mount ID stand in for it.
 
@@ -13,6 +13,7 @@ pub use clock::{Coarse, Moment};
 pub use kind::Kind;
 
 use crate::Refused;
+use fastgate_tree::{Meta, StableDirectory};
 use rustix::fd::AsFd;
 use rustix::fs::{AtFlags, Statx, StatxFlags, StatxTimestamp, statx};
 use std::fmt;
@@ -39,7 +40,7 @@ const FIELDS: StatxFlags = StatxFlags::TYPE
 /// it is settled only once the clock is this far past it.
 const COARSE_MARGIN: i64 = 2_000_000_000;
 
-// Where each field sits, little-endian. Bytes 72 to 80 are reserved and zero.
+// Where each field sits, little-endian. The device number is zeroed for other kinds.
 const MOUNT: usize = 0;
 const DEV_MAJOR: usize = 8;
 const DEV_MINOR: usize = 12;
@@ -52,7 +53,8 @@ const MODE: usize = 56;
 const UID: usize = 60;
 const GID: usize = 64;
 const LINKS: usize = 68;
-const RESERVED: usize = 72;
+const RDEV_MAJOR: usize = 72;
+const RDEV_MINOR: usize = 76;
 
 /// One object's stamp. Equal stamps on a settled object mean the object did not change between
 /// the two observations.
@@ -112,18 +114,24 @@ impl Stamp {
         put(&mut bytes, UID, &stat.stx_uid.to_le_bytes());
         put(&mut bytes, GID, &stat.stx_gid.to_le_bytes());
         put(&mut bytes, LINKS, &stat.stx_nlink.to_le_bytes());
+        if kind == Kind::CharDevice {
+            put(&mut bytes, RDEV_MAJOR, &stat.stx_rdev_major.to_le_bytes());
+            put(&mut bytes, RDEV_MINOR, &stat.stx_rdev_minor.to_le_bytes());
+        }
         Ok(Self { bytes, kind })
     }
 
-    /// The stamp these bytes hold, or `None` when no stamp has them: a reserved byte set, no
-    /// mount ID, or a mode that names no kind.
+    /// The stamp these bytes hold. Device-number bytes must be zero for other kinds.
     pub fn from_bytes(bytes: &[u8; STAMP_LEN]) -> Option<Self> {
         let stamp = Self {
             bytes: *bytes,
             kind: Kind::File,
         };
-        let valid = bytes[RESERVED..].iter().all(|b| *b == 0) && stamp.mount() != 0;
-        let kind = Kind::from_mode(stamp.u32_at(MODE)).filter(|_| valid)?;
+        let kind = Kind::from_mode(stamp.u32_at(MODE))?;
+        let valid_device = kind == Kind::CharDevice || stamp.u64_at(RDEV_MAJOR) == 0;
+        if stamp.mount() == 0 || !valid_device {
+            return None;
+        }
         Some(Self { kind, ..stamp })
     }
 
@@ -155,12 +163,52 @@ impl Stamp {
         (self.u32_at(DEV_MAJOR), self.u32_at(DEV_MINOR))
     }
 
+    /// The character device's kernel major and minor numbers.
+    pub fn rdev(&self) -> Option<(u32, u32)> {
+        (self.kind() == Kind::CharDevice)
+            .then(|| (self.u32_at(RDEV_MAJOR), self.u32_at(RDEV_MINOR)))
+    }
+
+    /// Compares a character device's identity and permissions for warm answers.
+    pub fn same_character_device(&self, other: &Self) -> bool {
+        self.rdev()
+            .is_some_and(|number| other.rdev() == Some(number))
+            && self.mode() == other.mode()
+            && self.uid() == other.uid()
+            && self.gid() == other.gid()
+            && self.mount() == other.mount()
+            && self.links() != 0
+            && self.links() == other.links()
+    }
+
     pub fn inode(&self) -> u64 {
         self.u64_at(INODE)
     }
 
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+
+    /// The directory fields left unchanged by creating or removing its children.
+    pub fn stable_directory(&self) -> Option<StableDirectory> {
+        (self.kind() == Kind::Directory).then(|| StableDirectory {
+            device: self.device(),
+            inode: self.inode(),
+            meta: Meta {
+                mode: self.mode() as u16,
+                uid: self.uid(),
+                gid: self.gid(),
+            },
+        })
+    }
+
+    /// Checks that separate pins stayed on the same directory, ignoring entry churn.
+    pub fn same_stable_directory(&self, other: &Self) -> bool {
+        self.mount() == other.mount()
+            && self.born() == other.born()
+            && self
+                .stable_directory()
+                .is_some_and(|directory| Some(directory) == other.stable_directory())
     }
 
     /// The permission bits, set-ID and sticky bits included, without the type bits.
@@ -225,6 +273,7 @@ impl fmt::Debug for Stamp {
             .field("device", &self.device())
             .field("inode", &self.inode())
             .field("kind", &self.kind)
+            .field("rdev", &self.rdev())
             .field("mode", &format_args!("{:o}", self.mode()))
             .field("uid", &self.uid())
             .field("gid", &self.gid())

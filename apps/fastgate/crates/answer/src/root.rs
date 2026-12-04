@@ -23,6 +23,8 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+type StampMatch = fn(&Stamp, &Stamp) -> bool;
+
 /// A directory held open for the life of the value. Every question below it opens from this
 /// handle, follows no link the label does not name and stays on its mount, so a rename or a mount
 /// above the root changes no answer.

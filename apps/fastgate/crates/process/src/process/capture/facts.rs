@@ -21,6 +21,7 @@ pub struct RecordedLaunchFacts {
     cgroup: PathBuf,
     helper_pid: u32,
     no_new_privileges: bool,
+    no_controlling_terminal: bool,
     identity: (u32, u32),
 }
 
@@ -39,6 +40,11 @@ impl RecordedLaunchFacts {
         self.no_new_privileges
     }
 
+    /// The stopped helper's kernel-reported controlling terminal number was zero.
+    pub fn no_controlling_terminal(&self) -> bool {
+        self.no_controlling_terminal
+    }
+
     /// Process identity for locating the measured helper's exec boundary in the recording.
     pub fn helper_pid(&self) -> u32 {
         self.helper_pid
@@ -52,12 +58,15 @@ impl RecordedLaunchFacts {
     fn capture(task: &Path, helper_pid: u32) -> io::Result<Self> {
         let status = status::Snapshot::read(task)?;
         let identity = status.verify_recorded()?;
-        let bound = Fingerprint::read(task, &status)?;
+        let terminal = tty_number(task)?;
+        let no_controlling_terminal = terminal == 0;
+        let bound = Fingerprint::read(task, &status, no_controlling_terminal)?;
         let cgroup = cgroup(task)?;
         let again = status::Snapshot::read(task)?;
-        if bound != Fingerprint::read(task, &again)?
+        if bound != Fingerprint::read(task, &again, no_controlling_terminal)?
             || status.tracer != again.tracer
             || cgroup != self::cgroup(task)?
+            || terminal != tty_number(task)?
         {
             return Err(invalid(
                 "the traced helper's launch facts changed during the sample",
@@ -69,19 +78,29 @@ impl RecordedLaunchFacts {
             cgroup,
             helper_pid,
             no_new_privileges: true,
+            no_controlling_terminal,
             identity,
         })
     }
 }
 
-/// Expected stop-point evidence for a child launched by the closed recorder from this thread.
-/// Include the coordinator's planned signal handlers when it has yet to install them.
-/// A recording is reusable only when its actual, independently measured samples match this.
+/// Expected stop-point evidence for a closed native recorder in its own session.
 pub fn expected_recorded_launch_digest(caught_signals: u64) -> io::Result<[u8; 32]> {
+    expected_launch_digest(true, caught_signals)
+}
+
+/// Expected stop-point evidence for a streaming recorder in the caller's session.
+/// Include the signal handlers dispatch will install before launching the worker.
+pub fn expected_streaming_launch_digest(caught_signals: u64) -> io::Result<[u8; 32]> {
+    expected_launch_digest(false, caught_signals)
+}
+
+fn expected_launch_digest(detached: bool, caught_signals: u64) -> io::Result<[u8; 32]> {
     let task = Path::new("/proc/thread-self");
     let read = || {
         let status = status::Snapshot::read(task)?.expected_recorded(caught_signals)?;
-        let digest = Fingerprint::read(task, &status)?.digest()?;
+        let no_controlling_terminal = detached || tty_number(task)? == 0;
+        let digest = Fingerprint::read(task, &status, no_controlling_terminal)?.digest()?;
         let slack = rustix::thread::current_timer_slack()?;
         Ok::<_, io::Error>((with_recorded_timer_slack(digest, slack), status.tracer))
     };
@@ -108,19 +127,24 @@ struct Fingerprint<'a> {
     limits: Vec<(&'static str, u64, u64)>,
     personality: u32,
     security: String,
+    no_controlling_terminal: bool,
 }
 
 impl<'a> Fingerprint<'a> {
     fn digest(&self) -> io::Result<[u8; 32]> {
         let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
         Ok(Sha256::new()
-            .chain_update(b"fastgate-recorded-launch-facts-v1\0")
+            .chain_update(b"fastgate-recorded-launch-facts-v2\0")
             .chain_update(bytes)
             .finalize()
             .into())
     }
 
-    fn read(task: &Path, status: &'a status::Snapshot) -> io::Result<Self> {
+    fn read(
+        task: &Path,
+        status: &'a status::Snapshot,
+        no_controlling_terminal: bool,
+    ) -> io::Result<Self> {
         let personality = u32::from_str_radix(bounded(&task.join("personality"), 64)?.trim(), 16)
             .map_err(|_| invalid("unrecognised process personality"))?;
         Ok(Self {
@@ -128,8 +152,34 @@ impl<'a> Fingerprint<'a> {
             limits: limits(&bounded(&task.join("limits"), 4096)?)?,
             personality,
             security: bounded(&task.join("attr/current"), 4096)?,
+            no_controlling_terminal,
         })
     }
+}
+
+fn tty_number(task: &Path) -> io::Result<i32> {
+    let text = bounded(&task.join("stat"), 4096)?;
+    let invalid_stat = || invalid("unrecognised process stat controlling terminal field");
+    let (pid, comm_and_fields) = text.split_once(" (").ok_or_else(invalid_stat)?;
+    pid.parse::<u32>().map_err(|_| invalid_stat())?;
+    // The command name can itself contain spaces and closing parentheses. Field 7 is
+    // tty_nr, after the state, parent PID, process-group ID and session ID.
+    let (_, fields) = comm_and_fields.rsplit_once(") ").ok_or_else(invalid_stat)?;
+    let mut fields = fields.split_ascii_whitespace();
+    if !fields.next().is_some_and(|state| state.len() == 1)
+        || (0..3).any(|_| {
+            fields
+                .next()
+                .and_then(|field| field.parse::<i32>().ok())
+                .is_none()
+        })
+    {
+        return Err(invalid_stat());
+    }
+    fields
+        .next()
+        .and_then(|field| field.parse().ok())
+        .ok_or_else(invalid_stat)
 }
 
 fn cgroup(task: &Path) -> io::Result<PathBuf> {

@@ -5,7 +5,7 @@ mod codec;
 #[cfg(test)]
 mod tests;
 
-use fastgate_answer::Stamp;
+use fastgate_answer::{MEMO_ENTRY_LEN, Memo, Moment, Stamp};
 use fastgate_diag::{Diagnostic, codes::home::PASS_NOT_STORED};
 use fastgate_passes::{Checkout, SealRead, Store};
 use fastgate_segment::Seal;
@@ -35,6 +35,7 @@ pub(crate) struct SealedLabel {
     pub(crate) own: Digest,
     pub(crate) walks: bool,
     pub(crate) stamp: Option<Stamp>,
+    pub(crate) memo: Option<[u8; MEMO_ENTRY_LEN]>,
 }
 
 impl SealState {
@@ -59,6 +60,16 @@ impl SealState {
         Some(self.rows.get(weak)?.view(self.file.as_deref()?))
     }
 
+    pub(crate) fn memo(&self, recipes: &[Digest]) -> Memo {
+        let mut memo = Memo::new();
+        if let Ok(before) = Moment::now() {
+            for view in recipes.iter().filter_map(|recipe| self.get(recipe)) {
+                view.restore_memo(&mut memo, &before);
+            }
+        }
+        memo
+    }
+
     fn into_units(self) -> BTreeMap<Digest, SealedUnit> {
         self.file.map_or_else(BTreeMap::new, |file| {
             self.rows
@@ -76,6 +87,7 @@ impl SealedUnit {
         shape: &Shape,
         fold: &Fold<'_>,
         stamps: impl IntoIterator<Item = Option<Stamp>>,
+        memo: &Memo,
     ) -> Option<Self> {
         let stamps: Vec<_> = stamps.into_iter().collect();
         if stamps.len() != shape.label_count() || stamps.is_empty() {
@@ -83,7 +95,16 @@ impl SealedUnit {
         }
         let labels = shape.labels().zip(stamps).map(|(id, stamp)| {
             let (own, walks) = fold.label_digest(id)?;
-            Some(SealedLabel { own, walks, stamp })
+            let memo = stamp
+                .as_ref()
+                .and_then(|stamp| memo.get(stamp))
+                .map(|entry| entry.encode());
+            Some(SealedLabel {
+                own,
+                walks,
+                stamp,
+                memo,
+            })
         });
         Some(Self {
             shape: shape.digest(),

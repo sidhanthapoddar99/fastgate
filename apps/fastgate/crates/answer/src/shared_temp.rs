@@ -1,7 +1,7 @@
 //! Identity and search permission of the two shared host temp directories.
 
-use crate::{Kind, Refused, Root, Stamp};
-use fastgate_tree::{Answer, Ask, Meta};
+use crate::{Refused, Root, Stamp};
+use fastgate_tree::{Answer, Ask, StableDirectory};
 use rustix::fs::{Access, AtFlags, accessat};
 use rustix::io::Errno;
 use std::path::Path;
@@ -52,8 +52,8 @@ impl SharedTemp {
         {
             return Err(Refused::AccessContext);
         }
-        let anchor = Identity::of(stamp);
-        if expected.is_some_and(|stamp| Identity::of(&stamp) != anchor) {
+        let anchor = Identity::of(stamp)?;
+        if expected.is_some_and(|stamp| Identity::of(&stamp).ok() != Some(anchor)) {
             return Err(Refused::Changed);
         }
         descriptor_access(&root, Access::EXEC_OK)?;
@@ -68,7 +68,7 @@ fn protected_parent(path: &Path) -> Result<Identity, Refused> {
         return Err(Refused::AccessContext);
     }
     match descriptor_access(&root, Access::WRITE_OK) {
-        Err(Refused::Errno(Errno::ACCESS | Errno::PERM | Errno::ROFS)) => Ok(Identity::of(stamp)),
+        Err(Refused::Errno(Errno::ACCESS | Errno::PERM | Errno::ROFS)) => Identity::of(stamp),
         _ => Err(Refused::AccessContext),
     }
 }
@@ -80,7 +80,7 @@ fn descriptor_access(root: &Root, requested: Access) -> Result<(), Refused> {
 /// Compare only the fields that identify a stable directory and its permissions. Its size,
 /// link count, mtime and ctime can all change as unrelated peers make and remove entries.
 pub fn same_shared_temp(left: &Stamp, right: &Stamp) -> bool {
-    left.kind() == Kind::Directory && Identity::of(left) == Identity::of(right)
+    left.same_stable_directory(right)
 }
 
 /// The exact persistent ancestors of a queue lease's temporary directory.
@@ -113,7 +113,7 @@ impl LeaseAncestor {
         {
             return Err(Refused::Changed);
         }
-        Ok(Self(Identity::of(live)))
+        Ok(Self(Identity::of(live)?))
     }
 
     pub fn answer(&self) -> Answer {
@@ -203,14 +203,26 @@ mod tests {
     #[test]
     fn lease_ancestor_stat_binds_owner_and_group_but_not_birth_in_the_answer() {
         let root = Root::pin(Path::new("/")).unwrap();
-        let first = Identity::of(root.stamp());
+        let first = Identity::of(root.stamp()).unwrap();
         for changed in [
             Identity {
-                uid: first.uid ^ 1,
+                directory: StableDirectory {
+                    meta: fastgate_tree::Meta {
+                        uid: first.directory.meta.uid ^ 1,
+                        ..first.directory.meta
+                    },
+                    ..first.directory
+                },
                 ..first
             },
             Identity {
-                gid: first.gid ^ 1,
+                directory: StableDirectory {
+                    meta: fastgate_tree::Meta {
+                        gid: first.directory.meta.gid ^ 1,
+                        ..first.directory.meta
+                    },
+                    ..first.directory
+                },
                 ..first
             },
         ] {
@@ -227,39 +239,27 @@ mod tests {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Identity {
-    kind: Kind,
     mount: u64,
-    device: (u32, u32),
-    inode: u64,
     birth: i64,
-    mode: u32,
-    uid: u32,
-    gid: u32,
+    directory: StableDirectory,
 }
 
 impl Identity {
-    fn of(stamp: &Stamp) -> Self {
-        Self {
-            kind: stamp.kind(),
+    fn of(stamp: &Stamp) -> Result<Self, Refused> {
+        Ok(Self {
             mount: stamp.mount(),
-            device: stamp.device(),
-            inode: stamp.inode(),
             birth: stamp.born(),
-            mode: stamp.mode(),
-            uid: stamp.uid(),
-            gid: stamp.gid(),
-        }
+            directory: stamp
+                .stable_directory()
+                .ok_or_else(|| Refused::Kind(stamp.kind()))?,
+        })
     }
 
     fn lease_ancestor(self) -> Answer {
         Answer::LeaseAncestor(Box::new(fastgate_tree::LeaseAncestor {
-            meta: Meta {
-                mode: self.mode as u16,
-                uid: self.uid,
-                gid: self.gid,
-            },
-            device: self.device,
-            inode: self.inode,
+            meta: self.directory.meta,
+            device: self.directory.device,
+            inode: self.directory.inode,
             mount: self.mount,
         }))
     }

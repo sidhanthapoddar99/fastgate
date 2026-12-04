@@ -82,7 +82,7 @@ pub fn enrol_reads(
             let _ = memo.record(&read);
         }
     }
-    Ok(HostBefore::read(roots, candidates))
+    Ok(HostBefore::read(roots, candidates, &mut live))
 }
 
 fn rebase(roots: &Roots, label: &Label) -> Option<PathBuf> {

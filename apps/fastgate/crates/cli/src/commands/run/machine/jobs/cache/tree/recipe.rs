@@ -272,7 +272,7 @@ fn ambient_facts(recipe: &mut Recipe) -> Result<[u8; 32], String> {
         .map_err(error)?;
     // Job dispatch installs these handlers before looking up or starting the worker.
     let caught = fastgate_queue::launch::Interrupt::caught_signal_mask();
-    let launch = fastgate_process::process::capture::expected_recorded_launch_digest(caught)
+    let launch = fastgate_process::process::capture::expected_streaming_launch_digest(caught)
         .map_err(|why| format!("the test launch facts could not be measured: {why}"))?;
     recipe.set("launch-facts", bytes(launch)).map_err(error)?;
     Ok(launch)

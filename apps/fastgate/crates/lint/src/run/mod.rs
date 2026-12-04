@@ -44,6 +44,9 @@ pub use recipe::{RecipeCommands, recipe_commands};
 pub use report_budget::ReportBudget;
 pub use rust::{RustfmtEdition, RustfmtSource, clippy_target_dir};
 
+/// The recorder cannot credit input from a previous rustc incremental session.
+pub const RECORDED_CLIPPY_INCREMENTAL: (&str, &str) = ("CARGO_INCREMENTAL", "0");
+
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
 pub struct Control<'a> {

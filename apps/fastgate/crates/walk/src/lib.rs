@@ -13,6 +13,7 @@
 //! the walk gives it the outcome the recorder logged, and a forbidden name anywhere on the way
 //! leaves the run with no record.
 
+mod cargo_generated;
 mod credit;
 mod enrol;
 mod live;
@@ -23,8 +24,10 @@ mod scratch;
 mod walked;
 mod witness;
 
+pub use cargo_generated::CargoGeneratedOpens;
 pub use credit::{Credit, RunCredit, RunStart};
 pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
+pub use questions::proves_terminal_open;
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
 pub use scratch::{ArtifactProof, CargoScratch};

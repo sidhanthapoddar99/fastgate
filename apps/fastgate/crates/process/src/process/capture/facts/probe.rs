@@ -2,14 +2,14 @@
 
 use super::{RecordedLaunchFacts, bounded, invalid, status};
 use crate::process::tree;
-use rustix::process::{Pid, WaitId, WaitIdOptions, getpgid, waitid};
+use rustix::process::{Pid, WaitId, WaitIdOptions, getpgid, getsid, waitid};
 use std::{
     ffi::OsString,
     fs::{self, File},
     io::{self, Read},
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -25,6 +25,7 @@ pub(in crate::process::capture) type Sample = Arc<Mutex<Option<io::Result<Record
 pub(in crate::process::capture) struct Probe {
     prefix: Vec<u8>,
     image: (u64, u64),
+    detached: bool,
     result: Sample,
 }
 
@@ -41,6 +42,15 @@ pub(in crate::process::capture) fn dispatch() -> Option<ExitCode> {
 
 fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let _tag = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+    let detach = match args
+        .next()
+        .as_deref()
+        .map(std::ffi::OsStr::as_encoded_bytes)
+    {
+        Some(b"detached") => true,
+        Some(b"inherited") => false,
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
     let program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     // The narrow trace attributes this getter to the held helper before the tool execs.
     rustix::thread::current_timer_slack()?;
@@ -52,7 +62,12 @@ fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             Err(why) => return Err(why.into()),
         }
     }
-    Err(Command::new(program).args(args).exec())
+    let mut command = Command::new(program);
+    command.args(args);
+    if detach {
+        command.stdin(Stdio::null());
+    }
+    Err(command.exec())
 }
 
 impl Probe {
@@ -62,9 +77,10 @@ impl Probe {
         result: Sample,
         command: &Command,
         isolated: bool,
+        detached: bool,
     ) -> Option<Self> {
         let prepared = verify_loader(command, isolated)
-            .and_then(|()| Self::prepare(words, tag, result.clone()));
+            .and_then(|()| Self::prepare(words, tag, result.clone(), detached));
         match prepared {
             Ok(probe) => Some(probe),
             Err(why) => {
@@ -74,7 +90,12 @@ impl Probe {
         }
     }
 
-    fn prepare(words: &mut Vec<String>, tag: String, result: Sample) -> io::Result<Self> {
+    fn prepare(
+        words: &mut Vec<String>,
+        tag: String,
+        result: Sample,
+        detached: bool,
+    ) -> io::Result<Self> {
         let eligible = words.first().is_some_and(|word| word == TRACER)
             && words.iter().position(|word| word == "--") == words.len().checked_sub(1)
             && words.iter().any(|word| word == "--seccomp-bpf")
@@ -94,12 +115,14 @@ impl Probe {
         if self::image(Path::new(&binary))? != image {
             return Err(invalid("the recorded launch helper path changed image"));
         }
-        let args = [binary, HELPER.into(), tag];
+        let mode = if detached { "detached" } else { "inherited" };
+        let args = [binary, HELPER.into(), tag, mode.into()];
         let prefix = args.iter().flat_map(|arg| arg.bytes().chain([0])).collect();
         words.extend(args);
         Ok(Self {
             prefix,
             image,
+            detached,
             result,
         })
     }
@@ -121,7 +144,7 @@ impl Probe {
             if let Some(helper) = self.find(leader)?
                 && waiting_on_stdin(helper)?
             {
-                return sample(leader, helper);
+                return sample(leader, helper, self.detached);
             }
             // Observe exit without reaping. Capture still owns this PID and its process group.
             match waitid(WaitId::Pid(child), OBSERVE_EXIT) {
@@ -220,18 +243,22 @@ fn waiting_on_stdin(pid: u32) -> io::Result<bool> {
         && matches!(fields.next(), Some("0x0" | "0")))
 }
 
-fn sample(leader: u32, helper: u32) -> io::Result<RecordedLaunchFacts> {
+fn sample(leader: u32, helper: u32, detached: bool) -> io::Result<RecordedLaunchFacts> {
     let task = task(helper);
     let tracer = status::Snapshot::read(&task)?.tracer;
-    let grouped = |pid| {
-        let pid = i32::try_from(pid)
+    let identity = |pid| {
+        i32::try_from(pid)
             .ok()
             .and_then(Pid::from_raw)
-            .ok_or_else(|| invalid("invalid launch sample process identity"))?;
-        getpgid(Some(pid)).map_err(io::Error::from)
+            .ok_or_else(|| invalid("invalid launch sample process identity"))
     };
-    if grouped(helper)? != grouped(leader)?
-        || grouped(tracer)? != grouped(leader)?
+    let leader = identity(leader)?;
+    let belongs = |pid| -> io::Result<bool> {
+        let pid = Some(identity(pid)?);
+        Ok(getpgid(pid)? == leader && (!detached || getsid(pid)? == leader))
+    };
+    if !belongs(helper)?
+        || !belongs(tracer)?
         || std::fs::read_link(self::task(tracer).join("exe"))? != Path::new(TRACER)
     {
         return Err(invalid(

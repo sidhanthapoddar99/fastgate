@@ -5,8 +5,11 @@
 //! started: the stamp was settled when the entry was made, so an equal stamp later means no
 //! change in between, and the run lies inside that span.
 
-use crate::{GuardedRead, LeaseProof, Moment, Refused, Stamp};
+use crate::{GuardedRead, Kind, LeaseProof, Moment, Refused, Stamp};
 use std::collections::{HashMap, HashSet};
+
+/// Size of a stored digest and its time on this boot.
+pub const MEMO_ENTRY_LEN: usize = 56;
 
 /// One memo entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +27,14 @@ impl MemoEntry {
     /// When the guarded read behind the entry was proved.
     pub fn made(&self) -> Moment {
         self.made
+    }
+
+    /// The digest and when it was observed. Stored entries do not carry a live read lease.
+    pub fn encode(&self) -> [u8; MEMO_ENTRY_LEN] {
+        let mut bytes = [0; MEMO_ENTRY_LEN];
+        bytes[..32].copy_from_slice(&self.digest);
+        bytes[32..].copy_from_slice(&self.made.encode());
+        bytes
     }
 
     /// Whether a lease guarded that read. Without one, credit from this entry is operational.
@@ -48,23 +59,50 @@ impl Memo {
     /// most runs. Two reads of one stamp that gave different bytes mean the stamp did not track
     /// the content, so the stamp is dropped for good and the second read is refused as changed.
     pub fn record(&mut self, read: &GuardedRead) -> Result<(), Refused> {
-        let stamp = *read.stamp();
+        self.insert(
+            *read.stamp(),
+            MemoEntry {
+                digest: *read.digest(),
+                made: read.made(),
+                lease: read.lease(),
+            },
+        )
+    }
+
+    /// Load a prior guarded read from an authenticated store. An old boot or a future
+    /// date cannot establish this stamp's contents. Conflicting digests poison the stamp.
+    pub fn restore(
+        &mut self,
+        stamp: Stamp,
+        bytes: &[u8; MEMO_ENTRY_LEN],
+        before: &Moment,
+    ) -> Result<(), Refused> {
+        let made = Moment::decode(bytes[32..].try_into().expect("memo moment"));
+        if stamp.kind() != Kind::File || !made.is_before(before) {
+            return Ok(());
+        }
+        self.insert(
+            stamp,
+            MemoEntry {
+                digest: bytes[..32].try_into().expect("memo digest"),
+                made,
+                lease: LeaseProof::Unavailable,
+            },
+        )
+    }
+
+    fn insert(&mut self, stamp: Stamp, entry: MemoEntry) -> Result<(), Refused> {
         if self.poisoned.contains(&stamp) {
             return Err(Refused::Changed);
         }
-        let entry = MemoEntry {
-            digest: *read.digest(),
-            made: read.made(),
-            lease: read.lease(),
-        };
         match self.entries.get(&stamp) {
             Some(known) if known.digest != entry.digest => {
                 self.entries.remove(&stamp);
                 self.poisoned.insert(stamp);
                 Err(Refused::Changed)
             }
-            Some(_) => Ok(()),
-            None => {
+            Some(known) if !entry.made.is_before(&known.made) => Ok(()),
+            _ => {
                 self.entries.insert(stamp, entry);
                 Ok(())
             }
@@ -115,6 +153,27 @@ mod tests {
             Err(Refused::Changed),
             "a poisoned stamp never comes back"
         );
+    }
+
+    #[test]
+    fn a_stored_digest_requires_the_same_boot_and_an_earlier_date() {
+        let stamp = stamp();
+        let mut saved = Memo::new();
+        saved
+            .record(&GuardedRead::with(stamp, [1; 32], Moment::at([4; 16], 6)))
+            .unwrap();
+        let bytes = saved.get(&stamp).unwrap().encode();
+        let mut loaded = Memo::new();
+        for now in [Moment::at([5; 16], 9), Moment::at([4; 16], 6)] {
+            loaded.restore(stamp, &bytes, &now).unwrap();
+            assert!(loaded.is_empty());
+        }
+        loaded
+            .restore(stamp, &bytes, &Moment::at([4; 16], 7))
+            .unwrap();
+        let entry = loaded.get(&stamp).unwrap();
+        assert_eq!(entry.digest(), &[1; 32]);
+        assert_eq!(entry.lease(), LeaseProof::Unavailable);
     }
 
     #[test]

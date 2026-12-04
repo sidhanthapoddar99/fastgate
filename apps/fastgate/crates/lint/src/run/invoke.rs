@@ -1,6 +1,6 @@
 //! Invoke pinned tools and report structured failures without echoing their output.
 
-use super::Ctx;
+use super::{Ctx, RECORDED_CLIPPY_INCREMENTAL};
 use crate::finding::Place;
 use crate::parse::{self, Output, Report, Warnings};
 use crate::process::{self, Failed, Role};
@@ -94,6 +94,7 @@ fn call_with(
     env: &[(String, String)],
     call: Call<'_>,
 ) -> Result<Output> {
+    let recorded_clippy = matches!(call, Call::CargoCheck(_)) && ctx.control.recording.is_some();
     let (role, program, checker_arg, workspace) = match call {
         Call::Probe => (Role::Probe, None, None, None),
         Call::Check => (Role::Check, None, None, None),
@@ -127,7 +128,7 @@ fn call_with(
     };
     process::run(
         launch,
-        environment(unit, ctx, env, rust.as_ref()),
+        environment(unit, ctx, env, rust.as_ref(), recorded_clippy),
         ctx.control,
     )
     .map_err(|f| failed(unit, f))
@@ -158,9 +159,14 @@ pub(super) fn environment<'a>(
     ctx: &'a Ctx<'a>,
     env: &'a [(String, String)],
     rust: Option<&'a super::rust::Launch>,
+    recorded_clippy: bool,
 ) -> impl FnOnce(&mut Command) + 'a {
     move |command| {
         configure_environment(command, unit.tool, ctx, env);
+        if recorded_clippy {
+            let (key, value) = RECORDED_CLIPPY_INCREMENTAL;
+            command.env(key, value);
+        }
         if let Some(rust) = rust {
             rust.apply(command);
         }

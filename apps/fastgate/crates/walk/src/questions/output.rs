@@ -1,6 +1,6 @@
 //! Binds the directory in which a run made or removed one of its own names.
 
-use super::{Walker, changes, check_names};
+use super::{Walker, cargo, changes, check_names};
 use crate::Refusal;
 use crate::live::Ending;
 use fastgate_answer::{Kind, LastLink, shared_temp_path};
@@ -26,7 +26,10 @@ impl Walker<'_, '_> {
         let trail = self.live.resolve(parent, LastLink::Follow)?;
         let folder = trail.end.path();
         check_parent(question, &trail.end)?;
-        self.steps(&trail)?;
+        self.steps_for(
+            &trail,
+            cargo::directory_metadata(question, &trail, self.generated),
+        )?;
         if question.kernel.is_none() {
             self.unproved();
         }
