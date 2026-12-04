@@ -17,15 +17,17 @@ mod trace;
 pub use cargo::{
     CargoArtifactVersion, CargoBookkeeping, CargoCompilerOverwrite, CargoFingerprintIdentity,
     CargoFingerprintReplacement, CargoFingerprintRewrite, CargoHomeIdentity, CargoHomeWitness,
-    CargoMountView, CargoOutputReplacement, CargoProgram, CargoProgramCall, CargoTargetIdentity,
-    ColdCargoMount,
+    CargoMountView, CargoOutputReplacement, CargoProgram, CargoProgramCall, CargoScriptCall,
+    CargoScriptEnvironment, CargoScriptEpoch, CargoScriptExec, CargoScriptFileWrite,
+    CargoScriptRole, CargoScripts, CargoTargetIdentity, ColdCargoMount,
 };
 pub use classify::{External, Policy, forbidden};
 pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};
 pub use readonly::{ReadOnlyRoot, RootIdentity};
 pub use record::{NarrowStart, Recorder, TRACER, Trace, WriteTraceDiagnostics, tracer_supported};
 pub use trace::{
-    AccessRequest, Act, Base, Follow, Kernel, Outcome, Question, QuestionLog, WriteEvidence,
+    AccessRequest, Act, Base, Follow, Kernel, OpenedDevices, Outcome, Question, QuestionLog,
+    WriteEvidence,
 };
 
 use serde::{Deserialize, Serialize};

@@ -165,7 +165,7 @@ fn disagreement() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::process::stable_temp::tests::fixture;
+    use crate::stable_temp::tests::fixture;
     use std::fs;
     use std::os::unix::fs::symlink;
 

@@ -48,6 +48,15 @@ pub(super) fn run(
     {
         return attempt.unrecorded(why);
     }
+    if recording.cargo_scripts()
+        && capture
+            .cargo
+            .is_some_and(|cargo| cargo.workspace.is_some() && cargo.script_temp.is_none())
+    {
+        return attempt.unrecorded(
+            "could not claim the private Cargo build-script temporary directory".into(),
+        );
+    }
     let before = if capture.cargo.is_some_and(|cargo| cargo.workspace.is_some()) {
         recording.take_cargo_before(target.unit)
     } else {
@@ -149,6 +158,13 @@ impl Attempt<'_> {
             return Err(failed);
         }
         let child = match log.and_then(|mut log| {
+            if let Some(temp) = self.capture.cargo.and_then(|cargo| cargo.script_temp) {
+                temp.check_identity().map_err(|_| {
+                    Unkeyable::UnsupportedOperation(
+                        "the build-script temporary directory changed identity".into(),
+                    )
+                })?;
+            }
             log.verify_access_context(facts.as_ref().map(RecordedLaunchFacts::identity))?;
             if let Some(facts) = facts {
                 log.bind_recorded_launch(facts.cgroup(), facts.digest(), Some(facts.helper_pid()));
@@ -227,18 +243,19 @@ fn reason(why: &Unkeyable) -> String {
 
 /// Where a child's trace is placed, by real paths: the checkout, the directory the child starts
 /// in, and Cargo's build directory when the child names one.
-struct Places {
+struct Places<'a> {
     root: PathBuf,
     cwd: PathBuf,
     scratch: Vec<PathBuf>,
     cargo: Option<CargoBookkeeping>,
+    script_temp: Option<&'a fastgate_process::stable_temp::StableTemp>,
 }
 
-impl Places {
+impl<'a> Places<'a> {
     fn of(
         command: &Command,
         root: &Path,
-        cargo: Option<super::CargoLaunch<'_>>,
+        cargo: Option<super::CargoLaunch<'a>>,
         before: super::recording::CargoBefore,
     ) -> Result<Self, String> {
         let real = |path: &Path, what: &str| {
@@ -262,34 +279,43 @@ impl Places {
             command.get_current_dir().unwrap_or(Path::new(".")),
             "the child's directory",
         )?;
+        let script_temp = cargo.and_then(|launch| launch.script_temp);
+        let cargo = cargo.and_then(|launch| {
+            cargo_bookkeeping(command, &cwd).map(|proof| {
+                let proof = proof.with_filesystem_paths(launch.workspace, &scratch);
+                if launch.workspace.is_none() {
+                    return proof;
+                }
+                cargo_check(proof, launch, before, script_temp.and(scratch.first()))
+            })
+        });
+        if script_temp.is_some() && cargo.is_none() {
+            return Err("could not bind the pinned Cargo build-script launch".into());
+        }
         Ok(Self {
             root: real(root, "the checkout")?,
-            cargo: cargo.and_then(|launch| {
-                cargo_bookkeeping(command, &cwd).map(|proof| {
-                    let proof = proof.with_filesystem_paths(launch.workspace, &scratch);
-                    if launch.workspace.is_some() {
-                        // Native Clippy uses Cargo's default profile and disallows overrides.
-                        let proof = proof
-                            .with_build_lock_profile(Some("debug"))
-                            .with_cold_build_mount(launch.cold_mount)
-                            .with_fingerprint_before(before.files);
-                        match before.target {
-                            Some((path, identity)) => {
-                                proof.with_trusted_cargo_target(path, identity)
-                            }
-                            None => proof,
-                        }
-                    } else {
-                        proof
-                    }
-                })
-            }),
+            cargo,
             cwd,
             scratch,
+            script_temp,
         })
     }
 
     fn trace(&self, launch: ClosedLaunch) -> io::Result<Trace> {
+        if let Some(temp) = self.script_temp {
+            let cargo = self
+                .cargo
+                .clone()
+                .ok_or_else(|| io::Error::other("Cargo launch was not bound"))?;
+            return Trace::narrow_with_cargo_temp(
+                self.root.clone(),
+                self.cwd.clone(),
+                self.scratch.clone(),
+                cargo,
+                launch,
+                temp,
+            );
+        }
         Trace::narrow_with_cargo(
             self.root.clone(),
             self.cwd.clone(),
@@ -298,6 +324,27 @@ impl Places {
             launch,
         )
     }
+}
+
+fn cargo_check(
+    proof: CargoBookkeeping,
+    launch: super::CargoLaunch<'_>,
+    before: super::recording::CargoBefore,
+    script_target: Option<&PathBuf>,
+) -> CargoBookkeeping {
+    // Native Clippy uses Cargo's default profile and disallows overrides.
+    let proof = proof
+        .with_build_lock_profile(Some("debug"))
+        .with_cold_build_mount(launch.cold_mount)
+        .with_fingerprint_before(before.files);
+    let proof = match before.target {
+        Some((path, identity)) => proof.with_trusted_cargo_target(path, identity),
+        None => proof,
+    };
+    if let Some(target) = script_target {
+        return proof.with_script_target(target);
+    }
+    proof
 }
 
 fn cargo_bookkeeping(command: &Command, cwd: &Path) -> Option<CargoBookkeeping> {

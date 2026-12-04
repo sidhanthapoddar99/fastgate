@@ -46,16 +46,16 @@ esac"#,
     );
 
     let test = std::env::current_exe().expect("current test executable");
-    let out = Command::new(test)
+    let mut fixture = Command::new(test);
+    fixture
         .args([
             "--exact",
             "process::capture::tests::an_older_manager_leaves_no_runner_slice_or_claim",
         ])
         .env("PATH", root)
         .env("XDG_RUNTIME_DIR", root)
-        .env(FIXTURE, root)
-        .output()
-        .expect("run the fixture with its own manager clients");
+        .env(FIXTURE, root);
+    let out = leased_output(&mut fixture).expect("run the fixture with its own manager clients");
     assert!(!root.join("submissions").exists(), "zero slice submissions");
     assert!(
         out.status.success(),
@@ -64,6 +64,12 @@ esac"#,
     );
     let probes = std::fs::read_to_string(root.join("probes")).expect("capability probes");
     assert_eq!(probes.lines().count(), 6, "probe once per guarded attempt");
+}
+
+/// Runs a fixture child under the shared child lease, because a fallback capture in a concurrent
+/// test owns every child of this process and may reap or kill one it did not start.
+fn leased_output(command: &mut Command) -> std::io::Result<std::process::Output> {
+    tree::with_parallel_children(|| command.output()).map_err(std::io::Error::other)?
 }
 
 fn write_client(root: &Path, name: &str, script: &str) {
@@ -316,16 +322,16 @@ fn a_recorded_capture_closes_an_inherited_descriptor() {
         return capture_with_inherited_descriptor();
     }
     // A lock that ctl's shell holds on fd 9 reaches fastgate without close-on-exec.
-    let out = Command::new("/bin/bash")
+    let mut fixture = Command::new("/bin/bash");
+    fixture
         .args([
             "-c",
             r#"exec 9</dev/null; exec "$0" --exact "$1" --nocapture"#,
         ])
         .arg(std::env::current_exe().expect("test executable"))
         .arg(TEST)
-        .env(FIXTURE, "1")
-        .output()
-        .expect("run the fixture with an inherited descriptor");
+        .env(FIXTURE, "1");
+    let out = leased_output(&mut fixture).expect("run the fixture with an inherited descriptor");
     assert!(
         out.status.success(),
         "{}{}",

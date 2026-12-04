@@ -40,7 +40,7 @@ settle  archive the exact run after verifying its terminal receipt. For an incom
         For a run that launched but left no verdict, --retired checks the queue snapshot and
         systemd units, archives it as could-not-run and exits 3.
 status  print the current route and any unresolved run IDs." \
-  "Workers in a verified enclosing scope reuse it. A red run, interrupt, or unresolved launch never replays automatically."; }
+  "Workers in a verified enclosing scope reuse it. A compatible pin retries once at the declared cap when the kernel proves exhaustion of a smaller learned cap. Red verdicts, interrupts and unresolved launches stop the invocation."; }
 
 command="${1:-help}"
 case "$command" in help|-h|--help) usage; exit 0 ;; esac

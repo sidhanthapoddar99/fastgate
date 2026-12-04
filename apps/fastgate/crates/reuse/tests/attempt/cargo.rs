@@ -7,6 +7,15 @@ use std::collections::BTreeMap;
 
 #[test]
 fn cargo_publishes_a_rebuilt_companion_with_the_ordinary_verdict() {
+    publishes_companion(None);
+}
+
+#[test]
+fn cargo_publishes_the_actual_script_environment_with_its_execution_proof() {
+    publishes_companion(Some(Digest::of(b"measured execution environment")));
+}
+
+fn publishes_companion(environment: Option<Digest>) {
     let fixture = Fixture::new();
     let parent = Digest::of(b"parent");
     let member = Digest::of(b"rebuilt crate");
@@ -17,12 +26,22 @@ fn cargo_publishes_a_rebuilt_companion_with_the_ordinary_verdict() {
     assert!(walk.group_shapes().unwrap().contains_key(&member));
     let facts = Facts::new();
     let coverage = coverage();
-    let rebuilt = BTreeMap::from([(member, coverage.rows().next().unwrap().1.clone())]);
+    let labels = if environment.is_some() {
+        Default::default()
+    } else {
+        coverage.rows().next().unwrap().1.clone()
+    };
+    let rebuilt = BTreeMap::from([(member, labels)]);
+    let environments = environment
+        .map(|digest| (member, digest))
+        .into_iter()
+        .collect();
     let result = attempt
         .prepare_cargo(
             complete(&walk, &facts, passed(&coverage)),
             &CargoProofs {
                 rebuilt: &rebuilt,
+                script_environments: &environments,
                 reused: &[],
                 retired: None,
             },
@@ -37,6 +56,22 @@ fn cargo_publishes_a_rebuilt_companion_with_the_ordinary_verdict() {
     assert!(fixture.store.attempts(&member).unwrap().is_resolved());
     let child = load(&fixture, member, &facts);
     assert!(child.checkout_bound());
+    let unit = Unit {
+        weak: member,
+        facts: &facts,
+    };
+    let validated = validate_cargo_inputs(
+        &fixture.store,
+        &fixture.checkout,
+        &fixture.roots,
+        &[unit],
+        1,
+    )
+    .unwrap();
+    let [Lookup::Hit(hit)] = validated.units.as_slice() else {
+        panic!("the recorded companion did not validate")
+    };
+    assert_eq!(hit.record.script_environment, environment);
     let recipient_path = fixture._dir.path().join("recipient");
     std::fs::create_dir(&recipient_path).unwrap();
     let input = recipient_path.join("input");
@@ -101,6 +136,7 @@ fn cargo_flattens_a_validated_source_with_a_fresh_witness() {
             outcome,
             &CargoProofs {
                 rebuilt: &BTreeMap::from([(rebuilt, [extra].into())]),
+                script_environments: &BTreeMap::new(),
                 reused: &imports,
                 retired: Some(&retired),
             },
@@ -142,6 +178,7 @@ fn cargo_refusal_after_the_segment_flush_prevents_the_derived_publication() {
             complete(&walked, &facts, passed(&coverage())),
             &CargoProofs {
                 rebuilt: &BTreeMap::new(),
+                script_environments: &BTreeMap::new(),
                 reused: &[input],
                 retired: Some(&retired),
             },
@@ -189,6 +226,7 @@ fn cargo_a_same_bytes_rewrite_does_not_span_the_run() {
         complete(&fresh, &facts, passed(&Coverage::new())),
         &CargoProofs {
             rebuilt: &BTreeMap::new(),
+            script_environments: &BTreeMap::new(),
             reused: &[input],
             retired: Some(&retired),
         },
@@ -221,6 +259,7 @@ fn cargo_a_proof_read_before_retirement_cannot_supply_skipped_inputs() {
         complete(&walked, &facts, passed(&coverage())),
         &CargoProofs {
             rebuilt: &BTreeMap::new(),
+            script_environments: &BTreeMap::new(),
             reused: &[input],
             retired: Some(&retired),
         },

@@ -94,10 +94,16 @@ impl Sample {
     }
 
     pub fn in_target_dir() -> Self {
+        Self::in_target_folder(Path::new(env!("CARGO_TARGET_TMPDIR")))
+    }
+
+    /// A slot-local sample whose checkout sits in `parent`. Its other folders stay in the shared
+    /// fixture folder, so `parent` changes only when the caller adds to it.
+    pub fn in_target_folder(parent: &Path) -> Self {
         let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
         std::fs::create_dir_all(base).expect("fixture parent");
-        let temporary = || tempfile::tempdir_in(base).expect("slot-local fixture directory");
-        let sample = Self::initialize(temporary(), Self::tmp_home(), temporary());
+        let temporary = |dir| tempfile::tempdir_in(dir).expect("slot-local fixture directory");
+        let sample = Self::initialize(temporary(parent), Self::tmp_home(), temporary(base));
         fixture::configure_home(&sample.home.path().join("fastgate"));
         sample
     }

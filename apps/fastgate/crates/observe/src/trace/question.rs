@@ -4,6 +4,8 @@
 mod cargo;
 mod cwd;
 mod decode;
+mod devices;
+pub use devices::OpenedDevices;
 mod directory;
 mod launch;
 pub(super) use launch::startup_boundary;
@@ -23,7 +25,7 @@ pub(crate) use transport::path as wire_path;
 use super::Parsed;
 use crate::{
     CargoCompilerOverwrite, CargoFingerprintRewrite, CargoHomeWitness, CargoOutputReplacement,
-    CargoProgramCall, ColdCargoMount, Unkeyable,
+    CargoProgramCall, CargoScripts, ColdCargoMount, Unkeyable,
 };
 use std::{
     collections::BTreeSet,
@@ -52,6 +54,8 @@ pub struct QuestionLog {
     scratch_evidence: Option<Box<scratch::Evidence>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     directory_anchors: Option<Box<directory::Orders>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opened_devices: Option<Box<OpenedDevices>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -90,6 +94,8 @@ struct CargoCalls {
     output_replacements: Vec<CargoOutputReplacement>,
     #[serde(skip)]
     compiler_overwrites: Vec<CargoCompilerOverwrite>,
+    #[serde(skip)]
+    scripts: Option<Box<CargoScripts>>,
 }
 
 impl CargoCalls {
@@ -105,6 +111,7 @@ impl CargoCalls {
                 programs: Vec::new(),
                 output_replacements: Vec::new(),
                 compiler_overwrites: Vec::new(),
+                scripts: None,
             })
         })
     }
@@ -128,6 +135,12 @@ impl CargoCalls {
                 .checked_mul(size_of::<CargoCompilerOverwrite>())?,
             |total, proof| total.checked_add(proof.retained_bytes()?),
         )?;
+        let scripts = match &self.scripts {
+            Some(scripts) => scripts
+                .retained_bytes()?
+                .checked_add(size_of::<CargoScripts>())?,
+            None => 0,
+        };
         self.calls
             .len()
             .checked_mul(size_of::<(u64, u32)>())?
@@ -145,6 +158,7 @@ impl CargoCalls {
             .checked_add(fingerprints)?
             .checked_add(replacements)?
             .checked_add(overwrites)?
+            .checked_add(scripts)?
             .checked_add(
                 self.programs
                     .capacity()
@@ -154,6 +168,19 @@ impl CargoCalls {
 }
 
 impl QuestionLog {
+    /// The in-memory script execs and process ownership established by the closed recorder.
+    pub fn cargo_scripts(&self) -> Option<&CargoScripts> {
+        self.verified_cargo_calls.as_deref()?.scripts.as_deref()
+    }
+
+    #[must_use]
+    pub fn with_cargo_scripts(mut self, scripts: Option<CargoScripts>) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            proof.scripts = scripts.map(Box::new);
+        }
+        self
+    }
+
     /// A log made from its parts, for a reader that replays or tests a log it did not record.
     /// The parts are kept as given, so a log made this way proves nothing about a closed launch:
     /// only [`crate::Trace::finish_narrow`] and a narrow recorder's evidence give a recorded one.
@@ -178,6 +205,7 @@ impl QuestionLog {
             launch_events: Vec::new(),
             scratch_evidence: None,
             directory_anchors: None,
+            opened_devices: None,
         }
     }
 
@@ -240,6 +268,9 @@ impl QuestionLog {
             self.directory_anchors
                 .as_ref()
                 .map_or(Some(0), |proof| proof.retained_bytes())?,
+            self.opened_devices
+                .as_ref()
+                .map_or(Some(0), |devices| devices.retained_bytes())?,
         ]
         .into_iter()
         .try_fold(0_usize, usize::checked_add)
@@ -397,6 +428,24 @@ impl QuestionLog {
         self.directory_anchors
             .as_ref()
             .is_some_and(|anchors| anchors.contains(order))
+    }
+
+    /// The character device number that every recorded open of `path`, a direct entry of the
+    /// kernel's device directory, received when it returned.
+    pub fn opened_device(&self, path: &Path) -> Option<(u32, u32)> {
+        self.opened_devices.as_ref()?.number(path)
+    }
+
+    /// The device numbers the recorded opens received, for a caller joining child logs.
+    pub fn opened_devices(&self) -> Option<&OpenedDevices> {
+        self.opened_devices.as_deref()
+    }
+
+    /// Keeps the device numbers that the opens of joined logs received.
+    #[must_use]
+    pub fn with_opened_devices(mut self, devices: OpenedDevices) -> Self {
+        self.opened_devices = (!devices.is_empty()).then(|| Box::new(devices));
+        self
     }
 
     /// The successful payload exec proved by the recorder's launch boundary.
@@ -668,6 +717,7 @@ pub(super) struct Asked {
     launch_events: Vec<launch::Event>,
     scratch_evidence: scratch::Evidence,
     directories: directory::Uses,
+    devices: OpenedDevices,
 }
 
 impl Asked {
@@ -696,6 +746,7 @@ impl Asked {
             launch_events: Vec::new(),
             scratch_evidence: scratch::Evidence::default(),
             directories: directory::Uses::default(),
+            devices: OpenedDevices::default(),
         }
     }
 
@@ -740,13 +791,12 @@ impl Asked {
     }
 
     fn remember_cargo(&mut self, question: &Question) {
-        if let Some(call) = self
-            .cargo
-            .as_ref()
-            .and_then(|cargo| cargo.program_call(question))
-        {
-            self.cargo_calls.push((call.order, call.pid));
-            self.cargo_programs.push(call);
+        if let Some(cargo) = &mut self.cargo {
+            cargo.script_call(question.order, question.pid);
+            if let Some(call) = cargo.program_call(question) {
+                self.cargo_calls.push((call.order, call.pid));
+                self.cargo_programs.push(call);
+            }
         }
     }
 
@@ -771,6 +821,7 @@ impl Asked {
         } else {
             Default::default()
         };
+        let mut scripts = verified.then(|| self.cargo.as_mut()?.scripts()).flatten();
         let mut lines: Vec<u64> = self
             .questions
             .iter()
@@ -784,6 +835,14 @@ impl Asked {
                     .filter_map(|proof| proof.write().map(|(order, _)| order)),
             )
             .collect();
+        if let Some(scripts) = &scripts {
+            lines.extend(
+                scripts
+                    .file_writes
+                    .iter()
+                    .flat_map(|write| [write.start, write.order]),
+            );
+        }
         lines.sort_unstable();
         lines.dedup();
         if !verified {
@@ -840,6 +899,13 @@ impl Asked {
                 .map_orders(|order| lines.binary_search(&order).ok().map(|index| index as u64))
                 .is_some()
         });
+        if let Some(recorded) = &mut scripts
+            && recorded
+                .map_orders(|order| lines.binary_search(&order).ok().map(|index| index as u64))
+                .is_none()
+        {
+            scripts = None;
+        }
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
@@ -854,12 +920,15 @@ impl Asked {
             launch_events: self.launch_events,
             scratch_evidence,
             directory_anchors,
+            opened_devices: None,
         }
+        .with_opened_devices(self.devices)
         .with_cold_cargo_mount(mount)
         .with_cargo_program_calls(self.cargo_programs)
         .with_cargo_fingerprints(fingerprints)
         .with_cargo_output_replacements(replacements)
         .with_cargo_compiler_overwrites(overwrites)
+        .with_cargo_scripts(scripts)
     }
 }
 

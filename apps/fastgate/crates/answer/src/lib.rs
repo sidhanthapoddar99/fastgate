@@ -33,6 +33,8 @@ mod read;
 mod refused;
 mod resolve;
 mod root;
+#[cfg(test)]
+mod settle;
 mod shared_temp;
 mod stamp;
 #[cfg(test)]

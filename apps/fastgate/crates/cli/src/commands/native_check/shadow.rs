@@ -267,7 +267,14 @@ impl Run {
             .as_ref()
             .ok()
             .and_then(|_| cargo_target(job, ctx, &self.home))
-            .and_then(|root| cargo_warm::Before::capture(root, &self.home, ctx.control.project?));
+            .and_then(|root| {
+                cargo_warm::Before::capture(
+                    root,
+                    &self.home,
+                    ctx.control.project?,
+                    self.recording.cargo_scripts(),
+                )
+            });
         if let Some(before) = &cargo_before {
             if let (Ok(begun), Ok(roots)) = (&mut attempt, writer.roots_for(job)) {
                 begun.enrol_cargo_directories(&roots, before);

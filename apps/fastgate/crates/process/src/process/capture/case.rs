@@ -184,29 +184,34 @@ mod tests {
 
     #[test]
     fn case_cannot_pass_when_its_timeout_kill_fails_then_it_exits_zero() {
-        let mut child = Command::new("/bin/sh")
-            .args(["-ec", "read release; exit 0"])
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut release = child.stdin.take().unwrap();
-        let cap = Duration::from_millis(100);
-        let limits = drain::Limits {
-            cap: Some(cap),
-            grace: Duration::ZERO,
-        };
-        let result = capture_child(
-            child,
-            &limits,
-            Instant::now(),
-            ByteBudget::new(1024),
-            || {
-                // The injected kernel write failure simulates a case leaving on its own
-                // after the cap, without an arbitrary sleep in the test.
-                release.write_all(b"release\n").unwrap();
-                Err(io::ErrorKind::PermissionDenied.into())
-            },
-        );
+        // A fallback capture in a concurrent test owns every child it did not start, so this
+        // case's shell lives under the shared child lease.
+        let result = crate::process::tree::with_parallel_children(|| {
+            let mut child = Command::new("/bin/sh")
+                .args(["-ec", "read release; exit 0"])
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut release = child.stdin.take().unwrap();
+            let cap = Duration::from_millis(100);
+            let limits = drain::Limits {
+                cap: Some(cap),
+                grace: Duration::ZERO,
+            };
+            capture_child(
+                child,
+                &limits,
+                Instant::now(),
+                ByteBudget::new(1024),
+                || {
+                    // The injected kernel write failure simulates a case leaving on its own
+                    // after the cap, without an arbitrary sleep in the test.
+                    release.write_all(b"release\n").unwrap();
+                    Err(io::ErrorKind::PermissionDenied.into())
+                },
+            )
+        })
+        .unwrap();
         assert!(matches!(result, Err(Failed::Incomplete(_))));
     }
 }

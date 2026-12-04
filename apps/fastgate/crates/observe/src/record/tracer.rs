@@ -136,6 +136,40 @@ impl Trace {
         cargo: Option<crate::CargoBookkeeping>,
         launch: ClosedLaunch,
     ) -> io::Result<Self> {
+        Self::narrow_cargo(root, cwd, scratch, cargo, launch, None)
+    }
+
+    /// The scoped Cargo build also has a held, empty private temporary directory.
+    pub fn narrow_with_cargo_temp(
+        root: PathBuf,
+        cwd: PathBuf,
+        scratch: Vec<PathBuf>,
+        cargo: crate::CargoBookkeeping,
+        launch: ClosedLaunch,
+        temp: &fastgate_process::stable_temp::StableTemp,
+    ) -> io::Result<Self> {
+        temp.check_empty()?;
+        Self::narrow_cargo(
+            root,
+            cwd,
+            scratch,
+            Some(cargo),
+            launch,
+            Some(trace::PrivateScratch::Stable(
+                temp.path().to_owned(),
+                temp.root_identity(),
+            )),
+        )
+    }
+
+    fn narrow_cargo(
+        root: PathBuf,
+        cwd: PathBuf,
+        scratch: Vec<PathBuf>,
+        cargo: Option<crate::CargoBookkeeping>,
+        launch: ClosedLaunch,
+        private_scratch: Option<trace::PrivateScratch>,
+    ) -> io::Result<Self> {
         drop(launch);
         if !tracer_supported()? {
             return Err(io::Error::other(
@@ -148,7 +182,7 @@ impl Trace {
             Setup::Narrow {
                 root,
                 scratch,
-                private_scratch: None,
+                private_scratch,
                 cargo: cargo.map(Box::new),
             },
         )

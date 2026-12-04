@@ -18,6 +18,9 @@ pub(super) const CASES: &str = "fork.cases.json";
 pub(super) const REPLY: &str = "fork.reply.json";
 pub(super) const CASE_LINE: &str = "fastgate-native-case ";
 pub(super) const MAX_RECORD: usize = 32 * 1024 * 1024;
+/// The most of one failed case's captured text its live line carries. The final report still
+/// holds the whole text when the run completes.
+pub(super) const LIVE_OUTPUT: usize = 64 * 1024;
 
 pub(super) fn write_cases(
     folder: &Folder,
@@ -154,12 +157,30 @@ pub(super) struct Event {
     pub reported: Reported,
     pub duration: Option<Duration>,
     pub message: Option<String>,
+    /// A failed case's captured text, cut at [`LIVE_OUTPUT`].
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub output_bytes_dropped: usize,
 }
 
 impl Event {
+    pub fn new(id: CaseId, reported: Reported, duration: Option<Duration>) -> Self {
+        Self {
+            id,
+            reported,
+            duration,
+            message: None,
+            output: String::new(),
+            output_bytes_dropped: 0,
+        }
+    }
+
     pub fn case(self) -> CaseResult {
         let mut result = CaseResult::new(self.id, self.reported, self.duration);
         result.message = self.message;
+        result.output = self.output;
+        result.output_bytes_dropped = self.output_bytes_dropped;
         result
     }
 }

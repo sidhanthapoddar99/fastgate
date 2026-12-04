@@ -7,6 +7,8 @@ use fastgate_observe::{Act, Outcome, Question, QuestionLog};
 use std::path::Path;
 use std::time::Duration;
 
+mod cargo_scripts;
+
 /// A stand-in for tsc 7 whose children each open their own file: the probe `v.cfg`, the
 /// preflight `a.cfg`, and the check `b.ts`. Its check fails with a finding when it can read a
 /// descriptor 9 it never opened. It names its programs by absolute path, so no search of the

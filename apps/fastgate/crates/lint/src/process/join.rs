@@ -2,7 +2,7 @@
 
 use fastgate_observe::{
     CargoCompilerOverwrite, CargoFingerprintRewrite, CargoOutputReplacement, CargoProgramCall,
-    ColdCargoMount, Question, QuestionLog,
+    CargoScripts, ColdCargoMount, OpenedDevices, Question, QuestionLog,
 };
 use std::collections::BTreeSet;
 
@@ -20,6 +20,8 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
     let (root, cwd) = (first.root().to_owned(), first.cwd().to_owned());
     let mut joined = Joined::default();
     let mut cargo_home = first.cargo_home().cloned();
+    let mut devices = OpenedDevices::default();
+    let mut scratch = None;
     for log in std::iter::once(first).chain(logs) {
         if log.root() != root || log.cwd() != cwd {
             return Err("the children of one unit started in different directories".into());
@@ -27,9 +29,17 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
         if cargo_home.as_ref() != log.cargo_home() {
             cargo_home = None;
         }
+        devices.merge(log.opened_devices().unwrap_or(&OpenedDevices::default()));
+        let offset = joined.offset;
         joined.add(&log)?;
+        if log.private_scratch().is_some() {
+            if scratch.is_some() {
+                return Err("separate launches claimed private temporary directories".into());
+            }
+            scratch = Some((log, offset));
+        }
     }
-    Ok(
+    let joined =
         QuestionLog::from_parts(root, cwd, joined.questions, joined.outputs, joined.groups)
             .with_launch_evidence(
                 (!joined.launch_unverified).then_some(joined.launches),
@@ -43,8 +53,19 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
             .with_cargo_fingerprints(joined.fingerprints)
             .with_cargo_output_replacements(joined.replacements)
             .with_cargo_compiler_overwrites(joined.overwrites)
-            .with_no_controlling_terminal(!joined.terminal_unverified),
-    )
+            .with_cargo_scripts(joined.scripts)
+            .with_no_controlling_terminal(!joined.terminal_unverified)
+            .with_opened_devices(devices);
+    match scratch {
+        Some((child, offset)) => {
+            joined
+                .with_shifted_scratch_from(&child, offset)
+                .ok_or_else(|| {
+                    "the private temporary directory was touched before its held launch".into()
+                })
+        }
+        None => Ok(joined),
+    }
 }
 
 #[derive(Default)]
@@ -58,6 +79,7 @@ struct Joined {
     fingerprints: Vec<CargoFingerprintRewrite>,
     replacements: Vec<CargoOutputReplacement>,
     overwrites: Vec<CargoCompilerOverwrite>,
+    scripts: Option<CargoScripts>,
     cold_mount: Option<ColdCargoMount>,
     groups: usize,
     launches: Vec<[u8; 32]>,
@@ -86,6 +108,11 @@ impl Joined {
                 log.cargo_program_calls()
                     .iter()
                     .flat_map(|call| [call.pid, call.exec_pid]),
+            )
+            .chain(
+                log.cargo_scripts()
+                    .into_iter()
+                    .flat_map(|scripts| scripts.file_writes.iter().map(|write| write.pid)),
             )
             .collect();
         if let Some(pid) = pids.intersection(&self.pids).next() {
@@ -128,6 +155,17 @@ impl Joined {
             next = next.max(order.checked_add(1).ok_or_else(overflow)?);
             self.cargo_calls.push((order, pid));
         }
+        if let Some(order) = log
+            .cargo_scripts()
+            .and_then(|scripts| scripts.file_writes.iter().map(|write| write.order).max())
+        {
+            next = next.max(
+                order
+                    .checked_add(self.offset)
+                    .and_then(|order| order.checked_add(1))
+                    .ok_or_else(overflow)?,
+            );
+        }
         self.offset = next;
         self.groups = self
             .groups
@@ -137,6 +175,11 @@ impl Joined {
     }
 
     fn add_cargo_evidence(&mut self, log: &QuestionLog) -> Option<()> {
+        if let Some(scripts) = log.cargo_scripts() {
+            self.scripts
+                .get_or_insert_with(CargoScripts::default)
+                .append(scripts.clone(), self.offset)?;
+        }
         for mut call in log.cargo_program_calls().iter().copied() {
             call.shift_orders(self.offset)?;
             self.cargo_programs.push(call);
@@ -185,6 +228,23 @@ mod tests {
         groups: usize,
     ) -> QuestionLog {
         QuestionLog::from_parts("/p".into(), cwd.into(), questions, outputs, groups)
+    }
+
+    #[test]
+    fn joined_children_keep_a_device_number_only_while_their_opens_agree() {
+        let null = Path::new("/dev/null");
+        let child = |pid, number| {
+            let mut opened = OpenedDevices::default();
+            opened.note(null, number);
+            log("/p/app", vec![open(0, pid, "/dev/null")], Vec::new(), 0)
+                .with_opened_devices(opened)
+        };
+        let agreeing = logs([child(7, Some((1, 3))), child(8, Some((1, 3)))]).unwrap();
+        assert_eq!(agreeing.opened_device(null), Some((1, 3)));
+        let replaced = logs([child(7, Some((1, 3))), child(8, Some((1, 5)))]).unwrap();
+        assert_eq!(replaced.opened_device(null), None);
+        let unnamed = logs([child(7, Some((1, 3))), child(8, None)]).unwrap();
+        assert_eq!(unnamed.opened_device(null), None);
     }
 
     #[test]

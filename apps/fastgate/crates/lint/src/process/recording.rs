@@ -24,6 +24,7 @@ pub struct Recording {
     unavailable: Option<String>,
     preserve_inheritance: bool,
     cargo_creation_run: Option<String>,
+    cargo_scripts: bool,
     state: Mutex<State>,
 }
 
@@ -256,6 +257,7 @@ impl Recording {
             unavailable,
             preserve_inheritance: false,
             cargo_creation_run: None,
+            cargo_scripts: false,
             state: Mutex::new(State {
                 retention,
                 ..State::default()
@@ -276,6 +278,16 @@ impl Recording {
 
     pub(crate) fn cargo_creation_run(&self) -> Option<&str> {
         self.cargo_creation_run.as_deref()
+    }
+
+    /// Enables closed build-script recording for pinned Cargo checks.
+    pub fn with_cargo_scripts(mut self) -> Self {
+        self.cargo_scripts = true;
+        self
+    }
+
+    pub fn cargo_scripts(&self) -> bool {
+        self.cargo_scripts
     }
 
     /// Gives the recorder an authenticated root and its pre-launch sample of exact artifact names.

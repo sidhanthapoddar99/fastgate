@@ -104,6 +104,41 @@ pub(super) fn call(
 }
 
 impl QuestionLog {
+    /// Carries a closed child's temporary-directory observation into a joined log.
+    pub fn with_shifted_scratch_from(mut self, child: &Self, offset: u64) -> Option<Self> {
+        if self.scratch_evidence.is_some() {
+            return None;
+        }
+        let Some(evidence) = child.scratch_evidence.as_deref() else {
+            return Some(self);
+        };
+        let root = evidence.root.as_deref()?;
+        if self.questions.iter().chain(&self.outputs).any(|call| {
+            call.order < offset && (super::target(call).starts_with(root)
+                || matches!(&call.kernel, Some(super::Kernel::Path(path) | super::Kernel::Deleted(path)) if path.starts_with(root)))
+        }) {
+            return None;
+        }
+        let targets = evidence
+            .targets
+            .iter()
+            .map(|(&end, path)| Some((end.checked_add(offset)?, path.clone())))
+            .collect::<Option<_>>()?;
+        let starts = evidence
+            .starts
+            .iter()
+            .map(|(&end, &start)| Some((end.checked_add(offset)?, start.checked_add(offset)?)))
+            .collect::<Option<_>>()?;
+        self.scratch_evidence = Some(Box::new(Evidence {
+            root: evidence.root.clone(),
+            stable: evidence.stable,
+            identity: evidence.identity,
+            targets,
+            starts,
+        }));
+        Some(self)
+    }
+
     /// The exact private TMPDIR established empty at this producer's launch.
     pub fn private_scratch(&self) -> Option<&Path> {
         self.scratch_evidence.as_ref()?.root.as_deref()

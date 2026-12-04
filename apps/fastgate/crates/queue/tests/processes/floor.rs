@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Hold a live payload on a channel until the floor retires it.
-fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Ended {
+fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Finished {
     use fastgate_queue::machine::procs::exited_within;
     let meminfo = dir.join("meminfo");
     std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("32 GiB free");
@@ -42,25 +42,26 @@ fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Ended {
         Ok(true),
         "the floor did not retire the live payload"
     );
-    let ended = run.wait().expect("the run ends").ended;
+    let finished = run.wait().expect("the run ends");
     assert!(
         !natural.exists(),
-        "the payload reached its normal exit: {ended:?}"
+        "the payload reached its normal exit: {finished:?}"
     );
-    ended
+    finished
 }
 
 #[test]
 fn a_drop_below_the_floor_after_admission_stops_the_run() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
-    let ended = run_then(dir.path(), |m| {
+    let finished = run_then(dir.path(), |m| {
         let next = m.with_extension("next");
         std::fs::write(&next, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
         std::fs::rename(next, m).expect("replace the reading");
     });
-    let Ended::Retired(why) = ended else {
-        panic!("{ended:?}");
+    assert!(!finished.hard_memory_limit);
+    let Ended::Retired(why) = finished.ended else {
+        panic!("{finished:?}");
     };
     assert!(why.contains("below the floor of 1.0 GiB"), "{why}");
 }
@@ -69,9 +70,10 @@ fn a_drop_below_the_floor_after_admission_stops_the_run() {
 fn an_unreadable_reading_stops_the_run() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
-    let ended = run_then(dir.path(), |m| std::fs::remove_file(m).expect("rm"));
-    let Ended::Retired(why) = ended else {
-        panic!("{ended:?}");
+    let finished = run_then(dir.path(), |m| std::fs::remove_file(m).expect("rm"));
+    assert!(!finished.hard_memory_limit);
+    let Ended::Retired(why) = finished.ended else {
+        panic!("{finished:?}");
     };
     assert!(why.contains("could not be read"), "{why}");
 }
@@ -112,6 +114,7 @@ const OOM_RUN: &str = "oom-launcher";
 #[test]
 fn a_nested_scope_oom_does_not_retire_the_passing_outer_run() {
     if let Some(finished) = finish_after_nested_allocation(128 << 20) {
+        assert!(!finished.hard_memory_limit, "{finished:?}");
         assert!(
             matches!(finished.ended, Ended::Exited(status) if status.success()),
             "{finished:?}"
@@ -122,6 +125,7 @@ fn a_nested_scope_oom_does_not_retire_the_passing_outer_run() {
 #[test]
 fn an_outer_cap_oom_retires_the_run_when_the_victim_is_in_a_nested_scope() {
     if let Some(finished) = finish_after_nested_allocation(384 << 20) {
+        assert!(finished.hard_memory_limit, "{finished:?}");
         assert!(
             matches!(finished.ended, Ended::Retired(ref why) if why.contains("hard memory cap") && why.contains("OOM")),
             "{finished:?}"
@@ -158,8 +162,17 @@ fn finish_after_nested_allocation(cap: u64) -> Option<Finished> {
         .parse::<u64>()
         .expect("numeric OOM counter");
     assert_eq!(oom > 0, cap > OOM_CAP, "{events}");
+    // The allocation has already retired and its charged pages were released before the
+    // waiter starts sampling. The containing slice must still report its kernel high-water mark.
+    let peak = std::fs::read_to_string(dir.join("memory.peak"))
+        .ok()
+        .map(|peak| peak.trim().parse::<u64>().expect("numeric kernel peak"));
     run.gate.release();
-    Some(run.wait().expect("the outer run settled"))
+    let finished = run.wait().expect("the outer run settled");
+    if let Some(peak) = peak {
+        assert!(finished.kernel_memory_peak >= Some(peak), "{finished:?}");
+    }
+    Some(finished)
 }
 
 #[test]
@@ -281,6 +294,7 @@ fn assert_interrupted_receipt(ack: &Path) {
 }
 
 fn assert_memory_retirement(finished: &Finished, dir: &Path) {
+    assert!(finished.hard_memory_limit, "{finished:?}");
     let Ended::Retired(why) = &finished.ended else {
         panic!("{finished:?}");
     };

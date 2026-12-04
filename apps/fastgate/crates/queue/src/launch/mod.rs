@@ -170,12 +170,16 @@ pub struct Finished {
     pub payload_timing: Option<PayloadTiming>,
     /// What the run's slice measured; `None` without a slice of its own.
     pub measured: Option<Measured>,
+    /// Verified kernel high-water mark of the owned slice, including reclaimable cache.
+    pub kernel_memory_peak: Option<u64>,
     /// Processes still in the slice after the grace, which were stopped.
     pub left: usize,
     /// What the starter could not do and the run went on without.
     pub warnings: Vec<String>,
     /// A verified owned cap that recorded a new max event and reached its limit on a failed run.
     pub cap_at_peak: Option<u64>,
+    /// The retired run recorded a max or OOM event at its own verified hard memory cap.
+    pub hard_memory_limit: bool,
     /// Sampled tmpfs use of the owned lease, when there was one.
     pub temp: Option<TempUsage>,
     /// The time and last reason for retries before confirmed exec.

@@ -5,7 +5,7 @@ mod credentials;
 use credentials::secrets;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
@@ -19,6 +19,45 @@ const REDACTED: &[u8] = b"[redacted]";
 pub(in crate::commands) struct Capture {
     done: Sender<()>,
     worker: std::thread::JoinHandle<io::Result<()>>,
+}
+
+/// Attempt output held until the caller knows which execution supplies the verdict.
+pub(super) struct Buffered {
+    out: File,
+    err: Option<File>,
+}
+
+impl Buffered {
+    pub(super) fn new(dir: &std::path::Path) -> io::Result<Self> {
+        let out = tempfile::tempfile_in(dir)?;
+        let err = if same_capture_sink(io::stdout(), io::stderr())? {
+            None
+        } else {
+            Some(tempfile::tempfile_in(dir)?)
+        };
+        Ok(Self { out, err })
+    }
+
+    pub(super) fn capture(&self, argv: &[OsString]) -> io::Result<(Vec<Capture>, Stdio, Stdio)> {
+        let values = secrets(argv);
+        if let Some(err) = &self.err {
+            return Capture::split(self.out.try_clone()?, err.try_clone()?, values);
+        }
+        let (reader, writer) = UnixStream::pair()?;
+        let copy = writer.try_clone()?;
+        let capture = Capture::reader(reader, self.out.try_clone()?, values)?;
+        Ok((vec![capture], fd(writer), fd(copy)))
+    }
+
+    pub(super) fn relay(mut self) -> io::Result<()> {
+        self.out.rewind()?;
+        io::copy(&mut self.out, &mut io::stdout().lock())?;
+        if let Some(mut err) = self.err {
+            err.rewind()?;
+            io::copy(&mut err, &mut io::stderr().lock())?;
+        }
+        Ok(())
+    }
 }
 
 impl Capture {
@@ -43,10 +82,18 @@ impl Capture {
             let capture = Self::reader(reader, io::stdout(), values)?;
             return Ok((vec![capture], fd(writer), fd(copy)));
         }
+        Self::split(io::stdout(), io::stderr(), values)
+    }
+
+    fn split(
+        stdout: impl Write + Send + 'static,
+        stderr: impl Write + Send + 'static,
+        values: Vec<Vec<u8>>,
+    ) -> io::Result<(Vec<Self>, Stdio, Stdio)> {
         let (out, out_writer) = UnixStream::pair()?;
         let (err, err_writer) = UnixStream::pair()?;
-        let out = Self::reader(out, io::stdout(), values.clone())?;
-        match Self::reader(err, io::stderr(), values) {
+        let out = Self::reader(out, stdout, values.clone())?;
+        match Self::reader(err, stderr, values) {
             Ok(err) => Ok((vec![out, err], fd(out_writer), fd(err_writer))),
             Err(error) => {
                 drop(out_writer);

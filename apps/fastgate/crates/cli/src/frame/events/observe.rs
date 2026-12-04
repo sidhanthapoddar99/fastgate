@@ -246,7 +246,7 @@ impl Live {
                 self.announce(&mut state, now);
                 self.log(now, agent::case_line(&case));
                 if let Some(failure) = case.failure {
-                    for line in agent::failure_block(&failure) {
+                    for line in agent::logged_failure(&failure) {
                         self.log(now, line);
                     }
                     self.first_failure(&mut state, run_id, case.part.as_deref(), failure);

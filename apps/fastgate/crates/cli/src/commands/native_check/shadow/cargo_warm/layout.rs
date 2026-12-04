@@ -24,6 +24,9 @@ impl Layout {
             return None;
         }
         let target = target.replace('-', "_");
+        if kind == "custom-build" {
+            return Self::script_compile(root, package, &target, test, outputs);
+        }
         let prefix = match (kind, test) {
             ("lib" | "proc-macro", false) => "lib",
             ("lib" | "proc-macro", true) => "test-lib",
@@ -59,6 +62,31 @@ impl Layout {
         })
     }
 
+    fn script_compile(
+        root: &Path,
+        package: &str,
+        target: &str,
+        test: bool,
+        outputs: &[PathBuf],
+    ) -> Option<Self> {
+        let [output] = outputs else { return None };
+        let (unit, hash) = script_unit(root, output.parent()?, package)?;
+        if test || target != "build_script_build" || output.file_name()? != target {
+            return None;
+        }
+        Some(Self {
+            fingerprints: [
+                unit.join("fingerprint"),
+                root.join("debug/.fingerprint")
+                    .join(format!("{package}-{hash}")),
+            ],
+            marker: "build-script-build-script-build".into(),
+            output_dir: output.parent()?.to_owned(),
+            target_name: target.to_owned(),
+            metadata_hash: hash.to_owned(),
+        })
+    }
+
     pub(super) fn owns_timestamp(&self, path: &Path) -> bool {
         self.owns_fingerprint_output(path)
             && path
@@ -85,6 +113,20 @@ impl Layout {
         path.parent() == Some(self.output_dir.as_path())
             && hash(path, &self.target_name) == Some(self.metadata_hash.as_str())
     }
+}
+
+pub(super) fn script_unit<'a>(
+    root: &Path,
+    out: &'a Path,
+    package: &str,
+) -> Option<(&'a Path, &'a str)> {
+    let unit = out.parent()?;
+    let hash = unit.file_name()?.to_str()?;
+    (cargo_name(package)
+        && out.file_name()? == "out"
+        && valid_hash(hash)
+        && unit.parent()? == root.join("debug/build").join(package))
+    .then_some((unit, hash))
 }
 
 pub(super) fn cargo_name(name: &str) -> bool {
@@ -116,6 +158,32 @@ mod tests {
     use super::*;
 
     const ROOT: &str = "/build";
+
+    #[test]
+    fn a_build_script_compile_uses_the_hashed_out_directory_and_exact_executable() {
+        let root = Path::new(ROOT);
+        let unit = root.join("debug/build/demo/0123456789abcdef");
+        let layout = |output: PathBuf| {
+            Layout::of(
+                root,
+                "demo",
+                "build-script-build",
+                "custom-build",
+                false,
+                &[output],
+            )
+        };
+        assert!(
+            layout(unit.join("out/build_script_build"))
+                .unwrap()
+                .owns_fingerprint(&unit.join("fingerprint/build-script-build-script-build.json"))
+        );
+        assert!(layout(unit.join("out/by-another-name")).is_none());
+        assert!(
+            layout(root.join("debug/build/peer/0123456789abcdef/out/build_script_build")).is_none()
+        );
+        assert!(layout(root.join("debug/build/demo/other/out/build_script_build")).is_none());
+    }
 
     #[test]
     fn a_rebuilt_unit_owns_only_its_exact_old_fingerprint_names() {
