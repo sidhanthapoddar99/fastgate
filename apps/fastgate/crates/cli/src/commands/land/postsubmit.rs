@@ -18,7 +18,6 @@ use fastgate_queue::landing::{
     PostsubmitWorker, Receipt,
 };
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 const CAPACITY_POLL: Duration = Duration::from_secs(1);
@@ -145,9 +144,15 @@ fn run(
         checked
     }) {
         if matches!(end, End::Finished) {
-            end = classify(&why, result.verdict);
+            end = classify(&why, result.verdict, batch.is_protected());
         }
-        if !matches!(end, End::Finished) {
+        if !matches!(end, End::Finished)
+            || [
+                fastgate_diag::codes::run::POSTSUBMIT_TOOLS.id,
+                fastgate_diag::codes::run::NO_REPORT.id,
+            ]
+            .contains(&why.code.id)
+        {
             result.verdict = PostsubmitVerdict::CouldNotRun;
             result.culprit = None;
             result.reverted_main = None;
@@ -158,9 +163,9 @@ fn run(
     (result, end)
 }
 
-fn classify(why: &Diagnostic, verdict: PostsubmitVerdict) -> End {
+fn classify(why: &Diagnostic, verdict: PostsubmitVerdict, protected: bool) -> End {
     match why.code.id {
-        id if id == code::CANCELLED.id => End::Preempted,
+        id if id == code::FOREGROUND_PREEMPTED.id && !protected => End::Preempted,
         id if [
             code::WOULD_WAIT.id,
             code::ADMISSION_EXPIRED.id,
@@ -204,7 +209,14 @@ fn check_batch(
         worker::git::require_ancestor(&batch.repository, landed(receipt)?, &batch.checked_main)?;
     }
     let workspace = snapshot::Workspace::new(batch)?;
-    let checked = check_at(&workspace, tip, &batch.checked_main, None, log)?;
+    let checked = check_at(
+        &workspace,
+        tip,
+        &batch.checked_main,
+        batch.is_protected(),
+        None,
+        log,
+    )?;
     if checked.verdict == PostsubmitVerdict::Passed {
         let _fence = queue.worker_with_recovery(worker::git::promoted)?;
         let current = preflight::validate_main(&draft, None)?;
@@ -230,22 +242,18 @@ fn check_at(
     workspace: &snapshot::Workspace<'_>,
     receipt: &Receipt,
     head: &str,
+    protected: bool,
     only: Option<&BTreeSet<checks::FailureId>>,
     log: &mut Log,
 ) -> Result<checks::CheckResult> {
+    let execution = checks::Execution::new(receipt, workspace.path(), protected);
     if let Some(checked) = snapshot::warm(receipt, head, |path| {
-        checks::run(path, &receipt.job.home, workspace.path(), only, log)
+        checks::run(path, execution, only, log)
     })? {
         return Ok(checked);
     }
     let checkout = workspace.checkout(head, log)?;
-    let checked = checks::run(
-        checkout.path(),
-        &receipt.job.home,
-        workspace.path(),
-        only,
-        log,
-    )?;
+    let checked = checks::run(checkout.path(), execution, only, log)?;
     checkout.verify(head)?;
     Ok(checked)
 }
@@ -256,8 +264,4 @@ fn landed(receipt: &Receipt) -> Result<&str> {
         .new_main
         .as_deref()
         .ok_or_else(|| fault("a postsubmit landing has no commit"))
-}
-
-fn home_for(receipt: &Receipt) -> &Path {
-    &receipt.job.home
 }

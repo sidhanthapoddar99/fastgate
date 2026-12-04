@@ -2,7 +2,7 @@ use super::super::evidence::CaseOutcome;
 use super::{CheckResult, Evidence, FailureId, Log, Selection, fault, io_fault, read};
 use crate::commands::land::postsubmit::checks::Suite;
 use crate::commands::run::postsubmit::Target;
-use fastgate_diag::Result;
+use fastgate_diag::{Diagnostic, Result, codes::run::NO_REPORT};
 use fastgate_queue::landing::PostsubmitVerdict;
 use fastgate_run::{CaseId, CaseStatus};
 use std::collections::BTreeSet;
@@ -98,9 +98,11 @@ pub(super) fn check(
             PostsubmitVerdict::CouldNotRun
         };
     } else if only.is_some() || result.failures.is_empty() && result.aggregate_failures.is_empty() {
-        return Err(fault(
+        return Err(Diagnostic::error(
+            &NO_REPORT,
             "postsubmit could not account for every configured test result",
-        ));
+        )
+        .into());
     }
     Ok(result)
 }
@@ -184,6 +186,40 @@ fn case_id(name: &str, id: String) -> FailureId {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn incomplete_replay_has_a_could_not_run_diagnostic() {
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        let reports = tempfile::tempdir_in(target).unwrap();
+        let evidence = Evidence {
+            head: "head".into(),
+            config: "config".into(),
+            lease: "lease".into(),
+            exit: 3,
+            targets: BTreeMap::from([("service".into(), Target::Incomplete)]),
+        };
+        let reports = reports.path();
+        std::fs::write(
+            reports.join("test-0.json"),
+            serde_json::to_vec(&evidence).unwrap(),
+        )
+        .unwrap();
+        let mut log = Log::create(&reports.join("log")).unwrap();
+        let case = "suite::integration example";
+        let only = BTreeSet::from([case_id("service", case.into())]);
+        let retired = Retired {
+            head: "head",
+            config: "config",
+            lease: "lease",
+            status: 0,
+        };
+        let plan = [Selection {
+            targets: vec!["service".into()],
+            case: Some(case.into()),
+        }];
+        let why = check(reports, retired, &plan, Some(&only), None, &mut log).unwrap_err();
+        assert_eq!(why.code.id, NO_REPORT.id);
+    }
 
     #[test]
     fn replay_accounts_for_the_exact_case_even_when_two_binaries_use_the_same_name() {

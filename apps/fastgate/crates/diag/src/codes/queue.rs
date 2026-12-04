@@ -339,6 +339,14 @@ pub const QUEUE_CUTOVER_BUSY: Code = Code {
     next: Some("fastgate queue"),
 };
 
+pub const FOREGROUND_PREEMPTED: Code = Code {
+    id: "FG8033",
+    exit: ExitClass::CouldNotRun,
+    title: "foreground work preempted the speculative run",
+    explain: "Foreground admission cancelled this exact speculative request before it could +complete. The verdict remains unknown, and the caller can reschedule the same work.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -372,4 +380,5 @@ pub const ALL: &[&Code] = &[
     &SPECULATION_UNAVAILABLE,
     &ADMISSION_EXPIRED,
     &QUEUE_CUTOVER_BUSY,
+    &FOREGROUND_PREEMPTED,
 ];

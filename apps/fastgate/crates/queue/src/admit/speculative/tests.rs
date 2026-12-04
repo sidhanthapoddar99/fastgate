@@ -177,6 +177,15 @@ fn a_foreground_grant_revokes_an_unlaunched_speculative_registration() {
         .unwrap();
     assert!(!granted.is_speculative());
     assert!(lease.store().cancelled(&id).unwrap());
+    assert!(lease.foreground_preempted().unwrap());
+    let mut other_registration = id.clone();
+    other_registration.seq += 1;
+    assert!(
+        !lease
+            .store()
+            .foreground_preempted(&other_registration)
+            .unwrap()
+    );
     assert!(matches!(
         lease.launch(&["/bin/true".into()], |_| {}).unwrap(),
         Launch::Cancelled
@@ -192,6 +201,7 @@ fn a_foreground_grant_recognizes_a_speculative_launch_retired_before_attachment(
     let id = lease.registration();
     let store = lease.store();
     let ack = end_without_attachment(store, &id);
+    assert!(!lease.foreground_preempted().unwrap());
 
     let slice = crate::scope::Slice::for_run(&id.run);
     let lock = store.admission().unwrap();
@@ -213,6 +223,34 @@ fn a_foreground_grant_recognizes_a_speculative_launch_retired_before_attachment(
         .admit(foreground, Wait::No, &mut |_| {})
         .expect("the exact unstarted cancellation has already retired");
     assert!(!granted.is_speculative());
+    assert!(!lease.foreground_preempted().unwrap());
+}
+
+#[test]
+fn queued_speculation_distinguishes_foreground_preemption_from_manual_cancel() {
+    use crate::admit::WaitFor;
+    for (foreground, expected) in [
+        (true, code::FOREGROUND_PREEMPTED.id),
+        (false, code::CANCELLED.id),
+    ] {
+        let (root, queue) = fixture();
+        queue.prepare_speculative().unwrap();
+        let request = request(root.path(), "waiting", Class::Speculative);
+        let run = request.run.clone();
+        let wait = WaitFor::Run(Wait::No, None, &code::ADMISSION_EXPIRED);
+        let mut pending = queue
+            .publish(request, None, wait, Default::default())
+            .unwrap();
+        if foreground {
+            let _foreground = queue.enter_foreground().unwrap();
+        } else {
+            queue.store.cancel(&run).unwrap();
+        }
+        let Err(why) = queue.attempt(&mut pending, wait) else {
+            panic!("the cancelled waiter must not receive a grant");
+        };
+        assert_eq!(why.code.id, expected, "{why}");
+    }
 }
 
 fn end_without_attachment(store: &Store, id: &Registration) -> String {

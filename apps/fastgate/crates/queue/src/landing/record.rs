@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use super::BatchReport;
+use super::{BatchReport, postsubmit::AttemptPolicy};
 
 /// The machine's monotonically assigned landing number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -113,7 +113,11 @@ pub struct Receipt {
     pub job: Job,
     pub outcome: Outcome,
     pub log: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub(super) landed_at_ms: Option<u64>,
     pub postsubmit: PostsubmitState,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub(super) postsubmit_policy: Option<AttemptPolicy>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub batch: Option<BatchReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,8 +196,8 @@ pub enum State {
 pub(super) enum Transition {
     Claim,
     Stage(Outcome),
-    Finish(Outcome, bool),
-    StartPostsubmit(Id),
+    Finish(Outcome, bool, u64),
+    StartPostsubmit(Id, AttemptPolicy),
     Postsubmit(Postsubmit, Option<BatchReport>),
     RetryPostsubmit(Postsubmit, BatchReport),
 }
@@ -214,20 +218,22 @@ impl State {
             {
                 *self = Self::Promoting(job.clone(), outcome);
             }
-            (Self::Running(job), Transition::Finish(outcome, postsubmit)) => {
-                *self = Self::Finished(Box::new(finish(job, outcome, postsubmit)?));
+            (Self::Running(job), Transition::Finish(outcome, postsubmit, finished_at_ms)) => {
+                *self = Self::Finished(Box::new(finish(job, outcome, postsubmit, finished_at_ms)?));
             }
-            (Self::Promoting(job, staged), Transition::Finish(outcome, postsubmit))
-                if outcome.verdict != Verdict::Landed || outcome.new_main == staged.new_main =>
-            {
-                *self = Self::Finished(Box::new(finish(job, outcome, postsubmit)?));
+            (
+                Self::Promoting(job, staged),
+                Transition::Finish(outcome, postsubmit, finished_at_ms),
+            ) if outcome.verdict != Verdict::Landed || outcome.new_main == staged.new_main => {
+                *self = Self::Finished(Box::new(finish(job, outcome, postsubmit, finished_at_ms)?));
             }
-            (Self::Finished(receipt), Transition::StartPostsubmit(id))
+            (Self::Finished(receipt), Transition::StartPostsubmit(id, policy))
                 if receipt.postsubmit == PostsubmitState::Pending
                     || receipt.retry_id() == Some(id) =>
             {
                 let mut receipt = receipt.clone();
                 receipt.postsubmit = PostsubmitState::Running(id);
+                receipt.postsubmit_policy = Some(policy);
                 *self = Self::Finished(receipt);
             }
             (Self::Finished(receipt), Transition::Postsubmit(result, batch)) => {
@@ -252,19 +258,26 @@ impl State {
     }
 }
 
-fn finish(job: &Job, outcome: Outcome, postsubmit: bool) -> Result<Receipt, &'static str> {
+fn finish(
+    job: &Job,
+    outcome: Outcome,
+    postsubmit: bool,
+    finished_at_ms: u64,
+) -> Result<Receipt, &'static str> {
     if !outcome.matches(job) || (postsubmit && outcome.verdict != Verdict::Landed) {
         return Err("the verdict disagrees with the landing or its postsubmit request");
     }
     Ok(Receipt {
         job: job.clone(),
         log: job.log.clone(),
+        landed_at_ms: (outcome.verdict == Verdict::Landed).then_some(finished_at_ms),
         outcome,
         postsubmit: if postsubmit {
             PostsubmitState::Pending
         } else {
             PostsubmitState::Absent
         },
+        postsubmit_policy: None,
         batch: None,
         history_warning: None,
     })
@@ -287,6 +300,7 @@ fn after_postsubmit(
     }
     let mut receipt = receipt.clone();
     receipt.postsubmit = end;
+    receipt.postsubmit_policy = None;
     receipt.batch = batch;
     Ok(receipt)
 }

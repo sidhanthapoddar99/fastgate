@@ -1,7 +1,8 @@
 //! Carry the normal runner's adjudicated cases back to the postsubmit supervisor.
 
 use crate::frame::spec::Failure;
-use clap::{Arg, value_parser};
+use clap::{Arg, ArgAction, value_parser};
+use fastgate_queue::{Class, Lease, Priority};
 use fastgate_run::session::{Report, TargetReport};
 use fastgate_run::verdict::{CaseStatus, TargetStatus, Why};
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 pub(crate) const ARG: &str = "postsubmit-evidence";
+pub(crate) const PROTECTED: &str = "postsubmit-protected";
 pub(crate) const LIMIT: usize = 32 * 1024 * 1024;
 
 pub(super) fn arg() -> Arg {
@@ -22,6 +24,14 @@ pub(super) fn arg() -> Arg {
         .value_parser(value_parser!(PathBuf))
         .requires_all(["targets", "no-cache", "no-fail-fast"])
         .conflicts_with_all(["changed", "filter", "test-presubmit"])
+}
+
+pub(super) fn protected_arg() -> Arg {
+    Arg::new(PROTECTED)
+        .long(PROTECTED)
+        .hide(true)
+        .action(ArgAction::SetTrue)
+        .requires(ARG)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,12 +57,22 @@ pub(crate) enum Target {
 
 pub(super) fn require_grant(
     required: bool,
+    protected: bool,
     lease: Option<&fastgate_queue::Lease>,
 ) -> Result<(), Failure> {
-    if required && !lease.is_some_and(fastgate_queue::Lease::is_speculative) {
+    if required && !lease.is_some_and(|lease| matches_grant(lease, protected)) {
         return Err(super::machine::unleased());
     }
     Ok(())
+}
+
+pub(crate) fn matches_grant(lease: &Lease, protected: bool) -> bool {
+    if protected {
+        let who = &lease.record().ticket.who;
+        who.class == Class::Suite && who.priority == Priority::Normal
+    } else {
+        lease.is_speculative()
+    }
 }
 
 pub(crate) fn config_digest(loaded: &fastgate_config::Loaded) -> Result<String, Failure> {

@@ -164,6 +164,7 @@ fn command() -> Command {
         .args(case_args())
         .args(cache_args())
         .arg(postsubmit::arg())
+        .arg(postsubmit::protected_arg())
         .arg(super::land::presubmit::worker_arg()
             .requires("targets")
             .conflicts_with_all(["cache", "case", "filter"]))
@@ -449,7 +450,11 @@ fn execute(
     let mut subset_authorized = false;
     let machine = if nothing.is_none() {
         let (mut queue, warnings, enclosing) = storage.queue(ctx.run_worker.is_some())?;
-        postsubmit::require_grant(postsubmit.is_some(), enclosing.as_ref())?;
+        postsubmit::require_grant(
+            postsubmit.is_some(),
+            postsubmit.is_some() && m.get_flag(postsubmit::PROTECTED),
+            enclosing.as_ref(),
+        )?;
         match enclosing {
             Some(_) if prepare_audit && target_job.is_none() => {
                 return Err(machine::fault("a prepare audit needs its own queue job"));

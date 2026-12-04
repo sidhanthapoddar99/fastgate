@@ -1,5 +1,5 @@
-use super::{Log, checks, fault, home_for, io_fault, landed, preflight, snapshot, worker};
-use fastgate_diag::Result;
+use super::{Log, checks, fault, io_fault, landed, preflight, snapshot, worker};
+use fastgate_diag::{Diagnostic, Result, codes::run::NO_REPORT};
 use fastgate_queue::landing::{
     BatchResult, LandingQueue, PostsubmitBatch, PostsubmitVerdict, Receipt,
 };
@@ -29,8 +29,7 @@ pub(super) fn repair(
     let repaired = build_revert(&checkout, culprit, &base, &current, log)?;
     let checked = checks::run(
         checkout.path(),
-        home_for(culprit),
-        workspace.path(),
+        checks::Execution::new(culprit, workspace.path(), batch.is_protected()),
         Some(failures),
         log,
     )?;
@@ -58,10 +57,11 @@ fn locate<'a>(
         .first()
         .ok_or_else(|| fault("the postsubmit group is empty"))?;
     let baseline = worker::git::promotion_base(&first.job, landed(first)?)?;
-    let home = home_for(batch.receipts.last().expect("the group is nonempty"));
+    let tip = batch.receipts.last().expect("the group is nonempty");
+    let execution = checks::Execution::new(tip, workspace.path(), batch.is_protected());
     let mut rerun = |head: &str| {
         checkout.switch(head, log)?;
-        let checked = checks::run(checkout.path(), home, workspace.path(), Some(failures), log)?;
+        let checked = checks::run(checkout.path(), execution, Some(failures), log)?;
         checkout.verify(head)?;
         replay(checked, failures)
     };
@@ -109,9 +109,11 @@ fn replay(result: checks::CheckResult, cases: &Cases) -> Result<Cases> {
     let count = result.failures.len() + result.passed.len() + result.absent.len();
     let unresolved = result.verdict == PostsubmitVerdict::CouldNotRun && result.absent.is_empty();
     if unresolved || &seen != cases || count != cases.len() {
-        return Err(fault(
+        return Err(Diagnostic::error(
+            &NO_REPORT,
             "could not account for every failing case in the replay",
-        ));
+        )
+        .into());
     }
     Ok(result.failures)
 }

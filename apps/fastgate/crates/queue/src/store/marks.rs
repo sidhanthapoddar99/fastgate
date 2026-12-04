@@ -43,6 +43,8 @@ struct Placed {
     boot_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registered: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    foreground_preemption: bool,
 }
 
 impl Placed {
@@ -57,7 +59,7 @@ impl Placed {
 impl Store {
     /// Places a hold. Placing one twice is the same as once.
     pub fn hold(&self, mark: &Mark) -> fastgate_diag::Result<()> {
-        self.place_mark(&self.hold_dir(mark), &mark.file_name(), None)
+        self.place_mark(&self.hold_dir(mark), &mark.file_name(), None, false)
     }
 
     /// Removes a hold. Whether one was there is returned.
@@ -74,7 +76,19 @@ impl Store {
     }
 
     pub(crate) fn mark_cancel(&self, run: &RunId, seq: Option<u64>) -> fastgate_diag::Result<()> {
-        self.place_mark(&self.dir("cancel"), &format!("{run}.json"), seq)
+        self.place_mark(&self.dir("cancel"), &format!("{run}.json"), seq, false)
+    }
+
+    pub(crate) fn mark_foreground_preemption(
+        &self,
+        registration: &Registration,
+    ) -> fastgate_diag::Result<()> {
+        self.place_mark(
+            &self.dir("cancel"),
+            &format!("{}.json", registration.run),
+            Some(registration.seq),
+            true,
+        )
     }
 
     /// Where the cancel for `run` is placed.
@@ -89,10 +103,34 @@ impl Store {
 
     /// A failed mark lookup says nothing about whether the command may start.
     pub(crate) fn cancelled(&self, registration: &Registration) -> fastgate_diag::Result<bool> {
+        if let Some(placed) = self.cancel_mark(&registration.run)?
+            && placed.on_this_boot()?
+            && placed.registered.is_none_or(|seq| seq == registration.seq)
+        {
+            // A numberless older mark was protected by the same lock and cleared on registration.
+            return Ok(true);
+        }
+        self.job_cancelled(registration)
+    }
+
+    /// A foreground preemption requires a typed mark for this exact registration on this boot.
+    pub(crate) fn foreground_preempted(
+        &self,
+        registration: &Registration,
+    ) -> fastgate_diag::Result<bool> {
+        let Some(placed) = self.cancel_mark(&registration.run)? else {
+            return Ok(false);
+        };
+        Ok(placed.foreground_preemption
+            && placed.registered == Some(registration.seq)
+            && placed.boot_id.as_deref() == Some(super::boot_id()?))
+    }
+
+    fn cancel_mark(&self, run: &RunId) -> fastgate_diag::Result<Option<Placed>> {
         self.check_pinned()?;
-        let path = self.cancel_path(&registration.run);
+        let path = self.cancel_path(run);
         let Some(bytes) = super::open::read_small(&path)? else {
-            return self.job_cancelled(registration);
+            return Ok(None);
         };
         let placed: Placed =
             serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
@@ -103,11 +141,7 @@ impl Store {
                 &std::io::Error::other("unknown cancel mark format"),
             ));
         }
-        // A numberless older mark was protected by the same lock and cleared on registration.
-        if placed.on_this_boot()? && placed.registered.is_none_or(|seq| seq == registration.seq) {
-            return Ok(true);
-        }
-        self.job_cancelled(registration)
+        Ok(Some(placed))
     }
 
     /// Removes any hold or cancel left for `run` by an earlier run with its ID, which was killed
@@ -181,6 +215,7 @@ impl Store {
         dir: &std::path::Path,
         name: &str,
         registered: Option<u64>,
+        foreground_preemption: bool,
     ) -> fastgate_diag::Result<()> {
         let tmp = dir.join(format!(".mark-{}-{name}", std::process::id()));
         let path = dir.join(name);
@@ -190,6 +225,7 @@ impl Store {
             by_pid: std::process::id(),
             boot_id: Some(super::boot_id()?.to_owned()),
             registered,
+            foreground_preemption,
         };
         let text = serde_json::to_vec(&placed).map_err(|e| io(&path, "written", &e.into()))?;
         std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;

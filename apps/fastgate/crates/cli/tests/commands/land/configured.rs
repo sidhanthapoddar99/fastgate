@@ -1,4 +1,6 @@
 mod capacity;
+mod protection;
+mod tools;
 
 use super::{Repo, assert_success, check_branch, git, land_and_check, postsubmit_log};
 use std::fs;

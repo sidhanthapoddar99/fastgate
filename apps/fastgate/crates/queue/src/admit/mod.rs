@@ -242,7 +242,7 @@ impl Queue {
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
-        self.admit_run(req, wait, None, waiting)
+        self.admit_run(req, wait, None, false, waiting)
     }
 
     /// Admit a run while a foreground supervisor is listening for cancellation.
@@ -253,7 +253,22 @@ impl Queue {
         interrupt: &crate::launch::Interrupt,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
-        self.admit_run(req, wait, Some(interrupt), waiting)
+        self.admit_run(req, wait, Some(interrupt), false, waiting)
+    }
+
+    /// Admit postsubmit on its requested queue lane and preserve pre-launch deadline evidence.
+    pub fn admit_postsubmit(
+        &self,
+        mut req: Request,
+        wait: Wait,
+        interrupt: &crate::launch::Interrupt,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> fastgate_diag::Result<Lease> {
+        if req.class == Class::Suite {
+            // A protected batch stays in the normal suite lane even after a short sample.
+            req.expected_ms = None;
+        }
+        self.admit_run(req, wait, Some(interrupt), true, waiting)
     }
 
     fn admit_run(
@@ -261,11 +276,17 @@ impl Queue {
         req: Request,
         wait: Wait,
         interrupt: Option<&crate::launch::Interrupt>,
+        postsubmit: bool,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         let wait = wait.for_fixture()?;
-        let waiting_for = WaitFor::Run(wait, interrupt, req.class);
+        let deadline_error = if postsubmit || req.class == Class::Speculative {
+            &code::ADMISSION_EXPIRED
+        } else {
+            &code::COMMAND_NOT_RUN
+        };
+        let waiting_for = WaitFor::Run(wait, interrupt, deadline_error);
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
@@ -284,7 +305,9 @@ impl Queue {
             }
             return self.within(outer, req, wait, waiting);
         }
-        if (self.application != Application::Explicit || req.class == Class::Speculative)
+        if (self.application != Application::Explicit
+            || req.class == Class::Speculative
+            || postsubmit)
             && self.parent.is_none()
             && self.scopes
             && crate::scope::available()

@@ -88,7 +88,7 @@ pub(super) enum WaitFor<'a> {
     Run(
         Wait,
         Option<&'a crate::launch::Interrupt>,
-        crate::model::Class,
+        &'static fastgate_diag::Code,
     ),
     Job {
         job: &'a Job,
@@ -116,10 +116,9 @@ impl<'a> WaitFor<'a> {
     }
 
     pub(super) fn deadline_code(self) -> &'static fastgate_diag::Code {
-        if matches!(self, Self::Run(_, _, crate::model::Class::Speculative)) {
-            &code::ADMISSION_EXPIRED
-        } else {
-            &code::COMMAND_NOT_RUN
+        match self {
+            Self::Run(_, _, error) => error,
+            Self::Job { .. } => &code::COMMAND_NOT_RUN,
         }
     }
 
@@ -148,11 +147,7 @@ mod tests {
     #[test]
     fn a_verified_admission_deadline_has_a_distinct_code() {
         let run = RunId::new("expired").unwrap();
-        let waiting = WaitFor::Run(
-            Wait::Until(Instant::now()),
-            None,
-            crate::model::Class::Speculative,
-        );
+        let waiting = WaitFor::Run(Wait::Until(Instant::now()), None, &code::ADMISSION_EXPIRED);
         let fault = waiting.check(&run).unwrap_err();
         assert_eq!(fault.code.id, code::ADMISSION_EXPIRED.id);
         assert_eq!(fault.exit_code(), 3);

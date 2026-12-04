@@ -4,6 +4,10 @@ use crate::landing::{Job, Verdict};
 use std::path::Path;
 
 fn land(queue: &LandingQueue, branch: &str, repo: &str) -> Job {
+    land_at(queue, branch, repo, now_ms())
+}
+
+fn land_at(queue: &LandingQueue, branch: &str, repo: &str, at_ms: u64) -> Job {
     let job = queue
         .submit(|_| {
             let mut request = request(branch);
@@ -15,7 +19,7 @@ fn land(queue: &LandingQueue, branch: &str, repo: &str) -> Job {
     assert_eq!(worker.next().unwrap().unwrap(), job);
     let mut outcome = outcome(Verdict::Landed);
     outcome.new_main = Some(branch.to_owned());
-    worker.finish(&job, outcome, true).unwrap();
+    worker.finish_at(&job, outcome, true, at_ms).unwrap();
     job
 }
 
@@ -241,6 +245,106 @@ fn ready(worker: &PostsubmitWorker<'_>, window: Duration, now_ms: u64) -> Postsu
         panic!("postsubmit attempt should be eligible");
     };
     batch
+}
+
+#[test]
+fn two_preemptions_protect_only_the_original_batch_after_its_window() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let first = land_at(&queue, "first", "/a", 100);
+    let second = land_at(&queue, "second", "/a", 101);
+    let window = Duration::from_millis(20);
+    {
+        let worker = queue.postsubmit_worker().unwrap();
+        let batch = ready(&worker, window, 102);
+        assert!(!batch.is_protected());
+        preempt(&worker, &batch, 110);
+    }
+    land_at(&queue, "later", "/a", 120);
+    let worker = queue.postsubmit_worker().unwrap();
+    let second_attempt = ready(&worker, window, 130);
+    assert!(!second_attempt.is_protected());
+    defer(&worker, &second_attempt, 131, false);
+    let restarted = ready(&worker, window, 135);
+    assert!(!restarted.is_protected());
+    preempt(&worker, &restarted, 140);
+    assert_eq!(
+        worker.next_after(window, 159).unwrap(),
+        PostsubmitNext::Wait(Duration::from_millis(1))
+    );
+    let protected = ready(&worker, window, 160);
+    assert!(protected.is_protected());
+    assert_eq!(protected.attempt, 3);
+    assert_eq!(ids(&protected), [first.id, second.id]);
+    assert_eq!(protected.checked_main, "second");
+}
+
+#[test]
+fn an_hour_since_the_oldest_landing_protects_one_started_attempt() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let first = land_at(&queue, "oldest", "/a", 100);
+    let hour = 3_600_000;
+    let second = land_at(&queue, "newest", "/a", hour);
+    let window = Duration::from_millis(20);
+    let worker = queue.postsubmit_worker().unwrap();
+    let first_probe = ready(&worker, window, hour + 96);
+    assert!(!first_probe.is_protected());
+    defer(&worker, &first_probe, hour + 96, false);
+    let protected_probe = ready(&worker, window, hour + 100);
+    assert!(protected_probe.is_protected());
+    assert_eq!(ids(&protected_probe), [first.id, second.id]);
+    defer(&worker, &protected_probe, hour + 101, false);
+    let protected = ready(&worker, window, hour + 105);
+    assert!(protected.is_protected());
+    defer(&worker, &protected, hour + 110, true);
+    let later = ready(&worker, window, hour + 130);
+    assert_eq!(later.checked_main, protected.checked_main);
+    assert!(!later.is_protected());
+}
+
+#[test]
+fn a_legacy_landing_ages_from_its_first_claim_after_upgrade() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let job = land_at(&queue, "legacy", "/a", 100);
+    let mut ledger = queue.read().unwrap();
+    let State::Finished(receipt) = &mut ledger.states[0] else {
+        panic!("the legacy landing has a receipt");
+    };
+    receipt.landed_at_ms = None;
+    queue.save(&ledger).unwrap();
+
+    let first_claim_ms = 9_000_000;
+    {
+        let worker = queue.postsubmit_worker().unwrap();
+        let batch = ready(&worker, Duration::ZERO, first_claim_ms);
+        assert!(!batch.is_protected());
+        defer(&worker, &batch, first_claim_ms, false);
+    }
+    let worker = queue.postsubmit_worker().unwrap();
+    let batch = ready(&worker, Duration::ZERO, first_claim_ms + 3_600_000);
+    assert_eq!(batch.id, job.id);
+    assert!(batch.is_protected());
+}
+
+fn preempt(worker: &PostsubmitWorker<'_>, batch: &PostsubmitBatch, at_ms: u64) {
+    worker
+        .preempted_at(batch, 1, "foreground arrived".to_owned(), at_ms)
+        .unwrap();
+}
+
+fn defer(worker: &PostsubmitWorker<'_>, batch: &PostsubmitBatch, at_ms: u64, spent_window: bool) {
+    worker
+        .defer_at(
+            batch,
+            1,
+            "the current grant is busy".to_owned(),
+            Duration::from_millis(4),
+            spent_window,
+            at_ms,
+        )
+        .unwrap();
 }
 
 fn assert_retry_visible(queue: &LandingQueue, id: Id) {

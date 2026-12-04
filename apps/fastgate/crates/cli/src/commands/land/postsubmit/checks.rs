@@ -5,11 +5,12 @@ pub(in crate::commands::land) use configured::{
     WORKER as CONFIGURED_WORKER, dispatch as dispatch_configured,
 };
 mod evidence;
+pub(super) mod tool_evidence;
 
 use super::super::{capture, fault, io_fault, launch};
 use evidence::{RequestCase, fixture_report};
 use fastgate_diag::Result;
-use fastgate_queue::landing::PostsubmitVerdict;
+use fastgate_queue::landing::{PostsubmitVerdict, Receipt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
@@ -51,10 +52,28 @@ pub(super) struct CheckResult {
     pub aggregate_failures: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Execution<'a> {
+    home: &'a Path,
+    repository: &'a Path,
+    workspace: &'a Path,
+    protected: bool,
+}
+
+impl<'a> Execution<'a> {
+    pub(super) fn new(receipt: &'a Receipt, workspace: &'a Path, protected: bool) -> Self {
+        Self {
+            home: &receipt.job.home,
+            repository: &receipt.job.request.repository,
+            workspace,
+            protected,
+        }
+    }
+}
+
 pub(super) fn run(
     checkout: &Path,
-    home: &Path,
-    case_report_parent: &Path,
+    execution: Execution<'_>,
     only: Option<&BTreeSet<FailureId>>,
     log: &mut capture::Log,
 ) -> Result<CheckResult> {
@@ -65,23 +84,23 @@ pub(super) fn run(
     }
     let reports = tempfile::Builder::new()
         .prefix("postsubmit-evidence-")
-        .tempdir_in(case_report_parent)
+        .tempdir_in(execution.workspace)
         .map_err(io_fault)?;
     let reports = reports.path();
     std::fs::set_permissions(reports, std::fs::Permissions::from_mode(0o700)).map_err(io_fault)?;
     if checkout.join(fastgate_config::PROJECT_FILE).is_file() {
-        configured::run(checkout, home, reports, case_report_parent, only, log)
+        configured::run(checkout, reports, execution, only, log)
     } else if fastgate_queue::Store::uses_private_fixture()
         && !checkout.join("Cargo.toml").exists()
         && !checkout.join("tools/parity/Cargo.toml").exists()
     {
-        fixture(checkout, home, reports, only, log)
+        fixture(checkout, execution.home, reports, only, log)
     } else {
         Err(fault("postsubmit requires a project fastgate.toml"))
     }
 }
 
-fn preempted(reports: &Path, status: Option<i32>) -> bool {
+fn cancelled_by_wrapper(reports: &Path, status: Option<i32>) -> bool {
     status.is_some_and(|status| matches!(status, 3 | 130))
         && fastgate_home::regular::read(&reports.join("queue-preempted"), 64)
             .ok()

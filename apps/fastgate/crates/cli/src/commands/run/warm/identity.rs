@@ -78,7 +78,11 @@ impl Inputs {
     }
 }
 
-pub(super) fn program(cwd: &Path, name: &str, path: Option<&OsStr>) -> io::Result<PathBuf> {
+pub(in crate::commands) fn program(
+    cwd: &Path,
+    name: &str,
+    path: Option<&OsStr>,
+) -> io::Result<PathBuf> {
     use rustix::fs::{Access, AtFlags, CWD, accessat};
     let executable = |file: &PathBuf| {
         file.is_file() && accessat(CWD, file, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
@@ -97,7 +101,7 @@ pub(super) fn program(cwd: &Path, name: &str, path: Option<&OsStr>) -> io::Resul
         return Ok(file);
     }
     Err(io::Error::other(
-        "the warm tool executable could not be resolved",
+        "the tool executable could not be resolved",
     ))
 }
 

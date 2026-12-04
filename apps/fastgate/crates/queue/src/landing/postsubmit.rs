@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod policy;
+pub(super) use policy::AttemptPolicy;
+use policy::Completion;
+pub use policy::Deferral;
+
 /// Durable attribution for every landing included in one postsubmit batch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BatchReport {
@@ -19,35 +24,8 @@ pub struct BatchReport {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub deferral: Option<Deferral>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Deferral {
-    pub since_ms: u64,
-    pub next_probe_ms: u64,
-    #[serde(default)]
-    spent_window: bool,
-}
-
-#[derive(Clone, Copy)]
-enum Completion {
-    Finished,
-    Refused,
-    Preempted,
-    Deferred(Deferral),
-}
-
-impl Completion {
-    fn spends_window(self) -> bool {
-        !matches!(
-            self,
-            Self::Refused
-                | Self::Deferred(Deferral {
-                    spent_window: false,
-                    ..
-                })
-        )
-    }
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    policy: Option<AttemptPolicy>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +39,16 @@ pub struct PostsubmitBatch {
 }
 
 impl PostsubmitBatch {
+    /// The selected batch receives ordinary worker priority for this attempt.
+    pub fn is_protected(&self) -> bool {
+        self.claimed_policy()
+            .is_some_and(AttemptPolicy::is_protected)
+    }
+
+    fn claimed_policy(&self) -> Option<AttemptPolicy> {
+        self.receipts.first()?.postsubmit_policy
+    }
+
     /// A pre-launch retry reuses the log for its unspent attempt number.
     pub fn repeats_probe(&self) -> bool {
         self.receipts
@@ -139,12 +127,14 @@ impl PostsubmitWorker<'_> {
         if !wait.is_zero() {
             return Ok(PostsubmitNext::Wait(wait));
         }
+        let members = finished(&ledger).filter(|receipt| selection.includes(receipt));
+        let policy = AttemptPolicy::claim(first, members, now_ms);
         for state in &mut ledger.states {
             if let State::Finished(receipt) = state
                 && selection.includes(receipt)
             {
                 state
-                    .transition(Transition::StartPostsubmit(selection.id()))
+                    .transition(Transition::StartPostsubmit(selection.id(), policy))
                     .map_err(|why| self.queue.error(why))?;
             }
         }
@@ -298,6 +288,7 @@ impl PostsubmitWorker<'_> {
                 Completion::Deferred(timing) => Some(timing),
                 _ => None,
             },
+            policy: batch.claimed_policy().map(|policy| policy.record(end)),
         };
         let postsubmit = Postsubmit {
             name: "postsubmit".to_owned(),
@@ -422,9 +413,10 @@ fn claimed(queue: &LandingQueue, ledger: &Ledger, id: Id) -> Result<PostsubmitBa
         .last()
         .ok_or_else(|| queue.error("the postsubmit batch was not running"))?;
     if receipts[0].job.id != id
-        || receipts
-            .iter()
-            .any(|r| r.job.request.repository != last.job.request.repository)
+        || receipts.iter().any(|r| {
+            r.job.request.repository != last.job.request.repository
+                || r.postsubmit_policy != last.postsubmit_policy
+        })
     {
         return Err(queue.error("the postsubmit batch contains the wrong landings"));
     }

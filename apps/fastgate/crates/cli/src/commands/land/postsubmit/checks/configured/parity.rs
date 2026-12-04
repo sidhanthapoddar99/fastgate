@@ -1,15 +1,15 @@
 //! Keep Fastgate's existing parity adapter and oracle on the grouped test grant.
 
 use super::super::{
-    DRIVER, PARITY, Suite, ctl, evidence, keep_oracle, preempted, prepare_suite, write_json,
+    DRIVER, PARITY, Suite, cancelled_by_wrapper, ctl, evidence, keep_oracle, prepare_suite,
+    write_json,
 };
-use super::{
-    CheckResult, FailureId, Log, Plan, WORKER, cancelled, fault, io_fault, read, run_fault,
-};
+use super::{CheckResult, Execution, FailureId, Log, cancelled, fault, io_fault, read, run_fault};
 use crate::commands::land::parity_admission;
 use fastgate_config::{Loaded, RunKind};
 use fastgate_diag::Result;
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -38,21 +38,17 @@ pub(super) fn wanted(loaded: &Loaded, only: Option<&BTreeSet<FailureId>>) -> boo
 
 pub(super) fn launch(
     checkout: &Path,
-    home: &Path,
     reports: &Path,
-    context: &Path,
+    execution: Execution<'_>,
     only: Option<&BTreeSet<FailureId>>,
     log: &mut Log,
-    plan: &Plan,
+    argv: &[OsString],
 ) -> Result<(String, i32)> {
     std::fs::write(reports.join("driver.sh"), DRIVER).map_err(io_fault)?;
     std::fs::write(reports.join("parity.sh"), PARITY).map_err(io_fault)?;
     prepare_suite(reports, Suite::Parity, only)?;
-    let request = reports.join("requests.json");
-    write_json(&request, plan)?;
-
-    let mut command = ctl(checkout, home);
-    if let Some(oracle) = evidence::oracle(context)? {
+    let mut command = ctl(checkout, execution.home);
+    if let Some(oracle) = evidence::oracle(execution.workspace)? {
         command.env("FASTGATE_PARITY_STUDIO", oracle);
     }
     command
@@ -61,27 +57,29 @@ pub(super) fn launch(
         .env(parity_admission::ENV, reports)
         .env(fastgate_run::builds::SEED_ENV, "0")
         .args(["gate-queue", "run", "--"])
-        .arg(std::env::current_exe().map_err(io_fault)?)
-        .arg(WORKER)
-        .arg(request);
+        .args(argv);
+    if execution.protected {
+        command.env(parity_admission::PROTECTED, "1");
+    }
     let status = log.run(&mut command).map_err(io_fault)?.code();
-    if preempted(reports, status) {
-        return Err(cancelled());
+    if matches!(status, Some(2 | 3 | 130)) {
+        parity_admission::check(reports, reports.join("parity-lease.json").exists())?;
     }
-    if matches!(status, Some(2 | 3)) && !reports.join("parity-lease.json").exists() {
-        parity_admission::check(reports)?;
+    if cancelled_by_wrapper(reports, status) {
+        return Err(cancelled(false));
     }
-    keep_oracle(reports, context)?;
+    super::super::tool_evidence::require(reports)?;
+    keep_oracle(reports, execution.workspace)?;
     let lease = read(&reports.join("parity-lease.json"))?;
     Ok((lease, status.unwrap_or(3)))
 }
 
-pub(super) fn run(reports: &Path) -> Result<()> {
+pub(super) fn run(reports: &Path, protected: bool) -> Result<()> {
     let home = fastgate_home::Home::open(&fastgate_home::locate()?)?;
     let (mut queue, _) = crate::commands::queue::open_for(&home).map_err(run_fault)?;
     let lease = queue
         .enclosing_for_run(false)?
-        .filter(fastgate_queue::Lease::is_speculative)
+        .filter(|lease| crate::commands::run::postsubmit::matches_grant(lease, protected))
         .ok_or_else(|| fault("parity needs the verified postsubmit grant"))?;
     write_json(&reports.join("parity-lease.json"), &lease.run())?;
     let exit = Command::new("/usr/bin/bash")

@@ -458,9 +458,18 @@ impl Queue {
         }
         let (scan, plan) = self.plan_with(a, t, disk)?;
         if scan.cancels.contains(&t.run) {
+            let preempted = t.who.class == model::Class::Speculative
+                && self.store.foreground_preempted(&t.registration())?;
             if waiting_for.job().is_none() {
                 pending.file.remove();
                 self.store.clear_cancel(&t.run)?;
+            }
+            if preempted {
+                return Err(Diagnostic::error(
+                    &code::FOREGROUND_PREEMPTED,
+                    format!("foreground work preempted run {} before admission", t.run),
+                )
+                .into());
             }
             return Err(cancelled(&t.run));
         }

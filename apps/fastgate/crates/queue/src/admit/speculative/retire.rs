@@ -20,23 +20,30 @@ pub(super) fn mark(
 ) -> Result<Vec<Registration>> {
     let _admission = store.admission_until(until)?;
     let (waiting, granted) = store.speculative_entries()?;
-    let exact = |ticket: &Ticket| exact.is_none_or(|id| &ticket.registration() == id);
-    for ticket in waiting.iter().filter(|ticket| exact(ticket)) {
-        if !store.cancelled(&ticket.registration())? {
-            store.mark_cancel(&ticket.run, Some(ticket.seq))?;
-        }
+    let selected = |ticket: &Ticket| exact.is_none_or(|id| &ticket.registration() == id);
+    for ticket in waiting.iter().filter(|ticket| selected(ticket)) {
+        mark_ticket(store, &ticket.registration(), exact.is_none())?;
     }
     let mut marked = Vec::new();
-    for ticket in granted.iter().filter(|ticket| exact(ticket)) {
+    for ticket in granted.iter().filter(|ticket| selected(ticket)) {
         let registration = ticket.registration();
-        if !store.cancelled(&registration)? {
-            store.mark_cancel(&ticket.run, Some(ticket.seq))?;
-        }
+        mark_ticket(store, &registration, exact.is_none())?;
         if ticket.supplemental_parent().is_none() {
             marked.push(registration);
         }
     }
     Ok(marked)
+}
+
+fn mark_ticket(store: &Store, id: &Registration, foreground: bool) -> Result<()> {
+    if store.cancelled(id)? {
+        return Ok(());
+    }
+    if foreground {
+        store.mark_foreground_preemption(id)
+    } else {
+        store.mark_cancel(&id.run, Some(id.seq))
+    }
 }
 
 pub(super) fn wait_for_empty(

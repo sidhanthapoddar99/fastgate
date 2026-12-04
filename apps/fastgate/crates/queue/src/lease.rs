@@ -116,6 +116,14 @@ impl Lease {
         self.record.ticket.who.class == model::Class::Speculative
     }
 
+    /// Whether foreground admission cancelled this exact speculative grant.
+    pub fn foreground_preempted(&self) -> fastgate_diag::Result<bool> {
+        if self.is_inherited() || !self.is_speculative() {
+            return Ok(false);
+        }
+        self.store.foreground_preempted(&self.registration())
+    }
+
     pub fn threads(&self) -> u32 {
         self.record.grant.threads
     }

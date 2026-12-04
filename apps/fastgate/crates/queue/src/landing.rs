@@ -236,13 +236,26 @@ impl Worker<'_> {
     }
 
     pub fn finish(&self, job: &Job, outcome: Outcome, postsubmit: bool) -> Result<Receipt> {
+        self.finish_at(job, outcome, postsubmit, crate::model::now_ms())
+    }
+
+    fn finish_at(
+        &self,
+        job: &Job,
+        outcome: Outcome,
+        postsubmit: bool,
+        finished_at_ms: u64,
+    ) -> Result<Receipt> {
         let _admission = self.queue.admission()?;
         let mut ledger = self.queue.read()?;
         if ledger.running() != Some(job) {
             return Err(self.queue.error("the worker does not hold this landing"));
         }
-        self.queue
-            .finish(&mut ledger, job.id, Transition::Finish(outcome, postsubmit))
+        self.queue.finish(
+            &mut ledger,
+            job.id,
+            Transition::Finish(outcome, postsubmit, finished_at_ms),
+        )
     }
 
     /// Persist the exact gated candidate before changing the default ref.
@@ -269,17 +282,22 @@ impl Worker<'_> {
         };
         let id = job.id;
         let settled = match ledger.staged(job) {
-            Some(outcome) => prove(job, outcome).then(|| (outcome.clone(), true)),
+            Some(outcome) => prove(job, outcome).then(|| (outcome.clone(), true, None)),
             None => read_interrupted_receipt(job),
         };
-        let (outcome, postsubmit) = settled.unwrap_or_else(|| (Outcome::interrupted(), false));
-        self.queue
-            .finish(&mut ledger, id, Transition::Finish(outcome, postsubmit))?;
+        let (outcome, postsubmit, finished_at_ms) =
+            settled.unwrap_or_else(|| (Outcome::interrupted(), false, None));
+        let observed = finished_at_ms.unwrap_or_else(crate::model::now_ms);
+        self.queue.finish(
+            &mut ledger,
+            id,
+            Transition::Finish(outcome, postsubmit, observed),
+        )?;
         Ok(())
     }
 }
 
-fn read_interrupted_receipt(job: &Job) -> Option<(Outcome, bool)> {
+fn read_interrupted_receipt(job: &Job) -> Option<(Outcome, bool, Option<u64>)> {
     let receipt: Receipt = disk::read(&job.receipt_path(), ENTRY_BYTES).ok()??;
     if receipt.job != *job || receipt.log != job.log || !receipt.outcome.matches(job) {
         return None;
@@ -294,7 +312,7 @@ fn read_interrupted_receipt(job: &Job) -> Option<(Outcome, bool)> {
             return None;
         }
     };
-    Some((receipt.outcome, postsubmit))
+    Some((receipt.outcome, postsubmit, receipt.landed_at_ms))
 }
 
 fn prune(job: &Job, attempts: u32) {
