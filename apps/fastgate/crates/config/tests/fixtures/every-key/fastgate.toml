@@ -124,6 +124,7 @@ runner = "rust"
 [target.rust-smoke.presubmit]
 smoke = "tests/smoke.cases"
 mode = "changed-members"
+heavy-binaries = ["agent-gateway::integration"]
 
 [target.go-tests]
 runner = "go"
