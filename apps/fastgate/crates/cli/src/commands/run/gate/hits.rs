@@ -3,7 +3,7 @@
 use super::{Home, Loaded, Picked, ProjectId, RunId, work};
 use crate::commands::run::{
     machine::{
-        ordinary_lookup::{Answer, Source, answer},
+        ordinary_lookup::{Answer, Credit, Source, answer},
         tree,
     },
     ordinary_cache::{LANE, keyed_environment, tree_keyed_environment},
@@ -24,13 +24,16 @@ use std::{collections::BTreeMap, ffi::OsString};
 struct TimedNote<'a> {
     #[serde(flatten)]
     note: Note<'a>,
-    lane: &'static str,
+    lane: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lane_detail: Option<String>,
     validate_ms: u64,
 }
 
 pub(in crate::commands) struct TestCredit {
     pub(in crate::commands) outcome: Outcome,
-    pub(in crate::commands) tree_recipes: BTreeMap<String, Vec<[u8; 32]>>,
+    pub(in crate::commands) tree_recipes: BTreeMap<String, Vec<crate::commands::worktree_cache::Recipe>>,
+    pub(in crate::commands) speculative_origins: Vec<String>,
 }
 
 impl TestCredit {
@@ -38,6 +41,7 @@ impl TestCredit {
         Self {
             outcome,
             tree_recipes: BTreeMap::new(),
+            speculative_origins: Vec::new(),
         }
     }
 }
@@ -74,20 +78,31 @@ fn tree_credit(source: &Source<'_, '_>) -> Result<TestCredit, String> {
     let mut tree_recipes = BTreeMap::new();
     let mut notes = Vec::with_capacity(credits.len());
     for credit in &credits {
-        let (target, key, elapsed) = credit
+        let (target, key, elapsed, lane) = credit
             .tree_credit()
             .ok_or("missing tree recipe for a test pass")?;
-        tree_recipes.insert(target.to_owned(), key);
+        tree_recipes.insert(target.to_owned(), key.to_vec());
         notes.push(TimedNote {
             note: credit.note(),
-            lane: LANE,
+            lane: if lane.is_strict() {
+                lane.to_string()
+            } else {
+                LANE.to_owned()
+            },
+            lane_detail: Some(lane.to_string()),
             validate_ms: elapsed.as_millis().try_into().unwrap_or(u64::MAX),
         });
     }
     let outcome = without_run_paths(tree::batch_outcome(source, &credits)).field("cache", notes);
+    let speculative_origins = credits
+        .iter()
+        .flat_map(Credit::speculative_origins)
+        .map(str::to_owned)
+        .collect();
     Ok(TestCredit {
         outcome,
         tree_recipes,
+        speculative_origins,
     })
 }
 
@@ -131,7 +146,8 @@ fn ordinary_credit(
         .iter()
         .map(|(credit, lane, elapsed)| TimedNote {
             note: credit.note(),
-            lane,
+            lane: (*lane).to_owned(),
+            lane_detail: None,
             validate_ms: elapsed.as_millis().try_into().unwrap_or(u64::MAX),
         })
         .collect();

@@ -50,7 +50,10 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
         )
         .map_err(error)?;
     recipe
-        .set("environment", environment::binding(&vars, &loaded.root))
+        .set(
+            "environment",
+            environment::binding(&vars, &loaded.root, false),
+        )
         .map_err(error)?;
     settings_binding(&mut recipe, settings, &loaded.root)?;
     let launch_facts = ambient_facts(&mut recipe)?;

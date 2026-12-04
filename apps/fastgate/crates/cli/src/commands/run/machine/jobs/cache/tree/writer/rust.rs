@@ -26,6 +26,12 @@ impl<'s> State<'s> {
         evidence: Option<&RustTreeEvidence>,
         begun: Begun<'s>,
     ) -> Result<Disposition, String> {
+        if let Some(sample) = begun.sample
+            && proof::verified_green_counts(driver, target, packet)
+                .is_some_and(|counts| counts.passed != sample.counts.0)
+        {
+            return begun.refuse_count_change("the sampled Rust target's passing count differed");
+        }
         let drafted = self.rust_column(driver, target, packet, evidence, &begun);
         let failed = proof::disagreed(packet);
         let outcome = if failed {

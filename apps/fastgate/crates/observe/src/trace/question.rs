@@ -21,7 +21,7 @@ pub(super) use decode::record;
 pub(crate) use transport::path as wire_path;
 
 use super::Parsed;
-use crate::{CargoHomeWitness, Unkeyable};
+use crate::{CargoHomeWitness, ColdCargoMount, Unkeyable};
 use std::{
     collections::BTreeSet,
     ops::Bound,
@@ -77,6 +77,8 @@ impl LaunchSamples {
 struct CargoCalls {
     calls: Box<[(u64, u32)]>,
     home: Option<CargoHomeWitness>,
+    #[serde(skip)]
+    mount: Option<ColdCargoMount>,
 }
 
 impl CargoCalls {
@@ -87,6 +89,7 @@ impl CargoCalls {
             Box::new(Self {
                 calls: calls.into_boxed_slice(),
                 home,
+                mount: None,
             })
         })
     }
@@ -100,6 +103,11 @@ impl CargoCalls {
                 self.home
                     .as_ref()
                     .map_or(0, CargoHomeWitness::retained_path_bytes),
+            )?
+            .checked_add(
+                self.mount
+                    .as_ref()
+                    .map_or(0, ColdCargoMount::retained_bytes),
             )
     }
 }
@@ -243,6 +251,20 @@ impl QuestionLog {
         self
     }
 
+    /// The declared target's recorded empty-directory mount proof.
+    pub fn cold_cargo_mount(&self) -> Option<&ColdCargoMount> {
+        self.verified_cargo_calls.as_ref()?.mount.as_ref()
+    }
+
+    /// Carries the live mount observation into a joined log.
+    #[must_use]
+    pub fn with_cold_cargo_mount(mut self, mount: Option<ColdCargoMount>) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            proof.mount = mount;
+        }
+        self
+    }
+
     /// How many fanotify groups the tree made. A group reports nothing until it is marked, and a
     /// mark refuses the log, so each of these stayed silent.
     pub fn unmarked_groups(&self) -> usize {
@@ -328,6 +350,21 @@ impl Question {
         self.act == Act::Stat && matches!(self.call, "access" | "faccessat" | "faccessat2")
     }
 
+    /// A successful advisory lock operation on the descriptor itself.
+    pub fn is_advisory_lock(&self) -> bool {
+        self.act == Act::Change
+            && self.outcome.is_ok()
+            && matches!(self.base, Base::Descriptor(_))
+            && self.path.as_os_str().is_empty()
+            && (self.call == "flock"
+                || matches!(self.call, "fcntl" | "fcntl64") && fcntl_lock(&self.flags))
+    }
+
+    /// A successful read-write open whose closed Cargo trace proved no write to the input.
+    pub fn is_unchanged_cargo_open(&self) -> bool {
+        self.act == Act::Open && self.outcome.is_ok() && self.flag(cargo::writable::UNCHANGED)
+    }
+
     /// Decodes the permission mask of an access call whose kernel lookup flags we can replay.
     pub fn access_request(&self) -> Option<AccessRequest> {
         if !self.is_access() {
@@ -351,6 +388,13 @@ impl Question {
             _ => None,
         }
     }
+}
+
+fn fcntl_lock(command: &str) -> bool {
+    matches!(
+        command,
+        "F_SETLK" | "F_SETLK64" | "F_SETLKW" | "F_SETLKW64" | "F_OFD_SETLK" | "F_OFD_SETLKW"
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -631,6 +675,13 @@ impl Asked {
             self.scratch_evidence.renumber(&lines);
             Box::new(self.scratch_evidence)
         });
+        let mount = verified
+            .then(|| self.cargo.as_ref()?.cold_mount())
+            .flatten()
+            .map(|mut proof| {
+                proof.renumber(&lines);
+                proof
+            });
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
@@ -646,6 +697,7 @@ impl Asked {
             scratch_evidence,
             directory_anchors,
         }
+        .with_cold_cargo_mount(mount)
     }
 }
 
@@ -700,7 +752,14 @@ impl Parsed {
         if let Some(why) = self.faults.into_iter().next() {
             return Err(why);
         }
-        let asked = self.questions.ok_or(Unkeyable::IncompleteTrace)?;
+        let mut asked = self.questions.ok_or(Unkeyable::IncompleteTrace)?;
+        if asked
+            .cargo
+            .as_ref()
+            .is_some_and(|cargo| !cargo.mark_writable_inputs(&mut asked.questions))
+        {
+            return Err(Unkeyable::UnsupportedOperation(output::REWRITE.into()));
+        }
         let home = asked
             .cargo
             .as_ref()

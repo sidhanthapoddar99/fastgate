@@ -98,13 +98,32 @@ impl Credit {
         self.counts.passed.get() == 1 && self.counts.skipped == 0
     }
 
-    pub(in crate::commands::run) fn tree_credit(&self) -> Option<(&str, Vec<[u8; 32]>, Duration)> {
+    pub(in crate::commands::run) fn tree_credit(
+        &self,
+    ) -> Option<(
+        &str,
+        &[crate::commands::worktree_cache::Recipe],
+        Duration,
+        &fastgate_tree::Lane,
+    )> {
         let tree = self.tree.as_ref()?;
         Some((
             &self.target,
-            tree.keys.iter().map(|key| key.0).collect(),
+            &tree.recipes,
             tree.validate,
+            &tree.lane,
         ))
+    }
+
+    pub(in crate::commands::run) fn cross_checkout_credits(&self) -> usize {
+        self.tree.iter().flat_map(|tree| &tree.recipes)
+            .filter(|recipe| recipe.cross_key.is_some()).count()
+    }
+
+    pub(in crate::commands::run) fn speculative_origins(&self) -> impl Iterator<Item = &str> {
+        self.tree
+            .iter()
+            .flat_map(|tree| tree.speculative.iter().map(String::as_str))
     }
 
     /// The cache row a run shows for this target.
@@ -119,9 +138,10 @@ impl Credit {
         Note {
             target: &self.target,
             decision: Decision::Hit,
+            cross_checkout_credits: self.cross_checkout_credits(),
             why: Cow::Owned(match &self.tree {
-                Some(tree) if tree.keys.len() > 1 => {
-                    format!("reused {} verified file passes", tree.keys.len())
+                Some(tree) if tree.recipes.len() > 1 => {
+                    format!("reused {} verified file passes", tree.recipes.len())
                 }
                 _ => reused(label, &self.origin),
             }),

@@ -21,6 +21,7 @@ mod disks;
 mod gate;
 mod machine;
 pub(crate) mod per_file;
+pub(in crate::commands) mod pregate;
 mod storage;
 pub(super) use gate::{TestCredit, gate_request, gate_test_hits, gate_tests};
 pub(crate) mod ordinary_cache;

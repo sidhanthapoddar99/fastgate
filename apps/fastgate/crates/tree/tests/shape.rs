@@ -105,6 +105,33 @@ fn a_shape_decodes_to_itself() {
 }
 
 #[test]
+fn scratch_round_trips_after_the_existing_roots() {
+    let scratch = Root::parse(b"scratch").expect("scratch root");
+    assert_eq!(scratch.class(), "scratch");
+    for bad in [b"Scratch" as &[u8], b"scratch:", b"scratch:private"] {
+        assert_eq!(Root::parse(bad), Err(Error::BadRoot));
+    }
+    let roots = [
+        Root::Checkout,
+        Root::up(1).unwrap(),
+        Root::tool("bun").unwrap(),
+        Root::Home,
+        Root::Host,
+        Root::artifact("cargo").unwrap(),
+        scratch,
+    ];
+    let questions: Vec<_> = roots
+        .iter()
+        .rev()
+        .map(|root| (label(root.clone(), "input"), Ask::READ))
+        .collect();
+    let shape = shape(&questions);
+    let decoded = decode(&shape).expect("decodes scratch alongside the older roots");
+    assert_eq!(decoded.roots(), roots);
+    assert_eq!(decoded.digest(), shape.digest());
+}
+
+#[test]
 fn encoding_names_the_root_first_and_each_node_once() {
     let questions: Vec<_> = ["a/x", "b/x"]
         .iter()

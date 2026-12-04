@@ -136,6 +136,15 @@ impl Loaded {
             .is_none_or(|show| show.value)
     }
 
+    /// Whether this target explicitly permits path-independent tree reuse.
+    pub fn target_path_independent(&self, target: &str) -> bool {
+        self.project
+            .target
+            .get(target)
+            .and_then(|target| target.value.path_independent.as_ref())
+            .is_some_and(|setting| setting.value)
+    }
+
     /// Could a changed project-relative path belong to an include, even if it was deleted?
     pub fn declares_include(&self, path: &Path) -> fastgate_diag::Result<bool> {
         for declared in &self.project.project.include {

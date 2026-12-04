@@ -1,12 +1,13 @@
 //! Try to credit the locked gate selection before admitting any worker lane.
 
 use super::{
-    check_hook,
+    Lane, check_hook,
     plan::{Inputs, Mode, Selection},
     report::{Report, Row},
     supervisor::fault,
 };
 use crate::commands::{check, native_check, run};
+use crate::commands::worktree_cache::{Draw, Recipe as Hedge};
 use crate::frame::spec::{Failure, Outcome};
 use crate::runview::{self, EmptyPlan};
 use clap::ArgMatches;
@@ -19,15 +20,35 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 #[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(in crate::commands) struct Samples {
     pub(in crate::commands) named: BTreeSet<String>,
-    pub(in crate::commands) test_tree: Vec<([u8; 32], bool)>,
+    pub(in crate::commands) test_tree: Vec<([u8; 32], Draw)>,
+    pub(in crate::commands) native_tree: BTreeMap<String, Draw>,
 }
 
 impl Samples {
     pub(super) fn is_empty(&self) -> bool {
-        self.named.is_empty() && !self.test_tree.iter().any(|(_, selected)| *selected)
+        self.named.is_empty()
+            && !self.test_tree.iter().any(|(_, draw)| draw.selected)
+            && !self.native_tree.values().any(|draw| draw.selected)
+    }
+
+    pub(super) fn encode_for(&self, lane: Lane) -> serde_json::Result<String> {
+        #[derive(Serialize)]
+        struct Assigned<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            named: Option<&'a BTreeSet<String>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            test_tree: Option<&'a [([u8; 32], Draw)]>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            native_tree: Option<&'a BTreeMap<String, Draw>>,
+        }
+        serde_json::to_string(&Assigned {
+            named: (lane == Lane::Suite).then_some(&self.named),
+            test_tree: (lane == Lane::Suite).then_some(self.test_tree.as_slice()),
+            native_tree: (lane == Lane::Edit).then_some(&self.native_tree),
+        })
     }
 }
 
@@ -74,7 +95,9 @@ pub(super) struct Probe<'a, 'm> {
 pub(super) struct Credit {
     outcomes: [Outcome; 3],
     elapsed: [Duration; 3],
-    binding: String,
+    pub(super) binding: String,
+    speculative_origins: Vec<String>,
+    cross_checkout_credits: usize,
 }
 
 impl Probe<'_, '_> {
@@ -91,7 +114,7 @@ impl Probe<'_, '_> {
             return None;
         }
         let native_start = Instant::now();
-        let ([lint_row, typecheck_row], timing, coverage) = native_check::credited_batch(
+        let native = native_check::credited_batch(
             self.mode.reference().unwrap_or("all"),
             &inputs.loaded,
             [&lint, &typecheck],
@@ -100,7 +123,7 @@ impl Probe<'_, '_> {
             (&ambient, threads),
         )?;
         let native_time = native_start.elapsed();
-        phases.native(timing, coverage, test_time);
+        phases.native(native.timing, native.coverage, test_time);
         let selection = Instant::now();
         let current = Inputs::load(self.args, self.mode).ok()?;
         let picked = current.tests(self.mode, false).ok()?;
@@ -112,12 +135,21 @@ impl Probe<'_, '_> {
             return None;
         }
         phases.git_selection_ms += millis(selection.elapsed());
-        let samples = draw_samples([&lint_row, &typecheck_row], tests, &test.tree_recipes)?;
+        let [lint_row, typecheck_row] = native.outcomes;
+        let samples = draw_samples(&native.recipes, tests, &test.tree_recipes)?;
+        let test_cross_checkout = test.tree_recipes.values().flatten()
+            .filter(|recipe| recipe.cross_key.is_some()).count();
         Some((
             Credit {
                 outcomes: [lint_row, typecheck_row, test.outcome],
                 elapsed: [native_time, native_time, test_time],
                 binding,
+                speculative_origins: native
+                    .speculative_origins
+                    .into_iter()
+                    .chain(test.speculative_origins)
+                    .collect(),
+                cross_checkout_credits: native.cross_checkout_credits + test_cross_checkout,
             },
             samples,
         ))
@@ -163,6 +195,14 @@ impl Probe<'_, '_> {
         admit_hook: impl FnOnce(&Interrupt) -> Result<Option<Lease>, Failure>,
     ) {
         let inputs = &self.selection.inputs;
+        if !self.interrupt.requested() {
+            for origin in &credit.speculative_origins {
+                fastgate_status::insights::speculation::notify_hit(self.home, self.project, origin);
+            }
+            fastgate_status::insights::speculation::notify_cross_checkout(
+                self.home, self.project, credit.cross_checkout_credits,
+            );
+        }
         for (i, ((name, outcome), elapsed)) in ["lint", "typecheck", "run"]
             .into_iter()
             .zip(credit.outcomes)
@@ -234,28 +274,19 @@ impl Probe<'_, '_> {
 }
 
 fn draw_samples(
-    native: [&Outcome; 2],
+    native: &BTreeMap<String, Hedge>,
     tests: &runview::Picked,
-    test_tree: &BTreeMap<String, Vec<[u8; 32]>>,
+    test_tree: &BTreeMap<String, Vec<Hedge>>,
 ) -> Option<Samples> {
     let rate = run::ordinary_cache::sample_rate().ok()?;
     let mut sampled = Samples::default();
-    let names = native.into_iter().flat_map(|row| {
-        row.parts().1["cache"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|note| note["target"].as_str())
-    });
-    for name in names {
-        if rate.sample().ok()? {
-            sampled.named.insert(name.to_owned());
-        }
+    for (name, recipe) in native {
+        sampled.native_tree.insert(name.clone(), recipe.draw(rate).ok()?);
     }
     for name in &tests.targets {
         if let Some(keys) = test_tree.get(name) {
-            for &key in keys {
-                sampled.test_tree.push((key, rate.sample().ok()?));
+            for recipe in keys {
+                sampled.test_tree.push((recipe.weak.0, recipe.draw(rate).ok()?));
             }
         } else if rate.for_declared().sample().ok()? {
             sampled.named.insert(name.clone());

@@ -198,6 +198,7 @@ mod tests {
                     image: &image,
                     question: &log.questions()[0],
                 })),
+                1,
             )
         };
         let walked = walk().unwrap();

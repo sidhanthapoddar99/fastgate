@@ -6,10 +6,39 @@ use crate::{
     live::{Ending, Trail},
 };
 use fastgate_observe::{AccessRequest, Question};
-use fastgate_tree::Ask;
+use fastgate_tree::{AccessMode, Ask};
 use rustix::io::Errno;
 
 impl Walker<'_, '_> {
+    pub(super) fn writable_input_access(
+        &mut self,
+        question: &Question,
+        trail: &Trail,
+        found: Found,
+    ) -> Result<Ask, Refusal> {
+        let (Found::Object(fastgate_answer::Kind::File), Ending::Found { spot, stamp }) =
+            (found, &trail.end)
+        else {
+            return Err(miss_of(question, trail, found, Miss::Mismatch));
+        };
+        let mode = AccessMode::from_bits(AccessMode::READ.bits() | AccessMode::WRITE.bits())
+            .expect("read and write access");
+        let ask = Ask::access(mode);
+        let access = self.live.access(spot, stamp, ask)?;
+        if access
+            .result(mode)
+            .expect("answer for the requested mask")
+            .is_some()
+        {
+            return Err(miss_of(question, trail, found, Miss::Mismatch));
+        }
+        self.collect.observe(
+            spot,
+            Seen::Present(Present::new(*stamp, None).with_access(access)),
+        )?;
+        Ok(ask)
+    }
+
     pub(super) fn access(
         &mut self,
         question: &Question,

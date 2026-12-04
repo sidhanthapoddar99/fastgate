@@ -79,7 +79,7 @@ fn new_failure_shape(fixture: &Fixture, store: &Store) -> (Shape, PassRecord) {
         fold.answer(id, &answer(&stamp, &root.path().join(path)))
             .unwrap();
     }
-    let failure = record(store, "one", &shape, &Coverage::new(), &mut fold);
+    let failure = record(store, "one", &shape, &Coverage::new(), &mut fold, None);
     (shape, failure)
 }
 

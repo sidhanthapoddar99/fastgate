@@ -25,8 +25,10 @@ pub const KNOWN_NEEDS: &[&str] = &[
     APPLICATION_GRANT,
     EXPLICIT_SHARE,
     COMPILER_CPU,
+    SPECULATIVE_GRANT,
 ];
 
+pub(crate) const SPECULATIVE_GRANT: &str = "speculative-grant";
 pub(crate) const COMPILER_CPU: &str = "compiler-cpu-loan";
 pub(crate) const CHILD_ALLOCATION: &str = "child-allocation";
 pub(crate) const APPLICATION_GRANT: &str = "application-grant";
@@ -46,6 +48,8 @@ pub enum Class {
     Edit,
     /// A whole target, a suite or a gate.
     Suite,
+    /// Optional work that may start only when the foreground queue is idle.
+    Speculative,
 }
 
 /// A landing gate may be given a higher priority than everything else that waits.
@@ -69,7 +73,11 @@ pub enum LockMode {
 // which shares with no one.
 impl From<String> for Class {
     fn from(s: String) -> Self {
-        if s == "edit" { Self::Edit } else { Self::Suite }
+        match s.as_str() {
+            "edit" => Self::Edit,
+            "speculative" => Self::Speculative,
+            _ => Self::Suite,
+        }
     }
 }
 

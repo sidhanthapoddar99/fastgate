@@ -58,21 +58,33 @@ pub(super) fn schedule(
     mut lookup: Option<lookup::Plan>,
     confirm: impl FnOnce(FifoProof) -> Result<Option<String>, Failure>,
 ) -> Result<Scheduled, Failure> {
+    let timings_home = (!scope.lease.is_speculative()).then_some((scope.home, scope.project));
     let Some(shadow) = shadow else {
-        return Ok(schedule::run(jobs, scope.home, scope.project, |job| {
+        return Ok(schedule::run(jobs, timings_home, |job| {
             let (result, fresh) = cache.run(job, ctx);
             (result, fresh, FifoProof::Unproven)
         }));
     };
     let active = lookup.is_some();
+    let dated = lookup.as_ref().is_some_and(|plan| !plan.has_sample());
     let state = credit::Resources::open(&scope, &shadow.recording);
     let mut writer = state
         .as_ref()
         .ok()
-        .map(|resources| resources.writer(&scope, active));
+        .map(|resources| resources.writer(&scope, active, dated));
     let unavailable = state.as_ref().err().and_then(|why| why.as_deref());
+    let speculative_origins = lookup
+        .as_ref()
+        .filter(|_| !scope.lease.is_speculative())
+        .into_iter()
+        .flat_map(|plan| plan.speculative_origins().map(str::to_owned))
+        .collect::<Vec<_>>();
+    let cross_checkout_credits = lookup
+        .as_ref()
+        .filter(|_| !scope.lease.is_speculative())
+        .map_or(0, |plan| plan.cross_checkout_credits());
     let mut unrecorded = Vec::new();
-    let results = schedule::run(jobs, scope.home, scope.project, |job| {
+    let results = schedule::run(jobs, timings_home, |job| {
         if let Some(plan) = &mut lookup {
             let (result, fresh, proof, dissent) =
                 shadow.active_unit(plan, job, ctx, cache, writer.as_mut(), unavailable);
@@ -93,11 +105,23 @@ pub(super) fn schedule(
             Ok(refusal) => refusal.as_deref(),
             Err(_) => Some("the native inputs changed during the check"),
         };
-        writer.finish(refusal, cache, &shadow.redactor, active);
+        if !scope.lease.is_speculative() || refusal.is_none() {
+            writer.finish(refusal, cache, &shadow.redactor, active, scope.lease);
+        }
         checked?;
-    } else if !unrecorded.is_empty() && confirm(results.3)?.is_none() {
+    } else if (!unrecorded.is_empty() || !speculative_origins.is_empty())
+        && confirm(results.3)?.is_none()
+    {
         sample::finish(&scope, unrecorded, cache);
     }
+    for origin in speculative_origins {
+        fastgate_status::insights::speculation::notify_hit(scope.home, scope.project, &origin);
+    }
+    fastgate_status::insights::speculation::notify_cross_checkout(
+        scope.home,
+        scope.project,
+        cross_checkout_credits,
+    );
     Ok(results)
 }
 
@@ -209,7 +233,7 @@ impl Run {
         let proof = evidence.fifo;
         let walk = if result.1 {
             self.roots_for(job, ctx)
-                .and_then(|roots| walk(recording, &roots))
+                .and_then(|roots| walk(recording, &roots, ctx.threads, false))
         } else {
             Err("the existing native cache supplied the verdict".into())
         };
@@ -243,9 +267,10 @@ impl Run {
             .ok()
             .zip(captured.as_ref())
             .map(|(begun, logs)| verify_credit(begun, logs, &evidence));
+        let portable_cargo = attempt.as_ref().is_ok_and(credit::Begun::portable_cargo);
         let walk = writer
             .roots_for(job)
-            .and_then(|roots| walk(captured, &roots));
+            .and_then(|roots| walk(captured, &roots, ctx.threads, portable_cargo));
         self.artifact(job, &walk, started, analysis, finalize, evidence);
         writer.stage(job, attempt, result.as_ref(), walk, launch);
         (result, proof)
@@ -312,10 +337,17 @@ fn verify_credit(
 
 type Walk = Result<Result<Walked, Refusal>, String>;
 
-fn walk(recording: Option<UnitRecord>, roots: &Roots) -> Walk {
+fn walk(
+    recording: Option<UnitRecord>,
+    roots: &Roots,
+    threads: usize,
+    portable_cargo: bool,
+) -> Walk {
     record::walk(
         recording.ok_or("the native unit started no recorded child")?,
         roots,
+        threads,
+        portable_cargo,
     )
 }
 
@@ -358,5 +390,6 @@ fn named_note(
         lane: "tree, shadow".into(),
         validate_ms: 0,
         shadow: Some(Note { tree, comparison }),
+        cross_checkout_credits: 0,
     }
 }

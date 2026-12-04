@@ -3,6 +3,8 @@
 use super::recipe::{Prepared, stable_facts};
 use crate::commands::run::machine::jobs::{Driver, Recipe, cache::report, reports::Packet};
 use fastgate_config::RunKind;
+use fastgate_home::Home;
+use fastgate_run::process::redact::Redactor;
 use fastgate_run::process::stable_temp::{Output, OutputKind, StableTemp};
 use fastgate_tree::{Counts, Facts};
 use fastgate_walk::{Certified, Refusal, ScratchOutputKind, Walked};
@@ -18,15 +20,20 @@ pub(super) fn disagreed(packet: &Packet) -> bool {
 }
 
 fn private_walk(
-    driver: &Driver<'_, '_, '_>,
+    redactor: &Redactor,
     logs: &[fastgate_observe::QuestionLog],
     prepared: &Prepared,
     inputs: &[std::path::PathBuf],
 ) -> Result<Walked, Refusal> {
-    let redactor =
-        fastgate_run::session::run_redactor(&driver.work.loaded.config, driver.work.filter);
     let private = |value: &str| redactor.apply(value) != value;
-    match fastgate_walk::walk_with_inputs(logs, &prepared.roots, Certified::default(), inputs) {
+    let portable;
+    let roots = if prepared.path_independent {
+        portable = prepared.roots.clone().with_scratch(&prepared.temp)?;
+        &portable
+    } else {
+        &prepared.roots
+    };
+    match fastgate_walk::walk_with_inputs(logs, roots, Certified::default(), inputs) {
         Ok(walk) if walk.has_private_names(private) => Err(Refusal::PrivateValue),
         Err(why) if private(&why.to_string()) => Err(Refusal::PrivateValue),
         other => other,
@@ -76,18 +83,31 @@ pub(super) fn verified_walk(
     counts: Option<Counts>,
     inputs: &[std::path::PathBuf],
 ) -> Result<Fresh, String> {
+    let redactor =
+        fastgate_run::session::run_redactor(&driver.work.loaded.config, driver.work.filter);
+    verified_walk_for(driver.home, &redactor, logs, prepared, counts, inputs)
+}
+
+pub(super) fn verified_walk_for(
+    home: &Home,
+    redactor: &Redactor,
+    logs: &[fastgate_observe::QuestionLog],
+    prepared: &Prepared,
+    counts: Option<Counts>,
+    inputs: &[std::path::PathBuf],
+) -> Result<Fresh, String> {
     prepared.verify_launches(logs)?;
     let identity = logs[0]
         .stable_scratch_identity()
         .ok_or("stable TMPDIR has no launch identity")?;
-    let walk = private_walk(driver, logs, prepared, inputs);
+    let walk = private_walk(redactor, logs, prepared, inputs);
     if let Ok(walked) = &walk {
-        empty_scratch(driver, &prepared.scratch_key, walked, identity)?;
+        empty_scratch(home, &prepared.scratch_key, walked, identity)?;
     }
     Ok(Fresh {
         walk,
         counts,
-        facts: stable_facts(identity)?,
+        facts: stable_facts(prepared.path_independent, Some(identity))?,
     })
 }
 
@@ -100,7 +120,7 @@ pub(super) fn recipe_unchanged(driver: &Driver<'_, '_, '_>) -> bool {
 }
 
 fn empty_scratch(
-    driver: &Driver<'_, '_, '_>,
+    home: &Home,
     target: &str,
     walked: &Walked,
     identity: (u64, u64),
@@ -129,14 +149,8 @@ fn empty_scratch(
             },
         })
         .collect::<Vec<_>>();
-    StableTemp::clean_owned(
-        driver.home.root(),
-        walked.checkout(),
-        target,
-        identity,
-        &outputs,
-    )
-    .map_err(|why| format!("stable TMPDIR could not be emptied after retirement: {why}"))
+    StableTemp::clean_owned(home.root(), walked.checkout(), target, identity, &outputs)
+        .map_err(|why| format!("stable TMPDIR could not be emptied after retirement: {why}"))
 }
 
 fn complete(packet: &Packet) -> bool {
@@ -159,6 +173,18 @@ fn complete(packet: &Packet) -> bool {
         }
         _ => false,
     }
+}
+
+/// A retired green verdict can disprove a sample even when its optional trace was refused.
+pub(super) fn verified_green_counts(
+    driver: &Driver<'_, '_, '_>,
+    target: &str,
+    packet: &Packet,
+) -> Option<Counts> {
+    if packet.exit != 0 || !complete(packet) || !recipe_unchanged(driver) {
+        return None;
+    }
+    pass_counts(driver, target, packet).ok()
 }
 
 fn pass_counts(

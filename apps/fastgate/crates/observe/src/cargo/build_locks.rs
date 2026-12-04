@@ -45,6 +45,15 @@ impl BuildLocks {
         projected
     }
 
+    /// A cold mount probe can use a name the verified lineage has already created.
+    pub(crate) fn created(&self, path: &Path) -> bool {
+        self.0.iter().any(|lock| {
+            lock.tainted.is_none()
+                && (lock.parent == path && lock.directory_created
+                    || lock.name == path && lock.file_created)
+        })
+    }
+
     pub(crate) fn verify(&self) -> Result<(), String> {
         self.0.iter().try_for_each(BuildLock::verify)
     }
@@ -123,15 +132,13 @@ impl BuildLock {
                             && matches!(&call.kernel, Some(Kernel::Path(path)) if *path == self.name))
             }
             Act::Stat => !call.is_access() && (!call.outcome.is_ok() || present),
-            Act::Change => present && (truncates(call) || self.flocks_exact_descriptor(call)),
+            Act::Change => present && (truncates(call) || self.locks_exact_descriptor(call)),
             _ => false,
         }
     }
 
-    fn flocks_exact_descriptor(&self, call: &Question) -> bool {
-        call.call == "flock"
-            && call.outcome.is_ok()
-            && call.path.as_os_str().is_empty()
+    fn locks_exact_descriptor(&self, call: &Question) -> bool {
+        call.is_advisory_lock()
             && matches!(&call.base, Base::Descriptor(path) if *path == self.name)
     }
 

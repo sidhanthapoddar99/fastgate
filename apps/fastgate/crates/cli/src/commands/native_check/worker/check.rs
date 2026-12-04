@@ -36,7 +36,9 @@ pub(in crate::commands::native_check) fn check(
     project: &fastgate_home::ProjectId,
     reuse: cache::Reuse,
     access: cache::Access,
-    gate_samples: Option<&std::collections::BTreeSet<String>>,
+    gate_samples: Option<
+        &std::collections::BTreeMap<String, crate::commands::worktree_cache::Draw>,
+    >,
     confirm: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<Outcome, Failure> {
     let jobs = pick.jobs(loaded);
@@ -58,11 +60,29 @@ pub(in crate::commands::native_check) fn check(
             ..Control::default()
         },
     };
-    let mut lookup = access
-        .looks_up_tree()
-        .then(|| lookup::Plan::read(loaded, pick, &jobs, recipe_ctx, home, project, gate_samples));
+    let mut lookup = access.looks_up_tree().then(|| {
+        lookup::Plan::read(
+            loaded,
+            pick,
+            &jobs,
+            recipe_ctx,
+            home,
+            project,
+            (lease.is_speculative(), gate_samples),
+        )
+    });
     if let Some(plan) = lookup.as_mut().filter(|plan| plan.ready()) {
         confirm()?;
+        if !lease.is_speculative() {
+            for origin in plan.speculative_origins() {
+                fastgate_status::insights::speculation::notify_hit(home, project, origin);
+            }
+            fastgate_status::insights::speculation::notify_cross_checkout(
+                home,
+                project,
+                plan.cross_checkout_credits(),
+            );
+        }
         return Ok(lease_report(
             hit_report(json, reference, loaded, pick, &jobs, plan),
             lease,

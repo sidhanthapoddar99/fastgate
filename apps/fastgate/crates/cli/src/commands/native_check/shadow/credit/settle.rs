@@ -147,6 +147,16 @@ fn settle_one<'s>(
     let disagreed = begun.sampled
         && comparison == "disagreed"
         && !matches!(observed.verdict, Fresh::Incomplete);
+    let foreign_key = match &begun.prediction {
+        Prediction::Hit(hit)
+            if begun.sampled
+                && comparison == "agreed"
+                && hit.producer_checkout == fastgate_reuse::ProducerCheckout::Other =>
+        {
+            Some(hit.record.key)
+        }
+        _ => None,
+    };
     let result = if disagreed {
         quarantine_sample(store, &begun.recipe.weak, begun.attempt, writer, memo)
     } else {
@@ -157,11 +167,14 @@ fn settle_one<'s>(
                 run,
                 begun.started_ms,
                 refusal,
-                comparison,
+                comparison == "agreed" && foreign_key.is_none(),
             );
-            let prepared = attempt
+            let mut prepared = attempt
                 .prepare(outcome, memo, &NoLease)
                 .map_err(|why| why.cause)?;
+            if let Some(key) = foreign_key {
+                prepared.mark_cross_clean(key);
+            }
             writer
                 .push(prepared)
                 .map(|disposition| describe(disposition, reason))
@@ -238,7 +251,7 @@ fn outcome<'a>(
     run: &'a str,
     started_ms: u64,
     refusal: Option<&str>,
-    comparison: &str,
+    already_known: bool,
 ) -> (Outcome<'a>, (&'static str, String)) {
     let partial = |tree, why| (Outcome::Partial, (tree, why));
     if let Some(why) = refusal {
@@ -257,7 +270,7 @@ fn outcome<'a>(
                 "the fresh report contains findings or diagnostics".into(),
             );
         }
-        Fresh::Passed { .. } if comparison == "agreed" => {
+        Fresh::Passed { .. } if already_known => {
             return partial("not-stored", "the matching pass already exists".into());
         }
         Fresh::Passed {
@@ -311,6 +324,7 @@ pub(super) fn finish(
     cache: &mut cache::Cache<'_>,
     redactor: &Redactor,
     active: bool,
+    lease: &fastgate_queue::Lease,
 ) {
     let notes: Vec<_> = run
         .staged
@@ -332,7 +346,12 @@ pub(super) fn finish(
             .copied()
             .unwrap_or(fastgate_passes::PROJECT_CAP_BYTES),
     );
-    let published = run.writer.publish();
+    let published = if lease.is_speculative() {
+        crate::commands::pregate::publish(run.home, lease, || run.writer.publish())
+            .map(Option::flatten)
+    } else {
+        run.writer.publish()
+    };
     for (unit, mut note) in notes {
         if matches!(note.tree, "pass-stored" | "shape-only") && !matches!(published, Ok(Some(_))) {
             note.tree = "not-stored";

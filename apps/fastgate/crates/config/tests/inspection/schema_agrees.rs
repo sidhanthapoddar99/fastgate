@@ -77,6 +77,8 @@ fn the_project_schema_and_the_loader_agree() {
     let rule = |body: &str| format!("[[rule]]\npaths = [\"a/**\"]\n{body}{TARGET}");
     let cases = [
         (TARGET.to_owned(), true),
+        (format!("{TARGET}path-independent = true\n"), true),
+        (format!("{TARGET}path-independent = 'true'\n"), false),
         (every, true),
         (rule("owner = \"t\"\n"), true),
         (rule("ignore = true\n"), true),

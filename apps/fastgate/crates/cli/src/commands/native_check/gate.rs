@@ -18,7 +18,9 @@ pub(in crate::commands) fn borrowed(
     pick: &Pick,
     scope: (&Lease, &Home, &ProjectId),
     bypass: Option<&'static str>,
-    gate_samples: Option<&std::collections::BTreeSet<String>>,
+    gate_samples: Option<
+        &std::collections::BTreeMap<String, crate::commands::worktree_cache::Draw>,
+    >,
     refresh: impl FnOnce() -> Result<(Loaded, Repo, Pick), Failure>,
 ) -> Result<Outcome, Failure> {
     let no_work = pick.no_work(loaded);
@@ -77,8 +79,10 @@ pub(in crate::commands) fn borrowed(
     if let Some(confirm) = confirm {
         confirm()?;
     }
-    let paths = std::mem::take(&mut observed.cache_paths);
-    let (warnings, _) = settle(&mut observed.finish()?, loaded, repo, &paths)?;
-    result = result.diagnostics(warnings);
+    if !scope.0.is_speculative() {
+        let paths = std::mem::take(&mut observed.cache_paths);
+        let (warnings, _) = settle(&mut observed.finish()?, loaded, repo, &paths)?;
+        result = result.diagnostics(warnings);
+    }
     Ok(result)
 }

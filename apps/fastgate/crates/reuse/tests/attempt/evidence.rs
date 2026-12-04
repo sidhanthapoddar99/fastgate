@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn a_warm_attempt_restores_the_dated_read_and_enrols_a_changed_stamp() {
+    let fixture = Fixture::new();
+    let weak = Digest::of(b"checked");
+    let root = fixture.checkout.path();
+    let stamp = || Pinned::pin(root).unwrap().stat(Path::new("input")).unwrap();
+
+    let mut first_memo = Memo::new();
+    let mut writer = fixture.writer();
+    passing(&fixture, &mut writer, &weak, &mut first_memo);
+    writer.publish().unwrap().unwrap();
+    let before = stamp();
+    let saved = *first_memo.get(&before).unwrap();
+
+    let mut warm_memo = Memo::new();
+    let writer = fixture.writer();
+    let begin = |memo: &mut Memo| {
+        writer
+            .begin_dated(&weak, &fixture.roots, Enrolment::default(), memo)
+            .unwrap()
+    };
+    begin(&mut warm_memo).end_retired_without_record().unwrap();
+    let qualified = Pinned::pin(root)
+        .unwrap()
+        .file_system()
+        .operational_reason()
+        .is_none();
+    let warm = warm_memo.get(&before).unwrap();
+    assert_eq!(warm.digest(), saved.digest());
+    assert_eq!(warm.made() == saved.made(), qualified);
+
+    std::fs::write(root.join("input"), b"an edited input").unwrap();
+    settled(&fixture.checkout, "input");
+    let after = stamp();
+    assert_ne!(before, after);
+    let mut edited_memo = Memo::new();
+    begin(&mut edited_memo)
+        .end_retired_without_record()
+        .unwrap();
+    let current = edited_memo.get(&after).unwrap();
+    assert_eq!(current.digest(), &Digest::of(b"an edited input").0);
+    assert!(edited_memo.get(&before).is_none());
+    assert!(saved.made().is_before(&current.made()));
+}
+
+#[test]
 fn a_cold_success_teaches_the_shape_without_a_pass_or_seal() {
     let fixture = Fixture::new();
     let weak = Digest::of(b"checked");

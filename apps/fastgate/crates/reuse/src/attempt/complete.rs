@@ -1,7 +1,7 @@
 use super::{
     Attempt, Completed, CreditedPass, Disposition, PassDetails, Settlement, Verdict, not_stored,
 };
-use crate::{checkout_facts, seal::SealedUnit};
+use crate::{checkout_digest, checkout_facts, seal::SealedUnit};
 use fastgate_answer::{Lease, Memo};
 use fastgate_tree::{
     Answer, Digest, Facts, Fold, Label, Lane, PassRecord, Projection, pass_digest,
@@ -18,7 +18,7 @@ impl Attempt<'_> {
         memo: &mut Memo,
         lease: &dyn Lease,
     ) -> fastgate_diag::Result<Settlement> {
-        self.completed_for(*self.pending.weak(), run, memo, lease)
+        self.completed_for(self.weak, run, memo, lease, false)
     }
 
     pub(super) fn completed_for(
@@ -27,7 +27,10 @@ impl Attempt<'_> {
         run: &Completed<'_>,
         memo: &mut Memo,
         lease: &dyn Lease,
+        checkout_only: bool,
     ) -> fastgate_diag::Result<Settlement> {
+        // The checkout binding is reserved even for a pass that will use ordinary facts.
+        let bound = checkout_facts(run.facts, self.checkout).map_err(not_stored)?;
         let walked = match run.walk {
             Ok(walked) => walked,
             Err(why) => return self.unkeyable(&run.verdict, why.to_string()),
@@ -50,36 +53,24 @@ impl Attempt<'_> {
                 lane,
                 checkout,
             } => {
-                let bound = self.bound_facts(checkout.as_deref(), run.facts)?;
-                self.credited(
-                    walked,
-                    &run.verdict,
-                    &answers,
-                    lane,
-                    (weak, bound.as_ref().unwrap_or(run.facts)),
-                    memo,
-                )
+                if checkout
+                    .as_deref()
+                    .is_some_and(|path| path != self.checkout.path())
+                {
+                    return Err(not_stored("the credit requires another checkout"));
+                }
+                let facts = if checkout_only || checkout.is_some() {
+                    &bound
+                } else {
+                    run.facts
+                };
+                self.credited(walked, &run.verdict, &answers, lane, (weak, facts), memo)
             }
             Credit::ShapeOnly {
                 uncredited,
                 scratch,
             } => self.shape_only(walked, &run.verdict, &uncredited, &scratch),
         }
-    }
-
-    fn bound_facts(
-        &self,
-        checkout: Option<&std::path::Path>,
-        facts: &Facts,
-    ) -> fastgate_diag::Result<Option<Facts>> {
-        let bound = checkout_facts(facts, self.checkout).map_err(not_stored)?;
-        let Some(path) = checkout else {
-            return Ok(None);
-        };
-        if path != self.checkout.path() {
-            return Err(not_stored("the credit requires another checkout"));
-        }
-        Ok(Some(bound))
     }
 
     fn unkeyable(
@@ -90,7 +81,9 @@ impl Attempt<'_> {
         let disposition = match verdict {
             Verdict::Passed(_) => Disposition::Unkeyable(reason),
             Verdict::Failed => {
-                self.store.quarantine(self.pending.weak(), &reason)?;
+                if self.pending.is_some() {
+                    self.store.quarantine(&self.weak, &reason)?;
+                }
                 Disposition::Quarantined(reason)
             }
         };
@@ -130,7 +123,9 @@ impl Attempt<'_> {
         let root = fold.root(facts).map_err(not_stored)?;
         let key = self.store.strong_key(&pass_digest(&weak, &root));
         let Verdict::Passed(passed) = verdict else {
-            self.store.refuse(&key)?;
+            if self.pending.is_some() {
+                self.store.refuse(&key)?;
+            }
             return Ok(Settlement::without_record(Disposition::Refused(key)).with_shape(shape));
         };
         let record = PassRecord {
@@ -145,6 +140,7 @@ impl Attempt<'_> {
             started_ms: passed.started_ms,
             finished_ms: passed.finished_ms,
             version: passed.version.map(str::to_owned),
+            producer_checkout: Some(checkout_digest(self.checkout)),
         };
         passing(walked, &fold, record, passed, memo)
     }
@@ -235,6 +231,7 @@ fn passing(
     Ok(Settlement {
         disposition: Disposition::Pass(record.key),
         shape: Some(shape.clone()),
+        cross_clean: false,
         pass: Some(Box::new(CreditedPass {
             record,
             coverage: details.coverage.clone(),

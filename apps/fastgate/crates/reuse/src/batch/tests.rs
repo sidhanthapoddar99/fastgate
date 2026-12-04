@@ -110,6 +110,20 @@ impl Fixture {
     }
 
     fn publish_shape(&self, name: &str, save_seal: bool, shape: &Shape) -> PassRecord {
+        self.publish_shape_bound(name, save_seal, shape, None)
+    }
+
+    fn publish_local_shape(&self, name: &str, shape: &Shape) -> PassRecord {
+        self.publish_shape_bound(name, true, shape, Some(&self.checkout))
+    }
+
+    fn publish_shape_bound(
+        &self,
+        name: &str,
+        save_seal: bool,
+        shape: &Shape,
+        checkout: Option<&Checkout>,
+    ) -> PassRecord {
         let path = self.checkout.path();
         let pinned = Pinned::pin(path).expect("pinned checkout");
         let labels = shape
@@ -131,7 +145,7 @@ impl Fixture {
                 .expect("fixture answer");
         }
         let coverage = Coverage::new();
-        let pass = record(&self.store, name, shape, &coverage, &mut fold);
+        let pass = record(&self.store, name, shape, &coverage, &mut fold, checkout);
         let sealed = save_seal.then(|| {
             SealedUnit::capture(&pass, shape, &fold, stamps.into_iter().map(Some), &memo)
                 .expect("seal state")
@@ -216,9 +230,13 @@ fn record(
     shape: &Shape,
     coverage: &Coverage,
     fold: &mut Fold<'_>,
+    checkout: Option<&Checkout>,
 ) -> PassRecord {
     let weak = weak(name);
-    let answers = fold.root(&Facts::new()).expect("fixture answer root");
+    let facts = checkout.map_or_else(Facts::new, |checkout| {
+        crate::checkout_facts(&Facts::new(), checkout).expect("checkout facts")
+    });
+    let answers = fold.root(&facts).expect("fixture answer root");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("time")
@@ -238,6 +256,7 @@ fn record(
         started_ms: now,
         finished_ms: now,
         version: None,
+        producer_checkout: checkout.map(crate::checkout_digest),
     }
 }
 

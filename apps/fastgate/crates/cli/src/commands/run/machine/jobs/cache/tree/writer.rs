@@ -1,6 +1,7 @@
 //! Each launch gets a pending mark. One writer settles all verified leaves of the invocation.
 
 mod files;
+mod pregate;
 mod proof;
 mod rust;
 use super::{Authorization, recipe, rust_lookup};
@@ -14,6 +15,7 @@ use fastgate_passes::{Checkout, Store};
 use fastgate_reuse::{Attempt, Completed, Disposition, Outcome, PassDetails, Verdict, Writer};
 use fastgate_tree::{Coverage, Digest, Facts};
 use fastgate_walk::{Enrolment, Refusal};
+pub(in crate::commands::run) use pregate::speculative_files;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -93,8 +95,21 @@ struct Begun<'s> {
     attempt: Attempt<'s>,
     weak: fastgate_tree::Digest,
     started: u64,
-    sampled: bool,
+    sample: Option<crate::commands::worktree_cache::Sampled>,
     cut_passes: BTreeMap<fastgate_cut::CaseId, fastgate_reuse::CutCaseDraft>,
+}
+
+impl Begun<'_> {
+    fn cross_sample(&self) -> Option<crate::commands::worktree_cache::Sampled> {
+        self.sample.filter(|sample| sample.cross_key.is_some())
+    }
+
+    fn refuse_count_change(self, why: &str) -> Result<Disposition, String> {
+        self.attempt
+            .refuse_retired_sample()
+            .map_err(|why| why.cause)?;
+        Ok(Disposition::Quarantined(why.into()))
+    }
 }
 
 impl<'s> Session<'s> {
@@ -128,11 +143,8 @@ impl<'s> Session<'s> {
         } else {
             recipe::prepare(&source, &job.target).map(Prepared::Command)
         };
-        let result = prepared.and_then(|prepared| {
-            self.start(driver, &job.target, prepared, |key| {
-                job.tree_sample == Some(key.0)
-            })
-        });
+        let result = prepared
+            .and_then(|prepared| self.start(driver, &job.target, prepared, job.tree_sample));
         self.state().begun.insert(run.as_str().to_owned(), result);
     }
 
@@ -141,7 +153,7 @@ impl<'s> Session<'s> {
         driver: &Driver<'_, '_, '_>,
         target: &str,
         prepared: Prepared,
-        sampled: impl FnOnce(Digest) -> bool,
+        sample: Option<crate::commands::worktree_cache::Sampled>,
     ) -> Result<Begun<'s>, String> {
         let mut state = self.state();
         if state.writer.is_none() {
@@ -167,12 +179,13 @@ impl<'s> Session<'s> {
         let attempt = writer
             .begin(&weak, prepared.roots(), predicted, memo, &NoLease)
             .map_err(|why| why.cause)?;
+        let sample = sample.filter(|sample| sample.matches(weak, store.generation()));
         Ok(Begun {
             prepared,
             attempt,
             weak,
             started: now(),
-            sampled: sampled(weak),
+            sample,
             cut_passes: BTreeMap::new(),
         })
     }
@@ -327,7 +340,14 @@ impl<'s> State<'s> {
         match proof::evidence_for(driver, target, run, packet, evidence.as_ref(), prepared) {
             Ok(fresh) => self.finish_record(driver, begun, fresh),
             Err(why) => {
-                let outcome = if begun.sampled && proof::disagreed(packet) {
+                if let Some(sample) = begun.cross_sample()
+                    && proof::verified_green_counts(driver, target, packet)
+                        .is_some_and(|counts| (counts.passed, counts.skipped) != sample.counts)
+                {
+                    return begun
+                        .refuse_count_change("the sampled cross-checkout test counts differed");
+                }
+                let outcome = if begun.sample.is_some() && proof::disagreed(packet) {
                     Outcome::Completed(Completed {
                         walk: Err(&Refusal::NoQuestions),
                         witness: &[],
@@ -354,6 +374,13 @@ impl<'s> State<'s> {
         begun: Begun<'s>,
         fresh: proof::Fresh,
     ) -> Result<Disposition, String> {
+        if let Some(sample) = begun.cross_sample()
+            && fresh
+                .counts
+                .is_some_and(|counts| (counts.passed, counts.skipped) != sample.counts)
+        {
+            return begun.refuse_count_change("the sampled cross-checkout test counts differed");
+        }
         let coverage = Coverage::new();
         let verdict = fresh.counts.map_or(Verdict::Failed, |counts| {
             Verdict::Passed(PassDetails {
@@ -365,16 +392,18 @@ impl<'s> State<'s> {
                 version: None,
             })
         });
-        self.finish_attempt(
-            begun.attempt,
-            Outcome::Completed(Completed {
-                walk: fresh.walk.as_ref(),
-                witness: &[],
-                facts: &fresh.facts,
-                allow_old_external: true,
-                verdict,
-            }),
-        )
+        let outcome = Outcome::Completed(Completed {
+            walk: fresh.walk.as_ref(),
+            witness: &[],
+            facts: &fresh.facts,
+            allow_old_external: true,
+            verdict,
+        });
+        let expected = begun
+            .cross_sample()
+            .and_then(|sample| sample.cross_key)
+            .map(Digest);
+        self.finish_attempt_with_cross(begun.attempt, outcome, expected)
     }
 
     fn finish_attempt(
@@ -382,9 +411,21 @@ impl<'s> State<'s> {
         attempt: Attempt<'s>,
         outcome: Outcome<'_>,
     ) -> Result<Disposition, String> {
-        let ready = attempt
+        self.finish_attempt_with_cross(attempt, outcome, None)
+    }
+
+    fn finish_attempt_with_cross(
+        &mut self,
+        attempt: Attempt<'s>,
+        outcome: Outcome<'_>,
+        expected: Option<Digest>,
+    ) -> Result<Disposition, String> {
+        let mut ready = attempt
             .prepare(outcome, &mut self.memo, &NoLease)
             .map_err(|why| why.cause)?;
+        if let Some(key) = expected {
+            ready.mark_cross_clean(key);
+        }
         self.writer
             .as_mut()
             .ok_or("the test tree writer is missing")?

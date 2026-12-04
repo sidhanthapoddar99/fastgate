@@ -30,8 +30,8 @@ pub(super) fn record(trace: &mut Parsed, question: Question) -> Option<Option<Pa
     if matches!(&question.kernel, Some(Kernel::FileSystem { .. }))
         && asked
             .cargo
-            .as_ref()
-            .is_some_and(|cargo| cargo.owns_filesystem_query(&question, &path))
+            .as_mut()
+            .is_some_and(|cargo| cargo.accept_filesystem_query(&question, &path))
     {
         asked.push(question);
     } else {

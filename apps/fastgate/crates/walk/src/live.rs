@@ -101,6 +101,42 @@ impl Live {
         self.lookup(path, last)
     }
 
+    /// Pre-read a file route and keep it only if it stayed on the pinned root without links.
+    pub fn resolve_plain(&self, path: &Path, last: LastLink) -> Option<Trail> {
+        use fastgate_answer::{Kind, Step as AnswerStep};
+        let root = &self.anchors[0];
+        let version = root.resolve_mount_after(&below_slash(path), last, 0);
+        let End::Found { label, stamp } = version.end else {
+            return None;
+        };
+        if stamp.kind() != Kind::File
+            || version
+                .steps
+                .iter()
+                .any(|step| matches!(step, AnswerStep::Link { .. }))
+        {
+            return None;
+        }
+        let base = Base {
+            path: root.path().to_owned(),
+            anchor: 0,
+        };
+        let spot = base.spot(&label);
+        if spot.path != path {
+            return None;
+        }
+        let mut steps = Vec::with_capacity(version.steps.len() + 1);
+        steps.push(Step::Enter {
+            spot: base.spot(Path::new("")),
+            stamp: *root.stamp(),
+        });
+        steps.extend(version.steps.into_iter().map(|step| base.step(step)));
+        Some(Trail {
+            steps,
+            end: Ending::Found { spot, stamp },
+        })
+    }
+
     /// Gets the stamp of an exact named directory without following aliases.
     pub fn pinned_directory(&mut self, path: &Path) -> Result<Option<Stamp>, Refusal> {
         let trail = self.resolve(path, LastLink::Stop)?;
@@ -246,6 +282,16 @@ impl Live {
         let (root, label) = self.below(spot);
         root.inspect(label, stamp, executable, read)
             .map_err(|why| refused(spot.path.clone(), why))
+    }
+
+    pub(crate) fn read_from_memo(
+        &self,
+        spot: &Spot,
+        stamp: Stamp,
+        memo: &fastgate_answer::Memo,
+    ) -> Option<GuardedRead> {
+        let (root, label) = self.below(spot);
+        root.read_from_memo(label, stamp, false, memo)
     }
 
     pub fn read(

@@ -24,6 +24,7 @@ pub(super) struct Prepared {
     pub roots: Roots,
     pub(super) temp: PathBuf,
     pub(super) scratch_key: String,
+    pub(super) path_independent: bool,
     /// Known regular executables to enrol before launch. The walk proves the rest.
     pub launches: Vec<PathBuf>,
     launch_facts: [u8; 32],
@@ -73,7 +74,7 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
         "whole command v1"
     };
     let recipe = identity(target, run, adapter, threads.map(|width| width.get()), None)?;
-    command(source, run, argv, *junit, target.to_owned(), recipe)
+    command(source, run, argv, *junit, target, target.to_owned(), recipe)
 }
 
 pub(super) fn prepare_file(
@@ -103,6 +104,7 @@ pub(super) fn prepare_file(
         run,
         &argv,
         settings.junit,
+        target,
         per_file::scratch_key(target, file),
         recipe,
     )
@@ -113,10 +115,12 @@ fn command(
     run: &Run,
     argv: &[String],
     junit: bool,
+    target: &str,
     scratch_key: String,
     mut recipe: Recipe,
 ) -> Result<Prepared, String> {
     let loaded = source.work.loaded;
+    let path_independent = loaded.target_path_independent(target);
     let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
     if forbidden(cwd) {
         return Err("the test command uses a private working directory".into());
@@ -143,7 +147,7 @@ fn command(
     recipe
         .set(
             "environment",
-            environment::binding(&environment, &loaded.root),
+            environment::binding(&environment, &loaded.root, path_independent),
         )
         .map_err(error)?;
     recipe
@@ -158,6 +162,7 @@ fn command(
         roots,
         temp,
         scratch_key,
+        path_independent,
         launches: launcher.enrol,
         launch_facts,
         program: launcher.program,
@@ -165,16 +170,23 @@ fn command(
     })
 }
 
-pub(super) fn stable_facts((device, inode): (u64, u64)) -> Result<Facts, String> {
+pub(super) fn stable_facts(
+    path_independent: bool,
+    directory: Option<(u64, u64)>,
+) -> Result<Facts, String> {
     let mut facts = Facts::new();
     let mut identity = Vec::with_capacity(22);
-    identity.extend_from_slice(&device.to_le_bytes());
-    identity.extend_from_slice(&inode.to_le_bytes());
+    let name = if path_independent {
+        "verified-empty-scratch"
+    } else {
+        let (device, inode) = directory.ok_or("the stable TMPDIR does not exist")?;
+        identity.extend_from_slice(&device.to_le_bytes());
+        identity.extend_from_slice(&inode.to_le_bytes());
+        "stable-tmpdir-directory"
+    };
     identity.extend_from_slice(&rustix::process::geteuid().as_raw().to_le_bytes());
     identity.extend_from_slice(&0o700u16.to_le_bytes());
-    facts
-        .insert("stable-tmpdir-directory", &identity)
-        .map_err(error)?;
+    facts.insert(name, &identity).map_err(error)?;
     Ok(facts)
 }
 

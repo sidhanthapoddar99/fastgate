@@ -6,6 +6,7 @@ mod check_hook;
 mod git_target;
 mod limits;
 mod plan;
+pub(super) mod pregate;
 mod report;
 mod reuse_switch;
 mod supervisor;

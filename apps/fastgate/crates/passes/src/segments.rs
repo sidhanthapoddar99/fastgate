@@ -2,6 +2,7 @@
 //! segment per writer, and reading a view of the segments newest first.
 
 pub(crate) mod batch;
+pub(crate) mod cross_clean;
 mod lookup;
 mod publish;
 pub(crate) mod records;

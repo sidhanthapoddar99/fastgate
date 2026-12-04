@@ -192,6 +192,10 @@ impl<'a> Reader<'a> {
         Ok(text.to_owned())
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
     pub fn finish(self) -> Result<()> {
         if self.rest.is_empty() {
             Ok(())

@@ -11,8 +11,14 @@ pub(in crate::commands::native_check) struct Note {
     pub why: String,
     pub lane: String,
     pub validate_ms: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cross_checkout_credits: usize,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub shadow: Option<shadow::Note>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl Cache<'_> {
@@ -23,6 +29,7 @@ impl Cache<'_> {
             why: self.redactor.apply(&why),
             lane: "operational, legacy".into(),
             validate_ms: self.validation.as_millis().try_into().unwrap_or(u64::MAX),
+            cross_checkout_credits: 0,
             shadow: None,
         });
     }

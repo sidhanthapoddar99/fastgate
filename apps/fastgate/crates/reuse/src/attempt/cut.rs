@@ -18,11 +18,14 @@ impl Attempt<'_> {
         workers: usize,
         facts: impl FnMut(CutUnit) -> Option<Facts>,
     ) -> fastgate_diag::Result<Option<CheckedCut>> {
+        let Some(pending) = self.pending.as_ref() else {
+            return Ok(None);
+        };
         validate_own_cut(
             self.store,
             self.checkout,
             roots,
-            (&self.pending, CutKind::Generic),
+            (pending, CutKind::Generic),
             expiry,
             workers,
             facts,
@@ -37,11 +40,14 @@ impl Attempt<'_> {
         workers: usize,
         facts: impl FnMut(CutUnit) -> Option<Facts>,
     ) -> fastgate_diag::Result<Option<CheckedCut>> {
+        let Some(pending) = self.pending.as_ref() else {
+            return Ok(None);
+        };
         validate_own_cut(
             self.store,
             self.checkout,
             roots,
-            (&self.pending, CutKind::Rust),
+            (pending, CutKind::Rust),
             expiry,
             workers,
             facts,

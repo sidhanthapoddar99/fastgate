@@ -23,7 +23,7 @@ fn report_beside(log: &Path) -> Value {
 
 #[test]
 fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
-    let s = Sample::new();
+    let s = Sample::command_without_repo();
     let out = s.run(&["run", "t"]);
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
     let text = stdout(&out);
@@ -106,12 +106,9 @@ fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
 
 #[test]
 fn command_failure_output_keeps_an_error_written_only_to_stderr() {
-    let s = Sample::new();
-    std::fs::write(
-        s.dir.path().join("fastgate.toml"),
+    let s = Sample::without_repo(
         "[target.t]\nrunner = 'command'\ncommand = ['sh', '-c', 'echo stderr-only >&2; exit 4']\n",
-    )
-    .expect("config");
+    );
     let out = s.run(&["run", "t", "--agent"]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let log = named_log(&out);
@@ -125,13 +122,10 @@ fn command_failure_output_keeps_an_error_written_only_to_stderr() {
 }
 
 fn command_failure(script: &str) -> (Sample, Value) {
-    let sample = Sample::new();
     let argv = serde_json::json!(["sh", "-c", script]);
-    std::fs::write(
-        sample.dir.path().join("fastgate.toml"),
-        format!("[target.t]\nrunner = 'command'\ncommand = {argv}\n"),
-    )
-    .expect("config");
+    let sample = Sample::without_repo(&format!(
+        "[target.t]\nrunner = 'command'\ncommand = {argv}\n"
+    ));
     let (doc, out) = sample.json(&["run", "t"]);
     assert_eq!(code(&out), 1, "{doc}");
     (sample, doc)
@@ -174,12 +168,9 @@ fn failure_output_does_not_charge_a_missing_final_newline() {
 
 #[test]
 fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
-    let s = Sample::new();
-    std::fs::write(
-        s.dir.path().join("fastgate.toml"),
+    let s = Sample::without_repo(
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\n[log]\nenabled = false\n",
-    )
-    .expect("write");
+    );
     let log = s.dir.path().join("logs/now/run.log");
     let out = s.run(&[
         "run",

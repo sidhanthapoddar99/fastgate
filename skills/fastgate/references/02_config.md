@@ -28,6 +28,8 @@
 
 `fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config schema` prints the JSON Schema of `fastgate.toml`.
 
+The global `[pregate]` section opts the account into idle pre-gating for a list of absolute checkout paths. See [Idle pre-gating](06_queue-and-status.md#idle-pre-gating) for start, stop and eligibility.
+
 ## Targets
 
 A target is `[target.<name>]`. Its `runner` says how it runs.
@@ -69,6 +71,7 @@ Keys every test target can take:
 | `needs` | steps that run before this target, once per run |
 | `env` | variables set for every child of the target |
 | `cache-inputs` | `"declared"`: a promise that the rules name every checkout input. See `04_cache.md` |
+| `path-independent` | `true` lets recorded command passes and eligible cold Clippy passes share across worktrees. It promises that path spelling and the metadata omitted by the portable key cannot affect the verdict. Default `false`. See `04_cache.md`. |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
 

@@ -6,7 +6,7 @@ use fastgate_tree::{Coverage, Digest, PassRecord, Shape};
 use std::fs;
 
 #[test]
-fn an_authenticated_pass_that_omits_a_changed_source_runs_the_checker_again() {
+fn an_authenticated_speculative_pass_that_omits_a_changed_source_runs_the_checker_again() {
     if guard_off() {
         return;
     }
@@ -64,6 +64,7 @@ fn omit_covered_source(sample: &Sample) {
     let mut attempts = Vec::new();
     for (mut pass, shape, mut coverage) in original_passes {
         if pass.version.as_deref() == Some("0.17.6") {
+            pass.run = "pregate-planted-coverage".into();
             coverage = without_other_py(&coverage);
             pass.coverage = coverage.digest();
             pass.counts.checked = 1;

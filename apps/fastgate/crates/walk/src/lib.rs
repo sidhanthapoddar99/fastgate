@@ -27,7 +27,7 @@ mod witness;
 
 pub use cargo_generated::CargoGeneratedOpens;
 pub use credit::{Credit, RunCredit, RunStart};
-pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
+pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads, enrol_reads_with_memo};
 pub use producer_exec::ProducedImage;
 pub use questions::proves_terminal_open;
 pub use refusal::Refusal;
@@ -58,7 +58,22 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
-    walk_questions(logs, roots, certified, cargo, &[], None)
+    walk_questions(logs, roots, certified, cargo, &[], None, 1)
+}
+
+/// Walk a retired native check using at most its verified grant's threads.
+pub fn walk_native(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+    threads: usize,
+) -> Result<Walked, Refusal> {
+    let threads = threads.clamp(
+        1,
+        std::thread::available_parallelism().map_or(1, usize::from),
+    );
+    walk_questions(logs, roots, certified, cargo, &[], None, threads)
 }
 
 /// Include declared file operands as ordinary read questions alongside the recorded calls.
@@ -68,7 +83,7 @@ pub fn walk_with_inputs(
     certified: Certified,
     inputs: &[std::path::PathBuf],
 ) -> Result<Walked, Refusal> {
-    walk_questions(logs, roots, certified, None, inputs, None)
+    walk_questions(logs, roots, certified, None, inputs, None, 1)
 }
 
 /// Walk a case whose authenticated payload exec belongs to this run's exact producer.
@@ -91,6 +106,7 @@ pub fn walk_rust_case(
         None,
         &[],
         Some(producer_exec::BoundExecs::Case(image.binding(log)?)),
+        1,
     )
 }
 
@@ -120,6 +136,7 @@ pub fn walk_rust_producer<'a>(
         Some(cargo),
         &[],
         Some(producer_exec::BoundExecs::Discovery(&payload)),
+        1,
     )
 }
 
@@ -130,6 +147,7 @@ fn walk_questions(
     cargo: Option<CargoScratch<'_>>,
     inputs: &[std::path::PathBuf],
     payload: Option<producer_exec::BoundExecs<'_>>,
+    threads: usize,
 ) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
@@ -152,7 +170,7 @@ fn walk_questions(
             certified,
             cargo.is_some(),
             logs.len() == 1,
-            payload,
+            (payload, threads),
         )?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;

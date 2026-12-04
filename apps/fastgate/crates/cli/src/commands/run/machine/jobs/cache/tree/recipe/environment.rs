@@ -42,11 +42,12 @@ fn replaced_at_launch(name: &OsStr) -> bool {
         || (name != fastgate_queue::SLOTS_ENV && fastgate_queue::LEASE_ENV_NAMES.contains(&name))
 }
 
-pub(super) fn binding(vars: &Variables, root: &Path) -> Value {
+pub(super) fn binding(vars: &Variables, root: &Path, path_independent: bool) -> Value {
     Value::List(
         vars.iter()
             .flat_map(|(name, value)| {
                 let bound = match name.to_str() {
+                    Some("TMPDIR") if path_independent => vec![3],
                     Some(
                         "PATH" | "PYTHONPATH" | "NODE_PATH" | "LD_LIBRARY_PATH" | "LIBRARY_PATH"
                         | "PKG_CONFIG_PATH",
@@ -100,7 +101,7 @@ mod tests {
     #[test]
     fn path_binding_distinguishes_unset_empty_and_a_portable_checkout_path() {
         let lookup = |root: &str, path: &str| {
-            binding(&[("PATH".into(), path.into())].into(), Path::new(root))
+            binding(&[("PATH".into(), path.into())].into(), Path::new(root), false)
         };
         assert_eq!(
             lookup("/one", "/bin:/one/bin:"),
@@ -108,7 +109,7 @@ mod tests {
         );
         assert_ne!(
             lookup("/one", ""),
-            binding(&Variables::new(), Path::new("/one"))
+            binding(&Variables::new(), Path::new("/one"), false)
         );
         assert_ne!(lookup("/one", "/one/bin:"), lookup("/one", "/one/bin"));
     }

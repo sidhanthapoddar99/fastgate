@@ -9,18 +9,21 @@ use std::time::Duration;
 
 pub(in super::super) fn run(
     jobs: &[Job<'_>],
-    home: &Home,
-    project: &ProjectId,
+    timings_home: Option<(&Home, &ProjectId)>,
     mut check: impl FnMut(&Job<'_>) -> (Option<UnitResult>, bool, FifoProof),
 ) -> (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>, FifoProof) {
     let mut warnings = Vec::new();
-    let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
-        warnings.push(
-            Diagnostic::warning(why.code, why.cause)
-                .note("native units will run in selection order"),
-        );
-        vec![None; jobs.len()]
-    });
+    let history = timings_home
+        .map(|(home, project)| durations(home, project.as_str(), jobs))
+        .transpose()
+        .unwrap_or_else(|why| {
+            warnings.push(
+                Diagnostic::warning(why.code, why.cause)
+                    .note("native units will run in selection order"),
+            );
+            None
+        })
+        .unwrap_or_else(|| vec![None; jobs.len()]);
     let mut outcomes = vec![None; jobs.len()];
     let mut timings = Vec::new();
     let mut fifo = FifoProof::Clear;
@@ -36,7 +39,8 @@ pub(in super::super) fn run(
         }
         outcomes[index] = result;
     }
-    if !timings.is_empty()
+    if let Some((home, project)) = timings_home
+        && !timings.is_empty()
         && let Err(why) = record(home, project.as_str(), timings)
     {
         warnings.push(

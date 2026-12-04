@@ -64,6 +64,7 @@ impl Work<'_, '_> {
             };
             let stop = row.status.stops();
             report.rungs[index] = row;
+            report.segment_maintenance |= fastgate_passes::segment_maintenance_requested();
             capture::checkpoint(report, index)?;
             if stop {
                 return Ok(());
@@ -104,7 +105,7 @@ impl Work<'_, '_> {
             &pick,
             (self.lease, self.home, self.project),
             bypass,
-            self.samples.map(|samples| &samples.named),
+            self.samples.map(|samples| &samples.native_tree),
             || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;

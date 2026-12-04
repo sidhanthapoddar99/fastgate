@@ -3,7 +3,8 @@ use fastgate_home::{Home, Located, Source};
 use fastgate_observe::{Act, Base, Follow, Kernel, Outcome as Recorded, Question, QuestionLog};
 use fastgate_passes::{Checkout, Found, Miss, SealRead, Store};
 use fastgate_reuse::{
-    Attempt, Completed, Disposition, Outcome, PassDetails, TreeSigner, Verdict, Writer,
+    Attempt, Completed, Disposition, Lookup, Outcome, PassDetails, ProducerCheckout, TreeSigner,
+    Unit, Verdict, Writer, validate_batch,
 };
 use fastgate_tree::{Check, Counts, Coverage, Digest, Facts, Label, Root};
 use fastgate_walk::{Certified, Enrolment, Refusal, Roots, Walked, walk};
@@ -13,8 +14,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "attempt/capacity.rs"]
 mod capacity;
+#[path = "attempt/cross_clean.rs"]
+mod cross_clean;
 #[path = "attempt/evidence.rs"]
 mod evidence;
+#[path = "attempt/speculative.rs"]
+mod speculative;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -181,6 +186,45 @@ fn one_writer_publishes_both_passes_before_resolving_their_attempts() {
     assert!(fixture.store.attempts(&one).unwrap().is_resolved());
     assert!(fixture.store.attempts(&two).unwrap().is_resolved());
     assert_published(&fixture, &[first, second]);
+}
+
+#[test]
+fn a_writer_signs_the_checkout_that_produced_its_pass() {
+    let fixture = Fixture::new();
+    let weak = Digest::of(b"recorded producer");
+    let mut writer = fixture.writer();
+    let key = passing(&fixture, &mut writer, &weak, &mut Memo::new());
+    writer.publish().unwrap();
+    let segments = fixture.store.segments().unwrap();
+    let Found::Pass(pass) = segments.pass(&key).unwrap() else {
+        panic!("expected the writer's authenticated pass");
+    };
+    let producer = Digest::of(&fixture.checkout.identity());
+    assert_eq!(pass.record.producer_checkout, Some(producer));
+
+    let other = fixture._dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("input"), b"checked contents").unwrap();
+    let other = Checkout::of(&other).unwrap();
+    settled(&other, "");
+    settled(&other, "input");
+    let other_roots = Roots::new(other.path()).unwrap();
+    let facts = Facts::new();
+    let units = [Unit {
+        weak,
+        facts: &facts,
+    }];
+    for (checkout, roots, expected) in [
+        (&fixture.checkout, &fixture.roots, ProducerCheckout::Same),
+        (&other, &other_roots, ProducerCheckout::Other),
+    ] {
+        let result = validate_batch(&fixture.store, checkout, roots, &units, 1).unwrap();
+        let Lookup::Hit(hit) = &result.units[0] else {
+            panic!("expected the same pass from both checkouts: {result:?}");
+        };
+        assert_eq!(hit.record.key, key);
+        assert_eq!(hit.producer_checkout, expected);
+    }
 }
 
 fn assert_published(fixture: &Fixture, keys: &[Digest]) {

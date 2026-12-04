@@ -86,6 +86,8 @@ pub enum Root {
     Host,
     /// The built outputs of a build lane.
     Artifact(Ident),
+    /// The run's verified private temporary directory.
+    Scratch,
 }
 
 impl Root {
@@ -106,7 +108,7 @@ impl Root {
     }
 
     /// The root's class as the format spells it: `checkout`, `up:<n>`, `tool:<name>`, `home`,
-    /// `host` or `artifact:<lane>`.
+    /// `host`, `artifact:<lane>` or `scratch`.
     pub fn class(&self) -> String {
         match self {
             Self::Checkout => "checkout".into(),
@@ -115,6 +117,7 @@ impl Root {
             Self::Home => "home".into(),
             Self::Host => "host".into(),
             Self::Artifact(lane) => format!("artifact:{}", lane.as_str()),
+            Self::Scratch => "scratch".into(),
         }
     }
 
@@ -125,6 +128,7 @@ impl Root {
             None if text == "checkout" => Self::Checkout,
             None if text == "home" => Self::Home,
             None if text == "host" => Self::Host,
+            None if text == "scratch" => Self::Scratch,
             Some(("up", steps)) => Self::up(steps.parse().map_err(|_| Error::BadRoot)?)?,
             Some(("tool", name)) => Self::tool(name)?,
             Some(("artifact", lane)) => Self::artifact(lane)?,

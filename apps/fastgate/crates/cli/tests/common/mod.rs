@@ -46,6 +46,25 @@ impl Sample {
         Self::with_home(Self::tmp_home())
     }
 
+    /// A private project folder and home for commands that do not use Git.
+    pub fn without_repo(config: &str) -> Self {
+        let dir = tempfile::tempdir_in("/dev/shm").expect("project without Git");
+        let home = Self::tmp_home();
+        let views = Self::tmp_home();
+        let sample = Self::private_paths(dir, home, views);
+        fixture::configure_home(&sample.home.path().join("fastgate"));
+        std::fs::write(
+            sample.dir.path().join("fastgate.toml"),
+            format!("[project]\nid = \"fixture\"\n{config}"),
+        )
+        .expect("a project with an explicit identity");
+        sample
+    }
+
+    pub fn command_without_repo() -> Self {
+        Self::without_repo(sample_repo::CONFIG)
+    }
+
     pub fn without_home() -> Self {
         Self::at(tempfile::tempdir().expect("temp"), Self::tmp_home())
     }
@@ -90,10 +109,19 @@ impl Sample {
         home: tempfile::TempDir,
         views: tempfile::TempDir,
     ) -> Self {
-        let s = Self { dir, home, views };
-        std::fs::create_dir(s.runtime()).expect("a runtime folder");
-        sample_repo::populate(s.dir.path());
-        s
+        let sample = Self::private_paths(dir, home, views);
+        sample_repo::populate(sample.dir.path());
+        sample
+    }
+
+    fn private_paths(
+        dir: tempfile::TempDir,
+        home: tempfile::TempDir,
+        views: tempfile::TempDir,
+    ) -> Self {
+        let sample = Self { dir, home, views };
+        std::fs::create_dir(sample.runtime()).expect("a runtime folder");
+        sample
     }
 
     /// The sample's own `XDG_RUNTIME_DIR`, where its machine queue lives.

@@ -41,7 +41,8 @@ pub(super) fn run_stepped(
     let id = SegmentId(ids::random_id()?);
     let graph = load(context, group)?;
     let passes = graph.ranked(store, context.seals, context.now_ms, context.mode)?;
-    let keep_history = has_refusals(store, context.mode)?;
+    let keep_history = matches!(context.mode, Maintenance::SegmentPressure(_))
+        || has_refusals(store, context.mode)?;
     let replacement = Plan {
         context,
         graph: &graph,

@@ -126,7 +126,7 @@ impl Store {
     }
 
     /// A test build selected an isolated queue explicitly.
-    pub(crate) fn uses_private_fixture() -> bool {
+    pub fn uses_private_fixture() -> bool {
         private_runtime().is_some()
     }
 
@@ -135,8 +135,26 @@ impl Store {
     /// must be a real folder of this user.
     pub fn existing(kept: &Path) -> fastgate_diag::Result<Option<Self>> {
         let queue = queue_path()?;
+        Self::existing_at(&queue, kept)
+    }
+
+    /// A read-only feature can bypass the ledger completely until its interlock is installed.
+    pub(crate) fn existing_with_interlock(
+        kept: &Path,
+        name: &str,
+    ) -> fastgate_diag::Result<Option<Self>> {
+        let queue = queue_path()?;
+        let interlock = queue.join(GENERATION).join(name);
+        match std::fs::symlink_metadata(&interlock) {
+            Ok(_) => Self::existing_at(&queue, kept),
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(why) => Err(io(&interlock, "read", &why)),
+        }
+    }
+
+    fn existing_at(queue: &Path, kept: &Path) -> fastgate_diag::Result<Option<Self>> {
         let root = queue.join(GENERATION);
-        for dir in [&queue, &root] {
+        for dir in [queue, root.as_path()] {
             match std::fs::symlink_metadata(dir) {
                 Ok(_) => check_dir(dir)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -145,7 +163,7 @@ impl Store {
                 Err(e) => return Err(io(dir, "read", &e)),
             }
         }
-        local(&queue)?;
+        local(queue)?;
         layout(&root)?;
         Self {
             kind: StoreKind::Legacy,
@@ -284,7 +302,7 @@ impl Store {
     }
 
     /// The address of machine-wide state that does not change with the job protocol.
-    pub(crate) fn shared_root(&self) -> &Path {
+    pub fn shared_root(&self) -> &Path {
         match &self.kind {
             StoreKind::Legacy => self.root(),
             StoreKind::Jobs(ledger) => ledger.shared_root(),

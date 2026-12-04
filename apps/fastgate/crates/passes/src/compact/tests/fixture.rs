@@ -110,6 +110,7 @@ pub(super) fn pass(store: &Store, number: u64, when: u64) -> (PassRecord, Batch)
         started_ms: when - 1,
         finished_ms: when,
         version: Some("v".repeat(4096)),
+        producer_checkout: None,
     };
     let mut batch = Batch::new();
     batch.pass(record.clone(), &shape, &coverage).unwrap();

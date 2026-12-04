@@ -10,6 +10,15 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::time::Duration;
 
+pub(in crate::commands) struct Credit {
+    pub outcomes: [Outcome; 2],
+    pub timing: BatchTiming,
+    pub coverage: Duration,
+    pub speculative_origins: Vec<String>,
+    pub recipes: BTreeMap<String, crate::commands::worktree_cache::Recipe>,
+    pub cross_checkout_credits: usize,
+}
+
 pub(in crate::commands) fn credited_batch(
     reference: &str,
     loaded: &Loaded,
@@ -17,7 +26,7 @@ pub(in crate::commands) fn credited_batch(
     home: &Home,
     project: &ProjectId,
     (ambient, threads): (&BTreeMap<OsString, OsString>, usize),
-) -> Option<([Outcome; 2], BatchTiming, Duration)> {
+) -> Option<Credit> {
     let no_work = picks.map(|pick| pick.no_work(loaded));
     if loaded.cache_tree() != CacheTree::On && no_work.contains(&false) {
         return None;
@@ -41,6 +50,9 @@ pub(in crate::commands) fn credited_batch(
     if !plan.ready() {
         return None;
     }
+    let speculative_origins = plan.speculative_origins().map(str::to_owned).collect();
+    let recipes = plan.recipes();
+    let cross_checkout_credits = plan.cross_checkout_credits();
     let outcomes = std::array::from_fn(|i| {
         if no_work[i] {
             outcome(false, reference, loaded, picks[i], &[], &[], &[])
@@ -51,7 +63,14 @@ pub(in crate::commands) fn credited_batch(
     outcomes
         .iter()
         .all(|report| report.exit_code(true) == 0)
-        .then_some((outcomes, plan.timing, plan.coverage_time))
+        .then_some(Credit {
+            outcomes,
+            timing: plan.timing,
+            coverage: plan.coverage_time,
+            speculative_origins,
+            recipes,
+            cross_checkout_credits,
+        })
 }
 
 fn context<'a>(

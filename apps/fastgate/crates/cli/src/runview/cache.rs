@@ -21,6 +21,12 @@ pub struct Note<'a> {
     pub target: &'a str,
     pub decision: Decision,
     pub why: Cow<'a, str>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cross_checkout_credits: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -136,6 +142,7 @@ fn explained<'a>(
                 target,
                 decision,
                 why,
+                cross_checkout_credits: 0,
             }
         })
         .collect()

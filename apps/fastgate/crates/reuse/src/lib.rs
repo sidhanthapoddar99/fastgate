@@ -17,14 +17,18 @@ pub use attempt::{
     Attempt, Completed, Disposition, Finished, Outcome, PassDetails, Verdict, Writer,
 };
 pub use batch::{
-    Batch, BatchTiming, CheckedCut, Hit, Lookup, Miss, RebuildAnswer, RebuildSnapshot, Unit,
-    validate_batch, validate_cut, validate_rust_cut,
+    Batch, BatchTiming, CheckedCut, Hit, Lookup, Miss, ProducerCheckout, RebuildAnswer,
+    RebuildSnapshot, Unit, validate_batch, validate_cut, validate_rust_cut,
 };
 pub use seal::{CutCaseDraft, CutLabel, CutSeal, CutTarget, CutTargetDraft, CutUnit};
 pub use signer::{TreeSigner, open_existing_store, open_store};
 
 use fastgate_passes::Checkout;
-use fastgate_tree::Facts;
+use fastgate_tree::{Digest, Facts};
+
+fn checkout_digest(checkout: &Checkout) -> Digest {
+    Digest::of(&checkout.identity())
+}
 
 /// Adds a checkout's identity to X when artifact evidence is local to that checkout.
 fn checkout_facts(facts: &Facts, checkout: &Checkout) -> fastgate_tree::Result<Facts> {

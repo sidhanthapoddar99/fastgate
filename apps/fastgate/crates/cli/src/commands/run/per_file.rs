@@ -2,6 +2,7 @@
 
 use fastgate_config::{Loaded, RunKind};
 use fastgate_run::command::per_file::{self, Plan};
+use crate::commands::worktree_cache::Sampled;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -11,7 +12,7 @@ use std::io::{self, Write};
 pub struct Assignment {
     inventory: [u8; 32],
     credited: Vec<usize>,
-    sampled: Vec<usize>,
+    sampled: Vec<(usize, Sampled)>,
     pub(super) credit_snapshot: [u8; 32],
 }
 
@@ -19,7 +20,7 @@ impl Assignment {
     pub(super) fn new(
         files: &[String],
         credited: Vec<usize>,
-        sampled: Vec<usize>,
+        sampled: Vec<(usize, Sampled)>,
         credit_snapshot: [u8; 32],
     ) -> Result<Self, String> {
         let value = Self {
@@ -41,13 +42,16 @@ impl Assignment {
 
     pub(super) fn plan(&self, files: Vec<String>) -> Result<Plan, String> {
         if self.inventory != fingerprint(&files)?
-            || !valid_indexes(&self.credited, files.len())
-            || !valid_indexes(&self.sampled, files.len())
+            || !valid_indexes(self.credited.iter().copied(), files.len())
+            || !valid_indexes(
+                self.sampled.iter().map(|&(index, _)| index),
+                files.len(),
+            )
             || self.credited.len() == files.len()
             || self
                 .sampled
                 .iter()
-                .any(|i| self.credited.binary_search(i).is_ok())
+                .any(|(i, _)| self.credited.binary_search(i).is_ok())
         {
             return Err("the verified file inventory or subset changed before launch".into());
         }
@@ -59,14 +63,20 @@ impl Assignment {
         Ok(Plan { files, credited })
     }
 
-    pub(super) fn sampled(&self, file: usize) -> bool {
-        self.sampled.binary_search(&file).is_ok()
+    pub(super) fn sampled(&self, file: usize) -> Option<Sampled> {
+        self.sampled.binary_search_by_key(&file, |&(index, _)| index)
+            .ok()
+            .map(|index| self.sampled[index].1)
     }
 }
 
-fn valid_indexes(indexes: &[usize], len: usize) -> bool {
-    indexes.last().is_none_or(|&last| last < len)
-        && indexes.windows(2).all(|pair| pair[0] < pair[1])
+fn valid_indexes(mut indexes: impl Iterator<Item = usize>, len: usize) -> bool {
+    let mut previous = None;
+    indexes.all(|index| {
+        let valid = index < len && previous.is_none_or(|last| last < index);
+        previous = Some(index);
+        valid
+    })
 }
 
 fn fingerprint(files: &[String]) -> Result<[u8; 32], String> {

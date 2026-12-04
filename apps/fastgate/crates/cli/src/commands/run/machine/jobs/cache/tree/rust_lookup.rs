@@ -1,6 +1,6 @@
 //! Decide which native Rust cases still need to run from one authenticated test column.
 
-use super::{Source, recipe::rust};
+use super::{Hedge, Source, recipe::rust};
 use fastgate_cut::{
     Asked, CaseId as Opaque, CaseSet, Credit, Current, Decision, DirtyClass, Expiry, Marks, Relook,
 };
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(in crate::commands::run::machine::jobs) enum Assessed {
     AllHit {
-        weak: Digest,
+        recipe: Hedge,
         origin: String,
         passed: NonZeroUsize,
         validate: Duration,
@@ -82,7 +82,14 @@ pub(in crate::commands::run::machine::jobs) fn assess(
         .decide(&mut NoRelook)
         .map_err(impossible)?;
     if !plan.run().any() && !rebuild_changed {
-        return Ok(all_hit(weak, &checked, &column, began.elapsed()));
+        return Ok(all_hit(
+            weak,
+            &checked,
+            &column,
+            &checkout,
+            store.generation(),
+            began.elapsed(),
+        ));
     }
     if !plan.cut().any() {
         return Ok(None);
@@ -219,23 +226,35 @@ fn all_hit(
     weak: Digest,
     checked: &CheckedCut,
     column: &CutTarget<'_>,
+    checkout: &Checkout,
+    generation: u64,
     validate: Duration,
 ) -> Option<Assessed> {
     // Zero-work credit also depends on unchanged producer questions for the entire inventory.
-    if !column
+    let common = column
         .labels()
-        .any(|label| matches!(column.index().asked(label), Asked::Every))
-    {
-        return None;
-    }
+        .find(|&label| matches!(column.index().asked(label), Asked::Every))?;
+    let producer_key = column.label(common)?.unit.key;
     let count = column.index().cases();
     if (0..count).any(|position| cohort(column, position).is_none()) {
         return None;
     }
     let origin = checked.origin()?;
     fastgate_queue::RunId::new(origin).ok()?;
+    // A gate draw follows this exact checkout and retired column, even if its producer
+    // is unchanged across successive runs. This column has no foreign pass to train.
+    let mut publication = producer_key.0.to_vec();
+    publication.extend_from_slice(origin.as_bytes());
     Some(Assessed::AllHit {
-        weak,
+        recipe: Hedge {
+            weak,
+            cross_key: None,
+            elevated: false,
+            strong: Digest::of(&publication),
+            producer: Some(Digest::of(&checkout.identity())),
+            counts: (u64::from(count), 0),
+            generation,
+        },
         origin: origin.to_owned(),
         passed: NonZeroUsize::new(count as usize)?,
         validate,

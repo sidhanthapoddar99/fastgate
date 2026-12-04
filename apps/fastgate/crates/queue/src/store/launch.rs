@@ -485,6 +485,18 @@ impl Store {
         self.confirm_monitor(a, ack)
     }
 
+    /// An exact retired-before-attachment record also needs the absence of a pending submission.
+    pub(crate) fn settled_unstarted_ack<'record>(
+        &self,
+        registration: &Registration,
+        record: &'record LaunchRecord,
+    ) -> fastgate_diag::Result<Option<&'record str>> {
+        let Some(ack) = record.retired_unstarted_ack(registration) else {
+            return Ok(None);
+        };
+        Ok((!self.has_pending_monitor(&registration.run, record)?).then_some(ack))
+    }
+
     pub(super) fn launch_for_ack(
         &self,
         registration: &Registration,

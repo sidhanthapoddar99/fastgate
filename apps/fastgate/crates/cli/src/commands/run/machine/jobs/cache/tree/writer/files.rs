@@ -1,5 +1,6 @@
 //! Credit only recorded launches from the selected file inventory of the retired worker.
 
+use super::super::files::Rechecked;
 use super::{Begun, Driver, Outcome, Prepared, Session, Source, State, proof, recipe};
 use crate::commands::run::{
     machine::jobs::{Failure, Recipe, reports::Packet},
@@ -36,7 +37,12 @@ impl<'s> Session<'s> {
                     return None;
                 }
                 let attempt = recipe::prepare_file(source, target, &file).and_then(|prepared| {
-                    self.start(driver, target, Prepared::Command(prepared), |_| assignment.sampled(index))
+                    self.start(
+                        driver,
+                        target,
+                        Prepared::Command(prepared),
+                        assignment.sampled(index),
+                    )
                 });
                 Some((file, attempt))
             })
@@ -54,7 +60,7 @@ impl<'s> Session<'s> {
         packet: &mut Packet,
         assignment: &Assignment,
         miss: &str,
-    ) -> Result<(Decision, String), Failure> {
+    ) -> Result<(Decision, String, usize), Failure> {
         let mut state = self.state();
         let run = packet.worker.document["run_id"]
             .as_str()
@@ -67,12 +73,24 @@ impl<'s> Session<'s> {
         if let Some(evidence) = &packet.worker.evidence {
             begun.refuse_failed_samples(&evidence.file_failures);
         }
-        if let Err(why) = completed_selection(driver, target, assignment, &begun.credited) {
-            state.cancel_file_attempts(begun);
-            if packet.exit == 0 {
-                return Err(stopped(why));
+        let verified = match completed_selection(driver, target, assignment, &begun.credited) {
+            Ok(verified) => verified,
+            Err(why) => {
+                state.cancel_file_attempts(begun);
+                if packet.exit == 0 {
+                    return Err(stopped(why));
+                }
+                return Ok((Decision::Unkeyable, why, 0));
             }
-            return Ok((Decision::Unkeyable, why));
+        };
+        if packet.exit <= 1 {
+            for origin in &verified.origins {
+                fastgate_status::insights::speculation::notify_hit(
+                    driver.home,
+                    driver.work.project,
+                    origin,
+                );
+            }
         }
         let rows = packet
             .worker
@@ -85,7 +103,18 @@ impl<'s> Session<'s> {
             })
             .map(|tree| indexed(tree.files))
             .unwrap_or_default();
-        Ok(state.finish_files(driver, packet.exit, begun, rows, miss))
+        let (decision, why) = state.finish_files(driver, packet.exit, begun, rows, miss);
+        let cross_checkout_credits = if packet.exit <= 1 {
+            verified.cross_checkout_credits
+        } else {
+            0
+        };
+        fastgate_status::insights::speculation::notify_cross_checkout(
+            driver.home,
+            driver.work.project,
+            cross_checkout_credits,
+        );
+        Ok((decision, why, cross_checkout_credits))
     }
 }
 
@@ -95,7 +124,7 @@ impl BegunFiles<'_> {
             let Some(entry @ Ok(_)) = self.fresh.get_mut(file) else {
                 continue;
             };
-            if !entry.as_ref().is_ok_and(|attempt| attempt.sampled) {
+            if !entry.as_ref().is_ok_and(|attempt| attempt.sample.is_some()) {
                 continue;
             }
             let note = "a sampled file failed, so its cached pass was refused".to_owned();
@@ -118,7 +147,7 @@ fn completed_selection(
     target: &str,
     assignment: &Assignment,
     credited: &[String],
-) -> Result<(), String> {
+) -> Result<Rechecked, String> {
     if !driver
         .work
         .matches
@@ -129,14 +158,14 @@ fn completed_selection(
     }
     assignment.plan(inventory(driver.work.loaded, target)?)?;
     let source = Source::worker(driver.work, driver.home, driver.selection_memo);
-    let current = super::super::files::snapshot_for(&source, target, credited).map_err(|why| {
+    let checked = super::super::files::snapshot_for(&source, target, credited).map_err(|why| {
         format!("the reused file inputs or passes changed during the file launches: {why}")
     })?;
-    if current != assignment.credit_snapshot {
+    if checked.snapshot != assignment.credit_snapshot {
         return Err("a reused file's inputs changed during the file launches".into());
     }
     assignment.plan(inventory(driver.work.loaded, target)?)?;
-    Ok(())
+    Ok(checked)
 }
 
 fn indexed(rows: Vec<FileTreeEvidence>) -> BTreeMap<String, FileTreeEvidence> {

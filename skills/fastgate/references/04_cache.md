@@ -27,13 +27,19 @@ Set `tree = "on"` under `[cache]` in the global `fastgate.toml` to reuse verifie
 
 `tree = "shadow"` runs the checker fresh while recording and comparing. `tree = "off"` is the rollback setting and uses the earlier declared-input cache for eligible units. A refusal to prove a tree pass leaves the check fresh. The configured dmypy warm lane can supply its own verdict after the tree lookup.
 
+A Clippy unit shares a tree pass across checkouts when it declares `path-independent = true` and Fastgate recorded it in an empty build directory that it created. The shape can only ask about the kind of that directory. A recorded read or listing beneath it keeps the pass local. Identical lint and typecheck units need the declaration on both targets. Each checkout keeps its own Cargo build directory. To reuse the cold pass, the receiving checkout needs a verified private directory on the same kind of filesystem, or a verified place where Fastgate would create one. The receiving directory may already contain build output.
+
 A tree key binds proof rules, effective launch settings and recorded inputs. Fastgate versions can share passes under the same proof version. The earlier store still binds the fastgate binary. A sampled native tree hit runs fresh and quarantines its recipe if the new result disagrees.
+
+A tree hit from another checkout samples at a minimum of 5% until the project and recipe have 100 clean, verified cross-checkout reruns. A missing or unreadable history keeps the higher rate. After qualification, the ordinary sample setting applies. Gate JSON reports `cross_checkout_credits` for the invocation, counting each credited file in a per-file target. The optional pre-gate listener records partial cumulative totals in Insights.
 
 ## Test targets and the tree cache
 
 With global `[cache] tree = "on"`, eligible whole command targets record the files they consult under the closed recorder. The first run can teach the question shape. A later complete run can store the passing result. Revisiting earlier input bytes can reuse their own pass even after a different input state has run. An all-hit run can report the saved counts without taking a test grant or refreshing its records.
 
 A recorded command can create and remove files in its verified private TMPDIR. Fastgate uses one stable scratch directory per checkout and target. It verifies the directory is empty before launch and before a cache hit. If verification fails, the command runs fresh with the lease TMPDIR. To reuse the pass, the recorder must prove how the command made those files. Files read through generated symlinks still count as inputs when they live outside that directory. An entry imported by rename or hard link from outside the directory prevents reuse. A proved directory handle used only for path lookup is keyed by directory identity. The recorder still records the paths opened through the handle. A listing or a metadata read needs its own answer.
+
+`path-independent = true` lets the tree cache share a command pass across checkouts of the same project, including JUnit and per-file commands. Set it only when the verdict is independent of the spelling of the checkout and scratch paths, and of inode numbers, times and directory listing order. For example, a command that uses `TMPDIR` to hold an absolute Unix socket path may behave differently in a longer checkout. The default keeps the command's pass local to its checkout. `cache-inputs = "declared"` names an input contract for the earlier cache. Use the separate path declaration for cross-checkout tree reuse.
 
 A JUnit command also needs its fresh report to prove zero retries before it can store a pass. An incomplete trace, a socket the command did not bind, and a report with unknown retry counts leave the target fresh. An authenticated sampled failure refuses its proved key or quarantines the recipe if the key cannot be proved.
 

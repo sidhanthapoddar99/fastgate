@@ -23,7 +23,7 @@ The installed program is the authority on every flag, key and code, because it d
 - A **rung** is one step of `fastgate gate`. The four rungs run in order: lint, typecheck, test, check.
 - A **tier** is `fast`, the default, or `heavy`. A heavy target holds slow cases on purpose, so it sets its own `budget`.
 - A **lease** is the share of threads and memory a run holds from the machine's queue while it works.
-- A **lane** is the queue's class for a run. Short runs in the edit lane go ahead of whole suites in the suite lane.
+- A **lane** is the queue's class for a run. Short runs in the edit lane go ahead of whole suites in the suite lane. Optional idle pre-gating uses the speculative lane and yields to foreground work.
 
 ## Adopt fastgate in a repository
 
@@ -106,6 +106,7 @@ Decide these yourself, then name each one in your reply to the user:
 
 - a budget above the default, or a target in the heavy tier, because a slow case fails on purpose;
 - `cache-inputs = "declared"` on a target, because it promises that the rules name every input;
+- `path-independent = true` on a target, because it promises that moving the checkout or scratch path cannot affect the verdict when the recorded inputs match;
 - an explicit `[project] id`, because it decides which checkouts share passes;
 - `selection = "opt-in"` on a target, because the target then never runs on a change.
 
@@ -137,6 +138,7 @@ Stop and ask the user before:
 | When is a pass reused, and what invalidates it? | `references/04_cache.md` |
 | What do the worktrees of one repository share, and what do they not? | `references/05_worktrees.md` |
 | Why does my run wait, and what does `fastgate status` show? | `references/06_queue-and-status.md` |
+| How do I enable and inspect idle pre-gating? | `references/06_queue-and-status.md` |
 | How do I read performance insights or fix a flaky or slow test? | `references/07_flaky-and-slow.md` |
 | How do I read `--json` output, the event stream and the exit codes? | `references/08_json-and-exit-codes.md` |
 | How do I call fastgate from a project's own gate script or CI? | `references/09_wiring.md` |

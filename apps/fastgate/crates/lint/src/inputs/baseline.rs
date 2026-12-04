@@ -16,12 +16,37 @@ pub(crate) fn candidates(
     }
     let discovery = unit.tool.discovery();
     let mut files = BTreeSet::new();
-    let mut pending = match discovery {
+    let pending = match discovery {
         Discovery::Lists(_) => listing_inputs(unit, root, paths, &mut files)?,
         Discovery::ProjectFile => vec![root.to_path_buf()],
         Discovery::Walks => directory_operands(unit, root, paths)?,
         Discovery::GivenFiles => Vec::new(),
     };
+    walk(discovery, root, pending, &mut files, |path| {
+        paths.includes(unit, path)
+    })?;
+    Ok(files)
+}
+
+pub(crate) fn typescript_candidates(root: &Path) -> Result<BTreeSet<String>, String> {
+    let mut files = BTreeSet::new();
+    walk(
+        Discovery::ProjectFile,
+        root,
+        vec![root.to_path_buf()],
+        &mut files,
+        |_| true,
+    )?;
+    Ok(files)
+}
+
+fn walk(
+    discovery: Discovery,
+    root: &Path,
+    mut pending: Vec<PathBuf>,
+    files: &mut BTreeSet<String>,
+    includes: impl Fn(&str) -> bool,
+) -> Result<(), String> {
     let mut visited = BTreeSet::new();
     while let Some(dir) = pending.pop() {
         if !visited.insert(dir.clone()) {
@@ -55,13 +80,13 @@ pub(crate) fn candidates(
                     .filter(|relative| relative.to_str().is_some())
                     .ok_or("could not represent a native input candidate")?;
                 let relative = crate::finding::slashed(relative);
-                if paths.includes(unit, &relative) {
+                if includes(&relative) {
                     files.insert(relative);
                 }
             }
         }
     }
-    Ok(files)
+    Ok(())
 }
 
 fn listing_inputs(

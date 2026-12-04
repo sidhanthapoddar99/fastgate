@@ -45,18 +45,30 @@ impl Resources {
         })
     }
 
-    pub(super) fn writer<'s>(&'s self, scope: &Scope<'s>, active: bool) -> Writer<'s> {
+    pub(super) fn writer<'s>(&'s self, scope: &Scope<'s>, active: bool, dated: bool) -> Writer<'s> {
+        let (writer, run) = if scope.lease.is_speculative() {
+            (
+                fastgate_reuse::Writer::speculative(&self.store, &self.checkout),
+                fastgate_status::insights::speculation::origin(scope.lease.run()),
+            )
+        } else {
+            (
+                fastgate_reuse::Writer::new(&self.store, &self.checkout),
+                scope.lease.run().to_string(),
+            )
+        };
         Writer {
             resources: self,
             active,
+            dated,
             loaded: scope.loaded,
             home: scope.home,
             project: scope.project,
             changed: scope.pick.paths.iter().map(PathBuf::from).collect(),
             tracked: scope.pick.tracked.iter().map(PathBuf::from).collect(),
             config: scope.pick.configuration.iter().map(PathBuf::from).collect(),
-            writer: fastgate_reuse::Writer::new(&self.store, &self.checkout),
-            run: scope.lease.run().to_string(),
+            writer,
+            run,
             memo: Memo::new(),
             staged: Vec::new(),
         }
@@ -66,6 +78,7 @@ impl Resources {
 pub(super) struct Writer<'s> {
     resources: &'s Resources,
     active: bool,
+    dated: bool,
     loaded: &'s fastgate_config::Loaded,
     home: &'s Home,
     project: &'s ProjectId,
@@ -119,7 +132,7 @@ impl<'s> Writer<'s> {
         let cargo = self.roots_for(job).ok();
         let roots = cargo.as_ref().unwrap_or(base);
         let recipe = tree::weak(store, self.loaded, job, ctx)?;
-        let facts = tree::facts(job.unit.tool, checkout).map_err(|why| why.to_string())?;
+        let facts = recipe.facts(checkout).map_err(|why| why.to_string())?;
         let validation_started = Instant::now();
         let (prediction, sampled) = match sample {
             Some(sample)
@@ -136,28 +149,46 @@ impl<'s> Writer<'s> {
                 Prediction::Miss("the active native lookup missed".into()),
                 false,
             ),
-            None => (
-                predict(store, checkout, roots, recipe.weak, &facts, ctx.threads),
-                false,
-            ),
+            None => {
+                let lookup = record::cargo_lookup_roots(
+                    base,
+                    self.home,
+                    self.project,
+                    job.unit,
+                    recipe.portable_cargo,
+                );
+                let prediction = match lookup {
+                    Ok((roots, cargo)) => predict(
+                        store,
+                        checkout,
+                        &roots,
+                        recipe.weak,
+                        &facts,
+                        ctx.threads,
+                        cargo.as_ref(),
+                    ),
+                    Err(why) => Prediction::Unavailable(why.to_string()),
+                };
+                (prediction, false)
+            }
         };
         let validate = validation_started.elapsed();
         let launch = [&self.config[..], &recipe.launch].concat();
-        let attempt = self
-            .writer
-            .begin(
-                &recipe.weak,
-                roots,
-                Enrolment {
-                    changed: &self.changed,
-                    tracked: &self.tracked,
-                    launch: &launch,
-                    ..Enrolment::default()
-                },
-                &mut self.memo,
-                &NoLease,
-            )
-            .map_err(|why| why.cause);
+        let inputs = Enrolment {
+            changed: &self.changed,
+            tracked: &self.tracked,
+            launch: &launch,
+            ..Enrolment::default()
+        };
+        // Samples share this memo through settlement. An entire sampled batch hashes its inputs.
+        let attempt = if self.dated {
+            self.writer
+                .begin_dated(&recipe.weak, roots, inputs, &mut self.memo)
+        } else {
+            self.writer
+                .begin(&recipe.weak, roots, inputs, &mut self.memo, &NoLease)
+        }
+        .map_err(|why| why.cause);
         Ok(Begun {
             recipe,
             attempt,
@@ -193,12 +224,17 @@ impl<'s> Writer<'s> {
         cache: &mut cache::Cache<'_>,
         redactor: &Redactor,
         active: bool,
+        lease: &fastgate_queue::Lease,
     ) {
-        settle::finish(self, refusal, cache, redactor, active);
+        settle::finish(self, refusal, cache, redactor, active, lease);
     }
 }
 
 impl Begun<'_> {
+    pub(super) fn portable_cargo(&self) -> bool {
+        self.recipe.portable_cargo
+    }
+
     pub(super) fn verify_launches(&self, logs: &UnitRecord) -> Result<(), String> {
         self.recipe.verify_launches(logs)
     }
@@ -211,11 +247,15 @@ fn predict(
     weak: fastgate_tree::Digest,
     facts: &Facts,
     workers: usize,
+    cargo: Option<&record::CargoCut>,
 ) -> Prediction {
     let units = [fastgate_reuse::Unit { weak, facts }];
     match fastgate_reuse::validate_batch(store, checkout, roots, &units, workers) {
         Ok(batch) => match batch.units.into_iter().next() {
-            Some(Lookup::Hit(hit)) => Prediction::Hit(hit),
+            Some(Lookup::Hit(hit)) => match cargo.map(record::CargoCut::recheck).transpose() {
+                Ok(_) => Prediction::Hit(hit),
+                Err(why) => Prediction::Unavailable(why.to_string()),
+            },
             Some(Lookup::Miss(why)) => Prediction::Miss(why.to_string()),
             None => Prediction::Unavailable("the shadow lookup returned no result".into()),
         },

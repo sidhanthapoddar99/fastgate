@@ -55,7 +55,7 @@ impl Store {
         if !self.segment_fits(1)? {
             return Ok(None);
         }
-        self.publish_entries(&batch.entries(self.signer())?, step)
+        self.publish_entries(&batch.entries(self.signer(), self.generation())?, step)
     }
 
     fn publish_entries(
@@ -78,6 +78,9 @@ impl Store {
         };
         let name = file::publish_new_if(folder, name, fill, admit, step)
             .at(folder.path(), "published to")?;
+        if name.is_some() {
+            crate::cap::request_segment_maintenance();
+        }
         Ok(name.map(|name| Published {
             id,
             name,
@@ -104,6 +107,14 @@ impl Store {
                     "recipe {} has no active attempt",
                     pass.weak
                 )));
+            }
+        }
+        for event in batch.clean_events() {
+            if !attempts
+                .iter()
+                .any(|attempt| attempt.weak() == &event.weak && attempt.id() == event.attempt)
+            {
+                return Err(not_stored("a clean hedge has no matching active attempt"));
             }
         }
         Ok(())

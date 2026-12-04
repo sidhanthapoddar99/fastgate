@@ -40,7 +40,7 @@ mod segments;
 mod store;
 mod sweep;
 
-pub use cap::{MAX_SEGMENTS, PROJECT_CAP_BYTES};
+pub use cap::{MAX_SEGMENTS, PROJECT_CAP_BYTES, segment_maintenance_requested};
 pub use compact::{Maintained, Maintenance};
 pub use disk::file::Step;
 pub use key::{Domain, Signer, strong_key};

@@ -13,7 +13,7 @@ use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
 use fastgate_tree::{
     AccessAnswers, DirectoryIdentity, FileSystemKind, Label, LabelId, Lane, Listing, Root, Shape,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -105,6 +105,7 @@ pub struct Walked {
     made: Vec<PathBuf>,
     checkout: PathBuf,
     checkout_bound: bool,
+    cargo_mounts: BTreeSet<Label>,
     uncredited_scratch: Vec<PathBuf>,
     generated: BTreeMap<PathBuf, Stamp>,
     walk_entry: Moment,
@@ -114,6 +115,25 @@ pub struct Walked {
 impl Walked {
     pub fn shape(&self) -> &Shape {
         &self.shape
+    }
+
+    /// A proved, freshly created Cargo namespace whose questions name no retained artifacts.
+    pub fn cold_cargo_root(&self) -> bool {
+        !self.cargo_mounts.is_empty()
+            && !self
+                .shape
+                .roots()
+                .iter()
+                .any(|root| matches!(root, Root::Artifact(_)))
+    }
+
+    /// Keeps the credited pass in the checkout that observed it.
+    pub fn require_checkout(&mut self) {
+        self.checkout_bound = true;
+    }
+
+    pub(crate) fn is_cold_cargo_mount(&self, label: &Label) -> bool {
+        self.cargo_mounts.contains(label)
     }
 
     /// The one stable producer's remaining outputs, for a fresh retirement check only.

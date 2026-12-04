@@ -10,7 +10,7 @@ mod verify;
 pub use cut::{CheckedCut, RebuildAnswer, RebuildSnapshot, validate_cut, validate_rust_cut};
 pub(crate) use cut::{CutKind, validate_own_cut};
 
-use crate::seal::SealState;
+use crate::{checkout_digest, seal::SealState};
 use fastgate_passes::{Checkout, MarkCut, Store};
 use fastgate_tree::{Coverage, Digest, Facts, Lane, PassRecord};
 use fastgate_walk::Roots;
@@ -34,11 +34,33 @@ pub enum Lookup {
 pub struct Hit {
     pub record: PassRecord,
     pub coverage: Coverage,
+    /// The producer authenticated by the pass record, relative to the checkout being validated.
+    pub producer_checkout: ProducerCheckout,
+    pub needs_cross_hedge: bool,
+    pub generation: u64,
     /// The lane the record and this validation can jointly support.
     pub lane: Lane,
     pub validate_time: Duration,
     /// Nodes folded after restoring any matching seal.
     pub rehashed_nodes: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProducerCheckout {
+    Same,
+    Other,
+    /// The pass predates producer provenance.
+    Unknown,
+}
+
+impl ProducerCheckout {
+    fn classify(producer: Option<Digest>, current: Digest) -> Self {
+        match producer {
+            Some(producer) if producer == current => Self::Same,
+            Some(_) => Self::Other,
+            None => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -133,6 +155,7 @@ fn validate(
         seal: &seal,
         plan: &plan,
         inputs: &inputs,
+        checkout_digest: checkout_digest(checkout),
     };
     let pending = validation.lookup(units)?;
     timing.lookups = lookup_start.elapsed();

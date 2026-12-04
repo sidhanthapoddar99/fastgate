@@ -35,7 +35,7 @@ pub struct TargetJob {
     #[serde(default)]
     pub record_tree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tree_sample: Option<[u8; 32]>,
+    pub tree_sample: Option<crate::commands::worktree_cache::Sampled>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<crate::commands::run::per_file::Assignment>,
     #[serde(default)]

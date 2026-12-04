@@ -136,6 +136,29 @@ impl Scan {
 }
 
 impl Store {
+    /// The locked or still populated registrations that can be retired as speculative work.
+    /// Ordinary launch, output and hold records confer no authority to retire a process here.
+    pub(crate) fn speculative_entries(&self) -> fastgate_diag::Result<(Vec<Ticket>, Vec<Ticket>)> {
+        self.check_pinned()?;
+        let mut scan = Scan::default();
+        let waiting = self.entries::<Ticket>("tickets", &mut scan)?;
+        let granted = self.entries::<Lease>("leases", &mut scan)?;
+        scan.require_complete()?;
+        let speculative = |ticket: &Ticket| ticket.who.class == crate::model::Class::Speculative;
+        Ok((
+            waiting
+                .into_iter()
+                .map(|(_, ticket, _)| ticket)
+                .filter(speculative)
+                .collect(),
+            granted
+                .into_iter()
+                .map(|(_, lease, _)| lease.ticket)
+                .filter(speculative)
+                .collect(),
+        ))
+    }
+
     /// Whether the lease at `path` is alive: its lock is held, or its run's slice holds a process.
     pub fn lease_liveness(&self, path: &Path) -> Liveness {
         match liveness(path) {

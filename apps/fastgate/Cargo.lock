@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "fastgate"
-version = "0.1.159"
+version = "0.1.167"
 dependencies = [
  "clap",
  "fastgate-answer",
@@ -1001,6 +1001,7 @@ dependencies = [
  "fastgate-process",
  "fastgate-queue",
  "fastgate-timings",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

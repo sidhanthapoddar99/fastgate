@@ -2,7 +2,7 @@
 
 use super::{Validation, producer::Common};
 use crate::batch::plan::Plan;
-use crate::{CutUnit, checkout_facts};
+use crate::{CutUnit, checkout_digest, checkout_facts};
 use fastgate_cut::{CaseSet, Expiry, Marks};
 use fastgate_diag::Result;
 use fastgate_passes::{Checkout, Found, MarkCut, Segments, Store};
@@ -91,10 +91,10 @@ impl Validation<'_, '_, '_> {
         let Some(keys) = keys_for(self.store, self.checkout, class.weak, facts, &mut fold) else {
             return Ok(None);
         };
-        if !keys
-            .iter()
-            .any(|&(root, key)| root == saved && key == class.key)
-        {
+        // A Rust column carries its own case hedge. Its passes must come from this checkout.
+        let rust = self.questions.producer.is_some();
+        let bound = (saved, class.key);
+        if (rust && keys[1] != bound) || !keys.contains(&bound) {
             return Ok(None);
         }
         let Found::Pass(hit) = segments.pass(&class.key)? else {
@@ -107,6 +107,7 @@ impl Validation<'_, '_, '_> {
             || record.shape != class.shape
             || record.answers != saved
             || record.lane.projection() != Projection::Portable
+            || (rust && record.producer_checkout != Some(checkout_digest(self.checkout)))
         {
             return Ok(None);
         }

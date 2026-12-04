@@ -1,6 +1,6 @@
 //! Where each asked path belongs: a tool, a lane's artifacts, the checkout, a directory above it,
-//! the home or the host. A label names its root and the path below it, so no label names a
-//! worktree, and equal answers give equal keys in any checkout.
+//! the home, the host or the run's private scratch. A label names its root and the path below it.
+//! Equal answers give equal keys in any checkout.
 //!
 //! A path belongs to the root whose directory is the deepest one it lies under. The directories
 //! above the checkout are `up` roots, counted in steps, from the checkout's parent up to, but not
@@ -33,7 +33,7 @@ pub struct Roots {
     home: Option<PathBuf>,
     named: Vec<(Root, PathBuf)>,
     /// Every root with its directory, deepest first, ties in the order tool, artifact, checkout,
-    /// up, home, host.
+    /// up, home, host, scratch.
     bases: Vec<(Root, PathBuf)>,
 }
 
@@ -66,6 +66,11 @@ impl Roots {
     /// The directory where a build lane keeps its outputs, the tool's declared scratch.
     pub fn with_artifacts(self, lane: &str, path: &Path) -> Result<Self, Refusal> {
         self.with_named(Root::artifact(lane)?, path)
+    }
+
+    /// A private scratch directory whose ownership and lifetime the runner verifies.
+    pub fn with_scratch(self, path: &Path) -> Result<Self, Refusal> {
+        self.with_named(Root::Scratch, path)
     }
 
     fn with_named(mut self, root: Root, path: &Path) -> Result<Self, Refusal> {
@@ -164,6 +169,7 @@ fn rank(root: &Root) -> u8 {
         Root::Up(_) => 3,
         Root::Home => 4,
         Root::Host => 5,
+        Root::Scratch => 6,
     }
 }
 
@@ -174,4 +180,36 @@ fn canonical(path: &Path) -> Result<(), Refusal> {
         path: path.to_owned(),
         why: why.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn scratch_is_a_named_root_beneath_the_home() {
+        let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime");
+        fs::create_dir_all(&runtime).unwrap();
+        let fixture = tempfile::tempdir_in(runtime).unwrap();
+        let home = fixture.path().join("home");
+        let checkout = home.join("checkout");
+        let scratch = home.join("scratch");
+        for directory in [&checkout, &scratch] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        let roots = Roots::new(&checkout).unwrap().with_home(&home).unwrap();
+        let alias = home.join("alias");
+        symlink(&scratch, &alias).unwrap();
+        assert!(roots.clone().with_scratch(&alias).is_err());
+        assert!(roots.clone().with_scratch(&home).is_err());
+        let roots = roots.with_scratch(&scratch).unwrap();
+        assert_eq!(roots.place(&Root::Scratch), Some(scratch.as_path()));
+        let label = roots.label(&scratch.join("answer")).unwrap();
+        assert_eq!(label, Label::new(Root::Scratch, b"answer").unwrap());
+        assert!(matches!(
+            roots.with_scratch(&checkout),
+            Err(Refusal::DuplicateRoot { class }) if class == "scratch"
+        ));
+    }
 }

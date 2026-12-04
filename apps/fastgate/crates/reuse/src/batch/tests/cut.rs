@@ -14,6 +14,35 @@ fn a_common_producer_refusal_blocks_the_case_column() {
 }
 
 #[test]
+fn a_portable_producer_cannot_establish_the_checkout_local_rust_inventory() {
+    let rust = RustColumn::new(None);
+    let current = rust.validate(rust.expiry()).unwrap();
+    let mut draft = current.target().unwrap().draft().unwrap();
+    let portable = rust
+        .fixture
+        .publish_shape("portable producer", true, &rust.fixture.shape);
+    draft.common = all_labels(&portable, &rust.fixture.shape);
+    write(
+        &rust.fixture.store,
+        &rust.fixture.checkout,
+        [],
+        BTreeMap::from([(rust.target, draft)]),
+    )
+    .unwrap();
+    let result = validate_rust_cut(
+        &rust.fixture.store,
+        &rust.fixture.checkout,
+        &rust.fixture.roots,
+        rust.target,
+        expiry(&portable, &rust.case),
+        1,
+        |unit| (unit == class(&portable) || unit == class(&rust.case)).then(Facts::new),
+    )
+    .unwrap();
+    assert!(result.is_none());
+}
+
+#[test]
 fn a_common_producer_requires_its_complete_postings_and_a_fresh_settled_pass() {
     let rust = RustColumn::new(None);
     let mut expired = rust.expiry();
@@ -308,8 +337,8 @@ impl RustColumn {
             "fixture-input"
         };
         let runtime = inputs(fixture.checkout.path(), [runtime_input.to_owned()]);
-        let producer = fixture.publish_shape("producer", true, &fixture.shape);
-        let case_pass = fixture.publish_shape("case", true, &runtime);
+        let producer = fixture.publish_local_shape("producer", &fixture.shape);
+        let case_pass = fixture.publish_local_shape("case", &runtime);
         let target = weak("rust target");
         let mut labels = all_labels(&producer, &fixture.shape);
         if let Some(limit) = common_limit {

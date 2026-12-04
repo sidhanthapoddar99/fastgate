@@ -19,7 +19,7 @@ pub use lease::{Lease, LeaseProof, NoLease};
 
 use crate::probe::Probe;
 use crate::root::check_label;
-use crate::{Kind, Moment, Refused, Root, Stamp};
+use crate::{Coarse, Kind, Memo, Moment, Refused, Root, Stamp};
 use rustix::fd::AsFd;
 use rustix::fs::{OFlags, fgetxattr_query};
 use rustix::io::Errno;
@@ -89,6 +89,28 @@ impl Root {
     /// capabilities refuse it, because the run then had rights its answer cannot show.
     pub fn read_exec(&self, label: &Path, lease: &dyn Lease) -> Result<GuardedRead, Refused> {
         guarded(self, label, Want::Exec, lease, &Probe::LIVE)
+    }
+
+    /// Uses a dated digest after verifying the live file under a qualified root.
+    pub fn read_from_memo(
+        &self,
+        label: &Path,
+        stamp: Stamp,
+        executable: bool,
+        memo: &Memo,
+    ) -> Option<GuardedRead> {
+        let saved = memo.get(&stamp)?;
+        if self.file_system().operational_reason().is_some() || !stamp.settled(Coarse::now()) {
+            return None;
+        }
+        self.inspect(label, stamp, executable, |_| ()).ok()?;
+        Some(GuardedRead {
+            stamp,
+            digest: *saved.digest(),
+            exec: executable.then_some(stamp.mode() & EXEC_BITS),
+            lease: saved.lease(),
+            made: saved.made(),
+        })
     }
 
     /// Reads a bounded file format through this root and checks that the handle still names

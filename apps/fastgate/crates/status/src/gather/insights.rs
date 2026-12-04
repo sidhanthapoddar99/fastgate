@@ -1,6 +1,10 @@
+use crate::insights::speculation;
 use crate::read::config::Read as Config;
-use crate::{InsightProject, Part, ProjectInsights, insights};
+use crate::{
+    CrossCheckoutCoverage, CrossCheckoutCredits, InsightProject, Part, ProjectInsights, insights,
+};
 use fastgate_home::ProjectId;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -43,22 +47,70 @@ fn read(home: &Path, config: Option<&Config>, at_ms: u64) -> Part<ProjectInsight
             };
         }
     };
+    let projects = display_projects(
+        projects,
+        speculation::read(home).unwrap_or_default(),
+        speculation::read_cross_checkout(home).unwrap_or_default(),
+    );
     if projects.is_empty() {
         return Part::None {
             why: "no project insights have been recorded yet".into(),
         };
     }
     Part::Read(ProjectInsights {
-        projects: projects
-            .into_iter()
-            .map(|(project, snapshot)| InsightProject {
-                project,
-                read_at_ms: snapshot.read_at_ms,
-                suggestions: snapshot.suggestions,
-            })
-            .collect(),
+        projects,
         read_at_ms: at_ms,
     })
+}
+
+fn display_projects(
+    snapshots: Vec<(String, insights::Snapshot)>,
+    mut pregate: speculation::Saved<speculation::Metrics>,
+    mut cross_checkout: speculation::Saved<u64>,
+) -> Vec<InsightProject> {
+    let mut rows: Vec<_> = snapshots
+        .into_iter()
+        .map(|(project, snapshot)| InsightProject {
+            pregate: pregate.projects.remove(&project),
+            cross_checkout: cross_checkout
+                .projects
+                .remove(&project)
+                .map(partial_credits),
+            project,
+            read_at_ms: snapshot.read_at_ms,
+            suggestions: snapshot.suggestions,
+        })
+        .collect();
+    let projects: BTreeSet<_> = pregate
+        .projects
+        .keys()
+        .chain(cross_checkout.projects.keys())
+        .cloned()
+        .collect();
+    rows.extend(projects.into_iter().map(|project| {
+        let speculation = pregate.projects.remove(&project);
+        let credits = cross_checkout
+            .projects
+            .remove(&project)
+            .map(partial_credits);
+        let pregate_time = speculation.map_or(0, |_| pregate.read_at_ms);
+        let cross_checkout_time = credits.map_or(0, |_| cross_checkout.read_at_ms);
+        InsightProject {
+            project,
+            read_at_ms: pregate_time.max(cross_checkout_time),
+            suggestions: Vec::new(),
+            pregate: speculation,
+            cross_checkout: credits,
+        }
+    }));
+    rows
+}
+
+fn partial_credits(hits: u64) -> CrossCheckoutCredits {
+    CrossCheckoutCredits {
+        hits,
+        coverage: CrossCheckoutCoverage::Partial,
+    }
 }
 
 fn with_preview(
@@ -102,5 +154,28 @@ mod tests {
         assert_eq!(first.why(), Some("first"));
         assert_eq!(kept, first);
         assert_eq!(refreshed.why(), Some("second"));
+    }
+
+    #[test]
+    fn stored_cross_checkout_credits_remain_partial_without_a_listener() {
+        let projects = display_projects(
+            vec![("first".into(), insights::Snapshot::default())],
+            speculation::Saved::default(),
+            speculation::Saved {
+                read_at_ms: 50,
+                projects: [("first".into(), 3), ("second".into(), 4)].into(),
+            },
+        );
+        let shown = serde_json::to_value(projects).unwrap();
+        assert_eq!(
+            shown[0]["cross_checkout"],
+            serde_json::json!({"hits": 3, "coverage": "partial"})
+        );
+        assert_eq!(
+            shown[1]["cross_checkout"],
+            serde_json::json!({"hits": 4, "coverage": "partial"})
+        );
+        assert_eq!(shown[1]["read_at_ms"], 50);
+        assert!(shown[1].get("pregate").is_none());
     }
 }

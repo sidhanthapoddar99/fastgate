@@ -193,7 +193,7 @@ impl Trace {
         exit: Option<i32>,
         deadline: Instant,
     ) -> (Result<QuestionLog, Unkeyable>, NarrowStart) {
-        if self.mode != Mode::Narrow {
+        if !self.mode.narrow() {
             return (Err(Unkeyable::IncompleteTrace), NarrowStart::Unproven);
         }
         let parsed = match self.finish(deadline) {
@@ -218,7 +218,7 @@ impl Trace {
         facts: &RecordedLaunchFacts,
         expected: [u8; 32],
     ) -> Result<QuestionLog, Unkeyable> {
-        if self.mode != Mode::Narrow {
+        if self.mode != Mode::CargoNarrow {
             return Err(Unkeyable::IncompleteTrace);
         }
         let parsed = self
@@ -262,7 +262,7 @@ impl Trace {
     /// The case helper must retain the PID that the case supervisor waits on.
     pub fn detached_prefix(&self) -> Vec<String> {
         let mut argv = self.prefix();
-        if self.mode == Mode::Narrow {
+        if self.mode.narrow() {
             argv.insert(2, "-D".into());
             // The case cgroup owns the payload. Its optional recorder may die
             // while the payload is still running.

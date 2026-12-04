@@ -184,6 +184,7 @@ fn record(
         started_ms: now,
         finished_ms: now,
         version: None,
+        producer_checkout: None,
     }
 }
 
