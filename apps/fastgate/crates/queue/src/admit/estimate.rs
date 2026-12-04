@@ -3,6 +3,7 @@
 
 use super::{Queue, Request};
 use crate::machine;
+use crate::model::Class;
 use crate::schedule;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 
@@ -74,11 +75,17 @@ impl Queue {
         if req.ask.memory <= maximum {
             return Ok(None);
         }
+        let alone = req.ask.alone || req.class != Class::Edit;
+        let admission = if alone {
+            "waits to run alone"
+        } else {
+            "may run beside other work"
+        };
         let mut warning = Diagnostic::warning(
             &code::ESTIMATE_ABOVE,
             format!(
                 "run {}: its default memory cap is {}, and its limits allow at most {}; \
-                 it asks for that and waits to run alone",
+                 it asks for that and {admission}",
                 req.run,
                 crate::bytes(req.ask.memory),
                 crate::bytes(maximum)
@@ -95,7 +102,7 @@ impl Queue {
             ));
         }
         req.ask.memory = maximum;
-        req.ask.alone = true;
+        req.ask.alone = alone;
         Ok(Some(warning))
     }
 }
@@ -105,7 +112,7 @@ mod tests {
     use super::super::Probe;
     use super::*;
     use crate::machine::Machine;
-    use crate::model::{Ask, Cap, Class, Limits, Priority, RunId};
+    use crate::model::{Ask, Cap, Limits, Priority, RunId};
     use crate::{Store, Wait};
 
     const GIB: u64 = 1 << 30;
@@ -187,6 +194,21 @@ mod tests {
         assert_eq!(req.ask.memory, 4 * GIB - (256 << 20));
         assert!(req.ask.alone);
         assert!(q.fit_default_memory(&mut req).expect("reads").is_none());
+    }
+
+    #[test]
+    fn fitting_edit_memory_preserves_the_requested_admission() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (queue, mut request) = fixture(dir.path(), 64 * GIB);
+        request.class = Class::Edit;
+        for alone in [false, true] {
+            let mut request = request.clone();
+            request.ask.alone = alone;
+            let warning = queue.fit_default_memory(&mut request).unwrap().unwrap();
+            assert_eq!(request.ask.memory, 4 * GIB - (256 << 20));
+            assert_eq!(request.ask.alone, alone, "{warning}");
+            assert_eq!(warning.cause.contains("waits to run alone"), alone);
+        }
     }
 
     #[test]

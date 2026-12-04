@@ -224,8 +224,9 @@ pub const ESTIMATE_ABOVE: Code = Code {
     exit: ExitClass::Failed,
     title: "the default memory cap exceeds what the run can be granted",
     explain: "The run's default hard cap is above fastgate's budget, the project's share, or a \
-cgroup limit. The cap is lowered to what those limits allow and the run waits until it can run \
-alone with it. Free memory under those limits can change how long it waits. This is a warning.",
+cgroup limit. The cap is lowered to what those limits allow. A suite waits to run alone at the \
+lower cap. An edit run keeps its requested sharing policy. Free memory under those limits can \
+change how long the run waits. This is a warning.",
     next: Some("fastgate queue"),
 };
 

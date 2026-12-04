@@ -629,6 +629,50 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_recovers_the_exact_unattached_lease_without_a_waiter() {
+        let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let dir = tempfile::tempdir_in(runtime).unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let (run, claim) = incomplete_submission(&store, 256);
+        let lease = store.lease_path(&run);
+        assert_eq!(store.lease_liveness(&lease), Liveness::Retiring);
+
+        let limits = crate::Limits::from_config(&Default::default()).unwrap();
+        let queue = crate::Queue::new(store.clone(), limits);
+        let cancelled = queue.cancel(&run).unwrap();
+        assert_eq!(cancelled.reached, crate::Reached::BeforeLaunch);
+        assert!(!claim.exists());
+        assert!(!lease.exists());
+        assert!(store.dir("retired").join(format!("{run}.json")).exists());
+    }
+
+    #[test]
+    fn cancellation_reports_the_retained_charge_when_cleanup_cannot_proceed() {
+        let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let dir = tempfile::tempdir_in(runtime).unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let (run, claim) = incomplete_submission(&store, 255);
+        let file = std::fs::File::create(store.root().join("pruned")).unwrap();
+        let _cleaner = fastgate_home::flock::FileLock::exclusive(file).unwrap();
+        let limits = crate::Limits::from_config(&Default::default()).unwrap();
+        let queue = crate::Queue::new(store.clone(), limits);
+
+        let fault = queue
+            .cancel(&run)
+            .expect_err("cleanup cannot prove retirement");
+        assert_eq!(fault.code.id, code::SIGNAL_FAILED.id);
+        assert!(fault.cause.contains("its lease remains charged"));
+        assert!(store.is_cancelled(&run));
+        assert!(claim.exists());
+        assert_eq!(
+            store.lease_liveness(&store.lease_path(&run)),
+            Liveness::Retiring
+        );
+    }
+
+    #[test]
     fn a_missing_slice_with_a_valid_length_keeps_its_submission_charged() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(&dir.path().join("queue")).unwrap();
