@@ -42,7 +42,9 @@ impl Activity {
         Self {
             home: home.clone(),
             project: project.clone(),
-            work: Work::Gate { segment_maintenance },
+            work: Work::Gate {
+                segment_maintenance,
+            },
         }
     }
 
@@ -60,7 +62,9 @@ impl Activity {
                 }
                 (false, false)
             }
-            Work::Gate { segment_maintenance } => (true, segment_maintenance),
+            Work::Gate {
+                segment_maintenance,
+            } => (true, segment_maintenance),
         };
         let root = home.root().to_owned();
         maintenance::prune_automatically(
@@ -69,13 +73,27 @@ impl Activity {
             move || load_policy(&root),
             |until, now| {
                 if segment_maintenance {
-                    maintain_tree(&home, &project, 0, Maintenance::SegmentPressure(until), until, now)?;
+                    maintain_tree(
+                        &home,
+                        &project,
+                        0,
+                        Maintenance::SegmentPressure(until),
+                        until,
+                        now,
+                    )?;
                 }
                 Ok(())
             },
             |bytes, until, now| {
                 if tree {
-                    maintain_tree(&home, &project, bytes, Maintenance::Automatic(until), until, now)?;
+                    maintain_tree(
+                        &home,
+                        &project,
+                        bytes,
+                        Maintenance::Automatic(until),
+                        until,
+                        now,
+                    )?;
                 }
                 Ok(())
             },

@@ -10,13 +10,14 @@ use access::Reader;
 pub(crate) use ancestors::Ancestors;
 pub use fifo::FifoProbe;
 pub(crate) use roots::{Roots, nearest_package};
+use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat,
 };
 use rustix::time::{ClockId, clock_getres, clock_gettime};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::ffi::OsStr;
+use std::collections::{BTreeSet, HashSet};
+use std::ffi::{CStr, OsStr};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
@@ -54,6 +55,7 @@ impl Window {
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
             window: self,
+            cargo_scratch: &roots.cargo_scratch,
             visited: Mutex::new(HashSet::new()),
             fifo: AtomicBool::new(false),
         };
@@ -89,6 +91,7 @@ impl Window {
 
 struct Scanner<'a> {
     window: &'a Window,
+    cargo_scratch: &'a BTreeSet<PathBuf>,
     visited: Mutex<HashSet<(u64, u64)>>,
     fifo: AtomicBool,
 }
@@ -107,16 +110,7 @@ impl Scanner<'_> {
         if !may_list || !path.is_absolute() {
             return Err(invalid());
         }
-        let fd = at(
-            path,
-            openat2(
-                CWD,
-                path,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-                Mode::empty(),
-                ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-            ),
-        )?;
+        let fd = at(path, open_directory(CWD, path))?;
         let meta = at(path, fstat(&fd))?;
         at(path, self.window.check(&meta))?;
         if !self
@@ -140,7 +134,11 @@ impl Scanner<'_> {
             let meta = at(&child, statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW))?;
             at(&child, self.window.check(&meta))?;
             match FileType::from_raw_mode(meta.st_mode) {
-                FileType::Directory => todo.push(child),
+                FileType::Directory => {
+                    if !self.closed_cargo_scratch(&child, &fd, name, &meta)? {
+                        todo.push(child);
+                    }
+                }
                 FileType::Symlink => self.link(&child, todo)?,
                 FileType::RegularFile => {}
                 FileType::Fifo => self.fifo.store(true, Ordering::Relaxed),
@@ -148,6 +146,31 @@ impl Scanner<'_> {
             }
         }
         at(path, self.window.check(&at(path, fstat(&fd))?))
+    }
+
+    fn closed_cargo_scratch(
+        &self,
+        path: &Path,
+        parent: &OwnedFd,
+        name: &CStr,
+        before: &Stat,
+    ) -> io::Result<bool> {
+        // A stale test fixture can leave a fully inaccessible directory in ignored Cargo
+        // scratch. Explicit roots and symlink targets still go through the ordinary scanner.
+        if before.st_mode & 0o777 != 0
+            || !self.cargo_scratch.iter().any(|root| path.starts_with(root))
+            || !matches!(open_directory(parent, name), Err(rustix::io::Errno::ACCESS))
+        {
+            return Ok(false);
+        }
+        let after = at(path, statat(parent, name, AtFlags::SYMLINK_NOFOLLOW))?;
+        at(path, self.window.check(&after))?;
+        if (before.st_dev, before.st_ino, before.st_mode)
+            != (after.st_dev, after.st_ino, after.st_mode)
+        {
+            return Err(changed("a Cargo scratch directory changed during the scan"));
+        }
+        Ok(true)
     }
 
     fn link(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -205,6 +228,16 @@ impl Scanner<'_> {
     }
 }
 
+fn open_directory(parent: impl AsFd, path: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
+    openat2(
+        parent,
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+}
+
 impl Window {
     fn check(&self, meta: &Stat) -> io::Result<()> {
         unchanged(meta, self.not_before)?;
@@ -237,57 +270,4 @@ fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stable_dangling_link_supplies_no_input_but_a_missing_root_is_an_error() {
-        let project = tempfile::tempdir().unwrap();
-        let link = project.path().join("linked");
-        std::os::unix::fs::symlink("missing", &link).unwrap();
-        let mut roots = Roots::default();
-        roots.tree(project.path().to_owned());
-        let window = Window {
-            not_before: (i64::MAX, 0),
-            threads: 2,
-            reader: Reader::current().unwrap(),
-        };
-        window.verify(&roots).unwrap();
-        roots.tree(link);
-        assert!(window.verify(&roots).is_err());
-    }
-
-    #[test]
-    fn a_temporary_creation_beside_a_dangling_link_changes_its_scanned_namespace() {
-        let project = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = outside.path().join("missing");
-        std::os::unix::fs::symlink(&target, project.path().join("linked")).unwrap();
-        // The rest of the fixture must be older than the change being detected.
-        let clock = ClockId::RealtimeCoarse;
-        let old = clock_gettime(clock);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let threshold = loop {
-            let now = clock_gettime(clock);
-            if (now.tv_sec, now.tv_nsec) > (old.tv_sec, old.tv_nsec) {
-                break (now.tv_sec, now.tv_nsec);
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the kernel clock stalled"
-            );
-            std::thread::yield_now();
-        };
-        std::fs::write(&target, "").unwrap();
-        std::fs::remove_file(&target).unwrap();
-        let mut roots = Roots::default();
-        roots.tree(project.path().to_owned());
-        roots.tree(outside.path().to_owned());
-        let window = Window {
-            not_before: threshold,
-            threads: 2,
-            reader: Reader::current().unwrap(),
-        };
-        assert!(window.verify(&roots).is_err());
-    }
-}
+mod tests;

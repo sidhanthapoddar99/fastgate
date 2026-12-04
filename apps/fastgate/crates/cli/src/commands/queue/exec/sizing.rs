@@ -55,7 +55,9 @@ impl Mode {
         if Path::new(bash).file_name() == Some(OsStr::new("bash"))
             && Path::new(entry).ends_with("scripts/gate/queue-enter.sh")
             && Path::new(session).file_name() == Some(OsStr::new(run.as_str()))
-            && Path::new(session).parent().is_some_and(|parent| parent.ends_with("pending"))
+            && Path::new(session)
+                .parent()
+                .is_some_and(|parent| parent.ends_with("pending"))
         {
             Self::Ceiling
         } else {
@@ -85,10 +87,17 @@ pub(super) struct Sizing {
 }
 
 impl Sizing {
-    pub(super) fn load(queue: &Queue, req: &mut Request, key: &str, mode: Mode) -> Result<Self, Failure> {
+    pub(super) fn load(
+        queue: &Queue,
+        req: &mut Request,
+        key: &str,
+        mode: Mode,
+    ) -> Result<Self, Failure> {
         if key.is_empty()
             || key.len() > 64
-            || !key.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
         {
             return Err(Diagnostic::error(
                 &fastgate_diag::codes::cli::USAGE,
@@ -108,7 +117,9 @@ impl Sizing {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let target = format!("exec:{key}:{hash}");
-        let history = queue.store.workload_history(&req.project, &target, req.class)?;
+        let history = queue
+            .store
+            .workload_history(&req.project, &target, req.class)?;
         let estimate = if mode.at_ceiling() {
             None
         } else if mode.rebuild() {
@@ -134,7 +145,12 @@ impl Sizing {
         (self.reduced && finished.hard_memory_limit).then_some(self.declared)
     }
 
-    pub(super) fn finish(&self, lease: &Lease, finished: &Finished, interrupted: bool) -> Vec<Diagnostic> {
+    pub(super) fn finish(
+        &self,
+        lease: &Lease,
+        finished: &Finished,
+        interrupted: bool,
+    ) -> Vec<Diagnostic> {
         let updated = if interrupted {
             Ok(())
         } else if self.reduced && should_reset(finished) {
@@ -150,7 +166,8 @@ impl Sizing {
     }
 
     fn record(&self, lease: &Lease, finished: &Finished) -> fastgate_diag::Result<()> {
-        if (self.mode.rebuild() || self.mode.at_ceiling()) && finished.kernel_memory_peak.is_none() {
+        if (self.mode.rebuild() || self.mode.at_ceiling()) && finished.kernel_memory_peak.is_none()
+        {
             return Ok(());
         }
         let Some(sample) = MeasuredRun::exited(finished) else {
@@ -167,9 +184,10 @@ impl Sizing {
 }
 
 fn should_reset(finished: &Finished) -> bool {
-    finished.hard_memory_limit || match finished.ended {
-        Ended::Retired(_) => true,
-        Ended::Exited(status) => status.code() == Some(3) || finished.cap_at_peak.is_some(),
-        _ => false,
-    }
+    finished.hard_memory_limit
+        || match finished.ended {
+            Ended::Retired(_) => true,
+            Ended::Exited(status) => status.code() == Some(3) || finished.cap_at_peak.is_some(),
+            _ => false,
+        }
 }

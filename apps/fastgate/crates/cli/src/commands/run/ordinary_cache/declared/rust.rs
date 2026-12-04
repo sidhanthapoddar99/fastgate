@@ -109,7 +109,11 @@ impl RustInputs {
             fastgate_process::process::capture::ByteBudget::new(8192),
         )
         .map_err(|_| why())?;
-        let lib = Path::new(std::str::from_utf8(&output.stdout).map_err(|_| why())?.trim());
+        let lib = Path::new(
+            std::str::from_utf8(&output.stdout)
+                .map_err(|_| why())?
+                .trim(),
+        );
         if output.leaked || !output.status.success() || !lib.is_absolute() || forbidden(lib) {
             return Err(why());
         }
@@ -246,7 +250,9 @@ fn validate_config(path: &Path) -> Result<Option<(toml::Value, linker::Binding)>
         .read_to_string(&mut data)
         .map_err(|_| refusal("a Cargo settings file could not be read"))?;
     if data.len() as u64 > MAX_CONFIG {
-        return Err(refusal("a Cargo settings file exceeds the input check limit"));
+        return Err(refusal(
+            "a Cargo settings file exceeds the input check limit",
+        ));
     }
     binding.verify()?;
     let parsed: toml::Value =
@@ -296,7 +302,11 @@ mod tests {
 
     #[test]
     fn rustflags_cannot_supply_an_untracked_linker() {
-        for value in ["--codegen=linker=custom", "--codegen linker=custom", "@flags"] {
+        for value in [
+            "--codegen=linker=custom",
+            "--codegen linker=custom",
+            "@flags",
+        ] {
             let options = [(OsString::from("RUSTFLAGS"), OsString::from(value))];
             let settings = linker::Settings::new(Path::new("/"), &options).unwrap();
             assert!(settings.validate().is_err(), "{value}");

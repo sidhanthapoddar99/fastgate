@@ -52,13 +52,17 @@ fn ensure_tag(dir: &OwnedFd, path: &Path) -> io::Result<()> {
         }
         result => result.map(|_| ()),
     }?;
-    if files::cache_tag(dir, path)? != RETAINED_TAG {
+    if !retained_tag(dir, path)? {
         return Err(io::Error::other("no retained Cargo build signature"));
     }
     if identity(&fs::fstat(dir)?) != identity(&fs::fstat(files::root(path)?)?) {
         return Err(rustix::io::Errno::STALE.into());
     }
     Ok(())
+}
+
+fn retained_tag(dir: &OwnedFd, path: &Path) -> io::Result<bool> {
+    Ok(files::cache_tag(dir, path)? == RETAINED_TAG)
 }
 
 fn retained_name(name: &OsStr) -> bool {
@@ -72,12 +76,27 @@ pub(super) fn retained_path(path: &Path) -> bool {
         && path.parent().and_then(Path::file_name) == Some(OsStr::new("target"))
 }
 
+/// Find test scratch under the checkout's existing retained Cargo build roots without writing.
+pub fn retained_cargo_scratch(checkout: &Path) -> io::Result<Vec<PathBuf>> {
+    let root = files::root(checkout)?;
+    let target = files::open_dir(&root, OsStr::new("target"))?;
+    Ok(files::directories(&target)?
+        .into_iter()
+        .filter(|name| retained_name(name))
+        .filter_map(|name| {
+            let path = checkout.join("target").join(&name);
+            let build = files::open_dir(&target, &name).ok()?;
+            retained_tag(&build, &path).ok()?.then(|| path.join("tmp"))
+        })
+        .collect())
+}
+
 pub(super) fn retained_profile(profile: &OwnedFd, path: &Path) -> io::Result<bool> {
     let Some(build) = path.ancestors().skip(1).take(2).find(|p| retained_path(p)) else {
         return Ok(false);
     };
     let root = files::root(build)?;
-    if files::cache_tag(&root, build)? != RETAINED_TAG {
+    if !retained_tag(&root, build)? {
         return Ok(false);
     }
     let relative = path.strip_prefix(build).map_err(io::Error::other)?;

@@ -8,45 +8,66 @@
 
 use crate::frame::spec::Spec;
 
-macro_rules! commands {
-    ($($name:ident),* $(,)?) => {
-        $(pub mod $name;)*
-        /// Every registered command, in registration order.
-        pub const ALL: &[&Spec] = &[$(&$name::SPEC),*];
-    };
-}
-
-commands! {
-    plan,
-    run,
-    gate,
-    times,
-    status,
-    last,
-    tui,
-    why,
-    help,
-    explain,
-    schema,
-    check,
-    audit,
-    lint,
-    typecheck,
-    lint_tests,
-    init,
-    config,
-    doctor,
-    builds,
-    home,
-    cache,
-    db,
-    wrap_db,
-    queue,
-    land,
-    pregate,
-}
-
+// Rustfmt follows module declarations without expanding the macros that produce them.
+pub mod audit;
+pub mod builds;
+pub mod cache;
+pub mod check;
+pub mod config;
+pub mod db;
+pub mod doctor;
+pub mod explain;
+pub mod gate;
+pub mod help;
+pub mod home;
+pub mod init;
 pub(crate) mod insights;
+pub mod land;
+pub mod last;
+pub mod lint;
+pub mod lint_tests;
 pub(crate) mod load_args;
 mod native_check;
+pub mod plan;
+pub mod pregate;
+pub mod queue;
+pub mod run;
+pub mod schema;
+pub mod status;
+pub mod times;
+pub mod tui;
+pub mod typecheck;
+pub mod why;
 pub(crate) mod worktree_cache;
+pub mod wrap_db;
+
+/// Every registered command, in registration order.
+pub const ALL: &[&Spec] = &[
+    &plan::SPEC,
+    &run::SPEC,
+    &gate::SPEC,
+    &times::SPEC,
+    &status::SPEC,
+    &last::SPEC,
+    &tui::SPEC,
+    &why::SPEC,
+    &help::SPEC,
+    &explain::SPEC,
+    &schema::SPEC,
+    &check::SPEC,
+    &audit::SPEC,
+    &lint::SPEC,
+    &typecheck::SPEC,
+    &lint_tests::SPEC,
+    &init::SPEC,
+    &config::SPEC,
+    &doctor::SPEC,
+    &builds::SPEC,
+    &home::SPEC,
+    &cache::SPEC,
+    &db::SPEC,
+    &wrap_db::SPEC,
+    &queue::SPEC,
+    &land::SPEC,
+    &pregate::SPEC,
+];

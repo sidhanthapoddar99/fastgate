@@ -10,6 +10,8 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) struct Roots {
     pub(super) trees: BTreeSet<PathBuf>,
     pub(super) entries: BTreeSet<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) cargo_scratch: BTreeSet<PathBuf>,
     #[serde(skip)]
     pub(super) candidates: BTreeSet<PathBuf>,
     #[serde(skip)]
@@ -94,6 +96,7 @@ impl Roots {
     pub(crate) fn add(&mut self, other: Self) {
         self.trees.extend(other.trees);
         self.entries.extend(other.entries);
+        self.cargo_scratch.extend(other.cargo_scratch);
     }
 
     pub(crate) fn cache_paths(&self) -> (&BTreeSet<PathBuf>, impl Iterator<Item = &PathBuf>) {

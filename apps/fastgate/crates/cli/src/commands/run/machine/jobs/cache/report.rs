@@ -172,8 +172,16 @@ fn packet(work: &Work<'_>, plan: &TargetJob, outcome: Outcome) -> Result<LeafOut
         .write_all(printed.stdout.as_bytes())
         .map_err(output_fault)?;
     let run_id = fastgate_queue::RunId::new(work.run_id)?;
-    reports::Packet::read(packet, (&run_id, &plan.target), 0, Vec::new(), None, None, None)
-        .map(LeafOutcome::Report)
+    reports::Packet::read(
+        packet,
+        (&run_id, &plan.target),
+        0,
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .map(LeafOutcome::Report)
 }
 
 pub(super) fn junit(

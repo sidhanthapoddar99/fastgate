@@ -4,7 +4,7 @@ pub use super::recent::FifoProbe;
 use super::recent::{Ancestors, Roots, Window};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::Metadata;
 use std::io;
@@ -138,15 +138,22 @@ impl FileReceipts {
             .publication_has_fifo()
     }
 
-    pub fn start_scan(&self, root: &Path, threads: usize) -> io::Result<()> {
+    pub fn start_scan(
+        &self,
+        root: &Path,
+        threads: usize,
+        cargo_scratch: impl FnOnce() -> BTreeSet<PathBuf>,
+    ) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());
         let mut ancestors = Ancestors::default();
         ancestors.record(&roots)?;
+        let window = Window::start(threads)?;
+        roots.cargo_scratch = cargo_scratch();
         self.add(FileReceipt {
             roots,
             ancestors,
-            window: Some(Window::start(threads)?),
+            window: Some(window),
             ..FileReceipt::default()
         })
     }

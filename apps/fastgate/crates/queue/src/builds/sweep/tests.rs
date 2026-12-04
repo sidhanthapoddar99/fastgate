@@ -97,6 +97,10 @@ fn checkout_sweep_counts_each_retained_build_once_and_reclaims_its_idle_state() 
     fs::remove_file(profile.join(".cargo-lock")).unwrap();
     fs::remove_file(profile.join(".cargo-artifact-lock")).unwrap();
     let roots = [f.temp.path().to_path_buf()];
+    assert_eq!(
+        retained_cargo_scratch(&roots[0]).unwrap(),
+        [retained.join("tmp")]
+    );
     let preview = Options {
         all_incremental: true,
         ..Options::default()

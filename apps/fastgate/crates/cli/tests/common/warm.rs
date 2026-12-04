@@ -2,7 +2,7 @@
 
 use super::Sample;
 use fastgate_answer::{Coarse, Kind, Stamp};
-use rustix::fd::OwnedFd;
+use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{CWD, Dir, Mode, OFlags, ResolveFlags, openat, openat2};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
@@ -33,6 +33,17 @@ pub fn settle_inputs(sample: &Sample, extra: &[&Path]) {
         .unwrap_or_else(|error| panic!("open fixture root {}: {error}", root.display()));
         collect(node, root, &mut pending);
     }
+    settle_stamps(pending);
+}
+
+/// Wait for metadata on a fixture held by descriptor, even if its path has become inaccessible.
+pub fn settle_input(input: impl AsFd, path: &Path) {
+    let stamp = Stamp::of(input)
+        .unwrap_or_else(|error| panic!("stamp fixture input {}: {error}", path.display()));
+    settle_stamps(vec![(path.to_owned(), stamp)]);
+}
+
+fn settle_stamps(mut pending: Vec<(PathBuf, Stamp)>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let now = Coarse::now();

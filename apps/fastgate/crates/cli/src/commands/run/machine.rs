@@ -193,9 +193,12 @@ pub(super) struct Work<'a> {
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub result_reuse: bool,
-    pub tree_samples: Option<&'a std::collections::BTreeMap<
-        fastgate_tree::Digest, crate::commands::worktree_cache::Draw,
-    >>,
+    pub tree_samples: Option<
+        &'a std::collections::BTreeMap<
+            fastgate_tree::Digest,
+            crate::commands::worktree_cache::Draw,
+        >,
+    >,
     pub gate_samples: Option<&'a std::collections::BTreeSet<String>>,
     /// Whether a target that declares no inputs may be traced to key its pass. A trace changes how
     /// a program runs, and one that uses ptrace, as a leak checker or a debugger test does, then

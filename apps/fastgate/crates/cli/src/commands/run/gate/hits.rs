@@ -32,7 +32,8 @@ struct TimedNote<'a> {
 
 pub(in crate::commands) struct TestCredit {
     pub(in crate::commands) outcome: Outcome,
-    pub(in crate::commands) tree_recipes: BTreeMap<String, Vec<crate::commands::worktree_cache::Recipe>>,
+    pub(in crate::commands) tree_recipes:
+        BTreeMap<String, Vec<crate::commands::worktree_cache::Recipe>>,
     pub(in crate::commands) speculative_origins: Vec<String>,
 }
 

@@ -47,7 +47,9 @@ impl Settings {
         config: &toml::Value,
     ) -> Result<(), Unkeyable> {
         if let Some(env) = config.get("env").and_then(toml::Value::as_table) {
-            self.unverified_env |= env.keys().any(|name| name == "PATH" || loader_override(name));
+            self.unverified_env |= env
+                .keys()
+                .any(|name| name == "PATH" || loader_override(name));
         }
         self.unverified_flags |= config
             .get("build")
@@ -75,7 +77,10 @@ impl Settings {
             return Err(unreadable());
         }
         let program = if program.contains('/') {
-            base.join(program).into_os_string().into_string().map_err(|_| unreadable())?
+            base.join(program)
+                .into_os_string()
+                .into_string()
+                .map_err(|_| unreadable())?
         } else {
             program.to_owned()
         };
@@ -133,30 +138,40 @@ impl Settings {
 fn loader_override(name: &str) -> bool {
     matches!(
         name,
-        "BASH_ENV" | "ENV" | "LD_PRELOAD" | "LD_AUDIT" | "LD_LIBRARY_PATH"
-            | "GCC_EXEC_PREFIX" | "COMPILER_PATH" | "LIBRARY_PATH"
+        "BASH_ENV"
+            | "ENV"
+            | "LD_PRELOAD"
+            | "LD_AUDIT"
+            | "LD_LIBRARY_PATH"
+            | "GCC_EXEC_PREFIX"
+            | "COMPILER_PATH"
+            | "LIBRARY_PATH"
     ) || name.starts_with("BASH_FUNC_")
 }
 
 fn rustflags(name: &str) -> bool {
-    matches!(name, "RUSTFLAGS" | "CARGO_ENCODED_RUSTFLAGS" | "CARGO_BUILD_RUSTFLAGS")
-        || name.starts_with("CARGO_TARGET_") && name.ends_with("_RUSTFLAGS")
+    matches!(
+        name,
+        "RUSTFLAGS" | "CARGO_ENCODED_RUSTFLAGS" | "CARGO_BUILD_RUSTFLAGS"
+    ) || name.starts_with("CARGO_TARGET_") && name.ends_with("_RUSTFLAGS")
 }
 
 fn linker_flags(flags: &str) -> bool {
-    flags.split(|c: char| c.is_ascii_whitespace() || c == '\u{1f}').any(|field| {
-        let option = field
-            .strip_prefix("-C")
-            .or_else(|| field.strip_prefix("--codegen="))
-            .unwrap_or(field);
-        option.starts_with("linker=")
-            || option.starts_with("link-arg")
-            || option.starts_with("linker-flavor")
-            || option.starts_with("linker-features")
-            || option.starts_with("link-self-contained")
-            || field.starts_with("--sysroot")
-            || field.starts_with('@')
-    })
+    flags
+        .split(|c: char| c.is_ascii_whitespace() || c == '\u{1f}')
+        .any(|field| {
+            let option = field
+                .strip_prefix("-C")
+                .or_else(|| field.strip_prefix("--codegen="))
+                .unwrap_or(field);
+            option.starts_with("linker=")
+                || option.starts_with("link-arg")
+                || option.starts_with("linker-flavor")
+                || option.starts_with("linker-features")
+                || option.starts_with("link-self-contained")
+                || field.starts_with("--sysroot")
+                || field.starts_with('@')
+        })
 }
 
 fn config_linker_flags(value: &toml::Value) -> bool {
