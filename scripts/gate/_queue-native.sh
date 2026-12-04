@@ -40,6 +40,9 @@ fg_gate_native_ladder() (
   fi
   for word; do
     case $word in
+      --test-presubmit)
+        "$FG_QUEUE_BINARY" gate --test-presubmit probe --help >/dev/null 2>&1 || return 125
+        export FASTGATE_SEED_BUILDS=0 ;;
       --test-target|--test-all|--require-test-target|--require-check-hook)
         [[ $help == *"$word"* ]] || return 125 ;;
     esac

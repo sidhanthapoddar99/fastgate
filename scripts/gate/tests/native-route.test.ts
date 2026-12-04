@@ -1,7 +1,65 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fixtureGit } from "./fixture-env";
 import { bash, root } from "./fixture-shell";
+import { key, outcome, spawn, withFixture, type Fixture } from "./rollout-fixture";
+
+async function workerTest(fixture: Fixture, args: readonly string[], scenario = "worker-test") {
+  const main = join(fixture.home, "main");
+  const worker = join(fixture.home, "worker");
+  await mkdir(main);
+  fixtureGit(main, "init", "-q", "-b", "main", "--object-format=sha1");
+  fixtureGit(main, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "commit.gpgsign=false", "commit", "-qm", "base", "--allow-empty");
+  fixtureGit(main, "worktree", "add", "-qb", "worker", worker);
+  await cp(join(root, "ctl"), join(worker, "ctl"));
+  await cp(join(root, "scripts"), join(worker, "scripts"), { recursive: true });
+  await mkdir(join(worker, "apps/fastgate"), { recursive: true });
+  await mkdir(join(worker, "tools/parity"), { recursive: true });
+  await writeFile(join(worker, "fastgate.toml"), "");
+  await writeFile(join(fixture.state, "active"), `${key} 1 256\n`, { mode: 0o600 });
+  const command = ["env", "-u", "CARGO_BUILD_JOBS", "-u", "TEST_BUILD_JOBS", join(worker, "ctl"), ...args];
+  return outcome(spawn(fixture, command, scenario, worker));
+}
+
+for (const [args, selected] of [
+  [["test"], true],
+  [["test", "fastgate"], true],
+  [["test", "--all"], false],
+  [["gate", "test"], false],
+] as const) {
+  test(`ctl ${args.join(" ")} selects the expected native test suite`, () => withFixture(async (fixture) => {
+    const result = await workerTest(fixture, args);
+    expect(result.code, result.out + result.err).toBe(0);
+    const passed = (await readFile(join(fixture.home, "native-args"), "utf8")).split("\n");
+    if (selected) {
+      expect(passed).toContain("--test-presubmit");
+      expect(passed).toContain("--no-cache");
+      expect(passed[passed.indexOf("--test-presubmit") + 1]).toMatch(/^[a-f0-9]{40}$/);
+      expect(passed[passed.indexOf("--test-target") + 1]).toBe("fastgate");
+      expect(passed.filter((word) => word === "--require-test-target")).toHaveLength(1);
+    } else {
+      expect(passed).toContain("--test-all");
+      expect(passed).not.toContain("--test-presubmit");
+      expect(passed.filter((word) => word === "--require-test-target")).toHaveLength(3);
+    }
+  }, "fastgate"));
+}
+
+test("an older pin enters compatibility before launching worker presubmit", () => withFixture(async (fixture) => {
+  const result = await workerTest(fixture, ["test", "fastgate"], "worker-test-old-pin");
+  expect(result.err).toContain("CTL will run without cache");
+  await expect(access(join(fixture.home, "native-args"))).rejects.toThrow();
+  expect(await readFile(join(fixture.home, "pin-args"), "utf8")).toContain("exec\n");
+}, "fastgate"));
+
+test("a launched worker presubmit refusal owns the verdict", () => withFixture(async (fixture) => {
+  const result = await workerTest(fixture, ["test", "fastgate"], "worker-test-refused");
+  expect(result.code, result.out + result.err).toBe(3);
+  expect(await readFile(join(fixture.home, "native-args"), "utf8")).toContain("--test-presubmit\n");
+  await expect(access(join(fixture.home, "pin-args"))).rejects.toThrow();
+}, "fastgate"));
 
 test("native payloads verify the hard-capped lease ancestor of the target scope", async () => {
   const result = await bash(`

@@ -38,7 +38,7 @@ ctl_help() {
   row "ps [--list | kill [port…]]"      "browse everything running — attach · kill · port map"
   row "stop [--dry-run]"                "stop owned host processes, then project containers; keep data"
   printf '\n%sTest%s\n' "$C_B" "$C_RESET"
-  row "test [app…]"                     "run test suites under the TESTING settings of .env"
+  row "test [--all] [app…]"             "presubmit tests in a worktree · --all runs full suites"
   row "parity [filter]"                 "fastgate's selection against Studio's own targets.sh (tools/parity)"
   printf '\n%sGates%s (the ladder — a repo without CI runs it here; with CI, CI runs it)\n' "$C_B" "$C_RESET"
   row "gate [--changed] [--dry-run]"    "the default: the listed rungs and targets the uncommitted changes reach; check always runs"
@@ -51,7 +51,7 @@ ctl_help() {
   row "gate typecheck [app…]"           "tsc · mypy · cargo check · go vet"
   row "gate dead"                       "dead-code census: knip ×2 · deptry · cargo udeps — zero findings"
   row "gate audit"                      "gitleaks · bandit · pip-audit · bun audit · cargo audit · govulncheck"
-  row "gate test"                       "every app's suite  (= ctl test)"
+  row "gate test"                       "every app's full suite  (= ctl test --all)"
   row "gate check"                      "the repo contract  (= ctl check)"
   row "gate build"                      "every image and bundle  (= ctl build)"
   row "gate e2e"                        "the browser suite on a throwaway stack  (= ctl test e2e)"
@@ -91,7 +91,10 @@ case "$cmd" in
   ps)       run dev/ps        "$@" ;;
   stop)     run dev/stop      "$@" ;;
   # ── test ─────────────────────────────────────────────────
-  test)     run test/test "$@" ;;
+  test)     if [[ -f $CTL_ROOT/.git ]] && ! wt_in_main_tree "$CTL_ROOT"; then
+              run test/test --worktree-worker "$@"
+            fi
+            run test/test "$@" ;;
   parity)   run test/parity "$@" ;;
   # ── gates ────────────────────────────────────────────────
   # `ctl gate` (what the uncommitted changes reach), `--delta <base>`, `--all` or `all`, `static`,

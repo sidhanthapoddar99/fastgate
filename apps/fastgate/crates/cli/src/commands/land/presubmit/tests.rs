@@ -65,3 +65,94 @@ fn an_old_log_marker_cannot_attest_to_a_second_gate_tree() {
     std::fs::write(&log, "fastgate-presubmit-verified base current\n").unwrap();
     assert!(verified(&log, "base", "current").unwrap());
 }
+
+#[test]
+fn worker_presubmit_includes_committed_and_local_edits_since_the_merge_base() {
+    use fastgate_config::{Find, LoadOptions, load};
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .canonicalize()
+        .unwrap();
+    let fixture = tempfile::tempdir_in(scratch).unwrap();
+    let main = fixture.path().join("main");
+    let worker = fixture.path().join("worker");
+    fixture_main(&main, &worker);
+    fixture_edit(&worker, "committed");
+    git(&worker, &["add", "."]);
+    git(&worker, &["commit", "-qm", "worker edit"]);
+    fixture_edit(&worker, "staged");
+    git(&worker, &["add", "."]);
+    fixture_edit(&worker, "unstaged");
+    fixture_edit(&worker, "untracked");
+    fixture_edit(&main, "main-only");
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-qm", "main edit"]);
+
+    let repo = Repo::open_with(&worker, &fastgate_git::Inherited::default()).unwrap();
+    let base = repo.merge_base("refs/heads/main").unwrap();
+    let mut loaded = load(&LoadOptions::files_only(Find::File(
+        worker.join("fastgate.toml"),
+    )))
+    .unwrap();
+    assert!(policy(&loaded).is_none());
+    apply_worker(&mut loaded, &repo, &base).unwrap();
+    let recorded = policy(&loaded).unwrap();
+    assert_eq!(recorded.smoke, smoke(SMOKE).unwrap());
+    let paths = ["committed", "staged", "unstaged", "untracked"]
+        .map(|name| loaded.root.join("apps/fastgate/crates").join(name));
+    assert_eq!(recorded.changed, paths);
+}
+
+fn fixture_main(main: &Path, worker: &Path) {
+    std::fs::create_dir_all(main.join("apps/fastgate/crates")).unwrap();
+    std::fs::write(
+        main.join("apps/fastgate/Cargo.toml"),
+        "[workspace]\nmembers = []",
+    )
+    .unwrap();
+    std::fs::write(
+        main.join("fastgate.toml"),
+        r#"[defaults]
+rust-runner = "fastgate"
+[target.fastgate]
+runner = "rust"
+cwd = "apps/fastgate"
+manifest = "apps/fastgate/Cargo.toml"
+"#,
+    )
+    .unwrap();
+    std::fs::write(main.join("apps/fastgate/crates/unstaged"), "before").unwrap();
+    git(main, &["init", "-qb", "main"]);
+    git(main, &["add", "."]);
+    git(main, &["commit", "-qm", "base"]);
+    git(
+        main,
+        &["worktree", "add", "-qb", "worker", worker.to_str().unwrap()],
+    );
+}
+
+fn fixture_edit(root: &Path, name: &str) {
+    std::fs::write(root.join("apps/fastgate/crates").join(name), "after").unwrap();
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let out = git_command(root)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
