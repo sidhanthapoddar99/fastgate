@@ -75,9 +75,7 @@ impl Home {
 }
 
 pub fn queue_store(db_dir: &Path) -> Store {
-    Store::at(&db_dir.parent().expect("home").join("queue"))
-        .and_then(Store::routed)
-        .expect("local fixture queue")
+    Store::at(&db_dir.parent().expect("home").join("queue")).expect("local fixture queue")
 }
 
 pub fn collect(db_dir: &Path, stop: Stop) -> fastgate_diag::Result<gc::Report> {

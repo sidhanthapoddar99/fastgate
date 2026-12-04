@@ -55,11 +55,8 @@ impl Fixture {
         limits.memory_floor = Amount::Count(0);
         limits.disk_floor = Amount::Count(0);
         limits.edit_lane = 0;
-        let ledger = Store::at(&runtime.path().join("queue"))
-            .unwrap()
-            .activate_jobs()
-            .unwrap();
-        let mut queue = Queue::new(ledger.store().unwrap(), limits);
+        let ledger = Store::at(&runtime.path().join("queue")).unwrap();
+        let mut queue = Queue::new(ledger.clone(), limits);
         queue.probe = Probe::Fixed(Machine::fixed(threads, memory, memory));
         queue.cgroups.clear();
         queue.launcher = Some(vec![
@@ -458,19 +455,14 @@ fn a_funded_writer_proves_only_its_own_output_role() {
     std::fs::create_dir(&checkout).unwrap();
     let runtime = sample.runtime();
     std::fs::create_dir(runtime.join("fastgate")).unwrap();
-    let ledger = Store::at(&runtime.join("fastgate/queue"))
-        .unwrap()
-        .activate_jobs()
-        .unwrap()
-        .activate_outputs()
-        .unwrap();
+    let ledger = Store::at(&runtime.join("fastgate/queue")).unwrap();
     let mut limits = Limits::from_config(&Default::default()).unwrap();
     limits.reserve_cpu = Amount::Count(0);
     limits.reserve_memory = Some(Amount::Count(0));
     limits.disk_floor = Amount::Count(0);
     limits.memory_floor = Amount::Count(0);
     limits.edit_lane = 0;
-    let mut queue = Queue::new(ledger.store().unwrap(), limits);
+    let mut queue = Queue::new(ledger.clone(), limits);
     queue.probe = Probe::Fixed(Machine::fixed(2, 4 * ASK, 4 * ASK));
     queue.cgroups.clear();
     queue.launcher = Some(vec![
@@ -1769,7 +1761,7 @@ fn sandboxed_readers_have_distinct_charged_tmp_directories() {
     let host_shm = tempfile::NamedTempFile::new_in("/dev/shm").unwrap();
     let sibling = disk
         .path()
-        .join("fastgate/queue/v3/.fastgate-outputs/generation-unassigned/studio/foreign");
+        .join("fastgate/queue/v4/.fastgate-outputs/generation-unassigned/studio/foreign");
     let views = sample
         .views
         .path()

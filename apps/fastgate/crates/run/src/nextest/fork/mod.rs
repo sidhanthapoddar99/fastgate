@@ -11,7 +11,6 @@ mod subset;
 mod supervise;
 mod wire;
 
-use super::capacity::Plan;
 use super::{NextestRunner, Pass, Schedule};
 use crate::contract::{Executed, Filter, Listing, ResultSink, RunCtx, RunEnd, ToolObservation};
 use crate::folder::Folder;
@@ -29,7 +28,6 @@ pub(super) fn execute(
     filter: Option<&Filter>,
     phase: &mut Phase,
     sink: &mut dyn ResultSink,
-    capacity: Option<Plan>,
 ) -> Attempt {
     if !pass.ctx.launcher.scoped() {
         return Attempt::Unavailable("the target has no verified cgroup".into());
@@ -50,7 +48,7 @@ pub(super) fn execute(
             );
         }
     };
-    match supervise::supervised(runner, pass, filter, phase, sink, exe, capacity) {
+    match supervise::supervised(runner, pass, filter, phase, sink, exe) {
         Ok(attempt) => attempt,
         Err(fault) => Attempt::Executed(Box::new(Executed::stopped(*fault))),
     }

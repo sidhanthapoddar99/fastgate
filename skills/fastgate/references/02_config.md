@@ -75,48 +75,6 @@ Keys every test target can take:
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
 
-### Presubmit smoke cases
-
-For an automatic target using the bundled Rust runner, declare its checked-in smoke list with `presubmit`.
-
-```toml
-[target.native]
-runner = "rust"
-owns = ["crates/native/**"]
-
-[target.native.presubmit]
-smoke = "tests/native-smoke.cases"
-mode = "changed-members"
-heavy-binaries = ["native::integration"]
-```
-
-The file path is relative to the checkout root. Write one exact `binary-id case-name` per line, for example `native::integration accepts_a_request`. Use the same ID as `fastgate run --case` and keep the file with the project. During presubmit every listed case must exist exactly once in the test inventory and be runnable.
-
-- `changed-members` runs the smoke list plus the cases of changed Cargo workspace members.
-- `smoke-only` runs the smoke list when the project's path rules reach the target.
-
-In `changed-members` mode, list slow test binaries in `heavy-binaries` to keep presubmit short. Use exact nextest binary IDs, in the same form as the first field in the smoke file. For a listed binary in a changed member, fastgate runs its smoke cases and any cases defined in test files the change adds or edits. It maps each case's module path to its source file and runs the case if it cannot determine that file. With an empty or omitted list, every binary in each changed member runs in full.
-
-Fastgate's own `[target.fastgate.presubmit]` in `fastgate.toml` uses `apps/fastgate/presubmit-smoke.cases` and lists `fastgate::bin/fastgate` and `fastgate::integration` as heavy binaries.
-
-The target's `filter` and `run-ignored` settings still apply. Use `run-ignored = "only"` for a target made of ignored database tests. A smoke entry excluded by these settings fails presubmit. Landing presubmit and the default worker `ctl test` use the same policy. Full runs such as `ctl test --all` and postsubmit use ordinary target selection and require their own results.
-
-An automatic whole command can also declare a smoke list and the checkout-relative globs that expand it to a full run.
-
-```toml
-[target.fixtures]
-runner = "command"
-command = ["./scripts/test/fixtures.sh"]
-
-[target.fixtures.presubmit]
-smoke = "tests/fixture-smoke.cases"
-full-paths = ["scripts/**", "crates/protocol/**"]
-```
-
-A changed path matching any `full-paths` glob runs the full command. Unowned or unrepresentable paths also select the full command. An empty glob list leaves smoke selection in place for owned changes. The command keeps its place in the presubmit test plan when it runs its smoke cases. Postsubmit and explicit full runs use the command's ordinary arguments and report settings.
-
-Write one exact `classname case-name` per line, using the two fields from the command's JUnit report. On a smoke run, fastgate appends `--presubmit-cases <path>` to the command and writes the requested IDs to that file as a JSON array of strings. The command reads the array, runs those cases, and writes JUnit to `FASTGATE_JUNIT`, including each case's name, class, duration and verdict. Fastgate checks the report against the requested IDs and refuses missing, skipped, duplicated or extra executed cases. A command may use exit status alone in its ordinary full runs.
-
 ## Selection: from changed paths to targets
 
 fastgate takes every path changed since a base, committed, staged, unstaged and untracked, and picks the targets they reach. `fastgate help selection` is the full rule. In short:
@@ -215,4 +173,4 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
 
-`fastgate run`, `fastgate gate`, `fastgate audit`, `fastgate lint` and `fastgate typecheck` remove known inherited terminal and shell session variables before starting workloads or looking up cached passes. Add exact names with `[cache]` `strip-session-env = ["PROJECT_SESSION_ID"]`. The default list of additional names is empty. Values set in a target or prepare step's `env` still reach that workload and count toward its key. If an audit names a stripped variable in `target.<name>.audit.environment`, the target must set its value explicitly. `PATH`, `HOME`, `CTL_MERGE` and names starting with `FASTGATE_`, `FG_`, `GIT_`, `LD_` or `XDG_` are reserved. `fastgate check` reports inherited names without values.
+`fastgate run`, `fastgate gate`, `fastgate audit`, `fastgate lint` and `fastgate typecheck` remove known inherited terminal and shell session variables before starting workloads or looking up cached passes. Add exact names with `[cache]` `strip-session-env = ["PROJECT_SESSION_ID"]`. The default list of additional names is empty. Values set in a target or prepare step's `env` still reach that workload and count toward its key. If an audit names a stripped variable in `target.<name>.audit.environment`, the target must set its value explicitly. `PATH`, `HOME` and names starting with `FASTGATE_`, `FG_`, `GIT_`, `LD_` or `XDG_` are reserved. `fastgate check` reports inherited names without values.

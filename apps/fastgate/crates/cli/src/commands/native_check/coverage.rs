@@ -1,6 +1,6 @@
 use super::{Kind, pick::Pick};
 use crate::frame::spec::Failure;
-use fastgate_config::{Loaded, keys::project::GateCoverageRung};
+use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::{Status, Tool, UnitResult, inputs};
 use fastgate_select::Rung;
@@ -16,23 +16,8 @@ pub(super) fn required(
     changed: &BTreeSet<String>,
     present: &[String],
 ) -> Result<Vec<String>, Failure> {
-    let rung = match kind {
-        Kind::Lint => GateCoverageRung::Lint,
-        Kind::Typecheck => GateCoverageRung::Typecheck,
-    };
-    let exemptions = loaded
-        .project
-        .gate_coverage_exempt
-        .iter()
-        .filter(|entry| entry.value.rungs.contains(&rung))
-        .map(|entry| entry.value.matcher())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|why| Diagnostic::error(&lint::BAD_UNIT, why))?;
     let mut required = Vec::new();
     for path in present.iter().filter(|path| changed.contains(*path)) {
-        if exemptions.iter().any(|exemption| exemption.is_match(path)) {
-            continue;
-        }
         if needs_check(kind, loaded, path)? {
             required.push(path.clone());
         }

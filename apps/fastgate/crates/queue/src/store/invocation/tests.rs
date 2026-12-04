@@ -41,8 +41,7 @@ fn an_explicit_stop_or_coordinator_loss_also_fences_the_trigger() {
 #[test]
 fn coordinator_death_persists_a_fence_on_the_same_invocation() {
     let dir = tempfile::tempdir().unwrap();
-    let v1 = Store::at(dir.path()).unwrap();
-    let ledger = v1.activate_jobs().unwrap();
+    let ledger = Store::at(dir.path()).unwrap();
     let registration = ledger
         .register_invocation(run("parent"), dir.path())
         .unwrap();
@@ -76,7 +75,7 @@ fn coordinator_death_persists_a_fence_on_the_same_invocation() {
             .contains("coordinator is gone")
     );
     a.release().unwrap();
-    let ledger = v1.activate_jobs().unwrap();
+    let ledger = Store::at(dir.path()).unwrap();
     let persisted = ledger.invocation(&registration).unwrap();
     assert_eq!(persisted.phase(), &Phase::Closing(Close::CoordinatorLost));
     assert_eq!(persisted.checkout_identity, coordinator.checkout_identity);
@@ -87,7 +86,7 @@ fn a_replaced_checkout_refuses_further_work() {
     let dir = tempfile::tempdir().unwrap();
     let checkout = dir.path().join("checkout");
     std::fs::create_dir(&checkout).unwrap();
-    let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+    let ledger = Store::at(dir.path()).unwrap();
     let registration = ledger
         .register_invocation(run("parent"), &checkout)
         .unwrap();
@@ -123,7 +122,7 @@ mod recovery {
     impl Fixture {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+            let ledger = Store::at(dir.path()).unwrap();
             let invocation = ledger
                 .register_invocation(run("parent"), dir.path())
                 .unwrap();
@@ -180,7 +179,7 @@ mod recovery {
 
         fn grant(&self) -> crate::jobs::lifecycle::AdmittedJob {
             let ready = self.ready();
-            self.queue(self.ledger.store().unwrap())
+            self.queue(self.ledger.clone())
                 .admit_job(self.request(self.id.clone()), &ready, &mut |_| {})
                 .unwrap()
         }
@@ -242,9 +241,8 @@ mod recovery {
 
         fn fresh_maintainer(&self) -> JobLedger {
             let opened = Store::at(self.dir.path()).unwrap();
-            let ledger = opened.activate_jobs().unwrap();
-            ledger.store().unwrap().cleanup();
-            ledger
+            opened.cleanup();
+            opened
         }
 
         fn assert_drained(&self, verdict: impl FnOnce(&Verdict) -> bool) {
@@ -255,7 +253,7 @@ mod recovery {
                 ledger.invocation(&self.invocation).unwrap().phase(),
                 &Phase::Drained
             );
-            assert!(!ledger.store().unwrap().lease_path(&self.id).exists());
+            assert!(!ledger.lease_path(&self.id).exists());
         }
     }
 
@@ -282,7 +280,7 @@ mod recovery {
     #[test]
     fn a_crashed_invocation_recovers_while_another_sweep_holds_the_prune_lock() {
         let f = Fixture::new();
-        let store = f.ledger.store().unwrap();
+        let store = f.ledger.clone();
         let stamp = std::fs::File::options()
             .read(true)
             .write(true)
@@ -304,7 +302,7 @@ mod recovery {
         use crate::store::Liveness;
 
         let f = Fixture::new();
-        let queue = f.queue(f.ledger.store().unwrap());
+        let queue = f.queue(f.ledger.clone());
         let parent = queue
             .admit(f.request(run("enclosing")), Wait::No, &mut |_| {})
             .unwrap();
@@ -337,7 +335,7 @@ mod recovery {
         use crate::store::Liveness;
 
         let f = Fixture::new();
-        let queue = f.queue(f.ledger.store().unwrap());
+        let queue = f.queue(f.ledger.clone());
         let parent = queue
             .admit(f.request(run("enclosing")), Wait::No, &mut |_| {})
             .unwrap();
@@ -373,7 +371,7 @@ mod recovery {
         let f = Fixture::new();
         let grant = f.grant();
         let registration = grant.grant().registration;
-        let store = f.ledger.store().unwrap();
+        let store = f.ledger.clone();
         let change = store
             .stage_job_launch(
                 &registration,
@@ -394,9 +392,9 @@ mod recovery {
 
         f.crash_coordinator();
         grant.0.release().unwrap();
-        let reopened = Store::at(f.dir.path()).unwrap().activate_jobs().unwrap();
+        let reopened = Store::at(f.dir.path()).unwrap();
         let peer = f
-            .queue(reopened.store().unwrap())
+            .queue(reopened.clone())
             .admit(f.request(run("unrelated")), Wait::No, &mut |_| {})
             .expect("the interrupted handoff cannot block a fresh request");
         peer.release().unwrap();
@@ -413,7 +411,7 @@ mod recovery {
     fn a_crash_after_physical_retirement_recovers_as_unjudged() {
         let f = Fixture::new();
         let grant = f.grant();
-        let store = f.ledger.store().unwrap();
+        let store = f.ledger.clone();
         let a = store.admission().unwrap();
         let mut launch = store.launch_record(&f.id).unwrap().unwrap();
         launch.stage = crate::store::Stage::Ended;
@@ -429,7 +427,7 @@ mod recovery {
     fn an_uncertain_tree_keeps_its_job_and_physical_lease() {
         let f = Fixture::new();
         let grant = f.grant();
-        let store = f.ledger.store().unwrap();
+        let store = f.ledger.clone();
         let a = store.admission().unwrap();
         let mut launch = store.launch_record(&f.id).unwrap().unwrap();
         launch.stage = crate::store::Stage::Running;

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# The logs of the containers this start recreates are copied first (_container-logs.sh).
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/_container-logs.sh"
 
 compose_start_call() {
   local remaining=$((start_deadline - SECONDS))
@@ -138,6 +140,9 @@ compose_start() (
     step "skip image build (--no-build): start the images that exist"
   fi
 
+  # Docker deletes a container's logs with the container, and the schema runs and the up below recreate
+  # every service whose image or config changed, so copy each container's logs first. It never fails.
+  container_logs_archive "$(jq -r '.name // empty' <<< "$model")" || true
   [[ -z $deploy_target ]] || deploy_record "$deploy_target" || return 1
   # The schema one-shots (SCHEMA_SVCS: migrate, neo4j-init, seaweedfs-init) run first, each to its end, with no time
   # limit, and the readiness timeout starts after them. A migration takes as long as its data needs,

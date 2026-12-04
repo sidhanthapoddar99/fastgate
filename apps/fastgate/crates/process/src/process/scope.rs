@@ -224,7 +224,6 @@ pub const REFUSED_EXIT: i32 = 125;
 mod closed;
 mod start;
 pub use closed::{ClosedLaunch, ClosedPrefix};
-pub use start::{CTL_FENCE_COPIES_ENV, scheduler_prefix};
 pub(super) use start::{Descriptors, Environment};
 use start::{check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};

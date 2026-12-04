@@ -95,7 +95,7 @@ fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
         let doc = gate(&sample, args, 3);
         assert_eq!(
             statuses(&doc),
-            ["could-not-run", "passed", "passed", "passed"]
+            ["could-not-run", "could-not-run", "passed", "passed"]
         );
     }
 }

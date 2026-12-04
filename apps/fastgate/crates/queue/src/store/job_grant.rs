@@ -1,7 +1,7 @@
 //! Flush the immutable grant records while no admission lock is held.
 
-use super::activation::encode;
 use super::job_record::{PreparedJob, refused};
+use super::records::encode;
 use super::staged::{Installed, Prepared};
 use super::turns::PreparedTurn;
 use super::{Admission, LaunchRecord, LeaseFile, Liveness, Presence, Store, entries, io};
@@ -44,9 +44,6 @@ impl Store {
         job: &Job,
         end: Instant,
     ) -> Result<PreparedGrant> {
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(record.run(), "the ledger is missing"))?;
         let grant = OwnedGrant {
             registration: record.ticket.registration(),
             grant: record.grant,
@@ -55,8 +52,8 @@ impl Store {
         let lease = Prepared::new(path.clone(), encode(&path, record)?, end, true)?;
         let launch = LaunchRecord::for_ticket(&record.ticket);
         let launch = self.stage_launch(record.run(), &launch, end)?;
-        let intent = ledger.stage_job(job.clone(), Move::PrepareGrant(grant.clone()), end)?;
-        let admitted = ledger.stage_job(intent.next.clone(), Move::Grant(&grant), end)?;
+        let intent = self.stage_job(job.clone(), Move::PrepareGrant(grant.clone()), end)?;
+        let admitted = self.stage_job(intent.next.clone(), Move::Grant(&grant), end)?;
         let turn = (!record.ticket.ask.claims_only())
             .then(|| self.stage_turn(&record.ticket.who.project, end))
             .transpose()?;
@@ -81,15 +78,11 @@ impl Store {
         a: &Admission,
         prepared: PreparedGrant,
     ) -> Result<CommittedGrant> {
-        let run = prepared.intent.previous.id();
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(run, "the ledger is missing"))?;
         let pinned = self.pinned("leases");
         prepared.lease.check_parent(pinned)?;
         prepared.launch.check_parent(pinned)?;
         // Intent is visible before physical ownership. Only this exact grant may finish it.
-        let (_, intent) = ledger.commit_job(a, prepared.intent)?;
+        let (_, intent) = self.commit_job(a, prepared.intent)?;
         prepared.launch.install(false)?;
         let lease = prepared.lease.install(false)?;
         if let Some(turn) = prepared.turn {
@@ -116,10 +109,7 @@ impl Store {
         lease.sync()?; // Both the lease and launch rename share this pinned directory.
         intent.sync()?; // The job intent and project turn share this directory.
         let a = self.admission_until(end)?;
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(run, "the ledger is missing"))?;
-        ledger.require_open(&a, admitted.previous.invocation())?;
+        self.require_open(&a, admitted.previous.invocation())?;
         let registration = &admitted
             .previous
             .publishing_or_granted()
@@ -129,7 +119,7 @@ impl Store {
         if self.cancelled(registration)? {
             return Err(refused(run, "its grant was cancelled during publication"));
         }
-        let (_, granted) = ledger.commit_job(&a, admitted)?;
+        let (_, granted) = self.commit_job(&a, admitted)?;
         a.release()
             .map_err(|e| io(self.root(), "unlocked after grant", &e))?;
         granted.sync()?;
@@ -143,10 +133,7 @@ impl Store {
         let Some(run) = run_for_lease(path) else {
             return Ok(false);
         };
-        let Some(ledger) = self.jobs() else {
-            return Ok(false);
-        };
-        Ok(ledger
+        Ok(self
             .stored_job(&run)?
             .is_some_and(|job| matches!(job.phase(), Phase::Publishing(_))))
     }
@@ -164,10 +151,7 @@ impl Store {
         let Some(run) = run_for_lease(path) else {
             return Ok(());
         };
-        let Some(ledger) = self.jobs() else {
-            return Ok(());
-        };
-        let Some(job) = ledger.stored_job(&run)? else {
+        let Some(job) = self.stored_job(&run)? else {
             return Ok(());
         };
         let Phase::Publishing(grant) = job.phase() else {
@@ -180,7 +164,7 @@ impl Store {
         }
         let end = super::staged::deadline();
         self.sync_grant_dirs(end)?;
-        ledger.move_staged_job(
+        self.move_staged_job(
             job.clone(),
             Move::Recover(&registration, Recovery::UnpublishedLaunch),
             |_| {

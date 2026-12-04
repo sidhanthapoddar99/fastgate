@@ -82,7 +82,7 @@ fn a_hundred_publishing_gates_never_reach_the_segment_cap() {
 }
 
 fn publishing_fixture() -> Sample {
-    let sample = project(false);
+    let sample = project();
     fs::write(
         sample.dir.path().join("verify-suite"),
         "read -r verdict < verdict.txt && case \"$verdict\" in pass*) exit 0;; *) exit 1;; esac",

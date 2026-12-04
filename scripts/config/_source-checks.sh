@@ -37,17 +37,17 @@ check_source_sizes() {
   local -a rows=()
   if (( count )); then
     if ! text=$(printf '%s\0' "${source_candidates[@]}" | QUOTING_STYLE=shell-escape-always wc -l --files0-from=-); then
-      fail "could not count source lines"; return
+      could_not_run "could not count source lines"; return
     fi
     # wc keeps input order and escapes embedded newlines in filenames. Its final total, if any,
     # is outside the file rows.
     mapfile -t rows <<< "$text"
     if (( ${#rows[@]} != count && ${#rows[@]} != count + 1 )); then
-      fail "could not interpret the source line counts"; return
+      could_not_run "could not interpret the source line counts"; return
     fi
     for (( index=0; index<count; index++ )); do
       if [[ ! ${rows[index]} =~ ^[[:blank:]]*([0-9]+)[[:blank:]] ]]; then
-        fail "could not interpret the source line count for ${source_candidates[index]}"; return
+        could_not_run "could not interpret the source line count for ${source_candidates[index]}"; return
       fi
       size=${BASH_REMATCH[1]}
       (( size > limit )) || continue
@@ -68,11 +68,11 @@ check_doc_pointers() {
     # xargs limits argv size. grep's exit 1 means it read the files and found no match.
     if ! printf '%s\0' "${pointer_candidates[@]}" | xargs -0 -r bash -c \
       'grep -nIHEZ -- "$@" || [[ $? == 1 ]]' doc-pointers "$pattern" > "$output"; then
-      fail "could not scan source for doc pointers"
+      could_not_run "could not scan source for doc pointers"
     fi
     while IFS= read -r -d '' file; do
       if ! IFS=: read -r line rest || [[ ! $line =~ ^[0-9]+$ ]]; then
-        fail "could not interpret the doc pointer match for $file"; return
+        could_not_run "could not interpret the doc pointer match for $file"; return
       fi
       fail "$file:$line names a doc page or tracker issue — write the rule into the comment instead"
     done < "$output"

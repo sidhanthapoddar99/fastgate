@@ -1,7 +1,7 @@
 //! Invocation ownership and close are checked under the same lock as job admission.
 
-use super::activation::{durable, encode, publish_new};
 use super::job_record::refused;
+use super::records::{durable, encode, publish_new};
 use super::{Admission, JobLedger, boot_id, check_dir, identity, identity_now, io, read_small};
 use crate::jobs::invocation::{Close, Invocation, Move, Phase};
 use crate::jobs::lifecycle::Phase as JobPhase;
@@ -14,27 +14,6 @@ use std::path::{Path, PathBuf};
 mod recovery;
 
 impl JobLedger {
-    pub(super) fn has_live_coordinator(&self) -> Result<bool> {
-        for path in super::entries::list_where(self.root(), |p| {
-            p.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("invocation-") && name.ends_with(".json"))
-        })? {
-            let Some(bytes) = read_small(&path)? else {
-                continue;
-            };
-            let invocation: Invocation =
-                serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
-            if invocation.phase() != &Phase::Drained
-                && invocation.boot == boot_id()?
-                && self.coordinator_live(&invocation)?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Register the current coordinator and pin its checkout before creating jobs.
     pub fn register_invocation(&self, run: RunId, checkout: &Path) -> Result<Registration> {
         let checkout = checkout
@@ -45,7 +24,7 @@ impl JobLedger {
         let a = self.admission()?;
         let registration = Registration {
             run,
-            seq: self.store()?.next_seq(&a)?,
+            seq: self.next_seq(&a)?,
             ledger_root: Some(self.root_id().to_owned()),
         };
         let inode = identity(&checkout)?;
@@ -111,7 +90,7 @@ impl JobLedger {
         trigger: &Registration,
     ) -> Result<()> {
         let job = self.read_job(a, &trigger.run, invocation)?;
-        let record = self.store()?.registered_launch(trigger)?;
+        let record = self.registered_launch(trigger)?;
         if !matches!(job.phase(), JobPhase::Running(grant) if grant.registration == *trigger)
             || record.stage != super::Stage::Running
         {
@@ -175,7 +154,7 @@ impl JobLedger {
         }
     }
 
-    pub(super) fn open_job_ticket(&self, registration: &Registration) -> Result<bool> {
+    pub(super) fn invocation_open_for_ticket(&self, registration: &Registration) -> Result<bool> {
         let invocation = self.invocation(registration)?;
         Ok(invocation.phase() == &Phase::Open
             && self.coordinator_live(&invocation)?

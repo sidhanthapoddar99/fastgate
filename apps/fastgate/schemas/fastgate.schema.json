@@ -73,27 +73,6 @@
       "description": "The most of fastgate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
       "default": {}
     },
-    "gate-check": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Optional command, run from the project root in the final gate rung after\nfastgate's own check. The command runs even when the diff selects no work.",
-      "minItems": 1,
-      "prefixItems": [
-        {
-          "type": "string",
-          "minLength": 1
-        }
-      ]
-    },
-    "gate-coverage-exempt": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/GateCoverageExemption"
-      },
-      "description": "Reasoned exceptions to native source coverage in changed and delta gates."
-    },
     "rule": {
       "type": "array",
       "items": {
@@ -341,7 +320,7 @@
             "type": "string",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
             "not": {
-              "pattern": "^(CTL_MERGE|HOME|PATH)$|^(FASTGATE_|FG_|GIT_|LD_|XDG_)"
+              "pattern": "^(HOME|PATH)$|^(FASTGATE_|FG_|GIT_|LD_|XDG_)"
             }
           },
           "description": "Additional exact inherited environment names to remove before launching workloads."
@@ -404,45 +383,6 @@
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         }
       }
-    },
-    "GateCoverageExemption": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Globs relative to the project root.",
-          "minItems": 1
-        },
-        "rungs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/GateCoverageRung"
-          },
-          "description": "The gate rungs that may omit coverage for these paths.",
-          "minItems": 1
-        },
-        "reason": {
-          "type": "string",
-          "description": "Why these source files are intentionally outside the selected checks.",
-          "pattern": "\\S"
-        }
-      },
-      "required": [
-        "paths",
-        "rungs",
-        "reason"
-      ]
-    },
-    "GateCoverageRung": {
-      "type": "string",
-      "enum": [
-        "lint",
-        "typecheck"
-      ]
     },
     "RuleDef": {
       "type": "object",
@@ -695,10 +635,6 @@
           "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
           "$ref": "#/$defs/RunIgnored"
         },
-        "presubmit": {
-          "description": "Case selection for this automatic Rust or command test target in presubmit.",
-          "$ref": "#/$defs/PresubmitDef"
-        },
         "target-dir": {
           "type": "string",
           "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
@@ -872,72 +808,6 @@
                 "const": "command"
               }
             }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "presubmit"
-            ]
-          },
-          "then": {
-            "properties": {
-              "runner": {
-                "enum": [
-                  "rust",
-                  "command"
-                ]
-              },
-              "rung": {
-                "const": "test"
-              },
-              "selection": {
-                "not": {
-                  "const": "opt-in"
-                }
-              }
-            },
-            "allOf": [
-              {
-                "if": {
-                  "properties": {
-                    "runner": {
-                      "const": "rust"
-                    }
-                  }
-                },
-                "then": {
-                  "properties": {
-                    "presubmit": {
-                      "required": [
-                        "mode"
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "if": {
-                  "properties": {
-                    "runner": {
-                      "const": "command"
-                    }
-                  }
-                },
-                "then": {
-                  "required": [
-                    "command"
-                  ],
-                  "properties": {
-                    "presubmit": {
-                      "required": [
-                        "full-paths"
-                      ]
-                    }
-                  }
-                }
-              }
-            ]
           }
         },
         {
@@ -1150,85 +1020,6 @@
         }
       ],
       "description": "Which cases marked `#[ignore]` a Rust target runs."
-    },
-    "PresubmitDef": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "smoke": {
-          "type": "string",
-          "description": "A project-relative file with one exact `binary-id case-name` or `classname case-name` per line.",
-          "minLength": 1
-        },
-        "mode": {
-          "description": "For Rust: how to extend the smoke set.",
-          "$ref": "#/$defs/PresubmitMode"
-        },
-        "full-paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For a command: checkout-relative globs that select a full presubmit run."
-        },
-        "heavy-binaries": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For Rust: exact binary IDs whose changed members add only cases from changed test files."
-        }
-      },
-      "required": [
-        "smoke"
-      ],
-      "description": "A checked-in smoke list and the other cases, if any, included in presubmit.",
-      "oneOf": [
-        {
-          "required": [
-            "mode"
-          ],
-          "not": {
-            "required": [
-              "full-paths"
-            ]
-          }
-        },
-        {
-          "required": [
-            "full-paths"
-          ],
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "mode"
-                ]
-              },
-              {
-                "required": [
-                  "heavy-binaries"
-                ]
-              }
-            ]
-          }
-        }
-      ]
-    },
-    "PresubmitMode": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "changed-members",
-          "description": "Run the smoke cases and the tests of changed Cargo workspace members."
-        },
-        {
-          "type": "string",
-          "const": "smoke-only",
-          "description": "Run only the smoke cases, when changes reach the target."
-        }
-      ],
-      "description": "How a native Rust presubmit adds cases to its smoke list."
     },
     "Selection": {
       "oneOf": [

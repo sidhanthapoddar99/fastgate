@@ -53,13 +53,13 @@ Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then te
 
 Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, and a rung after a failure or an interrupt shows `not-run`. A failed rung stops the ladder with exit 1. An interrupt stops it with exit 130. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit or target of that rung, and it passes. What a bare `fastgate gate` checks on a clean tree is in `SKILL.md` § Which command proves a change.
 
-The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--no-cache` (alias `--rerun`) runs all selected checks fresh. `--tree-cache` selects the question-tree store for this gate. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites. `CTL_MERGE=1` keeps the full test selection and runs it fresh.
+The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--no-cache` (alias `--rerun`) runs all selected checks fresh. `--tree-cache` selects the question-tree store for this gate. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites.
 
 `--delta-git <ref>` is exactly `--delta <ref> --no-cache`, for a server or a deployment with no store. `fastgate --delta-git <ref>` is short for `fastgate gate --delta-git <ref>`; bare `fastgate` still opens the live view or prints the help.
 
 - It selects by Git's diff from the merge base of `<ref>` and `HEAD`, with staged, unstaged, untracked and deleted paths, as `--delta` does. It trusts Git for which paths changed and for no verdict: every selected unit runs.
-- It reads no stored verdict and stores none. Every cache row says `bypassed`, "reuse is off for --delta-git". Admission, the memory guard and the project's `gate-check` command stay.
-- The JSON `mode` stays `delta`, and the `gate-check` command sees `FASTGATE_GATE_MODE=delta`, so a script reads it as a delta gate.
+- It reads no stored verdict and stores none. Every cache row says `bypassed`, "reuse is off for --delta-git". The selected checks still run under a memory-limited queue lease.
+- The JSON `mode` is `delta`.
 - With `--changed`, `--delta` or `--all` it exits 2.
 - A ref that names no commit exits 3 with FG3002; in a shallow clone the error says the ref may not be fetched. A shallow clone whose fetched history holds no merge base exits 3 with FG3012 and the next command `git fetch --unshallow`; `git fetch --deepen=<n>` fetches less.
 

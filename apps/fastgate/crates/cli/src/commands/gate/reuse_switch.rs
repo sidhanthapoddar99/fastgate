@@ -16,15 +16,12 @@ pub(super) enum Reuse {
 pub(super) const DELTA_GIT: &str = "reuse is off for --delta-git";
 
 impl Reuse {
-    /// `--no-cache`, or its alias `--rerun`, then `--delta-git`, then `CTL_MERGE=1`, turn reuse
-    /// off for every rung.
-    pub(super) fn decide(args: &ArgMatches, landing: bool) -> Self {
+    /// `--no-cache` (or `--rerun`) and `--delta-git` turn reuse off for every rung.
+    pub(super) fn decide(args: &ArgMatches) -> Self {
         if args.get_flag("no-cache") {
             Self::Off(cache::BY_REQUEST)
         } else if args.contains_id("delta-git") {
             Self::Off(DELTA_GIT)
-        } else if landing {
-            Self::Off(cache::LANDING)
         } else {
             Self::On
         }
@@ -53,45 +50,28 @@ mod tests {
     use super::{DELTA_GIT, Reuse};
     use crate::runview::cache;
 
-    fn decide(args: &[&str], landing: bool) -> Reuse {
+    fn decide(args: &[&str]) -> Reuse {
         let m = super::super::command()
             .try_get_matches_from(std::iter::once("gate").chain(args.iter().copied()))
             .expect("a gate command line");
-        Reuse::decide(&m, landing)
+        Reuse::decide(&m)
     }
 
     #[test]
     fn no_cache_and_its_rerun_alias_turn_reuse_off() {
-        assert_eq!(decide(&[], false), Reuse::On);
+        assert_eq!(decide(&[]), Reuse::On);
         for flag in ["--no-cache", "--rerun"] {
-            assert_eq!(
-                decide(&[flag], false),
-                Reuse::Off(cache::BY_REQUEST),
-                "{flag}"
-            );
+            assert_eq!(decide(&[flag]), Reuse::Off(cache::BY_REQUEST), "{flag}");
         }
     }
 
     #[test]
     fn delta_git_turns_reuse_off_and_names_itself() {
-        assert_eq!(decide(&["--delta", "HEAD~1"], false), Reuse::On);
+        assert_eq!(decide(&["--delta", "HEAD~1"]), Reuse::On);
+        assert_eq!(decide(&["--delta-git", "HEAD~1"]), Reuse::Off(DELTA_GIT));
         assert_eq!(
-            decide(&["--delta-git", "HEAD~1"], false),
-            Reuse::Off(DELTA_GIT)
-        );
-        assert_eq!(
-            decide(&["--delta-git", "HEAD~1", "--no-cache"], false),
+            decide(&["--delta-git", "HEAD~1", "--no-cache"]),
             Reuse::Off(cache::BY_REQUEST)
-        );
-    }
-
-    #[test]
-    fn landing_turns_reuse_off_and_a_request_names_itself_first() {
-        assert_eq!(decide(&[], true), Reuse::Off(cache::LANDING));
-        assert_eq!(decide(&["--no-cache"], true), Reuse::Off(cache::BY_REQUEST));
-        assert_eq!(
-            decide(&["--delta-git", "HEAD~1"], true),
-            Reuse::Off(DELTA_GIT)
         );
     }
 
@@ -99,7 +79,7 @@ mod tests {
     fn a_worker_bound_to_one_decision_refuses_the_other() {
         let on = Reuse::On.bind("binding".into());
         assert_eq!(on, "binding");
-        let reasons = [cache::BY_REQUEST, DELTA_GIT, cache::LANDING];
+        let reasons = [cache::BY_REQUEST, DELTA_GIT];
         for (index, off) in reasons.into_iter().enumerate() {
             let bound = Reuse::Off(off).bind("binding".into());
             assert_ne!(bound, on);

@@ -78,15 +78,7 @@ fn interrupt_with(
 }
 
 pub fn active_store(path: &Path) -> fastgate_queue::Store {
-    let legacy = fastgate_queue::Store::at(path).expect("fixture queue");
-    if path.join("jobs.activation").is_file() {
-        return legacy
-            .activate_jobs()
-            .expect("activate job layout")
-            .store()
-            .expect("job store");
-    }
-    legacy
+    fastgate_queue::Store::at(path).expect("fixture queue")
 }
 
 /// Every Stop fails, so the slice stays linked until the test's own cleanup stops it.

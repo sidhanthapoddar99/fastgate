@@ -87,7 +87,6 @@
             "lock",
             "behind-lock",
             "behind-starved",
-            "behind-landing",
             "behind-alone",
             "runs-alone",
             "damaged",
@@ -138,7 +137,6 @@
         },
         "priority": {
           "enum": [
-            "landing",
             "normal"
           ]
         },
@@ -231,7 +229,6 @@
         },
         "priority": {
           "enum": [
-            "landing",
             "normal"
           ]
         },

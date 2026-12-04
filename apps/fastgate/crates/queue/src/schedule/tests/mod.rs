@@ -162,14 +162,6 @@ fn a_project_with_runs_going_waits_its_turn() {
 }
 
 #[test]
-fn a_landing_gate_goes_first() {
-    let mut land = suite("land", "p", 9);
-    land.who.priority = Priority::Landing;
-    let p = run(&machine(), &[], vec![edit("e", "q", 0), land]);
-    assert_eq!(names(&p), vec!["land", "e"]);
-}
-
-#[test]
 fn a_starved_suite_lets_only_the_edit_lane_pass() {
     let m = machine();
     let busy = [live(suite("x", "q", 0), 16)];

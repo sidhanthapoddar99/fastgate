@@ -130,38 +130,6 @@ fn a_could_not_run_result_at_a_reduced_cap_restores_the_cold_cap() {
 }
 
 #[test]
-fn an_old_ctl_entry_keeps_its_ceiling_when_the_new_pin_cannot_isolate_attempts() {
-    if crate::common::guard_off() {
-        return;
-    }
-    let sample = super::sample();
-    let scripts = sample.dir.path().join("scripts/gate");
-    std::fs::create_dir_all(&scripts).unwrap();
-    std::fs::write(scripts.join("queue-enter.sh"), "true\n").unwrap();
-    let args = [
-        "queue",
-        "exec",
-        "--json",
-        "--threads",
-        "1",
-        "--memory",
-        "512MiB",
-        "--run",
-        "ctl-1234AbCd",
-        "--estimate",
-        "old-ctl",
-        "--",
-        "bash",
-        "scripts/gate/queue-enter.sh",
-        "pending/ctl-1234AbCd",
-    ];
-    let first = assert_json_exit(&sample.run(&args), 0);
-    let second = assert_json_exit(&sample.run(&args), 0);
-    assert_eq!(first["exec"]["memory"], 512 * MIB);
-    assert_eq!(second["exec"]["memory"], 512 * MIB);
-}
-
-#[test]
 fn a_ceiling_overrun_exits_after_exactly_two_scope_attempts() {
     if crate::common::guard_off() {
         return;

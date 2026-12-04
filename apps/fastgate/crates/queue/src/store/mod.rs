@@ -2,17 +2,18 @@
 //! under the account's password-database home, in `.fastgate-queue/`:
 //!
 //! ```text
-//! admit.lock             one admission at a time, for every format
-//! v1/tickets/<run>.json  a waiting run, locked by the process that waits, touched at each check
-//! v1/leases/<run>.json   a running run, locked by its starter and its command
-//! v1/leases/<run>.run    how far the run's command has got, and where it runs
-//! v1/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
-//! v1/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
-//! v1/cleanup/<slice>.json  a slice a dead run left, to stop
-//! v1/holds/<name>.json   `run-<run>` or `project-<id>`: a hold `fastgate queue hold` placed
-//! v1/cancel/<run>.json   a run `fastgate queue cancel` named
-//! v1/cpu.json            the CPU sampler's recent readings
-//! v1/turns.json          when each project last got a grant, for taking turns
+//! admit.lock             one admission at a time
+//! v4/tickets/<run>.json  a waiting run, locked by the process that waits, touched at each check
+//! v4/leases/<run>.json   a running run, locked by its starter and its command
+//! v4/leases/<run>.run    how far the run's command has got, and where it runs
+//! v4/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
+//! v4/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
+//! v4/cleanup/<slice>.json  a slice a dead run left, to stop
+//! v4/holds/<name>.json   `run-<run>` or `project-<id>`: a hold `fastgate queue hold` placed
+//! v4/cancel/<run>.json   a run `fastgate queue cancel` named
+//! v4/.identity          the ID used to bind a registration to its queue
+//! v4/cpu.json            the CPU sampler's recent readings
+//! v4/turns.json          when each project last got a grant, for taking turns
 //! ```
 //!
 //! Per-home history stays in `queue/` in the selected fastgate home:
@@ -21,22 +22,14 @@
 //! v1/peaks/<project>/<target>.<class>.json  the measured peaks of recent runs, and its `.lock`
 //! v1/output/<run>.log    a `--json` run's command output, kept a week
 //! ```
-//!
-//! Format 1 lives in `v1/`. A record only ever gains fields, and an enum value a reader does not
-//! know reads as the most cautious one it does. Anything else is a new format in a new folder beside
-//! `v1/`: its writer also writes `v1/` while any supported version reads only that, and every
-//! version takes the one `admit.lock`. The plan's order is part of the format, because two versions
-//! that order differently could each keep room for the other's runs.
-//! Job activation leaves a boot-neutral fence in `v1/` before opening `v2/`. Legacy planners
-//! refuse grants at that fence because they cannot account for retained job outputs.
 
-mod activation;
 pub(crate) mod compiler;
 mod cpu;
 mod entries;
 mod files;
 mod identity;
 mod invocation;
+mod records;
 pub(crate) mod staged;
 #[cfg(test)]
 pub(crate) use invocation::checkout_test;
@@ -55,7 +48,6 @@ mod reclaim;
 mod retention;
 mod turns;
 
-pub use activation::JobLedger;
 pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
@@ -78,11 +70,13 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
-/// The admission lock inside `queue/`, outside every format's folder.
+/// The admission lock shared by every live queue writer.
 const LOCK: &str = "admit.lock";
 
-/// The folder of format 1 inside `queue/`.
-pub const GENERATION: &str = "v1";
+/// The live queue generation inside the account folder.
+pub const GENERATION: &str = "v4";
+const KEPT_GENERATION: &str = "v1";
+const ID_FILE: &str = ".identity";
 
 /// The folders of live state, in the account home queue.
 const LIVE: [&str; 7] = [
@@ -95,7 +89,7 @@ const KEPT: [&str; 2] = ["peaks", "output"];
 /// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]
 pub struct Store {
-    kind: StoreKind,
+    id: String,
     root: PathBuf,
     lock: PathBuf,
     kept: PathBuf,
@@ -107,11 +101,8 @@ pub struct Store {
     kept_pin: Option<(u64, u64)>,
 }
 
-#[derive(Debug, Clone)]
-enum StoreKind {
-    Legacy,
-    Jobs(Box<JobLedger>),
-}
+/// The live store also records invocation jobs and their output claims.
+pub type JobLedger = Store;
 
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
@@ -122,7 +113,7 @@ impl Store {
         {
             make_dir(parent)?;
         }
-        Self::split(&live, &home.path(Area::Queue))?.routed()
+        Self::split(&live, &home.path(Area::Queue))
     }
 
     /// A test build selected an isolated queue explicitly.
@@ -165,47 +156,20 @@ impl Store {
         }
         local(queue)?;
         layout(&root)?;
-        Self {
-            kind: StoreKind::Legacy,
+        let (id, pinned) = identify(&root)?;
+        Ok(Some(Self {
+            id,
             lock: queue.join(LOCK),
-            pinned: pin(&root)?,
+            pinned,
             kept_pin: None,
             root,
-            kept: kept.join(GENERATION),
-        }
-        .routed()
-        .map(Some)
+            kept: kept.join(KEPT_GENERATION),
+        }))
     }
 
     /// Attach a launcher to existing live state. An old launcher may never recreate a queue
     /// that disappeared before it could attach.
     pub(crate) fn for_launcher(root: &Path) -> fastgate_diag::Result<Self> {
-        if root
-            .file_name()
-            .is_some_and(|name| name == activation::LEDGER || name == activation::OUTPUT_LEDGER)
-        {
-            let parent = root
-                .parent()
-                .ok_or_else(|| io(root, "opened", &std::io::ErrorKind::InvalidInput.into()))?;
-            let legacy = Self::for_launcher(&parent.join(GENERATION))?;
-            let ledger = JobLedger::open_active(&legacy)?.ok_or_else(|| {
-                io(
-                    root,
-                    "opened",
-                    &std::io::Error::other("the job queue is not active"),
-                )
-            })?;
-            if ledger.root() != root {
-                return Err(io(
-                    root,
-                    "opened",
-                    &std::io::Error::other("the launch belongs to an inactive job ledger"),
-                ));
-            }
-            let mut store = ledger.store()?;
-            store.kept = root.to_path_buf();
-            return Ok(store);
-        }
         let queue = root
             .parent()
             .filter(|_| root.file_name().is_some_and(|n| n == GENERATION))
@@ -214,10 +178,11 @@ impl Store {
         check_dir(root)?;
         local(queue)?;
         layout(root)?;
+        let (id, pinned) = identify(root)?;
         Ok(Self {
-            kind: StoreKind::Legacy,
+            id,
             lock: queue.join(LOCK),
-            pinned: pin(root)?,
+            pinned,
             root: root.to_path_buf(),
             kept: root.to_path_buf(),
             kept_pin: None,
@@ -237,40 +202,26 @@ impl Store {
         make_dir(live)?;
         local(live)?;
         make_format(live)?;
-        let kept = kept.join(GENERATION);
+        let kept = kept.join(KEPT_GENERATION);
         for dir in [kept.parent().unwrap_or(&kept).to_path_buf(), kept.clone()]
             .into_iter()
             .chain(KEPT.iter().map(|d| kept.join(d)))
         {
             make_dir(&dir)?;
         }
+        let (id, pinned) = identify(&root)?;
         Ok(Self {
-            kind: StoreKind::Legacy,
+            id,
             lock: live.join(LOCK),
-            pinned: pin(&root)?,
+            pinned,
             kept_pin: Some(identity(&kept)?),
             root,
             kept,
         })
     }
 
-    /// Open the verified active format, if the legacy queue has been fenced.
-    pub fn routed(self) -> fastgate_diag::Result<Self> {
-        if matches!(&self.kind, StoreKind::Jobs(_)) {
-            self.check_pinned()?;
-            return Ok(self);
-        }
-        match JobLedger::open_active(&self)? {
-            Some(ledger) => ledger.store(),
-            None => Ok(self),
-        }
-    }
-
     /// Checks that the live folders are the ones the queue opened.
     pub(crate) fn check_pinned(&self) -> fastgate_diag::Result<()> {
-        if let StoreKind::Jobs(ledger) = &self.kind {
-            return ledger.verify_active();
-        }
         if pin(&self.root)? == self.pinned {
             return Ok(());
         }
@@ -301,12 +252,8 @@ impl Store {
         &self.root
     }
 
-    /// The address of machine-wide state that does not change with the job protocol.
-    pub fn shared_root(&self) -> &Path {
-        match &self.kind {
-            StoreKind::Legacy => self.root(),
-            StoreKind::Jobs(ledger) => ledger.shared_root(),
-        }
+    pub(crate) fn root_id(&self) -> &str {
+        &self.id
     }
 
     pub(crate) fn dir(&self, name: &str) -> PathBuf {
@@ -376,12 +323,19 @@ fn make_format(live: &Path) -> fastgate_diag::Result<()> {
         Err(e) => return Err(io(&root, "read", &e)),
     }
     let tmp = tempfile::Builder::new()
-        .prefix(".v1-new-")
+        .prefix(".queue-new-")
         .tempdir_in(live)
         .map_err(|e| io(live, "created", &e))?;
     for dir in LIVE {
         make_dir(&tmp.path().join(dir))?;
     }
+    let id = Path::new("/proc/sys/kernel/random/uuid");
+    let value = std::fs::read_to_string(id).map_err(|e| io(id, "read", &e))?;
+    let file = tmp.path().join(ID_FILE);
+    records::durable(
+        &file,
+        fastgate_home::atomic::write(&file, value.trim().as_bytes())?,
+    )?;
     match rustix::fs::renameat_with(
         rustix::fs::CWD,
         tmp.path(),
@@ -392,7 +346,24 @@ fn make_format(live: &Path) -> fastgate_diag::Result<()> {
         Ok(()) | Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => {}
         Err(e) => return Err(io(&root, "created", &e.into())),
     }
+    File::open(live)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| io(live, "flushed", &e))?;
     layout(&root)
+}
+
+fn identify(root: &Path) -> fastgate_diag::Result<(String, Vec<(u64, u64)>)> {
+    let pinned = pin(root)?;
+    let path = root.join(ID_FILE);
+    let invalid = std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid queue identity");
+    let bytes = read_small(&path)?.ok_or_else(|| io(&path, "read", &invalid))?;
+    let id = std::str::from_utf8(&bytes).map_err(|_| io(&path, "read", &invalid))?;
+    RunId::new(id)?;
+    if pinned.first() != Some(&identity(root)?) {
+        let why = std::io::Error::other("the queue changed while reading its identity");
+        return Err(io(root, "opened", &why));
+    }
+    Ok((id.to_owned(), pinned))
 }
 
 /// Checks that the format's folder at `root` holds every live folder.
@@ -602,6 +573,34 @@ mod tests {
                 .contains("filesystem type proc is not proven local"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn the_live_queue_uses_its_own_generation() {
+        let dir = tempfile::tempdir().expect("temp");
+        let live = dir.path().join("machine");
+        let kept = dir.path().join("home-queue");
+        let run = RunId::new("other-generation").unwrap();
+        let markers: Vec<_> = ["v1", "v2", "v3"]
+            .iter()
+            .map(|generation| {
+                let retired = live.join(generation).join("retired");
+                std::fs::create_dir_all(&retired).unwrap();
+                let marker = retired.join(format!("{run}.json"));
+                std::fs::write(&marker, b"old data").unwrap();
+                marker
+            })
+            .collect();
+        assert!(Store::existing_at(&live, &kept).unwrap().is_none());
+
+        let store = Store::split(&live, &kept).unwrap();
+        assert_eq!(store.root(), live.join(GENERATION));
+        assert_eq!(store.tree(&run).unwrap(), crate::TreeState::Unknown);
+        let reopened = Store::existing_at(&live, &kept).unwrap().unwrap();
+        assert_eq!(reopened.root_id(), store.root_id());
+        for marker in markers {
+            assert_eq!(std::fs::read(marker).unwrap(), b"old data");
+        }
     }
 
     #[test]

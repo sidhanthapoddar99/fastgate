@@ -62,7 +62,7 @@ pub struct Running {
     pub target: String,
     /// `edit` or `suite`.
     pub class: String,
-    /// `landing` or `normal`.
+    /// The priority class of this run.
     pub priority: String,
     pub threads: u32,
     pub memory: u64,

@@ -2,6 +2,8 @@
 
 Every fastgate run on the machine, from every project and worktree, takes a lease on threads and memory before it builds or tests. While the machine is full, it waits its turn. New work also waits while a known output disk is below its floor. There is one queue per user account, so your run may wait behind another agent's run in another repository.
 
+Before upgrading all worktrees to queue format v4, let the previous version’s runs finish. The new queue starts empty under `~/.fastgate-queue/v4/`. Both versions can otherwise admit work against the same machine budget.
+
 ## Why a run waits
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 threads and 0 are free`. That is normal: the run starts by itself when the lease fits. Do not kill it and start it again, because a new run goes to the back of the queue.
@@ -56,11 +58,7 @@ Hold, release or cancel only the runs you started. Ask the user before you touch
 
 `fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` puts a short run in the edit lane, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 
-In the fastgate repo, use `./ctl gate-queue run --short -- cargo fmt --check` for a quick guarded command. `--short` requests one thread and 512 MiB by default. `--threads N` and `--memory SIZE` override those defaults or set limits on an ordinary `run`. The queue records the request and enforces the memory limit with swap disabled.
-
-Add `--estimate KEY` to `fastgate queue exec` or use a compatible pin with `ctl gate-queue run`. The first run uses the requested ceiling. On later runs, the queue adds headroom to recent peaks and caps the result at the ceiling. The estimate uses measurements from the same checkout and requested width. Choose a stable key for comparable invocations, such as `fmt-check`. When the kernel proves a reduced memory cap was reached, the queue retires the attempt and tries once at the declared ceiling. It uses the retry for the verdict and measures a successful retry. CTL keeps the failed attempt’s receipt separate from the retry’s staged passes. `ctl gate-queue trial PIN THREADS MEMORY_MIB` takes the same options to exercise a staged pin.
-
-With a compatible active pin, CTL enrolls its test, parity, lint and typecheck workers when result reuse is off. A full gate enrolls when requested with `--all --rerun`. Each worker learns from admissions with matching arguments and worker limits. Compile-capable workers start at the declared ceiling until they have a successful measurement at the requested width. They retain the highest measured peak as a floor, independently of the window of recent runs. Older CTL wrappers use the declared ceiling because they cannot keep two attempts separate.
+For repeated commands, `fastgate queue exec --estimate KEY` can size the memory limit from recorded peaks for the same checkout and requested width. Choose a stable key for comparable invocations. The first run uses the requested ceiling. If a later run is stopped at a lower estimated limit, the queue retries once at the declared ceiling after the first attempt retires.
 
 ## Sizing a project's runs
 
@@ -79,13 +77,3 @@ Without `--machine`, `fastgate status` shows each target's last recorded result 
 `fastgate status --machine --disk` also measures each worktree's build folders, and `--pressure` adds the queue's recent memory-pressure samples.
 
 In `fastgate status --machine` and the live Queue page, a waiting row shows the reason, the runs ahead in the current plan, and live grants using the named resource. Its expected duration appears when the queue has a measurement for the workload.
-
-## Land a branch
-
-Run `fastgate land <branch>` or `ctl merge <branch>` on a clean local branch in an idle worktree. The queue reports the ID after checking the branch against the current default branch and the earlier queued landings. Use `--wait` for the landing verdict or `fastgate land --wait-for <id> --json` to read it later. A red gate exits 1. A gate that could not run exits 3. Both leave the default branch untouched.
-
-Use `fastgate land <branch> --prepare --wait` to check an exact candidate ahead of landing. A later landing can use that evidence if its tree, base, checkout and settings still match. The landing's suite requests at least eight threads, up to the profile's ceiling.
-
-After a fast-forward the background job checks the newest commit in its group. It runs the checked project's default and affected test targets in full, including their preparation steps. Opt-in test targets run only by name. Postsubmit disables pass reuse and build seeding. Fastgate's own plan includes workspace tests and doctests, gate-queue fixtures and Studio parity. Postsubmit uses the preemptible lane below foreground work. `FASTGATE_POSTSUBMIT_WINDOW` sets the minimum interval between starts and defaults to `20m`. A preempted attempt reports could-not-run and retries the same head in a later window.
-
-Use `fastgate land --wait-for <id> --postsubmit --json` for the group's result and log. You can also add `--postsubmit` to `fastgate land <branch> --wait`. If exact case replay identifies the same landing for every failure, the worker verifies a revert and adds it to local history, preserving later changes. A failure with only a whole-target verdict blocks advancement and needs a human decision. `fastgate land status --json` reports the most recent postsubmit-green commit in `pushable` and the retained receipts. The queue never pushes.

@@ -8,7 +8,6 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/gate/_gate.sh"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
-source "$CTL_ROOT/scripts/gate/_queue.sh"
 gate_quiet_reexec "$@"
 
 usage() { print_help "gate typecheck" "Typecheck every app (tsc · mypy · cargo check · go vet)." \
@@ -28,7 +27,6 @@ Options
 
 Cores and compiler jobs come from the TESTING section of .env (ctl gate --help)."; }
 
-FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
 names=()
 while (( $# )); do case "$1" in
@@ -36,13 +34,15 @@ while (( $# )); do case "$1" in
   *)  names+=("$1") ;;
 esac; shift; done
 gate_target_select typecheck ${names[@]+"${names[@]}"}
-fg_gate_worker typecheck "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+test_settings_init
 rc=0 ran=0
 for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   read -r name dir ecosystem <<< "$row"
   case "$ecosystem" in
     python) step "typecheck $dir (mypy)";        ( require_tools uv && cd "$dir" && uv run mypy app ) || rc=1 ;;
-    rust)   step "typecheck $dir (cargo check)"; ( require_tools cargo && cd "$dir" && cargo check --workspace --all-targets ) || rc=1 ;;
+    rust)   step "typecheck $dir (cargo check)"
+            require_tools cargo || exit 3
+            ( cd "$dir" && cargo check --workspace --all-targets ) || rc=1 ;;
     bun)    step "typecheck $dir (tsc)";         ( require_tools bun && cd "$dir" && bun run typecheck ) || rc=1 ;;
     go)     step "typecheck $dir (go vet)";      ( require_tools go && cd "$dir" && go vet ./... ) || rc=1 ;;
     *)      die "scripts/gate/_targets.sh gives $name the ecosystem '$ecosystem'; typecheck knows python, rust, bun and go" ;;

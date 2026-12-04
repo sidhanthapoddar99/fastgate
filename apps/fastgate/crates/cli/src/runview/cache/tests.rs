@@ -1,4 +1,4 @@
-use super::{BY_REQUEST, Decision, LANDING, NOT_ELIGIBLE, Off, bypass, notes, notes_each};
+use super::{BY_REQUEST, Decision, NOT_ELIGIBLE, Off, bypass, notes, notes_each};
 use crate::runview::Picked;
 use clap::{Arg, ArgAction, Command};
 use std::collections::BTreeMap;
@@ -28,18 +28,12 @@ fn picked() -> Picked {
     }
 }
 
-fn note(args: &[&str], landing: bool, off: Option<Off>) -> (&'static str, String) {
+fn note(args: &[&str], off: Option<Off>) -> (&'static str, String) {
     let picked = picked();
     let args = matches(args);
-    let [note] = notes(
-        bypass(&args, landing),
-        &args,
-        &picked,
-        &BTreeMap::new(),
-        off,
-    )
-    .try_into()
-    .unwrap_or_else(|_| panic!("one note"));
+    let [note] = notes(bypass(&args), &args, &picked, &BTreeMap::new(), off)
+        .try_into()
+        .unwrap_or_else(|_| panic!("one note"));
     let decision = match note.decision {
         Decision::Bypassed => "bypassed",
         Decision::Unkeyable => "unkeyable",
@@ -67,12 +61,8 @@ fn the_first_reason_that_holds_names_why_reuse_is_off() {
 #[test]
 fn a_bypass_outranks_the_reason_reuse_is_off() {
     assert_eq!(
-        note(&["--no-cache"], true, Some(Off::Guard)),
+        note(&["--no-cache"], Some(Off::Guard)),
         ("bypassed", BY_REQUEST.into())
-    );
-    assert_eq!(
-        note(&[], true, Some(Off::Guard)),
-        ("bypassed", LANDING.into())
     );
 }
 
@@ -88,37 +78,28 @@ fn a_run_with_reuse_off_names_the_reason_and_never_says_unavailable() {
         Off::Serial,
         Off::Enclosed,
     ] {
-        let (decision, why) = note(&[], false, Some(off));
+        let (decision, why) = note(&[], Some(off));
         assert_eq!((decision, why.as_str()), ("unkeyable", off.why()));
         assert!(!why.contains("unavailable"), "{why}");
     }
-    assert_eq!(note(&[], false, None), ("unkeyable", NOT_ELIGIBLE.into()));
+    assert_eq!(note(&[], None), ("unkeyable", NOT_ELIGIBLE.into()));
 }
 
 #[test]
 fn a_run_where_no_target_can_reuse_names_each_targets_own_reason() {
     let picked = picked();
     let own = |target: &str| format!("{target} declares nothing");
-    let each = |args: &[&str], landing: bool| {
+    let each = |args: &[&str]| {
         let args = matches(args);
-        let [note] = notes_each(
-            bypass(&args, landing),
-            &args,
-            &picked,
-            &BTreeMap::new(),
-            own,
-        )
-        .try_into()
-        .unwrap_or_else(|_| panic!("one note"));
+        let [note] = notes_each(bypass(&args), &args, &picked, &BTreeMap::new(), own)
+            .try_into()
+            .unwrap_or_else(|_| panic!("one note"));
         note
     };
-    let note = each(&[], false);
+    let note = each(&[]);
     assert!(matches!(note.decision, Decision::Unkeyable));
     assert_eq!(note.why, "t declares nothing");
-    let note = each(&["--no-cache"], false);
+    let note = each(&["--no-cache"]);
     assert!(matches!(note.decision, Decision::Bypassed));
     assert_eq!(note.why, BY_REQUEST);
-    let note = each(&[], true);
-    assert!(matches!(note.decision, Decision::Bypassed));
-    assert_eq!(note.why, LANDING);
 }

@@ -8,12 +8,8 @@ mod coverage;
 mod delta_git;
 mod follow_ups;
 mod git_target;
-mod hook_payload;
-mod landing;
-mod landing_child_fit;
 mod lanes;
 mod prepared;
-mod rebuild;
 mod reuse;
 mod review;
 mod shared_store;
@@ -21,16 +17,6 @@ mod suite_budget;
 mod tmpfs_fit;
 
 const CONFIG: &str = r#"
-[[gate-coverage-exempt]]
-paths = ["app/*.ts"]
-rungs = ["lint"]
-reason = "This fixture exercises lint with Ruff."
-
-[[gate-coverage-exempt]]
-paths = ["app/*.py"]
-rungs = ["typecheck"]
-reason = "This fixture exercises typechecking with TypeScript."
-
 [share]
 memory = "1GiB"
 cpu = "2"

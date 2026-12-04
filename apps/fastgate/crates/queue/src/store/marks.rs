@@ -160,7 +160,7 @@ impl Store {
     fn hold_dir(&self, mark: &Mark) -> PathBuf {
         match mark {
             Mark::Run(_) => self.dir("holds"),
-            Mark::Project(_) => self.shared_root().join("holds"),
+            Mark::Project(_) => self.root().join("holds"),
         }
     }
 
@@ -173,7 +173,7 @@ impl Store {
                 holds.runs.insert(run);
             }
         }
-        for path in list(&self.shared_root().join("holds"))? {
+        for path in list(&self.root().join("holds"))? {
             if let Some(project) = hold_name(&path, "project-")
                 && current_mark(&path)?
             {

@@ -100,7 +100,7 @@ impl Store {
         deadline: std::time::Instant,
     ) -> fastgate_diag::Result<super::staged::Prepared> {
         let path = self.ticket_path(&ticket.run);
-        let bytes = super::activation::encode(&path, ticket)?;
+        let bytes = super::records::encode(&path, ticket)?;
         super::staged::Prepared::new(path, bytes, deadline, true)
     }
 
@@ -220,9 +220,16 @@ mod tests {
         let runtime = d.path().join("runtime");
         let store = Store::at(&runtime).expect("first ledger");
         let a = store.admission().expect("first admission");
-        let ticket: Ticket =
-            serde_json::from_str(include_str!("../../tests/fixtures/v1/lease.json"))
-                .expect("known ticket");
+        let ticket: Ticket = serde_json::from_value(serde_json::json!({
+            "format": crate::model::FORMAT, "run": "who", "seq": 1,
+            "who": {
+                "project": "fixture", "worktree": "/checkout", "target": "test",
+                "class": "suite", "priority": "normal", "pid": 1, "pid_start": 1
+            },
+            "ask": { "threads_min": 1, "threads_max": 1, "memory": 0 },
+            "asked_at_ms": 1
+        }))
+        .expect("fixture ticket");
         let first = store.write_ticket(&a, &ticket).expect("old ticket");
         drop(a);
         std::fs::rename(&runtime, d.path().join("old")).expect("old runtime lost");
@@ -235,7 +242,9 @@ mod tests {
         assert!(successor.ticket_path(&ticket.run).is_file());
         assert!(
             !d.path()
-                .join("old/v1/tickets")
+                .join("old")
+                .join(super::super::GENERATION)
+                .join("tickets")
                 .join(format!("{}.json", ticket.run))
                 .exists()
         );

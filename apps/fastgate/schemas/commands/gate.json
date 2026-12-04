@@ -46,14 +46,12 @@
         "lookups_ms": { "type": "integer", "minimum": 0 },
         "coverage_ms": { "type": "integer", "minimum": 0 },
         "built_in_check_ms": { "type": "integer", "minimum": 0 },
-        "hook_grant_ms": { "type": ["integer", "null"], "minimum": 0 },
-        "hook_body_ms": { "type": ["integer", "null"], "minimum": 0 },
         "report_ms": { "type": "integer", "minimum": 0 }
       },
       "required": [
         "start_and_lock_ms", "git_selection_ms", "seal_and_candidates_ms", "pass_a_ms",
         "pass_b_ms", "marks_ms", "lookups_ms", "coverage_ms",
-        "built_in_check_ms", "hook_grant_ms", "hook_body_ms", "report_ms"
+        "built_in_check_ms", "report_ms"
       ],
       "additionalProperties": false
     },

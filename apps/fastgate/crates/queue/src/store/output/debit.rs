@@ -42,12 +42,9 @@ impl DiskReserves {
 
 impl Store {
     pub(in crate::store) fn output_disk_reserves(&self) -> Result<DiskReserves> {
-        let Some(ledger) = self.jobs().filter(|ledger| ledger.outputs_enabled()) else {
-            return Ok(DiskReserves::default());
-        };
         let boot = boot_id()?;
         let mut reserves = DiskReserves::default();
-        for record in ledger.output_records()? {
+        for record in self.output_records()? {
             reserves.add(record, boot);
         }
         Ok(reserves)

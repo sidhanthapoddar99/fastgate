@@ -26,7 +26,7 @@ impl Store {
         self.registered_launch(registration)?;
         let dir = self.retention_dir();
         make_dir(&dir)?;
-        std::fs::File::open(self.shared_root())
+        std::fs::File::open(self.root())
             .and_then(|file| file.sync_all())
             .map_err(|error| io(&dir, "flushed", &error))?;
         let path = dir.join(format!("{run}.json"));
@@ -159,36 +159,8 @@ impl Store {
         Ok(Some(TreeState::Exited))
     }
 
-    /// Cutover may discard the normal names of ended leases. Commit their proofs first.
-    pub(super) fn retention_ready_for_cutover(&self) -> Result<bool> {
-        let dir = self.retention_dir();
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => {
-                check_dir(&dir)?;
-                entries
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
-            Err(error) => return Err(io(&dir, "read", &error)),
-        };
-        for entry in entries {
-            let path = entry.map_err(|error| io(&dir, "read", &error))?.path();
-            if !super::entries::is_json(&path) {
-                continue;
-            }
-            let run = path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .and_then(|name| RunId::new(name).ok());
-            let Some(run) = run else { return Ok(false) };
-            if self.observe_retained(&run, true)? != Some(TreeState::Exited) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
     fn retention_dir(&self) -> PathBuf {
-        self.shared_root().join(".retained-trees")
+        self.root().join(".retained-trees")
     }
 
     fn retention(&self, run: &RunId) -> Result<Option<(PathBuf, Witness)>> {

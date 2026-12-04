@@ -34,8 +34,7 @@ pub(super) fn serve() -> Result<Outcome, Failure> {
     if !queue.speculative_supported()? {
         return Ok(service_state(true, false));
     }
-    let Some(_singleton) = singleton(queue.store.shared_root(), true).map_err(service_error)?
-    else {
+    let Some(_singleton) = singleton(queue.store.root(), true).map_err(service_error)? else {
         return Ok(service_state(true, true));
     };
     let interrupt = Interrupt::catch().map_err(service_error)?;
@@ -62,7 +61,7 @@ pub(super) fn status() -> Result<Outcome, Failure> {
     let store = Store::existing(&Area::Queue.path(&located.path))?;
     let mut running = false;
     if let Some(store) = store {
-        let root = store.shared_root();
+        let root = store.root();
         running = root.join(SINGLETON).is_file()
             && singleton(root, false).map_err(service_error)?.is_none();
     }

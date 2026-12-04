@@ -1,8 +1,6 @@
 //! Owned native build targets under the queue's machine-wide RAM budget.
 
 mod budget;
-#[cfg(test)]
-mod compatibility_tests;
 mod disk;
 #[cfg(test)]
 mod eviction_tests;
@@ -532,30 +530,6 @@ pub(crate) fn fixture_cache(store: &Store, checkout: &Path) -> Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_activated_tmpfs_queue_still_charges_the_legacy_catalogue() {
-        let temp = fixture_tmpfs();
-        let v1 = Store::at(&temp.path().join("queue")).unwrap();
-        let old = temp.path().join("old");
-        let new = temp.path().join("new");
-        fs::create_dir(&old).unwrap();
-        fs::create_dir(&new).unwrap();
-        let legacy = claim(&v1, 16384, 8192, &old, None).unwrap();
-        let artifact = legacy.dir.join("retained");
-        fs::write(&artifact, [1; 8192]).unwrap();
-        let v2 = v1.activate_jobs().unwrap().store().unwrap();
-        let refused = claim(&v2, 12288, 8192, &new, None).err().unwrap();
-        assert!(refused.to_string().contains("budget"), "{refused}");
-        assert!(artifact.is_file());
-        drop(legacy);
-        let replacement = claim(&v2, 12288, 8192, &new, None).unwrap();
-        assert!(replacement.dir.is_dir());
-        assert!(
-            !artifact.exists(),
-            "the v1 bytes were evicted before the new claim"
-        );
-    }
 
     #[test]
     fn unconfigured_or_overbooked_caches_do_not_displace_pinned_targets() {

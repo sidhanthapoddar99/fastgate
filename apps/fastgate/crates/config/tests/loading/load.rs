@@ -104,7 +104,6 @@ fn the_sample_with_every_key_loads_its_options() {
             argv: vec!["./ctl".into(), "test".into(), "platform-api".into()],
             junit: true,
             threads: None,
-            presubmit: None,
         }
     );
     assert_eq!(api.budget, Some(Duration::from_secs(120)));

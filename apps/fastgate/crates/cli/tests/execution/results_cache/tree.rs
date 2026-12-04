@@ -9,7 +9,7 @@ mod worktrees;
 
 use super::listing;
 use crate::common::{
-    Sample, code, guard_off, stderr,
+    Sample, code, guard_off,
     warm::{assert_hit, settle_inputs, until_hit},
 };
 use fastgate_home::{Home, Located, ProjectId, Source};
@@ -190,7 +190,7 @@ exit(!defined($peer) && $! == ENOENT ? 0 : 2);
 }
 
 #[test]
-fn filtered_and_landing_runs_leave_the_target_tree_untouched() {
+fn filtered_runs_leave_the_target_tree_untouched() {
     if guard_off() {
         return;
     }
@@ -198,54 +198,9 @@ fn filtered_and_landing_runs_leave_the_target_tree_untouched() {
     warm(&s);
     let store = store(&s).expect("a warmed target has a tree");
     let before = listing(store.path());
-    for (flags, env) in [
-        (&["--filter", "t"][..], &[][..]),
-        (&["--case", "t"][..], &[][..]),
-        (&[][..], &[("CTL_MERGE", "1")][..]),
-    ] {
-        let bypassed = run(&s, flags, env, 0);
+    for flags in [["--filter", "t"], ["--case", "t"]] {
+        let bypassed = run(&s, &flags, &[], 0);
         assert_eq!(bypassed["cache"][0]["decision"], "bypassed", "{bypassed}");
         assert_eq!(listing(store.path()), before);
     }
-}
-
-#[test]
-fn ctl_test_binary_reuse_stays_in_the_ordinary_store() {
-    if guard_off() {
-        return;
-    }
-    let s = sample(TARGET);
-    let lock = fs::File::create(s.dir.path().join(".git/ctl-gate.lock")).unwrap();
-    lock.lock().unwrap();
-    settle_inputs(&s, &[]);
-    let out = s
-        .command()
-        .args([
-            "__ctl-test-cache",
-            "fixture",
-            "--",
-            "/bin/sh",
-            "-c",
-            "read -r input < input.txt",
-        ])
-        .env("FASTGATE_CTL_CACHE_JSON", "1")
-        .env("FASTGATE_CACHE_SAMPLE_BPS", "0")
-        .output()
-        .unwrap();
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let ordinary = s
-        .home
-        .path()
-        .join("fastgate/cache")
-        .join(project(&s).folder_name())
-        .join("results/ordinary-v2");
-    assert!(
-        fs::read_dir(ordinary).unwrap().any(|entry| {
-            let name = entry.unwrap().file_name();
-            name.to_string_lossy().starts_with("pass-")
-        }),
-        "{}",
-        stderr(&out)
-    );
-    assert!(store(&s).is_none(), "{}", stderr(&out));
 }

@@ -21,7 +21,7 @@ pub(super) fn execute(
     let no_work = pick.no_work(&loaded);
     let mut observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let binding = observed.binding(&loaded, &pick, reference)?;
-    let eligible = cache_access(ctx, m, &loaded, &pick);
+    let eligible = cache_access(m, &loaded, &pick);
     let mut fence = (ctx.run_worker.is_none() && eligible.is_enabled() && !no_work)
         .then(|| checkout_lock(&repo.git_dir, true).ok())
         .flatten();
@@ -57,7 +57,6 @@ pub(super) fn execute(
         .as_ref()
         .filter(|job| {
             job.unit.tool == fastgate_lint::Tool::Mypy
-                && !ctx.landing
                 && !m.get_flag("no-cache")
                 && (loaded.cache_tree() != fastgate_config::global::CacheTree::On || deferred)
                 && warm::mode(m) == Some(warm::Mode::Credit)
@@ -160,14 +159,8 @@ fn warm_window(root: &std::path::Path) -> Option<FileReceipts> {
     receipts.legacy_can_reuse().then_some(receipts)
 }
 
-fn cache_access(
-    ctx: &Ctx<'_>,
-    m: &ArgMatches,
-    loaded: &Loaded,
-    pick: &pick::Pick,
-) -> cache::Access {
-    if ctx.landing
-        || m.get_flag("no-cache")
+fn cache_access(m: &ArgMatches, loaded: &Loaded, pick: &pick::Pick) -> cache::Access {
+    if m.get_flag("no-cache")
         || (pick.kind == Kind::Typecheck && warm::mode(m) == Some(warm::Mode::Verify))
     {
         return cache::Access::Disabled;

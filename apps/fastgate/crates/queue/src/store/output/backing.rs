@@ -1,6 +1,6 @@
+use super::filesystem;
 use super::{Allocation, OutputCap, RootIdentity};
 use crate::model::{Registration, Who};
-use crate::store::activation::identity;
 use crate::store::io;
 use fastgate_diag::Result;
 use rustix::fd::OwnedFd;
@@ -51,7 +51,7 @@ pub(super) fn prepare(
             grant_parent: None,
             project: who.project.clone(),
             checkout: who.worktree.clone(),
-            filesystem: identity::backing(&parent)?,
+            filesystem: filesystem::backing(&parent)?,
             parent,
             nonce,
             parent_id,
@@ -263,7 +263,7 @@ fn removal_parent(
     allocation: &Allocation,
 ) -> Result<Option<(OwnedFd, bool)>> {
     let same_boot = boot == crate::store::boot_id()?;
-    if !same_boot && matches!(allocation.filesystem, identity::Filesystem::Tmpfs { .. }) {
+    if !same_boot && matches!(allocation.filesystem, filesystem::Filesystem::Tmpfs { .. }) {
         return Ok(None);
     }
     pinned_parent(run, allocation, same_boot).map(|parent| Some((parent, same_boot)))
@@ -287,7 +287,7 @@ fn check_parent(
     if stat.st_uid != rustix::process::geteuid().as_raw()
         || stat.st_mode & 0o7777 != 0o700
         || !same_root(allocation.parent_id, found, same_boot)
-        || (!same_boot && identity::backing(&allocation.parent)? != allocation.filesystem)
+        || (!same_boot && filesystem::backing(&allocation.parent)? != allocation.filesystem)
     {
         return Err(super::refused(
             run,

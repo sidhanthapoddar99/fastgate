@@ -9,7 +9,7 @@ use serde_json::Value;
 impl Report {
     /// Whether any verified worker result describes work beyond cached credit and config checks.
     pub(in crate::commands::gate) fn ran_work(&self) -> bool {
-        let [lint, typecheck, test, check] = &self.rungs;
+        let [lint, typecheck, test, _] = &self.rungs;
         [lint, typecheck].iter().any(|row| row.ran_fresh("units"))
             || test.ran_fresh("targets")
             || test.details.as_ref().is_some_and(|details| {
@@ -20,10 +20,6 @@ impl Report {
                     })
                 })
             })
-            || check
-                .details
-                .as_ref()
-                .is_some_and(|details| details["hook_body_ms"].is_u64())
     }
 
     pub(in crate::commands::gate) fn observe_insight_memory(

@@ -331,14 +331,6 @@ was launched. The cause includes the last known reason for waiting when one was 
     next: Some("fastgate queue"),
 };
 
-pub const QUEUE_CUTOVER_BUSY: Code = Code {
-    id: "FG8032",
-    exit: ExitClass::CouldNotRun,
-    title: "a live lease is blocking queue activation",
-    explain: "The queue needs to activate a newer ledger before admitting work. A live lease still +holds the previous ledger, so activation must wait until that lease retires.",
-    next: Some("fastgate queue"),
-};
-
 pub const MEMORY_THROTTLED: Code = Code {
     id: "FG8033",
     exit: ExitClass::CouldNotRun,
@@ -387,7 +379,6 @@ pub const ALL: &[&Code] = &[
     &NESTED_PROJECT_MISMATCH,
     &SPECULATION_UNAVAILABLE,
     &ADMISSION_EXPIRED,
-    &QUEUE_CUTOVER_BUSY,
     &MEMORY_THROTTLED,
     &FOREGROUND_PREEMPTED,
 ];

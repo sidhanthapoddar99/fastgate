@@ -66,6 +66,6 @@ fn bucket(fixture: &Sample) -> PathBuf {
     let name = ProjectId::from_git_common_dir(&checkout).folder_name();
     fixture
         .runtime()
-        .join("fastgate/queue/v1/ram-builds-v2")
+        .join("fastgate/queue/v4/ram-builds-v2")
         .join(name)
 }

@@ -131,10 +131,6 @@ impl Row {
         if name == "run" && status == Status::Failed {
             test_failure(&details, &mut text);
         }
-        if let Some(path) = details["hook_log"].as_str() {
-            use std::fmt::Write;
-            let _ = writeln!(text, "  gate-check log: {}", verdict::single_line(path));
-        }
         text.extend(
             details["diagnostics"]
                 .as_array()
@@ -329,13 +325,11 @@ impl Report {
         Ok(())
     }
 
-    pub(super) fn stops_after_lane(&self, lane: Lane, landing: bool) -> bool {
-        // The suite is independently required on a landing, even after a red edit lane.
+    pub(super) fn stops_after_lane(&self, lane: Lane) -> bool {
         self.failure.is_some()
-            || self.rungs[lane.rungs()].iter().any(|row| {
-                row.status.stops()
-                    && !(landing && lane == Lane::Edit && row.status == Status::Failed)
-            })
+            || self.rungs[lane.rungs()]
+                .iter()
+                .any(|row| row.status.stops())
     }
 
     fn valid_order(&self, lane: Lane) -> bool {

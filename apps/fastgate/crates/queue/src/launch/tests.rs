@@ -9,10 +9,6 @@ use crate::store::{Liveness, liveness};
 use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Wait};
 
 pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
-    planned_in_layout(root, false)
-}
-
-fn planned_in_layout(root: &Path, jobs: bool) -> (Store, Lease, Slice) {
     assert!(scope::available(), "the monitor proof needs a user manager");
     use std::os::unix::fs::DirBuilderExt;
     let private = root.join("fastgate");
@@ -21,15 +17,6 @@ fn planned_in_layout(root: &Path, jobs: bool) -> (Store, Lease, Slice) {
         .create(&private)
         .expect("private runtime");
     let store = Store::at(&private.join("queue")).expect("store");
-    let store = if jobs {
-        store
-            .activate_jobs()
-            .expect("activate jobs")
-            .store()
-            .expect("v2 store")
-    } else {
-        store
-    };
     let queue = fixture_queue(&store);
     let label = root
         .file_name()
@@ -236,7 +223,7 @@ fn the_deadline_after_claim_frees_the_grant_without_submitting() {
 #[test]
 fn a_manager_client_spawn_failure_frees_the_grant() {
     let root = tempfile::tempdir().expect("private store");
-    let (store, mut lease, slice) = planned_in_layout(root.path(), true);
+    let (store, mut lease, slice) = planned(root.path());
     let id = lease.run().clone();
     let mut submitted = None;
     let fault = lease
@@ -297,7 +284,7 @@ fn fake_create_reply(
 #[test]
 fn a_definite_create_refusal_releases_the_grant_without_a_slice() {
     let root = tempfile::tempdir().expect("private store");
-    let (store, mut lease, slice) = planned_in_layout(root.path(), true);
+    let (store, mut lease, slice) = planned(root.path());
     let ack = fake_create_reply(&store, &mut lease, |slice| {
         format!("Call failed: Invalid unit name or type: {}", slice.name)
     });
@@ -315,7 +302,7 @@ fn a_definite_create_refusal_releases_the_grant_without_a_slice() {
 #[test]
 fn a_cancelled_lane_records_its_definite_create_refusal() {
     let root = tempfile::tempdir().expect("private store");
-    let (store, lease, slice) = planned_in_layout(root.path(), true);
+    let (store, lease, slice) = planned(root.path());
     let id = lease.record().ticket.registration();
     let ack_path = reserve_ack(&store, &id).expect("reserve the receipt");
     let ack = ack_name(&ack_path);
@@ -352,7 +339,7 @@ fn a_cancelled_lane_records_its_definite_create_refusal() {
 #[test]
 fn cancelling_a_lane_before_submission_prevents_the_create() {
     let root = tempfile::tempdir().expect("private store");
-    let (store, lease, slice) = planned_in_layout(root.path(), true);
+    let (store, lease, slice) = planned(root.path());
     let id = lease.record().ticket.registration();
     let ack_path = reserve_ack(&store, &id).expect("reserve the receipt");
     let ack = ack_name(&ack_path);
@@ -387,7 +374,7 @@ fn cancelling_a_lane_before_submission_prevents_the_create() {
 #[test]
 fn an_unknown_create_reply_keeps_the_grant_charged() {
     let root = tempfile::tempdir().expect("private store");
-    let (store, mut lease, slice) = planned_in_layout(root.path(), true);
+    let (store, mut lease, slice) = planned(root.path());
     let ack = fake_create_reply(&store, &mut lease, |slice| {
         format!(
             "Call failed: Unit {} was already loaded or has a fragment file.",
@@ -724,84 +711,6 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
             .expect("the grant was freed")
             .threads(),
         2
-    );
-}
-
-#[test]
-#[ignore = "requires the pinned fast-gate 0.1.13 binary in FG_TEST_OLD_QUEUE_BIN"]
-fn the_old_planner_admits_across_an_uncertain_monitor_creation() {
-    let old = std::env::var_os("FG_TEST_OLD_QUEUE_BIN").expect("pinned reader binary");
-    let root = tempfile::tempdir().expect("private store");
-    assert!(
-        Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(root.path())
-            .status()
-            .expect("git init")
-            .success()
-    );
-    let (store, mut lease, slice) = planned(root.path());
-    let id = lease.run().clone();
-    let mut accepted = None;
-    let fault = lease
-        .launch_with_creator(
-            &["true".into()],
-            StartWait::No,
-            None,
-            |_| panic!("the unconfirmed launcher cannot start"),
-            |planned, ack, cap, weight| {
-                let pending = check_submission(&store, &id, planned, ack);
-                assert_old_admits(&old, root.path(), "old-while-live");
-                accepted = Some((Monitor::accepted(&slice, ack, cap, weight), pending));
-                Err(RunError::Unconfirmed(std::io::Error::other("lost reply")))
-            },
-        )
-        .expect_err("submission was not acknowledged");
-    assert!(fault.cause.contains("lost reply"));
-    lease.release().expect("starter gone");
-    assert_old_admits(&old, root.path(), "old-after-death");
-    let (_monitor, pending) = accepted.expect("monitor");
-    assert!(
-        pending.is_file(),
-        "the old reader must preserve the sidecar"
-    );
-    removed(&store, &slice, &pending);
-}
-
-fn assert_old_admits(old: &std::ffi::OsStr, root: &Path, run: &str) {
-    const LEGACY_GLOBAL_FILE: &str = "config.toml";
-    let home = root.join("home");
-    std::fs::create_dir_all(&home).expect("fixture home");
-    std::fs::write(
-        home.join(LEGACY_GLOBAL_FILE),
-        "[reserve]\ndisk-floor = '0KiB'\n",
-    )
-    .expect("fixture disk reserve");
-    let output = Command::new(old)
-        .env("FASTGATE_PRIVATE_QUEUE", root)
-        .env("FASTGATE_HOME", home)
-        .env_remove(crate::LEASE_ENV)
-        .current_dir(root)
-        .args([
-            "queue",
-            "exec",
-            "--run",
-            run,
-            "--no-wait",
-            "--edit",
-            "--threads",
-            "1",
-            "--memory",
-            "256MiB",
-            "--",
-            "true",
-        ])
-        .output()
-        .expect("run old reader");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
     );
 }
 

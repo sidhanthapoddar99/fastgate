@@ -10,7 +10,7 @@ fn sampled_native_and_test_tree_passes_run_in_the_lanes() {
     if guard_off() {
         return;
     }
-    let sample = project(false);
+    let sample = project();
     // Seed with the same sampling environment that the recipes will validate.
     let gate = || run_env(&sample, ALL, 0, SAMPLE_ALL);
     until_hit(&sample, &[], gate, stored_or_sampled);

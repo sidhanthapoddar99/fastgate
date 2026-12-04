@@ -18,7 +18,7 @@ use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use crate::runview::record;
 use fastgate_cache::declared::SelectionMemo;
-use fastgate_config::{CommandPresubmit, JobId, RunKind};
+use fastgate_config::{JobId, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::jobs::invocation::Close;
@@ -64,14 +64,6 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
     let run = &work.loaded.config.runs[name];
     let case = match &run.kind {
         RunKind::Command { .. } if work.filter.is_some() => return None,
-        RunKind::Command {
-            presubmit: Some(CommandPresubmit::Smoke(cases)),
-            threads,
-            ..
-        } => {
-            let overrides = TOOL_WIDTH_ENV_NAMES.map(|key| run.env.get(key));
-            return digest(work, &("command-smoke-v1", name, cases, threads, overrides));
-        }
         RunKind::Command {
             threads: Some(width),
             junit,
@@ -260,16 +252,7 @@ pub(super) fn dispatch(
     selection: Selection<'_>,
 ) -> Result<Dispatch, Failure> {
     let interrupt = Interrupt::catch().map_err(output_fault)?;
-    let ledger = queue.store.activate_jobs()?;
-    let ledger = if !selection.prepare.is_empty() {
-        ledger.activate_outputs()?
-    } else if queue.child_memory_budget().is_none() {
-        ledger.outputs_for_outer_run()?
-    } else {
-        ledger
-    };
-    let mut queue = queue.clone();
-    queue.store = ledger.store()?;
+    let ledger = &queue.store;
     let checkout = super::project::checkout_root(work.loaded)?;
     let invocation = ledger.register_invocation(RunId::new(work.run_id)?, &checkout)?;
     let _signal_fence = interrupt
@@ -284,8 +267,8 @@ pub(super) fn dispatch(
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
         home,
-        queue: &queue,
-        ledger: &ledger,
+        queue,
+        ledger,
         invocation: &invocation,
         interrupt: &interrupt,
         work,
@@ -323,7 +306,7 @@ pub(super) fn dispatch(
             ledger.drain_invocation(&invocation)?;
             drop(_signal_fence);
             drop(interrupt);
-            super::serial(ctx, home, &queue, warnings.clone(), work).map_err(|mut failure| {
+            super::serial(ctx, home, queue, warnings.clone(), work).map_err(|mut failure| {
                 failure.0.splice(0..0, warnings);
                 failure
             })
@@ -812,10 +795,6 @@ impl Driver<'_, '_, '_> {
             )
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
-        let completion = prepared
-            .rebuild
-            .as_ref()
-            .and_then(|sizing| sizing.completion(self.home, self.work.project, &prepared.plan));
         self.work.share_checkout()?;
         if prepared.plan.record_tree || prepared.plan.record_rust_cases {
             self.tree.begin(self, &prepared.plan, &prepared.run);
@@ -832,9 +811,6 @@ impl Driver<'_, '_, '_> {
         }
         let setup = |cmd: &mut std::process::Command| {
             cmd.stdout(writer);
-            if let Some(completion) = &completion {
-                completion.configure(cmd);
-            }
             if self.ctx.json {
                 cmd.stderr(std::process::Stdio::null());
             }
@@ -863,7 +839,6 @@ impl Driver<'_, '_, '_> {
             prepared,
             job,
             started,
-            completion,
         })))
     }
 
@@ -872,7 +847,6 @@ impl Driver<'_, '_, '_> {
             mut prepared,
             job,
             started,
-            completion,
         } = *active;
         let picked = Picked {
             targets: vec![prepared.plan.target.clone()],
@@ -891,9 +865,6 @@ impl Driver<'_, '_, '_> {
         let grant = job.grant().grant;
         let complete = || {
             !self.interrupt.requested()
-                && completion
-                    .as_ref()
-                    .is_some_and(rebuild::Completion::present)
                 && reports::proves_completion(
                     &prepared.report,
                     &prepared.run,
@@ -906,7 +877,10 @@ impl Driver<'_, '_, '_> {
             *started,
             self.interrupt,
             |slice| sample_peaks(slice, &work, &mut peaks),
-            completion.as_ref().map(|_| &complete as &dyn Fn() -> bool),
+            prepared
+                .rebuild
+                .as_ref()
+                .map(|_| &complete as &dyn Fn() -> bool),
         )?;
         let receipt = retired.finished();
         if let Some(mut wait) = receipt.handoff_wait.clone() {
@@ -1026,7 +1000,6 @@ struct Active {
     prepared: Prepared,
     job: fastgate_queue::jobs::lifecycle::AdmittedJob,
     started: Box<fastgate_queue::Started>,
-    completion: Option<rebuild::Completion>,
 }
 
 enum Launching {

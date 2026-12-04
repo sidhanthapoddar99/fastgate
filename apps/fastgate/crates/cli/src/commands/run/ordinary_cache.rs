@@ -1,6 +1,5 @@
-//! The checkout fence and configuration shared by the runner and CTL's test worker.
+//! The runner's checkout lock and cache configuration.
 
-pub(crate) mod ctl;
 pub(super) mod declared;
 mod enclosing;
 mod hold;
@@ -54,7 +53,7 @@ pub(crate) fn keyed_environment(
         // A lease with no named slots leaves an inherited slot value visible to the child.
         !name.is_some_and(|name| {
             name != fastgate_queue::SLOTS_ENV && fastgate_queue::LEASE_ENV_NAMES.contains(&name)
-        }) && !matches!(name, Some("FG_CTL_QUEUE_SESSION" | "_" | RATE))
+        }) && !matches!(name, Some("_" | RATE))
             && !(guarded_temp && matches!(name, Some("FG_TEMP_CONTROL" | "TMPDIR")))
     })
 }
@@ -87,15 +86,14 @@ pub(crate) fn sample_rate() -> Result<SampleRate, &'static str> {
     }
 }
 
-/// The checkout lock's name in its Git folder, shared with CTL's scripts and worktree commands.
-const LOCK: &str = "ctl-gate.lock";
+/// The checkout lock's name in its Git folder.
+const LOCK: &str = "fastgate-checkout.lock";
 
 pub(crate) fn checkout_lock(git_dir: &Path, exclusive: bool) -> io::Result<FileLock> {
     open_lock(&git_dir.join(LOCK), exclusive, false)
 }
 
-/// Takes the lock at `path`. Without `wait`, a lock another holder keeps fails at once with
-/// `WouldBlock`, so a nested run inside CTL never waits on CTL's own lock.
+/// Without `wait`, return `WouldBlock` when another process holds this lock.
 fn open_lock(path: &Path, exclusive: bool, wait: bool) -> io::Result<FileLock> {
     let file = fs::openat(
         CWD,

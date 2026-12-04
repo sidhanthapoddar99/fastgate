@@ -179,8 +179,8 @@ pub const EXEC: Doc = Doc {
             does: "Run a short command in the edit lane and learn its measured peak",
         },
         Example {
-            run: "fastgate queue exec --edit --landing --target smoke --run smoke-1 --threads 1-2 --memory 64MiB -- true",
-            does: "Run a landing gate's smoke target ahead of other runs, with one or two threads",
+            run: "fastgate queue exec --edit --target smoke --run smoke-1 --threads 1-2 --memory 64MiB -- true",
+            does: "Run an edit-loop smoke target ahead of suites, with one or two threads",
         },
         Example {
             run: "fastgate queue exec --no-wait --edit --threads 1 --memory 64MiB -- true",

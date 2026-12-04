@@ -7,7 +7,7 @@ mod tests;
 
 use super::{Queue, Request};
 use crate::machine;
-use crate::model::{Cap, Class, Registration, RunId};
+use crate::model::{Class, Registration, RunId};
 use crate::store::{Scan, Stage, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_home::{Area, flock::FileLock};
@@ -46,39 +46,6 @@ impl Queue {
         }
     }
 
-    /// Check the project and checkout cap for a full postsubmit run.
-    /// Small individual requests can still run on an eligible postsubmit lane.
-    pub fn check_postsubmit_capacity(&self, req: &Request) -> Result<()> {
-        let machine = self.machine()?;
-        if let Some(why) = self.speculative_budget_blocker(&machine)? {
-            return Err(capability_refusal(&req.run, &why));
-        }
-        let cap = req.cap.strictest(req.checkout_cap);
-        if cap.is_empty() {
-            return Ok(());
-        }
-        let budget = self.limits.budget(&machine)?;
-        let cap = cap.resolved(&budget);
-        if let Some(threads) = cap.threads.filter(|&threads| threads < MIN_THREADS) {
-            return Err(capability_refusal(
-                &req.run,
-                &format!(
-                    "the configured postsubmit profile allows at most {threads} threads; {FLOOR}"
-                ),
-            ));
-        }
-        if let Some(memory) = cap.memory.filter(|&memory| memory < MIN_MEMORY) {
-            return Err(capability_refusal(
-                &req.run,
-                &format!(
-                    "the configured postsubmit profile allows at most {} of memory; {FLOOR}",
-                    crate::bytes(memory)
-                ),
-            ));
-        }
-        Ok(())
-    }
-
     fn speculative_blocker(&self) -> Result<Option<String>> {
         let machine = self.machine()?;
         if !machine.supports_speculation() {
@@ -113,22 +80,6 @@ impl Queue {
         }))
     }
 
-    fn speculative_budget_blocker(&self, machine: &machine::Machine) -> Result<Option<String>> {
-        let budget = match self.limits.budget(machine) {
-            Ok(budget) => budget,
-            Err(why) if why.code.id == code::NO_BUDGET.id => {
-                return Ok(Some(format!("{}; {FLOOR}", why.cause)));
-            }
-            Err(why) => return Err(why),
-        };
-        let (threads, memory) =
-            crate::schedule::most(&budget, machine, Class::Speculative, Cap::default());
-        Ok((threads < MIN_THREADS || memory < MIN_MEMORY).then(|| {
-            let memory = crate::bytes(memory);
-            format!("the configured queue budget leaves {threads} threads and {memory} of memory for speculation; {FLOOR}")
-        }))
-    }
-
     /// Start foreground work before acquiring a checkout lock. A machine where the service was
     /// never initialized has no speculative interlock to open or create.
     pub fn enter_foreground_if_active(home_root: &Path) -> Result<Foreground> {
@@ -146,18 +97,18 @@ impl Queue {
 
     /// Sample whether it is worth preparing an optional run. Admission rechecks this state.
     pub fn speculative_idle(&self) -> Result<bool> {
-        let store = self.store.clone().routed()?;
+        let store = &self.store;
         let scan = store.scan()?;
         scan.require_complete()?;
-        idle(&store, &scan)
+        idle(store, &scan)
     }
 
     /// Cancel an exact speculative ticket or grant, and prove its tree cannot still hold locks.
     pub fn stop_speculative(&self, registration: &Registration) -> Result<()> {
-        let store = self.store.clone().routed()?;
+        let store = &self.store;
         let until = Instant::now() + retire::LIMIT;
-        let marked = retire::mark(&store, until, Some(registration))?;
-        retire::wait_for_empty(&store, until, marked)
+        let marked = retire::mark(store, until, Some(registration))?;
+        retire::wait_for_empty(store, until, marked)
     }
 
     /// Serialize the final, already prepared publication with foreground arrival and cancellation.
@@ -168,14 +119,14 @@ impl Queue {
         registration: &Registration,
         commit: impl FnOnce() -> Result<T>,
     ) -> Result<Option<T>> {
-        let store = self.store.clone().routed()?;
+        let store = &self.store;
         let _admission = store.admission()?;
-        let Some(_idle) = fence::idle(&store)? else {
+        let Some(_idle) = fence::idle(store)? else {
             return Ok(None);
         };
         let scan = store.scan()?;
         scan.require_complete()?;
-        if foreground_pending(&scan) || !can_publish(&store, &scan, registration)? {
+        if foreground_pending(&scan) || !can_publish(store, &scan, registration)? {
             return Ok(None);
         }
         commit().map(Some)
@@ -263,9 +214,8 @@ fn enter(store: &Store) -> Result<Foreground> {
     let Some(lock) = fence::shared(store, until)? else {
         return Ok(Foreground { _lock: None });
     };
-    let store = store.clone().routed()?;
-    let marked = retire::mark(&store, until, None)?;
-    retire::wait_for_empty(&store, until, marked)?;
+    let marked = retire::mark(store, until, None)?;
+    retire::wait_for_empty(store, until, marked)?;
     Ok(Foreground { _lock: Some(lock) })
 }
 

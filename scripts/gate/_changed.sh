@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/gate/_changed.sh — what a changed-only `ctl gate` runs. SOURCE it after _lib.sh and
-# scripts/gate/_targets.sh. scripts/gate/all.sh is the one caller.
+# scripts/gate/_targets.sh. The ladder and the standalone test rung share this selection.
 #
 # THE CHANGE SET
 #   ctl gate, ctl gate --changed   the uncommitted changes: the diff against HEAD, plus untracked files.
@@ -15,33 +15,17 @@
 #   everything   ctl and scripts/, the toolchain file, a shared package under apps/packages/, root
 #                config such as .env.template, and any path no rule names. Every rung runs on every
 #                target.
-#   check        docker/, skills/ apart from skill templates, and documentation no suite reads:
-#                AGENTS.md, CLAUDE.md and README.md anywhere, and any other Markdown outside apps/.
-#                Only the check rung reads them.
+#   check        docker/ and documentation no suite reads: AGENTS.md, CLAUDE.md and README.md
+#                anywhere, and any other Markdown outside apps/. Only the check rung reads them.
 #   a target     a path inside a folder of GATE_TARGETS (_targets.sh), plus the targets that
-#                GATE_REACHES adds for it. skills/fastgate/templates/ reaches fastgate, because its
-#                integration test loads every template.
+#                GATE_REACHES adds for it.
 # A skipped check that looks green is a wrong answer that looks right, so a path with no rule
 # widens the run instead of narrowing it.
 #
 # [ADAPT] GATE_REACHES, and the rules in changed_owner, when one app's change can break another.
 # A narrower rule is the repo's choice to record; a missing rule only costs time.
-# Shared inputs return "everything", which reaches both fastgate and parity.
 declare -A GATE_REACHES=()
-parity_path_dependencies() (
-  set -o pipefail
-  cd "$CTL_ROOT/tools/parity" || exit
-  cargo metadata --locked --offline --format-version 1 | jq -er --arg root "$CTL_ROOT/" '
-    .resolve.root as $harness
-    | if $harness == null then error("missing parity root") else . end
-    | .packages[]
-    | select(.source == null and .id != $harness)
-    | .manifest_path
-    | if startswith($root) and endswith("/Cargo.toml") and . != ($root + "Cargo.toml") and (contains("\n") | not)
-      then ltrimstr($root) | rtrimstr("/Cargo.toml")
-      else error("parity dependency outside the checkout") end
-  '
-)
+
 GATE_LIST_MAX=40   # the changed paths a real run prints; --dry-run prints every one
 
 # changed_owner <path> — "<owner>|<reason>", owner ∈ everything · check · a target name
@@ -53,27 +37,10 @@ changed_owner() {
     apps/packages/*)         echo "everything|a shared package; every app that imports it"; return ;;
   esac
   case "$1" in
-    apps/fastgate/VERSION) echo "check|the runtime product version"; return ;;
-    tools/parity/Cargo.lock) echo "parity|the parity lockfile"; return ;;
-    apps/fastgate/Cargo.toml|apps/fastgate/Cargo.lock)
-      echo "everything|workspace manifest or lockfile used by parity"; return ;;
-    apps/fastgate/.cargo/*)
-      echo "everything|Cargo settings used by parity"; return ;;
-    rust-toolchain.toml|apps/fastgate/rust-toolchain|apps/fastgate/rust-toolchain.toml|apps/fastgate/schemas/fastgate.schema.json)
-      echo "everything|toolchain or schema used by parity"; return ;;
-    apps/fastgate/*)
-      if [[ -z $parity_paths ]]; then
-        echo "everything|could not resolve parity's offline Cargo dependencies"; return
-      fi ;;
-  esac
-  while IFS= read -r dependency; do
-    if [[ -n $dependency && $1 == "$dependency/"* ]]; then
-      echo "everything|a parity Cargo path dependency"; return
-    fi
-  done <<<"$parity_paths"
-  case "$1" in
-    AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|LICENSE-*)
+    AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|LICENSE-MIT|LICENSE-APACHE|apps/fastgate/VERSION)
                              echo "check|documentation; only the check rung reads it"; return ;;
+  esac
+  case "$1" in
     skills/fastgate/templates/*)
                              echo "fastgate|a skill template; the fastgate test loads every one"; return ;;
     skills/*)                echo "check|a skill's instructions; only the check rung reads them"; return ;;
@@ -87,7 +54,7 @@ changed_owner() {
   esac
 }
 
-# gate_resolve_base <base> — print the full hash of the commit a --delta base names, or refuse.
+# gate_resolve_base <base> [flag] — print the full hash the base names, or refuse.
 #   A branch, tag or commit: what `git rev-parse --verify <base>^{commit}` resolves. A reflog date
 #     (name@{…}) is refused, because git reads its date leniently.
 #   A date-time: YYYY-MM-DD, or YYYY-MM-DD HH:MM[:SS] with a space or a T, in local time; a date
@@ -97,23 +64,23 @@ changed_owner() {
 #   A date with no commit at or before it, a name that is both a date and a git name, and anything
 #   else are refused by name.
 gate_resolve_base() {
-  local base="$1" is_date=0 moment="" epoch commit
-  [[ $base != *'@{'* ]] || die "--delta: $base uses a reflog date, which git reads leniently; give a commit, a branch or a date-time"
+  local base="$1" flag="${2:---delta}" is_date=0 moment="" epoch commit
+  [[ $base != *'@{'* ]] || die "$flag: $base uses a reflog date, which git reads leniently; give a commit, a branch or a date-time"
   if [[ $base =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})([T ]([0-9]{2}):([0-9]{2})(:([0-9]{2}))?)?$ ]]; then
     is_date=1
     moment="${BASH_REMATCH[1]} ${BASH_REMATCH[3]:-00}:${BASH_REMATCH[4]:-00}:${BASH_REMATCH[6]:-00}"
     # date -d accepts the moment only when it exists; the round trip refuses one it would shift.
     epoch=$(date -d "$moment" +%s 2>/dev/null) && [[ $(date -d "@$epoch" '+%Y-%m-%d %H:%M:%S') == "$moment" ]] \
-      || die "--delta: $base is not a real date and time"
+      || die "$flag: $base is not a real date and time"
   fi
   if commit=$(git rev-parse --verify --quiet "$base^{commit}" 2>/dev/null); then
-    (( ! is_date )) || die "--delta: $base is both a date-time and a git name here; give the commit hash instead"
+    (( ! is_date )) || die "$flag: $base is both a date-time and a git name here; give the commit hash instead"
   elif (( is_date )); then
     commit=$(git rev-list -1 --first-parent --before="$(date -d "@$epoch" +%Y-%m-%dT%H:%M:%S%z)" HEAD) \
-      || die "--delta: git could not search the history for $base"
-    [[ -n $commit ]] || die "--delta: no commit on HEAD's first-parent line is at or before $base"
+      || die "$flag: git could not search the history for $base"
+    [[ -n $commit ]] || die "$flag: no commit on HEAD's first-parent line is at or before $base"
   else
-    die "--delta: $base is neither a branch or commit here nor a date-time (YYYY-MM-DD, or YYYY-MM-DD HH:MM[:SS] with a space or a T)"
+    die "$flag: $base is neither a branch or commit here nor a date-time (YYYY-MM-DD, or YYYY-MM-DD HH:MM[:SS] with a space or a T)"
   fi
   printf '%s\n' "$commit"
 }
@@ -142,7 +109,7 @@ gate_reaches_check() {
   done
 }
 
-# gate_changed_select [base] [all] — print the change set's header, then each path and its owner;
+# gate_changed_select [base] [all] [flag] — print the change set's header, then each path and its owner;
 # a second argument `all` lists every path, else the first GATE_LIST_MAX. No base: the uncommitted
 # changes. Sets, for the plan and the closing line:
 #   CHANGED_FULL     1 when every rung must run on every target
@@ -152,17 +119,18 @@ gate_reaches_check() {
 #   CHANGED_WHY      why the run widened, when CHANGED_FULL is 1
 #   CHANGED_BASE     the commit the change set counts from, empty outside git
 gate_changed_select() {
-  local asked="${1:-}" list_all="${2:-}" commit base list path line owner reason target name extra shown=0 wide_shown=0
+  local asked="${1:-}" list_all="${2:-}" flag="${3:---delta}"
+  local commit base list path line owner reason target name extra shown=0 wide_shown=0
   CHANGED_NONE="" CHANGED_WHY="" CHANGED_BASE=""
   gate_reaches_check
   if ! command -v git >/dev/null 2>&1 || [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) != true ]]; then
-    [[ -z $asked ]] || die "--delta needs a git checkout to find the changes since $asked"
+    [[ -z $asked ]] || die "$flag needs a git checkout to find the changes since $asked"
     _changed_widen "this is no git checkout"
     return 0
   fi
   if [[ -n $asked ]]; then
-    commit=$(gate_resolve_base "$asked") || exit 1
-    base=$(git merge-base "$commit" HEAD) || die "--delta: $asked has no merge base with HEAD"
+    commit=$(gate_resolve_base "$asked" "$flag") || exit 1
+    base=$(git merge-base "$commit" HEAD) || die "$flag: $asked has no merge base with HEAD"
     CHANGED_SCOPE="the changes since $asked ($(git rev-parse --short "$commit"))"
     CHANGED_NONE="no changes since $asked ($(git rev-parse --short "$commit"))"
     step "delta since $asked → $(_changed_commit "$commit")"
@@ -210,4 +178,14 @@ gate_changed_select() {
   done < <(printf '%s\n' "${GATE_TARGETS[@]}")
   CHANGED_TARGETS=${CHANGED_TARGETS# }
   return 0
+}
+
+# gate_changed_targets <rung> — the reached targets with a folder on disk, in table order.
+# A deleted app's paths still count as changed, but there is nothing left to check there.
+gate_changed_targets() {
+  local name folder _ out=""
+  while read -r name folder _; do
+    [[ " $CHANGED_TARGETS " == *" $name "* && -d $CTL_ROOT/$folder ]] && out+=" $name"
+  done < <(gate_target_rows "$1")
+  printf '%s\n' "${out# }"
 }

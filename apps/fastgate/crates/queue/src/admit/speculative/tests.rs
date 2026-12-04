@@ -22,7 +22,7 @@ fn absent_service_keeps_foreground_entry_read_only() {
     let (_root, queue) = fixture();
     let _foreground = queue.enter_foreground().unwrap();
     assert!(!queue.speculative_idle().unwrap());
-    assert!(!queue.store.shared_root().join("speculative.lock").exists());
+    assert!(!queue.store.root().join("speculative.lock").exists());
 }
 
 #[test]
@@ -70,51 +70,7 @@ fn the_service_cannot_admit_work_below_its_usable_machine_floor() {
     assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
     assert_eq!(fault.exit_code(), 3);
     assert!(fault.cause.contains("the host has 7 threads"), "{fault}");
-    assert!(
-        queue
-            .store
-            .clone()
-            .routed()
-            .unwrap()
-            .scan()
-            .unwrap()
-            .tickets
-            .is_empty()
-    );
-}
-
-#[test]
-fn the_service_explains_the_configured_budget_ceiling() {
-    let (root, mut queue) = fixture();
-    queue.limits.reserve_cpu = Amount::Count(9);
-    queue.prepare_speculative().unwrap();
-    let optional = request(root.path(), "optional", Class::Speculative);
-    let fault = queue.check_postsubmit_capacity(&optional).unwrap_err();
-    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
-    assert!(
-        fault
-            .cause
-            .contains("the configured queue budget leaves 7 threads"),
-        "{fault}"
-    );
-}
-
-#[test]
-fn postsubmit_checks_explicit_project_and_checkout_caps_instead_of_the_ask() {
-    let (root, queue) = fixture();
-    let mut request = request(root.path(), "optional", Class::Speculative);
-    queue.check_postsubmit_capacity(&request).unwrap();
-    request.cap.threads_percent = Some(25);
-    let fault = queue.check_postsubmit_capacity(&request).unwrap_err();
-    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
-    assert!(fault.cause.contains("allows at most 4 threads"), "{fault}");
-    request.cap.threads_percent = Some(50);
-    request.checkout_cap.memory = Some(15 << 30);
-    let fault = queue.check_postsubmit_capacity(&request).unwrap_err();
-    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
-    assert!(fault.cause.contains("allows at most 15.0 GiB"), "{fault}");
-    request.checkout_cap.memory = Some(16 << 30);
-    queue.check_postsubmit_capacity(&request).unwrap();
+    assert!(queue.store.scan().unwrap().tickets.is_empty());
 }
 
 #[test]
@@ -172,9 +128,7 @@ fn a_foreground_grant_revokes_an_unlaunched_speculative_registration() {
         None::<()>
     );
     let foreground = request(root.path(), "foreground", Class::Suite);
-    let granted = foreground_queue(&queue)
-        .admit(foreground, Wait::No, &mut |_| {})
-        .unwrap();
+    let granted = queue.admit(foreground, Wait::No, &mut |_| {}).unwrap();
     assert!(!granted.is_speculative());
     assert!(lease.store().cancelled(&id).unwrap());
     assert!(lease.foreground_preempted().unwrap());
@@ -219,7 +173,7 @@ fn a_foreground_grant_recognizes_a_speculative_launch_retired_before_attachment(
     drop(lock);
 
     let foreground = request(root.path(), "foreground", Class::Suite);
-    let granted = foreground_queue(&queue)
+    let granted = queue
         .admit(foreground, Wait::No, &mut |_| {})
         .expect("the exact unstarted cancellation has already retired");
     assert!(!granted.is_speculative());
@@ -291,9 +245,7 @@ fn a_live_speculative_tree_retires_before_foreground_and_stops_holding_a_build_l
     );
     let began = Instant::now();
     let foreground = request(root.path(), "foreground", Class::Suite);
-    let _foreground = foreground_queue(&queue)
-        .admit(foreground, Wait::No, &mut |_| {})
-        .unwrap();
+    let _foreground = queue.admit(foreground, Wait::No, &mut |_| {}).unwrap();
     eprintln!(
         "exact speculative retirement and foreground admission: {:?}",
         began.elapsed()
@@ -398,13 +350,6 @@ fn fixture() -> (tempfile::TempDir, Queue) {
     queue.probe = Probe::Fixed(Machine::fixed(16, 64 << 30, 64 << 30));
     queue.cgroups.clear();
     (root, queue)
-}
-
-fn foreground_queue(queue: &Queue) -> Queue {
-    // Each foreground CLI opens the active format at startup.
-    let mut reader = queue.clone();
-    reader.store = reader.store.routed().unwrap();
-    reader
 }
 
 fn request(root: &Path, name: &str, class: Class) -> Request {

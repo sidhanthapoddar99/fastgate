@@ -1,18 +1,17 @@
 //! Try to credit the locked gate selection before admitting any worker lane.
 
 use super::{
-    Lane, check_hook,
+    Lane,
     plan::{Inputs, Mode, Selection},
     report::{Report, Row},
-    supervisor::fault,
 };
 use crate::commands::worktree_cache::{Draw, Recipe as Hedge};
 use crate::commands::{check, native_check, run};
-use crate::frame::spec::{Failure, Outcome};
+use crate::frame::spec::Outcome;
 use crate::runview::{self, EmptyPlan};
 use clap::ArgMatches;
 use fastgate_home::{Home, ProjectId};
-use fastgate_queue::{Lease, launch::Interrupt};
+use fastgate_queue::launch::Interrupt;
 use fastgate_reuse::BatchTiming;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,8 +67,6 @@ pub(super) struct Phases {
     lookups_ms: u64,
     coverage_ms: u64,
     built_in_check_ms: u64,
-    hook_grant_ms: Option<u64>,
-    hook_body_ms: Option<u64>,
     pub(super) report_ms: u64,
 }
 
@@ -131,7 +128,7 @@ impl Probe<'_, '_> {
         phases.native(native.timing, native.coverage, test_time);
         let selection = Instant::now();
         let current = Inputs::load(self.args, self.mode).ok()?;
-        let picked = current.tests(self.mode, false).ok()?;
+        let picked = current.tests(self.mode).ok()?;
         if current.loaded.project != inputs.loaded.project
             || current.loaded.consulted_files != inputs.loaded.consulted_files
             || current.native_pair().ok()? != [lint, typecheck]
@@ -201,13 +198,7 @@ impl Probe<'_, '_> {
         Some((outcome, at.elapsed()))
     }
 
-    pub(super) fn finish(
-        &self,
-        credit: Credit,
-        report: &mut Report,
-        mut phases: Phases,
-        admit_hook: impl FnOnce(&Interrupt) -> Result<Option<Lease>, Failure>,
-    ) {
+    pub(super) fn finish(&self, credit: Credit, report: &mut Report, mut phases: Phases) {
         let inputs = &self.selection.inputs;
         if !self.interrupt.requested() {
             for origin in &credit.speculative_origins {
@@ -230,62 +221,11 @@ impl Probe<'_, '_> {
         let at = Instant::now();
         let builtin = check::gate(&inputs.loaded, inputs.tracked());
         phases.built_in_check_ms = millis(at.elapsed());
-        let checked = self.hook(builtin, &credit.binding, report, &mut phases, admit_hook);
-        report.rungs[3] = Row::outcome("check", checked, at.elapsed());
+        report.rungs[3] = Row::outcome("check", Ok(builtin), at.elapsed());
         report.phases = Some(phases);
         if self.interrupt.requested() {
             report.interrupt_worker();
         }
-    }
-
-    fn hook(
-        &self,
-        builtin: Outcome,
-        binding: &str,
-        report: &mut Report,
-        phases: &mut Phases,
-        admit: impl FnOnce(&Interrupt) -> Result<Option<Lease>, Failure>,
-    ) -> Result<Outcome, Failure> {
-        let inputs = &self.selection.inputs;
-        if builtin.exit_code(true) != 0
-            || inputs.loaded.project.gate_check.is_none()
-            || self.interrupt.requested()
-        {
-            return Ok(builtin);
-        }
-        let at = Instant::now();
-        let lease = admit(self.interrupt)?;
-        phases.hook_grant_ms = Some(millis(at.elapsed()));
-        let Some(mut lease) = lease else {
-            return Ok(builtin);
-        };
-        report.lease = Some(lease.run().to_string());
-        if self.interrupt.requested() {
-            return Ok(builtin);
-        }
-        let at = Instant::now();
-        let current = Inputs::load(self.args, self.mode)?;
-        let picked = current.tests(self.mode, false)?;
-        let current_binding = current.binding(Some(&picked))?;
-        phases.git_selection_ms += millis(at.elapsed());
-        if current_binding != binding {
-            return Err(fault(
-                "the gate plan changed while waiting for its check hook grant",
-            ));
-        }
-        if self.interrupt.requested() {
-            return Ok(builtin);
-        }
-        let outcome = check_hook::payload::run(
-            builtin,
-            &current.loaded,
-            &mut lease,
-            self.mode,
-            current.base(),
-            self.interrupt,
-        )?;
-        phases.hook_body_ms = outcome.parts().1["hook_body_ms"].as_u64();
-        Ok(outcome)
     }
 }
 

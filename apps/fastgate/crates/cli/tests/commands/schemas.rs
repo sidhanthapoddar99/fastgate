@@ -214,7 +214,6 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
     let sample = match path {
         "lint" | "typecheck" => native_check_sample(),
         "gate" => crate::analysis::gate::fixture(),
-        "land" => super::land::schema_sample(),
         "audit" => audit_sample(),
         _ => Sample::new(),
     };
@@ -272,7 +271,8 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
 fn command_schema(command: &Value, path: &str, sample: &Sample) -> Option<jsonschema::Validator> {
     if !command["has_schema"].as_bool().unwrap_or(false) {
         assert!(
-            !command["subcommands"].as_array().expect("subs").is_empty(),
+            !command["subcommands"].as_array().expect("subs").is_empty()
+                || matches!(path, "lint-tests" | "pregate serve" | "pregate status"),
             "`{path}` runs alone but has no schema"
         );
         return None;

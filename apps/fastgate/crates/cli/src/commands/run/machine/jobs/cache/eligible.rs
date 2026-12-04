@@ -34,14 +34,6 @@ impl<'a> Shape<'a> {
         let run = &loaded.config.runs[leaf];
         let parent = &loaded.config.runs[target];
         let (proof, program) = match &run.kind {
-            RunKind::Command {
-                presubmit: Some(fastgate_config::CommandPresubmit::Smoke(_)),
-                ..
-            } => {
-                return Err(
-                    "a command presubmit smoke run cannot reuse a whole-target verdict".into(),
-                );
-            }
             RunKind::Command { argv, junit, .. } => {
                 let proof = if *junit { Proof::Junit } else { Proof::Command };
                 (proof, argv.first().map(String::as_str))

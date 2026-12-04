@@ -3,7 +3,6 @@
 mod credit;
 mod gradle;
 mod identity;
-pub(in crate::commands) use identity::program as resolve_program;
 pub(crate) mod mypy;
 mod pytest;
 mod scope;

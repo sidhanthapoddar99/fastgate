@@ -687,7 +687,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let mut full = fill(&s);
     // Crash a supervised run with an owned slice. Pending creation has its own recovery tests.
     launched(&s, "full");
-    let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
+    let record = s.runtime().join("fastgate/queue/v4/leases/full.run");
     let doc: Value =
         serde_json::from_slice(&std::fs::read(&record).expect("the launch record")).expect("JSON");
     assert_eq!(doc["slice_ownership"]["kind"], "owned");
@@ -1254,7 +1254,7 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
 
     // Only this private fixture changes. The enclosing run can stay active while no new
     // command can fit its reserve. Its copy of the hard floor stays below available memory.
-    let root = s.runtime().join("fastgate/queue/v1");
+    let root = s.runtime().join("fastgate/queue/v4");
     let store = fastgate_queue::Store::at(root.parent().expect("queue")).expect("store");
     let a = store.admission().expect("admission lock");
     let path = root.join("leases/parent-reserve.json");

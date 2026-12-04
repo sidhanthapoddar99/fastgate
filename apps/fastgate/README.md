@@ -20,17 +20,12 @@ cargo run -p fastgate -- --version
 cargo build --release          # target/release/fastgate
 ```
 
-It reads no environment keys yet.
-
 ## Test it
 
-```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings -D clippy::cognitive_complexity
-cargo test
-```
-
-`cargo nextest run` runs the same tests with cargo-nextest.
+From the repository root, run `./ctl test fastgate` for the workspace's unit
+tests, integration tests, and doctests. The same Cargo worker runs in the
+gate. Use `./ctl gate lint` for rustfmt and Clippy, and `./ctl gate
+typecheck` for `cargo check`.
 
 ## Stack additions
 

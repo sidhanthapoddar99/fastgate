@@ -1,7 +1,7 @@
 //! The durable output claim belongs to the same ledger as its job and invocation.
 
-use super::activation::{encode, identity::Filesystem};
 use super::job_record::refused;
+use super::records::encode;
 use super::{Admission, JobLedger, Store, boot_id, io, read_small, staged};
 use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::jobs::output::{
@@ -17,6 +17,8 @@ use std::sync::Arc;
 mod backing;
 mod debit;
 mod drain;
+mod filesystem;
+use filesystem::Filesystem;
 mod fingerprint;
 pub(crate) use debit::DiskReserves;
 pub(crate) use drain::OutputDebit;
@@ -86,7 +88,6 @@ impl JobLedger {
         manifest: &OutputManifest,
     ) -> Result<u64> {
         let owner = self.require_open(a, id.invocation())?;
-        self.require_outputs(id.producer())?;
         valid_manifest(id, manifest)?;
         if let OutputCap::Disk { backing, .. } = &manifest.cap
             && backing.starts_with(&owner.checkout)
@@ -146,12 +147,12 @@ impl JobLedger {
         Ok(())
     }
 
-    fn output_path(&self, id: &GenerationId) -> PathBuf {
-        self.root().join(format!("output-{}.json", id.producer()))
+    fn output_record_path(&self, run: &RunId) -> PathBuf {
+        self.root().join(format!("output-{run}.json"))
     }
 
     fn read_output(&self, run: &RunId) -> Result<Option<Generation>> {
-        let path = self.root().join(format!("output-{run}.json"));
+        let path = self.output_record_path(run);
         let Some(bytes) = read_small(&path)? else {
             return Ok(None);
         };
@@ -206,7 +207,7 @@ impl JobLedger {
         verify: impl FnOnce(&Admission) -> Result<()>,
     ) -> Result<()> {
         let end = staged::deadline();
-        let path = self.output_path(&after.id);
+        let path = self.output_record_path(after.id.producer());
         let bytes = encode(&path, after)?;
         let prepared = staged::Prepared::new(path, bytes, end, false)?;
         crate::bounded_io::within(Some(end), || {
@@ -439,22 +440,16 @@ impl Store {
     }
 
     fn output_claim(&self, run: &RunId) -> Result<Option<Generation>> {
-        match self.jobs() {
-            Some(ledger) => ledger.read_output(run),
-            None => Ok(None),
-        }
+        self.read_output(run)
     }
 
     fn change_output(&self, id: &GenerationId, event: Move) -> Result<()> {
         let run = id.producer();
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(run, "the output ledger is not active"))?;
-        let record = ledger
+        let record = self
             .read_output(run)?
             .filter(|record| &record.id == id)
             .ok_or_else(|| refused(run, "its output claim is missing"))?;
-        ledger.move_output(record, event)
+        self.move_output(record, event)
     }
 }
 

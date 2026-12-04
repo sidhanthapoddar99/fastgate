@@ -20,7 +20,6 @@
 
 pub mod args;
 mod artifacts;
-pub(crate) mod capacity;
 pub mod check;
 mod docs;
 pub(crate) use docs::is_doc;
@@ -106,30 +105,7 @@ impl Runner for NextestRunner<'_> {
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let width = crate::test_width(self.settings.threads, ctx.width);
-        let capacity = match capacity::Plan::from_env(ctx, width) {
-            Ok(capacity) => capacity,
-            Err(why) => return capacity_fault(ctx, &why),
-        };
-        let docs_width = match capacity.as_ref().map(|plan| plan.limits(width)) {
-            Some(Ok((initial, _))) => initial,
-            Some(Err(why)) => return capacity_fault(ctx, &why),
-            None => width,
-        };
-        self.execute_plan(ctx, filter, phase, sink, capacity, docs_width)
-    }
-}
-
-impl NextestRunner<'_> {
-    fn execute_plan(
-        &self,
-        ctx: &RunCtx<'_>,
-        filter: Option<&Filter>,
-        phase: &mut Phase,
-        sink: &mut dyn ResultSink,
-        capacity: Option<capacity::Plan>,
-        docs_width: u32,
-    ) -> Executed {
+        let docs_width = crate::test_width(self.settings.threads, ctx.width);
         let automatic =
             !matches!(self.schedule, Schedule::Around(_)) && docs::enabled(self.settings, filter);
         if automatic && matches!(filter, Some(Filter::Case(_))) {
@@ -145,37 +121,31 @@ impl NextestRunner<'_> {
             #[cfg(test)]
             retained: None,
         };
-        let mut native = self.execute_cases(&pass, filter, phase, sink, capacity);
+        let mut native = self.execute_cases(&pass, filter, phase, sink);
         if automatic && matches!(phase, Phase::Running) && docs::can_append(&native) {
             let docs = docs::run(self.settings, ctx, filter, phase, sink, docs_width);
             docs::append(ctx, &mut native, docs);
         }
         native
     }
+}
 
+impl NextestRunner<'_> {
     fn execute_cases(
         &self,
         pass: &Pass<'_>,
         filter: Option<&Filter>,
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
-        capacity: Option<capacity::Plan>,
     ) -> Executed {
         let ctx = pass.ctx;
-        let adaptive = capacity.is_some();
         if !self.settings.embedded {
             // The external runner can express exact IDs for retries. An internal case cut
             // additionally requires the fresh producer proof held by the embedded runner.
-            if adaptive {
-                return capacity_fault(ctx, "a gate worker plan needs the bundled Rust runner");
-            }
             return self.judged(pass, filter, phase, sink);
         }
-        match fork::execute(self, pass, filter, phase, sink, capacity) {
+        match fork::execute(self, pass, filter, phase, sink) {
             fork::Attempt::Executed(result) => *result,
-            fork::Attempt::Unavailable(why) if adaptive || self.settings.presubmit.is_some() => {
-                capacity_fault(ctx, &why)
-            }
             fork::Attempt::Unavailable(why) => {
                 ctx.launcher.refuse_artifacts();
                 let mut external = self.judged(pass, filter, phase, sink);
@@ -191,13 +161,6 @@ impl NextestRunner<'_> {
             }
         }
     }
-}
-
-fn capacity_fault(ctx: &RunCtx<'_>, why: &str) -> Executed {
-    Executed::stopped(Diagnostic::error(
-        &code::CANNOT_START,
-        format!("target `{}`: {}", ctx.target, ctx.launcher.redact(why)),
-    ))
 }
 
 /// What the nextest attempt observed before any other producer could start.

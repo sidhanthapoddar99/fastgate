@@ -1,10 +1,5 @@
 # A project config that sets every key fastgate.toml takes. Tests read it; keep it complete.
 config-dir = "machine"
-gate-check = ["true"]
-[[gate-coverage-exempt]]
-paths = ["docs/example.ts"]
-rungs = ["lint"]
-reason = "The examples are checked by the documentation build."
 
 [project]
 id = "sample"
@@ -117,22 +112,6 @@ profile = "verification-native"
 reader-build-cache = ["target"]
 threads = 4
 selection = "opt-in"
-
-[target.rust-smoke]
-runner = "rust"
-
-[target.rust-smoke.presubmit]
-smoke = "tests/smoke.cases"
-mode = "changed-members"
-heavy-binaries = ["agent-gateway::integration"]
-
-[target.command-smoke]
-runner = "command"
-command = ["./tests/check-fixtures"]
-
-[target.command-smoke.presubmit]
-smoke = "tests/fixtures.cases"
-full-paths = ["scripts/**", "tests/**"]
 
 [target.go-tests]
 runner = "go"

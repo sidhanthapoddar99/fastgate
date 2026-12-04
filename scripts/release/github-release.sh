@@ -45,13 +45,10 @@ release_require_checkout() {
 release_fresh_gate() {
   release_require_checkout
   say "· full uncached gate before publishing"
-  # The publishing process has credentials. Give the gate only its runtime and parity settings.
-  local -a parity=()
-  if [[ -v FASTGATE_PARITY_STUDIO ]]; then parity=("FASTGATE_PARITY_STUDIO=$FASTGATE_PARITY_STUDIO"); fi
+  # The publishing process has credentials. Give the gate only its runtime settings.
   env -i "PATH=$PATH" "HOME=$HOME" "CI=${CI:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" \
     "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
-    "${parity[@]}" \
-    WORKTREE_ONLY=0 CTL_MERGE=1 GATE_REUSE=0 ./ctl gate --all --rerun ||
+    WORKTREE_ONLY=0 ./ctl gate --all --rerun ||
     die "the uncached release gate failed; nothing published"
   release_require_checkout
 }

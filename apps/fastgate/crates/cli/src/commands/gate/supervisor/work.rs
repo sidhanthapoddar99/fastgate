@@ -1,7 +1,7 @@
 //! Execute the rows of a gate worker's verified lane.
 
 use super::super::{
-    Lane, Samples, capture, check_hook,
+    Lane, Samples, capture,
     plan::{Inputs, Mode},
     report::{Report, Row, Status},
     reuse_switch::Reuse,
@@ -9,7 +9,6 @@ use super::super::{
 use super::{fault, io_fault};
 use crate::commands::{
     check,
-    land::presubmit,
     native_check::{self, EditClippy, Kind, pick::Pick},
     run,
 };
@@ -105,29 +104,15 @@ impl Work<'_, '_> {
     }
 
     fn check(&self) -> Result<Outcome, Failure> {
-        let mut current = crate::selection::load(self.args)?;
-        presubmit::apply(&mut current)?;
+        let current = crate::selection::load(self.args)?;
         let initial = &self.inputs.loaded;
         if current.root != initial.root
             || current.project != initial.project
             || current.consulted_files != initial.consulted_files
-            || presubmit::policies(&current) != presubmit::policies(initial)
-            || presubmit::command_policies(&current) != presubmit::command_policies(initial)
         {
             return Err(fault("the gate config changed while the ladder ran"));
         }
-        let outcome = check::gate(&current, &self.inputs.repo.tracked()?);
-        if outcome.exit_code(true) != 0 {
-            return Ok(outcome);
-        }
-        check_hook::run(
-            outcome,
-            &current,
-            self.lease,
-            self.mode,
-            self.inputs.base(),
-            &self.queue.store.output_path(self.lease.run()),
-        )
+        Ok(check::gate(&current, &self.inputs.repo.tracked()?))
     }
 
     fn native(

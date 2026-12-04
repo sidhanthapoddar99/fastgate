@@ -17,9 +17,6 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
     source: &Source<'_, '_>,
     target: &str,
 ) -> Result<Rust, String> {
-    if std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1") {
-        return Err("a landing runs Rust cases fresh".into());
-    }
     let loaded = source.work.loaded;
     let run = eligible(source, target)?;
     let settings = embedded(run)?;
@@ -28,13 +25,7 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
         return Err("the Rust target uses a private working directory".into());
     }
     let mut vars = environment::effective(&source.ambient, &run.env, false);
-    for name in [
-        "FG_CTL_RUST_WIDTH_PLAN",
-        "FG_RUST_CASE_RECORDING",
-        "FG_CTL_FENCE_COPIES",
-    ] {
-        vars.remove(OsStr::new(name));
-    }
+    vars.remove(OsStr::new("FG_RUST_CASE_RECORDING"));
     let roots = roots(loaded, &vars)?;
     let mut recipe = super::identity(
         target,

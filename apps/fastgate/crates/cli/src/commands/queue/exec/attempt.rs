@@ -9,7 +9,7 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Finished, Lease, Queue, Request, Wait};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(super) struct Runner<'a, 'ctx> {
     pub ctx: &'a Ctx<'ctx>,
@@ -18,7 +18,6 @@ pub(super) struct Runner<'a, 'ctx> {
     pub interrupt: &'a Interrupt,
     pub wait: Wait,
     pub memory_wait: StartWait,
-    pub parity_admission: Option<&'a Path>,
 }
 
 pub(super) struct Attempt {
@@ -36,13 +35,6 @@ impl Runner<'_, '_> {
         automatic: bool,
     ) -> Result<Attempt, Failure> {
         let mut lease = self.admit(req)?;
-        if self.parity_admission.is_some() && !lease.has_owned_scope() {
-            return Err(Diagnostic::error(
-                &code::SPECULATION_UNAVAILABLE,
-                "postsubmit requires its own verified scope",
-            )
-            .into());
-        }
         if sizing.is_some() && !lease.has_owned_scope() {
             return Err(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
@@ -87,20 +79,12 @@ impl Runner<'_, '_> {
 
     fn admit(&self, req: Request) -> Result<Lease, Failure> {
         let (run, target) = (req.run.clone(), req.target.clone());
-        let mut observe = |verdict: &fastgate_queue::schedule::Verdict| {
-            self.ctx.admission.observe(&run, &target, verdict)
-        };
-        let admitted = if self.parity_admission.is_some() {
-            self.queue
-                .admit_postsubmit(req, self.wait, self.interrupt, &mut observe)
-        } else {
-            self.queue
-                .admit_observed(req, self.wait, self.interrupt, &mut observe)
-        };
+        let admitted = self
+            .queue
+            .admit_observed(req, self.wait, self.interrupt, &mut |verdict| {
+                self.ctx.admission.observe(&run, &target, verdict)
+            });
         admitted.map_err(|mut diagnostic| {
-            if let Some(directory) = self.parity_admission {
-                crate::commands::land::parity_admission::record(directory, &diagnostic);
-            }
             if diagnostic.code.id == code::NEVER_FITS.id {
                 diagnostic
                     .notes

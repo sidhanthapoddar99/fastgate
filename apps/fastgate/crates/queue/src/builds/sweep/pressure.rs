@@ -34,7 +34,7 @@ pub struct Receipt {
 
 impl Receipt {
     pub(crate) fn read(store: &Store) -> Result<Option<Self>, String> {
-        crate::store::read_small(&store.shared_root().join(FILE))
+        crate::store::read_small(&store.root().join(FILE))
             .map_err(|error| error.cause)
             .and_then(|data| {
                 data.map(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
@@ -76,7 +76,7 @@ pub(crate) fn run(store: &Store, id: &RunId, checkout: &Path, goals: &BTreeMap<u
         reclaimed_bytes: report.reclaimed_bytes,
     };
     if let Ok(data) = serde_json::to_vec(&record)
-        && let Err(fault) = fastgate_home::atomic::write(&store.shared_root().join(FILE), &data)
+        && let Err(fault) = fastgate_home::atomic::write(&store.root().join(FILE), &data)
     {
         eprintln!("fastgate: run {id}: Cargo incremental sweep receipt: {fault}");
     }
@@ -86,7 +86,7 @@ pub(super) fn try_lock(store: &Store) -> io::Result<FileLock> {
     store
         .check_pinned()
         .map_err(|error| io::Error::other(error.cause))?;
-    let root = files::root(store.shared_root())?;
+    let root = files::root(store.root())?;
     let file = fs::openat(
         &root,
         LOCK,

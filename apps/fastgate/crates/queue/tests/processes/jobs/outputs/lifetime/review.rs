@@ -40,14 +40,8 @@ fn assert_abandoned_output_recovered(cut: &str) {
     );
 
     let queue = helper::queue(dir.path());
-    let ledger = queue
-        .store
-        .activate_jobs()
-        .unwrap()
-        .activate_outputs()
-        .unwrap();
-    let store = ledger.store().unwrap();
-    store.cleanup();
+    let ledger = queue.store.clone();
+    ledger.cleanup();
     ledger.retire_output(&generation).unwrap();
     let producer = ledger
         .job(generation.producer(), generation.invocation())

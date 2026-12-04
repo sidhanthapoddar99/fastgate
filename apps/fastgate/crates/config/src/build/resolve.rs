@@ -117,7 +117,6 @@ pub fn resolve(
         .collect();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
-        super::runs::check_presubmit(target, file.defaults.rust_runner.value, &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         check_audit_env(name, target, &strip_session_env, &mut faults);
         model.rules.extend(owns_rule(name, target, &mut faults));

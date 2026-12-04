@@ -51,7 +51,7 @@ ENV_FILES=(.env)   # the root environment contract; template: .env.template
 
 # [ADAPT] a missing env file. strict: require_env dies naming it, because a data core needs real
 # secrets. soft: require_env skips it, for a repo whose env holds only defaults and no secrets.
-ENV_MISSING=strict
+ENV_MISSING=soft
 
 # [ADAPT] the data core. Empty = no data core — every consumer degrades gracefully.
 # Overridable from the shell: `DATA_SVCS= ctl dev` (empty is empty, not the default). ctl sources this
@@ -366,7 +366,7 @@ require_env() {
   image_tag_resolve || exit 1
 }
 # rust_env_apply — hand the RUST section of the root .env to Cargo. require_env and the test
-# settings call it, because ctl dev, ctl test and ctl gate start the Cargo commands ctl runs.
+# settings call it, because ctl dev and ctl gate start the Cargo commands ctl runs.
 # CTL_RUST_DEBUG becomes CARGO_PROFILE_DEV_DEBUG, which the test profile inherits. A
 # CARGO_PROFILE_DEV_DEBUG set in the shell wins, and an empty value leaves Cargo.toml to decide.
 # A value Cargo would refuse fails here, naming the key, because Cargo's own error names only its

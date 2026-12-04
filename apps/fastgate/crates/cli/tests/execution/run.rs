@@ -1,7 +1,6 @@
 //! `run` judges, records and reports; `times` and `plan` read what it recorded and never create a
 //! home of their own.
 
-mod landing_environment;
 mod live;
 mod manager_deadline;
 mod modes;
@@ -261,9 +260,7 @@ needs = ["build"]
     std::fs::write(
         s.dir.path().join("lease-proof"),
         r#"set -eu
-generation=v1
-if [ -f "$QUEUE_ROOT/jobs.activation" ]; then generation=v2; fi
-file="$QUEUE_ROOT/$generation/leases/$FASTGATE_LEASE.json"
+file="$QUEUE_ROOT/v4/leases/$FASTGATE_LEASE.json"
 test -f "$file"
 printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
 "#,
@@ -908,7 +905,7 @@ fn a_leaf_worker_requires_its_own_verified_job_grant() {
 fn a_direct_target_holds_one_registered_job_through_its_result() {
     let s = Sample::new();
     let root = s.runtime().join("fastgate/queue");
-    let live = root.join("v2/leases");
+    let live = root.join("v4/leases");
     std::fs::write(
         s.dir.path().join("fastgate.toml"),
         r#"
@@ -926,10 +923,10 @@ command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let run = report["run_id"].as_str().unwrap();
     let job: Value =
-        serde_json::from_slice(&std::fs::read(root.join(format!("v2/job-{run}.json"))).unwrap())
+        serde_json::from_slice(&std::fs::read(root.join(format!("v4/job-{run}.json"))).unwrap())
             .unwrap();
     let parent: Value = serde_json::from_slice(
-        &std::fs::read(root.join(format!("v2/invocation-{run}.json"))).unwrap(),
+        &std::fs::read(root.join(format!("v4/invocation-{run}.json"))).unwrap(),
     )
     .unwrap();
     assert_eq!(job["phase"]["phase"], "done");
@@ -1115,10 +1112,7 @@ timeout = "30s"
     .unwrap();
     let live = s.runtime().join("fastgate/queue");
     std::fs::create_dir_all(live.parent().unwrap()).unwrap();
-    let ledger = fastgate_queue::Store::at(&live)
-        .unwrap()
-        .activate_jobs()
-        .unwrap();
+    let ledger = fastgate_queue::Store::at(&live).unwrap();
     let mut holder = s
         .command()
         .args([
@@ -1130,10 +1124,7 @@ timeout = "30s"
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let holder_lease = ledger
-        .store()
-        .unwrap()
-        .lease_path(&fastgate_queue::RunId::new("holder").unwrap());
+    let holder_lease = ledger.lease_path(&fastgate_queue::RunId::new("holder").unwrap());
     while !holder_lease.exists() {
         assert!(
             holder.try_wait().unwrap().is_none(),

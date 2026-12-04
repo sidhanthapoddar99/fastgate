@@ -10,22 +10,21 @@ fn an_authenticated_speculative_pass_that_omits_a_changed_source_runs_the_checke
     if guard_off() {
         return;
     }
-    let sample = project(false);
+    let sample = project();
     let root = sample.dir.path();
     fs::write(root.join("app/lint.py"), "lint = 2\n").unwrap();
     fs::write(root.join("app/other.py"), "other = 2\n").unwrap();
-    fs::write(root.join("app/a.ts"), "export const value = 2;\n").unwrap();
     let changed = &["--changed"];
-    warm(&sample, changed);
+    warm(&sample, super::ALL);
     omit_covered_source(&sample);
 
-    let checked = run(&sample, changed, 0);
-    assert_lane(&checked, ["passed"; 4]);
+    let checked = run(&sample, changed, 3);
+    assert_lane(&checked, ["passed", "could-not-run", "passed", "passed"]);
     let lint = cache(&checked, 0);
     assert_eq!(lint["decision"], "miss", "{checked}");
     let why = lint["why"].as_str().unwrap();
     assert!(
-        why.contains("did not cover the gate's changed sources"),
+        why.contains("does not cover the requested files"),
         "{checked}"
     );
     assert_eq!(

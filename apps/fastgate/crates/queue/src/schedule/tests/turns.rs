@@ -1,5 +1,5 @@
 //! Who goes first across grants, and what a run that waits keeps from the runs after it: a
-//! landing gate, a starved run's slots and locks, and conflicting lock claims by arrival.
+//! starved run's slots and locks, and conflicting lock claims by arrival.
 
 use super::*;
 
@@ -52,26 +52,6 @@ fn a_project_whose_run_just_ended_does_not_win_its_turn_again() {
     let b1 = ticket("b1", "b", Class::Suite, (4, 4), 1, 3);
     let p = plan_now(&m, &[], vec![waiter(a2, 900), waiter(b1, 0)], 1_000);
     assert_eq!(granted(&p), vec![("b1".into(), 4)], "a was served last");
-}
-
-#[test]
-fn a_landing_gate_that_does_not_fit_holds_back_later_suites_at_once() {
-    let m = machine();
-    let busy = [live(suite("x", "q", 0), 18)];
-    let mut land = ticket("land", "p", Class::Suite, (8, 8), 1, 5);
-    land.who.priority = Priority::Landing;
-    let small = ticket("small", "r", Class::Suite, (1, 1), 1, 0);
-    let e = ticket("e", "r", Class::Edit, (1, 1), 1, 0);
-    let ws = vec![waiter(land, 0), waiter(small, 0), waiter(e, 0)];
-    let p = plan_now(&m, &busy, ws, 1_000);
-    assert!(matches!(reason(&p, "land"), Reason::Threads { .. }));
-    let run = RunId::new("land").expect("id");
-    assert_eq!(reason(&p, "small"), Reason::BehindLanding { run });
-    assert_eq!(
-        granted(&p),
-        vec![("e".into(), 1)],
-        "the edit lane still passes"
-    );
 }
 
 #[test]
@@ -250,7 +230,6 @@ fn a_peer_waiting_on_the_same_exclusive_slot_does_not_reserve_the_lane() {
         per_thread: false,
     };
     let mut wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 0);
-    wide.who.priority = Priority::Landing;
     wide.ask.slots.insert("db".into(), exclusive);
     let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, 1);
     narrow.ask.slots.insert("db".into(), exclusive);
@@ -286,34 +265,18 @@ fn a_starved_outside_waiter_cannot_hold_a_slot_the_sole_run_needs() {
 }
 
 #[test]
-fn a_peers_shared_lock_cannot_leave_both_landing_and_edit_waiting() {
+fn a_peer_blocked_by_a_starved_waiters_reservation_has_no_lane_share() {
     let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
     m.busy_threads = 8.0;
-    let mut wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 0);
-    wide.who.priority = Priority::Landing;
-    wide.ask.locks.insert("schema".into(), LockMode::Shared);
-    let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, 1);
+    let mut older = ticket("older", "p", Class::Suite, (1, 1), 1, 0);
+    older.ask.locks.insert("schema".into(), LockMode::Shared);
+    let wide = ticket("wide", "p", Class::Edit, (2, 2), 1, STARVED - 1);
+    let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, STARVED);
     narrow.ask.locks.insert("schema".into(), LockMode::Shared);
     let mut limits = budget(&m);
     limits.lane_threads = 2;
-    let p = plan(&limits, &m, &[], &[waiter(wide, 0), waiter(narrow, 0)], 1);
-    assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
-}
-
-#[test]
-fn a_peer_blocked_by_an_existing_landing_reservation_has_no_lane_share() {
-    let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
-    m.busy_threads = 8.0;
-    let mut landing = ticket("landing", "p", Class::Suite, (1, 1), 1, 0);
-    landing.who.priority = Priority::Landing;
-    landing.ask.locks.insert("schema".into(), LockMode::Shared);
-    let wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 1);
-    let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, 2);
-    narrow.ask.locks.insert("schema".into(), LockMode::Shared);
-    let mut limits = budget(&m);
-    limits.lane_threads = 2;
-    let waiters = [waiter(landing, 0), waiter(wide, 0), waiter(narrow, 0)];
-    let p = plan(&limits, &m, &[], &waiters, 2);
+    let waiters = [waiter(older, 0), waiter(wide, 0), waiter(narrow, 0)];
+    let p = plan(&limits, &m, &[], &waiters, STARVED);
     assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
 }
 
@@ -454,18 +417,4 @@ fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
     for name in ["left", "right"] {
         assert!(matches!(reason(&p, name), Reason::Lock { .. }), "{p:?}");
     }
-}
-
-#[test]
-fn a_peer_outside_the_reserved_lane_memory_does_not_split_its_threads() {
-    let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
-    m.busy_threads = 8.0;
-    let mut wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 0);
-    wide.who.priority = Priority::Landing;
-    let narrow = ticket("narrow", "q", Class::Edit, (1, 1), 2, 1);
-    let mut limits = budget(&m);
-    limits.lane_threads = 2;
-    limits.lane_memory = GIB;
-    let p = plan(&limits, &m, &[], &[waiter(wide, 0), waiter(narrow, 0)], 1);
-    assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
 }

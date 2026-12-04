@@ -267,7 +267,7 @@ impl Lease {
             )
             .into());
         }
-        self.store.activate_jobs()?.close_invocation(
+        self.store.close_invocation(
             invocation,
             crate::jobs::invocation::Close::FailFast(registration),
         )

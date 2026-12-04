@@ -27,7 +27,7 @@ pub(in crate::commands) fn jobs(
             jobs.extend(pick.unit_names().map(|name| wrap(name.to_owned())));
         }
     }
-    if let Ok(picked) = inputs.tests(&Mode::Changed, false) {
+    if let Ok(picked) = inputs.tests(&Mode::Changed) {
         jobs.extend(
             run::pregate::candidates(loaded, &picked.targets, edited)
                 .into_iter()

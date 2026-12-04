@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # gate/perf.sh — `ctl gate perf`. BY NAME: performance and reliability — benchmarks and load.
 # Each app keeps them in tests/perf/ (pytest-benchmark, k6 scripts) or benches/ (cargo bench,
-# criterion). `go test -race` is NOT here: it runs inside `ctl test` every time, because a race is
+# criterion). `go test -race` is NOT here: it runs inside `ctl gate test` every time, because a race is
 # cheapest to find there. A run with 0 targets dies by name.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/gate/_gate.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
-source "$CTL_ROOT/scripts/gate/_queue.sh"
 
 usage() { print_help "gate perf" "benchmarks and load tests, by name (never in the ladder)" \
   'gate perf [-h]' \
@@ -17,11 +16,10 @@ usage() { print_help "gate perf" "benchmarks and load tests, by name (never in t
 Targets: apps/*/tests/perf/ (pytest-benchmark · k6 *.js against a running stack) and apps/*/benches/
 (cargo bench). Compare against the last saved run in logs/perf/; a regression is a judgment, not an
 exit code — this gate prints numbers and fails only when a target cannot run."; }
-FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
 (( $# == 0 )) || die "ctl gate perf takes no arguments (got: $*)"
 
-fg_gate_worker perf "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+test_settings_init   # loads .env; cargo bench compiles under the cores and compiler jobs of TESTING
 resolve_storage_dirs || exit 1
 mkdir -p "$LOGS_DIR/perf"; stamp="$(date +%Y%m%d-%H%M%S)"
 failed=() ran=0

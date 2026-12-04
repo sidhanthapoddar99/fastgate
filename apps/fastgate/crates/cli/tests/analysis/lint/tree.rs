@@ -14,11 +14,6 @@ use std::{collections::BTreeSet, fs, io::Write};
 const VERSION_INPUT: &str = "app/version.txt";
 const SOURCES: [&str; 2] = ["app/a.py", "app/b.py"];
 const TYPECHECK: &str = r#"
-[[gate-coverage-exempt]]
-paths = ["app/*.py"]
-rungs = ["typecheck"]
-reason = "This fixture's Python files are covered by Ruff on the lint rung."
-
 [target.fixture-types]
 reads = ["app/types.ts"]
 runner = "tsc"
@@ -221,7 +216,7 @@ fn a_tree_hit_credits_full_scope_for_a_changed_gate() {
     fx_shadow::enable_reuse(&sample);
     until_hit(&sample, &[], || gate(&sample, &[], &[]), native_hit);
 
-    let changed = run(&sample, &["gate", "--changed"], &[], 0);
+    let changed = run(&sample, &["gate", "--changed"], &[], 3);
     let lint = &changed["rungs"][0]["details"];
     assert_eq!(note(lint)["decision"], "hit", "{changed}");
     assert_eq!(lint["units"][0]["checked"], 2, "{changed}");
@@ -434,12 +429,10 @@ fn gate_bypasses_leave_no_tree_store() {
     let sample = sample(true);
     gate(&sample, &["--no-cache"], &[]);
     assert!(store(&sample).is_none());
-    gate(&sample, &[], &[("CTL_MERGE", "1")]);
-    assert!(store(&sample).is_none());
 }
 
 #[test]
-fn the_warm_tree_is_bypassed_by_merge_and_no_cache_and_stays_behind_off() {
+fn the_warm_tree_is_bypassed_by_no_cache_and_stays_behind_off() {
     if guard_off() {
         return;
     }
@@ -449,14 +442,10 @@ fn the_warm_tree_is_bypassed_by_merge_and_no_cache_and_stays_behind_off() {
 
     let pass = store(&sample).unwrap();
     let segments = pass.segments().unwrap().len();
-    for run in [
-        gate(&sample, &["--no-cache"], &[]),
-        gate(&sample, &[], &[("CTL_MERGE", "1")]),
-    ] {
-        assert!(run["units"][0]["millis"].as_u64().unwrap() > 0, "{run}");
-        if let Some(notes) = run["cache"].as_array() {
-            assert!(notes.iter().all(|note| note["decision"] != "hit"), "{run}");
-        }
+    let run = gate(&sample, &["--no-cache"], &[]);
+    assert!(run["units"][0]["millis"].as_u64().unwrap() > 0, "{run}");
+    if let Some(notes) = run["cache"].as_array() {
+        assert!(notes.iter().all(|note| note["decision"] != "hit"), "{run}");
     }
     let config = sample.home.path().join("fastgate/fastgate.toml");
     let settings = fs::read_to_string(&config).unwrap();

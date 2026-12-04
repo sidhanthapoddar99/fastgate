@@ -5,17 +5,14 @@ pub(in crate::commands) use hits::{TestCredit, gate_test_hits};
 
 use super::{cache, machine};
 use crate::commands::gate::{Admission, Lane, Samples};
-use crate::commands::land::presubmit::WORKER_BASE;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_config::Loaded;
 use fastgate_home::{Home, ProjectId};
-use fastgate_queue::{Lease, Priority, Queue, Request, RunId};
+use fastgate_queue::{Lease, Queue, Request, RunId};
 use std::ffi::OsString;
 use std::time::SystemTime;
-
-const LANDING_THREADS: u32 = 8;
 
 pub(in crate::commands) fn gate_request(
     queue: &Queue,
@@ -28,11 +25,8 @@ pub(in crate::commands) fn gate_request(
 ) -> Result<Request, Failure> {
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
-    let Admission { lane, cap, landing } = admission;
-    request.class = lane.scheduled_class(landing);
-    if request.class == fastgate_queue::Class::Speculative {
-        queue.prepare_speculative()?;
-    }
+    let Admission { lane, cap } = admission;
+    request.class = lane.class();
     request.target = lane.target().into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
     if lane != Lane::Edit {
@@ -40,38 +34,8 @@ pub(in crate::commands) fn gate_request(
     } else if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
-    if landing {
-        landing_width(queue, &mut request)?;
-    }
     warnings.extend(queue.fit_default_memory(&mut request)?);
     Ok(request)
-}
-
-fn landing_width(queue: &Queue, request: &mut Request) -> Result<(), Failure> {
-    if request.class != fastgate_queue::Class::Speculative {
-        request.priority = Priority::Landing;
-    }
-    let (threads, _) = queue.stable_capacity(request)?;
-    if std::env::var_os("FG_LANDING_QUEUE").is_some_and(|mode| mode == "landing") {
-        if threads < LANDING_THREADS {
-            return Err(crate::commands::land::fault(format!(
-                "a landing needs at least {LANDING_THREADS} threads (the profile offers {threads})"
-            ))
-            .into());
-        }
-        request.ask.threads_max = threads;
-    } else {
-        request.ask.threads_max = request
-            .ask
-            .threads_max
-            .min(threads)
-            .max(request.ask.threads_min);
-    }
-    request.ask.threads_min = request
-        .ask
-        .threads_min
-        .max(LANDING_THREADS.min(request.ask.threads_max));
-    Ok(())
 }
 
 fn size_suite(
@@ -117,7 +81,7 @@ pub(in crate::commands) fn gate_tests(
     gate_samples: Option<&Samples>,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
-    let command = test_command(args, picked, bypass.is_none(), ctx.landing);
+    let command = test_command(args, picked, bypass.is_none());
     let m = ctx
         .root
         .clone()
@@ -145,7 +109,7 @@ pub(in crate::commands) fn gate_tests(
         result_reuse,
         tree_samples: tree_samples.as_ref(),
         gate_samples: gate_samples.map(|samples| &samples.named),
-        fail_fast: !ctx.landing && loaded.config.fail_fast,
+        fail_fast: loaded.config.fail_fast,
         // The gate's test rung has traced a target with no declared inputs from the start.
         trace_undeclared: true,
         worker_command: Some(&command),
@@ -173,21 +137,15 @@ fn reuse<'a>(
         !matches!(guard, fastgate_run::guard::Guard::Required),
         cache::Off::Guard,
     )]);
-    let bypass = bypass.or_else(|| cache::bypass(run_args, false));
+    let bypass = bypass.or_else(|| cache::bypass(run_args));
     let notes = cache::notes(bypass, run_args, picked, &loaded.config.runs, off);
     Ok((notes, bypass.is_none() && off.is_none()))
 }
 
-fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool, landing: bool) -> Vec<OsString> {
+fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool) -> Vec<OsString> {
     let mut words = vec![OsString::from("run"), OsString::from("--json")];
     if !reuse {
         words.push("--no-cache".into());
-    }
-    if landing {
-        words.push("--no-fail-fast".into());
-    }
-    if let Some(base) = args.get_one::<String>(WORKER_BASE) {
-        words.extend([OsString::from("--test-presubmit"), OsString::from(base)]);
     }
     let config = args.get_one::<std::path::PathBuf>("config");
     if let Some(config) = config {
@@ -273,7 +231,6 @@ mod tests {
             Admission {
                 lane: Lane::Edit,
                 cap,
-                landing: false,
             },
             &mut warnings,
         )
@@ -310,41 +267,5 @@ mod tests {
             warnings[0].code.id,
             fastgate_diag::codes::queue::ESTIMATE_ABOVE.id
         );
-    }
-
-    #[test]
-    fn a_landing_waits_for_eight_threads_up_to_its_verified_ceiling() {
-        let (_fixture, loaded, mut queue) =
-            configured("[target.rust]\nrunner = 'rust'\nlib = true\n");
-        queue.probe = Probe::Fixed(Machine::fixed(32, 128 << 30, 128 << 30));
-        let picked = crate::runview::named(&loaded, &["rust".into()]).unwrap();
-        for (ceiling, landing, expected) in
-            [(4, true, 4), (8, true, 8), (16, true, 8), (16, false, 1)]
-        {
-            let request = gate_request(
-                &queue,
-                &loaded,
-                &ProjectId::explicit("fixture").unwrap(),
-                &picked,
-                &RunId::new("gate-width").unwrap(),
-                Admission {
-                    lane: Lane::Suite,
-                    cap: Cap {
-                        threads: Some(ceiling),
-                        ..Cap::default()
-                    },
-                    landing,
-                },
-                &mut Vec::new(),
-            )
-            .unwrap();
-            assert_eq!(request.ask.threads_min, expected);
-            if landing {
-                assert_eq!(request.priority, Priority::Landing);
-                assert_eq!(request.ask.threads_max, ceiling);
-            } else {
-                assert_eq!(request.priority, Priority::Normal);
-            }
-        }
     }
 }

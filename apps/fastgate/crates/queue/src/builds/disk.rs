@@ -14,14 +14,14 @@ pub(super) fn path(store: &Store) -> PathBuf {
     let uid = rustix::process::geteuid().as_raw();
     let tmp = Path::new("/tmp");
     let shared = store
-        .shared_root()
+        .root()
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name == ".fastgate-queue");
     if shared && rx::statfs(tmp).is_ok_and(|fs| fs.f_type == 0x0102_1994) {
         tmp.join(format!("fastgate-{NAME}-{uid}"))
     } else {
-        store.shared_root().join(NAME)
+        store.root().join(NAME)
     }
 }
 

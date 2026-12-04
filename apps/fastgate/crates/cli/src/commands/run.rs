@@ -21,7 +21,6 @@ mod disks;
 mod gate;
 mod machine;
 pub(crate) mod per_file;
-pub(super) mod postsubmit;
 pub(in crate::commands) mod pregate;
 mod storage;
 pub(super) use gate::{TestCredit, gate_request, gate_test_hits, gate_tests};
@@ -163,11 +162,6 @@ fn command() -> Command {
         .args(mode_args())
         .args(case_args())
         .args(cache_args())
-        .arg(postsubmit::arg())
-        .arg(postsubmit::protected_arg())
-        .arg(super::land::presubmit::worker_arg()
-            .requires("targets")
-            .conflicts_with_all(["cache", "case", "filter"]))
         .arg(
             Arg::new("no-fail-fast")
                 .long("no-fail-fast")
@@ -276,12 +270,7 @@ fn prepare_session(m: &ArgMatches) -> Result<Prepared, Failure> {
 }
 
 pub(crate) fn prepare(m: &ArgMatches) -> Result<Prepared, Failure> {
-    let (guard, mut loaded) = prepare_session(m)?;
-    if let Some(base) = m.get_one::<String>(super::land::presubmit::WORKER_BASE) {
-        let repo = fastgate_git::Repo::open(&loaded.root)?;
-        super::land::presubmit::apply_worker(&mut loaded, &repo, base)?;
-    }
-    Ok((guard, loaded))
+    prepare_session(m)
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -382,13 +371,10 @@ fn execute(
     (guard, loaded): &Prepared,
 ) -> Result<Outcome, Failure> {
     let guard = *guard;
-    let postsubmit = (!audit)
-        .then(|| m.get_one::<std::path::PathBuf>(postsubmit::ARG))
-        .flatten();
-    let mut picked = super::land::presubmit::filter_targets(loaded, runview::pick(loaded, m)?);
+    let mut picked = runview::pick(loaded, m)?;
     let prepare_audit = audit && m.get_flag("prepare");
     let cache_args = (!audit).then_some(m);
-    let bypass = cache_args.and_then(|args| cache::bypass(args, ctx.landing));
+    let bypass = cache_args.and_then(cache::bypass);
     let target_job = ctx
         .run_worker
         .as_ref()
@@ -450,11 +436,6 @@ fn execute(
     let mut subset_authorized = false;
     let machine = if nothing.is_none() {
         let (mut queue, warnings, enclosing) = storage.queue(ctx.run_worker.is_some())?;
-        postsubmit::require_grant(
-            postsubmit.is_some(),
-            postsubmit.is_some() && m.get_flag(postsubmit::PROTECTED),
-            enclosing.as_ref(),
-        )?;
         match enclosing {
             Some(_) if prepare_audit && target_job.is_none() => {
                 return Err(machine::fault("a prepare audit needs its own queue job"));
@@ -591,7 +572,6 @@ fn execute(
                 subset_authorized,
                 staging,
                 fail_fast,
-                landing: ctx.landing,
                 audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
@@ -609,14 +589,6 @@ fn execute(
         }
         (None, None) => return Err(machine::unleased()),
     };
-    postsubmit::write(
-        postsubmit,
-        machine.as_ref(),
-        commit.as_deref(),
-        &report,
-        home,
-        loaded,
-    )?;
     if !scratch_warnings.is_empty() {
         mask_scratch_warnings(&mut scratch_warnings, loaded, filter.as_ref());
     }
@@ -1008,7 +980,6 @@ struct Started<'a> {
     subset_authorized: bool,
     staging: Option<session::Staging<'a>>,
     fail_fast: bool,
-    landing: bool,
     audit: bool,
     commit: Option<&'a str>,
 }
@@ -1049,8 +1020,7 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let record_rust_cases = !run.landing
-        && !run.audit
+    let record_rust_cases = !run.audit
         && filter.is_none()
         && matches!(guard, Guard::Required)
         && run.job.is_some_and(|job| job.record_rust_cases);

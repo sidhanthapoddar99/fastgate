@@ -238,7 +238,6 @@ fn class(c: Class) -> &'static str {
 
 fn priority(p: Priority) -> &'static str {
     match p {
-        Priority::Landing => "landing",
         Priority::Normal => "normal",
     }
 }

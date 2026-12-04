@@ -12,7 +12,7 @@
 //!   answer root X, under the portable or the raw [`Projection`], rehashing only the path from a
 //!   changed label to the root;
 //! - [`Recipe`], whose digest is the weak key W, [`Facts`], [`pass_digest`], which the caller
-//!   turns into the strong key K with the home's HMAC, and the gate root [`Gate`];
+//!   turns into the strong key K with the home's HMAC;
 //! - [`Coverage`], the relation C, and [`PassRecord`] with its [`Lane`].
 //!
 //! Every digest is SHA-256 over framed fields: an 8-byte little-endian length before every field,
@@ -40,7 +40,7 @@ pub use ask::{AccessMode, Ask};
 pub use error::{Error, Result};
 pub use forbidden::forbidden;
 pub use frame::Digest;
-pub use keys::{Facts, Gate, Recipe, Value, pass_digest};
+pub use keys::{Facts, Recipe, Value, pass_digest};
 pub use label::{Ident, Label, MAX_NAME, Name, Root, Steps};
 pub use pass::{Check, Counts, Coverage, Lane, PassRecord, Reasons};
 pub use pseudo::{host_pseudo_ancestor, host_pseudo_path};

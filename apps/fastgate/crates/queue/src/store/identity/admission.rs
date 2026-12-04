@@ -1,5 +1,5 @@
 //! The machine-wide admission transaction.
-use super::super::{Store, StoreKind, identity, io};
+use super::super::{Store, identity, io};
 use crate::bounded_io::{self, MonotonicDeadline};
 use fastgate_home::flock::FileLock;
 use rustix::fs::OFlags;
@@ -34,19 +34,15 @@ impl Store {
         &self,
         cutoff: MonotonicDeadline,
     ) -> fastgate_diag::Result<HeldAdmission> {
-        let legacy = match &self.kind {
-            StoreKind::Jobs(ledger) => ledger.legacy_for_lock(),
-            StoreKind::Legacy => self,
-        };
-        let store = legacy.clone();
+        let store = self.clone();
         let (file, dir, locked_file) =
             bounded_io::read_before(cutoff, move || Ok(store.prepare_admission()))
-                .map_err(|e| io(&legacy.root, "opened for admission", &e))??;
+                .map_err(|e| io(&self.root, "opened for admission", &e))??;
 
         let guard = Admission::acquire(file, dir.into(), cutoff)
-            .map_err(|e| io(&legacy.root, "locked for admission", &e))?;
+            .map_err(|e| io(&self.root, "locked for admission", &e))?;
 
-        let store = legacy.clone();
+        let store = self.clone();
         #[cfg(test)]
         let stall = bounded_io::stalls::take(bounded_io::stalls::Point::AdmissionIdentity);
         bounded_io::read_before(cutoff, move || {
@@ -55,7 +51,7 @@ impl Store {
             cutoff.time_left()?;
             Ok(store.check_admission_names(locked_file))
         })
-        .map_err(|e| io(&legacy.root, "verified under admission", &e))??;
+        .map_err(|e| io(&self.root, "verified under admission", &e))??;
         Ok(HeldAdmission(guard))
     }
 
@@ -82,9 +78,6 @@ impl Store {
         end: Instant,
         check: &dyn Fn() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<Admission> {
-        if let StoreKind::Jobs(ledger) = &self.kind {
-            return ledger.admission_until_checked(end, check);
-        }
         check()?;
         let file = self.lock_file(end, check)?;
         let dir = self.open_admission_directory()?;

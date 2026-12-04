@@ -1,7 +1,7 @@
-//! The weak key W, the facts, the pass digest and the gate root G.
+//! The weak key W, the facts and the pass digest.
 
 use crate::common::{checkout, full_x, shape};
-use fastgate_tree::{Ask, Digest, Error, Facts, Fold, Gate, Recipe, Value, pass_digest};
+use fastgate_tree::{Ask, Digest, Error, Facts, Fold, Recipe, Value, pass_digest};
 
 fn recipe(fields: &[(&str, Value)]) -> Recipe {
     let mut recipe = Recipe::new();
@@ -63,38 +63,4 @@ fn the_pass_digest_names_both_w_and_x() {
     let (w, x) = (Digest::of(b"w"), Digest::of(b"x"));
     assert_ne!(pass_digest(&w, &x), pass_digest(&x, &w));
     assert_ne!(pass_digest(&w, &x), pass_digest(&w, &w));
-}
-
-fn gate(hook: Option<&'static [u8]>) -> Gate<'static> {
-    Gate {
-        mode: "changed",
-        base: Some("4753ce66"),
-        selection: b"apps/fastgate",
-        hook,
-    }
-}
-
-#[test]
-fn g_does_not_depend_on_the_order_units_are_listed_in() {
-    let units = [
-        ("lint:oxlint", Digest::of(b"1")),
-        ("test:fastgate", Digest::of(b"2")),
-    ];
-    let reversed = [units[1], units[0]];
-    let g = gate(None).root(&units).unwrap();
-    assert_eq!(g, gate(None).root(&reversed).unwrap());
-    let other_key = [units[0], ("test:fastgate", Digest::of(b"3"))];
-    assert_ne!(g, gate(None).root(&other_key).unwrap());
-    assert_ne!(
-        g,
-        gate(Some(b"")).root(&units).unwrap(),
-        "an empty hook is still a hook"
-    );
-    let no_base = Gate {
-        base: None,
-        ..gate(None)
-    };
-    assert_ne!(g, no_base.root(&units).unwrap());
-    let twice = [units[0], units[0]];
-    assert_eq!(gate(None).root(&twice), Err(Error::Duplicate("units")));
 }

@@ -54,52 +54,6 @@ fn the_schema_and_loader_agree_on_the_per_file_command_form() {
     assert!(loads(&[("fastgate.toml", complete), ("part.toml", &part)]));
 }
 
-#[test]
-fn the_project_schema_and_loader_agree_on_command_presubmit() {
-    let project = schema::project();
-    let fragment = schema::fragment();
-    let smoke = "smoke = 'test/smoke.cases'";
-    let paths = "full-paths = ['scripts/**', 'crates/protocol/**']";
-    for (target, policy, ok) in [
-        (TARGET, format!("{smoke}\n{paths}"), true),
-        (TARGET, format!("{smoke}\nfull-paths = []"), true),
-        (TARGET, smoke.to_owned(), false),
-        (TARGET, format!("{smoke}\nmode = 'smoke-only'"), false),
-        (
-            TARGET,
-            format!("{smoke}\n{paths}\nheavy-binaries = []"),
-            false,
-        ),
-        (
-            "[target.t]\nrunner = 'rust'\n",
-            format!("{smoke}\n{paths}"),
-            false,
-        ),
-        (
-            "[target.t]\nrunner = 'rust'\n",
-            format!("{smoke}\nmode = 'smoke-only'"),
-            true,
-        ),
-        (
-            "[target.t]\nrunner = 'command'\nper-file = { files = ['spec/*.test.ts'], command = ['bun', 'test', '{file}'] }\n",
-            format!("{smoke}\n{paths}"),
-            false,
-        ),
-    ] {
-        let text = format!("{target}[target.t.presubmit]\n{policy}\n");
-        assert_eq!(valid(&project, &text), ok, "project schema on {text}");
-        assert!(valid(&fragment, &text), "fragment schema on {text}");
-        assert_eq!(loads(&[("fastgate.toml", &text)]), ok, "loader on {text}");
-    }
-    let mixed = format!("{TARGET}[target.t.presubmit]\n{smoke}\n{paths}\nmode = 'smoke-only'\n");
-    assert!(!valid(&project, &mixed));
-    assert!(!valid(&fragment, &mixed));
-    assert!(!loads(&[("fastgate.toml", &mixed)]));
-    let bad_glob =
-        format!("{TARGET}[target.t.presubmit]\n{smoke}\nfull-paths = ['../outside/**']\n");
-    assert!(!loads(&[("fastgate.toml", &bad_glob)]));
-}
-
 fn loads(files: &[(&str, &str)]) -> bool {
     let dir = tempfile::tempdir().expect("temp");
     for (name, text) in files {
@@ -237,7 +191,6 @@ fn session_environment_names_are_exact_and_cannot_remove_run_controls() {
         ("APP_ID=x", false),
         ("PATH", false),
         ("HOME", false),
-        ("CTL_MERGE", false),
         ("FASTGATE_HOME", false),
         ("FG_TEMP_CONTROL", false),
         ("GIT_DIR", false),
@@ -309,76 +262,4 @@ fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
         let loader_ok = loads(&[("fastgate.toml", TARGET), ("fastgate.extra.json", json)]);
         assert_eq!(loader_ok, ok, "loader on {json}");
     }
-}
-
-#[test]
-fn coverage_exemptions_join_across_project_layers() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let exemption = |path: &str| {
-        format!(
-            "[[gate-coverage-exempt]]\npaths = ['{path}']\nrungs = ['lint']\nreason = 'Fixture scope.'\n"
-        )
-    };
-    let project = format!(
-        "[project]\ninclude = ['part.toml']\n{TARGET}{}",
-        exemption("main.ts")
-    );
-    for (file, text) in [
-        ("fastgate.toml", project),
-        ("part.toml", exemption("part.ts")),
-        ("fastgate.local.toml", exemption("local.ts")),
-        ("fastgate.extra.json", serde_json::json!({
-            "gate-coverage-exempt": [{"paths": ["extra.ts"], "rungs": ["lint"], "reason": "Fixture scope."}]
-        }).to_string()),
-    ] {
-        std::fs::write(root.join(file), text).unwrap();
-    }
-    let options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
-    let loaded = load(&options).expect("coverage exemption arrays should join");
-    let mut paths: Vec<_> = loaded
-        .project
-        .gate_coverage_exempt
-        .iter()
-        .map(|entry| entry.value.paths[0].as_str())
-        .collect();
-    paths.sort_unstable();
-    assert_eq!(paths, ["extra.ts", "local.ts", "main.ts", "part.ts"]);
-}
-
-#[test]
-fn coverage_exemption_fragments_require_their_own_paths_rungs_and_reason() {
-    let fragment = schema::fragment();
-    let project = format!("[project]\ninclude = ['part.toml']\n{TARGET}");
-    let complete = "[[gate-coverage-exempt]]\npaths = ['outside.ts']\nrungs = ['lint']\nreason = 'Fixture scope.'\n";
-    assert!(valid(&fragment, complete));
-    assert!(loads(&[
-        ("fastgate.toml", &project),
-        ("part.toml", complete)
-    ]));
-    for field in ["paths", "rungs", "reason"] {
-        let part = complete
-            .lines()
-            .filter(|line| !line.starts_with(field))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(!valid(&fragment, &part), "{part}");
-        assert!(
-            !loads(&[("fastgate.toml", &project), ("part.toml", &part)]),
-            "{part}"
-        );
-    }
-}
-
-#[test]
-fn coverage_exemptions_use_selection_globs_and_hooks_need_a_program() {
-    let fragment = schema::fragment();
-    for glob in ["./outside.ts", "src/foo**.ts"] {
-        let text = format!(
-            "{TARGET}\n[[gate-coverage-exempt]]\npaths = ['{glob}']\nrungs = ['lint']\nreason = 'Fixture scope.'\n"
-        );
-        assert!(!loads(&[("fastgate.toml", &text)]), "{text}");
-    }
-    assert!(!valid(&fragment, "gate-check = ['']"));
-    assert!(valid(&fragment, "gate-check = ['sh', '']"));
 }

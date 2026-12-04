@@ -139,17 +139,6 @@ fn a_younger_measured_edit_cannot_keep_an_aged_sole_run_waiting() {
 }
 
 #[test]
-fn a_fresh_landing_keeps_priority_over_a_measured_edit() {
-    let mut landing = suite("landing", "p", 0);
-    landing.who.priority = Priority::Landing;
-    let mut short = edit("short", "q", 1);
-    short.expected_ms = Some(1_000);
-
-    let p = run(&machine(), &[], vec![short, landing]);
-    assert_eq!(names(&p), vec!["landing", "short"]);
-}
-
-#[test]
 fn an_aged_edit_can_take_all_of_the_free_edit_lane() {
     let m = machine();
     let b = budget(&m);

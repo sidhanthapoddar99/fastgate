@@ -2,13 +2,11 @@
 
 mod all_hit;
 mod capture;
-mod check_hook;
 mod git_target;
 pub(super) mod limits;
 mod plan;
 pub(super) mod pregate;
 mod report;
-mod required;
 mod reuse_switch;
 mod supervisor;
 
@@ -16,7 +14,7 @@ pub(in crate::commands) use all_hit::Samples;
 pub(crate) use git_target::{handoff_args, replay_args};
 
 use super::load_args::load_args;
-use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use fastgate_queue::{Cap, Class};
 use report::Report;
@@ -33,7 +31,6 @@ pub(super) enum Lane {
 pub(super) struct Admission {
     pub(super) lane: Lane,
     pub(super) cap: Cap,
-    pub(super) landing: bool,
 }
 
 impl Lane {
@@ -51,19 +48,6 @@ impl Lane {
         match self {
             Self::Edit => Class::Edit,
             Self::Suite | Self::Test => Class::Suite,
-        }
-    }
-
-    /// Queued presubmit has a suite-sized grant. A prepared gate uses the idle lane.
-    pub(super) fn scheduled_class(self, landing: bool) -> Class {
-        if landing && std::env::var_os("FG_LANDING_QUEUE").is_some_and(|mode| mode == "landing") {
-            if landing_idle(landing) {
-                Class::Speculative
-            } else {
-                Class::Suite
-            }
-        } else {
-            self.class()
         }
     }
 
@@ -100,10 +84,6 @@ impl Lane {
     }
 }
 
-fn landing_idle(landing: bool) -> bool {
-    landing && std::env::var_os("FG_LANDING_IDLE").is_some_and(|mode| mode == "1")
-}
-
 pub const SPEC: Spec = Spec {
     name: "gate",
     group: Group::Lint,
@@ -135,10 +115,6 @@ pub const SPEC: Spec = Spec {
                 does: "Exit 3: the comparison base could not be resolved",
             },
             Example {
-                run: "fastgate gate --require-test-target invalid --require-check-hook invalid",
-                does: "Exit 2: the runner contracts must be JSON",
-            },
-            Example {
                 run: "fastgate gate --test-all --test-target app-tests",
                 does: "Exit 2: choose all test suites or name the suites to run",
             },
@@ -158,27 +134,7 @@ pub const SPEC: Spec = Spec {
         schema: Some(include_str!("../../../../schemas/commands/gate.json")),
         ..Doc::EMPTY
     }],
-    env: GATE_VARS,
-};
-
-const GATE_VARS: &[EnvVar] = &{
-    let run = super::run::RUN_VARS;
-    let mut vars = [EnvVar {
-        name: check_hook::MODE_ENV,
-        meaning: "the gate comparison mode, set for the repository check hook",
-        default: None,
-    }; super::run::RUN_VARS.len() + 2];
-    let mut index = 0;
-    while index < run.len() {
-        vars[index] = run[index];
-        index += 1;
-    }
-    vars[index + 1] = EnvVar {
-        name: check_hook::BASE_ENV,
-        meaning: "the gate comparison commit, set for the repository check hook",
-        default: None,
-    };
-    vars
+    env: super::run::RUN_VARS,
 };
 
 fn command() -> Command {
@@ -216,9 +172,6 @@ fn command() -> Command {
                 .help("Run these named test targets under the native gate's own lease"),
         )
         .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
-        .arg(super::land::presubmit::worker_arg()
-            .requires("test-target")
-            .conflicts_with("git"))
         .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target", "test-all"]))
         .arg(
             toggle("tree-cache", "Use verified question-tree passes for this gate invocation")
@@ -231,7 +184,6 @@ fn command() -> Command {
             )
             .visible_alias("rerun"),
         )
-        .args(required::args())
         .args(limits::args())
         .args(load_args())
 }
@@ -244,7 +196,6 @@ fn toggle(name: &'static str, help: &'static str) -> Arg {
 }
 
 fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
-    let presubmit = super::land::presubmit::gate_base(args)?;
     let mode = plan::Mode::from(args);
     let mut report = Report::new(&mode);
     let worker = ctx.run_worker.is_some();
@@ -264,13 +215,6 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
             Ok(warnings) => report.worker(warnings),
             Err(fault) => report.refused(fault).worker(Vec::new()),
         };
-    }
-    if result.is_ok()
-        && report.exit() == 0
-        && report.rungs[2].status == report::Status::Passed
-        && let (Some(base), Some(root)) = (presubmit, report.root.as_deref())
-    {
-        super::land::presubmit::attest(&base, root)?;
     }
     Ok(match result {
         Ok(warnings) => report.publish(ctx.json, warnings),

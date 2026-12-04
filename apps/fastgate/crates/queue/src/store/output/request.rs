@@ -12,10 +12,7 @@ impl Store {
         job: &Job,
         uses: JobOutputs<'_>,
     ) -> Result<()> {
-        let records = match self.jobs() {
-            Some(ledger) if ledger.outputs_enabled() => ledger.output_records()?,
-            _ => Vec::new(),
-        };
+        let records = self.output_records()?;
         let mut producer = None;
         let mut reads = Vec::new();
         for record in &records {

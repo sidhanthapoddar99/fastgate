@@ -3,11 +3,9 @@ use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory, retry_at_ceiling};
 use fastgate_queue::launch::Interrupt;
-use fastgate_queue::{Ended, Finished, Lease, Queue, Request, RunId};
+use fastgate_queue::{Ended, Finished, Lease, Queue, Request};
 use sha2::{Digest, Sha256};
-use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
 
 pub(super) fn settle_estimate(
     attempt: &Attempt,
@@ -56,24 +54,6 @@ impl std::str::FromStr for Mode {
 }
 
 impl Mode {
-    pub(super) fn without_protocol(argv: &[OsString], run: &RunId) -> Self {
-        // Older CTL wrappers cannot partition a replay's receipts or captured output.
-        let [bash, entry, session, ..] = argv else {
-            return Self::Auto;
-        };
-        if Path::new(bash).file_name() == Some(OsStr::new("bash"))
-            && Path::new(entry).ends_with("scripts/gate/queue-enter.sh")
-            && Path::new(session).file_name() == Some(OsStr::new(run.as_str()))
-            && Path::new(session)
-                .parent()
-                .is_some_and(|parent| parent.ends_with("pending"))
-        {
-            Self::Ceiling
-        } else {
-            Self::Auto
-        }
-    }
-
     fn rebuild(self) -> bool {
         matches!(self, Self::ManagedRebuild | Self::RebuildCeiling)
     }

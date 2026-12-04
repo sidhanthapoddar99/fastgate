@@ -15,7 +15,6 @@ pub mod builds;
 pub mod disk;
 pub mod history;
 pub mod jobs;
-pub mod landing;
 pub mod lanes;
 pub mod launch;
 pub mod lease;

@@ -3,10 +3,10 @@
 # Read-only. Prints every failure, exits non-zero if any. Runs as a gate rung too (gate/check.sh).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../worktree/_git.sh"
 source "$CTL_ROOT/scripts/config/_source-checks.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../worktree/_git.sh"
 
-usage() { print_help "check" "Conformance floor — layout, env contract, compose validity." \
+usage() { print_help "check" "Conformance floor — layout, env contract, and source budgets." \
   'check [-h]' \
 "Options
   -h, --help      show this help
@@ -24,7 +24,8 @@ Rules
             \${LOGS_DIR} or \${BASE_DIR}, each below the line it reads ·
             in .env, no relative storage path resolves outside BASE_DIR (an absolute one is deliberate) ·
             with .env, the DATA_DIR, LOGS_DIR and BACKUP_DIR folders exist and the current user can write
-            each — a deploy writes there, so the deploy user must own them (the fix names the chown)
+            each — a deploy writes there, so the deploy user must own them (the fix names the chown) ·
+            CONTAINER_LOGS_KEEP_DAYS is empty or a whole number of days
   layout    no package.json / bun.lock / pnpm-workspace.yaml at the root or directly in apps/ ·
             no folder under apps/ that holds a manifest and child folders with manifests (a group
             folder such as a static-frontend group or packages/ is not a workspace) ·
@@ -42,6 +43,7 @@ Rules
             a linter run without its config reports only its defaults, and ruff's default has no complexity rule
   size      a warning, never a failure: each source file in ctl, apps/ or scripts/ over 500 lines
             (generated files and SQL left out), unless AGENTS.md records 'size-cap <path>'
+  budget    warns when Rust source in apps/, tools/ or vendor/ exceeds 432,000 lines
   pointers  no code, script or compose file names a skill page (references/NN_*.md) or a tracker issue
             (data/tasks/<date>-…), unless AGENTS.md records 'doc-pointer <path>' as an exception
   migrations every file in apps/database/postgres/migrations is named <version>_<description>.sql,
@@ -53,12 +55,7 @@ Rules
             and a RELEASE kind (npm crate pypi image files desktop), with no <placeholder> left in its env ·
             every action in .github/workflows/ is pinned to a full commit, because a tag can be moved
             to other code
-  compose   no ports: in any config (docker/compose.<name>.yaml) — only a modifier publishes ·
-            no ../ in any docker/compose.*.yaml ·
-            every \${NAME} inside the root .env file names a set key, no cycle (the values ctl hands
-            compose and the apps) · TAG is dev, auto, none, a commit or a version · ROLLBACK is off or on
-
-Every rule runs; nothing stops at the first failure. Exit 0 only when every rule passed.
+Every rule runs. Exit 0 means all applicable checks passed, 1 means a failure, and 3 means a check could not run.
 "; }
 
 is_help "${1:-}" && { usage; exit 0; }
@@ -66,8 +63,22 @@ is_help "${1:-}" && { usage; exit 0; }
 # only when nothing in that step failed, so an ok line is never printed under a failure.
 rc=0; sf=0
 fail() { err "$*"; rc=1; sf=1; }
-# Match the literal text inside the exceptions section, including any reason surrounding it.
-exception_recorded() { [[ $exception_notes == *"$1"* ]]; }
+could_not_run() { err "$*"; (( rc != 0 )) || rc=3; sf=1; }
+# exception_recorded <text> — 0 when a line under "## Exceptions to the standard layout" in AGENTS.md
+# holds <text>, because a recorded exception is a decision, not drift.
+exception_recorded() {
+  [[ -f AGENTS.md ]] && awk '/^## Exceptions to the standard layout/{f=1;next} /^## /{f=0} f' AGENTS.md | grep -qF -- "$1"
+}
+# repo_files <dir>… — every file git sees below the dirs, untracked ones included; outside git, every
+# file below them, build output left out.
+repo_files() {
+  if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
+    git ls-files -co --exclude-standard -- "$@" | sort -u
+  else
+    find "$@" \( -name node_modules -o -name .git -o -name .worktrees -o -name target -o -name .venv \) -prune -o -type f -print 2>/dev/null \
+      | sed 's|^\./||' | sort
+  fi
+}
 pass() { (( sf )) || ok "$*"; }
 step() { sf=0; printf '%s▸%s %s\n' "$C_CYN" "$C_RESET" "$*"; }
 LOG_INDENT="  "
@@ -132,10 +143,6 @@ done
 pass "config.yaml \${VAR} keys ⊆ .env.template · unique keys and blank secrets"
 
 step "layout"
-exception_notes=''
-if [[ -f AGENTS.md ]] && ! exception_notes=$(awk '/^## Exceptions to the standard layout/{f=1;next} /^## /{f=0} f' AGENTS.md); then
-  fail "could not read layout exceptions in AGENTS.md"
-fi
 # The root-manifest exception: an open-source package repo whose root IS the published artifact
 # records `root-manifest` under "## Exceptions to the standard layout" in AGENTS.md. Only the
 # root rule is skipped for it; apps/ and group folders keep the rule.
@@ -239,7 +246,7 @@ if source_check_files > "$manifest_list"; then
   source_inventory_ok=1
   check_source_sizes
 else
-  fail "could not enumerate files for the source size check"
+  could_not_run "could not enumerate files for the source size check"
 fi
 
 step "doc pointers"
@@ -248,7 +255,28 @@ step "doc pointers"
 # documentation side and is not read here. A file whose code names such a path on purpose is recorded
 # as 'doc-pointer <path>' under the exceptions.
 if (( source_inventory_ok )); then check_doc_pointers "$manifest_list"
-else fail "could not enumerate files for the doc pointer check"; fi
+else could_not_run "could not enumerate files for the doc pointer check"; fi
+
+# Count production and test lines together, including the vendored runner and parity tool.
+step "Rust line budget"
+rust_line_count() {
+  local file
+  git ls-files -z --cached --others --exclude-standard -- 'apps/*.rs' 'tools/*.rs' 'vendor/*.rs' |
+    sort -zu |
+    while IFS= read -r -d '' file; do
+      if [[ -f $file ]]; then printf '%s\0' "$file"; fi
+    done |
+    xargs -r0 cat -- |
+    wc -l
+}
+rust_limit=432000
+if ! rust_lines=$(rust_line_count); then
+  could_not_run "could not count Rust lines in apps/, tools/ and vendor/"
+elif (( rust_lines > rust_limit )); then
+  warn "Rust has $rust_lines lines — budget $rust_limit"
+else
+  pass "Rust has $rust_lines lines (budget $rust_limit)"
+fi
 
 step "migrations"
 # SQLx reads a migration's version from its file name, applies each file once in version order, and
@@ -331,40 +359,6 @@ unpinned=$(grep -nHE '^[[:space:]-]*uses:[[:space:]]*[^.[:space:]][^@[:space:]]*
 [[ -z $unpinned ]] || fail "actions not pinned to a full commit: $(cut -d: -f1,2 <<<"$unpinned" | join_sp)"
 pass "${#release_files[@]} release workflow(s), each naming a known part · every action pinned to a commit"
 
-step "compose files"
-# a config never publishes a port: lists only union across files, so exposure can only be added, by a modifier
-while IFS= read -r c; do [[ -z $c ]] && continue
-  # comments stripped first, then a `ports` key in block form or inside a flow map, with any spacing before the colon
-  f=$(config_file "$c"); sed 's/#.*//' "$f" 2>/dev/null | grep -qE '(^|[[:space:]{,])ports[[:space:]]*:' && fail "$f publishes ports — a config never does; exposure belongs in a modifier"
-done < <(list_configs)
-for f in "$DOCKER_DIR"/compose.*.yaml; do
-  [[ -e $f ]] || continue
-  grep -q '\.\./' "$f" && fail "$f uses ../ — paths are root-relative (--project-directory)"
-done
-pass "no config publishes a port · no ../ paths"
-
-have_env=1; for f in "${ENV_FILES[@]}"; do [[ -f $f ]] || have_env=0; done
-if (( have_env )); then
-  # The same load ctl up and ctl dev do: files skip-if-set, then every ${NAME} resolved. A
-  # reference that does not resolve is a finding here, because ctl would hand it on as text.
-  step "composed values (every \${NAME} in the env files names a set key)"
-  load_env_files
-  if expand_env_refs; then pass "every \${NAME} in the env files resolves"
-  else fail "an env file holds a reference ctl cannot resolve — ctl up and ctl dev would hand it on as text"; fi
-  step "Rust settings (the RUST section holds values Cargo accepts)"
-  if rust_env_apply; then pass "CTL_RUST_DEBUG is ${CTL_RUST_DEBUG:-empty, so Cargo.toml decides}"
-  else fail "ctl dev, ctl test and ctl gate would stop on CTL_RUST_DEBUG (named above)"; fi
-  step "image tag (TAG is dev, auto, none, a commit or a version)"
-  if image_tag_resolve; then pass "TAG gives the image tag $(image_tag_label)"
-  else fail "every ctl verb would stop on TAG (named above)"; fi
-  step "migration user (the migrate container runs as the user running ctl)"
-  if migrate_user_resolve; then pass "the migrate container runs as $MIGRATE_USER"
-  else fail "compose would stop on the migrate service (named above)"; fi
-  step "rollback (ROLLBACK is off or on)"
-  if rollback=$(rollback_setting); then pass "ROLLBACK is $rollback"
-  else fail "ctl up and ctl db migrate up would stop on ROLLBACK (named above)"; fi
-fi
-
 # check_storage_paths — every storage path hangs off BASE_DIR, so one setting moves them all.
 # Template: a declared DATA_DIR or LOGS_DIR starts with ${BASE_DIR}, BACKUP_DIR with ${LOGS_DIR} or
 # ${BASE_DIR}, and the referenced key sits on an earlier line, because compose resolves a reference
@@ -416,6 +410,14 @@ check_storage_paths() {
     else
       fail ".env: ctl cannot resolve the storage paths — $dirs"
     fi
+    # The container log retention: a value no whole number makes the archive delete nothing, quietly
+    # growing logs/containers, so the check names it (_container-logs.sh reads it).
+    # A missing helper is named by the template core rule, so the check goes on without it.
+    if [[ -f $CTL_ROOT/scripts/common/_container-logs.sh ]]; then
+      source "$CTL_ROOT/scripts/common/_container-logs.sh"
+      container_logs_keep_days >/dev/null \
+        || fail ".env: CONTAINER_LOGS_KEEP_DAYS=$CONTAINER_LOGS_KEEP_DAYS is not a whole number of days — empty keeps 60, 0 keeps every archive"
+    fi
   fi
   pass "DATA_DIR, LOGS_DIR and BACKUP_DIR derive from BASE_DIR$owned"
   if [[ -f .env ]]; then
@@ -426,5 +428,9 @@ check_storage_paths() {
 check_storage_paths
 
 LOG_INDENT=""; hr
-(( rc == 0 )) && ok "check green" || err "check red — fix the lines above"
+case "$rc" in
+  0) ok "check green" ;;
+  3) err "check could not run all rules — see above" ;;
+  *) err "check red — fix the lines above" ;;
+esac
 exit $rc

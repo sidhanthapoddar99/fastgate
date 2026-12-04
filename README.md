@@ -14,28 +14,8 @@ ladder incomplete and allows later checks to run. Use `--no-cache` (alias
 `--rerun`) to bypass lint, typecheck and test verdict reuse, or `--json` for
 the result of each rung.
 
-Set `gate-check = ["./scripts/check-project"]` at the top level of
-`fastgate.toml` to add repository-specific checks to the final rung. Fastgate
-runs the command from the project root in the suite lease, after its own
-configuration checks pass, even when no changes select earlier rungs. The
-command receives `FASTGATE_GATE_MODE` and `FASTGATE_GATE_BASE`. The base is
-the resolved commit for `changed` or `delta` and is empty for `all`.
-Exit 0 passes, 3 reports that the check could not run, and other nonzero
-statuses fail the check (130 reports interruption). Each gate runs the hook
-fresh. The check rung names the full redacted log. On failure, its diagnostic
-shows the start and end of long output and counts the omitted bytes.
-
-Changed and delta gates require native lint and typecheck coverage for
-changed source that still exists. A file with no verified check makes the
-rung exit 3 and is named in the report. To exempt deliberately unchecked
-files, declare a project-relative glob, the affected rungs, and a reason:
-
-```toml
-[[gate-coverage-exempt]]
-paths = ["docs/examples/**/*.ts"]
-rungs = ["lint", "typecheck"]
-reason = "The documentation build checks these examples."
-```
+Changed and delta gates require verified lint and typecheck coverage for
+changed source that still exists. The rung exits 3 and names any uncovered file.
 
 ## Languages and tools
 
@@ -63,13 +43,13 @@ reason = "The documentation build checks these examples."
 
 - `mise trust` — once per clone: mise reads no `.mise.toml` with an `[env]` block until it is trusted, and the trust covers the worktree slots
 - `mise install` — installs every toolchain pinned in `.mise.toml`
-- `ctl setup` — creates `.env` from `.env.template`, creates the configured data/log/backup directories, installs and activates tools, fetches the Cargo dependencies
+- `ctl setup` — creates `.env` from `.env.template`, creates the configured data/log/backup directories, installs the pinned tools, fetches the Cargo dependencies
 - `ctl setup env` — only `.env` and the storage directories under `BASE_DIR`; installs nothing
 
 ## Quick start with ctl
 
 - `ctl worktree create <name>` — puts branch `<name>` in a warm slot, `.worktrees/slot-<n>`, and prints that path; work there
-- `ctl test fastgate` — the program's test suite
+- `ctl test fastgate` — the workspace’s unit tests, integration tests, and doctests via Cargo
 - `ctl gate` — the ladder over what the uncommitted changes reach (`--delta <base>` once work is committed); green here is the only definition of green
 - `ctl merge <branch>` — land a branch: set the version, run one gate on the merged tree, fast-forward the default branch
 - `ctl worktree remove <name>` — frees the slot once the branch is merged
@@ -95,7 +75,7 @@ Native Rust test runs using Cargo 1.100's host debug layout can seed missing dep
 
 ## CTL requirements
 
-Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`setsid`, `flock`, `taskset`) and GNU coreutils, and `jq`. `ctl gate` caps its memory with `systemd-run --user` when it is available, and `ctl worktree` needs git 2.38 or later. `ctl setup` activates declared mise tools before dependency commands.
+Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`setsid`, `flock`, `taskset`) and GNU coreutils, and `jq`. `ctl gate` caps its memory with `systemd-run --user` when it is available, and `ctl worktree` needs git 2.38 or later. `ctl setup` puts the declared mise tools on PATH before dependency commands.
 
 `DATA_DIR`, `LOGS_DIR` and `BACKUP_DIR` derive from `BASE_DIR` in `.env`: `.` keeps them in the repo, and an absolute path moves all three.
 
@@ -232,19 +212,10 @@ environment with pytest 9.2.0, pytest-rerunfailures 16.7 and pytest-xdist
 Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
 
 ```sh
-./ctl gate-queue run -- cargo test --manifest-path apps/fastgate/Cargo.toml \
+cd apps/fastgate
+../../scripts/common/memory-scope.sh -- cargo test --locked \
   -p fastgate --test integration results_cache::retries::native -- --ignored
 ```
-
-`./ctl test fastgate` uses the active queue pin's fastgate to run this checkout's tests, including doctests. With no compatible active pin, it prints the reason and runs `cargo test`.
-
-For fastgate's own CTL suite, `TEST_RESULTS_CACHE=1 ./ctl test fastgate`
-uses the pinned Cargo results cache on branch runs with a compatible queue
-pin. On a cache miss, the adapter uses recent hit rates and wall times to
-decide whether to trace each binary. It retries tracing after five bypasses.
-When it bypasses tracing, it prints the binary and the reason. Set
-`FASTGATE_CTL_CACHE_JSON=1` to also emit these decisions as JSON lines on
-stderr alongside the test output.
 
 ### Declared test inputs
 

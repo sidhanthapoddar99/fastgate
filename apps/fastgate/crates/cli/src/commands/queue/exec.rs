@@ -52,10 +52,8 @@ pub fn command() -> Command {
             .help("What the command checks, as `queue` shows it"))
         .arg(Arg::new("edit").long("edit").action(ArgAction::SetTrue)
             .help("An edit-loop run, a single test or a filter: it goes ahead of suites and may use the edit lane"))
-        .arg(Arg::new("landing").long("landing").action(ArgAction::SetTrue)
-            .help("A landing gate: it goes ahead of every other waiting run"))
         .arg(Arg::new("speculative").long("speculative").hide(true).action(ArgAction::SetTrue)
-            .conflicts_with_all(["landing", "edit"]))
+            .conflicts_with("edit"))
         .arg(Arg::new("no-wait").long("no-wait").action(ArgAction::SetTrue)
             .help("Exit 3 with the run's place instead of waiting when it does not fit now"))
         .arg(Arg::new("run").long("run").value_name("ID")
@@ -119,8 +117,7 @@ impl From<&Ask> for Requested {
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let project = project(&queue, m, &mut warnings)?;
-    let mut declared = request::request(&project, m)?;
-    let parity_admission = crate::commands::land::parity_admission::prepare(&queue, &mut declared)?;
+    let declared = request::request(&project, m)?;
     if declared.class == Class::Speculative {
         queue.prepare_speculative()?;
     }
@@ -135,7 +132,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let mode = m
         .get_one::<Mode>("estimate-mode")
         .copied()
-        .unwrap_or_else(|| Mode::without_protocol(&argv, &request.run));
+        .unwrap_or_default();
     let key = m.get_one::<String>("estimate");
     let sizing = key
         .map(|key| Sizing::load(&queue, &mut request, key, mode))
@@ -150,9 +147,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .disk_paths
         .extend(fastgate_run::builds::output_env(&cwd, |_| None));
     queue.disk_paths.push(cwd);
-    let no_wait = parity_admission
-        .as_ref()
-        .map_or(m.get_flag("no-wait"), |mode| !mode.protected);
+    let no_wait = m.get_flag("no-wait");
     let (wait, memory_wait) = queue.prepare_exec(no_wait, fastgate_config::DEFAULT_TIMEOUT)?;
     let _pressure = fastgate_queue::pressure::record(&queue, &home);
     let (target, priority) = (request.target.clone(), request.priority);
@@ -169,9 +164,6 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         interrupt: &interrupt,
         wait,
         memory_wait,
-        parity_admission: parity_admission
-            .as_ref()
-            .map(|mode| mode.directory.as_path()),
     };
     let mut attempt = runner.start(request, sizing.as_ref(), mode.automatic())?;
     let mut retry_memory = settle_estimate(&attempt, sizing.as_ref(), &mut warnings, &interrupt);
@@ -216,11 +208,6 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(ended) => ended.clone(),
         None => Ended::Cancelled(None),
     };
-    if let Some(mode) = &parity_admission
-        && matches!(ended, Ended::Cancelled(_) | Ended::NotRun(_))
-    {
-        crate::commands::land::parity_admission::record_preemption(&mode.directory, &lease);
-    }
     warnings.extend(warn(&lease, &ended, finished.as_ref()));
     let status = match &ended {
         Ended::Exited(s) | Ended::Cancelled(Some(s)) => Some(*s),
@@ -327,8 +314,6 @@ fn launch(
         Destination::Inherit => (Vec::new(), None),
     };
     let launched = lease.launch_observed(argv, memory_wait, interrupt, |cmd| {
-        cmd.env_remove(crate::commands::land::parity_admission::ENV);
-        cmd.env_remove(crate::commands::land::parity_admission::PROTECTED);
         if let Some((out, err)) = streams {
             cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
         }

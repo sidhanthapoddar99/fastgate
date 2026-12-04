@@ -179,7 +179,7 @@ pub(crate) fn test_signal(store: &Store, available: u64, phase: Phase) {
     );
     let checkpoint = sample::Checkpoint::with_signal(signal);
     files::replace(
-        &store.shared_root().join(CHECKPOINT),
+        &store.root().join(CHECKPOINT),
         &serde_json::to_vec(&checkpoint).unwrap(),
     )
     .unwrap();
@@ -207,7 +207,7 @@ impl Store {
 
     fn pressure_signal_path(&self, fixture: bool) -> Option<PathBuf> {
         if fixture {
-            Some(self.shared_root().join(CHECKPOINT))
+            Some(self.root().join(CHECKPOINT))
         } else if START_HOLDS_ENABLED {
             Some(runtime::directory(false).ok()??.join(CHECKPOINT))
         } else {

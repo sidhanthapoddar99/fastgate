@@ -6,7 +6,7 @@ fn ctrl_c_on_a_positioned_native_pass_read_interrupts_the_gate() {
     if guard_off() {
         return;
     }
-    let sample = project(false);
+    let sample = project();
     assert_all_hit(&warm(&sample, ALL));
     let sequence = queue_sequence(&sample);
 

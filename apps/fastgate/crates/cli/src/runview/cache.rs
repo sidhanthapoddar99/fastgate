@@ -40,18 +40,14 @@ pub enum Decision {
 
 /// The reason `--no-cache`, or its alias `--rerun`, gives.
 pub const BY_REQUEST: &str = "reuse was bypassed by request";
-/// The reason `CTL_MERGE=1` gives.
-pub const LANDING: &str = "landing checks use the full selection";
 /// The note of a target that no cache decision reached while reuse was on.
 pub const NOT_ELIGIBLE: &str = "the target was not eligible for reuse in this run";
 
-pub fn bypass(m: &ArgMatches, landing: bool) -> Option<&'static str> {
+pub fn bypass(m: &ArgMatches) -> Option<&'static str> {
     if m.get_flag("no-cache") {
         Some(BY_REQUEST)
     } else if m.contains_id("case") || m.contains_id("filter") {
         Some("the run selects individual cases")
-    } else if landing {
-        Some(LANDING)
     } else {
         None
     }

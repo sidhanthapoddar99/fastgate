@@ -4,10 +4,9 @@ use super::{
     Admission, Lane, all_hit, limits,
     plan::{Inputs, Mode, Selection, cache_policy},
     report::Report,
-    required,
     reuse_switch::Reuse,
 };
-use crate::commands::{land::presubmit, queue, run};
+use crate::commands::{queue, run};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
@@ -40,23 +39,19 @@ pub(super) fn run(
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its lane workers.
-        let selection = checked_selection(args, mode, ctx.landing, loaded, repo)?;
+        let selection = Selection::make(loaded, repo, mode)?;
         return work(ctx, args, mode, worker, selection, report);
     }
     report.root = Some(loaded.root.clone());
     let located = fastgate_home::locate()?;
-    let _foreground = if super::landing_idle(ctx.landing) {
-        None
-    } else {
-        Some(Queue::enter_foreground_if_active(&located.path)?)
-    };
+    let _foreground = Queue::enter_foreground_if_active(&located.path)?;
     // Lock before any Git selection: a second gate in this checkout is refused before it selects,
     // and the lanes run the selection made under this lock.
     let checkout = run::ordinary_cache::checkout_lock(&repo.git_dir, true)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
     let start_and_lock = start.elapsed();
     let selection_started = Instant::now();
-    let selection = checked_selection(args, mode, ctx.landing, loaded, repo)?;
+    let selection = Selection::make(loaded, repo, mode)?;
     let locked = Locked {
         selection,
         _checkout: checkout,
@@ -64,24 +59,6 @@ pub(super) fn run(
         selection_time: selection_started.elapsed(),
     };
     supervise(ctx, args, mode, &locked, report)
-}
-
-fn checked_selection(
-    args: &ArgMatches,
-    mode: &Mode<'_>,
-    landing: bool,
-    mut loaded: fastgate_config::Loaded,
-    repo: Repo,
-) -> Result<Selection, Failure> {
-    if let Some(base) = args.get_one::<String>(presubmit::WORKER_BASE) {
-        if landing || !mode.test_only() {
-            return Err(fault("worker presubmit requires a test-only gate"));
-        }
-        presubmit::apply_worker(&mut loaded, &repo, base)?;
-    }
-    let selection = Selection::make(loaded, repo, mode, landing)?;
-    required::verify(args, mode, landing, &selection)?;
-    Ok(selection)
 }
 
 /// The supervisor's selection, made while it holds the checkout lock. The lock lives as long as
@@ -128,7 +105,7 @@ fn work(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let Selection { inputs, tests } = selection;
-    let reuse = Reuse::decide(args, ctx.landing);
+    let reuse = Reuse::decide(args);
     report.root = Some(inputs.loaded.root.clone());
     report.base = inputs.base().map(str::to_owned);
     let mut machine = Machine::open(&inputs)?;
@@ -141,11 +118,7 @@ fn work(
         .ok_or_else(|| fault("the gate worker has no verified lease"))?;
     report.lease = Some(lease.run().to_string());
     let cap = limits::read(args);
-    let binding = limits::bind(
-        reuse.bind(inputs.binding(tests.as_ref().ok())?),
-        cap,
-        ctx.landing,
-    );
+    let binding = limits::bind(reuse.bind(inputs.binding(tests.as_ref().ok())?), cap);
     verify_worker(
         &inputs,
         &machine,
@@ -189,8 +162,7 @@ fn verify_worker(
     )?;
     let who = &lease.record().ticket.who;
     if who.target != lane.target()
-        || who.class
-            != lane.scheduled_class(std::env::var_os("CTL_MERGE").is_some_and(|mode| mode == "1"))
+        || who.class != lane.class()
         || !worker.matches(&lane_args(lane, binding, samples))
     {
         return Err(fault("the gate plan changed while waiting for its lease"));
@@ -232,13 +204,13 @@ fn supervise(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let inputs = &locked.selection.inputs;
-    let reuse = Reuse::decide(args, ctx.landing);
+    let reuse = Reuse::decide(args);
     report.base = inputs.base().map(str::to_owned);
     let Machine {
         home,
         project,
         mut queue,
-        mut warnings,
+        warnings,
     } = Machine::open(inputs)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
         return Err(fault("a gate needs its own machine admission"));
@@ -254,11 +226,7 @@ fn supervise(
     };
     let interrupt = Interrupt::catch().map_err(io_fault)?;
     let mut samples = None;
-    if reuse == Reuse::On
-        && !ctx.landing
-        && !mode.test_only()
-        && coordinator.queue.launcher.is_none()
-    {
+    if reuse == Reuse::On && !mode.test_only() && coordinator.queue.launcher.is_none() {
         let probe = all_hit::Probe {
             args,
             mode,
@@ -277,9 +245,7 @@ fn supervise(
                 .all(|lane| lane_args(*lane, outcomes.binding.clone(), Some(&sampled)).len() == 3)
         {
             if sampled.is_empty() {
-                probe.finish(outcomes, report, phases, |cancel| {
-                    coordinator.hook(cancel, &mut warnings)
-                });
+                probe.finish(outcomes, report, phases);
                 return Ok(warnings);
             }
             samples = Some(sampled);
@@ -326,7 +292,6 @@ fn start(
     let binding = limits::bind(
         coordinator.reuse.bind(inputs.binding(tests)?),
         coordinator.cap,
-        coordinator.ctx.landing,
     );
     let empty = runview::named(&inputs.loaded, &[])?;
     for &lane in Lane::selected(mode) {
@@ -346,7 +311,7 @@ fn start(
             report,
             &mut warnings,
         )?;
-        if report.stops_after_lane(lane, coordinator.ctx.landing) {
+        if report.stops_after_lane(lane) {
             break;
         }
     }
@@ -363,45 +328,6 @@ struct Coordinator<'a, 'b> {
 }
 
 impl Coordinator<'_, '_> {
-    fn hook(
-        &self,
-        interrupt: &Interrupt,
-        warnings: &mut Vec<Diagnostic>,
-    ) -> Result<Option<Lease>, Failure> {
-        let loaded = &self.inputs.loaded;
-        let picked = runview::named(loaded, &[])?;
-        let id = RunId::generate();
-        let admission = Admission {
-            lane: Lane::Suite,
-            cap: self.cap,
-            landing: self.ctx.landing,
-        };
-        let mut request = run::gate_request(
-            &self.queue,
-            loaded,
-            self.project,
-            &picked,
-            &id,
-            admission,
-            warnings,
-        )?;
-        request.target = "gate-check".into();
-        let admitted = self.queue.admit_observed(
-            request,
-            Wait::Until(StartWait::deadline_after(fastgate_config::DEFAULT_TIMEOUT)?),
-            interrupt,
-            &mut |verdict| {
-                self.ctx
-                    .admission
-                    .observe_in(&self.queue, &id, "gate-check", verdict)
-            },
-        );
-        if interrupt.requested() {
-            return Ok(None);
-        }
-        Ok(Some(admitted?))
-    }
-
     fn run_lane(
         &self,
         lane: Lane,
@@ -417,7 +343,6 @@ impl Coordinator<'_, '_> {
         let admission = Admission {
             lane,
             cap: self.cap,
-            landing: self.ctx.landing,
         };
         let request = run::gate_request(
             queue,

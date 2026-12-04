@@ -1,7 +1,7 @@
-//! Every job transition reads and writes its record under the verified v2 admission lock.
+//! Every job transition reads and writes its record under the queue's admission lock.
 
-use super::activation::{durable, encode, publish_new};
-use super::{Admission, JobLedger, Liveness, Stage, Store, StoreKind};
+use super::records::{durable, encode, publish_new};
+use super::{Admission, JobLedger, Liveness, Stage, Store};
 use super::{boot_id, io, read_small, staged};
 use crate::jobs::lifecycle::{Handoff, Job, Move, Phase, Recovery, Verdict};
 use crate::model::{self, Registration, RunId, boot_ms};
@@ -43,7 +43,7 @@ impl JobLedger {
                 "its invocation, input or deadline could not be verified",
             ));
         }
-        if self.store()?.state(&id)?.is_some() {
+        if self.state(&id)?.is_some() {
             return Err(refused(&id, "a queue registration already uses this ID"));
         }
         let path = self.job_path(&id);
@@ -207,13 +207,6 @@ impl JobLedger {
 }
 
 impl Store {
-    pub(crate) fn jobs(&self) -> Option<&JobLedger> {
-        match &self.kind {
-            StoreKind::Legacy => None,
-            StoreKind::Jobs(ledger) => Some(ledger),
-        }
-    }
-
     /// A reserved job ID can only be admitted through its own ready job record.
     pub(crate) fn check_job_wait(
         &self,
@@ -222,10 +215,10 @@ impl Store {
         checkout: &Path,
         job: Option<&Job>,
     ) -> Result<()> {
-        match (self.jobs(), job) {
-            (Some(ledger), Some(expected)) => {
-                let current = ledger.read_job(a, id, expected.invocation())?;
-                let invocation = ledger.require_open(a, current.invocation())?;
+        match job {
+            Some(expected) => {
+                let current = self.read_job(a, id, expected.invocation())?;
+                let invocation = self.require_open(a, current.invocation())?;
                 if invocation.checkout != checkout {
                     return Err(refused(id, "the request uses another checkout"));
                 }
@@ -236,10 +229,9 @@ impl Store {
                     ));
                 }
             }
-            (Some(ledger), None) if read_small(&ledger.job_path(id))?.is_some() => {
+            None if read_small(&self.job_path(id))?.is_some() => {
                 return Err(refused(id, "this ID is reserved for an invocation job"));
             }
-            (None, Some(_)) => return Err(refused(id, "the job ledger is not active")),
             _ => {}
         }
         Ok(())
@@ -250,23 +242,20 @@ impl Store {
         let Some(deadline) = ticket.deadline_tick else {
             return true;
         };
-        self.jobs()
-            .and_then(|ledger| {
-                let job = ledger.read_job_record(&ticket.run).ok().flatten()?;
-                Some(
-                    job.deadline_tick() == deadline
-                        && job.phase() == &Phase::Waiting
-                        && ledger.open_job_ticket(job.invocation()).unwrap_or(false),
-                )
+        self.read_job_record(&ticket.run)
+            .ok()
+            .flatten()
+            .is_some_and(|job| {
+                job.deadline_tick() == deadline
+                    && job.phase() == &Phase::Waiting
+                    && self
+                        .invocation_open_for_ticket(job.invocation())
+                        .unwrap_or(false)
             })
-            .unwrap_or(false)
     }
 
     pub(super) fn job_cancelled(&self, registration: &Registration) -> Result<bool> {
-        let Some(ledger) = self.jobs() else {
-            return Ok(false);
-        };
-        let Some(job) = ledger.read_job_record(&registration.run)? else {
+        let Some(job) = self.read_job_record(&registration.run)? else {
             return Ok(false);
         };
         let Some(lease) = job.publishing_or_granted() else {
@@ -275,17 +264,14 @@ impl Store {
         if lease.registration != *registration {
             return Err(refused(&registration.run, "its queue grant changed"));
         }
-        ledger.stops_job(job.invocation(), registration)
+        self.stops_job(job.invocation(), registration)
     }
 
     pub(crate) fn granted_job(
         &self,
         registration: &Registration,
     ) -> Result<Option<(&JobLedger, Job)>> {
-        let Some(ledger) = self.jobs() else {
-            return Ok(None);
-        };
-        let Some(job) = ledger.read_job_record(&registration.run)? else {
+        let Some(job) = self.read_job_record(&registration.run)? else {
             return Ok(None);
         };
         let run = &registration.run;
@@ -303,7 +289,7 @@ impl Store {
                 "its physical lease does not match the job's grant",
             ));
         }
-        Ok(Some((ledger, job)))
+        Ok(Some((self, job)))
     }
 
     pub(crate) fn job_deadline(&self, registration: &Registration) -> Result<Instant> {
@@ -359,11 +345,8 @@ impl Store {
         a: &Admission,
         change: PreparedJob,
     ) -> Result<staged::Installed> {
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(change.previous.id(), "the job ledger is not active"))?;
-        ledger.require_open(a, change.previous.invocation())?;
-        let (_, installed) = ledger.commit_job(a, change)?;
+        self.require_open(a, change.previous.invocation())?;
+        let (_, installed) = self.commit_job(a, change)?;
         Ok(installed)
     }
 
@@ -557,10 +540,7 @@ impl Store {
         path: &Path,
         run: &RunId,
     ) -> Result<()> {
-        let Some(ledger) = self.jobs() else {
-            return Ok(());
-        };
-        let Some(job) = ledger.stored_job(run)? else {
+        let Some(job) = self.stored_job(run)? else {
             return Ok(());
         };
         if job.result().is_some() {
@@ -601,7 +581,7 @@ impl Store {
         } else {
             Recovery::Retired
         };
-        ledger.move_record(a, job, Move::Recover(&registration, proof))?;
+        self.move_record(a, job, Move::Recover(&registration, proof))?;
         Ok(())
     }
 }
@@ -621,8 +601,7 @@ mod tests {
     #[test]
     fn reopening_a_job_retains_its_phase_and_refuses_a_foreign_invocation() {
         let dir = tempfile::tempdir().expect("private ledger");
-        let v1 = Store::at(dir.path()).expect("legacy ledger");
-        let ledger = v1.activate_jobs().expect("job ledger");
+        let ledger = Store::at(dir.path()).expect("queue store");
         let invocation = ledger
             .register_invocation(RunId::new("invocation").unwrap(), dir.path())
             .unwrap();
@@ -638,7 +617,7 @@ mod tests {
         assert_eq!(job.phase(), &Phase::Blocked);
         drop(ledger);
 
-        let ledger = v1.activate_jobs().expect("reopen");
+        let ledger = Store::at(dir.path()).expect("reopen store");
         let another = Registration {
             seq: invocation.seq + 1,
             ..invocation.clone()
@@ -652,7 +631,7 @@ mod tests {
     #[test]
     fn a_job_from_an_older_boot_cannot_become_runnable() {
         let dir = tempfile::tempdir().expect("private ledger");
-        let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+        let ledger = Store::at(dir.path()).unwrap();
         let invocation = ledger
             .register_invocation(RunId::new("invocation").unwrap(), dir.path())
             .unwrap();

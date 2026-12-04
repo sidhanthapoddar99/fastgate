@@ -12,12 +12,12 @@ use std::fs;
 const SHARES_THE_CHECKOUT: &str = r#"[target.ctlish]
 runner = "command"
 budget = "10s"
-command = ["bash", "-c", 'own=$(git rev-parse --absolute-git-dir); exec {fd}>>"$own/ctl-gate.lock"; flock -s "$fd" || exit 9; echo ok']
+command = ["bash", "-c", 'own=$(git rev-parse --absolute-git-dir); exec {fd}>>"$own/fastgate-checkout.lock"; flock -s "$fd" || exit 9; echo ok']
 
 [target.twin]
 runner = "command"
 budget = "10s"
-command = ["bash", "-c", 'own=$(git rev-parse --absolute-git-dir); exec {fd}>>"$own/ctl-gate.lock"; flock -s "$fd" || exit 9; echo ok']
+command = ["bash", "-c", 'own=$(git rev-parse --absolute-git-dir); exec {fd}>>"$own/fastgate-checkout.lock"; flock -s "$fd" || exit 9; echo ok']
 
 [target.plain]
 runner = "command"

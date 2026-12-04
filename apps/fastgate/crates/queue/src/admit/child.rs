@@ -104,15 +104,7 @@ impl Queue {
         }
         let mut queue = self.clone();
         queue.application = super::Application::Run;
-        queue.store = queue.store.routed()?;
         queue.attach_child_budget_at(&crate::machine::cgroup::own()?)?;
-        if queue.parent.is_none() && queue.enclosing()?.is_none() {
-            queue.store = queue
-                .store
-                .activate_jobs()?
-                .outputs_for_outer_run()?
-                .store()?;
-        }
         request.ask.memory = queue.cold_memory_for_run(request.ask.memory)?;
         let _ = queue.fit_default_memory(&mut request)?;
         queue.admit(request, wait, &mut |_| {})

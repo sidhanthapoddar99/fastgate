@@ -18,7 +18,7 @@ read -r source < a.ts || exit 2
 printf '%s\n' "$PWD/a.ts"
 "#;
 
-pub(super) fn project(hook: bool) -> Sample {
+pub(super) fn project() -> Sample {
     let sample = configure(Sample::in_target_dir());
     let root = sample.dir.path();
     let ruff = include_str!("../../../../../lint/tests/fakes/ruff.sh")
@@ -30,16 +30,12 @@ pub(super) fn project(hook: bool) -> Sample {
             r#"grep -q "$word" "$f" && hit=1"#,
             r#"read -r source < "$f" && [ "$source" = "$word" ] && hit=1"#,
         );
-    let mut config = CONFIG
+    let config = CONFIG
         .replace(r#"paths = ["lint.py"]"#, r#"paths = ["*.py"]"#)
         .replace(
             r#"command = ["/bin/sh", "-c", "test \"$(cat verdict.txt)\" = pass"]"#,
             r#"command = ["/bin/sh", "./verify-suite"]"#,
         );
-    if hook {
-        config.insert_str(0, "gate-check = ['/bin/sh', './verify-hook']\n");
-        fs::write(root.join("verify-hook"), HOOK).unwrap();
-    }
     for (path, value) in [
         ("fastgate.toml", config.as_str()),
         ("app/ruff", &ruff),
@@ -57,11 +53,6 @@ pub(super) fn project(hook: bool) -> Sample {
     fx_shadow::enable_reuse(&sample);
     sample
 }
-
-const HOOK: &str = r#"
-printf 'gate hook saw %s\n%s\n' "$FASTGATE_GATE_MODE" "$FASTGATE_GATE_BASE"
-[ ! -f .git/refuse-hook ] || exit 7
-"#;
 
 pub(super) fn run(sample: &Sample, flags: &[&str], expected: i32) -> Value {
     run_env(sample, flags, expected, &[])
@@ -213,7 +204,7 @@ fn queue_folders(sample: &Sample, base: &Path) -> BTreeSet<PathBuf> {
     let live = sample.runtime().join("fastgate/queue");
     [base, &live]
         .into_iter()
-        .flat_map(|base| ["v1", "v2", "v3"].map(|version| base.join(version)))
+        .flat_map(|base| ["v1", "v4"].map(|version| base.join(version)))
         .collect()
 }
 

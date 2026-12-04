@@ -43,7 +43,7 @@ pub const SPEC: Spec = Spec {
                 "git failed, a test file could not be read, or the SARIF log could not be written",
             ),
         ],
-        schema: Some(include_str!("../../../../schemas/commands/lint-tests.json")),
+        schema: None,
         env: None,
         wrapper: false,
     }],

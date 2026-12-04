@@ -12,7 +12,6 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/gate/_gate.sh"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
-source "$CTL_ROOT/scripts/gate/_queue.sh"
 gate_quiet_reexec "$@"
 
 usage() { print_help "gate lint" "Lint every app (non-mutating)." \
@@ -33,7 +32,6 @@ Options
 
 Cores and compiler jobs come from the TESTING section of .env (ctl gate --help)."; }
 
-FG_GATE_ARGS=("$@")
 is_help "${1:-}" && { usage; exit 0; }
 staged=0 names=()
 while (( $# )); do case "$1" in
@@ -42,7 +40,7 @@ while (( $# )); do case "$1" in
   *)        names+=("$1") ;;
 esac; shift; done
 gate_target_select lint ${names[@]+"${names[@]}"}
-fg_gate_worker lint "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+test_settings_init
 rc=0 ran=0 compiling=()
 # touched <dir> — with --staged: 0 only if a staged file lives under <dir>
 touched() { (( staged )) || return 0; git diff --cached --name-only --diff-filter=ACMR -- "$1" | grep -q .; }
@@ -65,7 +63,9 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   case "$ecosystem" in
     python) has_python "$dir" || { warn "$dir: no Python file yet — nothing to lint here"; continue; }
             step "lint $dir (ruff)";          ( require_tools uv && cd "$dir" && uv run ruff check . ) || rc=1 ;;
-    rust)   step "lint $dir (cargo fmt)";     ( require_tools cargo && cd "$dir" && cargo fmt --check ) || rc=1; compiling+=("$row") ;;
+    rust)   step "lint $dir (cargo fmt)"
+            require_tools cargo rustfmt || exit 3
+            ( cd "$dir" && cargo fmt --check ) || rc=1; compiling+=("$row") ;;
     bun)    step "lint $dir (bun run lint)";  ( require_tools bun && cd "$dir" && bun run lint ) || rc=1 ;;
     go)     step "lint $dir (gofmt)";         ( require_tools go && cd "$dir" && gofmt_clean ) || rc=1; compiling+=("$row") ;;
     *)      die "scripts/gate/_targets.sh gives $name the ecosystem '$ecosystem'; lint knows python, rust, bun and go" ;;
@@ -85,9 +85,11 @@ for row in ${compiling[@]+"${compiling[@]}"}; do
   read -r name dir ecosystem <<< "$row"
   case "$ecosystem" in
     rust) step "lint $dir (clippy)"
-          if ( require_tools cargo && cd "$dir" && cargo clippy --workspace --all-targets -- -D warnings -D clippy::cognitive_complexity ) 3>&-; then
-            if [[ ${FG_GATE_RECORD_CLIPPY:-} == 1 ]]; then printf '%s\n' "$name" >&3 || rc=1; fi
-          else rc=1; fi ;;
+          if ! (cd "$dir" && cargo clippy --version >/dev/null 2>&1); then
+            err "Clippy is unavailable for the workspace Rust toolchain — run ./ctl setup"
+            exit 3
+          fi
+          ( cd "$dir" && cargo clippy --workspace --all-targets -- -D warnings -D clippy::cognitive_complexity ) || rc=1 ;;
     go)   step "lint $dir (golangci-lint)"; ( require_tools go golangci-lint && cd "$dir" && golangci-lint run ./... ) || rc=1 ;;
   esac
 done

@@ -2,15 +2,17 @@
 # scripts/gate/_gate.sh — shared foundation for the `ctl gate` family. SOURCE this after _lib.sh.
 #
 # THE RUNG CONTRACT. Every rung keeps four promises:
-#   1. exit 0 only when the rule was proved — a rung that cannot find its target dies by name
+#   1. exit 0 only when the rule was proved — a rung that cannot find its target dies by name, and
+#      a rung that could not run one of its checks, such as a suite whose outside checkout is not
+#      set, names it and exits 3, which is never green (all.sh, release/merge.sh)
 #   2. name the file and the line when it fails
-#   3. one implementation, two callers — a rung calls the same worker `ctl <verb>` calls
+#   3. one implementation — both the ladder and direct runs reuse the same check
 #   4. a check is a test when it can be — shell exists only for what no test runner can do
 #
 # THE LADDER lives in all.sh. One file per rung: scripts/gate/<rung>.sh. A rung takes no
 # arguments (gate_reject_args): a gate that quietly ignores one runs something other than what
-# the caller asked for. lint and typecheck are the exception, because their dev verb IS the rung:
-# they take targets by name (scripts/gate/_targets.sh). Narrow a test run with `ctl test <target>`.
+# the caller asked for. lint, typecheck and test also run focused checks on named targets
+# (scripts/gate/_targets.sh).
 #
 # Ported from an earlier project, minus that repo's frozen-package guards.
 
@@ -60,10 +62,20 @@ gate_report_capture() {
 # the flag, captured, and NEVER RETURNS. Without the flag it returns at once and the rung runs loud.
 # GATE_QUIET_ACTIVE guards the recursion.
 gate_quiet_reexec() {
-  local want=0 rest=() arg
-  for arg in "$@"; do case "$arg" in -q|--quiet) want=1 ;; *) rest+=("$arg") ;; esac; done
+  local want=0 dry=0 rest=() arg
+  while (( $# )); do
+    arg=$1; shift
+    case "$arg" in
+      -q|--quiet) want=1 ;;
+      --dry-run) dry=1; rest+=("$arg") ;;
+      --) rest+=("$arg" "$@"); break ;;
+      *) rest+=("$arg") ;;
+    esac
+  done
   (( want )) || return 0
   [[ -n "${GATE_QUIET_ACTIVE:-}" ]] && return 0
+  # A dry run prints its plan and has no test verdict to summarize.
+  if (( dry )); then exec bash "$0" "${rest[@]}"; fi
   local log rc=0 started=$SECONDS name
   name="$(basename "$0" .sh)"
   log="$(mktemp -t gate-XXXXXX)"

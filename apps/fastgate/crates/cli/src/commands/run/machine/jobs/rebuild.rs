@@ -4,73 +4,30 @@ use super::{Draft, Driver, Failure, Work, digest};
 use crate::frame::{LogDirectory, TargetJob, emit};
 use fastgate_config::RunKind;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_home::{Area, Home, ProjectId};
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory, retry_at_ceiling};
 use fastgate_queue::{Ended, Finished, Request, RunId};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::FileExt;
 use std::time::Instant;
 
 pub(super) fn eligible(work: &Work<'_>, plan: &TargetJob) -> bool {
-    kind(work, plan).is_some()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CompileKind {
-    Rust,
-    Parity,
-}
-
-fn kind(work: &Work<'_>, plan: &TargetJob) -> Option<CompileKind> {
     if work.worker_command.is_none()
         || work.filter.is_some()
         || work.prepare_audit
         || plan.staging.is_some()
         || plan.subset.is_some()
     {
-        return None;
+        return false;
     }
     let name = plan.part.as_ref().unwrap_or(&plan.target);
-    match &work.loaded.config.runs[name].kind {
-        RunKind::Nextest(_) | RunKind::CargoTest(_) => Some(CompileKind::Rust),
-        RunKind::Command {
-            argv, junit: false, ..
-        } if argv.as_slice() == ["bash", "scripts/test/parity.sh", "--gate-payload"] => {
-            Some(CompileKind::Parity)
-        }
-        _ => None,
-    }
-}
-
-pub(super) enum Completion {
-    Rust,
-    Parity(tempfile::NamedTempFile),
-}
-
-impl Completion {
-    pub(super) fn configure(&self, command: &mut std::process::Command) {
-        if let Self::Parity(report) = self {
-            command.env("FG_NATIVE_PARITY_COMPLETION", report.path());
-        }
-    }
-
-    pub(super) fn present(&self) -> bool {
-        let Self::Parity(report) = self else {
-            return true;
-        };
-        const EXPECTED: &[u8] = b"fastgate-parity-complete-v1\n";
-        let mut bytes = [0; EXPECTED.len() + 1];
-        report
-            .as_file()
-            .read_at(&mut bytes, 0)
-            .is_ok_and(|read| read == EXPECTED.len() && &bytes[..read] == EXPECTED)
-    }
+    matches!(
+        work.loaded.config.runs[name].kind,
+        RunKind::Nextest(_) | RunKind::CargoTest(_)
+    )
 }
 
 pub(super) struct Sizing {
     history: WorkloadHistory,
-    kind: CompileKind,
     ceiling: Request,
     ceiling_only: bool,
 }
@@ -78,29 +35,6 @@ pub(super) struct Sizing {
 impl Sizing {
     pub(super) fn at_ceiling(&self, granted: u64) -> bool {
         granted == self.ceiling.ask.memory
-    }
-
-    pub(super) fn completion(
-        &self,
-        home: &Home,
-        project: &ProjectId,
-        plan: &TargetJob,
-    ) -> Option<Completion> {
-        if self.kind == CompileKind::Rust {
-            return Some(Completion::Rust);
-        }
-        let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = plan.logs
-        else {
-            return None;
-        };
-        let path = home
-            .path(Area::Runs)
-            .join(project.folder_name())
-            .join(plan.invocation.run.as_str());
-        let folder = fastgate_run::folder::Folder::reopen_claim(&path, identity).ok()?;
-        tempfile::NamedTempFile::new_in(folder.path())
-            .ok()
-            .map(Completion::Parity)
     }
 
     pub(super) fn record_censor(&self, granted: u64) -> fastgate_diag::Result<()> {
@@ -113,9 +47,9 @@ impl Sizing {
         request: &mut Request,
         ceiling_only: bool,
     ) -> Result<Option<Self>, Failure> {
-        let Some(kind) = kind(driver.work, plan) else {
+        if !eligible(driver.work, plan) {
             return Ok(None);
-        };
+        }
         let (max_threads, max_memory) = driver.queue.stable_capacity(request)?;
         request.ask.threads_max = max_threads.min(request.ask.threads_max);
         request.ask.memory = max_memory.min(request.ask.memory);
@@ -137,16 +71,10 @@ impl Sizing {
                 .workload_history(&request.project, &target, request.class)?;
         let ceiling = request.clone();
         if !ceiling_only && let Some(estimate) = history.rebuild_estimate() {
-            let minimum = if kind == CompileKind::Rust {
-                fastgate_run::machine::RUST_CASE_BYTES
-            } else {
-                0
-            };
-            estimate.apply(request, minimum);
+            estimate.apply(request, fastgate_run::machine::RUST_CASE_BYTES);
         }
         Ok(Some(Self {
             history,
-            kind,
             ceiling,
             ceiling_only,
         }))
@@ -171,7 +99,7 @@ impl Sizing {
             plan.target.as_str(),
             plan.part.as_deref(),
         );
-        if Instant::now() >= deadline || !retryable(self.kind, finished, report, expected) {
+        if Instant::now() >= deadline || !retryable(finished, report, expected) {
             return Ok(None);
         }
         let run = RunId::generate();
@@ -215,7 +143,6 @@ impl Sizing {
 }
 
 fn retryable(
-    kind: CompileKind,
     finished: &Finished,
     report: &File,
     (run, target, part): (&RunId, &str, Option<&str>),
@@ -265,18 +192,13 @@ fn retryable(
     let failed = doc["cases"]["failed"]
         .as_u64()
         .is_some_and(|count| count > 0);
-    let reported_failure = match kind {
-        CompileKind::Rust => failed,
-        CompileKind::Parity => failed && report_exit == 1,
-    };
-    if reported_failure {
+    if failed {
         // A real recorded assertion can coexist with cap pressure. The replacement must
         // never turn that attempt green.
         return false;
     }
     exit != Some(1)
-        || (kind == CompileKind::Rust
-            && report_exit == 1
+        || (report_exit == 1
             && doc["cases"]["selected"] == 0
             && evidence.reason == Some(fastgate_run::session::StopReason::BuildFailure))
 }
@@ -323,7 +245,7 @@ mod tests {
                     "ok": false,
                     "exit_code": exit,
                     "run_id": run.as_str(),
-                    "targets": [{ "name": "parity" }],
+                    "targets": [{ "name": "rust" }],
                     "cases": { "selected": 1, "failed": failed },
                 },
                 "text": "",
@@ -344,41 +266,22 @@ mod tests {
             retry_at_ceiling(&finished, 256 << 20, 1024 << 20),
             Some(1024 << 20)
         );
-        assert!(!retryable(
-            CompileKind::Parity,
-            &finished,
-            &report,
-            (&run, "parity", None)
-        ));
+        assert!(!retryable(&finished, &report, (&run, "rust", None)));
         let retired = Finished {
             ended: Ended::Retired("own cap".into()),
             ..finished
         };
-        assert!(!retryable(
-            CompileKind::Parity,
-            &retired,
-            &report,
-            (&run, "parity", None)
-        ));
+        assert!(!retryable(&retired, &report, (&run, "rust", None)));
     }
 
     #[test]
     fn a_proved_local_max_can_replay_an_incomplete_exit_only_above_its_old_grant() {
         let finished = at_cap(3);
         let run = RunId::new("test").unwrap();
-        let report = exact_report(&run, 3, 1);
-        assert!(retryable(
-            CompileKind::Parity,
-            &finished,
-            &report,
-            (&run, "parity", None)
-        ));
-        assert!(!retryable(
-            CompileKind::Rust,
-            &finished,
-            &report,
-            (&run, "parity", None)
-        ));
+        let report = exact_report(&run, 3, 0);
+        assert!(retryable(&finished, &report, (&run, "rust", None)));
+        let failed = exact_report(&run, 3, 1);
+        assert!(!retryable(&finished, &failed, (&run, "rust", None)));
         assert_eq!(
             retry_at_ceiling(&finished, 256 << 20, 1024 << 20),
             Some(1024 << 20)
@@ -391,19 +294,9 @@ mod tests {
         let finished = at_cap(3);
         let run = RunId::new("test").unwrap();
         let empty = tempfile::tempfile().unwrap();
-        assert!(retryable(
-            CompileKind::Rust,
-            &finished,
-            &empty,
-            (&run, "parity", None)
-        ));
+        assert!(retryable(&finished, &empty, (&run, "rust", None)));
         let other = exact_report(&RunId::new("other").unwrap(), 3, 0);
-        assert!(!retryable(
-            CompileKind::Rust,
-            &finished,
-            &other,
-            (&run, "parity", None)
-        ));
+        assert!(!retryable(&finished, &other, (&run, "rust", None)));
         for (status, allowed) in [
             (Some(ExitStatus::from_raw(1 << 8)), false),
             (Some(ExitStatus::from_raw(9)), false),
@@ -414,15 +307,7 @@ mod tests {
                 payload_status: status,
                 ..at_cap(1)
             };
-            assert_eq!(
-                retryable(
-                    CompileKind::Parity,
-                    &retired,
-                    &empty,
-                    (&run, "parity", None)
-                ),
-                allowed
-            );
+            assert_eq!(retryable(&retired, &empty, (&run, "rust", None)), allowed);
         }
     }
 }

@@ -16,10 +16,7 @@ impl Store {
         let Some(actual) = self.read_lease(&self.lease_path(run))? else {
             return Ok(false);
         };
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(run, "the job ledger is not active"))?;
-        let job = ledger
+        let job = self
             .read_job_record(run)?
             .ok_or_else(|| refused(run, "its job record is missing"))?;
         if job.publishing_or_granted().is_none_or(|expected| {
@@ -38,10 +35,7 @@ impl Store {
     /// Retire a published ticket only after proving that it never obtained a grant.
     pub(crate) fn finish_waiting_job(&self, registration: &Registration, why: &str) -> Result<Job> {
         let run = &registration.run;
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(run, "the job ledger is not active"))?;
-        let job = ledger
+        let job = self
             .read_job_record(run)?
             .ok_or_else(|| refused(run, "its job record is missing"))?;
         let check = || self.verify_waiting_ticket(registration, &job);
@@ -49,7 +43,7 @@ impl Store {
         if matches!(job.result(), Some(Verdict::NotRun(_))) {
             return Ok(job);
         }
-        ledger.move_staged_job(job.clone(), Move::Close(why.into()), |_| check())
+        self.move_staged_job(job.clone(), Move::Close(why.into()), |_| check())
     }
 
     fn verify_waiting_ticket(&self, registration: &Registration, job: &Job) -> Result<()> {

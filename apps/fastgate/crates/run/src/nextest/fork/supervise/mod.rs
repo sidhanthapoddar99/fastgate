@@ -1,6 +1,5 @@
 //! Bound the optional recorded launch separately from the native verdict.
 
-use super::super::capacity::Plan;
 use super::super::logged::Logged;
 use super::super::{BUILD_FAILED, NextestRunner, Pass, Schedule};
 use super::{Attempt, Completed, build, failed, profile, tool, wire};
@@ -20,7 +19,6 @@ pub(super) fn supervised(
     phase: &mut Phase,
     sink: &mut dyn ResultSink,
     exe: String,
-    capacity: Option<Plan>,
 ) -> Result<Attempt> {
     let ctx = pass.ctx;
     if let Some(disk) = producer_disk(ctx, runner.schedule, filter)
@@ -32,7 +30,6 @@ pub(super) fn supervised(
             sink,
             Launch {
                 exe: &exe,
-                capacity: capacity.clone(),
                 disk: Some(disk),
             },
         )?
@@ -47,7 +44,6 @@ pub(super) fn supervised(
         sink,
         Launch {
             exe: &exe,
-            capacity,
             disk: None,
         },
     )?
@@ -61,7 +57,6 @@ pub(super) fn supervised(
 
 struct Launch<'a> {
     exe: &'a str,
-    capacity: Option<Plan>,
     disk: Option<RustProducerLease>,
 }
 
@@ -75,35 +70,16 @@ fn launch_attempt(
 ) -> Result<Option<Attempt>> {
     let ctx = pass.ctx;
     let mut producer = Producer::create(ctx.scratch, ctx.launcher)?;
-    let Launch {
-        exe,
-        capacity,
-        disk,
-    } = launch;
+    let Launch { exe, disk } = launch;
     let (deadline, recording) = launch_limits(ctx, disk.as_ref())?;
     let record_cases = disk.is_some();
-    stage(
-        runner,
-        pass,
-        filter,
-        &producer.folder,
-        deadline,
-        capacity,
-        recording,
-    )?;
+    stage(runner, pass, filter, &producer.folder, deadline, recording)?;
     let path = producer
         .folder
         .path()
         .to_str()
         .ok_or_else(|| failed(ctx, "the native runner input path is not UTF-8"))?;
-    let mut argv = Vec::new();
-    use fastgate_process::process::scope;
-    if let Ok(fences) = std::env::var(scope::CTL_FENCE_COPIES_ENV)
-        && !fences.is_empty()
-    {
-        argv.extend(scope::scheduler_prefix(fences));
-    }
-    argv.extend([exe.into(), wire::COMMAND.into(), path.into()]);
+    let argv = [exe.into(), wire::COMMAND.into(), path.into()];
     let mut logged = Logged::whole();
     let live = Live::new(sink, &mut logged);
     let reply = observe(ctx, &producer.folder, &argv, deadline, live, disk.as_ref())?;
@@ -259,15 +235,10 @@ fn stage(
     filter: Option<&Filter>,
     folder: &Folder,
     deadline: Instant,
-    capacity: Option<Plan>,
     recording: Option<wire::RecordCases>,
 ) -> Result<()> {
     let ctx = pass.ctx;
-    let mut width = crate::test_width(runner.settings.threads, ctx.width);
-    if let Some(plan) = &capacity {
-        let (_, maximum) = plan.limits(width).map_err(|why| failed(ctx, why))?;
-        width = maximum;
-    }
+    let width = crate::test_width(runner.settings.threads, ctx.width);
     let request = wire::Request {
         cargo: build::Cargo::new(ctx, runner.settings),
         artifact_root: ctx
@@ -278,11 +249,9 @@ fn stage(
             .ok_or_else(|| failed(ctx, "the native runner deadline could not be shared"))?,
         case_cap: ctx.case_cap().unwrap_or(ctx.run.timeout),
         width: width as usize,
-        capacity,
         subset: recording.as_ref().and(ctx.subset).cloned(),
         case_recording: recording,
         config_filter: runner.settings.filter.clone(),
-        presubmit: runner.settings.presubmit.clone(),
         filter: filter.cloned(),
         run_ignored: runner.settings.run_ignored,
         fail_fast: matches!(runner.schedule, Schedule::FailFast),

@@ -32,7 +32,11 @@ wt_setting() {
 # in, so nothing is guarded.
 worktree_guard() {
   local cmd=$1 arg only; shift
-  for arg; do ! is_help "$arg" || return 0; done
+  for arg; do
+    # After the filter separator, even --help is a test name.
+    [[ $cmd != gate || ${1:-} != test || $arg != -- ]] || break
+    ! is_help "$arg" || return 0
+  done
   [[ $cmd != build || ( ${1:-} != start && ${1:-} != clean ) ]] || return 0
   [[ $cmd != dev || ( ${1:-} != db && ${1:-} != stop ) ]] || return 0
   only=$(wt_setting WORKTREE_ONLY 1 "$CTL_ROOT/.env")

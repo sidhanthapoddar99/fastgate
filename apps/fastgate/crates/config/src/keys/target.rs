@@ -26,15 +26,6 @@ pub enum CacheInputs {
             "anyOf": [{"required": ["command"]}, {"required": ["per-file"]}]
         }},
         {"if": {"required": ["per-file"]}, "then": {"properties": {"runner": {"const": "command"}}}},
-        {"if": {"required": ["presubmit"]}, "then": {
-            "properties": {"runner": {"enum": ["rust", "command"]}, "rung": {"const": "test"}, "selection": {"not": {"const": "opt-in"}}},
-            "allOf": [
-                {"if": {"properties": {"runner": {"const": "rust"}}}, "then": {"properties": {"presubmit": {"required": ["mode"]}}}},
-                {"if": {"properties": {"runner": {"const": "command"}}}, "then": {
-                    "required": ["command"], "properties": {"presubmit": {"required": ["full-paths"]}}
-                }}
-            ]
-        }},
         {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
         {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt"]}}}, "then": {"required": ["version"]}},
     ]
@@ -135,9 +126,6 @@ pub struct TargetDef {
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
-    /// Case selection for this automatic Rust or command test target in presubmit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub presubmit: Option<Sourced<PresubmitDef>>,
     /// For a Rust runner: Cargo's build folder, relative to the project root. Defaults to
     /// what Cargo picks.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -365,38 +353,6 @@ impl<'de> Deserialize<'de> for Runner {
         }
         de.deserialize_enum("Runner", NAMES, Choice)
     }
-}
-
-/// A checked-in smoke list and the other cases, if any, included in presubmit.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(extend("oneOf" = [
-    {"required": ["mode"], "not": {"required": ["full-paths"]}},
-    {"required": ["full-paths"], "not": {"anyOf": [{"required": ["mode"]}, {"required": ["heavy-binaries"]}]}}
-]))]
-pub struct PresubmitDef {
-    /// A project-relative file with one exact `binary-id case-name` or `classname case-name` per line.
-    #[schemars(length(min = 1))]
-    pub smoke: Sourced<String>,
-    /// For Rust: how to extend the smoke set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mode: Option<PresubmitMode>,
-    /// For a command: checkout-relative globs that select a full presubmit run.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub full_paths: Option<Vec<Sourced<String>>>,
-    /// For Rust: exact binary IDs whose changed members add only cases from changed test files.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub heavy_binaries: Option<Vec<String>>,
-}
-
-/// How a native Rust presubmit adds cases to its smoke list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum PresubmitMode {
-    /// Run the smoke cases and the tests of changed Cargo workspace members.
-    ChangedMembers,
-    /// Run only the smoke cases, when changes reach the target.
-    SmokeOnly,
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.

@@ -22,7 +22,7 @@ const CLEANUP: &str = "FG_TEST_BLOCKED_CHECKOUT_CLEANUP";
 fn subprocess() {
     if let Some(root) = std::env::var_os(CLEANUP) {
         Store::for_launcher(Path::new(&root))
-            .expect("v2 store")
+            .expect("queue store")
             .cleanup();
         return;
     }
@@ -73,10 +73,7 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("private fixture");
         let root = dir.path();
-        let ledger = Store::at(&root.join("queue"))
-            .expect("queue")
-            .activate_jobs()
-            .expect("v2");
+        let ledger = Store::at(&root.join("queue")).expect("queue");
         std::fs::create_dir(root.join("checkout")).expect("separate checkout");
         std::fs::write(root.join("meminfo"), "MemAvailable: 33554432 kB\n").expect("memory");
         let systemctl = root.join("systemctl");
@@ -154,21 +151,19 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::write(self.root().join("send-first-reply"), "");
         let _ = std::fs::write(self.root().join("release-stat"), "");
-        if let Ok(store) = self.ledger.store()
-            && let Ok(Some(record)) = store.launch_record(&self.job)
-        {
+        if let Ok(Some(record)) = self.ledger.launch_record(&self.job) {
             record.stop_verified_slice();
         }
     }
 }
 
 #[test]
-fn a_stalled_checkout_stat_stops_a_v2_scope_probe_at_the_original_deadline() {
+fn a_stalled_checkout_stat_stops_a_scope_probe_at_the_original_deadline() {
     let fixture = Fixture::new();
     let root = fixture.root();
     let checkout = root.join("checkout");
-    let store = fixture.ledger.store().expect("store");
-    let mut queue = fixture_queue(&store);
+    let store = &fixture.ledger;
+    let mut queue = fixture_queue(store);
     queue.scopes = true;
     queue.meminfo = root.join("meminfo");
     let exe = std::env::current_exe().expect("test executable");
@@ -218,7 +213,7 @@ fn a_stalled_checkout_stat_stops_a_v2_scope_probe_at_the_original_deadline() {
     wait_for(root, "probe-ready", give_reply);
     std::thread::sleep(give_reply.saturating_duration_since(Instant::now()));
     mark(root, "send-first-reply");
-    let receipt = fixture.receipt(&store);
+    let receipt = fixture.receipt(store);
     let receipt_limit = deadline + Duration::from_millis(750);
     wait_for(root, "stat-entered", receipt_limit);
     until(
@@ -292,7 +287,7 @@ fn a_stalled_checkout_stat_stops_a_v2_scope_probe_at_the_original_deadline() {
         },
     );
     assert_eq!(
-        full_width(&store, root)
+        full_width(store, root)
             .expect("verified cleanup frees the grant")
             .threads(),
         2

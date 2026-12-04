@@ -1,22 +1,18 @@
 //! The scheduler process. Its caller owns one scope around this process and every case.
 
 mod inventory;
-mod presubmit;
 mod recording;
 
 use inventory::{Build, with_setup};
 pub(super) use inventory::{Setup, discover};
 use recording::{case_groups, finish_recording};
 
-use super::super::capacity;
 use super::{collector::Collector, producer, results, subset, wire};
 use crate::{contract::CasePriority, folder::Folder};
 use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT};
 use nextest_runner::ReportUuid;
 use nextest_runner::config::core::EvaluatableProfile;
-use nextest_runner::config::elements::{
-    FlakyResult, MaxFail, RetryPolicy, TestThreads, ThreadsRequired,
-};
+use nextest_runner::config::elements::{FlakyResult, MaxFail, RetryPolicy, TestThreads};
 use nextest_runner::helpers::force_or_new_run_id;
 use nextest_runner::input::InputHandlerKind;
 use nextest_runner::list::{HistoryOrder, TestExecuteContext, TestList};
@@ -27,15 +23,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next()?;
-    if command == capacity::PROBE {
-        return Some(capacity::capability(args));
-    }
     if command != wire::COMMAND && command != producer::COMMAND {
         return None;
     }
@@ -97,7 +89,7 @@ fn prepared(
             Err(reason) => Ok(wire::Reply::RecordingUnavailable { reason }),
         };
     }
-    PreparedRun::new(folder, request, groups, deadline)?.ordinary(run_id)
+    PreparedRun::new(folder, request, groups, deadline).ordinary(run_id)
 }
 
 /// The outer result stops at discovery. Once execution begins there is no retry.
@@ -134,7 +126,7 @@ fn try_recorded(
             .checked_add(recording.verdict_timeout)
             .filter(|deadline| *deadline <= outer_deadline)
             .ok_or("the separate Rust verdict window no longer fits")?;
-        let run = PreparedRun::new(folder, request, groups, verdict_deadline)?;
+        let run = PreparedRun::new(folder, request, groups, verdict_deadline);
         Ok(execute(&run, setup, cases, Some(proof)).map(|reply| finish_recording(reply, &group)))
     })
 }
@@ -173,7 +165,6 @@ struct PreparedRun<'a> {
     folder: &'a Folder,
     request: &'a wire::Request,
     managed: Managed,
-    listing_width: usize,
     deadline: Instant,
 }
 
@@ -183,7 +174,7 @@ impl<'a> PreparedRun<'a> {
         request: &'a wire::Request,
         groups: CaseGroups,
         deadline: Instant,
-    ) -> Result<Self, String> {
+    ) -> Self {
         let managed = Managed::new(
             deadline,
             request.case_cap,
@@ -191,14 +182,12 @@ impl<'a> PreparedRun<'a> {
             std::env::var(fastgate_queue::LEASE_ENV).ok(),
             groups,
         );
-        let (managed, listing_width) = resizable(managed, request)?;
-        Ok(Self {
+        Self {
             folder,
             request,
             managed,
-            listing_width,
             deadline,
-        })
+        }
     }
 
     fn ordinary(&self, run_id: ReportUuid) -> Result<wire::Reply, String> {
@@ -211,7 +200,7 @@ impl<'a> PreparedRun<'a> {
             };
             let cases = Build::from_messages(binaries, &setup)?.list(
                 &setup,
-                self.listing_width,
+                self.request.width,
                 &self.managed,
             )?;
             execute(self, setup, cases, None)
@@ -228,7 +217,6 @@ fn execute<'a>(
     let PreparedRun {
         folder,
         request,
-        listing_width,
         deadline,
         ..
     } = *prepared;
@@ -263,8 +251,6 @@ fn execute<'a>(
             let _ = wire::write(folder, wire::EXECUTABLES, &stamps);
         }
     }
-    presubmit::verify(&cases, request.presubmit.as_ref())?;
-    presubmit::restrict(&mut cases, request.presubmit.as_ref());
     let mut selected: Vec<_> = cases
         .iter_tests()
         .filter(|test| test.test_info.filter_match.is_match())
@@ -300,9 +286,6 @@ fn execute<'a>(
             && subset.as_ref().is_none_or(|plan| plan.runs(&id))
     });
     let history = case_order(folder);
-    if request.capacity.is_some() {
-        verify_case_widths(&cases, setup.profile, listing_width)?;
-    }
     let runner = runner(
         setup.profile,
         setup.launch,
@@ -347,36 +330,6 @@ fn execute<'a>(
         *case_evidence = None;
     }
     Ok(reply)
-}
-
-fn resizable(managed: Managed, request: &wire::Request) -> Result<(Managed, usize), String> {
-    let Some(plan) = request.capacity.clone() else {
-        return Ok((managed, request.width));
-    };
-    let (maximum, initial) = width_plan(request)?;
-    eprintln!("Rust case slots: {initial} reserved, up to {maximum} as gate lanes retire");
-    let last = AtomicU32::new(initial);
-    let managed = managed.with_case_capacity(initial, maximum, move || {
-        let next = plan.capacity()?;
-        let previous = last.fetch_max(next, Ordering::Relaxed);
-        if next > previous {
-            eprintln!("Rust case slots: {previous} -> {next} after gate lane retirement");
-        }
-        Some(next)
-    });
-    Ok((managed, initial as usize))
-}
-
-fn width_plan(request: &wire::Request) -> Result<(u32, u32), String> {
-    let width = u32::try_from(request.width).map_err(|_| "invalid gate worker width")?;
-    if let Some(plan) = &request.capacity {
-        let (initial, maximum) = plan.limits(width)?;
-        if width != maximum {
-            return Err("the gate worker plan does not match the native scheduler's width".into());
-        }
-        return Ok((maximum, initial));
-    }
-    Ok((width, width))
 }
 
 fn case_order(folder: &Folder) -> HistoryOrder {
@@ -425,30 +378,4 @@ fn runner<'a>(
             managed,
         )
         .map_err(|why| why.to_string())
-}
-
-fn verify_case_widths(
-    cases: &TestList<'_>,
-    profile: &EvaluatableProfile<'_>,
-    width: usize,
-) -> Result<(), String> {
-    for test in cases
-        .iter_tests()
-        .filter(|t| t.test_info.filter_match.is_match())
-    {
-        let required = profile
-            .settings_for(cases.mode(), &test.to_test_query())
-            .threads_required();
-        if required == ThreadsRequired::NumTestThreads {
-            continue;
-        }
-        let need = required.compute(width);
-        if need > width {
-            return Err(format!(
-                "{} needs {need} slots, above the guaranteed Rust gate width of {width}",
-                test.id()
-            ));
-        }
-    }
-    Ok(())
 }

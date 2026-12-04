@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn a_run_that_holds_the_lock_itself_is_its_own_holder() {
         let dir = tempfile::tempdir().expect("temp");
-        let lock = dir.path().join("ctl-gate.lock");
+        let lock = dir.path().join("fastgate-checkout.lock");
         let file = std::fs::File::create(&lock).expect("lock file");
         file.lock_shared().expect("share the lock");
         assert!(
@@ -114,12 +114,12 @@ mod tests {
     }
 
     // The holder first keeps the lock's file open with no lock while it locks another file, then
-    // locks the lock's file too, as CTL's scripts do with flock(1) on a shell descriptor.
+    // locks the file with flock(1) on a shell descriptor.
     #[test]
     fn a_holder_is_found_by_its_open_file_and_a_process_beside_this_one_is_no_holder() {
         use std::io::{BufRead, Write};
         let dir = tempfile::tempdir().expect("temp");
-        let lock = dir.path().join("ctl-gate.lock");
+        let lock = dir.path().join("fastgate-checkout.lock");
         std::fs::write(&lock, b"").expect("lock file");
         let meta = std::fs::metadata(&lock).expect("stat");
         let file = (meta.dev(), meta.ino());

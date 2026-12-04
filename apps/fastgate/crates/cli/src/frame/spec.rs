@@ -151,8 +151,6 @@ pub struct Ctx<'a> {
     pub(crate) insight_receipts:
         Option<&'a std::sync::Mutex<Vec<fastgate_status::insights::MemorySample>>>,
     pub(crate) event_address: Option<&'a super::events::worker::Address>,
-    /// `ctl merge` is landing a branch, so its checks must run fresh.
-    pub(crate) landing: bool,
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,
     /// This invocation is the worker of an outer run; it must already be inside a lease.

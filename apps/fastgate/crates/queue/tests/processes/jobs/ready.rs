@@ -18,8 +18,7 @@ impl Fixture {
     fn new(checkout: &Path) -> Self {
         let mut queue = helper::queue(checkout);
         queue.scopes = false;
-        let ledger = queue.store.activate_jobs().expect("activate jobs");
-        queue.store = ledger.store().expect("open jobs");
+        let ledger = queue.store.clone();
         let invocation = ledger
             .register_invocation(RunId::new("invocation").unwrap(), checkout)
             .expect("invocation");

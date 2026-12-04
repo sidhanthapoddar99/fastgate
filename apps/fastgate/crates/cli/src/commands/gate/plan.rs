@@ -93,14 +93,9 @@ pub(super) struct Selection {
 impl Selection {
     /// Select in a repository that is already open. Opening asks Git only where the repository is;
     /// the changed paths, the inventory and the test plan are all read here.
-    pub(super) fn make(
-        loaded: Loaded,
-        repo: Repo,
-        mode: &Mode<'_>,
-        landing: bool,
-    ) -> Result<Self, Failure> {
+    pub(super) fn make(loaded: Loaded, repo: Repo, mode: &Mode<'_>) -> Result<Self, Failure> {
         let inputs = Inputs::select(loaded, repo, mode)?;
-        let tests = inputs.tests(mode, landing);
+        let tests = inputs.tests(mode);
         Ok(Self { inputs, tests })
     }
 }
@@ -109,7 +104,6 @@ pub(super) fn cache_policy(args: &ArgMatches, mut loaded: Loaded) -> Loaded {
     if args.get_flag("tree-cache") {
         loaded.enable_tree_cache_for_invocation();
     }
-    super::required::configure_fresh(args, &mut loaded);
     loaded
 }
 
@@ -174,32 +168,20 @@ impl Inputs {
         }
     }
 
-    pub(super) fn tests(&self, mode: &Mode<'_>, landing: bool) -> Result<Picked, Failure> {
+    pub(super) fn tests(&self, mode: &Mode<'_>) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
         if let Mode::Test(names) = mode
             && !names.is_empty()
         {
-            let picked = runview::named(loaded, names)?;
-            return Ok(super::super::land::presubmit::filter_targets(
-                loaded, picked,
-            ));
+            return runview::named(loaded, names);
         }
-        let parity = super::super::land::presubmit::requires_parity(loaded)?;
-        let mut names = self
-            .automatic_test_names()
-            .filter(|name| parity || name.as_str() != "parity")
-            .cloned()
-            .peekable();
-        if names.peek().is_none() {
+        let names: Vec<_> = runview::automatic_tests(loaded).cloned().collect();
+        if names.is_empty() {
             return Err(super::supervisor::fault(
                 "the config declares no default or affected test target",
             ));
         }
-        // A landing keeps its comparison for native checks and the repository hook.
-        // Test targets start from the full automatic list and apply presubmit policies.
-        if let Scope::Changed(changed, inventory) = &self.scope
-            && !landing
-        {
+        if let Scope::Changed(changed, inventory) = &self.scope {
             let made = plan::changed_from(
                 loaded,
                 &loaded.compiled,
@@ -209,20 +191,15 @@ impl Inputs {
                 changed.clone(),
                 Some(&inventory.tracked),
             )?;
-            let picked = runview::from_plan(loaded, &made.plan, made.header, made.base);
-            Ok(super::super::land::presubmit::filter_targets(
-                loaded, picked,
+            Ok(runview::from_plan(
+                loaded,
+                &made.plan,
+                made.header,
+                made.base,
             ))
         } else {
-            let picked = runview::named(loaded, &names.collect::<Vec<_>>())?;
-            Ok(super::super::land::presubmit::filter_targets(
-                loaded, picked,
-            ))
+            runview::named(loaded, &names)
         }
-    }
-
-    pub(super) fn automatic_test_names(&self) -> impl Iterator<Item = &String> {
-        runview::automatic_tests(&self.loaded)
     }
 
     pub(super) fn base(&self) -> Option<&str> {
@@ -256,8 +233,6 @@ impl Inputs {
         let bytes = serde_json::to_vec(&(
             &self.loaded.root,
             &self.loaded.project,
-            super::super::land::presubmit::policies(&self.loaded),
-            super::super::land::presubmit::command_policies(&self.loaded),
             head,
             index,
             self.base(),

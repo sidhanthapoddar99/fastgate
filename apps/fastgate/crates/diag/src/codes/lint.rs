@@ -160,7 +160,7 @@ pub const UNCOVERED_SOURCE: Code = Code {
     id: "FG9016",
     exit: ExitClass::CouldNotRun,
     title: "changed source was not covered by a native gate check",
-    explain: "The gate requires verified coverage of changed source. Select a unit that checks the file, or declare a reasoned gate-coverage-exempt entry when the project intentionally omits that check.",
+    explain: "The gate requires verified coverage of changed source. Configure a unit that checks the file and follows the targets its changes reach.",
     next: Some("fastgate check"),
 };
 

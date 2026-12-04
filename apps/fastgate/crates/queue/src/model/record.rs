@@ -3,14 +3,14 @@
 //! The compatibility rule: a record only ever gains fields. A reader ignores fields it does not
 //! know, and a field never changes its meaning, so every fastgate that reads format 1 reads a
 //! record any later one writes. A change that cannot be made by adding goes in a new folder
-//! beside `v1/`, never into these files.
+//! in a fresh queue generation.
 
 use crate::model::RunId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The format every record in `queue/v1/` is written in.
+/// The queue record format.
 pub const FORMAT: u32 = 1;
 
 /// The features of format 1 a record may need its readers to know, beyond the format itself. A
@@ -52,11 +52,10 @@ pub enum Class {
     Speculative,
 }
 
-/// A landing gate may be given a higher priority than everything else that waits.
+/// Priority carried by queue records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", from = "String")]
 pub enum Priority {
-    Landing,
     Normal,
 }
 
@@ -82,12 +81,8 @@ impl From<String> for Class {
 }
 
 impl From<String> for Priority {
-    fn from(s: String) -> Self {
-        if s == "landing" {
-            Self::Landing
-        } else {
-            Self::Normal
-        }
+    fn from(_: String) -> Self {
+        Self::Normal
     }
 }
 
@@ -324,7 +319,7 @@ pub struct Ticket {
     /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered_tick: Option<u64>,
-    /// A job's absolute deadline in boot milliseconds, in the fenced v2 queue.
+    /// A job's absolute deadline in boot milliseconds, in the queue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_tick: Option<u64>,
     /// The budget this waiter is allowed to accept, even when a different caller is planning.
@@ -377,7 +372,7 @@ impl Ticket {
 pub struct Registration {
     pub run: RunId,
     pub seq: u64,
-    // Format 1 and imported jobs from older format 2 writers have no explicit root.
+    // The queue root that issued this registration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger_root: Option<String>,
 }

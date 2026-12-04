@@ -9,7 +9,6 @@ fn behind_text(r: &Reason) -> String {
         Reason::BehindStarved { run } => {
             format!("run {run} has waited past the bound and is reserving room")
         }
-        Reason::BehindLanding { run } => format!("landing gate {run} is reserving room"),
         Reason::BehindAlone { run } => {
             format!("run {run} runs alone, and nothing starts beside it")
         }
@@ -79,7 +78,6 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
         Reason::BehindLock { .. }
         | Reason::BehindStarved { .. }
-        | Reason::BehindLanding { .. }
         | Reason::BehindAlone { .. } => behind_text(r),
         Reason::RunsAlone => {
             "it runs alone, because its memory estimate is the most it may be granted, and other \

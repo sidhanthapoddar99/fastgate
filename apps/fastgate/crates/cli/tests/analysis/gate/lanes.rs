@@ -106,7 +106,7 @@ fn the_gate_takes_one_edit_and_one_suite_grant_and_retires_both() {
 }
 
 #[test]
-fn a_landing_caps_both_machine_grants_and_uses_landing_priority() {
+fn gate_resource_flags_cap_both_machine_grants() {
     if guard_off() {
         return;
     }
@@ -114,29 +114,27 @@ fn a_landing_caps_both_machine_grants_and_uses_landing_priority() {
     let root = sample.dir.path();
     park_both_lanes(&sample);
     let mut command = gate_command(&sample);
-    command
-        .args(["--max-threads", "1", "--max-memory", "384MiB"])
-        .env("CTL_MERGE", "1");
+    command.args(["--max-threads", "1", "--max-memory", "384MiB"]);
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut command,
         &root.join(".git/edit.ready"),
         || {
             let store = store(&sample);
             let edit = sole_root(&store.scan().unwrap(), Class::Edit, "gate-edit");
-            assert_landing_cap(&store, &edit);
+            assert_gate_cap(&store, &edit);
             fs::write(root.join(".git/edit.release"), []).unwrap();
             wait_for(|| root.join(".git/suite.ready").exists(), "suite");
             let suite = sole_root(&store.scan().unwrap(), Class::Suite, "gate-suite");
-            assert_landing_cap(&store, &suite);
+            assert_gate_cap(&store, &suite);
         },
     );
     interrupted(&out);
     assert!(store(&sample).scan().unwrap().leases.is_empty());
 }
 
-fn assert_landing_cap(store: &Store, lease: &Lease) {
+fn assert_gate_cap(store: &Store, lease: &Lease) {
     let memory = 384 << 20;
-    assert_eq!(lease.ticket.who.priority, Priority::Landing);
+    assert_eq!(lease.ticket.who.priority, Priority::Normal);
     assert_eq!(lease.ticket.checkout_cap.threads, Some(1));
     assert_eq!(lease.ticket.checkout_cap.memory, Some(memory));
     assert_eq!(lease.grant.threads, 1);
@@ -267,9 +265,6 @@ fn an_interrupt_between_lanes_releases_the_checkout_and_the_waiting_ticket() {
         .mode(0o700)
         .create(sample.runtime().join("fastgate"))
         .unwrap();
-    store(&sample)
-        .activate_jobs()
-        .expect("use the same ledger for the peer and gate");
     let peer = fixture();
     let root = peer.dir.path();
     fifo(&root.join(".git/release"));
@@ -315,7 +310,7 @@ fn reserve_one_suite_thread(sample: &Sample) {
 
 fn interrupt_waiting_gate(sample: &Sample) {
     let root = sample.dir.path();
-    let lock = root.join(".git/ctl-gate.lock");
+    let lock = root.join(".git/fastgate-checkout.lock");
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut gate_command(sample),
         &root.join(".git/tsc.checks"),

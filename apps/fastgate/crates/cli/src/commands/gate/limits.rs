@@ -34,11 +34,8 @@ pub(super) fn read(args: &ArgMatches) -> Cap {
     }
 }
 
-pub(super) fn bind(plan: String, cap: Cap, landing: bool) -> String {
-    format!(
-        "{plan}; limits {:?}/{:?}; landing {landing}",
-        cap.threads, cap.memory
-    )
+pub(super) fn bind(plan: String, cap: Cap) -> String {
+    format!("{plan}; limits {:?}/{:?}", cap.threads, cap.memory)
 }
 
 #[cfg(test)]

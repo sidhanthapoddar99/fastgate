@@ -3,7 +3,7 @@
 use super::{Admission, Close, Invocation, JobLedger, Phase, boot_id, read_small, refused};
 use crate::jobs::lifecycle::{Job, Move, Phase as JobPhase, Recovery};
 use crate::model::RunId;
-use crate::store::{Liveness, Store, entries};
+use crate::store::{Liveness, entries};
 use fastgate_diag::Result;
 
 impl JobLedger {
@@ -53,10 +53,9 @@ impl JobLedger {
     }
 
     pub(super) fn drain_record(&self, a: &Admission, invocation: &mut Invocation) -> Result<()> {
-        let store = self.store()?;
         let mut pending = None;
         for id in invocation.jobs() {
-            if !self.settle_member(a, &store, invocation, id)? {
+            if !self.settle_member(a, invocation, id)? {
                 pending.get_or_insert(id);
             }
         }
@@ -78,20 +77,14 @@ impl JobLedger {
         Ok(())
     }
 
-    fn settle_member(
-        &self,
-        a: &Admission,
-        store: &Store,
-        invocation: &Invocation,
-        id: &RunId,
-    ) -> Result<bool> {
-        let lease = store.lease_path(id);
-        match store.lease_liveness(&lease) {
-            Liveness::Dead => store.reclaim(a, &[lease])?,
+    fn settle_member(&self, a: &Admission, invocation: &Invocation, id: &RunId) -> Result<bool> {
+        let lease = self.lease_path(id);
+        match self.lease_liveness(&lease) {
+            Liveness::Dead => self.reclaim(a, &[lease])?,
             Liveness::Gone => {}
             Liveness::Alive | Liveness::Retiring | Liveness::Unknown(_) => return Ok(false),
         }
-        match entries::liveness(&store.ticket_path(id)) {
+        match entries::liveness(&self.ticket_path(id)) {
             Liveness::Gone | Liveness::Dead => {}
             _ => return Ok(false),
         }
@@ -99,7 +92,7 @@ impl JobLedger {
         let Some(job) = self.stored_job(id)? else {
             // Membership was published before the job. No payload can exist without its job,
             // a physical grant and a verified launch. Do not infer this across damaged records.
-            if invocation.phase() == &Phase::Open || store.launch_record(id)?.is_some() {
+            if invocation.phase() == &Phase::Open || self.launch_record(id)?.is_some() {
                 return Ok(false);
             }
             let path = self.job_path(id);
@@ -125,12 +118,12 @@ impl JobLedger {
         if invocation.phase() == &Phase::Open && job.live() {
             return Ok(false);
         }
-        self.settle_unpublished(a, store, job)
+        self.settle_unpublished(a, job)
     }
 
-    fn settle_unpublished(&self, a: &Admission, store: &Store, job: Job) -> Result<bool> {
+    fn settle_unpublished(&self, a: &Admission, job: Job) -> Result<bool> {
         let id = job.id();
-        let launch = store.launch_record(id)?;
+        let launch = self.launch_record(id)?;
         let publishing;
         let event = match job.phase() {
             JobPhase::Blocked | JobPhase::Waiting if launch.is_none() => {

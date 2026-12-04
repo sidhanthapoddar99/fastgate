@@ -55,9 +55,7 @@ pub const SPEC: Spec = Spec {
                 does: "Exit 2: FASTGATE_HOME is set but empty",
             }],
             related: &["status", "queue"],
-            schema: Some(include_str!(
-                "../../../../schemas/commands/pregate-status.json"
-            )),
+            schema: None,
             ..Doc::EMPTY
         },
         Doc {
@@ -74,9 +72,7 @@ pub const SPEC: Spec = Spec {
                 does: "Exit 2: FASTGATE_HOME is set but empty",
             }],
             related: &["pregate status"],
-            schema: Some(include_str!(
-                "../../../../schemas/commands/pregate-serve.json"
-            )),
+            schema: None,
             ..Doc::EMPTY
         },
     ],

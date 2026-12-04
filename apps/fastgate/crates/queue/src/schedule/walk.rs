@@ -3,7 +3,7 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
-use crate::model::{Budget, Class, LockMode, Priority, RunId, Ticket};
+use crate::model::{Budget, Class, LockMode, RunId, Ticket};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -42,7 +42,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 /// The state of one pass over the order.
 pub(super) struct Walk<'a> {
     pub room: Room,
-    /// The first starved run or landing gate that did not fit for lack of room every run shares:
+    /// The first starved run that did not fit for lack of room every run shares:
     /// after it, only the edit lane passes if it does not need the machine to itself.
     pub ahead: Option<Ahead>,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
@@ -55,7 +55,6 @@ pub(super) struct Walk<'a> {
 /// The run the lane passes, and the slots and locks it asks for, which no run passing it takes.
 pub(super) struct Ahead {
     run: RunId,
-    landing: bool,
     blocks_edit_lane: bool,
     slots: Vec<String>,
     locks: Vec<String>,
@@ -149,7 +148,7 @@ impl Walk<'_> {
     }
 
     /// Notes what a waiter that cannot start keeps from the runs after it: its slots when it is
-    /// starved, and the lane rule when it is starved or a landing gate and shared room stops it.
+    /// starved, and the lane rule when it is starved and shared room stops it.
     /// Its locks it keeps by arriving first, which [`Walk::lock_order`] checks.
     fn waits(&mut self, t: &Ticket, starved: bool, reason: &Reason) {
         if let Some(reservation) = self.reservation(t, starved, reason) {
@@ -167,20 +166,16 @@ impl Walk<'_> {
     }
 
     fn reservation(&self, t: &Ticket, starved: bool, reason: &Reason) -> Option<Ahead> {
-        let landing = t.who.priority == Priority::Landing;
-        ((starved || landing)
-            && self.ahead.is_none()
-            && shared(reason)
-            && self.room.could_start_freed(t))
-        .then(|| Ahead {
-            run: t.run.clone(),
-            landing: landing && !starved,
-            blocks_edit_lane: t.ask.alone
-                || (starved
-                    && (t.who.class == Class::Edit || matches!(reason, Reason::Floor { .. }))),
-            slots: t.ask.slots.keys().cloned().collect(),
-            locks: t.ask.locks.keys().cloned().collect(),
-        })
+        (starved && self.ahead.is_none() && shared(reason) && self.room.could_start_freed(t)).then(
+            || Ahead {
+                run: t.run.clone(),
+                blocks_edit_lane: t.ask.alone
+                    || t.who.class == Class::Edit
+                    || matches!(reason, Reason::Floor { .. }),
+                slots: t.ask.slots.keys().cloned().collect(),
+                locks: t.ask.locks.keys().cloned().collect(),
+            },
+        )
     }
 
     /// A tentative half-lane wait can reserve resources that prevent a peer from using that
@@ -237,17 +232,11 @@ impl Walk<'_> {
         let Some(ahead) = &self.ahead else {
             return Ok(threads);
         };
-        let behind = || match ahead.landing {
-            true => Reason::BehindLanding {
-                run: ahead.run.clone(),
-            },
-            false => Reason::BehindStarved {
-                run: ahead.run.clone(),
-            },
-        };
         match self.room.in_lane(t, threads) {
             Some(lane) if !ahead.reserves(t) => Ok(lane),
-            _ => Err(behind()),
+            _ => Err(Reason::BehindStarved {
+                run: ahead.run.clone(),
+            }),
         }
     }
 

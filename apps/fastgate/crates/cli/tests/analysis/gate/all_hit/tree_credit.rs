@@ -17,7 +17,7 @@ fn revisiting_a_test_input_credits_the_original_tree_pass_before_admission() {
     if guard_off() {
         return;
     }
-    let s = project(false);
+    let s = project();
     let root = s.dir.path();
     fs::write(
         root.join("verify-suite"),
@@ -50,7 +50,7 @@ fn the_supervisor_credits_both_cases_of_a_recorded_junit_target() {
     if guard_off() {
         return;
     }
-    let s = project(false);
+    let s = project();
     // Keep the report directory outside the private queue selector's textual prefix.
     let runtime = s.home.path().join("scratch-runtime");
     fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
@@ -94,7 +94,7 @@ fn the_gate_credits_the_current_file_inventory_without_a_test_grant() {
     if guard_off() {
         return;
     }
-    let sample = project(false);
+    let sample = project();
     let root = sample.dir.path();
     let config = root.join("fastgate.toml");
     let text = fs::read_to_string(&config).unwrap();
@@ -127,7 +127,7 @@ fn a_sampled_gate_retires_one_attempt_under_the_credited_test_recipe() {
     if guard_off() {
         return;
     }
-    let s = project(false);
+    let s = project();
     let env = [("FASTGATE_CACHE_SAMPLE_BPS", "10000")];
     let gate = || run_env(&s, ALL, 0, &env);
     until_hit(&s, &[], gate, |doc| {

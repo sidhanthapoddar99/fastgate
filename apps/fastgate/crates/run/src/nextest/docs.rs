@@ -9,8 +9,7 @@ use fastgate_config::Nextest;
 use fastgate_diag::{Diagnostic, codes::run as code};
 
 pub(super) fn enabled(settings: &Nextest, filter: Option<&Filter>) -> bool {
-    settings.presubmit.is_none()
-        && settings.build.targets.is_default()
+    settings.build.targets.is_default()
         && match filter {
             Some(Filter::Case(id)) => is_doc(id),
             _ => true,

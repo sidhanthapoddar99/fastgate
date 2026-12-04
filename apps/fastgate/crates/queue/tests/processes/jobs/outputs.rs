@@ -14,13 +14,7 @@ fn producer(root: &Path) -> (GenerationId, AdmittedJob) {
     std::fs::write(root.join("meminfo"), "MemAvailable: 33554432 kB\n").unwrap();
     let mut queue = helper::queue(root);
     queue.scopes = false;
-    let ledger = queue
-        .store
-        .activate_jobs()
-        .unwrap()
-        .activate_outputs()
-        .unwrap();
-    queue.store = ledger.store().unwrap();
+    let ledger = queue.store.clone();
     let checkout = root.join("checkout");
     std::fs::create_dir(&checkout).unwrap();
     let invocation = ledger

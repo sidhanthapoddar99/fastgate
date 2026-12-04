@@ -85,10 +85,6 @@ impl Reserved {
         })
     }
 
-    pub(super) fn postsubmit_lease(&self) -> &str {
-        self.lease.run().as_str()
-    }
-
     pub(super) fn borrows_enclosing_grant(&self) -> bool {
         self.borrowed
     }

@@ -242,7 +242,7 @@ impl Queue {
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
-        self.admit_run(req, wait, None, false, waiting)
+        self.admit_run(req, wait, None, waiting)
     }
 
     /// Admit a run while a foreground supervisor is listening for cancellation.
@@ -253,22 +253,7 @@ impl Queue {
         interrupt: &crate::launch::Interrupt,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
-        self.admit_run(req, wait, Some(interrupt), false, waiting)
-    }
-
-    /// Admit postsubmit on its requested queue lane and preserve pre-launch deadline evidence.
-    pub fn admit_postsubmit(
-        &self,
-        mut req: Request,
-        wait: Wait,
-        interrupt: &crate::launch::Interrupt,
-        waiting: &mut dyn FnMut(&Verdict),
-    ) -> fastgate_diag::Result<Lease> {
-        if req.class == Class::Suite {
-            // A protected batch stays in the normal suite lane even after a short sample.
-            req.expected_ms = None;
-        }
-        self.admit_run(req, wait, Some(interrupt), true, waiting)
+        self.admit_run(req, wait, Some(interrupt), waiting)
     }
 
     fn admit_run(
@@ -276,12 +261,11 @@ impl Queue {
         req: Request,
         wait: Wait,
         interrupt: Option<&crate::launch::Interrupt>,
-        postsubmit: bool,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         let wait = wait.for_fixture()?;
-        let deadline_error = if postsubmit || req.class == Class::Speculative {
+        let deadline_error = if req.class == Class::Speculative {
             &code::ADMISSION_EXPIRED
         } else {
             &code::COMMAND_NOT_RUN
@@ -304,22 +288,6 @@ impl Queue {
                 self.store.verify_inherited(&scan, &registration)?;
             }
             return self.within(outer, req, wait, waiting);
-        }
-        if (self.application != Application::Explicit
-            || req.class == Class::Speculative
-            || postsubmit)
-            && self.parent.is_none()
-            && self.scopes
-            && crate::scope::available()
-        {
-            // Open the job ledger while idle so applications can admit nested jobs later.
-            let mut queue = self.clone();
-            queue.store = self
-                .store
-                .activate_jobs()?
-                .outputs_for_outer_run()?
-                .store()?;
-            return queue.take(req, None, waiting_for, waiting);
         }
         self.take(req, None, waiting_for, waiting)
     }
@@ -357,7 +325,6 @@ impl Queue {
         });
         ask.threads_max = ask.threads_max.min(own).max(ask.threads_min);
         let class = if req.class == Class::Suite
-            && req.priority == Priority::Normal
             && self.parent.is_none()
             && crate::schedule::short_ask(&budget, &ask, req.expected_ms)
         {

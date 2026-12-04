@@ -125,11 +125,11 @@ fn listing_the_queue_creates_nothing() {
     ]);
     let doc = assert_json_exit(&made, 0);
     assert!(
-        queue.join("v1/leases").is_dir(),
+        queue.join("v4/leases").is_dir(),
         "a run makes the queue\n{doc}"
     );
     // A live folder that went missing is an error, never an empty queue, and is not made again.
-    std::fs::remove_dir(queue.join("v1/holds")).expect("an empty folder");
+    std::fs::remove_dir(queue.join("v4/holds")).expect("an empty folder");
     for args in [
         &["queue", "--json"][..],
         &["queue", "exec", "--edit", "--", "true"],
@@ -137,7 +137,7 @@ fn listing_the_queue_creates_nothing() {
         let out = s.run(args);
         assert_eq!(code(&out), 3, "{args:?}: {}", stderr(&out));
         assert!(
-            !queue.join("v1/holds").exists(),
+            !queue.join("v4/holds").exists(),
             "{args:?} made the folder again"
         );
     }
@@ -150,7 +150,7 @@ fn project_cancel_and_why_report_an_unreadable_published_ticket() {
     let _waiter = wait_one(&s, "damaged");
     let q = settles(&s, 1, 1);
     let project = q["running"][0]["project"].as_str().expect("project");
-    let ticket = s.runtime().join("fastgate/queue/v1/tickets/damaged.json");
+    let ticket = s.runtime().join("fastgate/queue/v4/tickets/damaged.json");
     std::fs::write(ticket, "{partial").expect("damaged ticket");
     let why = s.run(&["queue", "why"]);
     assert_eq!(code(&why), 3);
@@ -159,6 +159,6 @@ fn project_cancel_and_why_report_an_unreadable_published_ticket() {
     let cancel = s.run(&["queue", "cancel", "--project", project]);
     assert_eq!(code(&cancel), 3, "{}", stderr(&cancel));
     assert!(stderr(&cancel).contains("FG8003"), "{}", stderr(&cancel));
-    let mark = s.runtime().join("fastgate/queue/v1/cancel/full.json");
+    let mark = s.runtime().join("fastgate/queue/v4/cancel/full.json");
     assert!(mark.is_file(), "the verified match was marked");
 }

@@ -71,7 +71,7 @@ fn run(sample: &Sample, queue: &Path, threads: &str, memory: &str) -> Value {
 }
 
 const CONFIG: &str = r#"
-[target.gate-queue]
+[target.data-writer]
 runner = 'command'
 threads = 1
 command = ['sh', '-ec', '''

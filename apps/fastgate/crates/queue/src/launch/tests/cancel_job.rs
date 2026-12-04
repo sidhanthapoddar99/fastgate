@@ -5,8 +5,7 @@ use crate::store::JobLedger;
 
 fn admitted(root: &Path) -> (Store, JobLedger, Registration, AdmittedJob, Instant) {
     let store = Store::at(root).unwrap();
-    let ledger = store.activate_jobs().unwrap();
-    let store = ledger.store().unwrap();
+    let ledger = store.clone();
     let invocation = ledger
         .register_invocation(RunId::new("cancel-invocation").unwrap(), root)
         .unwrap();

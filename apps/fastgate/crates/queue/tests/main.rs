@@ -2,7 +2,6 @@
 
 mod bounds;
 mod budget;
-mod format_v1;
 mod liveness;
 mod processes;
 mod turns;

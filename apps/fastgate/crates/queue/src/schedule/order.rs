@@ -3,17 +3,16 @@
 //! Nested claims go first, because their parents already hold grants. Then:
 //!
 //! 1. A run that has waited past the starvation bound goes first, oldest first.
-//! 2. Then a landing gate, then everything else.
-//! 3. Within a priority, the edit lane before a suite. Measured short jobs in the normal edit
+//! 2. The edit lane before a suite. Measured short jobs in the edit
 //!    lane go by expected duration, shortest first.
-//! 4. Then projects take turns: a run's turn is how many runs its project already has
+//! 3. Then projects take turns: a run's turn is how many runs its project already has
 //!    running, plus how many of its project's runs in the same class asked before it.
-//! 5. On the same turn, the project that got a grant longer ago first.
-//! 6. Then the oldest first, and the run ID last, so every process sorts the same way.
+//! 4. On the same turn, the project that got a grant longer ago first.
+//! 5. Then the oldest first, and the run ID last, so every process sorts the same way.
 
 use super::{Waiter, short_ask};
 use crate::machine::Machine;
-use crate::model::{Budget, Class, Priority, Ticket};
+use crate::model::{Budget, Class, Ticket};
 use std::collections::BTreeMap;
 
 /// One waiter's place in the order.
@@ -24,7 +23,6 @@ struct Key {
     /// False for a starved run, so it sorts first.
     fresh: bool,
     starved_at: (u64, u64),
-    priority: Priority,
     class: Class,
     duration: u64,
     turn: usize,
@@ -47,7 +45,6 @@ impl Key {
             independent: !super::nested_claim(t),
             fresh: !starved,
             starved_at: if starved { arrival } else { (0, 0) },
-            priority: t.who.priority,
             class: t.who.class,
             duration: if starved {
                 u64::MAX
@@ -83,7 +80,7 @@ pub fn order(
 
 fn short_duration(ticket: &Ticket, budget: &Budget, machine: &Machine) -> Option<u64> {
     let duration = ticket.expected_ms?;
-    if ticket.who.class != Class::Edit || ticket.who.priority != Priority::Normal {
+    if ticket.who.class != Class::Edit {
         return None;
     }
     let budget = ticket
@@ -101,13 +98,13 @@ pub fn starved(t: &Ticket, now_ms: u64, starve_after_ms: u64) -> bool {
     t.who.class != Class::Speculative && age >= starve_after_ms
 }
 
-/// Each waiter's turn within its project, priority and class.
+/// Each waiter's turn within its project and class.
 fn turns(waiters: &[Waiter], running: &BTreeMap<&str, usize>) -> Vec<usize> {
-    let mut by_group: BTreeMap<(&str, Priority, Class), Vec<usize>> = BTreeMap::new();
+    let mut by_group: BTreeMap<(&str, Class), Vec<usize>> = BTreeMap::new();
     for (i, w) in waiters.iter().enumerate() {
         let who = &w.ticket.who;
         by_group
-            .entry((who.project.as_str(), who.priority, who.class))
+            .entry((who.project.as_str(), who.class))
             .or_default()
             .push(i);
     }

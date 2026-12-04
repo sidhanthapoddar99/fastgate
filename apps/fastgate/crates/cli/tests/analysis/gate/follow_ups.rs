@@ -238,12 +238,6 @@ fn output_ledger(sample: &Sample) -> fastgate_queue::Store {
     let base = sample.runtime().join("fastgate");
     fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
     interrupt::active_store(&base.join("queue"))
-        .activate_jobs()
-        .unwrap()
-        .outputs_for_outer_run()
-        .unwrap()
-        .store()
-        .unwrap()
 }
 
 fn waiting_second(

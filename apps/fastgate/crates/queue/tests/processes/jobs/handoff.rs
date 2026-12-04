@@ -16,9 +16,8 @@ fn admitted(root: &Path) -> (Queue, JobLedger, Registration, AdmittedJob) {
 
 fn invocation(root: &Path) -> (Queue, JobLedger, Registration) {
     std::fs::write(root.join("meminfo"), "MemAvailable: 33554432 kB\n").unwrap();
-    let mut q = helper::queue(root);
-    let ledger = q.store.activate_jobs().unwrap();
-    q.store = ledger.store().unwrap();
+    let q = helper::queue(root);
+    let ledger = q.store.clone();
     let invocation = ledger
         .register_invocation(RunId::new("invocation").unwrap(), root)
         .unwrap();

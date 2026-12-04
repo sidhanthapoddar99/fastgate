@@ -14,7 +14,6 @@ The installed program is the authority on every flag, key and code, because it d
 - `fastgate explain <code>`: what an FG code means and its fix.
 - `fastgate config explain <key>`: a config key's meaning, default and source, such as `target.<name>.budget`.
 - `fastgate --skill`: the edit loop for the installed version.
-- `fastgate land <branch>`: queue a checked landing. See [the landing queue](references/06_queue-and-status.md#land-a-branch) for verdicts, postsubmit and the pushable commit.
 
 ## Words this skill uses
 

@@ -50,27 +50,20 @@ gate_lock_open() {
   [[ -O $GATE_LOCK_FILE ]] || die "the gate lock $GATE_LOCK_FILE belongs to another user — set GATE_LOCK_FILE to a path of your own"
 }
 
-# Keep a waiting or running gate visible to the worktree commands.
-# The queue requests an exclusive lock for a verified results-cache route.
-gate_checkout_busy_take() {
-  local own mode=${2:--s}
-  # The checkout's own lock, held from before the wait to the end of the run. It lives in the git
-  # folder, where git status never sees it. Outside a git checkout no worktree needs it.
-  if own=$(git -C "${1:-$CTL_ROOT}" rev-parse --absolute-git-dir 2>/dev/null); then
-    exec {GATE_CHECKOUT_FD}>>"$own/ctl-gate.lock" || die "cannot open the checkout's gate lock $own/ctl-gate.lock"
-    flock "$mode" "$GATE_CHECKOUT_FD" || die "could not take the checkout's gate lock $own/ctl-gate.lock"
-  fi
-}
-
 # gate_lock_take <verb> [args…] — hold the lock for the rest of this process and its children,
 # waiting while another run holds it.
 gate_lock_take() {
-  local verb="$1" started step line held
+  local verb="$1" started step line held own
   shift
   [[ -z ${GATE_LID:-} ]] || return 0     # the inner half of a lidded run holds it through its parent
   command -v flock >/dev/null 2>&1 || die "the gate lock needs flock (util-linux)"
   gate_lock_open
-  gate_checkout_busy_take
+  # The checkout's own lock, held from before the wait to the end of the run. It lives in the git
+  # folder, where git status never sees it. Outside a git checkout no worktree needs it.
+  if own=$(git -C "$CTL_ROOT" rev-parse --absolute-git-dir 2>/dev/null); then
+    exec {GATE_CHECKOUT_FD}>>"$own/ctl-gate.lock" || die "cannot open the checkout's gate lock $own/ctl-gate.lock"
+    flock -s "$GATE_CHECKOUT_FD" || die "could not take the checkout's gate lock $own/ctl-gate.lock"
+  fi
   if ! flock -n "$GATE_LOCK_FD"; then
     started="$(_gl_get started)"; step="$(_gl_get step)"; held="$(_gl_get verb) $(_gl_get args)"
     _gl_say "· another gate run holds the lock: ${held% } in $(_gl_get checkout) (pid $(_gl_get pid))"
@@ -106,7 +99,15 @@ gate_lid_reexec() {
     export GATE_LID=bare; return 0
   fi
   _gl_say "· memory lid $(test_human "$lid_mib") ($how) · one gate run per user at a time: $GATE_LOCK_FILE"
-  GATE_LID="$lid_mib" systemd-run --user --scope --quiet --expand-environment=no -p "MemoryMax=${lid_mib}M" -p MemorySwapMax=0 -p OOMPolicy=kill -- bash "$@" &
+  # The argument vector can contain dollar signs in a test filter or command.
+  # Keep the locks in the coordinator while checks run. Do not pass their descriptors to tools.
+  GATE_LID="$lid_mib" systemd-run --user --scope --quiet --expand-environment=no -p "MemoryMax=${lid_mib}M" -p MemorySwapMax=0 -p OOMPolicy=kill -- bash -c '
+    for descriptor in "$1" "$2"; do
+      if [[ -n $descriptor ]]; then exec {descriptor}>&-; fi
+    done
+    shift 2
+    exec bash "$@"
+  ' bash "${GATE_LOCK_FD:-}" "${GATE_CHECKOUT_FD:-}" "$@" &
   { wait $!; } 2>/dev/null || rc=$?
   if (( rc == 137 )); then
     _gl_say ""; _gl_say "✗ OUT OF MEMORY — the run was killed at the $(test_human "$lid_mib") lid."

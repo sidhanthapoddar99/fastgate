@@ -302,9 +302,7 @@ impl Store {
     /// admission transaction, so it can see a crash that happened after another sweep began.
     pub fn cleanup(&self) {
         let Some(stamp) = self.cleaner() else {
-            if let Some(ledger) = self.jobs() {
-                ledger.recover_closed();
-            }
+            self.recover_closed();
             return;
         };
         let Some(mut state) = CleanState::read(stamp.file()) else {
@@ -333,11 +331,9 @@ impl Store {
             state.pruned = now_ms();
         }
         state.write(stamp.file());
-        if let Some(ledger) = self.jobs() {
-            self.recover_uncommitted_grants();
-            ledger.recover_closed();
-            ledger.recover_outputs(None);
-        }
+        self.recover_uncommitted_grants();
+        self.recover_closed();
+        self.recover_outputs(None);
     }
 
     fn cleanup_one(&self, path: &Path) {

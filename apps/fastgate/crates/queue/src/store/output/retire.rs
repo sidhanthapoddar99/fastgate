@@ -7,7 +7,6 @@ use fastgate_diag::Result;
 impl JobLedger {
     /// Retire the exact backing after every declared job has a terminal result and no live tree.
     pub fn retire_output(&self, id: &GenerationId) -> Result<()> {
-        let store = self.store()?;
         let run = id.producer();
         let mut record = self
             .read_output(run)?
@@ -16,9 +15,9 @@ impl JobLedger {
         if matches!(record.phase, Phase::Released) {
             return Ok(());
         }
-        self.settle_expired_waiters(&store, &record)?;
+        self.settle_expired_waiters(&record)?;
         let a = self.admission()?;
-        self.verify_participants(&store, &record)?;
+        self.verify_participants(&record)?;
         a.release()
             .map_err(|error| io(self.root(), "unlocked", &error))?;
         if matches!(record.phase, Phase::Declared) {
@@ -116,14 +115,14 @@ impl JobLedger {
         Ok(Removal::Clearing(root))
     }
 
-    fn settle_expired_waiters(&self, store: &Store, record: &Generation) -> Result<()> {
+    fn settle_expired_waiters(&self, record: &Generation) -> Result<()> {
         let boot = boot_id()?;
         if record.boot != boot || !record.expired(boot, boot_ms()) {
             return Ok(());
         }
         for run in std::iter::once(record.id.producer()).chain(&record.manifest.consumers) {
             let job = self.participant(record, run)?;
-            let check = || unstarted(store, &job);
+            let check = || unstarted(self, &job);
             if !job.live()
                 && matches!(job.phase(), JobPhase::Blocked | JobPhase::Waiting)
                 && check()?
@@ -142,12 +141,12 @@ impl JobLedger {
         Ok(())
     }
 
-    fn verify_participants(&self, store: &Store, record: &Generation) -> Result<()> {
+    fn verify_participants(&self, record: &Generation) -> Result<()> {
         let boot = boot_id()?;
         let expired = record.boot == boot && record.expired(boot, boot_ms());
         for run in std::iter::once(record.id.producer()).chain(&record.manifest.consumers) {
             let job = self.participant(record, run)?;
-            if !participant_retired(store, &job, expired)? {
+            if !participant_retired(self, &job, expired)? {
                 return Err(refused(run, "its shared output still has a live reference"));
             }
         }
@@ -161,9 +160,6 @@ impl JobLedger {
     }
 
     pub(in crate::store) fn recover_outputs(&self, invocation: Option<&Registration>) {
-        if !self.outputs_enabled() {
-            return;
-        }
         let Ok(records) = self.output_records() else {
             return;
         };
@@ -177,9 +173,6 @@ impl JobLedger {
     }
 
     pub(in crate::store) fn holds_outputs(&self, invocation: &Registration) -> Result<bool> {
-        if !self.outputs_enabled() {
-            return Ok(false);
-        }
         Ok(self.output_records()?.iter().any(|record| {
             record.id.invocation() == invocation && !matches!(record.phase, Phase::Released)
         }))

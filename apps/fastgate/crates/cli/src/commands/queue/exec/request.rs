@@ -31,11 +31,7 @@ pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Fail
         } else {
             Class::Suite
         },
-        priority: if m.get_flag("landing") {
-            Priority::Landing
-        } else {
-            Priority::Normal
-        },
+        priority: Priority::Normal,
         ask: Ask {
             threads_min: min,
             threads_max: max,

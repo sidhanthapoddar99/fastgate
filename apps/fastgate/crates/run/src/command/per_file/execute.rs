@@ -139,7 +139,6 @@ impl Launch<'_> {
             &self.launcher,
             &shown,
             traced.as_deref(),
-            crate::junit::CaseNames::NumberDuplicates,
         );
         junit_result(self.file, &self.launcher, report, ended.exit, ended.wall)
     }

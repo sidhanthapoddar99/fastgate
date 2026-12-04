@@ -29,6 +29,7 @@ async function scan(files: Record<string, string>, exceptions = "", mockedTools:
         exception_recorded() { [[ $exception_notes == *"$1"* ]]; }
         rc=0; failed=0
         fail() { printf '%s\\n' "$*" >&2; failed=1; rc=1; }
+        could_not_run() { printf '%s\\n' "$*" >&2; failed=1; if (( rc == 0 )); then rc=3; fi; }
         pass() { if (( ! failed )); then printf '%s\\n' "$*"; fi; }
         warn() { printf '%s\\n' "$*"; }
         say() { printf '%s\\n' "$*"; }
@@ -91,7 +92,7 @@ test("failed batched readers cannot produce an OK size or doc-pointer result", a
     wc: "exit 2",
     grep: "exit 2",
   });
-  expect(result.code).toBe(1);
+  expect(result.code).toBe(3);
   expect(result.err).toContain("could not count source lines");
   expect(result.err).toContain("could not scan source for doc pointers");
   expect(result.out).toBe("");

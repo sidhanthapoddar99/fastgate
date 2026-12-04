@@ -12,7 +12,7 @@ const ENV: [(&str, &str); 2] = [LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")];
 fn committed_change() -> Sample {
     let sample = fixture();
     let root = sample.dir.path();
-    fs::write(root.join("app/a.ts"), "export const value = 2;\n").unwrap();
+    fs::write(root.join("app/tsconfig.json"), r#"{"compilerOptions":{}}"#).unwrap();
     git(root, &["commit", "-qam", "change a unit's file"]);
     sample
 }
@@ -150,13 +150,11 @@ fn fresh_gate_work_only_schedules_maintenance_when_reuse_is_enabled() {
         return;
     }
     let sample = committed_change();
-    let mut env = ENV.to_vec();
-    env.push(("CTL_MERGE", "1"));
-    let (doc, out) = sample.json_env(&["gate", "--all"], &env);
+    let (doc, out) = sample.json_env(&["gate", "--all", "--no-cache"], &ENV);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(
         !maintenance_scheduled(&sample),
-        "landing scheduled store maintenance"
+        "fresh gate scheduled store maintenance with reuse off"
     );
 
     gate(&sample, &["--all"], 0);

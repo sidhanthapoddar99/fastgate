@@ -6,10 +6,10 @@ fastgate can reuse a stored pass instead of running a check again. It stores pas
 
 | Command | Reuse |
 |---|---|
-| `fastgate gate` | The test rung reuses passes by default. Native reuse follows the global `[cache] tree` setting. `--no-cache` (alias `--rerun`), `--delta-git <ref>` or `CTL_MERGE=1` bypasses reuse across the gate. `--git <worktree>` reuses as a gate inside that worktree does, from the same passes |
-| `fastgate run` | on by default for targets with `cache-inputs = "declared"`. A target without it is traced, and so reused, only with `--cache` or `[project] deterministic-apart-from-traced-inputs = true`. `--no-cache` (alias `--rerun`), `--filter`, `--case` and `CTL_MERGE=1` turn it off. `--verify-warm-tools` and `--use-warm-tools` also run fresh |
-| `fastgate lint` | follows the global `[cache] tree` setting. `--no-cache` and `CTL_MERGE=1` bypass reuse |
-| `fastgate typecheck` | follows the global `[cache] tree` setting. `--no-cache` and `CTL_MERGE=1` bypass reuse |
+| `fastgate gate` | The test rung reuses passes by default. Native reuse follows the global `[cache] tree` setting. `--no-cache` (alias `--rerun`) or `--delta-git <ref>` bypasses reuse across the gate. `--git <worktree>` reuses as a gate inside that worktree does, from the same passes |
+| `fastgate run` | on by default for targets with `cache-inputs = "declared"`. A target without it is traced, and so reused, only with `--cache` or `[project] deterministic-apart-from-traced-inputs = true`. `--no-cache` (alias `--rerun`), `--filter` and `--case` turn it off. `--verify-warm-tools` and `--use-warm-tools` also run fresh |
+| `fastgate lint` | follows the global `[cache] tree` setting. `--no-cache` bypasses reuse |
+| `fastgate typecheck` | follows the global `[cache] tree` setting. `--no-cache` bypasses reuse |
 
 Reuse also needs the memory guard (`FASTGATE_GUARD=required`, the default), because a pass is only trusted from a run inside its systemd scope. A run with the guard off always runs fresh. A run also runs fresh when the project is not in a Git checkout. Each target's `why` names the reason.
 

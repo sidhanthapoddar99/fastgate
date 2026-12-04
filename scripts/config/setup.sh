@@ -65,7 +65,7 @@ setup_env() {
   step "storage dirs"
   resolve_storage_dirs || die "setup could not resolve the storage paths in .env"
   for service in "${DATA_SVCS[@]}"; do mkdir -p -- "$DATA_DIR/$service" || die "setup could not create $DATA_DIR/$service"; done
-  mkdir -p -- "$LOGS_DIR/dev" "$LOGS_DIR/run" "$LOGS_DIR/test_build" "$BACKUP_DIR" || die "setup could not create the dirs under $LOGS_DIR"
+  mkdir -p -- "$LOGS_DIR/dev" "$LOGS_DIR/run" "$LOGS_DIR/deploy" "$LOGS_DIR/containers" "$LOGS_DIR/test_build" "$BACKUP_DIR" || die "setup could not create the dirs under $LOGS_DIR"
   ok "data $DATA_DIR · logs $LOGS_DIR · backups $BACKUP_DIR"
 }
 

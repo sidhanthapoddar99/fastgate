@@ -1,7 +1,6 @@
 //! Build and list the Rust inventory, or rehydrate one already listed by the producer.
 
 use super::super::{profile, wire};
-use super::width_plan;
 use crate::folder::Folder;
 use crate::nextest::args;
 use fastgate_config::project::RunIgnored;
@@ -52,7 +51,7 @@ pub(super) fn with_setup<T>(
     let profile = config
         .profile(args::PROFILE)
         .map_err(|why| why.to_string())?;
-    let filter = test_filter(request, &parse, &profile.known_groups(), &graph)?;
+    let filter = test_filter(request, &parse, &profile.known_groups())?;
     let profile = profile.apply_build_platforms(&platforms);
     let launch = TestExecuteContext {
         run_id,
@@ -87,7 +86,6 @@ pub(in crate::nextest::fork) fn discover<T>(
     until: Instant,
     before: impl FnOnce(Vec<PathBuf>) -> T,
 ) -> Result<Discovery<T>, String> {
-    let (_, width) = width_plan(request)?;
     let children = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&children);
     let managed = Managed::for_discovery(
@@ -113,7 +111,7 @@ pub(in crate::nextest::fork) fn discover<T>(
             .map(|path| path.as_std_path().to_owned())
             .collect::<std::collections::BTreeSet<_>>();
         let snapshot = before(paths.into_iter().collect());
-        let cases = build.list(&setup, width as usize, &managed)?;
+        let cases = build.list(&setup, request.width, &managed)?;
         Ok((cases.to_summary(), snapshot))
     })?;
     let children = std::mem::take(
@@ -210,18 +208,9 @@ fn test_filter(
     request: &wire::Request,
     parse: &ParseContext<'_>,
     groups: &KnownGroups,
-    graph: &PackageGraph,
 ) -> Result<TestFilter, String> {
     use nextest_runner::test_filter::RunIgnored as Vendored;
-    let selected = request
-        .presubmit
-        .as_ref()
-        .map(|policy| super::presubmit::expression(graph, policy))
-        .transpose()?;
-    let pattern = match (selected.as_deref(), request.config_filter.as_deref()) {
-        (Some(presubmit), Some(configured)) => format!("({presubmit}) & ({configured})"),
-        (policy, configured) => args::expression(policy.or(configured), None),
-    };
+    let pattern = args::expression(request.config_filter.as_deref(), None);
     let expression = Filterset::parse(pattern, parse, FiltersetKind::Test, groups)
         .map_err(|why| format!("invalid nextest filterset: {why:?}"))?;
     let ignored = match request.run_ignored {

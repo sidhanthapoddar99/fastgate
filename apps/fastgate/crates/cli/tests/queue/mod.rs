@@ -113,7 +113,7 @@ impl Bg {
             .expect("fixture run")[1];
         let record = s
             .runtime()
-            .join(format!("fastgate/queue/v1/leases/{run}.run"));
+            .join(format!("fastgate/queue/v4/leases/{run}.run"));
         let output = tempfile::tempfile_in(s.home.path()).expect("fixture report");
         let child = Command::new(env!("CARGO_BIN_EXE_fastgate"))
             .args(args)
@@ -177,7 +177,7 @@ impl Bg {
 pub(crate) fn launched(s: &Sample, run: &str) {
     let record = s
         .runtime()
-        .join(format!("fastgate/queue/v1/leases/{run}.run"));
+        .join(format!("fastgate/queue/v4/leases/{run}.run"));
     let end = Instant::now() + Duration::from_secs(10);
     loop {
         let doc: Value = std::fs::read(&record)

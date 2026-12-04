@@ -1,6 +1,6 @@
 # The Studio parity harness: proves fastgate selects every test target Studio's own
 # scripts/common/targets.sh selects, and finds what Studio's own lint and typecheck tools find. Not shipped, and not in the fastgate workspace, because its
-# tests read a Studio checkout that CI does not have. `ctl parity` runs it.
+# tests read an explicitly supplied Studio checkout.
 [package]
 name = "fastgate-parity"
 version = "0.0.0"

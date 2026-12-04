@@ -132,9 +132,7 @@ impl Shared {
     }
 
     fn competing_request(&self) -> Request {
-        let mut req = self.request(&RunId::new("landing").unwrap(), POOL_BYTES);
-        req.priority = fastgate_queue::Priority::Landing;
-        req
+        self.request(&RunId::new("competitor").unwrap(), POOL_BYTES)
     }
 }
 
@@ -144,13 +142,7 @@ fn open_queue(root: &Path) -> (Queue, JobLedger) {
     queue.limits.edit_lane = 0;
     queue.limits.memory_floor = Amount::Count(0);
     queue.probe = Probe::Fixed(Machine::fixed(8, POOL_BYTES, POOL_BYTES));
-    let ledger = queue
-        .store
-        .activate_jobs()
-        .unwrap()
-        .activate_outputs()
-        .unwrap();
-    queue.store = ledger.store().unwrap();
+    let ledger = queue.store.clone();
     (queue, ledger)
 }
 
@@ -339,8 +331,7 @@ pub(crate) fn verify_output_fixture(args: &[OsString]) {
         panic!("output fixture arguments");
     };
     let id: GenerationId = serde_json::from_str(id.to_str().unwrap()).unwrap();
-    let mut queue = helper::queue(Path::new(root));
-    queue.store = queue.store.activate_jobs().unwrap().store().unwrap();
+    let queue = helper::queue(Path::new(root));
     let lease = queue.enclosing().unwrap().expect("the owning reader lease");
     let view = lease.verify_output_view(&id, OutputRole::Reader).unwrap();
     assert_eq!(fs::read(view.root().join("studio/witness")).unwrap(), DATA);

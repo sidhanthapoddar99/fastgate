@@ -123,9 +123,7 @@ fn database_sample() -> (Sample, Fixture) {
 }
 
 fn store(s: &Sample) -> Store {
-    Store::at(&s.runtime().join("fastgate/queue"))
-        .and_then(Store::routed)
-        .expect("private queue")
+    Store::at(&s.runtime().join("fastgate/queue")).expect("private queue")
 }
 
 fn collect(s: &Sample, host: &str) -> serde_json::Value {

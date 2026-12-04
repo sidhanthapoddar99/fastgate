@@ -6,9 +6,8 @@ use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use std::{os::unix::process::CommandExt, process::Command};
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
-    let mut loaded = crate::selection::load(args)?;
+    let loaded = crate::selection::load(args)?;
     enter(&loaded.config)?;
-    crate::commands::land::presubmit::apply(&mut loaded)?;
     Ok(loaded)
 }
 

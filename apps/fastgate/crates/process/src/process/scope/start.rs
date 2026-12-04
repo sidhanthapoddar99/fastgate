@@ -111,28 +111,6 @@ fn recorded_descriptors(text: &mut String) {
     text.push_str("[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 125\n");
 }
 
-const CTL_FENCE_COPIES: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../../scripts/gate/_queue-fd.sh"
-));
-/// Exact child lock copies named by the native CTL launcher.
-pub const CTL_FENCE_COPIES_ENV: &str = "FG_CTL_FENCE_COPIES";
-
-/// Close only the native CTL supervisor's verified fence copies. Unrelated inherited
-/// descriptors must reach the scheduler, which can then decline optional recording.
-pub fn scheduler_prefix(fences: String) -> [String; 6] {
-    [
-        "/bin/bash".into(),
-        "-p".into(),
-        "-c".into(),
-        format!(
-            "{CTL_FENCE_COPIES}\nfg_queue_close_fence_copies \"$1\" || :\nshift\nexec -- \"$@\"\n"
-        ),
-        "fastgate-scheduler".into(),
-        fences,
-    ]
-}
-
 /// What the startup shell does before the workload: which variables it carries, and which
 /// descriptors the workload starts with.
 #[derive(Clone, Copy, Default)]

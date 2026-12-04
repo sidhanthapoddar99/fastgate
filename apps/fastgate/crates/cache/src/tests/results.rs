@@ -317,7 +317,7 @@ fn tool_environment_effective_config_lane_binary_and_mode_are_inputs() {
             ..context()
         },
         Context {
-            lane: "landing",
+            lane: "suite",
             ..context()
         },
         Context {

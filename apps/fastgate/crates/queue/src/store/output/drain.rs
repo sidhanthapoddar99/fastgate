@@ -25,20 +25,17 @@ impl Store {
         &self,
         leases: &[Live],
     ) -> Result<(Vec<OutputDebit>, bool)> {
-        let Some(ledger) = self.jobs().filter(|ledger| ledger.outputs_enabled()) else {
-            return Ok((Vec::new(), false));
-        };
         let boot = boot_id()?;
         let now = boot_ms();
         let mut recovery_due = false;
         let mut debits = Vec::new();
-        for record in ledger.output_records()? {
+        for record in self.output_records()? {
             if !matches!(record.phase, Phase::Released) && !recovery_due {
                 recovery_due = record.expired(boot, now)
                     || matches!(record.phase, Phase::Removing { .. })
-                    || ledger
+                    || self
                         .stored_invocation(record.id.invocation())
-                        .and_then(|invocation| ledger.needs_recovery(&invocation))
+                        .and_then(|invocation| self.needs_recovery(&invocation))
                         .unwrap_or(false);
             }
             debits.extend(debit(record, leases));

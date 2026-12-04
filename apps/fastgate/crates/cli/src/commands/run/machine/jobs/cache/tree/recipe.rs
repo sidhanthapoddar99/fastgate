@@ -64,7 +64,6 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
         argv,
         junit,
         threads,
-        presubmit: None | Some(fastgate_config::CommandPresubmit::Full),
     } = &run.kind
     else {
         return Err("the runner does not yet have a whole-target tree recipe".into());

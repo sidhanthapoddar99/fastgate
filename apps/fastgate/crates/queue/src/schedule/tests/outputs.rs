@@ -1,12 +1,12 @@
 use super::{GIB, live, ticket, waiting};
 use crate::jobs::output::GenerationId;
 use crate::machine::Machine;
-use crate::model::{Budget, Class, LockMode, Priority, Registration, RunId, Ticket};
+use crate::model::{Budget, Class, LockMode, Registration, RunId, Ticket};
 use crate::schedule::{Reason, Verdict, plan_with_outputs};
 use crate::store::OutputDebit;
 
 #[test]
-fn a_landing_waiter_cannot_take_the_last_readers_funded_room() {
+fn a_competing_waiter_cannot_take_the_last_readers_funded_room() {
     let machine = Machine::fixed(4, 8 * GIB, 8 * GIB);
     let budget = Budget {
         threads: 4,
@@ -20,12 +20,11 @@ fn a_landing_waiter_cannot_take_the_last_readers_funded_room() {
     };
     let mut first = ticket("first", "p", Class::Suite, (2, 2), 4, 100);
     let mut second = ticket("second", "p", Class::Suite, (2, 2), 4, 101);
-    let mut landing = ticket("landing", "other", Class::Suite, (2, 2), 4, 0);
-    landing.who.priority = Priority::Landing;
+    let mut competing = ticket("competing", "other", Class::Suite, (2, 2), 4, 0);
     let generation = generation("prepare");
     expect_lock(&mut first, &generation);
     expect_lock(&mut second, &generation);
-    landing
+    competing
         .ask
         .locks
         .insert("registry".into(), LockMode::Exclusive);
@@ -41,13 +40,13 @@ fn a_landing_waiter_cannot_take_the_last_readers_funded_room() {
         reader_memory: 4 * GIB,
         reader_locks: [("registry".into(), LockMode::Exclusive)].into(),
     };
-    let requests = waiting(vec![landing.clone(), second.clone()]);
+    let requests = waiting(vec![competing.clone(), second.clone()]);
     let plan = plan_with_outputs(&budget, &machine, &[], &requests, 400, &[held]);
     assert!(
         matches!(plan.verdict(&second.run), Some(Verdict::Granted { memory, .. }) if *memory == 4 * GIB)
     );
     assert!(matches!(
-        plan.verdict(&landing.run),
+        plan.verdict(&competing.run),
         Some(Verdict::Waits {
             reason: Reason::Lock { .. },
             ..
@@ -79,7 +78,7 @@ fn a_landing_waiter_cannot_take_the_last_readers_funded_room() {
     ));
     let no_charge = plan_with_outputs(&budget, &machine, &[], &requests, 400, &[]);
     assert!(matches!(
-        no_charge.verdict(&RunId::new("landing").unwrap()),
+        no_charge.verdict(&RunId::new("competing").unwrap()),
         Some(Verdict::Granted { .. })
     ));
 }
@@ -206,7 +205,6 @@ fn funded_output_stays_charged_until_its_exact_producer_reacquires() {
     let mut impostor = producer.clone();
     impostor.seq += 1;
     let mut outsider = ticket("outside", "other", Class::Suite, (2, 2), 4, 0);
-    outsider.who.priority = Priority::Landing;
     outsider
         .ask
         .locks

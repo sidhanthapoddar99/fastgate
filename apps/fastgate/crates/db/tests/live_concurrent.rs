@@ -103,9 +103,7 @@ fn in_live_fixture(case: &str, run: impl FnOnce(&Path)) {
     if !common::in_fixture_queue(case) {
         return;
     }
-    common::queue_store(&home().db_dir())
-        .activate_jobs()
-        .expect("activate the private ledger before starting its concurrent clients");
+    common::queue_store(&home().db_dir());
     let root = tempfile::tempdir().expect("root");
     std::fs::create_dir(root.path().join("migrations")).expect("mkdir");
     std::fs::write(root.path().join("migrations/1.sql"), "one").expect("write");

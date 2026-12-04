@@ -203,16 +203,6 @@ no order, which costs time but no result. The log shows nextest's reason.",
     next: Some("fastgate times --slowest 10"),
 };
 
-pub const POSTSUBMIT_TOOLS: Code = Code {
-    id: "FG6035",
-    exit: ExitClass::CouldNotRun,
-    title: "the postsubmit tool environment could not be verified",
-    explain: "Fastgate needs a complete and matching tool environment to credit a postsubmit \
-result or attribute an exact failure. The cause names a missing executable, a failed tool probe, \
-or a change in the environment during replay.",
-    next: Some("fastgate land status"),
-};
-
 pub const NO_GUARD: Code = Code {
     id: "FG6031",
     exit: ExitClass::CouldNotRun,
@@ -311,7 +301,6 @@ pub const ALL: &[&Code] = &[
     &NEXTEST_CONFIG,
     &REPORT_DISAGREES,
     &PRIORITIES_REJECTED,
-    &POSTSUBMIT_TOOLS,
     &NO_GUARD,
     &BAD_GUARD,
     &RECORDER_WITNESS_MISSING,

@@ -175,7 +175,7 @@ fn the_worktree_handoff_stays_out_of_the_targets_environment() {
     assert_eq!(statuses(&fresh), statuses(&cached));
 }
 
-/// `ctl-gate.lock` in a checkout's own Git folder, as the gate takes it: held by another process
+/// `fastgate-checkout.lock` in a checkout's own Git folder, as the gate takes it: held by another process
 /// or not.
 fn held(git_dir: &Path) -> bool {
     let file = fs::File::options()
@@ -183,7 +183,7 @@ fn held(git_dir: &Path) -> bool {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(git_dir.join("ctl-gate.lock"))
+        .open(git_dir.join("fastgate-checkout.lock"))
         .unwrap();
     match file.try_lock() {
         Ok(()) => false,

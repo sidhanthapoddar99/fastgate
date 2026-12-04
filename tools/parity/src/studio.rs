@@ -9,16 +9,12 @@ pub struct Studio {
 }
 
 impl Studio {
-    /// The checkout `FASTGATE_PARITY_STUDIO` names, which `ctl parity` reads from `.env`. A
-    /// missing one fails, because a parity check that could not run must never pass, and there is
-    /// no default, because a checkout's place is one machine's fact.
+    /// The checkout supplied in `FASTGATE_PARITY_STUDIO`.
     pub fn locate() -> Self {
         let root = std::env::var_os("FASTGATE_PARITY_STUDIO")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .expect(
-                "FASTGATE_PARITY_STUDIO names no Studio checkout; ctl parity reads it from .env",
-            );
+            .expect("Set FASTGATE_PARITY_STUDIO to a Studio checkout");
         assert!(
             root.join("scripts/common/targets.sh").is_file()
                 && root.join("fastgate.toml").is_file(),

@@ -1,12 +1,10 @@
 //! The keys built from the tree: the weak key W from a recipe, the facts folded into X, the pass
-//! digest that the caller turns into the strong key K with the home's HMAC, and the gate root G.
+//! digest that the caller turns into the strong key K with the home's HMAC.
 
 mod facts;
-mod gate;
 mod recipe;
 
 pub use facts::Facts;
-pub use gate::Gate;
 pub use recipe::{Recipe, Value};
 
 use crate::frame::hasher;

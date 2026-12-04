@@ -17,16 +17,6 @@ use std::{
     time::Instant,
 };
 
-// Gate and run coordinators consume these controls before the workload starts.
-const LANDING_CONTROL_ENV: &[&str] = &[
-    "CTL_MERGE",
-    "FG_LANDING_QUEUE",
-    "FG_LANDING_TIMINGS",
-    "FG_LANDING_IDLE",
-    "FG_LANDING_PRESUBMIT_BASE",
-    "FG_LANDING_PRESUBMIT_ROOT",
-];
-
 pub(crate) enum WriteProfile {
     Prepare {
         declared: Vec<PathBuf>,
@@ -347,9 +337,6 @@ impl Launcher {
         deadline: Option<Instant>,
         delegation: Delegation,
     ) -> fastgate_diag::Result<ChildArgs> {
-        if self.landing {
-            env.retain(|(name, _)| !LANDING_CONTROL_ENV.contains(&name.as_str()));
-        }
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self
             .file_markers
@@ -433,11 +420,6 @@ impl Launcher {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        if self.landing {
-            for name in LANDING_CONTROL_ENV {
-                cmd.env_remove(name);
-            }
-        }
         if let Some(check) = &self.work_check {
             check(owned::WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }

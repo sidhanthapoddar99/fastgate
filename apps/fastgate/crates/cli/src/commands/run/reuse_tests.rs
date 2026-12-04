@@ -22,8 +22,7 @@ fn project(text: &str) -> (tempfile::TempDir, fastgate_config::Loaded) {
 
 #[test]
 fn a_guarded_run_with_no_flag_reuses_and_cache_asks_for_a_trace() {
-    let reuse =
-        |args: &[&str]| result_reuse(bypass(&matches(args), false), false, &Guard::Required);
+    let reuse = |args: &[&str]| result_reuse(bypass(&matches(args)), false, &Guard::Required);
     for args in [&[][..], &["--cache"]] {
         assert!(reuse(args), "{args:?}");
     }
@@ -38,10 +37,6 @@ fn a_guarded_run_with_no_flag_reuses_and_cache_asks_for_a_trace() {
     }
     assert!(!result_reuse(None, false, &Guard::Off));
     assert!(!result_reuse(None, true, &Guard::Required), "an audit");
-    assert!(
-        !result_reuse(bypass(&matches(&[]), true), false, &Guard::Required),
-        "a landing"
-    );
 }
 
 #[test]

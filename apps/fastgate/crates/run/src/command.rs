@@ -14,7 +14,7 @@ use crate::contract::{
 use crate::folder::Producer;
 use crate::junit;
 use crate::process::{Ended, Launcher};
-use fastgate_config::{CommandPresubmit, RunKind};
+use fastgate_config::RunKind;
 use fastgate_diag::{Diagnostic, codes::run as code};
 
 /// The variable that tells a command where to write its JUnit report.
@@ -23,35 +23,21 @@ pub const JUNIT_ENV: &str = "FASTGATE_JUNIT";
 pub const JUNIT_PLACEHOLDER: &str = "{junit}";
 /// The report's name in the target's folder.
 const REPORT: &str = "junit.xml";
-const CASES: &str = "presubmit-cases.json";
 
 /// The command runner for one target.
 pub struct CommandRunner<'a> {
     pub argv: &'a [String],
     /// The command writes a JUnit report to the path fastgate gives it.
     pub junit: bool,
-    smoke: Option<&'a [String]>,
 }
 
 impl<'a> CommandRunner<'a> {
     pub fn of(kind: &'a RunKind) -> Option<Self> {
         match kind {
-            RunKind::Command {
+            RunKind::Command { argv, junit, .. } => Some(Self {
                 argv,
-                junit,
-                presubmit,
-                ..
-            } => {
-                let smoke = match presubmit {
-                    Some(CommandPresubmit::Smoke(cases)) => Some(cases.as_slice()),
-                    _ => None,
-                };
-                Some(Self {
-                    argv,
-                    junit: *junit || smoke.is_some(),
-                    smoke,
-                })
-            }
+                junit: *junit,
+            }),
             _ => None,
         }
     }
@@ -102,10 +88,10 @@ impl Runner for CommandRunner<'_> {
             Err(d) => return Executed::stopped(*d),
         };
         Executed {
-            inventory: Listing::Cases(match self.smoke {
-                Some(cases) => cases.iter().cloned().map(CaseId).collect(),
-                None if self.junit => Vec::new(),
-                None => vec![Self::whole(ctx.target)],
+            inventory: Listing::Cases(if self.junit {
+                Vec::new()
+            } else {
+                vec![Self::whole(ctx.target)]
             }),
             end: Some(ended),
             faults: Vec::new(),
@@ -130,19 +116,10 @@ impl CommandRunner<'_> {
         let traced_report = producer.trace_report(ctx.scratch, REPORT);
         let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy().into_owned();
-        let mut argv: Vec<String> = argv
+        let argv: Vec<String> = argv
             .iter()
             .map(|a| a.replace(JUNIT_PLACEHOLDER, &shown))
             .collect();
-        let names = if let Some(cases) = self.smoke {
-            argv.extend([
-                "--presubmit-cases".to_owned(),
-                write_cases(&producer, cases)?,
-            ]);
-            junit::CaseNames::AsReported
-        } else {
-            junit::CaseNames::NumberDuplicates
-        };
         let env = [(JUNIT_ENV.to_owned(), shown.clone())];
         let ended = ctx
             .launcher
@@ -153,7 +130,6 @@ impl CommandRunner<'_> {
             ctx.launcher,
             &shown,
             traced_report.as_deref(),
-            names,
         );
         for c in report.rows().unwrap_or_default() {
             // A command's report is the only place its failures are told, so each goes to the
@@ -175,33 +151,12 @@ impl CommandRunner<'_> {
     }
 }
 
-fn write_cases(producer: &Producer, cases: &[String]) -> fastgate_diag::Result<String> {
-    let fault = |why: &dyn std::fmt::Display| {
-        Box::new(Diagnostic::error(
-            &code::CANNOT_START,
-            format!("cannot write the command's presubmit case list: {why}"),
-        ))
-    };
-    let bytes = serde_json::to_vec(cases).map_err(|why| fault(&why))?;
-    producer
-        .folder
-        .replace(CASES, &bytes)
-        .map_err(|why| fault(&why))?;
-    Ok(producer
-        .folder
-        .path()
-        .join(CASES)
-        .to_string_lossy()
-        .into_owned())
-}
-
 fn read_report(
     producer: &Producer,
     folder: &crate::folder::Folder,
     launcher: &Launcher,
     shown: &str,
     traced_path: Option<&std::path::Path>,
-    names: junit::CaseNames,
 ) -> Report {
     let frozen = launcher.freeze();
     let retired = matches!(&frozen, Ok(crate::process::Retire::Clean));
@@ -211,7 +166,7 @@ fn read_report(
             REPORT,
             folder,
             "report.json",
-            names,
+            junit::CaseNames::NumberDuplicates,
             &|xml| launcher.redact(xml),
         )
     });

@@ -250,7 +250,7 @@ fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
 }
 
 #[test]
-fn rust_native_gate_bypasses_lint_cache_for_rerun_and_merge() {
+fn rust_native_gate_bypasses_lint_cache_for_rerun() {
     let sample = project();
     crate::common::warm::settle_inputs(&sample, &[]);
     report(&sample, &["gate", "--all"], 0);
@@ -265,19 +265,15 @@ fn rust_native_gate_bypasses_lint_cache_for_rerun_and_merge() {
     };
     assert_eq!(decisions(&cached), ["hit", "hit"]);
 
-    for (args, env) in [
-        (vec!["gate", "--all", "--rerun"], vec![]),
-        (vec!["gate", "--all"], vec![("CTL_MERGE", "1")]),
-    ] {
-        let mut env = env;
-        env.extend([
+    let (doc, output) = sample.json_env(
+        &["gate", "--all", "--rerun"],
+        &[
             crate::common::LIGHT_JOBS,
             ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
-        ]);
-        let (doc, output) = sample.json_env(&args, &env);
-        assert_eq!(code(&output), 0, "{doc:#}");
-        assert_eq!(decisions(&doc), ["bypassed", "bypassed"], "{doc:#}");
-    }
+        ],
+    );
+    assert_eq!(code(&output), 0, "{doc:#}");
+    assert_eq!(decisions(&doc), ["bypassed", "bypassed"], "{doc:#}");
 }
 
 #[test]

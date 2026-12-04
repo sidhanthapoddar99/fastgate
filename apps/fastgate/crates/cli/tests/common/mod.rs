@@ -159,10 +159,8 @@ impl Sample {
     }
 
     pub fn queue_entries(&self, folder: &str) -> impl Iterator<Item = std::fs::DirEntry> {
-        let root = self.runtime().join("fastgate/queue");
-        ["v2", "v1"]
+        std::fs::read_dir(self.runtime().join("fastgate/queue/v4").join(folder))
             .into_iter()
-            .filter_map(move |version| std::fs::read_dir(root.join(version).join(folder)).ok())
             .flatten()
             .flatten()
     }

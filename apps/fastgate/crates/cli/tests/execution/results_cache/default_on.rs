@@ -90,7 +90,7 @@ fn a_shared_checkout_and_a_warm_comparison_name_why_nothing_is_reused() {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(s.dir.path().join(".git/ctl-gate.lock"))
+        .open(s.dir.path().join(".git/fastgate-checkout.lock"))
         .unwrap();
     lock.lock_shared().unwrap();
     let busy = "another process holds this checkout, so reuse could not lock it";
@@ -130,7 +130,7 @@ fn a_run_waits_for_another_process_that_holds_the_checkout() {
     let release = marks.path().join("release");
     let mut holder = std::process::Command::new("flock")
         .arg("-x")
-        .arg(s.dir.path().join(".git/ctl-gate.lock"))
+        .arg(s.dir.path().join(".git/fastgate-checkout.lock"))
         .args([
             "sh",
             "-c",

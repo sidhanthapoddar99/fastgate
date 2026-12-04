@@ -3,8 +3,8 @@
 #
 #   lint → typecheck → dead → audit → test → check → build → e2e
 #
-# Independent rungs overlap when the resource grant can support them. Every started rung has its
-# own result. `--quiet` keeps counts per rung and prints a red rung in full.
+# Stop at the first red and NAME every rung not reached, so a partial run never reads as a full
+# one. `--quiet` keeps counts per rung and prints a red rung in full.
 #
 # WHAT RUNS. Three modes, one at a time (scripts/gate/_changed.sh selects):
 #   changed  the default, also `--changed`: the rungs and targets the uncommitted changes reach.
@@ -37,27 +37,17 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/gate/_gate.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
-source "$CTL_ROOT/scripts/gate/_queue.sh"
-source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
-source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
-source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
-source "$CTL_ROOT/scripts/gate/_queue-lock.sh"
-source "$CTL_ROOT/scripts/gate/_queue-native.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
 source "$CTL_ROOT/scripts/gate/_changed.sh"
 source "$CTL_ROOT/scripts/gate/_receipt.sh"
-source "$CTL_ROOT/scripts/gate/_schedule.sh"
-source "$CTL_ROOT/scripts/gate/_batch.sh"
-source "$CTL_ROOT/scripts/gate/_lanes.sh"
-source "$CTL_ROOT/scripts/gate/_ladder.sh"
 
 LADDER=(lint typecheck dead audit test check build e2e)   # the full order. Never edited.
 RUNGS=(lint typecheck test check)                          # [ADAPT] the rungs this repo runs, a subset of LADDER
 DYNAMIC=(test e2e)                                         # rungs that run the code; the rest are static
 TARGETED=(lint typecheck test)                             # rungs a changed-only run narrows to targets (_targets.sh)
 
-usage() { print_help "gate" "the ladder: ${RUNGS[*]}" \
+usage() { print_help "gate" "the ladder: ${RUNGS[*]} — stop at the first red" \
   'gate [static|dynamic] [--changed | --delta <base> | --all] [--dry-run] [--rerun] [-q] [--cpus LIST] [--build-jobs N] [--memory SIZE] [-h]
   ctl gate <rung> [args] [-q]' \
 "What runs  (one mode at a time; check always runs)
@@ -78,10 +68,10 @@ The ladder, in order  (ctl gate runs the rungs this repo lists; ctl gate <rung> 
   typecheck [app…]                     tsc --noEmit · mypy · cargo check · go vet
   dead                                 dead-code census at zero: knip full + production · deptry · cargo udeps
   audit                                gitleaks · bandit · pip-audit · bun audit · cargo audit · govulncheck
-  test                                 every app's own suite  (= ctl test)
+  test [app… | --changed [ref]]         every suite, named suites or suites reached by changes (test -h for filters)
   check                                the repo contract: env · layout · compose · brief  (= ctl check)
   build                                every image and bundle, plus the Go binary  (= ctl build)
-  e2e                                  the whole browser suite on a throwaway stack  (= ctl test e2e)
+  e2e                                  the whole browser suite on a throwaway stack
 
 Groups  (the listed rungs, filtered by kind, ladder order kept, in any mode)
   static                               the rungs that read the code: lint typecheck dead audit check build
@@ -106,10 +96,8 @@ Options  (a flag wins over the shell, the shell over the TESTING section of .env
 A green run records the tree it checked. A run on a tree that already passed, with the same base and
 group, says so and runs nothing, in every checkout of this repository.
 
-AGENTS.md names the ladder this repo runs (RUNGS in this file). Each started rung reports its result.
-Independent rungs overlap within a verified resource budget.
-A capable verified pin runs the full ladder. GATE_NATIVE=0 selects the CTL ladder explicitly.
-GATE_REUSE=0 runs without reuse. An explicit --rerun also turns off native reuse.
+AGENTS.md names the ladder this repo runs (RUNGS in this file). The run stops at the first red rung and
+names every rung it did not reach. One gate run per user at a time: a second run waits for the first.
 Each rung has its own help: ctl gate <rung> -h." \
 "A gate that cannot find its target fails by name. It never reports green for work it did not run."; }
 
@@ -145,10 +133,6 @@ is_help "${1:-}" && { usage; exit 0; }
 gate_reject_args "gate $GROUP" "run one rung with \`ctl gate <rung>\`" "$@"
 (( FULL + CHANGED_FLAG + DELTA_FLAG <= 1 )) || die "--changed, --delta and --all each choose what runs; give one of them"
 (( ! (FULL && DRY_RUN) )) || die "--dry-run shows what a changed-only run selects; --all selects every rung and target"
-# A landing always bypasses whole-tree CTL receipts. Its question-tree policy
-# is independent of an explicit --rerun or GATE_REUSE=0.
-FRESH=$RERUN
-if [[ ${CTL_MERGE:-} == 1 ]]; then RERUN=1; fi
 
 # RUNGS must be a subset of LADDER, in ladder order; a typo here must not read as a green rung.
 is_dynamic()  { local r; for r in "${DYNAMIC[@]}"; do [[ $r == "$1" ]] && return 0; done; return 1; }
@@ -177,16 +161,6 @@ done
 (( ${#SELECTED[@]} )) || die "no $GROUP rung is listed in RUNGS (${RUNGS[*]}) — nothing to prove"
 RUNGS=("${SELECTED[@]}")
 
-# rung_targets <rung> — the reached targets that are rows of <rung> with a folder on disk, in table
-# order. A deleted app's paths still count as changed, but there is nothing left to check there.
-rung_targets() {
-  local name folder _ out=""
-  while read -r name folder _; do
-    [[ " $CHANGED_TARGETS " == *" $name "* && -d $CTL_ROOT/$folder ]] && out+=" $name"
-  done < <(gate_target_rows "$1")
-  printf '%s\n' "${out# }"
-}
-
 # plan_rungs [quiet] — what each rung runs: "full", a list of targets, or "" when the changes do not
 # reach it. Without `quiet` it prints the change set and the plan.
 declare -A RUNG_PLAN=()
@@ -196,12 +170,11 @@ plan_rungs() {
   (( ! DRY_RUN )) || list=all
   gate_reaches_check
   if (( ! FULL )); then
-    parity_paths=$(parity_path_dependencies 2>/dev/null) || parity_paths=
     if [[ -n $quiet ]]; then gate_changed_select "$DELTA_BASE" >/dev/null; else gate_changed_select "$DELTA_BASE" "$list"; fi
   fi
   for rung in "${RUNGS[@]}"; do
-    if (( FULL || CHANGED_FULL )) || [[ $rung == check || ($rung == test && ${CTL_MERGE:-} == 1) ]]; then RUNG_PLAN[$rung]=full
-    elif is_targeted "$rung"; then RUNG_PLAN[$rung]=$(rung_targets "$rung")
+    if (( FULL || CHANGED_FULL )) || [[ $rung == check ]]; then RUNG_PLAN[$rung]=full
+    elif is_targeted "$rung"; then RUNG_PLAN[$rung]=$(gate_changed_targets "$rung")
     elif (( CHANGED_COUNT )); then RUNG_PLAN[$rung]=full
     else RUNG_PLAN[$rung]=""; fi
     (( ! FULL )) && [[ -z $quiet ]] || continue
@@ -242,37 +215,15 @@ test_cpus_apply
 test_jobs_apply
 test_db_workers_apply
 
-[[ ${GATE_REUSE:-1} != 0 ]] || RERUN=1
-if [[ $GROUP == all && -z ${TEST_BUILD_JOBS:-} && -f $CTL_ROOT/fastgate.toml ]]; then
-  native_args=()
-  if (( FULL )); then native_args+=(--all)
-  elif (( DELTA_FLAG )); then
-    native_base=$(gate_resolve_base "$DELTA_BASE") || exit $?
-    native_args+=(--delta "$native_base")
-  fi
-  (( FRESH == 0 )) || native_args+=(--no-cache)
-  native_rc=125
-  if fg_gate_native_requested && fg_gate_native_ladder_contracts; then
-    native_rc=0
-    fg_gate_native_ladder "${native_args[@]}" || native_rc=$?
-  fi
-  (( native_rc == 125 )) || exit "$native_rc"
-fi
-if [[ -n ${FG_LANDING_PRESUBMIT_BASE:-} ]]; then
-  err "queued presubmit requires a compatible active native gate and its profile"
-  exit 3
-fi
-fg_gate_native_fallback
-[[ ${GATE_REUSE:-1} != 0 ]] || RERUN=1
-
 # The plan comes before the lock too, so a bad --delta base fails at once. The half inside the lid
 # works it out again, quietly, because it is a new process.
 if (( INNER )); then plan_rungs quiet; else plan_rungs; fi
+test_settings_line
 
 # A tree that already passed with the same base needs no second run. The key is taken now, so files
 # edited during the run cannot be recorded as checked.
 RECEIPT=0
-if [[ ${GATE_REUSE:-1} != 0 ]] && gate_receipt_key "$FULL" "${CHANGED_BASE:-}"; then
+if gate_receipt_key "$FULL" "${CHANGED_BASE:-}"; then
   RECEIPT=1
   if (( ! RERUN && ! INNER )) && receipt=$(gate_receipt_find "$GROUP"); then
     ok "gate $GROUP: already green on this tree — $(<"$receipt") — nothing ran; --rerun runs it again"
@@ -280,43 +231,74 @@ if [[ ${GATE_REUSE:-1} != 0 ]] && gate_receipt_key "$FULL" "${CHANGED_BASE:-}"; 
   fi
 fi
 
-fg_gate_admit "gate-$GROUP" "${BASH_SOURCE[0]}" "${ORIG_ARGS[@]}"
-receipt_staging=
-if [[ $FG_GATE_ROUTE == queued ]]; then
-  fg_gate_memory_high || fg_queue_unavailable "could not verify MemoryHigh on the gate's capped scope"
-  receipt_staging="$FG_CTL_QUEUE_SESSION/gate-receipts"
-fi
-test_settings_line
-if [[ $FG_GATE_ROUTE == legacy ]]; then
-  gate_lock_take "gate $GROUP" "${ORIG_ARGS[@]}"
-  gate_lid_reexec "${BASH_SOURCE[0]}" "${ORIG_ARGS[@]}"
-fi
+gate_lock_take "gate $GROUP" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+gate_lid_reexec "${BASH_SOURCE[0]}" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 
-ran=() not_run=() ladder_rc=0
-declare -A green_rungs=()
-unset FG_CTL_WORKER_THREADS FG_CTL_WORKER_MEMORY
-unset FG_CTL_LANE_MARKER FG_CTL_LADDER_DIR FG_CTL_LADDER_THREADS
-fg_batch_open || die "cannot create gate worker logs"
-if [[ $FG_GATE_ROUTE == queued && ${RUNGS[*]} == "lint typecheck test check" ]] &&
-   fg_gate_limits && fg_gate_ladder_plan; then
-  say "· parallel gate: $TEST_LANE_THREADS test slot(s), $STATIC_LANE_THREADS static compiler slot(s), one shell check slot"
-  gate_run_parallel
-else
-  gate_run_serial
-fi
-gate_save_rung_receipts
+# run_rung <rung> — the rung's worker in full or on its targets. A targeted test plan
+# goes straight to the suite worker under the ladder's existing lock and receipts.
+run_rung() {
+  local rung="$1" targets=()
+  if [[ ${RUNG_PLAN[$rung]} == full ]]; then bash "$CTL_ROOT/scripts/gate/$rung.sh"; return; fi
+  read -r -a targets <<< "${RUNG_PLAN[$rung]}"
+  if [[ $rung == test ]]; then bash "$CTL_ROOT/scripts/test/test.sh" "${targets[@]}"
+  else bash "$CTL_ROOT/scripts/gate/$rung.sh" "${targets[@]}"; fi
+}
+
+# rung_receipt <rung> — the receipt name of one rung on its planned targets. A rung that passed on
+# this tree, against this base and on these targets, is not run again, so a ladder that went red at a
+# later rung, such as on a test that timed out, reruns from that rung on.
+rung_receipt() { printf 'rung-%s-%s\n' "$1" "$(printf '%s' "${RUNG_PLAN[$1]}" | sha256sum | cut -c1-12)"; }
+
+# A rung that exits 3 could not run all of its checks, such as a suite whose outside checkout is not
+# set. The ladder goes on, because the other rungs still say something, but no receipt is kept and
+# the run ends with exit 3, so neither a later run nor ctl merge takes it for green.
+ran=() not_run=()
+for i in "${!RUNGS[@]}"; do
+  rung="${RUNGS[$i]}"; worker="scripts/gate/$rung.sh"
+  [[ -n ${RUNG_PLAN[$rung]} ]] || continue
+  if (( RECEIPT && ! RERUN )) && receipt=$(gate_receipt_find "$(rung_receipt "$rung")"); then
+    ok "gate $rung: already green on this tree — $(<"$receipt") — not run again"
+    ran+=("$rung (already green)"); continue
+  fi
+  gate_require_file "$worker" "the gate worker for '$rung'"
+  gate_lock_step "$rung"
+  label=""; [[ ${RUNG_PLAN[$rung]} == full ]] || label=" — ${RUNG_PLAN[$rung]}"
+  section "gate $rung  (rung $(( i + 1 )) of ${#RUNGS[@]})$label"
+  rc=0; started=$SECONDS
+  if (( QUIET )); then
+    log="$(mktemp -t gate-XXXXXX)"
+    run_rung "$rung" >"$log" 2>&1 || rc=$?
+    gate_report_capture "$log" "$rc"; rm -f "$log"
+  else
+    run_rung "$rung" || rc=$?
+  fi
+  took=$(( SECONDS - started ))
+  if (( rc == 3 )); then
+    err "gate $rung could NOT RUN all of its checks (exit 3, named above) — the ladder goes on, and nothing is recorded as green"
+    not_run+=("$rung"); ran+=("$rung (could not run all)"); continue
+  fi
+  if (( rc != 0 )); then
+    err "gate $rung is RED (exit $rc) — the ladder stops here"
+    left=("${RUNGS[@]:$(( i + 1 ))}")
+    (( ${#left[@]} )) && err "NOT RUN, so nothing is known about them: ${left[*]}"
+    mapfile -t skipped < <(skipped_parts)
+    (( ${#skipped[@]} )) && err "skipped before the run, not reached by the changes: ${skipped[*]}"
+    exit "$rc"
+  fi
+  ok "gate $rung green — ${took}s"
+  if (( RECEIPT )) && [[ $(gate_work_tree 2>/dev/null) == "$GATE_RECEIPT_TREE" ]]; then
+    gate_receipt_write "$(rung_receipt "$rung")" "${took}s" || true
+  fi
+  ran+=("$rung${label:+ (${RUNG_PLAN[$rung]})}")
+done
 hr
-if (( ladder_rc != 0 )); then
-  err "gate RED — see rung results above — ${SECONDS}s total"
-  exit "$ladder_rc"
-fi
 if (( ${#not_run[@]} )); then
   err "gate NOT green — could not run all of: ${not_run[*]} (named above); the other rungs passed — ${SECONDS}s total"
   exit 3
 fi
 # Record the run only when the tree is still the one it checked.
 if (( RECEIPT )) && [[ $(gate_work_tree 2>/dev/null) == "$GATE_RECEIPT_TREE" ]]; then
-  gate_receipt_write "$GROUP" "${SECONDS}s" "$receipt_staging" || warn "could not record this green run in ${receipt_staging:-$(gate_receipt_dir)}"
+  gate_receipt_write "$GROUP" "${SECONDS}s" || warn "could not record this green run in $(gate_receipt_dir)"
 fi
 mapfile -t skipped < <(skipped_parts)
 if (( FULL )); then

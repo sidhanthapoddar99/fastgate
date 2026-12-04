@@ -291,9 +291,9 @@ impl Store {
         &self,
     ) -> fastgate_diag::Result<(Vec<crate::pressure::GrantProbe>, bool)> {
         const MAX_GRANTS: usize = 128;
-        let current = Self::for_launcher(self.shared_root())?.routed()?;
+        self.check_pinned()?;
         let mut scan = Scan::default();
-        let leases = current.entries::<Lease>("leases", &mut scan)?;
+        let leases = self.entries::<Lease>("leases", &mut scan)?;
         let complete = scan.damaged.is_empty() && leases.len() <= MAX_GRANTS;
         let mut grants: Vec<_> = leases
             .into_iter()
@@ -302,11 +302,11 @@ impl Store {
             .map(|(_, lease, _)| crate::pressure::GrantProbe {
                 registration: lease.ticket.registration(),
                 parent: lease.ticket.earlier_allocation_parent().cloned(),
-                pin: current.pressure_grant_pin(&lease),
+                pin: self.pressure_grant_pin(&lease),
             })
             .collect();
         grants.sort_by_key(|grant| grant.registration.seq);
-        current.check_pinned()?;
+        self.check_pinned()?;
         Ok((grants, complete))
     }
 

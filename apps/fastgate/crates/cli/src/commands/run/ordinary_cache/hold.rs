@@ -1,7 +1,7 @@
 //! How a run holds its checkout's lock. A run that may reuse a pass holds it exclusively while it
 //! looks passes up, so no other run changes the checkout while its inputs are verified, and
-//! shares it from the moment it starts a command. A command may take the same lock shared, as
-//! CTL's test scripts do, and would otherwise wait for its own run until a time cap. Any other run
+//! shares it from the moment it starts a command. A command may take the same lock shared
+//! and would otherwise block until a time cap. Any other run
 //! shares the lock from the start. A run started inside a process that holds it exclusively is
 //! part of that process's work, so it takes no lock and reuses nothing.
 

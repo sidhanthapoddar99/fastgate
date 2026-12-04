@@ -18,7 +18,7 @@ pub enum Policy {
 }
 
 /// Top-level keys whose lists join instead of being replaced.
-const JOINED: &[&str] = &["rule", "gate-coverage-exempt"];
+const JOINED: &[&str] = &["rule"];
 
 /// Merges `top` into `base`. Faults (only under [`Policy::Disjoint`]) are pushed to `faults`.
 pub fn merge(base: &mut Node, top: Node, policy: Policy, faults: &mut Vec<Diagnostic>) {

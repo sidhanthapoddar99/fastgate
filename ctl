@@ -10,15 +10,14 @@
 # one `row` in ctl_help below, one `run <group>/<name>` line in the case. New groups are fine.
 # Logic never lives in this file. Delete verbs that stop being used.
 #
-#   Development    dev · dev db · dev stop · ps · stop
+#   Development    dev · dev stop · ps · stop
+#   Test           test (also gate test)
 #   Gates          gate [static|dynamic] [--changed | --delta <base> | --all] [--dry-run] · gate <rung> (lint typecheck dead audit test check build e2e)
 #                  gate clones|fuzz|perf run BY NAME — not in the ladder
 #   Configuration  setup [env] · check · status
 #   Worktrees      worktree create|list|remove|trim (named worktrees on a pool of warm slots in .worktrees/)
 #   Releases       merge · release status (what the release workflows on GitHub would publish)
 #
-# Run `ctl <command> --help` for any command.
-
 set -euo pipefail
 # The physical path (pwd -P): a checkout reached through a symlink still has one path, and builds,
 # process records and locks must all see that one path.
@@ -30,16 +29,16 @@ cd "$CTL_ROOT"
 run() { local s="$CTL_ROOT/scripts/$1.sh"; shift; [[ -f $s ]] || die "missing $s — ship it in scripts/"; exec bash "$s" "$@"; }
 
 ctl_help() {
-  printf '%s%s%s — control plane. One entrypoint for dev.\n\n' "$C_B$C_CYN" "ctl" "$C_RESET"
+  printf '%s%s%s — control plane. One entrypoint for development and checks.\n\n' "$C_B$C_CYN" "ctl" "$C_RESET"
   printf '%sDevelopment%s (host loop)\n' "$C_B" "$C_RESET"
-  row "dev [app…] [--detach] [--all]"   "reuse or start the data core, migrate, then host apps with reload"
-  row "dev db [--detach] | dev db stop" "the data core alone: start it detached and migrate · stop it"
-  row "dev stop [--all]"                "stop the dev apps and keep the data core · --all: stop everything"
+  row "dev [app…] [--detach] [--all]"   "show the host development targets"
+  row "dev stop [--all]"                "stop the host development processes"
   row "ps [--list | kill [port…]]"      "browse everything running — attach · kill · port map"
-  row "stop [--dry-run]"                "stop owned host processes, then project containers; keep data"
+  row "stop [--dry-run]"                "stop owned development processes"
   printf '\n%sTest%s\n' "$C_B" "$C_RESET"
-  row "test [--all] [app…]"             "presubmit tests in a worktree · --all runs full suites"
-  row "parity [filter]"                 "fastgate's selection against Studio's own targets.sh (tools/parity)"
+  row "test [app…] | gate test [app…]"                "run every app suite or name the apps to test"
+  row "gate test <app> -- <filter>"     "run tests matching a name filter in one app"
+  row "gate test --changed [ref] [--dry-run]" "run suites reached by changes, or preview the targets"
   printf '\n%sGates%s (the ladder — a repo without CI runs it here; with CI, CI runs it)\n' "$C_B" "$C_RESET"
   row "gate [--changed] [--dry-run]"    "the default: the listed rungs and targets the uncommitted changes reach; check always runs"
   row "gate --delta <base> [--dry-run]" "the same for the changes since a branch, a commit or a date-time (YYYY-MM-DD [HH:MM])"
@@ -51,21 +50,19 @@ ctl_help() {
   row "gate typecheck [app…]"           "tsc · mypy · cargo check · go vet"
   row "gate dead"                       "dead-code census: knip ×2 · deptry · cargo udeps — zero findings"
   row "gate audit"                      "gitleaks · bandit · pip-audit · bun audit · cargo audit · govulncheck"
-  row "gate test"                       "every app's full suite  (= ctl test --all)"
   row "gate check"                      "the repo contract  (= ctl check)"
   row "gate build"                      "every image and bundle  (= ctl build)"
-  row "gate e2e"                        "the browser suite on a throwaway stack  (= ctl test e2e)"
-  row "gate-queue <verb>"                 "run a heavy command with the local fastgate pin or the legacy lid"
+  row "gate e2e"                        "the browser suite as the ladder's last rung"
   row "gate clones [--all] [--max N]"   "by name · copy-pasted code (jscpd) — never in the ladder"
   row "gate fuzz [--time S]"            "by name · hypothesis · fast-check · cargo fuzz"
   row "gate perf"                       "by name · pytest-benchmark · k6 · cargo bench → logs/perf/"
   printf '\n%sConfiguration%s\n' "$C_B" "$C_RESET"
   row "setup"                           "create .env, generate declared credentials, create storage dirs, install toolchains + deps"
   row "setup env"                       "only .env, generated credentials and storage dirs — installs nothing"
-  row "check"                           "the repo contract — layout, env contract, compose validity, brief"
+  row "check"                           "the repo contract — layout, environment, brief and source budgets"
   row "status"                          "config doctor (env · runtimes · deps · health · stack)"
   printf '\n%sWorktrees%s (work in the warm slot .worktrees/slot-<n> that create prints)\n' "$C_B" "$C_RESET"
-  row "merge <branch> [--wait]"          "queue presubmit, the version step and fast-forward. Add --wait for the verdict"
+  row "merge <branch> [--minor[=PART]]" "land a worktree branch: merge the default branch in, set versions, one gate, fast-forward"
   row "worktree create <name> [--from R]" "put a free slot on branch <name> and print its path"
   row "worktree list"                   "each slot: branch or free · clean or dirty · merged · builds · last use"
   row "worktree remove <name>"          "free the slot of a clean, merged branch; keep the branch and the builds"
@@ -76,26 +73,20 @@ ctl_help() {
 }
 
 cmd="${1:-help}"; shift || true
-# WORKTREE_ONLY, on unless 0, keeps the main tree for git, ctl up, ctl setup and ctl worktree: the verbs
+# WORKTREE_ONLY, on unless 0, keeps the main tree for git, ctl setup and ctl worktree: the verbs
 # that write build outputs into a checkout refuse there (worktree_guard). setup is never guarded, because a new
 # checkout must always be able to set itself up.
-case "$cmd" in dev|test|gate|parity) source "$CTL_ROOT/scripts/worktree/_pool.sh"; worktree_guard "$cmd" "$@" ;; esac
+case "$cmd" in dev|test|gate) source "$CTL_ROOT/scripts/worktree/_pool.sh"; worktree_guard "$cmd" "$@" ;; esac
 case "$cmd" in
   # ── development ──────────────────────────────────────────
-  # `dev` splits on the subverb: db = the data core alone; stop = the dev apps; anything else runs apps.
+  # `dev stop` stops the development loop, and other arguments go to its worker.
   dev)      case "${1:-}" in
-              db)   shift; run dev/db       "$@" ;;
               stop) shift; run dev/dev-stop "$@" ;;
               *)    run dev/dev "$@" ;;
             esac ;;
   ps)       run dev/ps        "$@" ;;
   stop)     run dev/stop      "$@" ;;
-  # ── test ─────────────────────────────────────────────────
-  test)     if [[ -f $CTL_ROOT/.git ]] && ! wt_in_main_tree "$CTL_ROOT"; then
-              run test/test --worktree-worker "$@"
-            fi
-            run test/test "$@" ;;
-  parity)   run test/parity "$@" ;;
+  test)     run gate/test     "$@" ;;
   # ── gates ────────────────────────────────────────────────
   # `ctl gate` (what the uncommitted changes reach), `--delta <base>`, `--all` or `all`, `static`,
   # `dynamic` and every gate flag run the ladder or a part of it (gate/all.sh), which refuses an
@@ -108,7 +99,6 @@ case "$cmd" in
               lint|typecheck|dead|audit|test|check|build|e2e|clones|fuzz|perf) shift; run "gate/$sub" "$@" ;;
               *) err "unknown gate: $sub"; say "run ${C_B}ctl gate --help${C_RESET} for the rung list"; exit 1 ;;
             esac ;;
-  gate-queue) run gate/gate-queue "$@" ;;
   # ── configuration ────────────────────────────────────────
   setup)    run config/setup  "$@" ;;   # `setup env` too: one worker, one env step
   check)    run config/check  "$@" ;;

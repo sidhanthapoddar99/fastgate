@@ -215,12 +215,6 @@ pub enum Reason {
     BehindStarved {
         run: RunId,
     },
-    /// A landing gate waits for room every run shares, and nothing passes it outside the edit
-    /// lane, nor takes a slot or lock it asks for. A run that needs the machine to itself also
-    /// stops other work in the edit lane.
-    BehindLanding {
-        run: RunId,
-    },
     /// It runs alone, and other runs hold leases.
     RunsAlone,
     /// A run that runs alone holds a lease, and nothing starts beside it.

@@ -11,10 +11,6 @@ autotests = false
 name = "integration"
 path = "tests/main.rs"
 
-# Standalone helper compiled against the pinned format-1 queue library.
-[package.metadata.integration-tests]
-fixture-data = ["tests/fixtures/v1/legacy_queue_peer.rs"]
-
 [features]
 test-queue = []
 test-machine = []

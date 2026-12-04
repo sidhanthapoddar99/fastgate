@@ -203,7 +203,6 @@ fn same_check(before: &Reason, current: &Reason) -> bool {
     match (before, current) {
         (BehindLock { run: a, name: x }, BehindLock { run: b, name: y }) => a == b && x == y,
         (BehindStarved { run: a }, BehindStarved { run: b })
-        | (BehindLanding { run: a }, BehindLanding { run: b })
         | (BehindAlone { run: a }, BehindAlone { run: b }) => a == b,
         (Lock { name: a }, Lock { name: b }) | (Slot { name: a, .. }, Slot { name: b, .. }) => {
             a == b

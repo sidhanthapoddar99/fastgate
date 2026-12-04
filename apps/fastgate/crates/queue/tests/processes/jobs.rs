@@ -1,19 +1,16 @@
-//! A real queue launcher must reopen the same active job ledger and retire its own lease.
+//! A real queue launcher must reopen the same store and retire its own lease.
 
 use super::{helper, serial};
 use fastgate_queue::{Class, Ended, Launch, RunState, Wait};
 use std::time::{Duration, Instant};
 
 #[test]
-fn an_activated_job_ledger_holds_the_real_lease_through_worker_retirement() {
+fn the_queue_holds_the_real_lease_through_worker_retirement() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("private queue");
     std::fs::write(dir.path().join("meminfo"), "MemAvailable: 33554432 kB\n")
         .expect("fixed memory reading");
-    let mut queue = helper::queue(dir.path());
-    let legacy = queue.store.clone();
-    let ledger = legacy.activate_jobs().expect("activate job ledger");
-    queue.store = ledger.store().expect("verified v2 store");
+    let queue = helper::queue(dir.path());
     let request = helper::request("leaf", "p", Class::Suite, 1);
     let id = request.run.clone();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -22,7 +19,6 @@ fn an_activated_job_ledger_holds_the_real_lease_through_worker_retirement() {
         .expect("job lease");
 
     assert_eq!(queue.store.state(&id).unwrap(), Some(RunState::Running));
-    assert!(legacy.state(&id).unwrap().is_none());
     let Launch::Started(started) = lease
         .launch_with_memory_wait(
             &["touch".into(), "payload-ran".into()],
@@ -33,7 +29,7 @@ fn an_activated_job_ledger_holds_the_real_lease_through_worker_retirement() {
                 proc.current_dir(dir.path());
             },
         )
-        .expect("the real launcher reopened v2")
+        .expect("the real launcher reopened the store")
     else {
         panic!("unexpected cancellation");
     };
@@ -51,9 +47,8 @@ fn only_the_waiting_job_gets_its_exact_physical_grant() {
 
     let _one = serial();
     let dir = tempfile::tempdir().expect("private queue");
-    let mut queue = helper::queue(dir.path());
-    let ledger = queue.store.activate_jobs().expect("activate job ledger");
-    queue.store = ledger.store().expect("verified v2 store");
+    let queue = helper::queue(dir.path());
+    let ledger = queue.store.clone();
     let mut request = helper::request("leaf", "p", Class::Suite, 1);
     request.worktree = dir.path().to_path_buf();
     let id = request.run.clone();
@@ -79,7 +74,7 @@ fn only_the_waiting_job_gets_its_exact_physical_grant() {
     let waiting = ledger.ready_job(&id, &invocation).expect("ready job");
     let fault = queue
         .admit(request.clone(), Wait::No, &mut |_| {})
-        .expect_err("a legacy request cannot take a registered job's place");
+        .expect_err("an ordinary request cannot take a registered job's place");
     assert!(
         fault.cause.contains("reserved for an invocation job"),
         "{fault}"
@@ -107,8 +102,7 @@ fn an_expired_job_cannot_reserve_a_lock_while_its_waiter_is_stalled() {
     let dir = tempfile::tempdir().expect("private queue");
     let mut queue = helper::queue(dir.path());
     queue.scopes = false;
-    let ledger = queue.store.activate_jobs().expect("activate job ledger");
-    queue.store = ledger.store().expect("verified v2 store");
+    let ledger = queue.store.clone();
     let request = |id| {
         let mut request = helper::request(id, "p", Class::Suite, 1);
         request.worktree = dir.path().to_path_buf();
@@ -175,7 +169,7 @@ fn an_expired_job_cannot_reserve_a_lock_while_its_waiter_is_stalled() {
             fastgate_queue::jobs::invocation::Close::Stop(fault.cause),
         )
         .unwrap();
-    let fresh = queue.store.activate_jobs().unwrap();
+    let fresh = queue.store.clone();
     fresh.drain_invocation(&invocation).unwrap();
     assert!(matches!(
         fresh.job(&old_id, &invocation).unwrap().result(),
@@ -194,8 +188,7 @@ fn a_closed_invocation_cannot_grant_a_stalled_job_or_block_its_peer() {
     let dir = tempfile::tempdir().expect("private queue");
     let mut queue = helper::queue(dir.path());
     queue.scopes = false;
-    let ledger = queue.store.activate_jobs().expect("activate job ledger");
-    queue.store = ledger.store().expect("verified v2 store");
+    let ledger = queue.store.clone();
     let request = |id| {
         let mut request = helper::request(id, "p", Class::Suite, 1);
         request.worktree = dir.path().to_path_buf();

@@ -17,7 +17,7 @@ const FLAGS: OFlags = OFlags::RDWR
     .union(OFlags::NONBLOCK);
 
 pub(super) fn open(store: &Store, prepare: bool) -> Result<Option<File>> {
-    let path = store.shared_root().join(NAME);
+    let path = store.root().join(NAME);
     let flags = if prepare {
         FLAGS | OFlags::CREATE
     } else {
