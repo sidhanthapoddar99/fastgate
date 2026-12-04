@@ -183,6 +183,19 @@ impl Queue {
         self.parent.as_ref().map(|parent| parent.grant.memory)
     }
 
+    /// Plan siblings within the gate's verified grant and leave room for its coordinator.
+    pub fn gate_child_budget(&self) -> Result<(u32, u64)> {
+        let parent = self.parent.as_ref().ok_or_else(|| {
+            Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the gate has no verified child budget",
+            )
+        })?;
+        let room = self.child_memory_room(parent)?;
+        let memory = room.min(super::estimate::ancestor_job_budget(parent.grant.memory));
+        Ok((parent.grant.threads, memory))
+    }
+
     /// Fence the child from planners that cannot account for compiler CPU loans.
     pub fn enable_compiler_loan(&mut self) {
         if self.parent.is_some() {

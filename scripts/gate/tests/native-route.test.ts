@@ -51,6 +51,7 @@ test("CTL's native handoff leaves the checkout lock for the verified pin", async
         flock -s "$GATE_LOCK_FD"
       }
       fg_queue_refuse_outer_lock() { :; }
+      activate_tools() { :; }
       test_allowed_cores() { echo 0-3; }
       test_core_count() { echo 4; }
       fg_gate_go_fixture() { echo "unexpected random fixture cache" >&2; exit 9; }
@@ -63,6 +64,62 @@ test("CTL's native handoff leaves the checkout lock for the verified pin", async
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+for (const activationFails of [false, true]) {
+  test(`native tests use the checkout toolchain, with activation failure ${activationFails}`, async () => {
+    const result = await bash(`
+    source scripts/common/_tools.sh
+    source scripts/gate/_queue.sh
+    source scripts/gate/_queue-native.sh
+    export CTL_ROOT=$PWD GATE_NATIVE=1 GATE_REUSE=1
+    unset CTL_TOOLS_ACTIVE_ROOT FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY
+    fixture=$(mktemp -d "$CTL_ROOT/logs/native-tools.XXXXXXXX")
+    trap 'rm -rf -- "$fixture"' EXIT
+    export FG_TOOLS_FIXTURE="$fixture" FG_ACTIVATION_FAILS=$1 PATH="$fixture/shims:/usr/bin:/bin"
+    mkdir "$fixture/shims" "$fixture/resolved" "$fixture/foreign" "$fixture/home"
+    cat > "$fixture/shims/mise" <<'SH'
+#!/bin/bash
+if [[ \${0##*/} == mise && $PWD -ef $CTL_ROOT && $* == 'env -s bash' ]]; then
+  [[ $FG_ACTIVATION_FAILS != true ]] || exit 9
+  printf 'export PATH=%q\\n' "$FG_TOOLS_FIXTURE/resolved:$PATH"
+else
+  printf 'mise shim called from %s\\n' "$PWD" >&2
+  exit 9
+fi
+SH
+    cat > "$fixture/resolved/go" <<'SH'
+#!/bin/bash
+[[ $PWD -ef $FG_TOOLS_FIXTURE/foreign && $HOME -ef $FG_TOOLS_FIXTURE/home ]] || exit 9
+printf '%s\\n' 'checkout Go'
+SH
+    cat > "$fixture/pin" <<'SH'
+#!/bin/bash
+if [[ $2 == --help ]]; then echo --max-threads --max-memory --test-target --test-all --no-cache; exit; fi
+[[ $* == *'--test-target fastgate' ]] || exit 9
+cd "$FG_TOOLS_FIXTURE/foreign" || exit 9
+HOME="$FG_TOOLS_FIXTURE/home" go version
+SH
+    chmod +x "$fixture/shims/mise" "$fixture/resolved/go" "$fixture/pin"
+    ln -s mise "$fixture/shims/go"
+    fg_queue_open_state() { :; }
+    fg_queue_refuse_outer_lock() { :; }
+    err() { printf '%s\\n' "$*" >&2; }
+    fg_queue_admission_take() { exec {mode_fd}>"$fixture/mode"; flock -s "$mode_fd"; }
+    fg_gate_native_pin() { FG_QUEUE_BINARY="$fixture/pin" FG_QUEUE_PROFILE_WIDTH=4 FG_QUEUE_PROFILE_MEMORY=8192; }
+    fg_queue_legacy_fence() {
+      exec {FG_QUEUE_HEAVY_FD}>"$fixture/heavy" {GATE_LOCK_FD}>"$fixture/gate"
+      flock -s "$FG_QUEUE_HEAVY_FD"
+      flock -s "$GATE_LOCK_FD"
+    }
+    test_allowed_cores() { echo 0-3; }
+    test_core_count() { echo 4; }
+    fg_gate_native_ladder --test-target fastgate
+    `, [String(activationFails)]);
+    expect(result.code, result.stdout + result.stderr).toBe(activationFails ? 3 : 0);
+    expect(result.stdout).toBe(activationFails ? "" : "checkout Go\n");
+    if (activationFails) expect(result.stderr).toContain("mise activation failed");
+  });
+}
 
 for (const [verdict, live, expected] of [
   [1, false, 1],
@@ -92,6 +149,7 @@ for (const [verdict, live, expected] of [
       }
       test_allowed_cores() { echo 0-3; }
       test_core_count() { echo 4; }
+      activate_tools() { :; }
       fg_gate_go_fixture() { "$@"; }
       fake_pin() {
         if [[ $2 == --help ]]; then echo --max-threads --max-memory --test-target --test-all --no-cache; return; fi

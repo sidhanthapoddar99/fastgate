@@ -15,6 +15,7 @@ mod prepared;
 mod reuse;
 mod review;
 mod shared_store;
+mod suite_budget;
 
 const CONFIG: &str = r#"
 [[gate-coverage-exempt]]

@@ -89,6 +89,10 @@ fn size_suite(
         request.ask.threads_max = u32::MAX;
     }
     let (threads, memory) = queue.stable_capacity(request)?;
+    if request.checkout_cap.memory.is_some() && leaves().any(|(_, kind)| machine::is_rust(kind)) {
+        request.ask.memory = memory;
+        return Ok(());
+    }
     let lanes = (count as u64).min(u64::from(threads)).max(1);
     let ordinary = request.ask.memory;
     request.ask.memory = ordinary

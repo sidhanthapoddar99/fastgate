@@ -98,8 +98,7 @@ fn launch_attempt(
         .ok_or_else(|| failed(ctx, "the native runner input path is not UTF-8"))?;
     let mut argv = Vec::new();
     use fastgate_process::process::scope;
-    if record_cases
-        && let Ok(fences) = std::env::var(scope::CTL_FENCE_COPIES_ENV)
+    if let Ok(fences) = std::env::var(scope::CTL_FENCE_COPIES_ENV)
         && !fences.is_empty()
     {
         argv.extend(scope::scheduler_prefix(fences));
