@@ -18,12 +18,19 @@ pub(super) struct Run {
     pub first_failure: Option<CaseId>,
 }
 
+pub(super) fn width(ctx: &RunCtx<'_>, requested: u32) -> u32 {
+    // Without separate cgroups, the subreaper owns the whole process tree. It can kill
+    // a timed-out case safely only when no peer case is running there.
+    if ctx.launcher.scoped() { requested } else { 1 }
+}
+
 pub(super) fn execute(
     ctx: &RunCtx<'_>,
     mut jobs: Vec<&Case<'_>>,
     requested_width: u32,
     deadline: Instant,
     fail_fast: bool,
+    case_wrap: &[String],
     sink: &mut dyn ResultSink,
 ) -> Run {
     let mut run = Run::default();
@@ -31,13 +38,7 @@ pub(super) fn execute(
         return run;
     }
     order(&mut jobs, ctx.case_order, |case| &case.id);
-    // Without separate cgroups, the subreaper owns the whole process tree. It can kill
-    // a timed-out case safely only when no peer case is running there.
-    let width = if ctx.launcher.scoped() {
-        (requested_width as usize).min(jobs.len())
-    } else {
-        1
-    };
+    let width = (requested_width as usize).min(jobs.len());
     let jobs = Mutex::new(Jobs {
         next: jobs.into_iter(),
         stopped: false,
@@ -60,14 +61,15 @@ pub(super) fn execute(
                             }
                             break;
                         }
-                        let done = catch_unwind(AssertUnwindSafe(|| case.run(ctx, deadline)))
-                            .unwrap_or_else(|_| {
-                                owned::block_launches();
-                                Completed::fault(Diagnostic::error(
-                                    &code::INTERRUPTED,
-                                    "a Rust case launcher stopped unexpectedly",
-                                ))
-                            });
+                        let done =
+                            catch_unwind(AssertUnwindSafe(|| case.run(ctx, deadline, case_wrap)))
+                                .unwrap_or_else(|_| {
+                                    owned::block_launches();
+                                    Completed::fault(Diagnostic::error(
+                                        &code::INTERRUPTED,
+                                        "a Rust case launcher stopped unexpectedly",
+                                    ))
+                                });
                         let first = fail_fast && done.failed() && stop(job_queue);
                         if owned::launches_blocked() {
                             stop(job_queue);

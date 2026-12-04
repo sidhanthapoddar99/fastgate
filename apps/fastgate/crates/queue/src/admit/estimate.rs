@@ -128,7 +128,7 @@ mod tests {
         std::fs::write(bound.join("memory.max"), (4 * GIB).to_string()).expect("limit");
         std::fs::write(bound.join("memory.current"), GIB.to_string()).expect("usage");
         std::fs::write(bound.join("memory.stat"), "inactive_file 0").expect("stats");
-        q.cgroups.push(bound);
+        q.cgroups = vec![bound];
         let req = Request {
             run: RunId::new("big").expect("id"),
             project: "p".into(),

@@ -54,7 +54,7 @@ impl Launcher {
         cwd: &Path,
         folder: &Folder,
         deadline: Instant,
-    ) -> fastgate_diag::Result<Self> {
+    ) -> fastgate_diag::Result<(Self, Folder)> {
         let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
         let index = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = folder.claim_child(&format!("rust-{index}")).map_err(bad)?;
@@ -84,7 +84,7 @@ impl Launcher {
         launcher.work_check.clone_from(&self.work_check);
         launcher.lease_slice.clone_from(&self.lease_slice);
         launcher.hold_unit = self.hold_unit;
-        Ok(launcher)
+        Ok((launcher, marker))
     }
 
     pub(crate) fn configured_environment(&self, key: &str) -> Option<&str> {

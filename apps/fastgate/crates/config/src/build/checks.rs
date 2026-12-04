@@ -113,6 +113,7 @@ fn refuse_unread_settings(at: &Sourced<TargetDef>, tool: Tool, faults: &mut Vec<
         ("run-ignored", def.run_ignored.is_some()),
         ("target-dir", def.target_dir.is_some()),
         ("wrap", def.wrap.is_some()),
+        ("case-wrap", def.case_wrap.is_some()),
         ("env", !def.env.is_empty()),
         ("budget", def.budget.is_some()),
         ("needs", !def.needs.is_empty()),

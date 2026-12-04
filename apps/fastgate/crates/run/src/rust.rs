@@ -87,7 +87,7 @@ impl RustRunner<'_> {
             && !matches!(self.schedule, Schedule::Around(_))
             && !matches!(filter, Some(Filter::Case(id)) if !is_doc(id));
         let doc_packages = if automatic_docs {
-            metadata.doc_packages(ctx, &self.settings.build, self.settings.doc_only)?
+            metadata.doc_packages(ctx, &self.settings.build, self.settings.doc_only, deadline)?
         } else {
             Vec::new()
         };
@@ -107,10 +107,17 @@ impl RustRunner<'_> {
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }
-        let binaries = match cargo::build(ctx, &self.settings.build, &metadata, deadline)? {
+        let mut binaries = match cargo::build(ctx, &self.settings.build, &metadata, deadline)? {
             cargo::Build::Ready(binaries) => binaries,
             cargo::Build::Failed(why) => return Ok(unbuilt(why)),
         };
+        let case_width = pool::width(ctx, width);
+        for binary in &mut binaries {
+            binary.env.extend(
+                ["NEXTEST_TEST_THREADS", "RUST_TEST_THREADS"]
+                    .map(|name| (name.to_owned(), case_width.to_string())),
+            );
+        }
         let config_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_)) {
             self.settings.filter.as_deref()
         } else {
@@ -124,7 +131,7 @@ impl RustRunner<'_> {
             filter,
             deadline,
         )?;
-        let mut native = self.run_cases(ctx, filter, phase, sink, width, deadline, inventory);
+        let mut native = self.run_cases(ctx, filter, phase, sink, case_width, deadline, inventory);
         if automatic_docs
             && native.faults.is_empty()
             && matches!(phase, Phase::Running)
@@ -165,7 +172,15 @@ impl RustRunner<'_> {
             .filter(|case| allowed(&case.id))
             .collect();
         let fail_fast = matches!(self.schedule, Schedule::FailFast);
-        let mut run = pool::execute(ctx, jobs, width, deadline, fail_fast, sink);
+        let mut run = pool::execute(
+            ctx,
+            jobs,
+            width,
+            deadline,
+            fail_fast,
+            &self.settings.case_wrap,
+            sink,
+        );
         let lost = run
             .rows
             .iter()

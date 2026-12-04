@@ -538,6 +538,23 @@ mod tests {
 
     #[test]
     fn a_named_fastgate_ancestor_without_a_verified_grant_is_an_error() {
+        if Store::uses_private_fixture() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args([
+                    "--exact",
+                    "admit::child::tests::a_named_fastgate_ancestor_without_a_verified_grant_is_an_error",
+                ])
+                .env_remove(crate::store::PRIVATE_QUEUE_ENV)
+                .output()
+                .expect("run without the surrounding suite's private queue");
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
         let path = tempfile::tempdir().unwrap();
         let store = Store::at(path.path()).unwrap();
         let limits = crate::Limits::from_config(&Default::default()).unwrap();

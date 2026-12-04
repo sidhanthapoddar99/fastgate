@@ -327,7 +327,11 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
             | fastgate_config::RunKind::Go(_)
             | fastgate_config::RunKind::Parts(_) => &[],
         };
-        run.wrap.iter().chain(argv)
+        let case_wrap = match &run.kind {
+            fastgate_config::RunKind::Rust(rust) => rust.case_wrap.as_slice(),
+            _ => &[],
+        };
+        run.wrap.iter().chain(argv).chain(case_wrap)
     });
     let step_args = config
         .steps

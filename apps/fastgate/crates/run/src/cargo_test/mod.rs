@@ -2,7 +2,7 @@
 
 pub mod args;
 mod rustdoc_tool;
-mod selection;
+pub(crate) mod selection;
 mod trace;
 mod wrap;
 

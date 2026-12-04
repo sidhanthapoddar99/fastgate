@@ -150,6 +150,10 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
     pub wrap: Option<Sourced<Vec<String>>>,
+    /// A command prefix for each built-in Rust test case, such as `["fastgate", "wrap-db"]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    pub case_wrap: Option<Sourced<Vec<String>>>,
     /// Variables set for every child of this target.
     #[serde(default)]
     pub env: BTreeMap<String, Sourced<String>>,

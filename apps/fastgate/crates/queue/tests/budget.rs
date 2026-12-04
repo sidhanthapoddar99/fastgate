@@ -23,6 +23,7 @@ fn queue(dir: &Path, reserve: u64) -> Queue {
     };
     let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
     q.probe = Probe::Fixed(Machine::fixed(32, 64 * GIB, 64 * GIB));
+    q.cgroups.clear();
     q
 }
 

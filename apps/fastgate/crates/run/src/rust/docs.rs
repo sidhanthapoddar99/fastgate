@@ -10,6 +10,7 @@ use crate::contract::{
 use crate::process::Retire;
 use fastgate_config::{RustBuild, RustTest, project::RunIgnored};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_process::process::capture::MAX_OUTPUT;
 use std::time::Instant;
 
 const PREFIX: &str = crate::cargo_test::AUTOMATIC_DOCTEST_PREFIX;
@@ -105,12 +106,10 @@ fn run_package(
         step.selection,
     ));
     let environment = [("RUST_TEST_NOCAPTURE".into(), "0".into())];
-    let end = ctx
+    let captured = ctx
         .launcher
-        .run(&argv, &environment, Some(cap), &mut |line| {
-            scan.line(line);
-            true
-        })?;
+        .run_bounded(&argv, &environment, cap, MAX_OUTPUT)?;
+    let end = captured.end;
     let retirement = match ctx.launcher.freeze() {
         Ok(Retire::Clean) => None,
         Ok(_) if end.killed => None,
@@ -122,6 +121,13 @@ fn run_package(
         )),
         Err(why) => Some(*why),
     };
+    for line in String::from_utf8_lossy(&captured.stderr).lines() {
+        ctx.launcher.note(line);
+    }
+    for line in String::from_utf8_lossy(&captured.stdout).lines() {
+        scan.line(line);
+        ctx.launcher.note(line);
+    }
     let (rows, fault) = match scan.finish(end.exit, end.killed) {
         scan::Evidence::Cases(rows) => (rows, None),
         scan::Evidence::BuildFailed => (

@@ -142,6 +142,7 @@ fn open_queue(root: &Path) -> (Queue, JobLedger) {
     queue.limits.edit_lane = 0;
     queue.limits.memory_floor = Amount::Count(0);
     queue.probe = Probe::Fixed(Machine::fixed(8, POOL_BYTES, POOL_BYTES));
+    queue.cgroups.clear();
     let ledger = queue.store.clone();
     (queue, ledger)
 }

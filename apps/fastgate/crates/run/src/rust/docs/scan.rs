@@ -29,6 +29,22 @@ struct Suite {
     details: bool,
 }
 
+impl Suite {
+    fn agrees(&self, summary: &Summary) -> bool {
+        let count = |outcome| {
+            self.rows
+                .iter()
+                .filter(|row| row.reported == outcome)
+                .count()
+        };
+        self.expected == self.rows.len()
+            && summary.measured == 0
+            && summary.passed == count(Reported::Passed)
+            && summary.failed == count(Reported::Failed)
+            && summary.ignored == count(Reported::Skipped)
+    }
+}
+
 pub(super) enum Evidence {
     Cases(Vec<CaseResult>),
     BuildFailed,
@@ -64,11 +80,16 @@ impl<'a> Scan<'a> {
     }
 
     fn read(&mut self, line: &str) -> Result<(), &'static str> {
-        if let Some(summary) = pretty::summary(line)? {
-            return self.close(summary);
+        let summary = pretty::summary(line);
+        if let Some(suite) = self.current.as_ref().filter(|suite| suite.details) {
+            // Captured failure output can contain lines that look like harness output.
+            return match summary {
+                Ok(Some(summary)) if suite.agrees(&summary) => self.close(summary),
+                _ => Ok(()),
+            };
         }
-        if self.current.as_ref().is_some_and(|suite| suite.details) {
-            return Ok(());
+        if let Some(summary) = summary? {
+            return self.close(summary);
         }
         if let Some(expected) = pretty::suite_size(line)? {
             if self.build != Some(true) || self.current.is_some() {
@@ -149,19 +170,7 @@ impl<'a> Scan<'a> {
             .current
             .take()
             .ok_or("rustdoc closed a suite it had not opened")?;
-        let count = |outcome| {
-            suite
-                .rows
-                .iter()
-                .filter(|row| row.reported == outcome)
-                .count()
-        };
-        if suite.expected != suite.rows.len()
-            || summary.measured != 0
-            || summary.passed != count(Reported::Passed)
-            || summary.failed != count(Reported::Failed)
-            || summary.ignored != count(Reported::Skipped)
-        {
+        if !suite.agrees(&summary) {
             return Err("rustdoc's closing counts disagree with its case results");
         }
         if self

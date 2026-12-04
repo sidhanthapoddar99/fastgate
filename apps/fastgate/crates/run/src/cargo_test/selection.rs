@@ -66,6 +66,24 @@ pub(super) fn has_no_library(ctx: &RunCtx<'_>, build: &RustBuild) -> bool {
 fn tree_has_no_library(ctx: &RunCtx<'_>, build: &RustBuild, workspace: &Workspace) -> bool {
     // Cargo tree resolves the same package selectors as Cargo test. Match each printed
     // root to one exact workspace package before relying on its target inventory.
+    let argv = tree_command(build);
+    observe(ctx, &argv, |line| {
+        (!line.is_empty()).then(|| {
+            let mut matches = workspace.packages.iter().filter(|package| {
+                tree_matches(
+                    line,
+                    &package.name,
+                    &package.version,
+                    &package.manifest_path,
+                )
+            });
+            matches.next().is_some_and(Package::has_no_library) && matches.next().is_none()
+        })
+    })
+    .is_some_and(|roots| !roots.is_empty() && roots.into_iter().all(|no_library| no_library))
+}
+
+pub(crate) fn tree_command(build: &RustBuild) -> Vec<String> {
     let mut argv = [
         "cargo",
         "tree",
@@ -80,17 +98,18 @@ fn tree_has_no_library(ctx: &RunCtx<'_>, build: &RustBuild, workspace: &Workspac
     .map(str::to_owned)
     .to_vec();
     argv.extend(crate::cargo_selection_args(build));
-    observe(ctx, &argv, |line| {
-        (!line.is_empty()).then(|| {
-            let mut matches = workspace.packages.iter().filter(|package| {
-                package.manifest_path.parent().is_some_and(|dir| {
-                    line == format!("{} v{} ({})", package.name, package.version, dir.display())
-                })
-            });
-            matches.next().is_some_and(Package::has_no_library) && matches.next().is_none()
-        })
-    })
-    .is_some_and(|roots| !roots.is_empty() && roots.into_iter().all(|no_library| no_library))
+    argv
+}
+
+pub(crate) fn tree_matches(
+    line: &str,
+    name: &str,
+    version: &str,
+    manifest: &std::path::Path,
+) -> bool {
+    manifest
+        .parent()
+        .is_some_and(|dir| line == format!("{name} v{version} ({})", dir.display()))
 }
 
 fn selected_has_no_library(

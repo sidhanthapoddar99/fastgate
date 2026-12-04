@@ -173,6 +173,56 @@ budget = '30s'
 }
 
 #[test]
+fn a_nested_test_binary_cannot_interrupt_the_outer_verdict() {
+    let sample = project(
+        r#"#[test] fn runs_another_harness() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "child", "--ignored"])
+                .status().unwrap();
+            assert!(status.success());
+        }
+        #[test] #[ignore] fn child() {}"#,
+    );
+    let result = run(&sample, 0);
+    assert_eq!(result["cases"]["passed"], 1, "{result}");
+    assert_eq!(result["cases"]["skipped"], 1, "{result}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_case_wrapper_runs_once_for_each_case_and_skips_discovery() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = project(
+        "#[test] fn a() {}
+#[test] fn b() {}",
+    );
+    let root = sample.dir.path();
+    let wrapper = root.join("case-wrapper");
+    fs::write(
+        &wrapper,
+        "#!/bin/sh
+printf 'case\\n' >> case-launches
+exec \"$@\"
+",
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        root.join("fastgate.toml"),
+        format!("{TARGET}case-wrap = ['./case-wrapper']\n"),
+    )
+    .unwrap();
+
+    let result = run(&sample, 0);
+    assert_eq!(result["cases"]["passed"], 2, "{result}");
+    assert_eq!(
+        fs::read_to_string(root.join("case-launches")).unwrap(),
+        "case\ncase\n",
+    );
+}
+
+#[test]
 fn an_early_exit_zero_does_not_supply_a_test_verdict() {
     let sample = project("#[test] fn no_result() { std::process::exit(0); }");
     let report = run(&sample, 3);

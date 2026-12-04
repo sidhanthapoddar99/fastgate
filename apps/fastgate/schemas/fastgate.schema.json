@@ -595,6 +595,20 @@
             }
           ]
         },
+        "case-wrap": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command prefix for each built-in Rust test case, such as `[\"fastgate\", \"wrap-db\"]`.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
         "env": {
           "type": "object",
           "additionalProperties": {

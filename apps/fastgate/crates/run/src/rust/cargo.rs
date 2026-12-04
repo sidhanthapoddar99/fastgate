@@ -1,6 +1,7 @@
 //! Cargo supplies build completion, compiled harnesses, package roots and runtime paths.
 
 use super::{DocPackage, incomplete, remaining};
+use crate::cargo_test::selection::{tree_command, tree_matches};
 use crate::case::rust_binary_id;
 use crate::contract::RunCtx;
 use crate::process::{Captured, Retire};
@@ -60,7 +61,7 @@ pub(super) fn metadata(
         "--manifest-path",
         &build.manifest,
     ]);
-    let result = capture(ctx, &args, deadline)?;
+    let result = capture(ctx, &args, deadline, MAX_OUTPUT)?;
     log_lines(ctx, &result.stderr);
     if result.end.exit != Some(0) || result.end.killed {
         return Err(incomplete(
@@ -78,6 +79,7 @@ impl Metadata {
         ctx: &RunCtx<'_>,
         build: &RustBuild,
         doc_only: bool,
+        deadline: Instant,
     ) -> fastgate_diag::Result<Vec<DocPackage>> {
         if !doc_only && !build.targets.is_default() {
             return Ok(Vec::new());
@@ -109,16 +111,12 @@ impl Metadata {
                         || spec == &package.name
                         || spec == &format!("{}@{}", package.name, package.version)
                 });
-                let package = candidates
-                    .next()
-                    .filter(|_| candidates.next().is_none())
-                    .ok_or_else(|| {
-                        incomplete(
-                            ctx,
-                            format!("Cargo did not identify one package for {spec:?}"),
-                        )
-                    })?;
-                picked.insert(&package.id, package);
+                if let Some(package) = candidates.next().filter(|_| candidates.next().is_none()) {
+                    picked.insert(&package.id, package);
+                } else {
+                    picked = self.tree_packages(ctx, build, deadline)?;
+                    break;
+                }
             }
         }
         let picked = picked
@@ -147,6 +145,52 @@ impl Metadata {
             })
             .collect::<Vec<_>>();
         Ok(picked)
+    }
+
+    fn tree_packages(
+        &self,
+        ctx: &RunCtx<'_>,
+        build: &RustBuild,
+        deadline: Instant,
+    ) -> fastgate_diag::Result<BTreeMap<&String, &Package>> {
+        let result = capture(ctx, &tree_command(build), deadline, 2 * 1024 * 1024)?;
+        log_lines(ctx, &result.stderr);
+        if result.end.exit != Some(0) || result.end.killed {
+            return Err(incomplete(
+                ctx,
+                "Cargo could not resolve its package selectors",
+            ));
+        }
+        let text = std::str::from_utf8(&result.stdout)
+            .map_err(|_| incomplete(ctx, "Cargo's package selection was not UTF-8"))?;
+        let mut packages = BTreeMap::new();
+        for line in text.lines().filter(|line| !line.is_empty()) {
+            let mut matches = self.packages.iter().filter(|package| {
+                tree_matches(
+                    line,
+                    &package.name,
+                    &package.version,
+                    &package.manifest_path,
+                )
+            });
+            let package = matches
+                .next()
+                .filter(|_| matches.next().is_none())
+                .ok_or_else(|| {
+                    incomplete(
+                        ctx,
+                        "a selected Cargo package was missing or ambiguous in metadata",
+                    )
+                })?;
+            packages.insert(&package.id, package);
+        }
+        if packages.is_empty() {
+            return Err(incomplete(
+                ctx,
+                "Cargo did not name any selected workspace package",
+            ));
+        }
+        Ok(packages)
     }
 
     fn member_manifest(&self, manifest: &Path) -> Option<&Package> {
@@ -194,7 +238,7 @@ pub(super) fn build(
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
     args.extend(crate::cargo_args(settings, "--profile"));
     args.extend(crate::cargo_target_args(&settings.targets));
-    let result = capture(ctx, &ctx.cargo_command(args), deadline)?;
+    let result = capture(ctx, &ctx.cargo_command(args), deadline, MAX_OUTPUT)?;
     log_lines(ctx, &result.stderr);
     if result.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -239,6 +283,7 @@ fn runtime_libdir(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<
         ctx,
         &[rustc, "--print".into(), "target-libdir".into()],
         deadline,
+        256 * 1024,
     )?;
     log_lines(ctx, &output.stderr);
     let path = std::str::from_utf8(&output.stdout).ok().map(str::trim_end);
@@ -517,10 +562,11 @@ fn capture(
     ctx: &RunCtx<'_>,
     args: &[String],
     deadline: Instant,
+    bytes: usize,
 ) -> fastgate_diag::Result<Captured> {
     let result = ctx
         .launcher
-        .run_bounded(args, &[], remaining(ctx, deadline)?, MAX_OUTPUT)?;
+        .run_bounded(args, &[], remaining(ctx, deadline)?, bytes)?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, "a Cargo command left a process running"));
     }

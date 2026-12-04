@@ -116,6 +116,10 @@ fn exit_must_match_validated_failure_rows() {
         "failures:",
         "---- example stdout ----",
         "panic message",
+        "test result: the test's own text",
+        PASS,
+        "failures:",
+        "    example",
         FAIL,
     ];
     assert!(matches!(

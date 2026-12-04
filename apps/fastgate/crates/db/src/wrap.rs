@@ -32,12 +32,15 @@ pub struct Ended {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// The case name in a libtest command line: the operand after `--exact`, else the first operand.
+/// The case name after the option separator, after `--exact`, or at the first operand.
 pub fn case_name(args: &[OsString]) -> Option<String> {
     let words: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    if let Some(separator) = words.iter().position(|word| word == "--") {
+        return words.get(separator + 1).cloned();
+    }
     let after_exact = words
         .iter()
         .position(|w| w == "--exact")
@@ -255,6 +258,10 @@ mod tests {
         );
         assert_eq!(
             case_name(&os(&["a::b", "--exact", "--ignored"])).as_deref(),
+            Some("a::b")
+        );
+        assert_eq!(
+            case_name(&os(&["--exact", "--logfile", "case.log", "--", "a::b"])).as_deref(),
             Some("a::b")
         );
         assert_eq!(case_name(&os(&["--list"])), None);

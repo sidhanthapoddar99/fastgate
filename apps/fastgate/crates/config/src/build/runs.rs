@@ -109,6 +109,7 @@ impl RustTargets {
 pub struct RustTest {
     pub build: RustBuild,
     pub doc_only: bool,
+    pub case_wrap: Vec<String>,
     pub filter: Option<String>,
     pub run_ignored: target::RunIgnored,
     pub threads: Option<NonZeroU32>,
@@ -303,7 +304,7 @@ fn wrap_of(wrap: Option<&Sourced<Vec<String>>>, faults: &mut Vec<Diagnostic>) ->
     if wrap.value.is_empty() || wrap.value[0].is_empty() {
         faults.push(wrap.diagnostic(
             &codes::config::BAD_VALUE,
-            "the prefix is empty; give the program and its arguments, or leave `wrap` out",
+            "the prefix is empty; give the program and its arguments, or omit the setting",
         ));
     }
     wrap.value.clone()
@@ -466,10 +467,19 @@ fn rust_kind(
         faults.push(filter.diagnostic(&codes::run::FOREIGN_KEY,
             "`filter` applies to individual native test cases. Remove it or select the built-in Rust runner."));
     }
+    if let Some(value) = &def.case_wrap
+        && (runner != RustRunner::FastGate || scope == CargoTestScope::Doc)
+    {
+        faults.push(value.diagnostic(
+            &codes::run::FOREIGN_KEY,
+            "`case-wrap` requires built-in native Rust test cases",
+        ));
+    }
     Some(match (runner, scope) {
         (RustRunner::FastGate, scope) => RunKind::Rust(RustTest {
             build,
             doc_only: scope == CargoTestScope::Doc,
+            case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
             filter: def.filter.as_ref().map(|f| f.value.clone()),
             run_ignored,
             threads,
@@ -637,6 +647,7 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
         ("tests", def.tests.is_some()),
         ("test", !def.test.is_empty()),
         ("doc", def.doc.is_some()),
+        ("case-wrap", def.case_wrap.is_some()),
         ("profile", def.profile.is_some()),
     ];
     let foreign = set
