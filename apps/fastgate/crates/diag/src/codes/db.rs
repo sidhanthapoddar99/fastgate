@@ -217,7 +217,7 @@ pub const UNSUPPORTED_PLATFORM: Code = Code {
     explain: "The broker requires authenticated local peer identity, migration input change \
 watching, and a borrower retirement proof before deleting a test copy. Its Linux backend \
 provides these capabilities.",
-    next: None,
+    next: Some("fastgate explain FG7021"),
 };
 
 pub const ALL: &[&Code] = &[
