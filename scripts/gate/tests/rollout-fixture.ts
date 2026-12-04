@@ -68,6 +68,17 @@ async function createFixture(pinName: string) {
       echo "${pinName} 0.1.63"
       exit
     fi
+    if [[ $1 == gate && $FG_PIN_SCENARIO == worker-test* ]]; then
+      if [[ $2 == --help ]]; then
+        echo --max-threads --max-memory --test-all --test-target --require-test-target --no-cache
+      elif [[ $# == 4 && $4 == --help ]]; then
+        [[ $2 == --test-presubmit && $FG_PIN_SCENARIO != worker-test-old-pin ]]
+      else
+        printf '%s\\n' "$@" > "$FG_FIXTURE/native-args"
+        [[ $FG_PIN_SCENARIO != worker-test-refused ]] || exit 3
+      fi
+      exit
+    fi
     [[ $1 == queue ]]
     if [[ $2 == --json ]]; then cat "$FG_FIXTURE/queue.json"; exit; fi
     if [[ $2 == exec && $# == 3 && $3 == --help ]]; then

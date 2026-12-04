@@ -216,6 +216,9 @@ fn command() -> Command {
                 .help("Run these named test targets under the native gate's own lease"),
         )
         .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
+        .arg(super::land::presubmit::worker_arg()
+            .requires("test-target")
+            .conflicts_with("git"))
         .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target", "test-all"]))
         .arg(
             toggle("tree-cache", "Use verified question-tree passes for this gate invocation")

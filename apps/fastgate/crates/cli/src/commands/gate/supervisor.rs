@@ -7,7 +7,7 @@ use super::{
     required,
     reuse_switch::Reuse,
 };
-use crate::commands::{queue, run};
+use crate::commands::{land::presubmit, queue, run};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
@@ -70,9 +70,15 @@ fn checked_selection(
     args: &ArgMatches,
     mode: &Mode<'_>,
     landing: bool,
-    loaded: fastgate_config::Loaded,
+    mut loaded: fastgate_config::Loaded,
     repo: Repo,
 ) -> Result<Selection, Failure> {
+    if let Some(base) = args.get_one::<String>(presubmit::WORKER_BASE) {
+        if landing || !matches!(mode, Mode::Test(names) if names.iter().any(|name| name == "fastgate")) {
+            return Err(fault("worker presubmit requires the named fastgate test suite"));
+        }
+        presubmit::apply_worker(&mut loaded, &repo, base)?;
+    }
     let selection = Selection::make(loaded, repo, mode, landing)?;
     required::verify(args, mode, landing, &selection)?;
     Ok(selection)

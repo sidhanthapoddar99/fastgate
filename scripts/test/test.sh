@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/test.sh — `ctl test [target…]`. Each app's own suite from its own folder, under the TESTING
+# test/test.sh — `ctl test [--all] [target…]`. Each app's own suite from its own folder, under the TESTING
 # settings of .env. The apps are the rows of scripts/gate/_targets.sh.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
@@ -13,8 +13,12 @@ source "$CTL_ROOT/scripts/gate/_lanes.sh"
 source "$CTL_ROOT/scripts/gate/_rust-width.sh"
 
 usage() { print_help "test" "Run test suites across the apps." \
-  "test [$(gate_target_names test)]… [-h]" \
-"Targets  (none: every suite below whose folder exists)
+  "test [--all] [$(gate_target_names test)]… [-h]" \
+"In a worktree, a compatible active pin runs the fastgate tests selected by presubmit:
+the changed Cargo packages' own tests and CLI smoke cases, since the merge base with main.
+With target names, only those suites run. --all runs full suites, including Cargo doctests.
+
+Targets  (--all with no target: every suite below whose folder exists)
 $(gate_target_help test)
 
 What runs, per ecosystem
@@ -32,20 +36,25 @@ crashed worker fails the run. Above 1, each worker gets a PostgreSQL server of i
 TEST_DATABASE_URLS lists them in worker order. TEST_DB_WORKERS=1 runs the suite serially on one.
 
 Options
+  --all           run the full suites
   -h, --help      show this help
 
 The TESTING section of .env sets the cores, compiler jobs, memory budget and db test workers.
-A capable verified pin runs the native test lane. GATE_NATIVE=0 selects the CTL worker.
+A capable verified pin runs the native test lane. An older pin or GATE_NATIVE=0 runs full suites through CTL.
 TEST_RESULTS_CACHE=1 opts branch tests into the pinned Cargo results cache on the compatibility route.
 A value in the shell wins over .env. ctl gate --help lists the resource settings."; }
 
 FG_GATE_ARGS=("$@")
+worker=0 full=0
+if [[ ${1:-} == --worktree-worker ]]; then worker=1; shift; fi
 is_help "${1:-}" && { usage; exit 0; }
 names=()
 while (( $# )); do case "$1" in
+  --all) full=1 ;;
   -*) die "unknown flag $1 (see ctl test -h)" ;;
   *)  names+=("$1") ;;
 esac; shift; done
+if [[ ${#names[@]} == 1 && ${names[0]} == all ]]; then full=1; names=(); fi
 gate_target_select test ${names[@]+"${names[@]}"}
 # A row marked `workers` is a pytest suite that reads PostgreSQL; say so before anything starts.
 worker_rows=0
@@ -67,14 +76,26 @@ if [[ -f $CTL_ROOT/fastgate.toml ]]; then
      [[ -z ${TEST_BUILD_JOBS:-}${FG_CTL_QUEUE_SESSION:-}${FG_CTL_LEGACY:-}${GATE_LID:-} ]]; then
     native_rc=125
     native_args=() native_contracts=() native_capable=1
-    if (( ${#names[@]} == 0 )); then native_args+=(--test-all); fi
+    selected=0
+    if (( worker && ! full )) &&
+       [[ ${#names[@]} == 0 || " ${names[*]} " == *" fastgate "* ]]; then
+      base=$(git --no-replace-objects merge-base refs/heads/main HEAD) || {
+        err "cannot find the merge base with local main for worker tests"
+        exit 3
+      }
+      selected=1
+      native_args+=(--test-presubmit "$base" --no-cache)
+    elif (( ${#names[@]} == 0 )); then
+      native_args+=(--test-all)
+    fi
     for row in "${GATE_SELECTED[@]}"; do
       read -r name dir ecosystem <<< "$row"
+      if (( selected && ${#names[@]} == 0 )) && [[ $name != fastgate ]]; then continue; fi
       if ! contract=$(fg_gate_native_contract "$name" "$dir" "$ecosystem"); then
         native_capable=0
         break
       fi
-      if (( ${#names[@]} != 0 )); then native_args+=(--test-target "$name"); fi
+      if (( selected || ${#names[@]} != 0 )); then native_args+=(--test-target "$name"); fi
       native_contracts+=(--require-test-target "$contract")
     done
     if (( native_capable )); then

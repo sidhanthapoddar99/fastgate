@@ -162,6 +162,9 @@ fn command() -> Command {
         .args(mode_args())
         .args(case_args())
         .args(cache_args())
+        .arg(super::land::presubmit::worker_arg()
+            .requires("targets")
+            .conflicts_with_all(["cache", "case", "filter"]))
         .arg(
             Arg::new("no-fail-fast")
                 .long("no-fail-fast")
@@ -265,9 +268,17 @@ fn case_args() -> Vec<Arg> {
 
 pub(crate) type Prepared = (Guard, Loaded);
 
+fn prepare_session(m: &ArgMatches) -> Result<Prepared, Failure> {
+    Ok((Guard::from_env()?, session_environment::load(m)?))
+}
+
 pub(crate) fn prepare(m: &ArgMatches) -> Result<Prepared, Failure> {
-    let guard = Guard::from_env()?;
-    Ok((guard, session_environment::load(m)?))
+    let (guard, mut loaded) = prepare_session(m)?;
+    if let Some(base) = m.get_one::<String>(super::land::presubmit::WORKER_BASE) {
+        let repo = fastgate_git::Repo::open(&loaded.root)?;
+        super::land::presubmit::apply_worker(&mut loaded, &repo, base)?;
+    }
+    Ok((guard, loaded))
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -290,7 +301,7 @@ pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         )
         .into());
     }
-    execute(ctx, m, true, &prepare(m)?)
+    execute(ctx, m, true, &prepare_session(m)?)
 }
 
 fn result_reuse(bypass: Option<&str>, audit: bool, guard: &Guard) -> bool {

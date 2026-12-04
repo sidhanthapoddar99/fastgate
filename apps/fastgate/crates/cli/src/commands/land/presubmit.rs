@@ -3,6 +3,7 @@
 use super::{fault, io_fault, preflight::git_command};
 use fastgate_config::{Loaded, RunKind, RustPresubmit};
 use fastgate_diag::Result;
+use fastgate_git::Repo;
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,16 @@ const ROOT: &str = "FG_LANDING_PRESUBMIT_ROOT";
 const VERIFIED: &str = "fastgate-presubmit-verified ";
 const SMOKE: &str = include_str!("presubmit/smoke.txt");
 const CLI_BINARIES: [&str; 2] = ["fastgate::bin/fastgate", "fastgate::integration"];
+pub(in crate::commands) const WORKER_BASE: &str = "test-presubmit";
+
+pub(in crate::commands) fn worker_arg() -> clap::Arg {
+    clap::Arg::new(WORKER_BASE)
+        .long(WORKER_BASE)
+        .value_name("COMMIT")
+        .requires("no-cache")
+        .help("Select worker tests against this exact merge base")
+        .hide(true)
+}
 
 pub(super) fn configure(cmd: &mut Command, checkout: &Path, base: &str) -> bool {
     if !checkout
@@ -57,7 +68,29 @@ pub(in crate::commands) fn apply(loaded: &mut Loaded) -> Result<()> {
     let Some(base) = base_for(&loaded.root)? else {
         return Ok(());
     };
-    configure_run(loaded, &base)
+    let paths = changed_paths(&loaded.root, &base)?;
+    configure_run(loaded, paths)
+}
+
+/// The same presubmit filter, with the worker's staged, unstaged and untracked edits included.
+pub(in crate::commands) fn apply_worker(
+    loaded: &mut Loaded,
+    repo: &Repo,
+    base: &str,
+) -> Result<()> {
+    if !git_oid(base) || repo.top != loaded.root || repo.git_dir == repo.common_dir()? {
+        return Err(fault("worker presubmit requires a linked worktree and an exact merge base"));
+    }
+    if policy(loaded).is_some() {
+        return Err(fault("worker presubmit cannot replace a landing's selection"));
+    }
+    let changed = repo.changed_since(base, |_| false)?;
+    let paths = changed
+        .paths
+        .into_iter()
+        .map(|path| loaded.root.join(path))
+        .collect();
+    configure_run(loaded, paths)
 }
 
 pub(in crate::commands) fn policy(loaded: &Loaded) -> Option<&RustPresubmit> {
@@ -108,7 +141,7 @@ pub(in crate::commands) fn gate_base(args: &clap::ArgMatches) -> Result<Option<S
     Ok(base)
 }
 
-fn configure_run(loaded: &mut Loaded, base: &str) -> Result<()> {
+fn configure_run(loaded: &mut Loaded, changed: Vec<PathBuf>) -> Result<()> {
     let root = &loaded.root;
     let workspace = root.join("apps/fastgate");
     let exists = loaded
@@ -127,7 +160,7 @@ fn configure_run(loaded: &mut Loaded, base: &str) -> Result<()> {
     };
     let settings = settings(run, &workspace)?;
     settings.presubmit = Some(RustPresubmit {
-        changed: changed_paths(root, base)?,
+        changed,
         smoke: smoke(SMOKE)?,
     });
     Ok(())

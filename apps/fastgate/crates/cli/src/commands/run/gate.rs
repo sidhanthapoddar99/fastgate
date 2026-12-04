@@ -5,6 +5,7 @@ pub(in crate::commands) use hits::{TestCredit, gate_test_hits};
 
 use super::{cache, machine};
 use crate::commands::gate::{Admission, Lane, Samples};
+use crate::commands::land::presubmit::WORKER_BASE;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -180,6 +181,9 @@ fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool, landing: bool) 
     }
     if landing {
         words.push("--no-fail-fast".into());
+    }
+    if let Some(base) = args.get_one::<String>(WORKER_BASE) {
+        words.extend([OsString::from("--test-presubmit"), OsString::from(base)]);
     }
     let config = args.get_one::<std::path::PathBuf>("config");
     if let Some(config) = config {
