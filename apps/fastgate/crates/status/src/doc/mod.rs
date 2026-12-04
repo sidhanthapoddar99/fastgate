@@ -114,11 +114,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_fixture_document_reads_and_writes_back_unchanged() {
+    fn the_legacy_fixture_reads_and_writes_without_the_retired_lanes() {
         let text = include_str!("../../tests/fixtures/status.json");
         let doc: Status = serde_json::from_str(text).expect("the fixture is a status document");
         let back = serde_json::to_value(&doc).expect("serialise");
-        let original: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        let mut original: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        let Part::Read(queue) = &doc.queue else {
+            panic!("the fixture has a queue reading");
+        };
+        let budget = original["queue"]["budget"].as_object_mut().expect("budget");
+        assert_eq!(
+            budget.remove("lane_threads"),
+            Some(serde_json::json!(queue.budget.lane_threads))
+        );
+        assert_eq!(
+            budget.remove("lane_memory"),
+            Some(serde_json::json!(queue.budget.lane_memory))
+        );
         assert_eq!(back, original);
         assert_eq!(doc.format, FORMAT);
     }
