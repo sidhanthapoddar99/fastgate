@@ -30,7 +30,7 @@ struct TimedNote<'a> {
 
 pub(in crate::commands) struct TestCredit {
     pub(in crate::commands) outcome: Outcome,
-    pub(in crate::commands) tree_recipes: BTreeMap<String, [u8; 32]>,
+    pub(in crate::commands) tree_recipes: BTreeMap<String, Vec<[u8; 32]>>,
 }
 
 impl TestCredit {

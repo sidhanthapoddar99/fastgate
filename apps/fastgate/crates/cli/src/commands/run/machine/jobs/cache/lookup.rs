@@ -98,9 +98,13 @@ impl Credit {
         self.counts.passed.get() == 1 && self.counts.skipped == 0
     }
 
-    pub(in crate::commands::run) fn tree_credit(&self) -> Option<(&str, [u8; 32], Duration)> {
+    pub(in crate::commands::run) fn tree_credit(&self) -> Option<(&str, Vec<[u8; 32]>, Duration)> {
         let tree = self.tree.as_ref()?;
-        Some((&self.target, tree.weak.0, tree.validate))
+        Some((
+            &self.target,
+            tree.keys.iter().map(|key| key.0).collect(),
+            tree.validate,
+        ))
     }
 
     /// The cache row a run shows for this target.
@@ -115,7 +119,12 @@ impl Credit {
         Note {
             target: &self.target,
             decision: Decision::Hit,
-            why: Cow::Owned(reused(label, &self.origin)),
+            why: Cow::Owned(match &self.tree {
+                Some(tree) if tree.keys.len() > 1 => {
+                    format!("reused {} verified file passes", tree.keys.len())
+                }
+                _ => reused(label, &self.origin),
+            }),
         }
     }
 }

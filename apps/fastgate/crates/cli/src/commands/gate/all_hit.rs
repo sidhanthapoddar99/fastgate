@@ -242,7 +242,7 @@ impl Probe<'_, '_> {
 fn draw_samples(
     native: [&Outcome; 2],
     tests: &runview::Picked,
-    test_tree: &BTreeMap<String, [u8; 32]>,
+    test_tree: &BTreeMap<String, Vec<[u8; 32]>>,
 ) -> Option<Samples> {
     let rate = run::ordinary_cache::sample_rate().ok()?;
     let mut sampled = Samples::default();
@@ -259,8 +259,10 @@ fn draw_samples(
         }
     }
     for name in &tests.targets {
-        if let Some(key) = test_tree.get(name) {
-            sampled.test_tree.push((*key, rate.sample().ok()?));
+        if let Some(keys) = test_tree.get(name) {
+            for &key in keys {
+                sampled.test_tree.push((key, rate.sample().ok()?));
+            }
         } else if rate.for_declared().sample().ok()? {
             sampled.named.insert(name.clone());
         }

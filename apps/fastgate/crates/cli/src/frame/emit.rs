@@ -9,6 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 mod bounded;
 mod job_tree;
 pub use bounded::Bounded;
+pub(crate) use job_tree::MAX_TREE_BYTES;
 
 /// The version of the document shape. From the first published release, fields are only ever
 /// added, and a removal or a renamed field raises it; before it, nothing has been published that a

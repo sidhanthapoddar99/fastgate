@@ -134,7 +134,7 @@ impl Machine for Reserved {
             width: self.lease.threads().min(need.threads),
             lease_env: self.lease.env(),
             slice: self.slice.clone(),
-            work_check: std::rc::Rc::new(move |phase, deadline, allow| {
+            work_check: std::sync::Arc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
             }),
         }))

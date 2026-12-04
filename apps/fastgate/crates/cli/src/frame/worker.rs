@@ -36,6 +36,8 @@ pub struct TargetJob {
     pub record_tree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree_sample: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<crate::commands::run::per_file::Assignment>,
     #[serde(default)]
     pub cache_artifacts: bool,
 }
@@ -78,6 +80,7 @@ impl TargetJob {
             self.record_result,
             self.record_tree,
             self.tree_sample,
+            &self.files,
             self.cache_artifacts,
         ))
     }
@@ -93,6 +96,8 @@ pub struct JobEvidence {
     pub cache: Option<Result<Vec<fastgate_observe::ordinary::InputStamp>, CacheRefusal>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<fastgate_observe::ordinary::InputStamp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_failures: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +113,20 @@ pub struct CacheRefusal {
 pub(crate) struct TreeEvidence {
     pub identity: fastgate_observe::RunIdentity,
     pub logs: Result<Vec<fastgate_observe::QuestionLog>, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileTreeEvidence>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FileTreeEvidence<
+    File = String,
+    Logs = Result<Vec<fastgate_observe::QuestionLog>, String>,
+> {
+    pub file: File,
+    pub status: fastgate_run::CaseStatus,
+    pub retry_free: bool,
+    pub logs: Logs,
 }
 
 /// The effective recipe used for admission. It travels only in the worker's anonymous
@@ -177,6 +196,7 @@ mod tests {
             record_result: false,
             record_tree: false,
             tree_sample: None,
+            files: None,
             cache_artifacts: false,
         };
         let current = job.selection.clone();
@@ -200,6 +220,7 @@ mod tests {
             record_result: false,
             record_tree: false,
             tree_sample: None,
+            files: None,
             cache_artifacts: false,
         };
         assert!(!WorkerPlan::Target(Box::new(job)).matches(&current));

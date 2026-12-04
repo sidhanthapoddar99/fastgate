@@ -14,6 +14,7 @@ pub use command_environment::CommandEnvironment;
 mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
+mod per_file;
 mod staging;
 pub use staging::{PrepareMode, Staging, prepare_cache_key};
 mod steps;
@@ -46,6 +47,8 @@ pub struct Request<'a> {
     pub targets: &'a [String],
     /// A supervised worker can execute a single part of its assigned parent.
     pub part: Option<&'a String>,
+    /// A verified file inventory and the credited subset for each per-file command target.
+    pub file_cases: Option<&'a BTreeMap<String, crate::command::per_file::Plan>>,
     pub staging: Option<Staging<'a>>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
@@ -340,6 +343,7 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     let target_args = config.runs.values().flat_map(|run| {
         let argv = match &run.kind {
             fastgate_config::RunKind::Command { argv, .. } => argv.as_slice(),
+            fastgate_config::RunKind::PerFile(command) => command.argv.as_slice(),
             fastgate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
             fastgate_config::RunKind::CargoTest(_)
             | fastgate_config::RunKind::Go(_)

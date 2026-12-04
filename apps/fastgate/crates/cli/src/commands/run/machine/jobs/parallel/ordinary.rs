@@ -88,6 +88,7 @@ impl Planned {
             draft.plan.record_result = pending.traces();
             draft.plan.record_tree = pending.records_tree();
             draft.plan.tree_sample = pending.tree_sample();
+            draft.plan.files = pending.files();
             draft.plan.cache_artifacts = pending.collects_artifacts();
             self.pending.insert(id, pending);
         }

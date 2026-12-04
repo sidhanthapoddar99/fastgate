@@ -53,6 +53,26 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
+    walk_inner(logs, roots, certified, cargo, &[])
+}
+
+/// Include declared file operands as ordinary read questions alongside the recorded calls.
+pub fn walk_with_inputs(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    inputs: &[std::path::PathBuf],
+) -> Result<Walked, Refusal> {
+    walk_inner(logs, roots, certified, None, inputs)
+}
+
+fn walk_inner(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+    inputs: &[std::path::PathBuf],
+) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
     let mut collect = Collect::new(roots);
@@ -77,6 +97,9 @@ pub fn walk_with_scratch(
         )?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;
+    for path in inputs {
+        questions::input(&mut live, &mut collect, path)?;
+    }
     collect.finish(&live, certified, walk_entry)
 }
 

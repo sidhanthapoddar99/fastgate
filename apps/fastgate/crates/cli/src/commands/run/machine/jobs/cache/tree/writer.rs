@@ -1,5 +1,6 @@
 //! Each launch gets a pending mark. One writer settles all verified leaves of the invocation.
 
+mod files;
 mod proof;
 use super::recipe::{self, Prepared};
 use crate::commands::run::machine::jobs::{
@@ -10,7 +11,7 @@ use fastgate_answer::{Memo, NoLease};
 use fastgate_home::{Home, ProjectId};
 use fastgate_passes::{Checkout, Store};
 use fastgate_reuse::{Attempt, Completed, Disposition, Outcome, PassDetails, Verdict, Writer};
-use fastgate_tree::{Coverage, Facts};
+use fastgate_tree::{Coverage, Digest, Facts};
 use fastgate_walk::{Enrolment, Refusal};
 use std::{
     collections::BTreeMap,
@@ -54,6 +55,7 @@ pub(in crate::commands::run::machine::jobs) struct Session<'s> {
 struct State<'s> {
     writer: Option<Writer<'s>>,
     begun: BTreeMap<String, Result<Begun<'s>, String>>,
+    files: BTreeMap<String, Result<files::BegunFiles<'s>, String>>,
     memo: Memo,
 }
 
@@ -85,16 +87,25 @@ impl<'s> Session<'s> {
         run: &RunId,
     ) {
         let source = Source::worker(driver.work, driver.home, driver.selection_memo);
-        let result = recipe::prepare(&source, &job.target)
-            .and_then(|prepared| self.start(driver, job, prepared));
+        if let Some(assignment) = &job.files {
+            let prepared = self.begin_files(driver, &source, &job.target, assignment);
+            self.state().files.insert(run.as_str().to_owned(), prepared);
+            return;
+        }
+        let result = recipe::prepare(&source, &job.target).and_then(|prepared| {
+            self.start(driver, &job.target, prepared, |key| {
+                job.tree_sample == Some(key.0)
+            })
+        });
         self.state().begun.insert(run.as_str().to_owned(), result);
     }
 
     fn start(
         &self,
         driver: &Driver<'_, '_, '_>,
-        job: &TargetJob,
+        target: &str,
         prepared: Prepared,
+        sampled: impl FnOnce(Digest) -> bool,
     ) -> Result<Begun<'s>, String> {
         let mut state = self.state();
         if state.writer.is_none() {
@@ -109,7 +120,7 @@ impl<'s> Session<'s> {
             .store()
             .ok_or("the test tree writer could not open its store")?;
         let weak = store
-            .weak_for_target(&job.target, &prepared.recipe)
+            .weak_for_target(target, &prepared.recipe)
             .map_err(|why| why.cause)?;
         let State { memo, writer, .. } = &mut *state;
         let writer = writer.as_ref().ok_or("the test tree writer is missing")?;
@@ -124,7 +135,7 @@ impl<'s> Session<'s> {
             prepared,
             attempt,
             started: now(),
-            sampled: job.tree_sample == Some(weak.0),
+            sampled: sampled(weak),
         })
     }
 
@@ -168,6 +179,7 @@ impl<'s> Session<'s> {
 
     pub(in crate::commands::run::machine::jobs) fn cancel(&self, run: &RunId) {
         let mut state = self.state();
+        state.cancel_files(run);
         if let Some(Ok(begun)) = state.begun.remove(run.as_str())
             && let Err(why) = state.finish_attempt(begun.attempt, Outcome::Cancelled)
         {
@@ -198,7 +210,6 @@ impl<'s> State<'s> {
         let run = packet.worker.document["run_id"]
             .as_str()
             .ok_or("no exact test run was reported")?;
-        let coverage = Coverage::new();
         match proof::evidence_for(
             driver,
             target,
@@ -207,30 +218,7 @@ impl<'s> State<'s> {
             evidence.as_ref(),
             &begun.prepared,
         ) {
-            Ok(proof::Fresh {
-                walk,
-                counts,
-                facts,
-            }) => {
-                let verdict = counts.map_or(Verdict::Failed, |counts| {
-                    Verdict::Passed(PassDetails {
-                        coverage: &coverage,
-                        counts,
-                        run: driver.invocation.run.as_str(),
-                        started_ms: begun.started,
-                        finished_ms: now().max(begun.started),
-                        version: None,
-                    })
-                });
-                let outcome = Outcome::Completed(Completed {
-                    walk: walk.as_ref(),
-                    witness: &[],
-                    facts: &facts,
-                    allow_old_external: true,
-                    verdict,
-                });
-                self.finish_attempt(begun.attempt, outcome)
-            }
+            Ok(fresh) => self.finish_record(driver, begun, fresh),
             Err(why) => {
                 let outcome = if begun.sampled && proof::disagreed(packet) {
                     Outcome::Completed(Completed {
@@ -251,6 +239,35 @@ impl<'s> State<'s> {
                 }
             }
         }
+    }
+
+    fn finish_record(
+        &mut self,
+        driver: &Driver<'_, '_, '_>,
+        begun: Begun<'s>,
+        fresh: proof::Fresh,
+    ) -> Result<Disposition, String> {
+        let coverage = Coverage::new();
+        let verdict = fresh.counts.map_or(Verdict::Failed, |counts| {
+            Verdict::Passed(PassDetails {
+                coverage: &coverage,
+                counts,
+                run: driver.invocation.run.as_str(),
+                started_ms: begun.started,
+                finished_ms: now().max(begun.started),
+                version: None,
+            })
+        });
+        self.finish_attempt(
+            begun.attempt,
+            Outcome::Completed(Completed {
+                walk: fresh.walk.as_ref(),
+                witness: &[],
+                facts: &fresh.facts,
+                allow_old_external: true,
+                verdict,
+            }),
+        )
     }
 
     fn finish_attempt(

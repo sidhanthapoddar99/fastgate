@@ -469,6 +469,7 @@ pub(crate) fn whole_pass(
                 retries: None,
                 retry_count_unknown: false,
                 whole: true,
+                reused: false,
             },
         }],
         skipped: 0,

@@ -15,6 +15,31 @@ pub fn command_fault(argv: &Sourced<Vec<String>>) -> Option<Diagnostic> {
     })
 }
 
+/// A file-grained command needs a literal file argument after the program.
+pub(super) fn file_command_fault(argv: &Sourced<Vec<String>>) -> Option<Diagnostic> {
+    command_fault(argv).or_else(|| {
+        (argv.value[0] == "{file}" || !argv.value[1..].iter().any(|word| word == "{file}")).then(
+            || {
+                argv.diagnostic(
+                    &codes::config::BAD_VALUE,
+                    "give the program followed by a separate `{file}` argument",
+                )
+            },
+        )
+    })
+}
+
+pub(super) fn file_matcher(files: &[String]) -> Result<globset::GlobSet, String> {
+    if files.is_empty() {
+        return Err("give at least one project-relative file glob".into());
+    }
+    let mut builder = globset::GlobSetBuilder::new();
+    for glob in files {
+        builder.add(fastgate_select::matcher::project_glob(glob)?);
+    }
+    builder.build().map_err(|why| why.to_string())
+}
+
 /// An `owns` that lists no glob.
 pub fn owns_fault<T>(owns: &Sourced<Vec<T>>) -> Option<Diagnostic> {
     owns.value.is_empty().then(|| {

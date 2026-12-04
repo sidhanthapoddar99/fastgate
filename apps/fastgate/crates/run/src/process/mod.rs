@@ -7,6 +7,8 @@ mod artifacts;
 pub mod busy;
 pub(crate) use artifacts::executable_stamps;
 mod charges;
+mod file_launch;
+pub(crate) use file_launch::{FileLog, finish_case_group};
 mod launch;
 pub(crate) use launch::WriteProfile;
 mod recording;
@@ -54,6 +56,7 @@ pub struct Launcher {
     env: BTreeMap<String, String>,
     log: Arc<Mutex<File>>,
     log_path: PathBuf,
+    file_markers: Option<PathBuf>,
     redactor: Redactor,
     slice: Mutex<Option<Arc<Slice>>>,
     /// How long a tree may outlive its child.
@@ -143,6 +146,17 @@ impl Launcher {
         log: File,
         slice: Option<Slice>,
     ) -> Self {
+        Self::with_shared_log(root, wrap, env, log_path, Arc::new(Mutex::new(log)), slice)
+    }
+
+    fn with_shared_log(
+        root: &Path,
+        wrap: &[String],
+        env: &BTreeMap<String, String>,
+        log_path: PathBuf,
+        log: Arc<Mutex<File>>,
+        slice: Option<Slice>,
+    ) -> Self {
         let mut environment = env.clone();
         // The gate's plan belongs to this runner. Tools and nested runs only see its limits.
         let width_plan = crate::nextest::capacity::ENV;
@@ -167,8 +181,9 @@ impl Launcher {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: environment,
-            log: Arc::new(Mutex::new(log)),
+            log,
             log_path,
+            file_markers: None,
             redactor: Redactor::from_process(env).with_arguments(wrap),
             slice: Mutex::new(slice.map(Arc::new)),
             grace: launcher_grace(),
@@ -552,13 +567,18 @@ impl Launcher {
     fn retire_tree(&self, reap: impl FnOnce()) -> Retire {
         let began = Instant::now();
         let slice = lock(&self.slice);
+        let separate_case = self.file_markers.is_some() && slice.is_some();
         let (mut retired, fault) = if let Some(slice) = slice.as_ref() {
             reap();
-            lock(&self.charges)
-                .if_exclusive(|| {
-                    retire::slice_reaping(slice, self.grace, || tree::no_children().map(|_| ()))
-                })
-                .unwrap_or_else(|| retire::slice(slice, self.grace))
+            if separate_case {
+                retire::slice(slice, self.grace)
+            } else {
+                lock(&self.charges)
+                    .if_exclusive(|| {
+                        retire::slice_reaping(slice, self.grace, || tree::no_children().map(|_| ()))
+                    })
+                    .unwrap_or_else(|| retire::slice(slice, self.grace))
+            }
         } else {
             let mut reap = Some(reap);
             let retirement = lock(&self.charges)
@@ -572,6 +592,11 @@ impl Launcher {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
         // A wrapper may leave a child outside its scope. The subreaper owns it even then.
+        if separate_case {
+            // A sibling can still own children. The coordinator proves global retirement
+            // after joining every case, before it returns any records.
+            return retired;
+        }
         if slice.is_some() && retired != Retire::Unknown {
             retired = lock(&self.charges)
                 .if_exclusive(|| {

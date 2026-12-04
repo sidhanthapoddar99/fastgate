@@ -6,7 +6,7 @@ use crate::frame::worker::TreeEvidence;
 use std::io::Read;
 
 pub(super) const SEPARATOR: u8 = 0;
-const MAX_TREE_BYTES: usize = 32 << 20;
+pub(crate) const MAX_TREE_BYTES: usize = 32 << 20;
 
 pub(super) fn append(stdout: &mut String, tree: &TreeEvidence) {
     let mut writer = Bounded::new(MAX_TREE_BYTES);

@@ -123,7 +123,13 @@ impl Pending {
                 width: report.width,
                 load_max: report.seen.load_max,
                 over_full: report.seen.over_full,
-                filter: report.filter.clone(),
+                filter: report.filter.clone().or_else(|| {
+                    report
+                        .targets
+                        .iter()
+                        .any(|target| target.cases.iter().any(|case| case.result.reused))
+                        .then(|| "per-file reuse".to_owned())
+                }),
             },
             targets: report
                 .targets
@@ -235,6 +241,9 @@ fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {
 
 /// One row per attempt of a case: each earlier one failed, the last has the case's own status.
 fn attempts(target: &str, c: &fastgate_run::verdict::Judged) -> Vec<CaseRow> {
+    if c.result.reused {
+        return Vec::new();
+    }
     let Some(case_key) = &c.case_key else {
         return Vec::new();
     };

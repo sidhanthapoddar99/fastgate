@@ -615,7 +615,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nRequired for that runner.",
+          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nSupply this or `per-file`.",
           "minItems": 1,
           "prefixItems": [
             {
@@ -624,9 +624,13 @@
             }
           ]
         },
+        "per-file": {
+          "description": "For `runner = \"command\"`: launch one command per tracked file matched by the globs.",
+          "$ref": "#/$defs/PerFileDef"
+        },
         "junit": {
           "type": "boolean",
-          "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. Without it the command is one case."
+          "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. A per-file command gets a fresh\nreport for each file. Without it, the exit status decides whether the launch passed."
         },
         "manifest": {
           "type": "string",
@@ -788,6 +792,12 @@
           "description": "What the target checks."
         }
       },
+      "not": {
+        "required": [
+          "command",
+          "per-file"
+        ]
+      },
       "description": "One check fastgate can run."
     },
     "TargetAudit": {
@@ -897,6 +907,42 @@
         }
       },
       "description": "An explicit cold budget for a generated directory."
+    },
+    "PerFileDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Project-relative globs. Each matching tracked file is one case.",
+          "minItems": 1
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Program and arguments with a separate `{file}` argument for the selected file.",
+          "minItems": 2,
+          "contains": {
+            "const": "{file}"
+          },
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "const": "{file}"
+              }
+            }
+          ]
+        }
+      },
+      "description": "The command template and its tracked file inventory."
     },
     "RunIgnored": {
       "oneOf": [

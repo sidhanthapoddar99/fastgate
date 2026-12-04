@@ -148,6 +148,7 @@ pub(super) fn deliver(
     let outcome = if plan.part.is_some() {
         outcome.job_evidence(crate::frame::worker::JobEvidence {
             artifacts: Vec::new(),
+            file_failures: Vec::new(),
             cache: None,
             cases: Vec::new(),
             filter_missed: false,

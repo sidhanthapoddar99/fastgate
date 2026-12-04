@@ -108,6 +108,7 @@ pub(in crate::commands::run) fn any(loaded: &Loaded, targets: &[String], trace: 
     targets
         .iter()
         .any(|target| match &loaded.config.runs[target].kind {
+            RunKind::PerFile(_) => super::tree::enabled(loaded),
             RunKind::Parts(parts) => parts
                 .iter()
                 .any(|part| check(loaded, target, Some(part), trace, &ambient).is_ok()),

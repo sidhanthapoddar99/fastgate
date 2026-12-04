@@ -119,7 +119,7 @@ fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
     match kind {
         RunKind::CargoTest(test) => Some(&test.build),
         RunKind::Nextest(test) => Some(&test.build),
-        RunKind::Command { .. } | RunKind::Go(_) | RunKind::Parts(_) => None,
+        RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Go(_) | RunKind::Parts(_) => None,
     }
 }
 

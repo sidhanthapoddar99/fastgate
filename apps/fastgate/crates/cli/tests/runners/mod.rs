@@ -7,4 +7,5 @@ mod junit;
 mod nextest;
 mod nextest_fork;
 mod nextest_order;
+mod per_file;
 mod runner_start;

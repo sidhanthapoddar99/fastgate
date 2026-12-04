@@ -7,6 +7,7 @@ use super::super::lookup::Source;
 use crate::commands::run::ordinary_cache;
 use fastgate_config::{Loaded, Run, RunKind};
 use fastgate_observe::QuestionLog;
+use fastgate_run::command::per_file;
 use fastgate_run::process::stable_temp::StableTemp;
 use fastgate_tree::{Facts, Recipe, Value, forbidden};
 use fastgate_walk::Roots;
@@ -21,6 +22,7 @@ pub(super) struct Prepared {
     pub recipe: Recipe,
     pub roots: Roots,
     pub(super) temp: PathBuf,
+    pub(super) scratch_key: String,
     /// Known regular executables to enrol before launch. The walk proves the rest.
     pub launches: Vec<PathBuf>,
     launch_facts: [u8; 32],
@@ -55,8 +57,6 @@ impl Prepared {
 }
 
 pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared, String> {
-    let work = source.work;
-    let loaded = work.loaded;
     let run = eligible(source, target)?;
     let RunKind::Command {
         argv,
@@ -66,17 +66,57 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
     else {
         return Err("the runner does not yet have a whole-target tree recipe".into());
     };
+    let recipe = identity(target, run, *junit, threads.map(|width| width.get()), None)?;
+    command(source, run, argv, *junit, target.to_owned(), recipe)
+}
+
+pub(super) fn prepare_file(
+    source: &Source<'_, '_>,
+    target: &str,
+    file: &str,
+) -> Result<Prepared, String> {
+    let run = eligible(source, target)?;
+    let RunKind::PerFile(settings) = &run.kind else {
+        return Err("the selected test does not use a per-file command".into());
+    };
+    let argv = per_file::argv(&source.work.loaded.root, file, settings)?;
+    let recipe = identity(
+        target,
+        run,
+        settings.junit,
+        settings.threads.map(|width| width.get()),
+        Some(file),
+    )?;
+    command(
+        source,
+        run,
+        &argv,
+        settings.junit,
+        per_file::scratch_key(target, file),
+        recipe,
+    )
+}
+
+fn command(
+    source: &Source<'_, '_>,
+    run: &Run,
+    argv: &[String],
+    junit: bool,
+    scratch_key: String,
+    mut recipe: Recipe,
+) -> Result<Prepared, String> {
+    let loaded = source.work.loaded;
     let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
     if forbidden(cwd) {
         return Err("the test command uses a private working directory".into());
     }
-    let mut environment = environment::effective(&source.ambient, &run.env, *junit);
-    let temp = StableTemp::path_for(source.home.root(), &loaded.root, target).map_err(error)?;
+    let mut environment = environment::effective(&source.ambient, &run.env, junit);
+    let temp =
+        StableTemp::path_for(source.home.root(), &loaded.root, &scratch_key).map_err(error)?;
     environment.remove(OsStr::new("FG_TEMP_CONTROL"));
     environment.insert("TMPDIR".into(), temp.as_os_str().to_owned());
     let roots = roots(loaded, &environment)?;
     let launcher = launch::Launch::new(&run.wrap, argv, cwd, &environment)?;
-    let mut recipe = identity(target, run, *junit, threads.map(|width| width.get()))?;
     recipe
         .set(
             "working-directory",
@@ -106,6 +146,7 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
         recipe,
         roots,
         temp,
+        scratch_key,
         launches: launcher.enrol,
         launch_facts,
         program: launcher.program,
@@ -143,7 +184,10 @@ fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, Str
                 .into(),
         );
     }
-    if !work.trace_undeclared && !ordinary_cache::declared(loaded, target) {
+    if !matches!(run.kind, RunKind::PerFile(_))
+        && !work.trace_undeclared
+        && !ordinary_cache::declared(loaded, target)
+    {
         return Err("the target has not opted into a recorded passing result".into());
     }
     if run.env.contains_key("TMPDIR") || run.env.contains_key("FG_TEMP_CONTROL") {
@@ -155,17 +199,24 @@ fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, Str
     Ok(run)
 }
 
-fn identity(target: &str, run: &Run, junit: bool, threads: Option<u32>) -> Result<Recipe, String> {
+fn identity(
+    target: &str,
+    run: &Run,
+    junit: bool,
+    threads: Option<u32>,
+    file: Option<&str>,
+) -> Result<Recipe, String> {
     let mut recipe = Recipe::new();
     for (field, value) in [
         ("rung", bytes("test")),
         ("target", bytes(target)),
         (
             "adapter",
-            bytes(if junit {
-                "whole JUnit command v1"
-            } else {
-                "whole command v1"
+            bytes(match (file, junit) {
+                (None, false) => "whole command v1",
+                (None, true) => "whole JUnit command v1",
+                (Some(_), false) => "per-file command v1",
+                (Some(_), true) => "per-file JUnit command v1",
             }),
         ),
         ("policy", bytes("closed target recorder")),
@@ -181,6 +232,9 @@ fn identity(target: &str, run: &Run, junit: bool, threads: Option<u32>) -> Resul
         ),
     ] {
         recipe.set(field, value).map_err(error)?;
+    }
+    if let Some(file) = file {
+        recipe.set("file", bytes(file)).map_err(error)?;
     }
     Ok(recipe)
 }

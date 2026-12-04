@@ -339,6 +339,7 @@ fn render(
             evidence: Some(crate::frame::worker::JobEvidence {
                 cache: None,
                 artifacts: Vec::new(),
+                file_failures: Vec::new(),
                 reason: cause,
                 filter_missed,
                 cases: Vec::new(),
@@ -654,6 +655,7 @@ mod tests {
                 evidence: Some(crate::frame::worker::JobEvidence {
                     cache: None,
                     artifacts: Vec::new(),
+                    file_failures: Vec::new(),
                     reason: None,
                     filter_missed: missed,
                     cases: Vec::new(),

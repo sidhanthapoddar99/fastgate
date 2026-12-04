@@ -338,7 +338,11 @@ impl Launcher {
         delegated: bool,
     ) -> fastgate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
-        let marker = self.log_path.with_extension(format!("guard{n}"));
+        let marker = self
+            .file_markers
+            .as_ref()
+            .unwrap_or(&self.log_path)
+            .with_extension(format!("guard{n}"));
         if let Some(mut args) = self.sampled_command(argv, &env, &marker, deadline)? {
             args.delegate(delegated)?;
             return Ok(args);
