@@ -6,7 +6,11 @@ fn postsubmit_runs_all_automatic_test_targets_on_the_landed_head() {
     if crate::common::guard_off() {
         return;
     }
-    let repo = Repo::configured();
+    let mut repo = Repo::new(
+        r#"test "$1" = gate
+printf 'fastgate-presubmit-verified %s %s\n' "$FG_LANDING_PRESUBMIT_BASE" "$(git rev-parse HEAD)" >&2"#,
+    );
+    repo.scratch = Some(tempfile::tempdir_in("/dev/shm").unwrap());
     fs::write(
         repo.main.join("fastgate.toml"),
         r#"[target.default-suite]
@@ -17,7 +21,11 @@ command = ["sh", "-ec", 'test "$(cat input)" != base']
 runner = "command"
 selection = "affected"
 owns = ["elsewhere/**"]
-command = ["sh", "-ec", 'test "$(cat input)" != red']
+command = ["sh", "affected.sh"]
+
+[target.affected-suite.presubmit]
+smoke = "affected.cases"
+full-paths = ["elsewhere/**"]
 
 [target.opt-in-suite]
 runner = "command"
@@ -32,7 +40,22 @@ command = ["false"]
 "#,
     )
     .unwrap();
-    git(&repo.main, &["add", "fastgate.toml"]);
+    fs::write(
+        repo.main.join("affected.sh"),
+        r#"set -eu
+if [ "${1:-}" = --presubmit-cases ]; then
+    printf '%s\n' '<testsuite><testcase classname="fixture" name="smoke" time="0.001"/></testsuite>' > "$FASTGATE_JUNIT"
+    exit
+fi
+test "$(cat input)" != red
+"#,
+    )
+    .unwrap();
+    fs::write(repo.main.join("affected.cases"), "fixture smoke\n").unwrap();
+    git(
+        &repo.main,
+        &["add", "fastgate.toml", "affected.sh", "affected.cases"],
+    );
     git(&repo.main, &["commit", "-qm", "configure test targets"]);
     let green = land_and_check(&repo, "green", "verified\n", 0);
     let red = land_and_check(&repo, "red", "red\n", 1);

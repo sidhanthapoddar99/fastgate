@@ -1,3 +1,5 @@
+mod command;
+
 use super::{TARGET, project};
 use crate::common::{self, LIGHT_JOBS, code, fixture, stdout};
 use serde_json::Value;

@@ -19,7 +19,7 @@ pub(super) fn handles(loaded: &Loaded, name: &str) -> bool {
     loaded.config.runs.get(name).is_some_and(|run| {
         matches!(
             &run.kind,
-            RunKind::Command { argv, junit: false, threads: None }
+            RunKind::Command { argv, junit: false, threads: None, .. }
                 if argv == &["bash", "scripts/test/parity.sh", "--gate-payload"]
         ) && run.wrap.is_empty()
             && run.env.is_empty()

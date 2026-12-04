@@ -5,9 +5,13 @@ mod smoke;
 
 use super::{fault, io_fault, preflight::git_command};
 use fastgate_config::keys::target::{PresubmitDef, PresubmitMode};
-use fastgate_config::{Find, LoadOptions, Loaded, PROJECT_FILE, RunKind, RustPresubmit};
+use fastgate_config::{
+    CommandPresubmit, Find, LoadOptions, Loaded, PROJECT_FILE, RunKind, RustPresubmit,
+    command_presubmit_paths,
+};
 use fastgate_diag::Result;
 use fastgate_git::Repo;
+use fastgate_select::{Outcome, Plan};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -138,7 +142,7 @@ pub(in crate::commands) fn apply_worker(
             "worker presubmit requires a linked worktree and an exact merge base",
         ));
     }
-    if !policies(loaded).is_empty() {
+    if !policies(loaded).is_empty() || !command_policies(loaded).is_empty() {
         return Err(fault(
             "worker presubmit cannot replace a landing's selection",
         ));
@@ -165,6 +169,21 @@ pub(in crate::commands) fn policies(loaded: &Loaded) -> BTreeMap<&str, &RustPres
         .runs
         .keys()
         .filter_map(|name| Some((name.as_str(), policy_for(loaded, name)?)))
+        .collect()
+}
+
+pub(in crate::commands) fn command_policies(loaded: &Loaded) -> BTreeMap<&str, &CommandPresubmit> {
+    loaded
+        .config
+        .runs
+        .iter()
+        .filter_map(|(name, run)| match &run.kind {
+            RunKind::Command {
+                presubmit: Some(policy),
+                ..
+            } => Some((name.as_str(), policy)),
+            _ => None,
+        })
         .collect()
 }
 
@@ -254,30 +273,59 @@ fn configure_run(loaded: &mut Loaded, changed: Vec<PathBuf>) -> Result<()> {
         .map_err(|faults| first_fault(faults, "cannot select presubmit targets"))?;
     let root = &loaded.root;
     for (name, spec) in specs {
-        let Some(RunKind::Nextest(settings)) =
-            loaded.config.runs.get_mut(&name).map(|run| &mut run.kind)
-        else {
-            return Err(fault(format!(
-                "presubmit requires the bundled Rust runner for `{name}`"
-            )));
-        };
         let (file, cases) = smoke::read(root, &spec.smoke)?;
         loaded
             .consulted_files
             .insert(file, fastgate_config::ConfigFile::Required);
-        settings.presubmit = Some(RustPresubmit {
-            project_root: root.clone(),
-            changed: changed.clone(),
-            mode: spec.mode,
-            smoke: cases,
-            heavy_binaries: spec.heavy_binaries,
-            selected: spec.mode == PresubmitMode::ChangedMembers
-                || plan
-                    .as_ref()
-                    .is_none_or(|plan| plan.reached.contains_key(&name)),
-        });
+        match loaded.config.runs.get_mut(&name).map(|run| &mut run.kind) {
+            Some(RunKind::Nextest(settings)) => {
+                let mode = spec
+                    .mode
+                    .ok_or_else(|| fault(format!("`{name}` needs a Rust presubmit mode")))?;
+                settings.presubmit = Some(RustPresubmit {
+                    project_root: root.clone(),
+                    changed: changed.clone(),
+                    mode,
+                    smoke: cases,
+                    heavy_binaries: spec.heavy_binaries.unwrap_or_default(),
+                    selected: mode == PresubmitMode::ChangedMembers
+                        || plan
+                            .as_ref()
+                            .is_none_or(|plan| plan.reached.contains_key(&name)),
+                });
+            }
+            Some(RunKind::Command { presubmit, .. }) => {
+                *presubmit = Some(command_policy(spec, plan.as_ref(), cases)?);
+            }
+            _ => return Err(fault(format!("`{name}` does not have a presubmit runner"))),
+        }
     }
     Ok(())
+}
+
+fn command_policy(
+    spec: PresubmitDef,
+    plan: Option<&Plan>,
+    cases: Vec<String>,
+) -> Result<CommandPresubmit> {
+    let paths = spec
+        .full_paths
+        .ok_or_else(|| fault("command presubmit needs full paths"))?;
+    let mut faults = Vec::new();
+    let globs = command_presubmit_paths(&paths, &mut faults)
+        .ok_or_else(|| first_fault(faults, "cannot match command presubmit paths"))?;
+    let full = plan.is_none_or(|plan| {
+        plan.outcome == Outcome::Unowned
+            || plan
+                .paths
+                .iter()
+                .any(|trace| globs.first_match(&trace.path).is_some())
+    });
+    Ok(if full {
+        CommandPresubmit::Full
+    } else {
+        CommandPresubmit::Smoke(cases)
+    })
 }
 
 fn changed_paths(root: &Path, base: &str) -> Result<Vec<PathBuf>> {

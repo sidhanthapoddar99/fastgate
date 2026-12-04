@@ -1,10 +1,12 @@
 import { resolve } from "node:path";
+import { fixtureEnv } from "./fixture-env";
 
 export const root = resolve(import.meta.dir, "../../..");
 
 export async function bash(body: string, args: string[] = []) {
   const process = Bun.spawn(["bash", "-eu", "-c", body, "fixture", ...args], {
     cwd: root,
+    env: fixtureEnv(),
     stdout: "pipe",
     stderr: "pipe",
   });

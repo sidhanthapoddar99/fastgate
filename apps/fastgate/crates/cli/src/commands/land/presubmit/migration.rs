@@ -43,10 +43,13 @@ pub(super) fn fastgate_migration_fallback(loaded: &Loaded) -> Result<Option<Pres
             key: format!("target.{TARGET}.presubmit.smoke"),
             ..Sourced::default_value(CASES.to_owned())
         },
-        mode: PresubmitMode::ChangedMembers,
-        heavy_binaries: ["fastgate::bin/fastgate", "fastgate::integration"]
-            .map(str::to_owned)
-            .into(),
+        mode: Some(PresubmitMode::ChangedMembers),
+        full_paths: None,
+        heavy_binaries: Some(
+            ["fastgate::bin/fastgate", "fastgate::integration"]
+                .map(str::to_owned)
+                .into(),
+        ),
     }))
 }
 

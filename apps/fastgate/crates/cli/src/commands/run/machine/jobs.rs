@@ -18,7 +18,7 @@ use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use crate::runview::record;
 use fastgate_cache::declared::SelectionMemo;
-use fastgate_config::{JobId, RunKind};
+use fastgate_config::{CommandPresubmit, JobId, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::jobs::invocation::Close;
@@ -64,6 +64,14 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
     let run = &work.loaded.config.runs[name];
     let case = match &run.kind {
         RunKind::Command { .. } if work.filter.is_some() => return None,
+        RunKind::Command {
+            presubmit: Some(CommandPresubmit::Smoke(cases)),
+            threads,
+            ..
+        } => {
+            let overrides = TOOL_WIDTH_ENV_NAMES.map(|key| run.env.get(key));
+            return digest(work, &("command-smoke-v1", name, cases, threads, overrides));
+        }
         RunKind::Command {
             threads: Some(width),
             junit,

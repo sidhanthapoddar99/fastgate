@@ -696,7 +696,7 @@
           "$ref": "#/$defs/RunIgnored"
         },
         "presubmit": {
-          "description": "Exact cases required whenever this native Rust target runs in presubmit.",
+          "description": "Case selection for this automatic Rust or command test target in presubmit.",
           "$ref": "#/$defs/PresubmitDef"
         },
         "target-dir": {
@@ -883,12 +883,61 @@
           "then": {
             "properties": {
               "runner": {
-                "const": "rust"
+                "enum": [
+                  "rust",
+                  "command"
+                ]
               },
               "rung": {
                 "const": "test"
+              },
+              "selection": {
+                "not": {
+                  "const": "opt-in"
+                }
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "runner": {
+                      "const": "rust"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "presubmit": {
+                      "required": [
+                        "mode"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "runner": {
+                      "const": "command"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "command"
+                  ],
+                  "properties": {
+                    "presubmit": {
+                      "required": [
+                        "full-paths"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
           }
         },
         {
@@ -1108,25 +1157,63 @@
       "properties": {
         "smoke": {
           "type": "string",
-          "description": "A project-relative file with one exact `binary-id case-name` per line.",
+          "description": "A project-relative file with one exact `binary-id case-name` or `classname case-name` per line.",
           "minLength": 1
         },
         "mode": {
+          "description": "For Rust: how to extend the smoke set.",
           "$ref": "#/$defs/PresubmitMode"
+        },
+        "full-paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a command: checkout-relative globs that select a full presubmit run."
         },
         "heavy-binaries": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Exact binary IDs whose changed members add only cases from changed test files."
+          "description": "For Rust: exact binary IDs whose changed members add only cases from changed test files."
         }
       },
       "required": [
-        "smoke",
-        "mode"
+        "smoke"
       ],
-      "description": "A checked-in smoke list and the other cases, if any, included in presubmit."
+      "description": "A checked-in smoke list and the other cases, if any, included in presubmit.",
+      "oneOf": [
+        {
+          "required": [
+            "mode"
+          ],
+          "not": {
+            "required": [
+              "full-paths"
+            ]
+          }
+        },
+        {
+          "required": [
+            "full-paths"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "heavy-binaries"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     },
     "PresubmitMode": {
       "oneOf": [

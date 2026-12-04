@@ -61,6 +61,7 @@ pub enum RunKind {
         argv: Vec<String>,
         junit: bool,
         threads: Option<NonZeroU32>,
+        presubmit: Option<CommandPresubmit>,
     },
     /// A command target with one case for each matching tracked file.
     PerFile(PerFile),
@@ -72,6 +73,14 @@ pub enum RunKind {
     Go(GoTest),
     /// An ordered selection of other targets, prepared and run one at a time.
     Parts(Vec<String>),
+}
+
+/// A command's invocation-specific case policy, supplied by the presubmit selector.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommandPresubmit {
+    Full,
+    Smoke(Vec<String>),
 }
 
 impl RunKind {
@@ -399,6 +408,7 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
         argv: argv.value.clone(),
         junit: def.junit.as_ref().is_some_and(|j| j.value),
         threads: def.threads.as_ref().map(|threads| threads.value),
+        presubmit: None,
     })
 }
 
@@ -639,16 +649,31 @@ pub(super) fn check_presubmit(
     let Some(presubmit) = &def.presubmit else {
         return;
     };
-    if def.runner != Runner::Rust
-        || def.rung != target::Rung::Test
-        || runner != RustRunner::FastGate
-        || def.doc.as_ref().is_some_and(|doc| doc.value)
-        || def.selection == target::Selection::OptIn
-    {
+    if def.rung != target::Rung::Test || def.selection == target::Selection::OptIn {
         faults.push(presubmit.diagnostic(
             &codes::config::BAD_VALUE,
-            "presubmit requires an automatic test target using the bundled Rust runner",
+            "presubmit requires an automatic test target",
         ));
+    }
+    let spec = &presubmit.value;
+    let problem = match def.runner {
+        Runner::Rust
+            if runner == RustRunner::FastGate && !def.doc.as_ref().is_some_and(|d| d.value) =>
+        {
+            (spec.mode.is_none() || spec.full_paths.is_some())
+                .then_some("Rust presubmit requires `mode` and accepts `heavy-binaries`")
+        }
+        Runner::Command if def.command.is_some() && def.per_file.is_none() => {
+            if let Some(paths) = &spec.full_paths {
+                command_presubmit_paths(paths, faults);
+            }
+            (spec.full_paths.is_none() || spec.mode.is_some() || spec.heavy_binaries.is_some())
+                .then_some("command presubmit requires `full-paths`")
+        }
+        _ => Some("presubmit requires the bundled Rust runner or a whole command"),
+    };
+    if let Some(problem) = problem {
+        faults.push(presubmit.diagnostic(&codes::config::BAD_VALUE, problem));
     }
     let smoke = &presubmit.value.smoke;
     if smoke.value.is_empty()
@@ -661,6 +686,21 @@ pub(super) fn check_presubmit(
             "a smoke list must be a file path relative to the project root",
         ));
     }
+}
+
+/// Compile command presubmit paths with the same path rules as target selection.
+pub fn command_presubmit_paths(
+    paths: &[Sourced<String>],
+    faults: &mut Vec<Diagnostic>,
+) -> Option<fastgate_select::matcher::PatternSet> {
+    let patterns = paths
+        .iter()
+        .map(|at| fastgate_select::Pattern {
+            glob: at.value.clone(),
+            source: super::resolve::location(at, faults),
+        })
+        .collect::<Vec<_>>();
+    fastgate_select::matcher::PatternSet::new(&patterns, "presubmit full paths", faults)
 }
 
 /// An error for each key set on a target whose runner does not read it.

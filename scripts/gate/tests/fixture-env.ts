@@ -7,6 +7,9 @@ export function fixtureEnv() {
     "CTL_MERGE", "GATE_LID", "FG_CTL_LEGACY", "FG_CTL_MODE_FD", "FG_CTL_QUEUE_SESSION", "FG_CTL_REQUEST_BUILD_JOBS",
     "FASTGATE_LEASE", "FASTGATE_LEASE_THREADS", "FASTGATE_LEASE_MEMORY", "FASTGATE_LEASE_SLOTS",
   ]) delete env[key];
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("FG_LANDING_")) delete env[key];
+  }
   return env;
 }
 import { cp } from "node:fs/promises";

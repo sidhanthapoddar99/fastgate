@@ -67,6 +67,22 @@ pub(crate) fn fixture() -> Sample {
     configure(Sample::new())
 }
 
+/// The fake tools can run in a linked worktree, where `.git` is a file.
+pub(crate) fn fixture_for_linked_worktree() -> Sample {
+    let sample = fixture();
+    let root = sample.dir.path();
+    for (file, from, to) in [
+        ("app/ruff", "../.git/ruff.calls", "/dev/null"),
+        ("app/tsc", "\"$controls/tsc.$2\"", "/dev/null"),
+        ("app/tsc", "\"$top/.git/tsc.checks\"", "/dev/null"),
+    ] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        assert!(text.contains(from), "{file} logs to {from}");
+        fs::write(root.join(file), text.replace(from, to)).unwrap();
+    }
+    sample
+}
+
 fn configure(sample: Sample) -> Sample {
     let root = sample.dir.path();
     fs::create_dir(root.join("app")).unwrap();
