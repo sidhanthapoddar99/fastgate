@@ -12,7 +12,7 @@ const TEST: &str = "recording::cargo_scripts::cargo_reports_a_skipped_script_wit
 const MANIFEST: &str =
     "[package]\nname = \"script_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 const LOCK: &str = "version = 4\n\n[[package]]\nname = \"script_fixture\"\nversion = \"0.1.0\"\n";
-const PIN: &str = include_str!("../../../../rust-toolchain.toml");
+const PIN: &str = include_str!("../../../../../../rust-toolchain.toml");
 const BUILD: &str = r#"
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
