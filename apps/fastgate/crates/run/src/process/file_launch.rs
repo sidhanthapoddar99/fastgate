@@ -87,6 +87,77 @@ impl Launcher {
         Ok((launcher, marker))
     }
 
+    /// Verify the enclosing allocation once, before its native case pool starts.
+    pub(crate) fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
+        if self.writes.is_some() {
+            return Err(Diagnostic::error(
+                &code::CANNOT_START,
+                "native cases cannot inherit a sealed producer",
+            )
+            .into());
+        }
+        use owned::WorkPhase;
+        if let Some(check) = &self.work_check {
+            check(WorkPhase::Preflight, Some(deadline), &mut || Ok(()))?;
+            check(WorkPhase::Handoff, Some(deadline), &mut || Ok(()))?;
+        }
+        if let Some(path) = &self.lease_slice {
+            let own = std::fs::read_to_string("/proc/self/cgroup")
+                .map_err(|e| Diagnostic::error(&code::CANNOT_START, e.to_string()))?;
+            if !own.lines().any(|line| {
+                line.strip_prefix("0::/")
+                    .is_some_and(|part| Path::new("/sys/fs/cgroup").join(part).starts_with(path))
+            }) {
+                return Err(crate::guard::unavailable(
+                    "case workers are outside their queue allocation",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn native_case(
+        &self,
+        cwd: &Path,
+        folder: &Folder,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: std::time::Duration,
+        bytes: usize,
+    ) -> fastgate_diag::Result<fastgate_process::process::native_case::Finished> {
+        use fastgate_process::process::{capture::CASE_LEASE_ENV, native_case};
+        let args: Vec<_> = self.wrap.iter().chain(argv).cloned().collect();
+        let mut env = self.child_env(extra_env);
+        env.retain(|(key, _)| key != scope::SLICE_ENV);
+        if let Some(slice) = std::env::var_os(scope::SLICE_ENV).and_then(|s| s.into_string().ok()) {
+            env.push((scope::SLICE_ENV.to_owned(), slice));
+        }
+        if let Some(lease) = self.env.get(fastgate_queue::LEASE_ENV) {
+            env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
+        }
+        let work = || {
+            native_case::run(native_case::Request {
+                argv: &args,
+                environment: &env,
+                cwd,
+                evidence: folder.path(),
+                cap,
+                grace: self.grace,
+                max_output: bytes,
+            })
+        };
+        tree::with_parallel_children(work)
+            .and_then(|result| result.map_err(|e| e.to_string()))
+            .map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
+    }
+
+    pub(crate) fn native_case_folder(&self, folder: &Folder) -> fastgate_diag::Result<Folder> {
+        let index = self.starts.fetch_add(1, Ordering::Relaxed);
+        folder
+            .claim_child(&format!("rust-{index}"))
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
+    }
+
     pub(crate) fn configured_environment(&self, key: &str) -> Option<&str> {
         self.env.get(key).map(String::as_str)
     }

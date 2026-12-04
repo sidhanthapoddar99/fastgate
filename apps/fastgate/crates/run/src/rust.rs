@@ -112,7 +112,7 @@ impl RustRunner<'_> {
             cargo::Build::Ready(binaries) => binaries,
             cargo::Build::Failed(why) => return Ok(unbuilt(why)),
         };
-        let case_width = pool::width(ctx, width);
+        let case_width = width;
         for binary in &mut binaries {
             binary.env.extend(
                 ["NEXTEST_TEST_THREADS", "RUST_TEST_THREADS"]

@@ -236,7 +236,7 @@ fn native_runner_cases_share_the_target_scope_and_keep_its_lease() {
         r#"
         #[test]
         fn a() {
-            std::fs::copy("/proc/self/cgroup", "case-a").unwrap();
+            snap("case-a");
             let gate = std::env::var_os("FIXTURE_GATE").unwrap();
             let out = std::process::Command::new(gate).args(["run", "inner", "--json"])
                 .output().unwrap();
@@ -245,7 +245,13 @@ fn native_runner_cases_share_the_target_scope_and_keep_its_lease() {
                 std::env::var("FASTGATE_LEASE").unwrap());
         }
         #[test]
-        fn b() { std::fs::copy("/proc/self/cgroup", "case-b").unwrap(); }
+        fn b() { snap("case-b"); }
+        fn snap(case: &str) {
+            std::fs::copy("/proc/self/cgroup", case).unwrap();
+            let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+            let (_, fields) = stat.rsplit_once(')').unwrap();
+            std::fs::write(format!("{case}.group"), fields.split_whitespace().nth(2).unwrap()).unwrap();
+        }
         "#,
     );
     let config = sample.dir.path().join("fastgate.toml");
@@ -267,16 +273,9 @@ command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
     };
     let a = membership("case-a");
     let b = membership("case-b");
-    assert_ne!(a, b);
-    let target = a
-        .ancestors()
-        .find(|path| b.starts_with(path))
-        .expect("both cases are under the same target");
-    assert_eq!(
-        target.extension().and_then(|ext| ext.to_str()),
-        Some("slice")
-    );
-    assert_ne!(a.parent(), b.parent(), "the cases have separate slices");
+    assert_eq!(a, b, "both groups inherit the target allocation");
+    let group = |name| fs::read_to_string(sample.dir.path().join(name)).unwrap();
+    assert_ne!(group("case-a.group"), group("case-b.group"));
 }
 
 #[test]

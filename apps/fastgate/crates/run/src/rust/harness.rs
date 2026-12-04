@@ -172,40 +172,22 @@ impl Completed {
 
 impl Case<'_> {
     pub fn run(&self, ctx: &RunCtx<'_>, deadline: Instant, case_wrap: &[String]) -> Completed {
-        match self.prepare(ctx, deadline) {
-            Ok((launcher, folder, cap)) => {
-                match self.execute(ctx, &launcher, &folder, cap, case_wrap) {
-                    Ok(done) => done,
-                    Err(why) => Completed::fault(*why),
-                }
-            }
-            Err(why) => Completed::fault(*why),
-        }
-    }
-
-    fn prepare(
-        &self,
-        ctx: &RunCtx<'_>,
-        deadline: Instant,
-    ) -> fastgate_diag::Result<(Launcher, Folder, Duration)> {
-        let (launcher, folder) = ctx
-            .launcher
-            .for_case(&self.binary.cwd, ctx.folder, deadline)?;
-        let cap = ctx
-            .case_cap()
-            .expect("case caps are bounded")
-            .min(remaining(ctx, deadline)?);
-        Ok((launcher, folder, cap))
+        self.execute(ctx, deadline, case_wrap)
+            .unwrap_or_else(|why| Completed::fault(*why))
     }
 
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        launcher: &Launcher,
-        folder: &Folder,
-        cap: Duration,
+        deadline: Instant,
         case_wrap: &[String],
     ) -> fastgate_diag::Result<Completed> {
+        let launcher = ctx.launcher;
+        let folder = launcher.native_case_folder(ctx.folder)?;
+        let cap = ctx
+            .case_cap()
+            .expect("case caps are bounded")
+            .min(remaining(ctx, deadline)?);
         // Stable libtest's deprecated logfile keeps the case verdict apart from stdout
         // inherited by subprocesses. The already-private case folder starts with an empty file.
         let outcome_path = path_text(ctx, &folder.path().join(OUTCOME_FILE))?;
@@ -232,38 +214,36 @@ impl Case<'_> {
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
-        let output = launcher.run_bounded(&args, &environment, cap, CASE_CAPTURE);
-        let finished = launcher.finish();
-        let mut faults = finished.faults;
-        if finished.retire == Retire::Unknown {
-            faults.push(Diagnostic::error(
-                &code::INTERRUPTED,
-                format!("test {} did not prove that its process tree ended", self.id),
-            ));
-        }
-        let row = if finished.retire == Retire::Unknown {
-            if let Err(why) = output {
-                faults.push(*why);
-            }
-            None
-        } else {
-            let row = output
-                .and_then(|output| {
-                    self.parse(ctx, folder, output, finished.retire == Retire::Killed)
-                })
-                .map_err(|why| faults.push(*why))
-                .ok();
-            if let Err(why) = folder.remove(OUTCOME_FILE) {
-                faults.push(*incomplete(ctx, why));
-            }
-            row
+        let output = launcher.native_case(
+            &self.binary.cwd,
+            &folder,
+            &args,
+            &environment,
+            cap,
+            CASE_CAPTURE,
+        )?;
+        let forced = output.leaked || output.survivors;
+        let captures = Captured {
+            end: crate::process::Ended {
+                exit: output.exit,
+                signal: None,
+                killed: output.timed_out,
+                wall: output.wall,
+            },
+            stdout: output.stdout,
+            stderr: output.stderr,
         };
-        if let Some(row) = &row
-            && row.reported != Reported::Passed
-        {
+        let row = self.parse(ctx, &folder, captures, forced)?;
+        folder
+            .remove(OUTCOME_FILE)
+            .map_err(|why| incomplete(ctx, why))?;
+        if row.reported != Reported::Passed {
             launcher.note(&row.log_block());
         }
-        Ok(Completed { row, faults })
+        Ok(Completed {
+            row: Some(row),
+            faults: Vec::new(),
+        })
     }
 
     fn parse(

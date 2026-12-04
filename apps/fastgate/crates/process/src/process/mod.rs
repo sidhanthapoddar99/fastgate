@@ -4,6 +4,7 @@ pub mod capture;
 pub mod drain;
 pub mod guard;
 pub mod manager;
+pub mod native_case;
 pub mod owned;
 pub mod reaper;
 pub mod retire;

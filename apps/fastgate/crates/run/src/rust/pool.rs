@@ -18,12 +18,6 @@ pub(super) struct Run {
     pub first_failure: Option<CaseId>,
 }
 
-pub(super) fn width(ctx: &RunCtx<'_>, requested: u32) -> u32 {
-    // Without separate cgroups, the subreaper owns the whole process tree. It can kill
-    // a timed-out case safely only when no peer case is running there.
-    if ctx.launcher.scoped() { requested } else { 1 }
-}
-
 pub(super) fn execute(
     ctx: &RunCtx<'_>,
     mut jobs: Vec<&Case<'_>>,
@@ -37,6 +31,11 @@ pub(super) fn execute(
     if jobs.is_empty() {
         return run;
     }
+    if let Err(why) = ctx.launcher.authorize_native_cases(deadline) {
+        run.faults.push(*why);
+        return run;
+    }
+    let started = Instant::now();
     order(&mut jobs, ctx.case_order, |case| &case.id);
     let width = (requested_width as usize).min(jobs.len());
     let jobs = Mutex::new(Jobs {
@@ -107,6 +106,11 @@ pub(super) fn execute(
             }
         }
     });
+    ctx.launcher.note(&format!(
+        "native pool: {} cases with {width} workers in {:.6}s",
+        run.rows.len(),
+        started.elapsed().as_secs_f64(),
+    ));
     let (retired, why) = finish_case_group();
     if retired != Retire::Clean {
         run.faults.push(Diagnostic::error(
