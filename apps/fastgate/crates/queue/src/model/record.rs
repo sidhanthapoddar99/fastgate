@@ -205,6 +205,13 @@ impl TempLimits {
         scratch: 256 << 20,
     };
 
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            tmpdir: self.tmpdir.max(other.tmpdir),
+            scratch: self.scratch.max(other.scratch),
+        }
+    }
+
     /// Explicit and older requests without learned temporary limits.
     pub fn for_memory(memory: u64) -> Self {
         Self {

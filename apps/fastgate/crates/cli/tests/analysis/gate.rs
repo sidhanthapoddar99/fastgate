@@ -17,6 +17,7 @@ mod reuse;
 mod review;
 mod shared_store;
 mod suite_budget;
+mod tmpfs_fit;
 
 const CONFIG: &str = r#"
 [[gate-coverage-exempt]]

@@ -123,8 +123,7 @@ impl Sizing {
         };
         let declared = req.ask.memory;
         if let Some(estimate) = estimate {
-            req.ask.memory = estimate.bounded_memory(declared);
-            req.expected_ms = Some(estimate.wall_ms);
+            estimate.apply(req, 0);
         }
         Ok(Self {
             history,

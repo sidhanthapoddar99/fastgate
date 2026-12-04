@@ -171,12 +171,12 @@ impl TempUsage {
         for note in &self.unmeasured {
             let _ = write!(
                 text,
-                "\n{} unmeasured at {:?}: could not read {:?}, charged {} by {}",
+                "\n{} unmeasured at {:?}: could not read {:?}. Existing {} bounds the charge at {}",
                 note.kind.name(),
                 note.root,
                 note.first_unreadable_path,
-                bytes(note.charged_bytes),
                 note.charge_source.name(),
+                bytes(note.charged_bytes),
             );
         }
         text

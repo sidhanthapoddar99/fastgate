@@ -8,6 +8,7 @@
 //! version adds survive a rewrite by this one. A file that cannot be read, or is in another format,
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
+use crate::Request;
 use crate::bounded_io::MAX_BYTES;
 use crate::launch::{Ended, Finished, TempUsage};
 use crate::model::{Class, FORMAT, TempLimits};
@@ -57,6 +58,9 @@ struct Peaks {
     /// A ceiling-funded sample establishes a floor that warm runs cannot erase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rebuild_peak: Option<NonZeroU64>,
+    /// The largest complete measurements of the two temporary roots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temp_peak: Option<TempLimits>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
     #[serde(flatten)]
@@ -65,6 +69,15 @@ struct Peaks {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
+}
+
+impl Peaks {
+    fn temp_peak(&self) -> Option<TempLimits> {
+        self.temp_peak
+            .into_iter()
+            .chain(self.runs.iter().filter_map(|sample| sample.temp_peaks))
+            .reduce(TempLimits::max)
+    }
 }
 
 /// Observation awaiting verification of the worker's complete result.
@@ -123,6 +136,20 @@ impl WorkloadHistory {
         let mut projection = estimate(&samples)?;
         if let Some(peak) = self.peaks.rebuild_peak {
             projection.memory = projection.memory.max(round_mib(with_headroom(peak.get())));
+        }
+        let temp = self.peaks.temp_peak();
+        if let Some(peak) = temp {
+            // The independent file sample can see a burst between cgroup polls.
+            let memory_floor = with_headroom(peak.tmpdir.max(peak.scratch));
+            projection.memory = projection.memory.max(round_mib(memory_floor));
+        }
+        if self
+            .peaks
+            .runs
+            .iter()
+            .all(|sample| sample.temp_peaks.is_some())
+        {
+            projection.temp = temp;
         }
         Some(projection)
     }
@@ -194,6 +221,7 @@ impl WorkloadHistory {
                     &std::io::Error::other("history revision exhausted"),
                 )
             })?;
+            peaks.temp_peak = peaks.temp_peak();
             peaks.runs.clear();
             peaks.output = None;
             Ok(())
@@ -244,12 +272,39 @@ pub struct Estimate {
     pub wall_ms: u64,
     /// How many runs it is drawn from.
     pub runs: usize,
+    #[serde(skip)]
+    temp: Option<TempLimits>,
 }
 
 impl Estimate {
     /// Apply headroom without exceeding the declared cap or dropping below the small-job floor.
     pub fn bounded_memory(self, declared: u64) -> u64 {
         self.memory.max(256 << 20).min(declared)
+    }
+
+    /// Apply the same measured forecast to RAM and both temporary areas.
+    pub fn apply(self, request: &mut Request, minimum_memory: u64) {
+        let ceiling = request.ask.memory;
+        let memory = self
+            .bounded_memory(ceiling)
+            .max(minimum_memory.min(ceiling));
+        let cold = TempLimits::for_memory(ceiling);
+        let temp = self.temp.map_or(cold, |peaks| {
+            let learned = TempLimits {
+                tmpdir: round_mib(with_headroom(peaks.tmpdir)),
+                scratch: round_mib(with_headroom(peaks.scratch)),
+            }
+            .max(TempLimits::for_memory(memory));
+            TempLimits {
+                tmpdir: learned.tmpdir.min(cold.tmpdir),
+                scratch: learned.scratch.min(cold.scratch),
+            }
+        });
+        // The memory sample already counts charged tmpfs pages. The whole job
+        // still has one memory reservation for both temporary roots.
+        request.ask.memory = memory;
+        request.ask.temp.get_or_insert(temp);
+        request.expected_ms = Some(self.wall_ms);
     }
 }
 
@@ -352,6 +407,11 @@ fn push_sample(peaks: &mut Peaks, sample: Sample) {
             .rebuild_peak
             .max(NonZeroU64::new(sample.measured.peak));
     }
+    peaks.temp_peak = peaks
+        .temp_peak()
+        .into_iter()
+        .chain(sample.temp_peaks)
+        .reduce(TempLimits::max);
     peaks.runs.push(sample);
     let excess = peaks.runs.len().saturating_sub(KEEP);
     peaks.runs.drain(..excess);
@@ -452,6 +512,7 @@ pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
         memory,
         wall_ms: walls[walls.len() / 2],
         runs: runs.len(),
+        temp: None,
     })
 }
 
@@ -534,6 +595,46 @@ mod tests {
         assert!(history.peaks.runs[0].temp_peaks.is_none());
         let estimate = store.estimate("p", "part", Class::Suite).unwrap().unwrap();
         assert_eq!(estimate.memory, 80 << 20);
+        assert_eq!(estimate.temp, None);
+    }
+
+    #[test]
+    fn a_complete_temporary_peak_survives_warm_samples_and_invalidation() {
+        let peak = TempLimits {
+            tmpdir: 384 << 20,
+            scratch: 2 << 20,
+        };
+        let warm = TempLimits {
+            tmpdir: 2 << 20,
+            scratch: 1 << 20,
+        };
+        let sample = |temp| Sample {
+            measured: m(120 << 20, 100),
+            temp_peaks: Some(temp),
+            rest: Map::new(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let history = || store.workload_history("p", "part", Class::Suite).unwrap();
+        // Older history files have per-run peaks without the retained field.
+        update_peaks(&history().path, |peaks| {
+            peaks.runs.push(sample(peak));
+            Ok(true)
+        })
+        .unwrap();
+        for _ in 0..KEEP {
+            history()
+                .record_pass(MeasuredRun(sample(warm)), None)
+                .unwrap();
+        }
+        let estimate = history().estimate().unwrap();
+        assert_eq!(estimate.temp, Some(peak));
+        assert_eq!(estimate.bounded_memory(1 << 30), 480 << 20);
+        history().invalidate().unwrap();
+        history()
+            .record_pass(MeasuredRun(sample(warm)), None)
+            .unwrap();
+        assert_eq!(history().estimate().unwrap().temp, Some(peak));
     }
 
     #[test]
