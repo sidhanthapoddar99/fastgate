@@ -30,6 +30,31 @@ command = ["bash", "scripts/test/gate-queue.sh", "--gate-payload"]
 threads = 1
 budget = "2m"
 
+[target.gate-queue.presubmit]
+smoke = "scripts/gate/tests/presubmit-smoke.cases"
+full-paths = [
+    "ctl",
+    "scripts/**",
+    ".cargo/**",
+    ".mise.toml",
+    ".env.template",
+    ".gitignore",
+    "data/.gitignore",
+    "logs/.gitignore",
+    "fastgate.toml",
+    "vendor/**",
+    "rust-toolchain.toml",
+    "apps/fastgate/.cargo/**",
+    "apps/fastgate/Cargo.toml",
+    "apps/fastgate/Cargo.lock",
+    "apps/fastgate/rust-toolchain.toml",
+    "apps/fastgate/crates/*/Cargo.toml",
+    "apps/fastgate/crates/cli/src/commands/{gate,land,queue}.rs",
+    "apps/fastgate/crates/cli/src/commands/{gate,land,queue}/**",
+    "apps/fastgate/crates/cli/src/commands/run/{gate,postsubmit}.rs",
+    "apps/fastgate/schemas/commands/{gate,land,land-status,queue*,run}.json",
+]
+
 [target.workspace-format]
 runner = "rustfmt"
 path-independent = true
