@@ -52,7 +52,7 @@ pub(super) fn with_setup<T>(
     let profile = config
         .profile(args::PROFILE)
         .map_err(|why| why.to_string())?;
-    let filter = test_filter(request, &parse, &profile.known_groups())?;
+    let filter = test_filter(request, &parse, &profile.known_groups(), &graph)?;
     let profile = profile.apply_build_platforms(&platforms);
     let launch = TestExecuteContext {
         run_id,
@@ -210,9 +210,18 @@ fn test_filter(
     request: &wire::Request,
     parse: &ParseContext<'_>,
     groups: &KnownGroups,
+    graph: &PackageGraph,
 ) -> Result<TestFilter, String> {
     use nextest_runner::test_filter::RunIgnored as Vendored;
-    let pattern = args::expression(request.config_filter.as_deref(), None);
+    let selected = request
+        .presubmit
+        .as_ref()
+        .map(|policy| super::presubmit::expression(graph, policy))
+        .transpose()?;
+    let pattern = args::expression(
+        selected.as_deref().or(request.config_filter.as_deref()),
+        None,
+    );
     let expression = Filterset::parse(pattern, parse, FiltersetKind::Test, groups)
         .map_err(|why| format!("invalid nextest filterset: {why:?}"))?;
     let ignored = match request.run_ignored {

@@ -54,6 +54,19 @@ impl Lane {
         }
     }
 
+    /// Queued presubmit has a suite-sized grant. A prepared gate uses the idle lane.
+    pub(super) fn scheduled_class(self, landing: bool) -> Class {
+        if landing && std::env::var_os("FG_LANDING_QUEUE").is_some_and(|mode| mode == "landing") {
+            if landing_idle(landing) {
+                Class::Speculative
+            } else {
+                Class::Suite
+            }
+        } else {
+            self.class()
+        }
+    }
+
     pub(super) fn target(self) -> &'static str {
         match self {
             Self::Edit => "gate-edit",
@@ -85,6 +98,10 @@ impl Lane {
         }
         Err(supervisor::fault("the gate worker has no valid lane"))
     }
+}
+
+fn landing_idle(landing: bool) -> bool {
+    landing && std::env::var_os("FG_LANDING_IDLE").is_some_and(|mode| mode == "1")
 }
 
 pub const SPEC: Spec = Spec {
@@ -224,6 +241,7 @@ fn toggle(name: &'static str, help: &'static str) -> Arg {
 }
 
 fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
+    let presubmit = super::land::presubmit::gate_base(args)?;
     let mode = plan::Mode::from(args);
     let mut report = Report::new(&mode);
     let worker = ctx.run_worker.is_some();
@@ -243,6 +261,13 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
             Ok(warnings) => report.worker(warnings),
             Err(fault) => report.refused(fault).worker(Vec::new()),
         };
+    }
+    if result.is_ok()
+        && report.exit() == 0
+        && report.rungs[2].status == report::Status::Passed
+        && let (Some(base), Some(root)) = (presubmit, report.root.as_deref())
+    {
+        super::land::presubmit::attest(&base, root)?;
     }
     Ok(match result {
         Ok(warnings) => report.publish(ctx.json, warnings),

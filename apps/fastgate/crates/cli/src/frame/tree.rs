@@ -39,7 +39,7 @@ pub fn tree() -> Command {
     let mut root = Command::new("fastgate")
         // Enable Clap's version flag. The frame renders the product version on demand.
         .version("")
-        .about("Selects, builds, tests, lints and caches for every major language.")
+        .long_about("Selects, builds, tests, lints and caches for every major language.")
         .disable_help_subcommand(true)
         .help_template(ROOT_TEMPLATE)
         .arg(json_arg())

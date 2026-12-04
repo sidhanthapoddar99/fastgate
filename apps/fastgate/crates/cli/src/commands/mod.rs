@@ -22,6 +22,7 @@ pub mod help;
 pub mod home;
 pub mod init;
 pub(crate) mod insights;
+pub mod land;
 pub mod last;
 pub mod lint;
 pub mod lint_tests;
@@ -67,5 +68,6 @@ pub const ALL: &[&Spec] = &[
     &db::SPEC,
     &wrap_db::SPEC,
     &queue::SPEC,
+    &land::SPEC,
     &pregate::SPEC,
 ];

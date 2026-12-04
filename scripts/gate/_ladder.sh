@@ -85,6 +85,7 @@ gate_rung_section() {
 
 gate_rung_result() {
   local rung=$1 rc=$2 took=$3 label=""
+  [[ ${FG_LANDING_TIMINGS:-} != 1 ]] || say "fastgate-rung-ms $rung $(( took * 1000 ))"
   case $rc in
     0)
       ok "gate $rung green — ${took}s"

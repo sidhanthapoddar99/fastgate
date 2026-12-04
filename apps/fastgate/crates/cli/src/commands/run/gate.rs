@@ -28,7 +28,10 @@ pub(in crate::commands) fn gate_request(
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
     let Admission { lane, cap, landing } = admission;
-    request.class = lane.class();
+    request.class = lane.scheduled_class(landing);
+    if request.class == fastgate_queue::Class::Speculative {
+        queue.prepare_speculative()?;
+    }
     request.target = lane.target().into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
     if lane != Lane::Edit {
@@ -37,14 +40,37 @@ pub(in crate::commands) fn gate_request(
         request.ask.memory = request.ask.memory.min(memory);
     }
     if landing {
-        request.priority = Priority::Landing;
-        let (available, _) = queue.stable_capacity(&request)?;
-        let ask = &mut request.ask;
-        ask.threads_max = ask.threads_max.min(available).max(ask.threads_min);
-        ask.threads_min = ask.threads_min.max(LANDING_THREADS.min(ask.threads_max));
+        landing_width(queue, &mut request)?;
     }
     warnings.extend(queue.fit_default_memory(&mut request)?);
     Ok(request)
+}
+
+fn landing_width(queue: &Queue, request: &mut Request) -> Result<(), Failure> {
+    if request.class != fastgate_queue::Class::Speculative {
+        request.priority = Priority::Landing;
+    }
+    let (threads, _) = queue.stable_capacity(request)?;
+    if std::env::var_os("FG_LANDING_QUEUE").is_some_and(|mode| mode == "landing") {
+        if threads < LANDING_THREADS {
+            return Err(crate::commands::land::fault(format!(
+                "a landing needs at least {LANDING_THREADS} threads (the profile offers {threads})"
+            ))
+            .into());
+        }
+        request.ask.threads_max = threads;
+    } else {
+        request.ask.threads_max = request
+            .ask
+            .threads_max
+            .min(threads)
+            .max(request.ask.threads_min);
+    }
+    request.ask.threads_min = request
+        .ask
+        .threads_min
+        .max(LANDING_THREADS.min(request.ask.threads_max));
+    Ok(())
 }
 
 fn size_suite(

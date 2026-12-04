@@ -181,7 +181,12 @@ impl Inputs {
         {
             return runview::named(loaded, names);
         }
-        let mut names = self.automatic_test_names().cloned().peekable();
+        let parity = super::super::land::presubmit::requires_parity(loaded)?;
+        let mut names = self
+            .automatic_test_names()
+            .filter(|name| parity || name.as_str() != "parity")
+            .cloned()
+            .peekable();
         if names.peek().is_none() {
             return Err(super::supervisor::fault(
                 "the config declares no default or affected test target",
@@ -257,6 +262,7 @@ impl Inputs {
         let bytes = serde_json::to_vec(&(
             &self.loaded.root,
             &self.loaded.project,
+            super::super::land::presubmit::policy(&self.loaded),
             head,
             index,
             self.base(),

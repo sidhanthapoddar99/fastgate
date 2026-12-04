@@ -15,6 +15,13 @@ fg_queue_diagnostics() {
   fi
 }
 
+fg_queue_postsubmit_preempted() {
+  local directory=${FG_LANDING_POSTSUBMIT_DIR:-}
+  [[ ${FG_LANDING_POSTSUBMIT:-} == 1 && $directory == /* ]] || return 0
+  fg_queue_private_dir "$directory" || return 0
+  (set -o noclobber; umask 077; printf 'cancelled\n' > "$directory/queue-preempted") || true
+}
+
 # After the exact pin exits, or under the exclusive mode lock during recovery,
 # check the ledger and manager for any work still registered for this ID.
 # Returns 1 for an unreadable request, 2 for an unreadable or damaged queue,
@@ -74,6 +81,9 @@ fg_queue_never_launched() {
     exit 3
   fi
   printf '%s\n' "$rc" > "$session/never-launched"
+  if jq -e 'any(.diagnostics[]?; .code == "FG8005")' "$receipt" >/dev/null 2>&1; then
+    fg_queue_postsubmit_preempted
+  fi
   fg_queue_archive "$session"
   say "· gate queue: run $id never launched its payload" >&2
   (( rc == 130 )) && exit 130
@@ -142,7 +152,8 @@ fg_queue_receipt() {
         fg_queue_unavailable "run $id supplied contradictory start evidence"
       printf '%s\n' "$rc" > "$session/never-launched" ;;
     cancelled)
-      (( rc == 130 || rc == 3 )) || fg_queue_unavailable "run $id supplied contradictory cancellation evidence" ;;
+      (( rc == 130 || rc == 3 )) || fg_queue_unavailable "run $id supplied contradictory cancellation evidence"
+      if jq -e '.exec.class == "speculative"' "$receipt" >/dev/null; then fg_queue_postsubmit_preempted; fi ;;
     retired)
       fg_queue_retired_receipt "$receipt" "$rc" ||
         fg_queue_unavailable "run $id supplied contradictory retirement evidence" ;;

@@ -81,8 +81,13 @@ pub(super) fn verify(
     }
     if let Some(contracts) = args.get_many::<TestContract>("require-test-target") {
         let full = landing || mode.test_only() || matches!(mode, Mode::All);
+        let parity = crate::commands::land::presubmit::requires_parity(&selection.inputs.loaded)?;
         for contract in contracts {
-            verify_test(selection, contract, full)?;
+            verify_test(
+                selection,
+                contract,
+                full && (parity || contract.name != "parity"),
+            )?;
         }
     }
     Ok(())

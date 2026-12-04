@@ -74,6 +74,9 @@ pub fn main() -> std::process::ExitCode {
         let code = fastgate_queue::launch::launcher(&args[2..]);
         return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    if let Some(exit) = crate::commands::land::dispatch(&args[1..]) {
+        return exit;
+    }
     use crate::commands::run::ordinary_cache::ctl;
     if args.get(1).is_some_and(|arg| arg == ctl::NAME) {
         return std::process::ExitCode::from(ctl::run(&args[2..]));

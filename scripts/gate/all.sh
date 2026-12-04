@@ -258,6 +258,10 @@ if [[ $GROUP == all && -z ${TEST_BUILD_JOBS:-} && -f $CTL_ROOT/fastgate.toml ]];
   fi
   (( native_rc == 125 )) || exit "$native_rc"
 fi
+if [[ -n ${FG_LANDING_PRESUBMIT_BASE:-} ]]; then
+  err "queued presubmit requires a compatible active native gate and its profile"
+  exit 3
+fi
 fg_gate_native_fallback
 [[ ${GATE_REUSE:-1} != 0 ]] || RERUN=1
 

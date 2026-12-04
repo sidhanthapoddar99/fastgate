@@ -97,6 +97,8 @@ pub(super) struct Request {
     pub capacity: Option<crate::nextest::capacity::Plan>,
     pub case_recording: Option<RecordCases>,
     pub config_filter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presubmit: Option<fastgate_config::RustPresubmit>,
     pub filter: Option<Filter>,
     pub subset: Option<CaseSubset>,
     pub run_ignored: RunIgnored,

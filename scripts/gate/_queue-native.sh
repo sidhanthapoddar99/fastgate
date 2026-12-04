@@ -35,6 +35,9 @@ fg_gate_native_ladder() (
   help=$("$FG_QUEUE_BINARY" gate --help) || return 125
   [[ $help == *--max-threads* && $help == *--max-memory* &&
      $help == *--test-all* && $help == *--no-cache* ]] || return 125
+  if [[ -n ${FG_LANDING_PRESUBMIT_BASE:-} ]]; then
+    "$FG_QUEUE_BINARY" land --help >/dev/null 2>&1 || return 125
+  fi
   for word; do
     case $word in
       --test-target|--test-all|--require-test-target|--require-check-hook)
@@ -87,6 +90,7 @@ fg_gate_native_execute() {
   fi
   unset FG_CTL_NATIVE_TRIAL_PIN FG_CTL_NATIVE_TRIAL_WIDTH FG_CTL_NATIVE_TRIAL_MEMORY
   export FASTGATE_GUARD=required
+  if [[ ${FG_LANDING_TIMINGS:-} == 1 ]]; then set -- --json "$@"; fi
   # The Go fixtures can run without a CTL-created cache. A random cache path
   # each time would change the inherited environment bound by the Rust proof.
   local -a launcher=()

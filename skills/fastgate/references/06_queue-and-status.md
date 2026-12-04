@@ -79,3 +79,13 @@ Without `--machine`, `fastgate status` shows each target's last recorded result 
 `fastgate status --machine --disk` also measures each worktree's build folders, and `--pressure` adds the queue's recent memory-pressure samples.
 
 In `fastgate status --machine` and the live Queue page, a waiting row shows the reason, the runs ahead in the current plan, and live grants using the named resource. Its expected duration appears when the queue has a measurement for the workload.
+
+## Land a branch
+
+Run `fastgate land <branch>` or `ctl merge <branch>` on a clean local branch in an idle worktree. The queue reports the ID after checking the branch against the current default branch and the earlier queued landings. Use `--wait` for the landing verdict or `fastgate land --wait-for <id> --json` to read it later. A red gate exits 1. A gate that could not run exits 3. Both leave the default branch untouched.
+
+Use `fastgate land <branch> --prepare --wait` to check an exact candidate ahead of landing. A later landing can use that evidence if its tree, base, checkout and settings still match. The landing's suite requests at least eight threads, up to the profile's ceiling.
+
+After a fast-forward the background job checks the newest commit in its group. In fastgate's own repository it runs every workspace test binary and doctest, the gate-queue fixtures and Studio parity with recording and build seeding disabled. Postsubmit uses the preemptible lane below foreground work. `FASTGATE_POSTSUBMIT_WINDOW` sets the minimum interval between starts and defaults to `20m`. A preempted attempt reports could-not-run and retries the same head in a later window.
+
+Use `fastgate land --wait-for <id> --postsubmit --json` for the group's result and log. You can also add `--postsubmit` to `fastgate land <branch> --wait`. If every failed case identifies the same landing, the worker verifies a revert of that landing's changes and adds it to local history, preserving later changes. `fastgate land status --json` reports the most recent postsubmit-green commit in `pushable` and the retained receipts. The queue never pushes.
