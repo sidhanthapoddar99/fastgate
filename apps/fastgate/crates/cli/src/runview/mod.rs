@@ -39,6 +39,21 @@ pub struct Picked {
     pub reasons: BTreeMap<String, Vec<fastgate_select::Reason>>,
 }
 
+/// Every automatic test target in a whole test rung.
+pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> {
+    loaded
+        .config
+        .model
+        .targets
+        .iter()
+        .filter_map(|(name, target)| {
+            (target.rung == fastgate_select::Rung::Test
+                && target.selection != SelectionKind::OptIn
+                && loaded.config.runs.contains_key(name))
+            .then_some(name)
+        })
+}
+
 /// The targets named on the command line, each checked against the config.
 pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
     let known: Vec<String> = loaded.config.runs.keys().cloned().collect();

@@ -21,6 +21,7 @@ mod disks;
 mod gate;
 mod machine;
 pub(crate) mod per_file;
+pub(super) mod postsubmit;
 pub(in crate::commands) mod pregate;
 mod storage;
 pub(super) use gate::{TestCredit, gate_request, gate_test_hits, gate_tests};
@@ -162,6 +163,7 @@ fn command() -> Command {
         .args(mode_args())
         .args(case_args())
         .args(cache_args())
+        .arg(postsubmit::arg())
         .arg(super::land::presubmit::worker_arg()
             .requires("targets")
             .conflicts_with_all(["cache", "case", "filter"]))
@@ -379,6 +381,9 @@ fn execute(
     (guard, loaded): &Prepared,
 ) -> Result<Outcome, Failure> {
     let guard = *guard;
+    let postsubmit = (!audit)
+        .then(|| m.get_one::<std::path::PathBuf>(postsubmit::ARG))
+        .flatten();
     let mut picked = super::land::presubmit::filter_targets(loaded, runview::pick(loaded, m)?);
     let prepare_audit = audit && m.get_flag("prepare");
     let cache_args = (!audit).then_some(m);
@@ -444,6 +449,7 @@ fn execute(
     let mut subset_authorized = false;
     let machine = if nothing.is_none() {
         let (mut queue, warnings, enclosing) = storage.queue(ctx.run_worker.is_some())?;
+        postsubmit::require_grant(postsubmit.is_some(), enclosing.as_ref())?;
         match enclosing {
             Some(_) if prepare_audit && target_job.is_none() => {
                 return Err(machine::fault("a prepare audit needs its own queue job"));
@@ -598,6 +604,14 @@ fn execute(
         }
         (None, None) => return Err(machine::unleased()),
     };
+    postsubmit::write(
+        postsubmit,
+        machine.as_ref(),
+        commit.as_deref(),
+        &report,
+        home,
+        loaded,
+    )?;
     if !scratch_warnings.is_empty() {
         mask_scratch_warnings(&mut scratch_warnings, loaded, filter.as_ref());
     }

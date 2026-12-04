@@ -1,6 +1,7 @@
 //! Compare a forced-fresh verdict with the shape the native worker recorded beside it.
 
 use super::Sample;
+use fastgate_home::{CacheShare, Home, Located, ProjectId, Source};
 use fastgate_tree::{Label, Root};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -51,6 +52,30 @@ fn copy_fixture_toolchain(sample: &Sample) {
     for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
         fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+    }
+}
+
+pub fn cache_home(sample: &Sample) -> Home {
+    Home::open(&Located {
+        path: sample.home.path().join("fastgate"),
+        source: Source::Variable,
+    })
+    .unwrap()
+}
+
+pub fn prepare_clippy(sample: &Sample, explicit_project: Option<&str>) {
+    prepare_compiler_outputs(sample);
+    let project = match explicit_project {
+        Some(id) => ProjectId::explicit(id).unwrap(),
+        None => {
+            let common = sample.dir.path().join(".git").canonicalize().unwrap();
+            ProjectId::from_git_common_dir(&common)
+        }
+    };
+    let home = cache_home(sample);
+    // Settle these cache ancestors with the other inputs. Leave Cargo's build root absent.
+    for share in [CacheShare::Lint, CacheShare::Tree] {
+        let (_directory, _written) = home.cache_dir(share, &project).unwrap();
     }
 }
 

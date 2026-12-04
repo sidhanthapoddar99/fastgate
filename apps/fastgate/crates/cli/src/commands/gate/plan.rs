@@ -10,7 +10,7 @@ use clap::ArgMatches;
 use fastgate_config::Loaded;
 use fastgate_git::{Changed, Inventory, Repo};
 use fastgate_lint::inputs::snapshot::Snapshot;
-use fastgate_select::{Rung, SelectionKind};
+use fastgate_select::Rung;
 
 #[cfg(test)]
 mod tests;
@@ -222,17 +222,7 @@ impl Inputs {
     }
 
     pub(super) fn automatic_test_names(&self) -> impl Iterator<Item = &String> {
-        let config = &self.loaded.config;
-        config
-            .model
-            .targets
-            .iter()
-            .filter(|(name, target)| {
-                target.rung == Rung::Test
-                    && target.selection != SelectionKind::OptIn
-                    && config.runs.contains_key(*name)
-            })
-            .map(|(name, _)| name)
+        runview::automatic_tests(&self.loaded)
     }
 
     pub(super) fn base(&self) -> Option<&str> {

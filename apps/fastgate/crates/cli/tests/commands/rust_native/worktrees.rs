@@ -73,6 +73,12 @@ fn a_preexisting_cargo_artifact_does_not_earn_a_shareable_pass() {
 fn an_absent_build_beneath_a_linked_lint_folder_cannot_hit() {
     let first = cold_project();
     let second = cold_project();
+    let first_build = cargo_target(&first, &first);
+    assert!(
+        first_build.parent().unwrap().is_dir(),
+        "fixture setup must create the lint cache share before settling"
+    );
+    assert!(!first_build.exists(), "the first check needs a cold build");
     warm_cold(&first);
     let build = cargo_target(&first, &second);
     let lint = build.parent().unwrap();
@@ -135,7 +141,7 @@ fn saved_clippy_pass(owner: &Sample) -> Option<fastgate_tree::PassRecord> {
 
 fn shared_store(owner: &Sample) -> Option<fastgate_passes::Store> {
     let project = fastgate_home::ProjectId::explicit(PROJECT).unwrap();
-    fastgate_reuse::open_existing_store(&cache_home(owner), &project).unwrap()
+    fastgate_reuse::open_existing_store(&fx_shadow::cache_home(owner), &project).unwrap()
 }
 
 fn why(doc: &Value) -> &str {
@@ -162,7 +168,7 @@ fn project(portable: bool) -> Sample {
         &["commit", "-qam", "Set shared Clippy policy"],
     );
     fx_shadow::enable_reuse(&sample);
-    fx_shadow::prepare_compiler_outputs(&sample);
+    fx_shadow::prepare_clippy(&sample, Some(PROJECT));
     fs::create_dir_all(sample.home.path().join(".cargo")).unwrap();
     sample
 }
@@ -253,13 +259,9 @@ fn decision(doc: &Value) -> &str {
 
 fn cargo_target(owner: &Sample, checkout: &Sample) -> std::path::PathBuf {
     let project = fastgate_home::ProjectId::explicit(PROJECT).unwrap();
-    fastgate_lint::run::clippy_target_dir(&cache_home(owner), &project, checkout.dir.path())
-}
-
-fn cache_home(owner: &Sample) -> fastgate_home::Home {
-    fastgate_home::Home::open(&fastgate_home::Located {
-        path: owner.home.path().join("fastgate"),
-        source: fastgate_home::Source::Variable,
-    })
-    .unwrap()
+    fastgate_lint::run::clippy_target_dir(
+        &fx_shadow::cache_home(owner),
+        &project,
+        checkout.dir.path(),
+    )
 }

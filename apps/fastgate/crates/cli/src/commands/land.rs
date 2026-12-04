@@ -384,6 +384,11 @@ pub(crate) fn dispatch(args: &[OsString]) -> Option<ExitCode> {
     let result = match args.first()?.to_str()? {
         launch::WORKER => worker::drain(),
         launch::POSTSUBMIT => postsubmit::drain(),
+        postsubmit::CONFIGURED_WORKER => {
+            postsubmit::dispatch_configured(&args[1..]).inspect_err(|why| {
+                crate::frame::emit::write_diagnostic(why);
+            })
+        }
         _ => return None,
     };
     Some(if result.is_ok() {

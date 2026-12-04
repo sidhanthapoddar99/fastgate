@@ -9,6 +9,9 @@ const DETACH: &str = "import subprocess, sys\nsubprocess.Popen(sys.argv[1:], clo
 const ENV: &[&str] = &[
     "HOME",
     "PATH",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "MISE_DATA_DIR",
     "USER",
     "LOGNAME",
     "XDG_RUNTIME_DIR",
