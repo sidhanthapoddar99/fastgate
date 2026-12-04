@@ -339,11 +339,19 @@ pub const QUEUE_CUTOVER_BUSY: Code = Code {
     next: Some("fastgate queue"),
 };
 
-pub const FOREGROUND_PREEMPTED: Code = Code {
+pub const MEMORY_THROTTLED: Code = Code {
     id: "FG8033",
     exit: ExitClass::CouldNotRun,
+    title: "the completed job hit its memory cap",
+    explain: "The retired job proved completion with its own report despite hard-limit events. The cap is retained as a lower bound for funding. The observed peak cannot size the next run.",
+    next: Some("fastgate queue"),
+};
+
+pub const FOREGROUND_PREEMPTED: Code = Code {
+    id: "FG8034",
+    exit: ExitClass::CouldNotRun,
     title: "foreground work preempted the speculative run",
-    explain: "Foreground admission cancelled this exact speculative request before it could +complete. The verdict remains unknown, and the caller can reschedule the same work.",
+    explain: "Foreground admission cancelled this exact speculative request before it could complete. The verdict remains unknown, and the caller can reschedule the same work.",
     next: Some("fastgate queue"),
 };
 
@@ -380,5 +388,6 @@ pub const ALL: &[&Code] = &[
     &SPECULATION_UNAVAILABLE,
     &ADMISSION_EXPIRED,
     &QUEUE_CUTOVER_BUSY,
+    &MEMORY_THROTTLED,
     &FOREGROUND_PREEMPTED,
 ];

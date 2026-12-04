@@ -1240,22 +1240,41 @@ fn report_directory(
     run_id: &str,
     worker: Option<&crate::frame::TargetJob>,
 ) -> Result<Folder, Failure> {
-    use crate::frame::LogDirectory;
-    if let Some(worker) = worker
-        && let LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity) = worker.logs
-    {
+    if let Some(worker) = worker {
         let (runs, _) = home.project_dir(Area::Runs, project)?;
-        let open = || {
-            let root = Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)?;
-            match (worker.logs, &worker.part) {
-                (LogDirectory::GraphJob(_), _) => root.claim_child(&format!("job-{run_id}")),
-                (_, Some(part)) => root.claim_child(&format!("part-{run_id}-{part}")),
-                (_, None) => Ok(root),
-            }
-        };
-        return open().map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
+        return worker_log_folder(&runs, run_id, worker, true)
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
     }
     run_dir(home, project, run_id)
+}
+
+fn worker_log_folder(
+    runs: &std::path::Path,
+    run_id: &str,
+    worker: &crate::frame::TargetJob,
+    claim: bool,
+) -> Result<Folder, String> {
+    use crate::frame::LogDirectory;
+    let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs
+    else {
+        let path = runs.join(run_id);
+        return if claim {
+            Folder::claim(&path)
+        } else {
+            Folder::open_private(&path)
+        };
+    };
+    let root = Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)?;
+    let child = match (worker.logs, &worker.part) {
+        (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),
+        (_, Some(part)) => format!("part-{run_id}-{part}"),
+        (_, None) => return Ok(root),
+    };
+    if claim {
+        root.claim_child(&child)
+    } else {
+        Folder::open_private(&root.path().join(child))
+    }
 }
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID. Nothing reads

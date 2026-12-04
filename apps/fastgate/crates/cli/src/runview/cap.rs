@@ -61,13 +61,17 @@ fn reports_enomem(doc: &Value) -> bool {
     case.flat_map(|row| rows(row, "cause"))
         .chain(diagnostic.flat_map(|row| std::iter::once(&row["cause"]).chain(rows(row, "notes"))))
         .filter_map(Value::as_str)
-        .any(|text| {
-            text.contains("(os error 12)")
-                || text.contains("[Errno 12]")
-                || text
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .any(|word| word == "ENOMEM")
-        })
+        .any(allocation_failed)
+}
+
+pub(crate) fn allocation_failed(text: &str) -> bool {
+    text.contains("(os error 12)")
+        || text.contains("[Errno 12]")
+        || text.contains("Cannot allocate memory")
+        || text.contains("cannot allocate memory")
+        || text
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == "ENOMEM")
 }
 
 fn rows<'a>(doc: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {

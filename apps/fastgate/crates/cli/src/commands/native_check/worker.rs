@@ -268,7 +268,11 @@ fn start(
             format!("{} was cancelled before it started", kind.name()),
         )
     })?;
-    warnings.extend(forecast.as_ref().and_then(|f| f.invalidate(&finished)));
+    warnings.extend(
+        forecast
+            .as_ref()
+            .and_then(|f| f.settle_memory(&lease, &finished)),
+    );
     let exit = worker_exit(kind, &finished).map_err(|mut failure| {
         failure.0.extend_from_slice(&warnings);
         failure

@@ -74,7 +74,7 @@ impl MemorySample {
         receipt: &Finished,
     ) -> Option<Self> {
         let peak_bytes = receipt.measured?.peak;
-        if receipt.left != 0 || grant_bytes == 0 || peak_bytes == 0 {
+        if receipt.left != 0 || grant_bytes == 0 || peak_bytes == 0 || receipt.memory_censored() {
             return None;
         }
         let temp = receipt

@@ -58,6 +58,9 @@ struct Peaks {
     /// A ceiling-funded sample establishes a floor that warm runs cannot erase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rebuild_peak: Option<NonZeroU64>,
+    /// A verified cap is a lower bound, never a measured peak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    censored_cap: Option<NonZeroU64>,
     /// The largest complete measurements of the two temporary roots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temp_peak: Option<TempLimits>,
@@ -101,7 +104,7 @@ impl MeasuredRun {
         let Ended::Exited(status) = finished.ended else {
             return None;
         };
-        if status.code() != Some(code) || finished.left != 0 {
+        if status.code() != Some(code) || finished.left != 0 || finished.memory_censored() {
             return None;
         }
         Some(Self(Sample {
@@ -114,7 +117,10 @@ impl MeasuredRun {
 
 /// A smaller estimated grant gets one replay only for a proved stop at its own hard cap.
 pub fn retry_at_ceiling(finished: &Finished, attempted: u64, ceiling: u64) -> Option<u64> {
-    (attempted < ceiling && finished.hard_memory_limit).then_some(ceiling)
+    (attempted < ceiling
+        && finished.hard_memory_limit
+        && !matches!(finished.ended, Ended::Exited(status) if status.success()))
+    .then_some(ceiling)
 }
 
 /// A frozen read of one exact workload's history. A limit stop clears the
@@ -137,6 +143,9 @@ impl WorkloadHistory {
         if let Some(peak) = self.peaks.rebuild_peak {
             projection.memory = projection.memory.max(round_mib(with_headroom(peak.get())));
         }
+        if let Some(floor) = self.censored_memory_floor() {
+            projection.memory = projection.memory.max(floor);
+        }
         let temp = self.peaks.temp_peak();
         if let Some(peak) = temp {
             // The independent file sample can see a burst between cgroup polls.
@@ -157,6 +166,13 @@ impl WorkloadHistory {
     /// Rebuild-cap sizing starts after a successful ceiling-funded run.
     pub fn rebuild_estimate(&self) -> Option<Estimate> {
         self.peaks.rebuild_peak.and_then(|_| self.estimate())
+    }
+
+    /// Resource evidence independent of whether recent completed timings exist.
+    pub fn censored_memory_floor(&self) -> Option<u64> {
+        self.peaks
+            .censored_cap
+            .map(|cap| round_mib(with_headroom(cap.get())))
     }
 
     pub fn record_pass(
@@ -213,19 +229,36 @@ impl WorkloadHistory {
         if self.peaks.runs.is_empty() && self.peaks.output.is_none() {
             return Ok(());
         }
-        self.update(|peaks| {
-            peaks.revision = peaks.revision.checked_add(1).ok_or_else(|| {
-                io(
-                    &self.path,
-                    "invalidated",
-                    &std::io::Error::other("history revision exhausted"),
-                )
-            })?;
-            peaks.temp_peak = peaks.temp_peak();
-            peaks.runs.clear();
-            peaks.output = None;
-            Ok(())
+        self.update(|peaks| self.clear_samples(peaks))
+    }
+
+    /// Remember the actual saturated grant, even when another worker updated the history.
+    pub fn record_censored_cap(&self, grant: u64) -> fastgate_diag::Result<()> {
+        let Some(cap) = NonZeroU64::new(grant) else {
+            return Ok(());
+        };
+        update_peaks(&self.path, |peaks| {
+            if peaks.censored_cap.is_some_and(|previous| previous >= cap) {
+                return Ok(false);
+            }
+            self.clear_samples(peaks)?;
+            peaks.censored_cap = Some(cap);
+            Ok(true)
         })
+    }
+
+    fn clear_samples(&self, peaks: &mut Peaks) -> fastgate_diag::Result<()> {
+        peaks.revision = peaks.revision.checked_add(1).ok_or_else(|| {
+            io(
+                &self.path,
+                "invalidated",
+                &std::io::Error::other("history revision exhausted"),
+            )
+        })?;
+        peaks.temp_peak = peaks.temp_peak();
+        peaks.runs.clear();
+        peaks.output = None;
+        Ok(())
     }
 
     pub fn output_budgets(&self, cold: std::num::NonZeroU64) -> (std::num::NonZeroU64, u64) {
@@ -328,10 +361,11 @@ impl Store {
         class: Class,
         finished: &Finished,
     ) -> fastgate_diag::Result<()> {
-        let Some(measured) = finished
-            .measured
-            .filter(|_| matches!(finished.ended, Ended::Exited(_)) && finished.left == 0)
-        else {
+        let Some(measured) = finished.measured.filter(|_| {
+            matches!(finished.ended, Ended::Exited(_))
+                && finished.left == 0
+                && !finished.memory_censored()
+        }) else {
             return Ok(());
         };
         let temp_peaks = finished.temp.as_ref().and_then(TempUsage::complete_peaks);
@@ -575,6 +609,8 @@ mod tests {
             warnings: Vec::new(),
             cap_at_peak: None,
             hard_memory_limit: false,
+            memory_max_events: 0,
+            payload_status: None,
             kernel_memory_peak: None,
             handoff_wait: None,
             temp: TempUsage::from_line(concat!(

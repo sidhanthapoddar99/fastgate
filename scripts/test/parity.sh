@@ -165,6 +165,8 @@ mkdir -p -- tools/parity/target
 parity_status=$(mktemp -d "$CTL_ROOT/tools/parity/target/parity-worker.XXXXXXXX")
 trap 'rm -f -- "$parity_status/"{incomplete,list-errors,nextest.toml}; rmdir -- "$parity_status"' EXIT
 export FASTGATE_PARITY_INCOMPLETE="$parity_status/incomplete"
+parity_completion=${FG_NATIVE_PARITY_COMPLETION:-}
+unset FG_NATIVE_PARITY_COMPLETION
 
 cd tools/parity
 if (( ${#filter[@]} )); then
@@ -196,4 +198,10 @@ fi
 if [[ -f $FASTGATE_PARITY_INCOMPLETE ]]; then err "Studio oracle selection could not be verified"; exit 3; fi
 if [[ -n ${FG_LANDING_POSTSUBMIT_DIR:-} ]] && (( status > 1 )); then exit 3; fi
 if (( status != 0 )); then err "parity failed"; exit 1; fi
+if (( native )) && [[ -n $parity_completion ]]; then
+  if ! printf '%s\n' 'fastgate-parity-complete-v1' > "$parity_completion"; then
+    err "parity could not write its completion report"
+    exit 3
+  fi
+fi
 ok "parity passed — reports in tools/parity/target/parity/"

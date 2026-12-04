@@ -165,6 +165,8 @@ pub enum Ended {
 #[derive(Debug)]
 pub struct Finished {
     pub ended: Ended,
+    /// The acknowledged payload's status even when memory evidence overrides its verdict.
+    pub payload_status: Option<ExitStatus>,
     pub wall_ms: u64,
     /// From payload authorization to observed exit. Older launchers do not report this.
     pub payload_timing: Option<PayloadTiming>,
@@ -180,12 +182,20 @@ pub struct Finished {
     pub cap_at_peak: Option<u64>,
     /// The retired run recorded a max or OOM event at its own verified hard memory cap.
     pub hard_memory_limit: bool,
+    /// Hard-limit events from the verified owned slice and its launcher scope.
+    pub memory_max_events: u64,
     /// Sampled tmpfs use of the owned lease, when there was one.
     pub temp: Option<TempUsage>,
     /// The time and last reason for retries before confirmed exec.
     pub handoff_wait: Option<HandoffWait>,
     /// Why `measured` is `None`, when that is known.
     pub unmeasured: Option<String>,
+}
+
+impl Finished {
+    pub fn memory_censored(&self) -> bool {
+        self.hard_memory_limit || self.memory_max_events > 0
+    }
 }
 
 type LaneGate<'a> =

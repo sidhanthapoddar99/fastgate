@@ -91,17 +91,22 @@ impl AdmittedJob {
     }
 
     pub fn retire(self, launcher: Started) -> Result<RetiredJob> {
-        self.retire_with(launcher, |launcher| launcher.wait_job(None, None, |_| {}))
+        self.retire_with(launcher, |launcher| {
+            launcher.wait_job(None, None, |_| {}, None)
+        })
     }
 
+    /// An optional independent completion check may corroborate a clean zero exit with max-only
+    /// events. It is called only after the owned tree and its final evidence have been verified.
     pub fn retire_observed(
         self,
         launcher: Started,
         interrupt: &Interrupt,
         observe: impl FnMut(&Path),
+        complete: Option<&dyn Fn() -> bool>,
     ) -> Result<RetiredJob> {
         self.retire_with(launcher, |launcher| {
-            launcher.wait_job(None, Some(interrupt), observe)
+            launcher.wait_job(None, Some(interrupt), observe, complete)
         })
     }
 
@@ -114,7 +119,7 @@ impl AdmittedJob {
         cutoff: MonotonicDeadline,
     ) -> Result<RetiredJob> {
         self.retire_with(launcher, |launcher| {
-            launcher.wait_job(Some(cutoff), Some(interrupt), |_| {})
+            launcher.wait_job(Some(cutoff), Some(interrupt), |_| {}, None)
         })
     }
 

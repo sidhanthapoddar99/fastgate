@@ -688,12 +688,19 @@ impl Driver<'_, '_, '_> {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
         }
-        if !produces && let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate) {
-            let preferred = estimate.bounded_memory(u64::MAX);
-            self.queue
-                .raise_memory_from_history(&mut request, preferred)
-                .map_err(queue_fault)?;
-            estimate.apply(&mut request, 0);
+        if !produces && let Some(history) = &history {
+            let estimate = history.estimate();
+            if let Some(preferred) = estimate
+                .map(|estimate| estimate.bounded_memory(u64::MAX))
+                .or_else(|| history.censored_memory_floor())
+            {
+                self.queue
+                    .raise_memory_from_history(&mut request, preferred)
+                    .map_err(queue_fault)?;
+            }
+            if let Some(estimate) = estimate {
+                estimate.apply(&mut request, 0);
+            }
         }
         if let Some(warning) = self
             .queue
@@ -805,6 +812,10 @@ impl Driver<'_, '_, '_> {
             )
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
+        let completion = prepared
+            .rebuild
+            .as_ref()
+            .and_then(|sizing| sizing.completion(self.home, self.work.project, &prepared.plan));
         self.work.share_checkout()?;
         if prepared.plan.record_tree || prepared.plan.record_rust_cases {
             self.tree.begin(self, &prepared.plan, &prepared.run);
@@ -821,6 +832,9 @@ impl Driver<'_, '_, '_> {
         }
         let setup = |cmd: &mut std::process::Command| {
             cmd.stdout(writer);
+            if let Some(completion) = &completion {
+                completion.configure(cmd);
+            }
             if self.ctx.json {
                 cmd.stderr(std::process::Stdio::null());
             }
@@ -849,6 +863,7 @@ impl Driver<'_, '_, '_> {
             prepared,
             job,
             started,
+            completion,
         })))
     }
 
@@ -857,6 +872,7 @@ impl Driver<'_, '_, '_> {
             mut prepared,
             job,
             started,
+            completion,
         } = *active;
         let picked = Picked {
             targets: vec![prepared.plan.target.clone()],
@@ -873,9 +889,25 @@ impl Driver<'_, '_, '_> {
         };
         let mut peaks = [None];
         let grant = job.grant().grant;
-        let retired = job.retire_observed(*started, self.interrupt, |slice| {
-            sample_peaks(slice, &work, &mut peaks);
-        })?;
+        let complete = || {
+            !self.interrupt.requested()
+                && completion
+                    .as_ref()
+                    .is_some_and(rebuild::Completion::present)
+                && reports::proves_completion(
+                    &prepared.report,
+                    &prepared.run,
+                    &prepared.plan,
+                    self.home,
+                    work.project,
+                )
+        };
+        let retired = job.retire_observed(
+            *started,
+            self.interrupt,
+            |slice| sample_peaks(slice, &work, &mut peaks),
+            completion.as_ref().map(|_| &complete as &dyn Fn() -> bool),
+        )?;
         let receipt = retired.finished();
         if let Some(mut wait) = receipt.handoff_wait.clone() {
             let redactor =
@@ -887,10 +919,36 @@ impl Driver<'_, '_, '_> {
                 .insert(prepared.run.clone(), wait);
         }
         let stopped = matches!(receipt.ended, Ended::Retired(_));
-        if (stopped || receipt.cap_at_peak.is_some())
+        if receipt.hard_memory_limit {
+            let saved = if let Some(rebuild) = &prepared.rebuild {
+                rebuild.record_censor(grant.memory)
+            } else if let Some(history) = &prepared.history {
+                history.record_censored_cap(grant.memory)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = saved {
+                prepared
+                    .warnings
+                    .push(Diagnostic::warning(&code::NOT_MEASURED, error.cause));
+            }
+        } else if (stopped || receipt.cap_at_peak.is_some())
             && let Some(history) = &prepared.history
         {
             history.invalidate()?;
+        }
+        if receipt.memory_max_events > 0
+            && matches!(receipt.ended, Ended::Exited(status) if status.success())
+        {
+            prepared.warnings.push(Diagnostic::warning(
+                &fastgate_diag::codes::queue::MEMORY_THROTTLED,
+                format!(
+                    "{} passed with {} max events at {}",
+                    prepared.plan.target,
+                    receipt.memory_max_events,
+                    fastgate_queue::bytes(grant.memory)
+                ),
+            ));
         }
         if stopped {
             fastgate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
@@ -968,6 +1026,7 @@ struct Active {
     prepared: Prepared,
     job: fastgate_queue::jobs::lifecycle::AdmittedJob,
     started: Box<fastgate_queue::Started>,
+    completion: Option<rebuild::Completion>,
 }
 
 enum Launching {

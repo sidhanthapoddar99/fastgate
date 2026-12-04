@@ -1,8 +1,10 @@
 //! Validate the per-leaf documents and assemble one report for the original selection.
 
 use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
+use crate::frame::TargetJob;
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::usage_error::quote;
+use fastgate_home::{Area, Home, ProjectId};
 use fastgate_queue::jobs::lifecycle::Verdict;
 use fastgate_queue::launch::TempUsage;
 use fastgate_run::session::StopReason;
@@ -39,10 +41,7 @@ impl Packet {
             && doc["run_id"].is_null()
             && doc["targets"].is_null()
             && doc["cases"].is_null();
-        let expected = doc["run_id"] == run.as_str()
-            && doc["targets"]
-                .as_array()
-                .is_some_and(|rows| rows.len() == 1 && rows[0]["name"] == target);
+        let expected = exact_job(doc, run, target);
         if !expected && !refused {
             return Err(fault(format!(
                 "the worker did not report its exact job for {target}"
@@ -231,6 +230,88 @@ impl Packet {
             exit: self.exit,
         }))
     }
+}
+
+fn exact_job(doc: &Value, run: &RunId, target: &str) -> bool {
+    doc["run_id"] == run.as_str()
+        && doc["targets"]
+            .as_array()
+            .is_some_and(|rows| rows.len() == 1 && rows[0]["name"] == target)
+}
+
+pub(super) fn exact_leaf(worker: &JobPacket, part: Option<&str>, exit: u8) -> bool {
+    let rows = worker.document["targets"][0]["parts"].as_array();
+    let expected = match part {
+        Some(name) => rows.is_some_and(|rows| rows.len() == 1 && rows[0]["name"] == name),
+        None => rows.is_none_or(Vec::is_empty),
+    };
+    expected
+        && worker.evidence.as_ref().is_some_and(|evidence| {
+            exit != 0 || (!evidence.filter_missed && evidence.reason.is_none())
+        })
+}
+
+pub(super) fn proves_completion(
+    report: &File,
+    run: &RunId,
+    plan: &TargetJob,
+    home: &Home,
+    project: &ProjectId,
+) -> bool {
+    let Some((worker, _)) = report
+        .try_clone()
+        .ok()
+        .and_then(|file| emit::read_job_packet(file).ok())
+    else {
+        return false;
+    };
+    let doc = &worker.document;
+    doc["command"] == "run"
+        && doc["ok"] == true
+        && doc["exit_code"] == 0
+        && exact_job(doc, run, &plan.target)
+        && valid_pass(doc)
+        && exact_leaf(&worker, plan.part.as_deref(), 0)
+        && doc["diagnostics"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(|row| row["severity"] != "error"))
+        && !reported_stop(&worker.diagnostics)
+        && clean_payload_log(
+            doc,
+            run,
+            plan,
+            &home.path(Area::Runs).join(project.folder_name()),
+        )
+}
+
+fn clean_payload_log(doc: &Value, run: &RunId, plan: &TargetJob, runs: &Path) -> bool {
+    const LIMIT: usize = 4 << 20;
+    let target = &doc["targets"][0];
+    let log = if plan.part.is_some() {
+        &target["parts"][0]["log"]
+    } else {
+        &target["log"]
+    };
+    let Ok(folder) = crate::commands::run::worker_log_folder(runs, run.as_str(), plan, false)
+    else {
+        return false;
+    };
+    let name = format!("{}.log", plan.part.as_deref().unwrap_or(&plan.target));
+    if log.as_str().map(Path::new) != Some(folder.path().join(&name).as_path()) {
+        return false;
+    }
+    folder
+        .read_bounded(&name, LIMIT)
+        .ok()
+        .flatten()
+        .is_some_and(|bytes| !reported_stop(&String::from_utf8_lossy(&bytes)))
+}
+
+fn reported_stop(text: &str) -> bool {
+    crate::runview::cap::allocation_failed(text)
+        || text.contains("signal: 9 (SIGKILL)")
+        || text.contains("was killed by signal 9")
+        || text.contains("was killed by a signal")
 }
 
 pub(super) fn verdict(packet: &Result<Packet, Failure>) -> Verdict {
