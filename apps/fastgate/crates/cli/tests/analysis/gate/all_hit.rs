@@ -1,5 +1,6 @@
 //! End-to-end proofs that the supervisor can credit all three work rungs without a lane.
 
+mod compaction;
 mod coverage;
 mod fixture;
 mod hook_wait;

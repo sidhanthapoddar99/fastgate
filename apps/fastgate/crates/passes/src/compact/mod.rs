@@ -20,6 +20,7 @@ use std::io;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const GROUP: usize = 8;
+pub(crate) const SEGMENT_PRESSURE: usize = crate::MAX_SEGMENTS / 2;
 const SMALL: u64 = 4 << 20;
 const MEDIUM: u64 = 32 << 20;
 use crate::cap::MAX_SEGMENT_BYTES as LARGE;
@@ -30,6 +31,8 @@ pub enum Maintenance {
     Preview,
     Apply,
     Automatic(Instant),
+    /// Give a publishing gate room before the next scheduled prune.
+    SegmentPressure(Instant),
 }
 
 /// What a maintenance pass did, or what it would do in a preview.
@@ -50,10 +53,17 @@ impl Maintenance {
     }
 
     pub(crate) fn checkpoint(self) -> io::Result<()> {
-        if matches!(self, Self::Automatic(until) if Instant::now() >= until) {
+        if self.deadline().is_some_and(|until| Instant::now() >= until) {
             return Err(io::ErrorKind::TimedOut.into());
         }
         Ok(())
+    }
+
+    pub(crate) fn deadline(self) -> Option<Instant> {
+        match self {
+            Self::Automatic(until) | Self::SegmentPressure(until) => Some(until),
+            Self::Preview | Self::Apply => None,
+        }
     }
 }
 
@@ -89,6 +99,9 @@ fn maintain(
     if store.live_generation().map_err(io::Error::other)? != store.generation() {
         out.busy = true;
         return Ok(());
+    }
+    if matches!(mode, Maintenance::SegmentPressure(_)) {
+        return compact_segment_count(store, mode, now, out);
     }
     retire_inactive(store, mode, out)?;
     transaction::recover(store, mode, out)?;
@@ -131,6 +144,39 @@ fn compact(context: &merge::Context<'_>, results: u64, out: &mut Maintained) -> 
             .saturating_add(after)
             .saturating_sub(PROJECT_CAP_BYTES),
     );
+    Ok(())
+}
+
+fn compact_segment_count(
+    store: &Store,
+    mode: Maintenance,
+    now: SystemTime,
+    out: &mut Maintained,
+) -> io::Result<()> {
+    if !store.has_segments(SEGMENT_PRESSURE, || mode.checkpoint())? {
+        return Ok(());
+    }
+    transaction::recover(store, mode, out)?;
+    // This merge keeps every unexpired pass and its candidate history. Checkout seals are only
+    // needed when policy can evict those records, so large seals do not delay a count repair.
+    let context = merge::Context {
+        store,
+        mode,
+        now_ms: millis(now),
+        seals: &sweep::Names::new(),
+    };
+    let mut segments = inventory::list(store, mode)?;
+    while segments.len() >= SEGMENT_PRESSURE {
+        let Some(group) = inventory::select(&segments, mode) else {
+            break;
+        };
+        let before = segments.len();
+        merge::run(&context, &group, LARGE, out)?;
+        segments = inventory::list(store, mode)?;
+        if segments.len() >= before {
+            break;
+        }
+    }
     Ok(())
 }
 

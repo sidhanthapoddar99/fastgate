@@ -78,6 +78,9 @@ impl Store {
         };
         let name = file::publish_new_if(folder, name, fill, admit, step)
             .at(folder.path(), "published to")?;
+        if name.is_some() {
+            crate::cap::request_segment_maintenance();
+        }
         Ok(name.map(|name| Published {
             id,
             name,

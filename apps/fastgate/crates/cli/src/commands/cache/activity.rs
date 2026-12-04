@@ -13,7 +13,7 @@ use std::{
 #[derive(Debug)]
 enum Work {
     Run { live: RunActivity, automatic: bool },
-    Gate,
+    Gate { segment_maintenance: bool },
 }
 
 #[derive(Debug)]
@@ -38,11 +38,11 @@ impl Activity {
     }
 
     /// Register only after a foreground gate proves it ran work and retired its workers.
-    pub(crate) fn after_gate(home: &Home, project: &ProjectId) -> Self {
+    pub(crate) fn after_gate(home: &Home, project: &ProjectId, segment_maintenance: bool) -> Self {
         Self {
             home: home.clone(),
             project: project.clone(),
-            work: Work::Gate,
+            work: Work::Gate { segment_maintenance },
         }
     }
 
@@ -52,24 +52,30 @@ impl Activity {
             project,
             work,
         } = self;
-        let tree = match work {
+        let (tree, segment_maintenance) = match work {
             Work::Run { live, automatic } => {
                 drop(live);
                 if !automatic {
                     return Ok(());
                 }
-                false
+                (false, false)
             }
-            Work::Gate => true,
+            Work::Gate { segment_maintenance } => (true, segment_maintenance),
         };
         let root = home.root().to_owned();
         maintenance::prune_automatically(
             &home,
             &project,
             move || load_policy(&root),
-            |results_bytes, until, now| {
+            |until, now| {
+                if segment_maintenance {
+                    maintain_tree(&home, &project, 0, Maintenance::SegmentPressure(until), until, now)?;
+                }
+                Ok(())
+            },
+            |bytes, until, now| {
                 if tree {
-                    maintain_tree(home.clone(), project.clone(), results_bytes, until, now)?;
+                    maintain_tree(&home, &project, bytes, Maintenance::Automatic(until), until, now)?;
                 }
                 Ok(())
             },
@@ -86,19 +92,21 @@ fn load_policy(root: &std::path::Path) -> io::Result<maintenance::Policy> {
 }
 
 fn maintain_tree(
-    home: Home,
-    project: ProjectId,
+    home: &Home,
+    project: &ProjectId,
     results_bytes: u64,
+    mode: Maintenance,
     until: Instant,
     now: SystemTime,
 ) -> io::Result<()> {
+    let (home, project) = (home.clone(), project.clone());
     let store = fastgate_observe::probe::within(until, move || {
         fastgate_reuse::open_existing_store(&home, &project)
     })?
     .map_err(io::Error::other)?;
     if let Some(store) = store {
         store
-            .maintain(results_bytes, Maintenance::Automatic(until), now)
+            .maintain(results_bytes, mode, now)
             .map_err(io::Error::other)?;
     }
     Ok(())

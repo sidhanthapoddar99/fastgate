@@ -9,6 +9,35 @@ use rustix::fs::FlockOperation;
 use std::time::{Duration, Instant};
 
 #[test]
+fn pressure_keeps_unexpired_passes_and_compacts_without_reading_a_large_seal() {
+    let fixture = Fixture::new();
+    let old = fixture.publish(1, NOW - day(31));
+    for index in 2..=super::SEGMENT_PRESSURE as u64 {
+        fixture.publish(index, NOW);
+    }
+    let checkout = fixture.checkout("current");
+    fixture.write_seal(&checkout, &old);
+    let path = fixture.store.live.seals.join(&checkout.file_name());
+    let seal = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    seal.set_len(9 << 20).unwrap();
+    let outcome = fixture.maintain(Maintenance::SegmentPressure(
+        Instant::now() + Duration::from_secs(1),
+    ));
+    assert_eq!(seal.metadata().unwrap().len(), 9 << 20);
+    assert_eq!(outcome.segments_removed, 8);
+    assert_eq!(outcome.segments_written, 1);
+    assert!(matches!(
+        fixture
+            .store
+            .segments()
+            .unwrap()
+            .pass_at(&old.key, NOW)
+            .unwrap(),
+        Found::Pass(_)
+    ));
+}
+
+#[test]
 fn a_merge_keeps_a_live_named_older_pass_and_reclaims_the_other_graphs() {
     let fixture = Fixture::new();
     let old = NOW - day(31);
