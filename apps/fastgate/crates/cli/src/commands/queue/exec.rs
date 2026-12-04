@@ -3,10 +3,13 @@
 //! lasts until every process it started has exited. The caller can name a repeatable workload
 //! whose own scope supplies resource estimates for later admissions.
 
+mod attempt;
 mod request;
 mod sizing;
 
 use super::capture;
+use attempt::{Attempt, Runner};
+use sizing::{Mode, Sizing};
 
 use super::open;
 use super::project::project;
@@ -42,6 +45,9 @@ pub fn command() -> Command {
             .help("Memory to ask for, such as 4GiB [default: 1GiB per thread]"))
         .arg(Arg::new("estimate").long("estimate").value_name("KEY")
             .help("Learn memory and duration for this workload. Memory is the ceiling."))
+        .arg(Arg::new("estimate-mode").long("estimate-mode").value_name("MODE").requires("estimate")
+            .value_parser(clap::value_parser!(Mode))
+            .help("Choose automatic estimation or a wrapper-managed attempt and its ceiling retry"))
         .arg(Arg::new("target").long("target").value_name("NAME").default_value("exec")
             .help("What the command checks, as `queue` shows it"))
         .arg(Arg::new("edit").long("edit").action(ArgAction::SetTrue)
@@ -78,6 +84,10 @@ struct Report {
     measured: Option<Measured>,
     #[serde(skip_serializing_if = "Option::is_none")]
     expected_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_memory: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    retried: bool,
     tmpfs: Option<fastgate_queue::launch::TempUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     handoff_wait: Option<fastgate_queue::launch::HandoffWait>,
@@ -107,12 +117,16 @@ impl From<&Ask> for Requested {
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let project = project(&queue, m, &mut warnings)?;
-    let mut request = request::request(&project, m)?;
+    let declared = request::request(&project, m)?;
+    let mut request = declared.clone();
     let requested = Requested::from(&request.ask);
-    let sizing = m
-        .get_one::<String>("estimate")
-        .map(|key| sizing::Sizing::load(&queue, &mut request, key))
-        .transpose()?;
+    let argv: Vec<OsString> = m.get_many::<OsString>("command").into_iter().flatten().cloned().collect();
+    let mode = m
+        .get_one::<Mode>("estimate-mode")
+        .copied()
+        .unwrap_or_else(|| Mode::without_protocol(&argv, &request.run));
+    let key = m.get_one::<String>("estimate");
+    let sizing = key.map(|key| Sizing::load(&queue, &mut request, key, mode)).transpose()?;
     let cwd = std::env::current_dir().map_err(|error| {
         Diagnostic::error(
             &code::COMMAND_NOT_RUN,
@@ -127,88 +141,38 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         queue.prepare_exec(m.get_flag("no-wait"), fastgate_config::DEFAULT_TIMEOUT)?;
     let _pressure = fastgate_queue::pressure::record(&queue, &home);
     let (target, priority) = (request.target.clone(), request.priority);
-    let run = request.run.clone();
-    let mut lease = queue
-        .admit(request, wait, &mut |verdict| {
-            ctx.admission.observe(&run, &target, verdict);
-        })
-        .map_err(|mut diagnostic| {
-            if diagnostic.code.id == code::NEVER_FITS.id {
-                diagnostic
-                    .notes
-                    .push("Reduce `--memory` or the requested minimum `--threads` to fit.".into());
-            }
-            diagnostic
-        })?;
-    if sizing.is_some() && !lease.has_owned_scope() {
-        return Err(Diagnostic::error(
-            &code::COMMAND_NOT_RUN,
-            "`--estimate` requires a grant with its own verified systemd scope",
-        )
-        .into());
-    }
-    let argv: Vec<OsString> = m
-        .get_many::<OsString>("command")
-        .into_iter()
-        .flatten()
-        .cloned()
-        .collect();
-    let output = ctx.json.then(|| queue.store.output_path(lease.run()));
     let interrupt = Interrupt::catch().map_err(|error| {
         Diagnostic::error(
             &code::COMMAND_NOT_RUN,
             format!("could not watch for a foreground interrupt: {error}"),
         )
     })?;
-    let mut log_created = false;
-    let finished = output
-        .as_deref()
-        .map(|path| {
-            log_file(path).map(|log| {
-                log_created = true;
-                (path, log)
-            })
-        })
-        .transpose()
-        .and_then(|log| {
-            launch(
-                &mut lease,
-                &argv,
-                log,
-                memory_wait,
-                &interrupt,
-                std::os::unix::net::UnixStream::try_clone,
-            )
-        });
-    let interrupted = interrupt.requested();
-    let output = output.filter(|_| log_created);
-    // The log is kept for a week from now, when its run is known to have ended.
-    if let Some(path) = &output {
-        let _ = std::fs::File::options()
-            .write(true)
-            .open(path)
-            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    let runner = Runner { ctx, queue: &queue, argv: &argv, interrupt: &interrupt, wait, memory_wait };
+    let mut attempt = runner.start(request, sizing.as_ref(), mode.automatic())?;
+    let mut retry_memory = settle_estimate(&attempt, sizing.as_ref(), &mut warnings, &interrupt);
+    let mut retried = false;
+    if let (Some(_), Some(key)) = (retry_memory, key)
+        && mode.automatic() && !interrupt.requested()
+    {
+        attempt.release()?;
+        let mut request = declared;
+        let ceiling = Sizing::load(&queue, &mut request, key, Mode::Ceiling)?;
+        attempt = runner.start(request, Some(&ceiling), false)?;
+        settle_estimate(&attempt, Some(&ceiling), &mut warnings, &interrupt);
+        retry_memory = None;
+        retried = true;
     }
-    let finished = match finished {
-        Err(fault) if interrupted => {
-            let mut report = Outcome::new()
-                .exit(Exit::Interrupted)
-                .diagnostics(warnings)
-                .diagnostics(fault.0);
-            let mut stopped = Diagnostic::error(
-                &code::CANCELLED,
-                format!("run {} was interrupted", lease.run()),
-            );
-            if let Some(path) = output {
-                stopped = stopped.note(format!("captured output is in {}", path.display()));
-                report = report.field("output", &path);
-            }
-            return Ok(report.diagnostic(stopped));
-        }
+    attempt.relay()?;
+    let interrupted = interrupt.requested();
+    let Attempt { lease, finished, output, .. } = attempt;
+    let mut finished = match finished {
+        Err(fault) if interrupted => return Ok(interrupted_outcome(lease.run(), warnings, fault, output)),
         result => result?,
     };
-    if let (Some(sizing), Some(finished)) = (&sizing, &finished) {
-        warnings.extend(sizing.finish(&lease, finished, interrupted));
+    if let Some(finished) = &mut finished
+        && retry_memory.is_some() && !matches!(finished.ended, Ended::Retired(_))
+    {
+        finished.ended = Ended::Retired("the run reached its learned hard memory cap".into());
     }
     let ended = match finished.as_ref().map(|f| &f.ended) {
         None | Some(Ended::Cancelled(None)) if interrupted => {
@@ -245,6 +209,8 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         left: finished.as_ref().map_or(0, |f| f.left),
         measured: finished.as_ref().and_then(|f| f.measured),
         expected_ms: lease.record().ticket.expected_ms,
+        retry_memory: retry_memory.filter(|_| !interrupted && !mode.automatic()),
+        retried,
         handoff_wait: finished.as_ref().and_then(|f| f.handoff_wait.clone()),
         tmpfs: finished.and_then(|f| f.temp),
         output,
@@ -257,12 +223,47 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     })
 }
 
+fn settle_estimate(
+    attempt: &Attempt,
+    sizing: Option<&Sizing>,
+    warnings: &mut Vec<Diagnostic>,
+    interrupt: &Interrupt,
+) -> Option<u64> {
+    let (Some(sizing), Ok(Some(finished))) = (sizing, &attempt.finished) else {
+        return None;
+    };
+    let interrupted = interrupt.requested();
+    warnings.extend(sizing.finish(&attempt.lease, finished, interrupted));
+    sizing.cap_retry(finished).filter(|_| !interrupted)
+}
+
+fn interrupted_outcome(
+    run: &RunId,
+    warnings: Vec<Diagnostic>,
+    fault: Failure,
+    output: Option<PathBuf>,
+) -> Outcome {
+    let mut report = Outcome::new().exit(Exit::Interrupted).diagnostics(warnings).diagnostics(fault.0);
+    let mut stopped = Diagnostic::error(&code::CANCELLED, format!("run {run} was interrupted"));
+    if let Some(path) = output {
+        stopped = stopped.note(format!("captured output is in {}", path.display()));
+        report = report.field("output", &path);
+    }
+    report.diagnostic(stopped)
+}
+
+enum Destination<'a> {
+    Log(&'a std::path::Path, std::fs::File),
+    Buffer(&'a capture::Buffered),
+    Inherit,
+}
+
 /// Starts the command under the lease, its output in the log at `output` when one is named, and
 /// waits for it; `None` when the run was cancelled before it started.
 fn launch(
     lease: &mut fastgate_queue::Lease,
     argv: &[OsString],
-    output: Option<(&std::path::Path, std::fs::File)>,
+    output: Destination<'_>,
     memory_wait: StartWait,
     interrupt: &Interrupt,
     duplicate: impl FnOnce(
@@ -277,7 +278,7 @@ fn launch(
         )
     };
     let (captures, streams) = match output {
-        Some((path, file)) => {
+        Destination::Log(path, file) => {
             let (capture, out, err) =
                 capture::Capture::start(file, argv, duplicate).map_err(|e| {
                     Failure::from(Diagnostic::error(
@@ -287,11 +288,15 @@ fn launch(
                 })?;
             (vec![capture], Some((out, err)))
         }
-        None if std::env::var_os(capture::INHERITED).is_some() => {
+        Destination::Buffer(buffer) => {
+            let (captures, out, err) = buffer.capture(argv).map_err(failure)?;
+            (captures, Some((out, err)))
+        }
+        Destination::Inherit if std::env::var_os(capture::INHERITED).is_some() => {
             let (captures, out, err) = capture::Capture::forward(argv).map_err(failure)?;
             (captures, Some((out, err)))
         }
-        None => (Vec::new(), None),
+        Destination::Inherit => (Vec::new(), None),
     };
     let launched = lease.launch_observed(argv, memory_wait, interrupt, |cmd| {
         if let Some((out, err)) = streams {

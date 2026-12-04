@@ -51,7 +51,7 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
     let d = launch(
         &mut lease,
         &argv,
-        Some((&path, log_file(&path).expect("fixture log"))),
+        Destination::Log(&path, log_file(&path).expect("fixture log")),
         StartWait::No,
         &Interrupt::catch().expect("foreground signal handler"),
         |_| Err(std::io::Error::other("duplicate descriptor failed")),

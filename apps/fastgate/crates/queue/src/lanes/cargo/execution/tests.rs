@@ -100,6 +100,8 @@ fn external_cargo_source_cannot_certify_a_warm_handoff() {
         left: 0,
         warnings: Vec::new(),
         cap_at_peak: None,
+        hard_memory_limit: false,
+        kernel_memory_peak: None,
         handoff_wait: None,
         temp: None,
         unmeasured: None,

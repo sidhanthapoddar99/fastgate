@@ -27,6 +27,8 @@ pub(crate) struct SliceMemory {
     pub(crate) max: u64,
     pub(crate) cpu_usec: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kernel_memory_peak: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cap_at_peak: Option<u64>,
 }
 
@@ -61,6 +63,7 @@ impl Slice {
             kills,
             cap_at_peak,
         } = local_cap_events(pin, &self.dir, baseline)?;
+        let kernel_memory_peak = read_kernel_peak(pin);
         // The pin was bound to this activation before sampling. Seeing the same invocation
         // and inode after the read rules out a restart that retained the inode.
         let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
@@ -74,8 +77,26 @@ impl Slice {
             local_max: max,
             max,
             cpu_usec,
+            kernel_memory_peak,
             cap_at_peak,
         })
+    }
+
+    pub(crate) fn settled_peak(&self, owner: &SliceOwnership, pin: &OwnedFd) -> Option<u64> {
+        use crate::bounded_io::{MonotonicDeadline, remaining, within_cutoff};
+        const WINDOW: Duration = Duration::from_millis(100);
+        // A missing terminal peak is advisory. Leave the retirement proof its own time.
+        if remaining(2 * WINDOW) < 2 * WINDOW {
+            return None;
+        }
+        let peak = read_kernel_peak(pin)?;
+        let shown = within_cutoff(MonotonicDeadline::after(WINDOW), || {
+            properties(&self.name, &["ControlGroupId", "InvocationID"])
+        })
+        .ok()?;
+        self.sample_owner_matches(owner, &shown)
+            .ok()?
+            .then_some(peak)
     }
 
     pub(crate) fn launcher_oom(
@@ -177,14 +198,21 @@ pub(crate) struct CapBaseline {
     limit: u64,
 }
 
+fn counter(pin: &OwnedFd, file: &str) -> Option<u64> {
+    let text = crate::bounded_io::text_at(pin, Path::new(file)).ok()?;
+    machine::parse::count(&text)
+}
+
+fn read_kernel_peak(pin: &OwnedFd) -> Option<u64> {
+    read_cap_advice(pin, |pin| {
+        counter(pin, "memory.peak").filter(|peak| *peak > 0)
+    })
+}
+
 fn cap_and_peak(pin: &OwnedFd) -> Option<(u64, u64)> {
-    let count = |file| {
-        let text = crate::bounded_io::text_at(pin, Path::new(file)).ok()?;
-        machine::parse::count(&text)
-    };
     Some((
-        count("memory.max").filter(|n| *n > 0)?,
-        count("memory.peak")?,
+        counter(pin, "memory.max").filter(|n| *n > 0)?,
+        counter(pin, "memory.peak")?,
     ))
 }
 

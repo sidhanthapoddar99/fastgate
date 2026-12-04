@@ -71,16 +71,55 @@ async function createFixture(pinName: string) {
     [[ $1 == queue ]]
     if [[ $2 == --json ]]; then cat "$FG_FIXTURE/queue.json"; exit; fi
     if [[ $2 == exec && $# == 3 && $3 == --help ]]; then
-      [[ $FG_PIN_SCENARIO == refuse-estimate ]] || exit 2
-      printf '      --estimate <KEY>\n'
+      case "$FG_PIN_SCENARIO" in
+        refuse-estimate|resource-retry-*) printf '      --estimate <KEY>\n      --estimate-mode <MODE>\n' ;;
+        refuse-old-estimate) printf '      --estimate <KEY>\n' ;;
+        *) exit 2 ;;
+      esac
       exit
     fi
     [[ $2 == exec && $4 == --run ]]
     printf '%s\\n' "$@" > "$FG_FIXTURE/pin-args"
     case "$FG_PIN_SCENARIO" in
-      refuse|refuse-estimate)
+      refuse|refuse-estimate|refuse-old-estimate)
         echo '{"exit_code":2,"diagnostics":[{"rendered":"the ask cannot fit"}]}'
         exit 2 ;;
+      resource-retry-*)
+        run=$5
+        output_dir="$FASTGATE_HOME/queue/v1/output"
+        output="$output_dir/$run+fixture.log"
+        session="$FG_FIXTURE/.local/state/fast-gate-dev/pending/$run"
+        mkdir -p -- "$output_dir" "$session/gate-receipts"
+        touch "$session/payload-start"
+        mode=unknown estimate=none
+        for option; do
+          case "$option" in
+            --estimate-mode=*) mode=\${option#*=} ;;
+            --estimate=*) estimate=$option ;;
+            --) break ;;
+          esac
+        done
+        printf '%s %s %s\n' "$run" "$mode" "$estimate" >> "$FG_FIXTURE/attempts"
+        if [[ $mode == ceiling || $mode == rebuild-ceiling ]]; then
+          [[ ! -e "$session/gate-receipts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.all.all" ]]
+          if [[ $FG_PIN_SCENARIO != resource-retry-twice ]]; then
+            printf 'successful attempt output\n' > "$output"
+            printf 'committed second pass\n' > "$session/gate-receipts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.all.all"
+            jq -n --arg run "$run" --arg output "$output" \
+              '{exit_code:0,exec:{run:$run,ended:"exited",exit_code:0,output:$output}}'
+            exit
+          fi
+        fi
+        printf 'failed attempt output\n' > "$output"
+        printf 'discarded first pass\n' > "$session/gate-receipts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.all.all"
+        memory=134217728
+        [[ $FG_PIN_SCENARIO != resource-retry-invalid ]] || memory=536870912
+        jq -n --arg run "$run" --arg output "$output" --argjson memory "$memory" \
+          '{schema_version:1,command:"queue exec",ok:false,exit_code:3,
+            exec:{run:$run,ended:"retired",exit_code:null,signal:null,output:$output,memory:$memory,
+            requested:{memory:536870912},retry_memory:536870912}}'
+        [[ $FG_PIN_SCENARIO != resource-retry-interrupt ]] || kill -INT "$PPID"
+        exit 3 ;;
       crash) exit 70 ;;
       not-run)
         printf '{"exit_code":130,"exec":{"run":"%s","ended":"not-run","exit_code":null}}\\n' "$5"

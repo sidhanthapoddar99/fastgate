@@ -106,6 +106,15 @@ pub(super) struct RetiredSlice {
     owner: SliceOwnership,
     oom: Option<LauncherOom>,
     failed_scope: Option<FailedScope>,
+    kernel_memory_peak: Option<u64>,
+}
+
+#[derive(Default)]
+struct MemoryReport {
+    measured: Option<Measured>,
+    cap_at_peak: Option<u64>,
+    hard_memory_limit: bool,
+    kernel_memory_peak: Option<u64>,
 }
 
 pub(super) fn remove_receipt(ack: &Path, group: bool) {
@@ -251,7 +260,7 @@ impl Started {
             let outcome = ended(ack.as_ref(), status, |why| self.unknown(why))?;
             // The terminal receipt proves the command did not start. Leave retirement and
             // removal of the receipt to recovery, which has its own budget.
-            return Ok(self.report(ack, outcome, wall_ms, None, None));
+            return Ok(self.report(ack, outcome, wall_ms, MemoryReport::default()));
         }
         let deadline = match (
             cutoff.and_then(MonotonicDeadline::instant),
@@ -284,8 +293,19 @@ impl Started {
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
         let sampled_cpu = sampled.as_ref().and_then(|sample| sample.cpu_usec);
         let recorder = sampled.as_ref().map(|sample| sample.recorder);
-        let mut retired =
-            self.settle(deadline, sampled, interrupted(ack.as_ref(), status), asked)?;
+        let mut retired = self.settle(
+            deadline,
+            sampled,
+            interrupted(ack.as_ref(), status),
+            ack.as_ref().and_then(|ack| ack.memory.as_ref()),
+            asked,
+        )?;
+        let settled_peak = retired
+            .as_ref()
+            .and_then(|retired| retired.kernel_memory_peak);
+        let slice_oom = retired
+            .as_ref()
+            .is_some_and(|retired| matches!(retired.oom, Some(LauncherOom::SliceCap(_))));
         let failed_scope = retired
             .as_mut()
             .and_then(|retired| retired.failed_scope.take());
@@ -305,6 +325,13 @@ impl Started {
         }
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
+        let hard_memory_limit = self.owns
+            && cap_event(ack.as_ref(), memory, slice_oom)
+            && !asked()
+            && self
+                .store
+                .cancelled(&self.registration)
+                .is_ok_and(|cancelled| !cancelled);
         if self.owns {
             let ack = ack_name(&self.ack);
             if record.pending_creation() && matches!(ended, Ended::Cancelled(None)) {
@@ -325,7 +352,16 @@ impl Started {
         let cap_at_peak = memory
             .and_then(|memory| memory.cap_at_peak)
             .filter(|_| matches!(ended, Ended::Exited(status) if status.code() == Some(1)));
-        Ok(self.report(ack, ended, wall_ms, measured, cap_at_peak))
+        let kernel_memory_peak = memory
+            .and_then(|memory| memory.kernel_memory_peak)
+            .max(settled_peak);
+        let memory = MemoryReport {
+            measured,
+            cap_at_peak,
+            hard_memory_limit,
+            kernel_memory_peak,
+        };
+        Ok(self.report(ack, ended, wall_ms, memory))
     }
 
     fn verdict<'a>(
@@ -358,14 +394,14 @@ impl Started {
         ack: Option<Ack>,
         ended: Ended,
         wall_ms: u64,
-        measured: Option<Measured>,
-        cap_at_peak: Option<u64>,
+        memory: MemoryReport,
     ) -> Finished {
         Finished {
             ended,
             wall_ms,
             payload_timing: ack.as_ref().and_then(|a| a.payload_timing),
-            measured,
+            measured: memory.measured,
+            kernel_memory_peak: memory.kernel_memory_peak,
             left: ack.as_ref().map_or(0, |a| a.left),
             handoff_wait: ack.as_ref().and_then(|a| a.handoff_wait.clone()),
             temp: ack.and_then(|a| a.temp),
@@ -373,9 +409,10 @@ impl Started {
                 None => Some(super::FALLBACK_WARNING.to_owned()),
                 Some(_) => Some("its memory was not sampled while it ran".to_owned()),
             }
-            .filter(|_| measured.is_none()),
+            .filter(|_| memory.measured.is_none()),
             warnings: self.warnings,
-            cap_at_peak,
+            cap_at_peak: memory.cap_at_peak,
+            hard_memory_limit: memory.hard_memory_limit,
         }
     }
 
@@ -591,6 +628,7 @@ impl Started {
         deadline: Option<Instant>,
         sampled: Option<SampledSlice>,
         interrupted_receipt: Option<&Ack>,
+        terminal_memory: Option<&SliceMemory>,
         asked: &dyn Fn() -> bool,
     ) -> fastgate_diag::Result<Option<RetiredSlice>> {
         let Some(slice) = &self.slice else {
@@ -603,6 +641,13 @@ impl Started {
         let oom = interrupted_receipt.map_or(Ok((None, None)), |ack| {
             slice.launcher_oom(&owner, &pin, ack.scope_invocation.as_deref())
         });
+        let kernel_memory_peak = if terminal_memory
+            .is_some_and(|memory| memory.owner == owner && memory.kernel_memory_peak.is_some())
+        {
+            None
+        } else {
+            slice.settled_peak(&owner, &pin)
+        };
         // The caller's interrupt or a cancel mark ends the wait after a failed manager call. An
         // unreadable mark keeps the wait going until its deadline.
         let stopped = || asked() || self.store.cancelled(&self.registration).unwrap_or(false);
@@ -617,6 +662,7 @@ impl Started {
             owner,
             oom,
             failed_scope,
+            kernel_memory_peak,
         }))
     }
 
@@ -705,6 +751,21 @@ impl Started {
             ),
         ))
     }
+}
+
+/// The memory counters passed here belong to the verified retired slice and its direct launcher
+/// scope. A descendant's lower cap and an OOM victim without a local event do not prove this cap.
+fn cap_event(ack: Option<&Ack>, memory: Option<&SliceMemory>, slice_oom: bool) -> bool {
+    let Some(ack) = ack else {
+        return false;
+    };
+    if !matches!(ack.start, Start::Started(..)) || ack.interrupted || ack.trouble.is_some() {
+        return false;
+    }
+    slice_oom
+        || memory.is_some_and(|memory| {
+            memory.local_oom > 0 || (memory.max > 0 && memory.kills == 0 && ack.retired.is_none())
+        })
 }
 
 /// The receipt of a launcher that started the command and then failed before writing its end.
@@ -990,6 +1051,7 @@ mod tests {
             local_max: 0,
             max: 0,
             cpu_usec: None,
+            kernel_memory_peak: None,
             cap_at_peak: None,
         };
         Replaced {
@@ -1033,7 +1095,7 @@ mod tests {
         let missing = terminal_ack(&missing_path, registration.seq, None);
         let waiter = fixture_waiter(store, registration, slice, ack_path);
         let settled = waiter
-            .settle(None, Some(original), None, &|| false)
+            .settle(None, Some(original), None, None, &|| false)
             .expect("the original descriptor was unlinked");
         let owner = settled.as_ref().map(|retired| &retired.owner);
         let fault = waiter
@@ -1185,6 +1247,7 @@ mod tests {
             local_max: 0,
             max: 7,
             cpu_usec: None,
+            kernel_memory_peak: None,
             cap_at_peak: None,
         };
         let ack = terminal_ack(&ack_path, fixture.registration.seq, Some(&evidence));
@@ -1195,6 +1258,7 @@ mod tests {
                     owner,
                     oom: None,
                     failed_scope: None,
+                    kernel_memory_peak: None,
                 }),
                 Some(&ack),
                 ExitStatus::from_raw(0),
@@ -1205,6 +1269,36 @@ mod tests {
             result,
             Ended::Retired(why) if why.contains("7 max events") && why.contains("--memory")
         ));
+    }
+
+    #[test]
+    fn a_verified_max_event_counts_even_when_the_command_exits_nonzero() {
+        let root = tempfile::tempdir().expect("fixture");
+        let fixture = replaced_slice(root.path());
+        let ack_path = reserve_ack(&fixture.store, &fixture.registration).expect("reserve");
+        let code = ExitStatus::from_raw(7 << 8);
+        let mut memory = SliceMemory {
+            owner: fixture.original.owner,
+            kills: 0,
+            local_oom: 0,
+            local_max: 0,
+            max: 7,
+            cpu_usec: None,
+            kernel_memory_peak: None,
+            cap_at_peak: None,
+        };
+        let mut ack = terminal_ack(&ack_path, fixture.registration.seq, Some(&memory));
+        ack.end = Some(code);
+        assert!(cap_event(Some(&ack), Some(&memory), false));
+
+        ack.retired = Some("the floor stopped holding".into());
+        assert!(!cap_event(Some(&ack), Some(&memory), false));
+        ack.retired = None;
+        memory.kills = 1;
+        assert!(!cap_event(Some(&ack), Some(&memory), false));
+
+        ack.interrupted = true;
+        assert!(!cap_event(Some(&ack), None, true));
     }
 
     #[test]

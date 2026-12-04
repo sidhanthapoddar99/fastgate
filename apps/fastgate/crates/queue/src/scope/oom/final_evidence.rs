@@ -131,6 +131,7 @@ mod tests {
             local_max: 3,
             max: 3,
             cpu_usec: None,
+            kernel_memory_peak: Some(1024),
             cap_at_peak: None,
         };
         let evidence = scope.finish_scope(Ok(memory.clone()), None, |unit, fields| {
@@ -141,6 +142,7 @@ mod tests {
             Ok(reply(&scope, INVOCATION))
         });
         let combined = evidence.memory.expect("both counter samples were verified");
+        assert_eq!(combined.kernel_memory_peak, Some(1024));
         assert_eq!(
             (combined.max, combined.local_oom, combined.kills),
             (5, 1, 1)
