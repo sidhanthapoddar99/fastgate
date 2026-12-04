@@ -21,14 +21,32 @@ pub(super) struct ChildArgs {
     pub(super) capture: Capture,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Delegation {
+    None,
+    Cases,
+    Recorder,
+}
+
 impl ChildArgs {
-    pub(super) fn delegate(&mut self, delegated: bool) -> fastgate_diag::Result<()> {
-        if delegated {
+    pub(super) fn delegate(&mut self, delegation: Delegation) -> fastgate_diag::Result<()> {
+        if !matches!(delegation, Delegation::None) {
             let end = self
                 .words
                 .iter()
                 .position(|arg| arg == "--")
                 .ok_or_else(|| crate::guard::unavailable("delegation requires a target scope"))?;
+            if matches!(delegation, Delegation::Recorder) {
+                let policy = self.words[..end]
+                    .iter_mut()
+                    .find(|arg| *arg == "OOMPolicy=kill")
+                    .ok_or_else(|| {
+                        crate::guard::unavailable("recording requires a target OOM policy")
+                    })?;
+                // Systemd observes the scope's whole subtree. The native scheduler checks
+                // the separate verdict domain, and the admitted job keeps its original caps.
+                *policy = "OOMPolicy=continue".into();
+            }
             self.words.insert(end, "--property=Delegate=memory".into());
         }
         Ok(())

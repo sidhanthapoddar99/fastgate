@@ -314,6 +314,7 @@ fn observe(
         argv,
         &crate::rust_runner_env(),
         remaining(ctx, deadline)?,
+        disk.is_some(),
         &mut |line| {
             let Some(text) = line.strip_prefix(wire::CASE_LINE) else {
                 return true;

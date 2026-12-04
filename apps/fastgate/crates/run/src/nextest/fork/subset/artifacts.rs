@@ -1,6 +1,7 @@
 //! Content identities for private producer output, keyed by nextest's stable binary ID.
 
 use super::super::producer::Product;
+use super::Environments;
 use fastgate_observe::{InputKind, ordinary::declared_input};
 use nextest_runner::list::{RustTestSuite, TestList};
 use sha2::{Digest, Sha256};
@@ -17,6 +18,7 @@ pub(in crate::nextest::fork) fn cohort_digests(
     cases: &TestList<'_>,
     product: &Product,
     deadline: Instant,
+    environments: &Environments,
 ) -> BTreeMap<String, [u8; 32]> {
     if product.questions.is_none() {
         return BTreeMap::new();
@@ -33,8 +35,10 @@ pub(in crate::nextest::fork) fn cohort_digests(
     cases
         .iter()
         .filter_map(|suite| {
-            suite_digest(suite, &common, product, &digests)
-                .map(|digest| (suite.binary_id.to_string(), digest))
+            let group = suite.binary_id.to_string();
+            let environment = environments.groups.get(&group)?;
+            suite_digest(suite, &common, environment, product, &digests)
+                .map(|digest| (group, digest))
         })
         .collect()
 }
@@ -42,13 +46,15 @@ pub(in crate::nextest::fork) fn cohort_digests(
 fn suite_digest(
     suite: &RustTestSuite<'_>,
     common: &[u8; 32],
+    environment: &[u8; 32],
     product: &Product,
     digests: &BTreeMap<&Path, &[u8; 32]>,
 ) -> Option<[u8; 32]> {
     let path = suite.binary_path.as_std_path();
     let mut hash = Sha256::new();
-    hash.update(b"Rust test cohort v2\0");
+    hash.update(b"Rust test cohort v3\0");
     hash.update(common);
+    hash.update(environment);
     if !product.check(path) {
         return None;
     }

@@ -3,7 +3,7 @@
 
 use super::cut::{self, CutUnit, LabelOwner, Metadata, TargetRows};
 use super::{SealedLabel, SealedUnit};
-use fastgate_answer::{STAMP_LEN, Stamp};
+use fastgate_answer::{MEMO_ENTRY_LEN, Memo, Moment, STAMP_LEN, Stamp};
 use fastgate_passes::Checkout;
 use fastgate_segment::{Error, Node, Seal, SealBuilder, Span, Unit, Unsealed};
 use fastgate_tree::{Digest, Projection};
@@ -110,9 +110,13 @@ fn add_label(
     name: &[u8],
     answer: Option<&SealedLabel>,
 ) -> Result<(), Error> {
-    let mut named = Vec::with_capacity(name.len() + 1);
+    let memo = answer.and_then(|answer| answer.memo.as_ref());
+    let mut named = Vec::with_capacity(name.len() + 1 + memo.map_or(0, |bytes| bytes.len()));
     let kind = answer.map_or(0, |answer| if answer.walks { 2 } else { 1 });
-    named.push(kind);
+    named.push(kind + 2 * u8::from(memo.is_some()));
+    if let Some(bytes) = memo {
+        named.extend_from_slice(bytes);
+    }
     named.extend_from_slice(name);
     let stamp = answer
         .and_then(|answer| answer.stamp)
@@ -254,12 +258,25 @@ impl SealedView<'_> {
 
     pub(crate) fn label(&self, index: usize) -> Option<(Digest, bool)> {
         let id = self.row.labels.clone().nth(index)?;
-        let walks = match self.file.label(id)?.first()? {
-            1 => false,
-            2 => true,
-            _ => return None,
-        };
-        Some((Digest(*self.file.answer(id)?), walks))
+        label_answer(self.file, id)
+    }
+
+    pub(super) fn restore_memo(&self, memo: &mut Memo, before: &Moment) {
+        if !cut::stores_memos(self.file) {
+            return;
+        }
+        for id in self.row.labels.clone() {
+            let Some((3 | 4, bytes)) = self.file.label(id).and_then(<[u8]>::split_first) else {
+                continue;
+            };
+            let Some(saved) = bytes.first_chunk::<MEMO_ENTRY_LEN>() else {
+                continue;
+            };
+            if let Some(stamp) = self.file.stamp(id).and_then(Stamp::from_bytes) {
+                // A conflicting observation poisons just this stamp, forcing a current read.
+                let _ = memo.restore(stamp, saved, before);
+            }
+        }
     }
 
     pub(crate) fn node(&self, index: usize) -> Option<Digest> {
@@ -284,11 +301,30 @@ impl SealedView<'_> {
     }
 }
 
+pub(super) fn label_answer(seal: &Seal, id: u32) -> Option<(Digest, bool)> {
+    let (&kind, name) = seal.label(id)?.split_first()?;
+    let walks = match kind {
+        1 | 2 => kind == 2,
+        3 | 4 if cut::stores_memos(seal) && name.len() >= MEMO_ENTRY_LEN => kind == 4,
+        _ => return None,
+    };
+    Some((Digest(*seal.answer(id)?), walks))
+}
+
 fn read_label(seal: &Seal, id: u32) -> Option<(Option<SealedLabel>, Vec<u8>)> {
     let (kind, name) = seal.label(id)?.split_first()?;
+    let (memo, name) = if matches!(kind, 3 | 4) {
+        if !cut::stores_memos(seal) {
+            return None;
+        }
+        let (memo, name) = name.split_first_chunk::<MEMO_ENTRY_LEN>()?;
+        (Some(*memo), name)
+    } else {
+        (None, name)
+    };
     let label = match kind {
         0 => None,
-        1 | 2 => {
+        1..=4 => {
             let bytes = seal.stamp(id)?;
             let stamp = if bytes == &[0; STAMP_LEN] {
                 None
@@ -298,7 +334,8 @@ fn read_label(seal: &Seal, id: u32) -> Option<(Option<SealedLabel>, Vec<u8>)> {
             Some(SealedLabel {
                 own: Digest(*seal.answer(id)?),
                 stamp,
-                walks: *kind == 2,
+                walks: matches!(kind, 2 | 4),
+                memo,
             })
         }
         _ => return None,

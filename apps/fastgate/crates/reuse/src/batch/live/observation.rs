@@ -1,11 +1,13 @@
 //! A live answer and the stamp or lookup result that pass B must repeat.
 
 mod access;
+mod devices;
 
 use access::AccessProof;
+use devices::{access_queries, character_device, special, terminal_device, verify_device};
 use fastgate_answer::{
-    Coarse, DirectoryAnchor, HostPseudo, Kind, LeaseAncestor, NoLease, Refused, Root, SharedTemp,
-    Stamp, host_pseudo, shared_temp_traversal,
+    Coarse, DirectoryAnchor, HostPseudo, Kind, LeaseAncestor, Memo, NoLease, Refused, Root,
+    SharedTemp, Stamp, host_pseudo, shared_temp_traversal,
 };
 use fastgate_tree::{
     AccessAnswers, Answer, Ask, Digest, FileSystemKind, Kind as TreeKind, Listing, Meta, Name,
@@ -25,6 +27,7 @@ pub(in crate::batch) enum Failure {
     BadListing,
     MissingDetail,
     UnsupportedRead,
+    TerminalDevice,
 }
 
 impl fmt::Display for Failure {
@@ -38,6 +41,9 @@ impl fmt::Display for Failure {
             Self::UnsupportedRead => f.write_str(
                 "the read target is neither a regular file nor a supported kernel device",
             ),
+            Self::TerminalDevice => {
+                f.write_str("the open target is no longer a direct controlling-terminal device")
+            }
         }
     }
 }
@@ -51,6 +57,7 @@ impl From<Refused> for Failure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Presence {
     Present(Stamp),
+    StableDirectory(Stamp),
     Absent,
     Denied(Errno),
     HostPseudo(HostPseudo),
@@ -59,14 +66,29 @@ enum Presence {
 }
 
 impl Presence {
-    fn collect(stat: Stat) -> Result<Self, Failure> {
+    fn collect(stat: Stat, ask: Ask) -> Result<Self, Failure> {
         match stat {
+            Ok(stamp) if ask.stable_directory_only() && stamp.kind() == Kind::Directory => {
+                Ok(Self::StableDirectory(stamp))
+            }
             Ok(stamp) => Ok(Self::Present(stamp)),
             Err(Refused::Errno(Errno::NOENT)) => Ok(Self::Absent),
             Err(Refused::Errno(errno @ (Errno::ACCESS | Errno::NOTDIR | Errno::NAMETOOLONG))) => {
                 Ok(Self::Denied(errno))
             }
             Err(why) => Err(why.into()),
+        }
+    }
+
+    fn agrees(self, next: Self, ask: Ask) -> bool {
+        match (self, next) {
+            (Self::StableDirectory(before), Self::StableDirectory(after)) => {
+                before.same_stable_directory(&after)
+            }
+            (Self::Present(before), Self::Present(after)) if character_device(ask, &before) => {
+                before.same_character_device(&after)
+            }
+            _ => self == next,
         }
     }
 }
@@ -90,6 +112,7 @@ struct Details {
     access: AccessProof,
     access_queries: AccessAnswers,
     filesystem_kind: Option<FileSystemKind>,
+    controlling_terminal_device: bool,
 }
 
 #[derive(Debug)]
@@ -98,7 +121,14 @@ struct FileData {
     lease_reason: Option<&'static str>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ReadContext<'a> {
+    pub(super) sampled: Coarse,
+    pub(super) memo: &'a Memo,
+}
+
 impl Observation {
+    #[cfg(test)]
     pub fn read(
         root: &Root,
         path: &Path,
@@ -106,15 +136,34 @@ impl Observation {
         stat: Stat,
         sampled: Coarse,
     ) -> Result<Self, Failure> {
+        Self::read_with_memo(
+            root,
+            path,
+            ask,
+            stat,
+            ReadContext {
+                sampled,
+                memo: &Memo::new(),
+            },
+        )
+    }
+
+    pub(super) fn read_with_memo(
+        root: &Root,
+        path: &Path,
+        ask: Ask,
+        stat: Stat,
+        read: ReadContext<'_>,
+    ) -> Result<Self, Failure> {
         let presence = if ask.contains(Ask::LEASE_ANCESTOR_STAT) {
             Presence::LeaseAncestor(lease_ancestor(root, path, ask, stat)?)
         } else if let Some(anchor) = shared_temp_traversal(root.path(), path, ask) {
             Presence::SharedTemp(SharedTemp::read(anchor, Some(stat?))?)
         } else {
-            Presence::collect(stat)?
+            Presence::collect(stat, ask)?
         };
         let mut details = match presence {
-            Presence::Present(stamp) => Details::read(root, path, ask, &stamp, sampled)?,
+            Presence::Present(stamp) => Details::read(root, path, ask, &stamp, read)?,
             _ => Details::default(),
         };
         if ask.contains(Ask::DIRECTORY_ANCHOR) {
@@ -122,7 +171,7 @@ impl Observation {
         }
         if let Presence::Present(stamp) = presence {
             details.access.check(root, path, ask, &stamp);
-            details.access_queries = root.access_queries(path, &stamp, ask)?;
+            details.access_queries = access_queries(root, path, ask, &stamp)?;
         }
         let mount_strict = root.file_system().operational_reason().is_none();
         Ok(Self {
@@ -142,9 +191,18 @@ impl Observation {
 
     pub fn keep_plain_enter(&mut self, root: &Root, path: &Path, stat: Stat, sampled: Coarse) {
         if matches!(self.presence, Presence::LeaseAncestor(_)) || self.details.anchor.is_some() {
-            self.details.traversal = Self::read(root, path, Ask::ENTER, stat, sampled)
-                .ok()
-                .map(Box::new);
+            self.details.traversal = Self::read_with_memo(
+                root,
+                path,
+                Ask::ENTER,
+                stat,
+                ReadContext {
+                    sampled,
+                    memo: &Memo::new(),
+                },
+            )
+            .ok()
+            .map(Box::new);
         }
     }
 
@@ -193,19 +251,23 @@ impl Observation {
                 Err(Failure::Moved)
             };
         }
-        if self.presence != Presence::collect(stat)? {
+        let current = Presence::collect(stat, ask)?;
+        if !self.presence.agrees(current, ask) {
             return Err(Failure::Moved);
         }
-        if let Presence::Present(stamp) = self.presence {
+        if let Presence::Present(stamp) = current {
             self.details.access.check(root, path, ask, &stamp);
             self.details.check_device(root, path, ask, stamp);
-            if self.details.access_queries != root.access_queries(path, &stamp, ask)? {
+            if self.details.access_queries != access_queries(root, path, ask, &stamp)? {
                 return Err(Failure::Moved);
             }
             if ask.contains(Ask::FILESYSTEM_KIND)
                 && self.details.filesystem_kind != Some(root.filesystem_kind(path, &stamp)?)
             {
                 return Err(Failure::Moved);
+            }
+            if ask.contains(Ask::CONTROLLING_TERMINAL_DEVICE) {
+                terminal_device(root, path, &stamp)?;
             }
         }
         Ok(())
@@ -233,6 +295,10 @@ impl Observation {
         }
         match self.presence {
             Presence::Present(stamp) => self.details.answer(ask, &stamp),
+            Presence::StableDirectory(stamp) if ask.stable_directory_only() => {
+                self.details.answer(ask, &stamp)
+            }
+            Presence::StableDirectory(_) => Err(Failure::MissingDetail),
             Presence::Absent => Ok(Answer::Absent),
             Presence::Denied(errno) => {
                 Answer::denied(errno.raw_os_error()).map_err(|_| Failure::MissingDetail)
@@ -255,6 +321,13 @@ impl Observation {
         }
     }
 
+    pub(in crate::batch) fn file_stamp(&self) -> Option<Stamp> {
+        match self.presence {
+            Presence::Present(stamp) if stamp.kind() == Kind::File => Some(stamp),
+            _ => None,
+        }
+    }
+
     pub fn operational_mount(&self) -> bool {
         !self.mount_strict
     }
@@ -269,6 +342,7 @@ impl Observation {
                         .traversal
                         .as_ref()
                         .is_some_and(|obs| obs.no_lease(ask)))
+            || ask.stable_directory_only()
             || wants_metadata(ask)
                 && matches!(&self.details.file, Some(Ok(file)) if file.lease_reason.is_some())
     }
@@ -295,6 +369,10 @@ fn lease_ancestor(
 mod filesystem_kind_tests;
 #[cfg(test)]
 mod pseudo_tests;
+#[cfg(test)]
+mod stable_directory_tests;
+#[cfg(test)]
+mod terminal_tests;
 
 impl Details {
     fn read(
@@ -302,17 +380,26 @@ impl Details {
         path: &Path,
         ask: Ask,
         stamp: &Stamp,
-        sampled: Coarse,
+        read: ReadContext<'_>,
     ) -> Result<Self, Failure> {
-        if !ask.is_directory_anchor() && !stamp.settled(sampled) {
+        if !ask.is_directory_anchor()
+            && !character_device(ask, stamp)
+            && !stamp.settled(read.sampled)
+        {
             return Err(Refused::Unsettled.into());
         }
         let mut details = Self::default();
         if ask.contains(Ask::FILESYSTEM_KIND) {
             details.filesystem_kind = Some(root.filesystem_kind(path, stamp)?);
         }
+        if ask.contains(Ask::CONTROLLING_TERMINAL_DEVICE) {
+            terminal_device(root, path, stamp)?;
+            details.controlling_terminal_device = true;
+        }
         match stamp.kind() {
-            Kind::File if wants_metadata(ask) => details.read_file(root, path, ask, stamp),
+            Kind::File if wants_metadata(ask) => {
+                details.read_file(root, path, ask, stamp, read.memo)
+            }
             Kind::Link => {
                 let (seen, bytes) = root.link(path)?;
                 same(stamp, &seen)?;
@@ -334,8 +421,20 @@ impl Details {
         }
     }
 
-    fn read_file(&mut self, root: &Root, path: &Path, ask: Ask, stamp: &Stamp) {
-        if ask.contains(Ask::EXEC) {
+    fn read_file(&mut self, root: &Root, path: &Path, ask: Ask, stamp: &Stamp, memo: &Memo) {
+        let exec = ask.contains(Ask::EXEC);
+        if root.file_system().operational_reason().is_none()
+            && let Some(saved) = memo.get(stamp)
+            && root.inspect(path, *stamp, exec, |_| ()).is_ok()
+        {
+            self.file = Some(Ok(FileData {
+                digest: Digest(*saved.digest()),
+                lease_reason: saved.lease().operational_reason(),
+            }));
+            self.exec = exec.then_some(Ok((stamp.mode() & 0o111) as u16));
+            return;
+        }
+        if exec {
             let exec = root
                 .read_exec(path, &NoLease)
                 .map_err(Failure::from)
@@ -379,7 +478,7 @@ impl Details {
         if wants_contents(ask) && special(stamp.kind()) {
             needed(&self.device)?;
         }
-        if wants_metadata(ask) {
+        if ask.wants_meta() {
             object.meta = Some(Meta {
                 mode: stamp.mode() as u16,
                 uid: stamp.uid(),
@@ -397,6 +496,18 @@ impl Details {
         }
         if ask.contains(Ask::FILESYSTEM_KIND) {
             object.filesystem_kind = Some(self.filesystem_kind.ok_or(Failure::MissingDetail)?);
+        }
+        if ask.contains(Ask::STABLE_DIRECTORY) {
+            object.stable_directory = Some(stamp.stable_directory().ok_or(Failure::MissingDetail)?);
+        }
+        if character_device(ask, stamp) {
+            object.character_device = stamp.rdev();
+        }
+        if ask.contains(Ask::CONTROLLING_TERMINAL_DEVICE) {
+            if !self.controlling_terminal_device {
+                return Err(Failure::MissingDetail);
+            }
+            object.controlling_terminal_device = true;
         }
         object.link.clone_from(&self.link);
         Ok(Answer::present(object))
@@ -428,22 +539,6 @@ fn same(expected: &Stamp, seen: &Stamp) -> Result<(), Failure> {
 
 fn wants_metadata(ask: Ask) -> bool {
     ask.intersects(Ask::STAT | Ask::READ | Ask::EXEC)
-}
-
-fn special(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::CharDevice | Kind::BlockDevice | Kind::Fifo | Kind::Socket
-    )
-}
-
-fn verify_device(root: &Root, path: &Path, ask: Ask, stamp: Stamp) -> Result<(), Failure> {
-    if ask.contains(Ask::EXEC) {
-        return Err(Failure::UnsupportedRead);
-    }
-    root.kernel_device(path, stamp)?
-        .ok_or(Failure::UnsupportedRead)
-        .map(|_| ())
 }
 
 fn wants_contents(ask: Ask) -> bool {

@@ -4,7 +4,7 @@ mod marks;
 use super::*;
 use crate::TreeSigner;
 use crate::seal::{SealedUnit, write};
-use fastgate_answer::{Coarse, Root as Pinned, Stamp, stat_pass};
+use fastgate_answer::{Coarse, Memo, NoLease, Root as Pinned, Stamp, stat_pass};
 use fastgate_home::{Home, Located, Source};
 use fastgate_passes::{Batch as Records, Signer};
 use fastgate_tree::{
@@ -27,6 +27,8 @@ fn one_changed_label_refolds_only_its_ancestors() {
     assert_eq!(first.record.key, key);
     assert_eq!(first.rehashed_nodes, 0);
     let seal_before = fixture.seal_state();
+    let saved = SealState::read(&fixture.store, &fixture.checkout).unwrap();
+    assert_eq!(saved.memo(&[weak("one")]).len(), 3);
 
     fs::write(fixture.checkout.path().join("a/leaf"), b"edited").expect("edit input");
     let edited = fixture.publish("one", false);
@@ -119,15 +121,19 @@ impl Fixture {
             .map(|stamp| stamp.expect("stamp"))
             .collect::<Vec<_>>();
         let mut fold = Fold::portable(shape);
+        let mut memo = Memo::new();
         for ((id, path), stamp) in shape.labels().zip(&labels).zip(&stamps) {
             settle(stamp);
+            if save_seal && stamp.kind() == fastgate_answer::Kind::File {
+                memo.record(&pinned.read(path, &NoLease).unwrap()).unwrap();
+            }
             fold.answer(id, &answer(stamp, &pinned.path().join(path)))
                 .expect("fixture answer");
         }
         let coverage = Coverage::new();
         let pass = record(&self.store, name, shape, &coverage, &mut fold);
         let sealed = save_seal.then(|| {
-            SealedUnit::capture(&pass, shape, &fold, stamps.into_iter().map(Some))
+            SealedUnit::capture(&pass, shape, &fold, stamps.into_iter().map(Some), &memo)
                 .expect("seal state")
         });
         let mut batch = Records::new();

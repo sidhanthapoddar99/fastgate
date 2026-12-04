@@ -56,12 +56,29 @@ pub(super) fn target(
     if rust_cases(req, t) {
         return Ok(None);
     }
+    observe(req, t, None)
+}
+
+pub(super) fn file(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    file: &str,
+) -> fastgate_diag::Result<Option<Watched>> {
+    observe(req, t, Some(crate::command::per_file::lane(file)))
+}
+
+fn observe(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    file_lane: Option<String>,
+) -> fastgate_diag::Result<Option<Watched>> {
     let Some(plan) = req.observation else {
         return Ok(None);
     };
     let (target, lane) = t
         .part
         .map_or((t.name, "whole"), |part| (part.parent, t.name));
+    let lane = file_lane.unwrap_or_else(|| lane.to_owned());
     let Some(allowed) = plan
         .targets
         .get(t.name)
@@ -78,7 +95,7 @@ pub(super) fn target(
             RunIdentity {
                 run_id: req.run_id.to_owned(),
                 target: target.to_owned(),
-                lane: lane.to_owned(),
+                lane,
             },
         );
         if plan.narrow {
@@ -105,7 +122,7 @@ pub(super) fn target(
     let identity = RunIdentity {
         run_id: req.run_id.to_owned(),
         target: target.to_owned(),
-        lane: lane.to_owned(),
+        lane,
     };
     let mut recorder = Recorder::new(plan.policy.clone(), identity);
     recorder.scratch(req.scratch.path().to_owned());

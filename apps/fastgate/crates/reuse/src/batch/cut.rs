@@ -3,8 +3,12 @@
 mod claims;
 mod producer;
 
-use super::{BatchTiming, live, plan::Plan};
-use crate::{CutSeal, CutTarget, CutUnit, attempt::not_stored};
+use super::{
+    BatchTiming, live,
+    plan::{Candidate, Plan},
+};
+use crate::{CutLabel, CutSeal, CutTarget, CutUnit, attempt::not_stored};
+use fastgate_answer::Stamp;
 use fastgate_cut::{Asked, CaseId, Expiry, Marks};
 use fastgate_diag::Result;
 use fastgate_passes::{Attempt as Pending, Checkout, MarkCut, Store};
@@ -19,6 +23,7 @@ pub struct CheckedCut {
     seal: CutSeal,
     weak: Digest,
     origin: Option<String>,
+    rebuild: Option<RebuildSnapshot>,
     pub changed: Vec<u32>,
     pub marks: Marks,
 }
@@ -38,6 +43,21 @@ impl CheckedCut {
             .target(&self.weak)?
             .ok_or_else(|| not_stored("missing a checked test column"))
     }
+
+    /// Twice-confirmed live answers for all marked producer questions. A missing answer, or
+    /// anything other than a regular file at any of those labels, leaves no snapshot.
+    pub fn rebuild_answers(&self) -> Option<&RebuildSnapshot> {
+        self.rebuild.as_ref()
+    }
+}
+
+/// Current rebuild inputs, keyed by their exact saved producer fold and local label ordinals.
+pub type RebuildSnapshot = BTreeMap<CutLabel, RebuildAnswer>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RebuildAnswer {
+    answer: (Digest, bool),
+    stamp: Stamp,
 }
 
 /// Validates the sealed case proof with the checkout lock held. The caller supplies current
@@ -122,7 +142,8 @@ fn validate(
         seal,
         weak,
         origin: assessment.origin,
-        changed: assessment.changed,
+        changed: assessment.changes.labels,
+        rebuild: assessment.changes.rebuild,
         marks: assessment.marks,
     }))
 }
@@ -255,9 +276,31 @@ struct Validation<'a, 's, 'm> {
 }
 
 struct Assessment {
-    changed: Vec<u32>,
+    changes: Changes,
     marks: Marks,
     origin: Option<String>,
+}
+
+struct Changes {
+    labels: Vec<u32>,
+    rebuild: Option<RebuildSnapshot>,
+}
+
+impl Changes {
+    fn observe_rebuild(
+        &mut self,
+        label: CutLabel,
+        answer: Option<(Digest, bool)>,
+        stamp: Option<Stamp>,
+    ) {
+        let Some((answer, stamp)) = answer.zip(stamp) else {
+            self.rebuild = None;
+            return;
+        };
+        if let Some(rebuild) = &mut self.rebuild {
+            rebuild.insert(label, RebuildAnswer { answer, stamp });
+        }
+    }
 }
 
 impl Validation<'_, '_, '_> {
@@ -276,7 +319,7 @@ impl Validation<'_, '_, '_> {
         let Some(plan) = Plan::exact(&segments, self.questions.shapes()) else {
             return Ok(None);
         };
-        let Some(changed) = self.changed(roots, &plan, workers) else {
+        let Some(changes) = self.changed(roots, &plan, workers) else {
             return Ok(None);
         };
         let Some(passes) = self.verified_passes(&segments, &plan, &mut facts)? else {
@@ -291,46 +334,63 @@ impl Validation<'_, '_, '_> {
         let marks = self.marks(expiry, &passes.cases, &before, &after);
         let origin = passes.origin();
         Ok(Some(Assessment {
-            changed,
+            changes,
             marks,
             origin,
         }))
     }
 
-    fn changed(&self, roots: &Roots, plan: &Plan, workers: usize) -> Option<Vec<u32>> {
+    fn changed(&self, roots: &Roots, plan: &Plan, workers: usize) -> Option<Changes> {
         let inputs = live::validate(
             self.checkout,
             roots,
             plan,
             workers,
+            &self.target.memo(),
             &mut BatchTiming::default(),
         );
-        let mut changed = Vec::new();
+        let mut changes = Changes {
+            labels: Vec::new(),
+            rebuild: Some(RebuildSnapshot::new()),
+        };
         for (shape, units) in &self.questions.shapes {
             let candidate = plan.exact_shape(shape)?;
-            let mut fold = Fold::portable(&candidate.shape);
-            let current = candidate
-                .shape
-                .labels()
-                .zip(&candidate.questions)
-                .map(|(id, &question)| {
-                    let ask = candidate.shape.ask(id);
-                    inputs[question]
-                        .as_ref()
-                        .ok()
-                        .and_then(|input| input.answer(ask).ok())
-                        .and_then(|answer| fold.answer(id, &answer).ok())
-                        .and_then(|()| fold.label_digest(id))
-                })
-                .collect::<Vec<_>>();
+            let current = live_labels(candidate, &inputs);
             for posting in units.values().flatten() {
                 let saved = self.target.portable_answer(posting.global)?;
-                if *current.get(posting.ordinal)? != Some(saved) {
-                    changed.push(posting.global);
+                let answer = *current.get(posting.ordinal)?;
+                if answer != Some(saved) {
+                    changes.labels.push(posting.global);
+                }
+                if self.target.is_rebuild(posting.global) {
+                    let input = &inputs[candidate.questions[posting.ordinal]];
+                    let stamp = input.as_ref().ok().and_then(live::Observation::file_stamp);
+                    changes.observe_rebuild(self.target.label(posting.global)?, answer, stamp);
                 }
             }
         }
-        changed.sort_unstable();
-        Some(changed)
+        changes.labels.sort_unstable();
+        Some(changes)
     }
+}
+
+fn live_labels(
+    candidate: &Candidate,
+    inputs: &[std::result::Result<live::Observation, live::Failure>],
+) -> Vec<Option<(Digest, bool)>> {
+    let mut fold = Fold::portable(&candidate.shape);
+    candidate
+        .shape
+        .labels()
+        .zip(&candidate.questions)
+        .map(|(id, &question)| {
+            let ask = candidate.shape.ask(id);
+            inputs[question]
+                .as_ref()
+                .ok()
+                .and_then(|input| input.answer(ask).ok())
+                .and_then(|answer| fold.answer(id, &answer).ok())
+                .and_then(|()| fold.label_digest(id))
+        })
+        .collect()
 }

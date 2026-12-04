@@ -32,6 +32,11 @@ pub(super) fn reconcile(
             .refuse_hedge(run, requested, &evidence.subset_cases);
         return Ok(None);
     }
+    if applied.needs_whole_run() {
+        return Ok(Some(
+            "the worker could no longer verify the omitted Rust cases".into(),
+        ));
+    }
     if let Err(why) = driver.tree.verify_cut(driver, run, requested, applied) {
         return Ok(Some(why));
     }

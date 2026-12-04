@@ -9,7 +9,9 @@ use crate::frame::spec::Failure;
 use fastgate_config::{Loaded, global::CacheTree};
 use fastgate_diag::Diagnostic;
 use fastgate_home::{Area, Home, ProjectId};
-use fastgate_lint::{Control, Ctx, Job, Recording, UnitRecord, UnitResult};
+use fastgate_lint::{
+    Control, Ctx, Job, Recording, Tool, UnitRecord, UnitResult, run::clippy_target_dir,
+};
 use fastgate_queue::{Lease, RunId};
 use fastgate_run::process::redact::Redactor;
 use fastgate_walk::{Refusal, Roots, Walked};
@@ -19,6 +21,7 @@ use std::time::{Duration, Instant};
 
 pub(super) struct Run {
     recording: Recording,
+    home: Home,
     dir: Option<PathBuf>,
     redactor: Redactor,
 }
@@ -110,6 +113,7 @@ impl Run {
         let shadow = loaded.cache_tree() == CacheTree::Shadow;
         (shadow || active).then(|| Self {
             recording: Recording::shadow_with_budget(pick.files.len(), lease.memory()),
+            home: home.clone(),
             dir: shadow
                 .then(|| artifact_dir(home, project, lease.run(), pick.kind))
                 .flatten(),
@@ -166,7 +170,7 @@ impl Run {
             None => {
                 let result = cache::fresh(&job, self.context(ctx));
                 let capture = self.recording.take(&job.unit.name);
-                let proof = record::Proof::measure(capture.as_ref(), ctx).fifo;
+                let proof = self.measure(&job, capture.as_ref(), ctx).fifo;
                 let dissent = sample.and_then(|sample| {
                     sample::Unrecorded::of(&job.unit.name, result.as_ref(), sample, cache)
                 });
@@ -201,11 +205,11 @@ impl Run {
         let recording = self.recording.take(&job.unit.name);
         let analysis = Instant::now();
         let finalize = finish_cost(recording.as_ref());
-        let evidence = record::Proof::measure(recording.as_ref(), ctx);
+        let evidence = self.measure(job, recording.as_ref(), ctx);
         let proof = evidence.fifo;
         let walk = if result.1 {
-            let roots = record::roots(ctx.root).map_err(|why| why.to_string());
-            roots.and_then(|roots| walk(recording, &roots))
+            self.roots_for(job, ctx)
+                .and_then(|roots| walk(recording, &roots))
         } else {
             Err("the existing native cache supplied the verdict".into())
         };
@@ -232,7 +236,7 @@ impl Run {
         let captured = self.recording.take(&job.unit.name);
         let analysis = Instant::now();
         let finalize = finish_cost(captured.as_ref());
-        let evidence = record::Proof::measure(captured.as_ref(), ctx);
+        let evidence = self.measure(job, captured.as_ref(), ctx);
         let proof = evidence.fifo;
         let launch = attempt
             .as_ref()
@@ -245,6 +249,24 @@ impl Run {
         self.artifact(job, &walk, started, analysis, finalize, evidence);
         writer.stage(job, attempt, result.as_ref(), walk, launch);
         (result, proof)
+    }
+
+    fn roots_for(&self, job: &Job<'_>, ctx: Ctx<'_>) -> Result<Roots, String> {
+        let roots = record::roots(ctx.root).map_err(|why| why.to_string())?;
+        match ctx.control.project {
+            Some(project) => record::cargo_roots(&roots, &self.home, project, job.unit)
+                .map_err(|why| why.to_string()),
+            None => Ok(roots),
+        }
+    }
+
+    fn measure(&self, job: &Job<'_>, record: Option<&UnitRecord>, ctx: Ctx<'_>) -> record::Proof {
+        let target = ctx
+            .control
+            .project
+            .filter(|_| job.unit.tool == Tool::Clippy)
+            .map(|project| clippy_target_dir(&self.home, project, &job.unit.cwd(ctx.root)));
+        record::Proof::measure(record, ctx, target.as_deref())
     }
 
     fn artifact(

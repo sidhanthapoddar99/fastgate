@@ -108,6 +108,7 @@ pub(in crate::commands::run) fn any(loaded: &Loaded, targets: &[String], trace: 
     targets
         .iter()
         .any(|target| match &loaded.config.runs[target].kind {
+            RunKind::PerFile(_) => super::tree::enabled(loaded),
             RunKind::Parts(parts) => parts
                 .iter()
                 .any(|part| check(loaded, target, Some(part), trace, &ambient).is_ok()),
@@ -122,6 +123,12 @@ fn check(
     trace: bool,
     ambient: &[(OsString, OsString)],
 ) -> Result<(), String> {
+    if part.is_none()
+        && super::tree::enabled(loaded)
+        && matches!(loaded.config.runs[target].kind, RunKind::Nextest(_))
+    {
+        return super::tree::rust_eligible(loaded, target, trace);
+    }
     Shape::of(loaded, target, part)?.environment_for_reuse(loaded, part, trace, ambient)?;
     Ok(())
 }

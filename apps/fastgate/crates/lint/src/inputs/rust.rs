@@ -4,7 +4,7 @@ mod cargo;
 mod format;
 mod packages;
 
-pub(crate) use format::{format_configs, format_sources, has_edition, manifest};
+pub(crate) use format::{format_configs, has_edition, manifest};
 
 use crate::{Tool, Unit};
 use std::collections::BTreeSet;
@@ -19,15 +19,7 @@ pub(super) fn watch(
         return clippy_inputs(unit, root, files).map(|(configs, _)| configs);
     }
     let mut watched = shared_configs(unit, root)?;
-    match unit.tool {
-        Tool::Rustfmt => {
-            for file in format_sources(unit, files)? {
-                let path = root.join(file);
-                watched.extend(format_configs(root, &path)?.0);
-            }
-        }
-        _ => unreachable!("Rust config resolver"),
-    }
+    format::watch(unit, root, files, &mut watched)?;
     Ok(shown(root, &watched))
 }
 

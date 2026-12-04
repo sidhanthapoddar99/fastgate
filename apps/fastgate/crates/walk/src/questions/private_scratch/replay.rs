@@ -86,7 +86,7 @@ impl Walker<'_, '_> {
             Handling::External(question) => self.question(&question, role, false),
             Handling::Ordinary => match event {
                 Event::Question(_) => self.question(question, role, true),
-                Event::Output => self.folder_of(question),
+                Event::Output => self.recorded_output(question),
             },
         }
     }

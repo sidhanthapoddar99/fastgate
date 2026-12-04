@@ -20,6 +20,7 @@ use fastgate_run::guard::{GUARD_ENV, Guard};
 mod disks;
 mod gate;
 mod machine;
+pub(crate) mod per_file;
 mod storage;
 pub(super) use gate::{TestCredit, gate_request, gate_test_hits, gate_tests};
 pub(crate) mod ordinary_cache;
@@ -858,6 +859,7 @@ fn worker_evidence(
             filter_missed: target.filter_missed,
             cache: job.record_result.then(|| ordinary_evidence(target, exit)),
             artifacts: target.artifacts.clone(),
+            file_failures: per_file::failures(job, target),
             cases,
             applied_subset,
             subset_cases,
@@ -874,7 +876,9 @@ fn worker_recordings(
     proof_scratch: Option<fastgate_run::folder::ScratchIdentity>,
 ) -> Outcome {
     use crate::frame::worker::{RustTreeEvidence, TreeEvidence};
-    if job.record_tree
+    if job.files.is_some() {
+        outcome = outcome.job_tree(per_file::evidence(job, target));
+    } else if job.record_tree
         && let [recorded] = target.observations.as_slice()
     {
         outcome = outcome.job_tree(TreeEvidence {
@@ -883,6 +887,7 @@ fn worker_recordings(
                 .questions()
                 .map(<[_]>::to_vec)
                 .map_err(ordinary_cache::observation_fault),
+            files: Vec::new(),
         });
     }
     if let Some(scratch) = proof_scratch
@@ -1070,12 +1075,15 @@ fn targets(
         run.machine.close_after_case_failure(&job.invocation)
     };
     let part = run.job.and_then(|job| job.part.as_ref());
+    let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let prepare_cache = run.home.path(Area::Cache);
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
         targets: &picked.targets,
         part,
+        file_cases: Some(&file_cases),
         staging: run.staging,
         dir: run.run_dir,
         run_id: run.run_id,

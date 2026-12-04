@@ -87,6 +87,16 @@ impl Fixture {
             .expect("publish pass");
         attempt.end().expect("end");
     }
+
+    pub fn learn(&self, shape: &Shape, weak: &Digest) {
+        let attempt = self.store.begin(weak).expect("begin");
+        let mut batch = Batch::new();
+        batch.shape(weak, shape).expect("stage shape");
+        self.store
+            .publish(&batch, &[&attempt])
+            .expect("publish shape");
+        attempt.end().expect("end");
+    }
 }
 
 fn open(place: &Path, signer: Arc<dyn Signer>) -> Store {

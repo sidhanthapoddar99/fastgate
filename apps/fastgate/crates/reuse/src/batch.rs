@@ -7,7 +7,7 @@ mod plan;
 mod tests;
 mod verify;
 
-pub use cut::{CheckedCut, validate_cut, validate_rust_cut};
+pub use cut::{CheckedCut, RebuildAnswer, RebuildSnapshot, validate_cut, validate_rust_cut};
 pub(crate) use cut::{CutKind, validate_own_cut};
 
 use crate::seal::SealState;
@@ -121,9 +121,10 @@ fn validate(
     let seal = SealState::read(store, checkout)?;
     let segments = store.segments()?;
     let plan = plan::Plan::load(&segments, &seal, units)?;
+    let memo = seal.memo(&recipes);
     timing.seal_and_candidates = candidates_start.elapsed();
     step(Step::CandidatesLoaded);
-    let inputs = live::validate(checkout, roots, &plan, workers, &mut timing);
+    let inputs = live::validate(checkout, roots, &plan, workers, &memo, &mut timing);
     let lookup_start = Instant::now();
     let validation = verify::Validation {
         store,

@@ -150,6 +150,7 @@ pub(super) fn deliver(
             artifacts: Vec::new(),
             applied_subset: None,
             subset_cases: Vec::new(),
+            file_failures: Vec::new(),
             cache: None,
             cases: Vec::new(),
             filter_missed: false,

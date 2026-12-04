@@ -168,6 +168,27 @@ mod tests {
     }
 
     #[test]
+    fn clippy_tree_binding_uses_the_explicit_incremental_mode() {
+        let ctx = Ctx {
+            root: Path::new("/checkout"),
+            project_files: &[],
+            tracked_files: &[],
+            mode: Mode::Check,
+            threads: 4,
+            limit: Duration::from_secs(1),
+            control: Control::default(),
+        };
+        let inherited = [("CARGO_INCREMENTAL".into(), "1".into())].into();
+        let plain = Command::new("cargo");
+        let mut recorded = Command::new("cargo");
+        recorded.env("CARGO_INCREMENTAL", "0");
+
+        let bound = binding(&recorded, &inherited, ctx, true);
+        assert_eq!(bound, binding(&recorded, &Variables::new(), ctx, true));
+        assert_ne!(bound, binding(&plain, &inherited, ctx, true));
+    }
+
+    #[test]
     fn missing_differs_from_empty_but_checkout_path_lists_are_portable() {
         let command = Command::new("oxlint");
         let ctx = |root| Ctx {

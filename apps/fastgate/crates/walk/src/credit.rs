@@ -124,6 +124,9 @@ impl Check<'_> {
             missing => return self.missing(&path, missing),
         };
         let stamp = present.stamp();
+        if ask.stable_directory_only() {
+            return self.stable_directory(&path, label, ask, present);
+        }
         let anchor = if ask.contains(Ask::DIRECTORY_ANCHOR) {
             let Some(anchor) =
                 self.directory_anchor(&path, label, stamp, ask.contains(Ask::ENTER))?
@@ -206,6 +209,32 @@ impl Check<'_> {
         Ok(Some(before.answer()))
     }
 
+    fn stable_directory(
+        &mut self,
+        path: &Path,
+        label: &Label,
+        ask: Ask,
+        present: &Present,
+    ) -> Result<Option<Answer>, Refusal> {
+        let Some(before) = self
+            .proof
+            .host_before
+            .and_then(|sample| sample.directory(label))
+        else {
+            return Ok(None);
+        };
+        let Some(current) = self.live.pinned_directory(path)? else {
+            return Ok(None);
+        };
+        if !before.same_stable_directory(&current)
+            || !present.stamp().same_stable_directory(&current)
+        {
+            return Ok(None);
+        }
+        self.lease_reason(LeaseProof::Unavailable)?;
+        Ok(Some(crate::walked::answer::present(present, ask, None)))
+    }
+
     fn filesystem_kind(&mut self, path: &Path, present: &Present) -> Result<bool, Refusal> {
         let Some(recorded) = present.filesystem_kind() else {
             return Ok(false);
@@ -272,6 +301,11 @@ impl Check<'_> {
 
     fn access(&mut self, path: &Path, ask: Ask, present: &Present) -> Result<bool, Refusal> {
         let trail = self.live.resolve(path, LastLink::Stop)?;
+        if ask.contains(Ask::CONTROLLING_TERMINAL_DEVICE)
+            && crate::questions::terminal::device(&self.live, path, &trail)?.is_none()
+        {
+            return Ok(false);
+        }
         let Ending::Found { spot, stamp } = trail.end else {
             return Ok(false);
         };
@@ -388,6 +422,8 @@ fn unchanged_host(
 
 #[cfg(test)]
 mod shared_temp_tests;
+#[cfg(test)]
+mod stable_directory_tests;
 
 #[cfg(test)]
 mod tests {

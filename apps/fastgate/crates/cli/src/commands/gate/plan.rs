@@ -134,6 +134,28 @@ impl Inputs {
         }
     }
 
+    pub(super) fn native_pair(&self) -> Result<[pick::Pick; 2], Failure> {
+        for kind in [Kind::Lint, Kind::Typecheck] {
+            pick::require_automatic(kind, &self.loaded)?;
+        }
+        match &self.scope {
+            Scope::Changed(changed, inventory) => {
+                let [lint, types] = pick::pair(&self.loaded, &self.repo, changed, inventory)?;
+                Ok([
+                    lint.require_gate_coverage(&self.loaded)?,
+                    types.require_gate_coverage(&self.loaded)?,
+                ])
+            }
+            Scope::All { tracked } => {
+                let files = self.repo.files()?;
+                Ok([
+                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?,
+                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?,
+                ])
+            }
+        }
+    }
+
     pub(super) fn tests(&self, mode: &Mode<'_>, landing: bool) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
         let mut names = loaded

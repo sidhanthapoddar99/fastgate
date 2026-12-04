@@ -8,6 +8,7 @@ use super::super::lookup::Source;
 use crate::commands::run::ordinary_cache;
 use fastgate_config::{Loaded, Run, RunKind};
 use fastgate_observe::QuestionLog;
+use fastgate_run::command::per_file;
 use fastgate_run::process::stable_temp::StableTemp;
 use fastgate_tree::{Facts, Recipe, Value, forbidden};
 use fastgate_walk::Roots;
@@ -22,6 +23,7 @@ pub(super) struct Prepared {
     pub recipe: Recipe,
     pub roots: Roots,
     pub(super) temp: PathBuf,
+    pub(super) scratch_key: String,
     /// Known regular executables to enrol before launch. The walk proves the rest.
     pub launches: Vec<PathBuf>,
     launch_facts: [u8; 32],
@@ -56,8 +58,6 @@ impl Prepared {
 }
 
 pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared, String> {
-    let work = source.work;
-    let loaded = work.loaded;
     let run = eligible(source, target)?;
     let RunKind::Command {
         argv,
@@ -67,22 +67,67 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
     else {
         return Err("the runner does not yet have a whole-target tree recipe".into());
     };
-    let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-    if forbidden(cwd) {
-        return Err("the test command uses a private working directory".into());
-    }
-    let mut environment = environment::effective(&source.ambient, &run.env, *junit);
-    let temp = StableTemp::path_for(source.home.root(), &loaded.root, target).map_err(error)?;
-    environment.remove(OsStr::new("FG_TEMP_CONTROL"));
-    environment.insert("TMPDIR".into(), temp.as_os_str().to_owned());
-    let roots = roots(loaded, &environment)?;
-    let launcher = launch::Launch::new(&run.wrap, argv, cwd, &environment)?;
     let adapter = if *junit {
         "whole JUnit command v1"
     } else {
         "whole command v1"
     };
-    let mut recipe = identity(target, run, adapter, threads.map(|width| width.get()))?;
+    let recipe = identity(target, run, adapter, threads.map(|width| width.get()), None)?;
+    command(source, run, argv, *junit, target.to_owned(), recipe)
+}
+
+pub(super) fn prepare_file(
+    source: &Source<'_, '_>,
+    target: &str,
+    file: &str,
+) -> Result<Prepared, String> {
+    let run = eligible(source, target)?;
+    let RunKind::PerFile(settings) = &run.kind else {
+        return Err("the selected test does not use a per-file command".into());
+    };
+    let argv = per_file::argv(&source.work.loaded.root, file, settings)?;
+    let adapter = if settings.junit {
+        "per-file JUnit command v1"
+    } else {
+        "per-file command v1"
+    };
+    let recipe = identity(
+        target,
+        run,
+        adapter,
+        settings.threads.map(|width| width.get()),
+        Some(file),
+    )?;
+    command(
+        source,
+        run,
+        &argv,
+        settings.junit,
+        per_file::scratch_key(target, file),
+        recipe,
+    )
+}
+
+fn command(
+    source: &Source<'_, '_>,
+    run: &Run,
+    argv: &[String],
+    junit: bool,
+    scratch_key: String,
+    mut recipe: Recipe,
+) -> Result<Prepared, String> {
+    let loaded = source.work.loaded;
+    let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+    if forbidden(cwd) {
+        return Err("the test command uses a private working directory".into());
+    }
+    let mut environment = environment::effective(&source.ambient, &run.env, junit);
+    let temp =
+        StableTemp::path_for(source.home.root(), &loaded.root, &scratch_key).map_err(error)?;
+    environment.remove(OsStr::new("FG_TEMP_CONTROL"));
+    environment.insert("TMPDIR".into(), temp.as_os_str().to_owned());
+    let roots = roots(loaded, &environment)?;
+    let launcher = launch::Launch::new(&run.wrap, argv, cwd, &environment)?;
     recipe
         .set(
             "working-directory",
@@ -112,6 +157,7 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
         recipe,
         roots,
         temp,
+        scratch_key,
         launches: launcher.enrol,
         launch_facts,
         program: launcher.program,
@@ -134,22 +180,32 @@ pub(super) fn stable_facts((device, inode): (u64, u64)) -> Result<Facts, String>
 
 fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, String> {
     let work = source.work;
-    let loaded = work.loaded;
+    if !work.result_reuse || work.filter.is_some() || work.prepare_audit {
+        return Err("result reuse is off for this run".into());
+    }
+    eligible_settings(work.loaded, target, work.trace_undeclared)
+}
+
+pub(super) fn eligible_settings<'a>(
+    loaded: &'a fastgate_config::Loaded,
+    target: &str,
+    trace: bool,
+) -> Result<&'a Run, String> {
     let run = loaded
         .config
         .runs
         .get(target)
         .ok_or("the selected test has no run settings")?;
-    if !work.result_reuse || work.filter.is_some() || work.prepare_audit {
-        return Err("result reuse is off for this run".into());
-    }
     if !run.needs.is_empty() || run.prepare_output.is_some() || !run.reader_build_cache.is_empty() {
         return Err(
             "the target needs separately produced artifacts that this recording cannot prove"
                 .into(),
         );
     }
-    if !work.trace_undeclared && !ordinary_cache::declared(loaded, target) {
+    if !matches!(run.kind, RunKind::PerFile(_))
+        && !trace
+        && !ordinary_cache::declared(loaded, target)
+    {
         return Err("the target has not opted into a recorded passing result".into());
     }
     if run.env.contains_key("TMPDIR") || run.env.contains_key("FG_TEMP_CONTROL") {
@@ -166,6 +222,7 @@ fn identity(
     run: &Run,
     adapter: &str,
     threads: Option<u32>,
+    file: Option<&str>,
 ) -> Result<Recipe, String> {
     let mut recipe = Recipe::new();
     for (field, value) in [
@@ -185,6 +242,9 @@ fn identity(
         ),
     ] {
         recipe.set(field, value).map_err(error)?;
+    }
+    if let Some(file) = file {
+        recipe.set("file", bytes(file)).map_err(error)?;
     }
     Ok(recipe)
 }
@@ -220,7 +280,9 @@ fn ambient_facts(recipe: &mut Recipe) -> Result<[u8; 32], String> {
             Value::List(machine.map(|field| field.to_bytes().to_vec()).into()),
         )
         .map_err(error)?;
-    let launch = fastgate_process::process::capture::expected_recorded_launch_digest()
+    // Job dispatch installs these handlers before looking up or starting the worker.
+    let caught = fastgate_queue::launch::Interrupt::caught_signal_mask();
+    let launch = fastgate_process::process::capture::expected_streaming_launch_digest(caught)
         .map_err(|why| format!("the test launch facts could not be measured: {why}"))?;
     recipe.set("launch-facts", bytes(launch)).map_err(error)?;
     Ok(launch)

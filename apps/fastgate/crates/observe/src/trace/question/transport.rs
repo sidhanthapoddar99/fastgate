@@ -4,7 +4,7 @@ use super::{Act, Base, Follow, Kernel, Outcome, Question};
 use serde::{Deserialize, Deserializer, de::Error};
 use std::path::PathBuf;
 
-pub(super) mod path;
+pub(crate) mod path;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

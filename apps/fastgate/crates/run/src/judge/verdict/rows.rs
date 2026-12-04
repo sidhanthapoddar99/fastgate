@@ -144,6 +144,7 @@ pub(super) fn case(
         Reported::TimedOut => (CaseStatus::Failed, Some(Why::TimedOut)),
         Reported::Skipped => (CaseStatus::NotRun, Some(Why::NoResult)),
         Reported::Passed if r.flaky() => (CaseStatus::Failed, Some(Why::Flaky)),
+        Reported::Passed if r.reused => (CaseStatus::Passed, None),
         Reported::Passed => match (r.duration, budget) {
             (Some(d), Some(b)) if d > b && over_full => {
                 (CaseStatus::Unjudged, Some(Why::OverBudget))

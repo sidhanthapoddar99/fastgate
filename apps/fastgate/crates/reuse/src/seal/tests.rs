@@ -103,6 +103,7 @@ fn draft((common, class): (CutUnit, CutUnit)) -> CutTargetDraft {
             unit: common,
             ordinal: 0,
         }],
+        rebuild: Vec::new(),
         cases: vec![
             CutCaseDraft {
                 id: CaseId([2; 32]),
@@ -166,6 +167,7 @@ fn unit(weak: Digest, stamp: Stamp, nodes: Vec<Option<Digest>>) -> SealedUnit {
                 own: Digest::of(b"root"),
                 walks: true,
                 stamp: Some(stamp),
+                memo: None,
             }),
             None,
         ],

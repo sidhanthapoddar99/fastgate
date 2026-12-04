@@ -5,7 +5,7 @@
 
 use super::amount::{self, Unit};
 use super::duration;
-use super::values::{command_fault, owns_fault};
+use super::values::{command_fault, file_command_fault, file_matcher, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
@@ -13,7 +13,7 @@ use crate::keys::project::{
     ProjectSection, RuleDef, SelectionSection, ShareSection, StepDef, TargetDef,
 };
 use crate::tree::{Node, Value, join_index, join_key};
-use fastgate_diag::Diagnostic;
+use fastgate_diag::{Diagnostic, codes};
 use serde::de::DeserializeOwned;
 
 mod paths;
@@ -197,6 +197,9 @@ fn target_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
         {
             faults.extend(command_fault(&argv));
         }
+        if let Some(per_file) = entry.node.at(&["per-file"]) {
+            per_file_values(per_file, &join_key(&at, "per-file"), faults);
+        }
         if let Some(n) = entry.node.at(&["budget"])
             && let Value::String(text) = &n.value
             && let Some(d) = duration::fault(text, &n.source, &join_key(&at, "budget"))
@@ -208,6 +211,21 @@ fn target_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
         {
             faults.extend(owns_fault(&owns));
         }
+    }
+}
+
+fn per_file_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
+    let quiet = Sink::default();
+    if let Some(command) = node.at(&["command"])
+        && let Some(argv) = read::<Sourced<Vec<String>>>(command, &join_key(key, "command"), &quiet)
+    {
+        faults.extend(file_command_fault(&argv));
+    }
+    if let Some(files) = node.at(&["files"])
+        && let Some(globs) = read::<Sourced<Vec<String>>>(files, &join_key(key, "files"), &quiet)
+        && let Err(why) = file_matcher(&globs.value)
+    {
+        faults.push(globs.diagnostic(&codes::config::BAD_VALUE, why));
     }
 }
 

@@ -20,7 +20,7 @@ use nextest_runner::test_filter::{FilterBound, TestFilter, TestFilterPatterns};
 use nextest_runner::{PackageGraph, ReportUuid, Utf8Path, metadata::TestListSummary};
 use std::io::Cursor;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub(in crate::nextest::fork) struct Setup<'a> {
@@ -72,6 +72,12 @@ pub(super) fn with_setup<T>(
     })
 }
 
+pub(in crate::nextest::fork) struct Discovery<T> {
+    pub inventory: TestListSummary,
+    pub snapshots: T,
+    pub children: Vec<(u32, PathBuf)>,
+}
+
 pub(in crate::nextest::fork) fn discover<T>(
     folder: &Folder,
     request: &wire::Request,
@@ -80,15 +86,22 @@ pub(in crate::nextest::fork) fn discover<T>(
     run_id: ReportUuid,
     until: Instant,
     before: impl FnOnce(Vec<PathBuf>) -> T,
-) -> Result<(TestListSummary, T), String> {
+) -> Result<Discovery<T>, String> {
     let (_, width) = width_plan(request)?;
+    let children = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&children);
     let managed = Managed::for_discovery(
         until,
         request.case_cap,
         MAX_OUTPUT,
         std::env::var(fastgate_queue::LEASE_ENV).ok(),
-    );
-    with_setup(folder, request, metadata, run_id, |setup| {
+    )
+    .with_discovery_observer(move |pid, image| {
+        if let Ok(mut children) = observed.lock() {
+            children.push((pid, image));
+        }
+    });
+    let (inventory, snapshots) = with_setup(folder, request, metadata, run_id, |setup| {
         let build = Build::from_messages(messages, &setup)?;
         let paths = build
             .artifacts
@@ -102,6 +115,16 @@ pub(in crate::nextest::fork) fn discover<T>(
         let snapshot = before(paths.into_iter().collect());
         let cases = build.list(&setup, width as usize, &managed)?;
         Ok((cases.to_summary(), snapshot))
+    })?;
+    let children = std::mem::take(
+        &mut *children
+            .lock()
+            .map_err(|_| "Rust discovery lost its child list")?,
+    );
+    Ok(Discovery {
+        inventory,
+        snapshots,
+        children,
     })
 }
 

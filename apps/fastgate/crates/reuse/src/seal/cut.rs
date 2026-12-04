@@ -2,8 +2,10 @@
 
 mod metadata;
 mod persist;
+mod rebuild;
 
 use super::{codec, not_stored};
+use fastgate_answer::{Memo, Moment};
 use fastgate_cut::{CaseId, TargetIndex};
 use fastgate_passes::{Checkout, SealRead, Store};
 use fastgate_segment::{Seal, TestTarget, seal::MAX_CASES};
@@ -11,7 +13,7 @@ use fastgate_tree::{Digest, Fold, Projection, Shape};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-pub(super) use metadata::{Metadata, supported};
+pub(super) use metadata::{Metadata, stores_memos, supported};
 pub(crate) use persist::TargetRows;
 pub(super) use persist::{read_targets, units, write_targets};
 
@@ -73,6 +75,8 @@ pub struct CutCaseDraft {
 pub struct CutTargetDraft {
     pub weak: Digest,
     pub common: Vec<CutLabel>,
+    /// Common producer questions whose changes require a fresh build before omitting cases.
+    pub rebuild: Vec<CutLabel>,
     pub cases: Vec<CutCaseDraft>,
 }
 
@@ -96,6 +100,7 @@ impl CutTargetDraft {
                 "a cut target contains duplicate case identities",
             ));
         }
+        rebuild::ordinals(self).map_err(not_stored)?;
         Ok(())
     }
 
@@ -147,6 +152,7 @@ pub struct CutTarget<'a> {
     file: &'a Seal,
     cohorts: &'a [u8],
     owners: &'a LabelOwners,
+    rebuild: Option<rebuild::Postings<'a>>,
 }
 
 impl<'a> CutTarget<'a> {
@@ -154,23 +160,34 @@ impl<'a> CutTarget<'a> {
         file: &'a Seal,
         row: u32,
         cohorts: &'a [u8],
+        rebuild: &'a [u8],
         owners: &'a LabelOwners,
     ) -> fastgate_diag::Result<Self> {
         let index = TargetIndex::read(file, row).map_err(not_stored)?;
         let target = file
             .target(row)
             .ok_or_else(|| not_stored("missing test column"))?;
-        Ok(Self {
+        let mut view = Self {
             index,
             target,
             file,
             cohorts,
             owners,
-        })
+            rebuild: None,
+        };
+        view.rebuild = rebuild::Postings::read(&view, rebuild).map_err(not_stored)?;
+        Ok(view)
     }
 
     pub fn index(&self) -> &TargetIndex<'a> {
         &self.index
+    }
+
+    /// True only for the marked common producer posting, never its copy in a case fold.
+    pub fn is_rebuild(&self, global: u32) -> bool {
+        self.rebuild
+            .as_ref()
+            .is_some_and(|postings| postings.contains(global))
     }
 
     pub fn cohort(&self, position: u32) -> Option<Digest> {
@@ -255,12 +272,31 @@ impl<'a> CutTarget<'a> {
     }
 
     pub fn answer(&self, global: u32) -> Option<(Digest, bool)> {
-        let kind = match self.file.label(global)?.first()? {
-            1 => false,
-            2 => true,
-            _ => return None,
+        codec::label_answer(self.file, global)
+    }
+
+    pub(crate) fn memo(&self) -> Memo {
+        let mut memo = Memo::new();
+        if !stores_memos(self.file) {
+            return memo;
+        }
+        let Ok(before) = Moment::now() else {
+            return memo;
         };
-        Some((Digest(*self.file.answer(global)?), kind))
+        let rows = self
+            .labels()
+            .filter_map(|label| self.label_row(label))
+            .collect::<BTreeSet<_>>();
+        for row in rows {
+            if let Some(index) = self
+                .file
+                .unit(row)
+                .and_then(|unit| codec::Index::read(self.file, unit))
+            {
+                index.view(self.file).restore_memo(&mut memo, &before);
+            }
+        }
+        memo
     }
 }
 

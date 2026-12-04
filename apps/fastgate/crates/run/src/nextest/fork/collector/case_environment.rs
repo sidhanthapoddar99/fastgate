@@ -1,6 +1,11 @@
 //! Records the provenance of scheduler variables and fingerprints ordinary case values.
 
+use super::super::native::Setup;
 use fastgate_process::process::capture::CASE_LEASE_ENV;
+use nextest_runner::{
+    list::{TestInstance, TestList},
+    managed::Managed,
+};
 use sha2::{Digest, Sha256};
 use std::{ffi::OsStr, fmt::Write as _, process::Command};
 
@@ -68,6 +73,36 @@ fn treatment(name: &OsStr) -> Treatment {
     })
 }
 
+/// Predict the case fingerprint from the same command assembly as the executor.
+pub(in crate::nextest::fork) fn predict(
+    setup: &Setup<'_>,
+    list: &TestList<'_>,
+    test: &TestInstance<'_>,
+    managed_lease: Option<&str>,
+) -> Option<[u8; 32]> {
+    let mut command = test.preview_named_command(setup.launch, list, setup.profile)?;
+    Managed::apply_case_lease(&mut command, managed_lease);
+    Some(fingerprint(&capture(&command, managed_lease)?))
+}
+
+pub(super) fn capture_verified(
+    command: &Command,
+    managed_lease: Option<&str>,
+    expected: &[u8; 32],
+) -> Option<Vec<(String, String)>> {
+    capture(command, managed_lease).filter(|facts| fingerprint(facts) == *expected)
+}
+
+pub(in crate::nextest::fork) fn fingerprint(facts: &[(String, String)]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"fastgate case environment v1\0");
+    for (name, value) in facts {
+        word(&mut hash, OsStr::new(name));
+        word(&mut hash, OsStr::new(value));
+    }
+    hash.finalize().into()
+}
+
 /// Read the exact final case command assembled by the fork. Setup scripts
 /// reject the fork's reserved NEXTEST names.
 pub(in crate::nextest::fork) fn capture(
@@ -101,6 +136,7 @@ pub(in crate::nextest::fork) fn capture(
         EXPLICIT_CHILD_ENVIRONMENT.to_owned(),
         fingerprint_extra(extra),
     ));
+    facts.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     Some(facts)
 }
 
@@ -139,6 +175,27 @@ fn digest_text(digest: [u8; 32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_requires_the_previewed_effective_environment() {
+        let mut preview = Command::new("case");
+        preview
+            .env("NEXTEST_TEST_GLOBAL_SLOT", "0")
+            .env("NEXTEST_PROFILE", "default");
+        Managed::apply_case_lease(&mut preview, Some("preview-lease"));
+        let expected = fingerprint(&capture(&preview, Some("preview-lease")).unwrap());
+
+        let mut actual = Command::new("case");
+        actual
+            .env("NEXTEST_TEST_GLOBAL_SLOT", "17")
+            .env("NEXTEST_PROFILE", "default");
+        Managed::apply_case_lease(&mut actual, Some("verified-lease"));
+        assert!(capture_verified(&actual, Some("verified-lease"), &expected).is_some());
+        assert!(capture_verified(&actual, Some("other-lease"), &expected).is_none());
+
+        actual.env("NEXTEST_PROFILE", "ci");
+        assert!(capture_verified(&actual, Some("verified-lease"), &expected).is_none());
+    }
 
     #[test]
     fn matching_managed_case_leases_keep_only_runner_provenance() {
@@ -285,7 +342,7 @@ mod tests {
         if file == "managed" {
             // This setter uses a shared constant instead of an environment name literal.
             assert_eq!(CASE_LEASE_ENV, "FASTGATE_LEASE_CASE");
-            assert!(source.contains("command.env(CASE_LEASE_ENV, lease.as_ref());"));
+            assert!(source.contains("command.env(CASE_LEASE_ENV, lease);"));
             assert_eq!(
                 source.matches(".env(").count() + source.matches(".envs(").count(),
                 1,

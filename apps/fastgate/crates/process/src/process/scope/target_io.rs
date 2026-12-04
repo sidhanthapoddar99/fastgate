@@ -13,6 +13,15 @@ use std::time::{Duration, Instant};
 const PROBE_LIMIT: Duration = Duration::from_secs(2);
 
 impl Slice {
+    /// One independent case below this target's verified slice and inherited limits.
+    pub fn case(&self, index: usize, deadline: Instant) -> Result<Self, String> {
+        self.prepare(Some(deadline))?;
+        match self.activation.get() {
+            Some(Ok(target)) => Ok(target.target(index)),
+            _ => Err("the target's case slice has no verified parent".into()),
+        }
+    }
+
     /// The slice's cgroup folder, once a child has made it.
     pub fn locate(&self) -> Option<&Path> {
         let deadline = Instant::now() + PROBE_LIMIT;

@@ -7,6 +7,7 @@ mod fixture;
 mod measurement;
 mod permissions;
 mod pseudo;
+mod stable_directory;
 
 use fastgate_passes::Miss as StoreMiss;
 use fastgate_reuse::{Lookup, Miss};

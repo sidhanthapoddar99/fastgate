@@ -16,7 +16,7 @@ use crate::{
     config::{
         core::EvaluatableProfile,
         elements::{
-            FlakyResult, LeakTimeout, LeakTimeoutResult, RetryPolicy, SlowTimeoutResult, TestGroup,
+            FlakyResult, LeakTimeout, LeakTimeoutResult, RetryPolicy, SlowTimeoutResult,
         },
         overrides::TestSettings,
         scripts::{
@@ -26,7 +26,7 @@ use crate::{
     },
     double_spawn::DoubleSpawnInfo,
     errors::{ChildError, ChildFdError, ChildStartError, ErrorList},
-    list::{TestExecuteContext, TestInstance, TestInstanceWithSettings, TestList},
+    list::{CaseLaunch, TestExecuteContext, TestInstance, TestInstanceWithSettings, TestList},
     managed::Managed,
     reporter::events::{
         ExecutionResult, ExecutionResultDescription, FailureStatus, InfoResponse, RetryData,
@@ -336,88 +336,23 @@ impl<'a> ExecutorContext<'a> {
         req_rx: &mut UnboundedReceiver<RunUnitRequest<'a>>,
     ) -> Result<InternalExecuteStatus<'a>, (ChildStartError, Option<Instant>)> {
         let ctx = self.test_execute_context();
-        let mut cmd = test.test_instance.make_command(
+        let mut command = test.test_instance.make_run_command(
             &ctx,
             self.test_list,
-            test.settings.run_wrapper(),
-            test.settings.run_extra_args(),
+            &test.settings,
             &self.interceptor,
+            CaseLaunch {
+                retry: test.retry_data,
+                stress: test.stress_index,
+                global_slot: test.cx.global_slot(),
+                group_slot: test.cx.group_slot(),
+                threads: self.test_threads,
+            },
         );
-
-        let attempt_id = test.test_instance.id().attempt_id(
-            self.run_id,
-            test.stress_index.map(|s| s.current),
-            test.retry_data.attempt,
-        );
-
-        let command_mut = cmd.command_mut();
-
-        // Test-related environment variables.
-        command_mut.env("NEXTEST_RUN_ID", self.run_id.to_string());
-        command_mut.env("NEXTEST_RUN_MODE", self.test_list.mode().to_string());
-        command_mut.env(
-            "NEXTEST_BINARY_ID",
-            test.test_instance.suite_info.binary_id.as_str(),
-        );
-        command_mut.env("NEXTEST_TEST_NAME", test.test_instance.name.as_str());
-        command_mut.env("NEXTEST_ATTEMPT", test.retry_data.attempt.to_string());
-        command_mut.env(
-            "NEXTEST_TOTAL_ATTEMPTS",
-            test.retry_data.total_attempts.to_string(),
-        );
-        command_mut.env("NEXTEST_ATTEMPT_ID", &attempt_id);
-
-        let stress_current = test
-            .stress_index
-            .map(|s| s.current.to_string())
-            .unwrap_or_else(|| "none".to_owned());
-        let stress_total = match test.stress_index {
-            Some(stress_index) => stress_index
-                .total
-                .map_or_else(|| "unknown".to_owned(), |total| total.to_string()),
-            None => "none".to_owned(),
-        };
-        command_mut.env("NEXTEST_STRESS_CURRENT", stress_current);
-        command_mut.env("NEXTEST_STRESS_TOTAL", stress_total);
-
-        // Set group and slot environment variables.
-        command_mut.env(
-            "NEXTEST_TEST_GLOBAL_SLOT",
-            test.cx.global_slot().to_string(),
-        );
-        match test.settings.test_group() {
-            TestGroup::Custom(name) => {
-                debug_assert!(
-                    test.cx.group_slot().is_some(),
-                    "test_group being set implies group_slot is set"
-                );
-                command_mut.env("NEXTEST_TEST_GROUP", name.as_str());
-            }
-            TestGroup::Global => {
-                debug_assert!(
-                    test.cx.group_slot().is_none(),
-                    "test_group being unset implies group_slot is unset"
-                );
-                command_mut.env("NEXTEST_TEST_GROUP", nextest_metadata::GLOBAL_TEST_GROUP);
-            }
-        }
-        if let Some(group_slot) = test.cx.group_slot() {
-            command_mut.env("NEXTEST_TEST_GROUP_SLOT", group_slot.to_string());
-        } else {
-            command_mut.env("NEXTEST_TEST_GROUP_SLOT", "none");
-        }
-
-        command_mut.env("NEXTEST_TEST_THREADS", self.test_threads.to_string());
-        command_mut.env(
-            "NEXTEST_WORKSPACE_ROOT",
-            self.test_list.workspace_root().as_str(),
-        );
-        self.version_env_vars.apply_env(command_mut);
-
         test.setup_script_data.apply(
             &test.test_instance.to_test_query(),
             &self.profile.filterset_ecx(),
-            command_mut,
+            &mut command,
         );
         let cap = test.settings.slow_timeout().terminate_after.map(|count| {
             test.settings
@@ -430,7 +365,7 @@ impl<'a> ExecutorContext<'a> {
             .managed
             .run_case(
                 || test.test_instance.id().to_string(),
-                cmd.into_command(),
+                command,
                 cap,
                 leak.period,
             )

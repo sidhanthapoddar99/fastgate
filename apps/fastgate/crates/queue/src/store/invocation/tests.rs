@@ -279,6 +279,26 @@ mod recovery {
     }
 
     #[test]
+    fn a_crashed_invocation_recovers_while_another_sweep_holds_the_prune_lock() {
+        let f = Fixture::new();
+        let store = f.ledger.store().unwrap();
+        let stamp = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(store.dir("pruned"))
+            .unwrap();
+        let other_sweep = fastgate_home::flock::FileLock::try_exclusive(stamp).unwrap();
+        let grant = f.grant();
+        f.crash_coordinator();
+        grant.0.release().unwrap();
+
+        f.assert_drained(|verdict| matches!(verdict, Verdict::NotRun(_)));
+        drop(other_sweep);
+    }
+
+    #[test]
     fn nested_publication_crash_recovers_the_unstarted_job_and_its_charge() {
         use crate::store::Liveness;
 

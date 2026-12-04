@@ -3,7 +3,9 @@ use super::{
 };
 use crate::{checkout_facts, seal::SealedUnit};
 use fastgate_answer::{Lease, Memo};
-use fastgate_tree::{Answer, Facts, Fold, Label, Lane, PassRecord, Projection, pass_digest};
+use fastgate_tree::{
+    Answer, Digest, Facts, Fold, Label, Lane, PassRecord, Projection, pass_digest,
+};
 use fastgate_walk::{Credit, RunCredit, Seen, Walked};
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
@@ -21,7 +23,7 @@ impl Attempt<'_> {
 
     pub(super) fn completed_for(
         &self,
-        weak: fastgate_tree::Digest,
+        weak: Digest,
         run: &Completed<'_>,
         memo: &mut Memo,
         lease: &dyn Lease,
@@ -54,8 +56,8 @@ impl Attempt<'_> {
                     &run.verdict,
                     &answers,
                     lane,
-                    bound.as_ref().unwrap_or(run.facts),
-                    weak,
+                    (weak, bound.as_ref().unwrap_or(run.facts)),
+                    memo,
                 )
             }
             Credit::ShapeOnly {
@@ -120,8 +122,8 @@ impl Attempt<'_> {
         verdict: &Verdict<'_>,
         answers: &[Answer],
         lane: Lane,
-        facts: &Facts,
-        weak: fastgate_tree::Digest,
+        (weak, facts): (Digest, &Facts),
+        memo: &Memo,
     ) -> fastgate_diag::Result<Settlement> {
         let shape = walked.shape();
         let mut fold = fold_walk(walked, answers, &lane).map_err(not_stored)?;
@@ -144,7 +146,7 @@ impl Attempt<'_> {
             finished_ms: passed.finished_ms,
             version: passed.version.map(str::to_owned),
         };
-        passing(walked, &fold, record, passed)
+        passing(walked, &fold, record, passed, memo)
     }
 }
 
@@ -218,6 +220,7 @@ fn passing(
     fold: &Fold<'_>,
     record: PassRecord,
     details: &PassDetails<'_>,
+    memo: &Memo,
 ) -> fastgate_diag::Result<Settlement> {
     let shape = walked.shape();
     details.coverage.check(shape).map_err(not_stored)?;
@@ -228,7 +231,7 @@ fn passing(
             Some(Seen::Present(present)) => Some(*present.stamp()),
             _ => None,
         });
-    let seal = SealedUnit::capture(&record, shape, fold, stamps);
+    let seal = SealedUnit::capture(&record, shape, fold, stamps, memo);
     Ok(Settlement {
         disposition: Disposition::Pass(record.key),
         shape: Some(shape.clone()),

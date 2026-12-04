@@ -53,7 +53,7 @@ impl In<'_> {
         leased.map(|(_, value)| value.clone())
     }
 
-    fn ordinary_environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
+    pub(super) fn ordinary_environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
         let mut env = super::run_env(req, &self.run.env, self.share);
         if self.run.kind.command_width().is_some() {
             let width_names = std::iter::once(THREADS_ENV).chain(TOOL_WIDTH_ENV_NAMES);
@@ -100,7 +100,7 @@ impl Leaf {
 
 /// A part's observations name its parent target and the part, so whoever reads them by target,
 /// such as the foreground that owns the parent, sees every one of them.
-fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a> {
+pub(super) fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a> {
     let Some(part) = part else {
         return event;
     };
@@ -145,6 +145,9 @@ pub(super) fn run(
 ) -> Leaf {
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
+    if let fastgate_config::RunKind::PerFile(settings) = &t.run.kind {
+        return super::per_file::execute(req, t, settings, watch, progress, phase);
+    }
     let route = route(req, t);
     let (folder, launcher) = match launcher(req, t, &log_name, &route) {
         Ok(made) => made,
@@ -442,7 +445,7 @@ fn route(req: &Request<'_>, t: &In<'_>) -> Route {
     }
 }
 
-fn target_slice(t: &In<'_>) -> Option<crate::process::scope::Slice> {
+pub(super) fn target_slice(t: &In<'_>) -> Option<crate::process::scope::Slice> {
     t.slice.map(|s| match t.part {
         Some(part) => s.part(t.index, part.index),
         None => s.target(t.index),

@@ -451,6 +451,7 @@ impl Driver<'_, '_, '_> {
                 record_rust_cases: false,
                 subset: None,
                 tree_sample: None,
+                files: None,
                 cache_artifacts: false,
             };
             let width = match id {

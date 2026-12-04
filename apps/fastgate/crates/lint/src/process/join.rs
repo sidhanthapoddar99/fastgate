@@ -16,9 +16,13 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
         .ok_or_else(|| "a unit with no recorded child has no log".to_owned())?;
     let (root, cwd) = (first.root().to_owned(), first.cwd().to_owned());
     let mut joined = Joined::default();
+    let mut cargo_home = first.cargo_home().cloned();
     for log in std::iter::once(first).chain(logs) {
         if log.root() != root || log.cwd() != cwd {
             return Err("the children of one unit started in different directories".into());
+        }
+        if cargo_home.as_ref() != log.cargo_home() {
+            cargo_home = None;
         }
         joined.add(&log)?;
     }
@@ -28,7 +32,10 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
                 (!joined.launch_unverified).then_some(joined.launches),
                 joined.projected_openings,
                 joined.go_startup_probes,
-            ),
+            )
+            .with_verified_cargo_calls(joined.cargo_calls)
+            .with_cargo_home(cargo_home)
+            .with_no_controlling_terminal(!joined.terminal_unverified),
     )
 }
 
@@ -38,9 +45,11 @@ struct Joined {
     outputs: Vec<Question>,
     projected_openings: Vec<Question>,
     go_startup_probes: Vec<(u64, u64)>,
+    cargo_calls: Vec<(u64, u32)>,
     groups: usize,
     launches: Vec<[u8; 32]>,
     launch_unverified: bool,
+    terminal_unverified: bool,
     pids: BTreeSet<u32>,
     /// The first order the next child's calls may take.
     offset: u64,
@@ -48,6 +57,7 @@ struct Joined {
 
 impl Joined {
     fn add(&mut self, log: &QuestionLog) -> Result<(), String> {
+        self.terminal_unverified |= !log.no_controlling_terminal();
         match log.recorded_launches() {
             Some(launches) => self.launches.extend_from_slice(launches),
             None => self.launch_unverified = true,
@@ -58,6 +68,7 @@ impl Joined {
             .chain(log.outputs())
             .chain(log.projected_openings())
             .map(|question| question.pid)
+            .chain(log.verified_cargo_calls().iter().map(|&(_, pid)| pid))
             .collect();
         if let Some(pid) = pids.intersection(&self.pids).next() {
             return Err(format!("separate child launches reused PID {pid}"));
@@ -85,6 +96,11 @@ impl Joined {
                 exec.checked_add(self.offset).ok_or_else(overflow)?,
                 open.checked_add(self.offset).ok_or_else(overflow)?,
             ));
+        }
+        for &(order, pid) in log.verified_cargo_calls() {
+            let order = order.checked_add(self.offset).ok_or_else(overflow)?;
+            next = next.max(order.checked_add(1).ok_or_else(overflow)?);
+            self.cargo_calls.push((order, pid));
         }
         self.offset = next;
         self.groups = self
@@ -189,5 +205,23 @@ mod tests {
         let other = log("/p/app", Vec::new(), vec![open(0, 7, "b")], 0);
         let error = logs([one, other]).expect_err("PID reuse is ambiguous");
         assert!(error.contains("PID 7"), "{error}");
+    }
+
+    #[test]
+    fn cargo_lineage_follows_rebased_orders_without_extending_to_other_calls() {
+        let one = log("/p/app", vec![open(2, 7, "a")], Vec::new(), 0)
+            .with_verified_cargo_calls(vec![(2, 7)]);
+        let two = log(
+            "/p/app",
+            vec![open(0, 8, "b"), open(1, 8, "c")],
+            Vec::new(),
+            0,
+        )
+        .with_verified_cargo_calls(vec![(1, 8)]);
+        let joined = logs([one, two]).unwrap();
+        assert!(joined.verified_cargo_call(2, 7));
+        assert!(!joined.verified_cargo_call(3, 8));
+        assert!(joined.verified_cargo_call(4, 8));
+        assert!(!joined.verified_cargo_call(1, 8));
     }
 }

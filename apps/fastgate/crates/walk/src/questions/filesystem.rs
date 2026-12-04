@@ -1,6 +1,6 @@
 //! Replay the recorded mount type and flags at the exact path the verified Cargo process asked.
 
-use super::{Walker, changes};
+use super::{Walker, cargo, changes};
 use crate::Refusal;
 use crate::live::{Ending, Step};
 use crate::walked::{Present, Seen};
@@ -44,7 +44,10 @@ impl Walker<'_, '_> {
                 path: path.to_owned(),
             });
         }
-        self.steps(&trail)?;
+        self.steps_for(
+            &trail,
+            cargo::directory_metadata(question, &trail, self.generated),
+        )?;
         let seen = Seen::Present(Present::new(*stamp, None).with_filesystem_kind(recorded));
         let label = self.collect.observe(spot, seen)?;
         self.collect.ask(&label, Ask::FILESYSTEM_KIND)?;

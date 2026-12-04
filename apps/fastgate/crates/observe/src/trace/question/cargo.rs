@@ -1,32 +1,37 @@
 //! Projects only operations on the pinned Cargo executable's own bookkeeping.
 
-use super::{Act, Base, Kernel, Question, target};
-use crate::CargoBookkeeping;
-use crate::cargo::{Effect, NAMES};
+use super::{Act, Kernel, Question, target};
+use crate::cargo::{Effect, NAMES, Program, can_move_directory, can_replace_entry};
+use crate::{CargoBookkeeping, CargoHomeWitness};
+use fastgate_process::process::capture::RecordedLaunchFacts;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 pub(super) struct Bookkeeping {
     paths: CargoBookkeeping,
     started: bool,
-    active: BTreeMap<u32, Program>,
+    streaming_helper: Option<u32>,
+    streaming_payload: Option<u32>,
+    active: BTreeMap<u32, Active>,
     effects: [Effect; NAMES.len()],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Program {
+enum Active {
     Launcher,
-    Cargo,
-    Clippy,
+    Producer(Program),
 }
 
 impl Bookkeeping {
     pub(super) fn new(paths: CargoBookkeeping) -> Self {
+        let effects = paths.effects();
         Self {
             paths,
             started: false,
+            streaming_helper: None,
+            streaming_payload: None,
             active: BTreeMap::new(),
-            effects: [Effect::default(); NAMES.len()],
+            effects,
         }
     }
 
@@ -37,25 +42,45 @@ impl Bookkeeping {
     }
 
     pub(super) fn owns_filesystem_query(&self, call: &Question, path: &Path) -> bool {
-        self.active.get(&call.pid) == Some(&Program::Cargo) && self.paths.owns_filesystem_path(path)
+        self.is_cargo(call.pid) && self.paths.owns_filesystem_path(path)
+    }
+
+    fn is_cargo(&self, pid: u32) -> bool {
+        self.active.get(&pid) == Some(&Active::Producer(Program::Cargo))
+    }
+
+    pub(super) fn producer(&self, pid: u32) -> bool {
+        matches!(self.active.get(&pid), Some(Active::Producer(_)))
     }
 
     fn exec(&mut self, pid: u32, path: &Path) {
         let first = !std::mem::replace(&mut self.started, true);
+        let same_helper = self.streaming_helper == Some(pid);
+        if same_helper {
+            self.streaming_helper = None;
+        }
         let prior = self.active.remove(&pid);
-        let program = match prior {
-            None if first && path == self.paths.helper && path != self.paths.cargo => {
-                Program::Launcher
+        let program = self.paths.programs.matching(path);
+        let active = match prior {
+            Some(Active::Producer(_)) => program.map(Active::Producer),
+            _ if program == Some(Program::Cargo) && (first || prior == Some(Active::Launcher)) => {
+                Some(Active::Producer(Program::Cargo))
             }
-            _ if path == self.paths.cargo && (first || prior.is_some()) => Program::Cargo,
-            Some(Program::Cargo | Program::Clippy)
-                if path == self.paths.clippy && self.paths.has_clippy() =>
-            {
-                Program::Clippy
+            None if first && path == self.paths.helper => {
+                if self.paths.streaming_producer {
+                    self.streaming_helper = Some(pid);
+                }
+                Some(Active::Launcher)
             }
-            _ => return,
+            Some(Active::Launcher) if same_helper && path == self.paths.helper => {
+                self.streaming_payload = Some(pid);
+                Some(Active::Launcher)
+            }
+            _ => None,
         };
-        self.active.insert(pid, program);
+        if let Some(active) = active {
+            self.active.insert(pid, active);
+        }
     }
 
     pub(super) fn project(&mut self, call: &Question) -> bool {
@@ -64,51 +89,63 @@ impl Bookkeeping {
             self.exec(call.pid, &path);
             return false;
         }
-        if self.active.get(&call.pid) != Some(&Program::Cargo) {
-            return false;
+        let cargo = self.is_cargo(call.pid);
+        let index = self.paths.index(&path);
+        self.home_aliases(call, &path, index);
+        if self.paths.build_locks.project(call, &path, cargo) {
+            return true;
         }
-        let Some(index) = self.paths.index(&path) else {
-            return false;
-        };
-        let effect = &mut self.effects[index];
-        let supported = match call.act {
-            Act::Open => {
-                !call.flag("O_PATH")
-                    && !call.flag("O_DIRECTORY")
-                    && !call.flag("O_TMPFILE")
-                    && (!call.outcome.is_ok()
-                        || matches!(&call.kernel, Some(Kernel::Path(actual)) if actual == &path))
+        index.is_some_and(|index| self.effects[index].project(call, &path, cargo, index < 2))
+    }
+
+    fn home_aliases(&mut self, call: &Question, path: &Path, exact: Option<usize>) {
+        const ALIAS: &str = "a bookkeeping path was reached through an unverified alias";
+        if let Some(Kernel::Path(actual) | Kernel::Deleted(actual)) = &call.kernel {
+            if let Some(index) = self.paths.index(actual)
+                && exact != Some(index)
+            {
+                self.effects[index].interfere(call, path, ALIAS);
             }
-            Act::Stat => !call.is_access(),
-            Act::Change => bookkeeping_change(call, index, effect),
-            _ => false,
-        };
-        if supported && call.outcome.is_ok() {
-            effect.present = true;
-            effect.created |= call.act == Act::Open && call.flag("O_CREAT") && call.flag("O_EXCL");
-            effect.removed |= matches!(call.call, "unlink" | "unlinkat");
+            return;
         }
-        supported && (call.outcome.is_ok() || call.outcome.errno() == Some("ENOENT"))
+        if !call.outcome.is_ok() || !can_replace_entry(call) {
+            return;
+        }
+        let name = path.file_name();
+        let home = &self.paths.home;
+        if home.starts_with(path)
+            || can_move_directory(call)
+                && name.is_some()
+                && home.ancestors().any(|parent| parent.file_name() == name)
+        {
+            for effect in &mut self.effects {
+                effect.interfere(
+                    call,
+                    path,
+                    "a recorded mutation may have replaced the Cargo home or an ancestor",
+                );
+            }
+        } else if exact.is_none()
+            && let Some(index) = NAMES.iter().position(|file| name == Some(file.as_ref()))
+        {
+            self.effects[index].interfere(call, path, ALIAS);
+        }
     }
 
-    pub(super) fn verified(&self) -> bool {
-        self.paths.verify(&self.effects)
-    }
-}
-
-fn bookkeeping_change(call: &Question, index: usize, effect: &Effect) -> bool {
-    if index < 2 {
-        // The lock coordinates Cargo's cache. Its name must already have been observed,
-        // and retirement still checks that the bookkeeping inode did not change.
-        return call.call == "flock"
-            && call.outcome.is_ok()
-            && matches!(call.base, Base::Descriptor(_))
-            && call.path.as_os_str().is_empty()
-            && effect.present;
-    }
-    match call.call {
-        "ftruncate" | "ftruncate64" => effect.present,
-        "unlink" | "unlinkat" => index > 2 && !call.flag("AT_REMOVEDIR"),
-        _ => false,
+    pub(super) fn verify(
+        &self,
+        launch: Option<&RecordedLaunchFacts>,
+    ) -> Result<Option<CargoHomeWitness>, String> {
+        if self.streaming_payload.is_some_and(|pid| {
+            launch.is_none_or(|facts| {
+                facts.helper_pid() != pid
+                    || facts.exact_streaming_payload() != Some(self.paths.helper.as_path())
+            })
+        }) {
+            return Err("the measured streaming Cargo producer exec could not be verified".into());
+        }
+        let home = self.paths.verify(&self.effects)?;
+        self.paths.build_locks.verify()?;
+        Ok(home)
     }
 }

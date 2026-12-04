@@ -120,7 +120,7 @@ fn weak_with(
             ),
         )
         .map_err(error)?;
-    let launch_facts = fastgate_process::process::capture::expected_recorded_launch_digest()
+    let launch_facts = fastgate_process::process::capture::expected_recorded_launch_digest(0)
         .map_err(|why| format!("the native launch facts could not be measured: {why}"))?;
     ambient_facts(&mut recipe, launch_facts)?;
     let weak = subjects.weak(store, recipe)?;

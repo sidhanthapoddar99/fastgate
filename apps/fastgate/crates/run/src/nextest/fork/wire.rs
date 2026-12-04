@@ -222,6 +222,8 @@ mod tests {
         let folder = Folder::claim(&root.path().join("receipt")).unwrap();
         let mut evidence = RustCaseEvidence {
             started_unix_ns: 1,
+            producer_workspace: root.path().to_owned(),
+            discovery_execs: Vec::new(),
             producer_directory: None,
             producer: QuestionLog::from_parts(
                 root.path().to_owned(),

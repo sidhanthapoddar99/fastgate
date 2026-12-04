@@ -13,6 +13,7 @@
 //! the walk gives it the outcome the recorder logged, and a forbidden name anywhere on the way
 //! leaves the run with no record.
 
+mod cargo_generated;
 mod credit;
 mod enrol;
 mod live;
@@ -24,9 +25,11 @@ mod scratch;
 mod walked;
 mod witness;
 
+pub use cargo_generated::CargoGeneratedOpens;
 pub use credit::{Credit, RunCredit, RunStart};
 pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
 pub use producer_exec::ProducedImage;
+pub use questions::proves_terminal_open;
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
 pub use scratch::{ArtifactProof, CargoScratch};
@@ -55,7 +58,17 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
-    walk_questions(logs, roots, certified, cargo, None)
+    walk_questions(logs, roots, certified, cargo, &[], None)
+}
+
+/// Include declared file operands as ordinary read questions alongside the recorded calls.
+pub fn walk_with_inputs(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    inputs: &[std::path::PathBuf],
+) -> Result<Walked, Refusal> {
+    walk_questions(logs, roots, certified, None, inputs, None)
 }
 
 /// Walk a case whose authenticated payload exec belongs to this run's exact producer.
@@ -65,12 +78,48 @@ pub fn walk_rust_case(
     roots: &Roots,
     image: &ProducedImage,
 ) -> Result<Walked, Refusal> {
+    if roots.has_artifacts() {
+        return Err(Refusal::Unanswerable {
+            label: roots.checkout().display().to_string(),
+            field: "artifact roots in a Rust case walk",
+        });
+    }
     walk_questions(
         std::slice::from_ref(log),
         roots,
         Certified::default(),
         None,
-        Some(image.binding(log)?),
+        &[],
+        Some(producer_exec::BoundExecs::Case(image.binding(log)?)),
+    )
+}
+
+/// Walk Cargo using its verified lineage and only the discovery execs independently witnessed
+/// by the retired producer. Discovery's other filesystem questions remain ordinary.
+pub fn walk_rust_producer<'a>(
+    log: &'a QuestionLog,
+    roots: &Roots,
+    cargo: CargoScratch<'_>,
+    discovery: impl IntoIterator<Item = (u64, u32, &'a ProducedImage)>,
+) -> Result<Walked, Refusal> {
+    let mut payload = std::collections::BTreeMap::new();
+    for (order, pid, image) in discovery {
+        let binding = image.discovery(log, order, pid)?;
+        if payload.insert(order, binding).is_some() {
+            return Err(Refusal::Unanswered {
+                order,
+                call: "execve",
+                path: log.cwd().to_owned(),
+            });
+        }
+    }
+    walk_questions(
+        std::slice::from_ref(log),
+        roots,
+        Certified::default(),
+        Some(cargo),
+        &[],
+        Some(producer_exec::BoundExecs::Discovery(&payload)),
     )
 }
 
@@ -79,7 +128,8 @@ fn walk_questions(
     roots: &Roots,
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
-    payload: Option<producer_exec::BoundExec<'_>>,
+    inputs: &[std::path::PathBuf],
+    payload: Option<producer_exec::BoundExecs<'_>>,
 ) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
@@ -106,6 +156,9 @@ fn walk_questions(
         )?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;
+    for path in inputs {
+        questions::input(&mut live, &mut collect, path)?;
+    }
     collect.finish(&live, certified, walk_entry)
 }
 

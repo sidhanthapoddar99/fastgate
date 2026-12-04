@@ -178,6 +178,11 @@ fn a_host_setting_read_after_retirement_teaches_the_shape_without_earning_credit
     };
     let setting = Label::new(Root::Host, b"proc/sys/vm/overcommit_memory").unwrap();
     assert!(uncredited.contains(&setting));
+    for parent in [b"proc".as_slice(), b"proc/sys", b"proc/sys/vm"] {
+        let label = Label::new(Root::Host, parent).unwrap();
+        let id = walked.shape().find(&label).expect("traversed host parent");
+        assert!(walked.shape().ask(id).is_host_pseudo_parent());
+    }
 }
 
 #[test]

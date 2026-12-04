@@ -12,6 +12,7 @@ pub struct CaseSubset {
     inventory: Vec<CaseId>,
     run: Vec<CaseId>,
     executables: BTreeMap<String, [u8; 32]>,
+    check_after_failed: bool,
 }
 
 #[derive(Deserialize)]
@@ -21,13 +22,18 @@ struct Selection {
     run: Vec<CaseId>,
     #[serde(default)]
     executables: BTreeMap<String, [u8; 32]>,
+    #[serde(default)]
+    check_after_failed: bool,
 }
 
 impl TryFrom<Selection> for CaseSubset {
     type Error = &'static str;
 
     fn try_from(value: Selection) -> Result<Self, Self::Error> {
-        Self::new(value.inventory, value.run)?.bind_executables(value.executables)
+        let mut subset =
+            Self::new(value.inventory, value.run)?.bind_executables(value.executables)?;
+        subset.check_after_failed = value.check_after_failed;
+        Ok(subset)
     }
 }
 
@@ -45,6 +51,7 @@ impl CaseSubset {
             inventory,
             run,
             executables: BTreeMap::new(),
+            check_after_failed: false,
         })
     }
 
@@ -90,12 +97,23 @@ impl CaseSubset {
         self.run.binary_search(case).is_ok()
     }
 
+    /// The worker judged the cases it ran and did not finish proving the omissions.
+    pub fn needs_whole_run(&self) -> bool {
+        self.check_after_failed
+    }
+
+    pub(crate) fn refuse_omissions(&mut self) {
+        self.check_after_failed = true;
+    }
+
     /// A fresh producer may add cases to the inventory and to the run set. An added case
     /// must run. Every omission still needs its original binding.
     pub fn permits(&self, applied: &Self) -> bool {
-        self.inventory
-            .iter()
-            .all(|case| applied.inventory.binary_search(case).is_ok())
+        !self.check_after_failed
+            && self
+                .inventory
+                .iter()
+                .all(|case| applied.inventory.binary_search(case).is_ok())
             && applied
                 .inventory
                 .iter()

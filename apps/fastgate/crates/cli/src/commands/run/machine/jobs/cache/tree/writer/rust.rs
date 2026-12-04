@@ -1,5 +1,6 @@
 //! Publish Rust case questions only after the exact worker and its producer retired.
 
+mod rebuild;
 use super::{Begun, Prepared, State, now, proof, recipe::rust};
 use crate::{
     commands::run::machine::jobs::{Driver, reports::Packet},
@@ -13,7 +14,7 @@ use fastgate_reuse::{
     PassDetails, Verdict, Writer,
 };
 use fastgate_tree::{Counts, Coverage, Digest};
-use fastgate_walk::{Certified, ProducedImage, Refusal, Walked};
+use fastgate_walk::{CargoScratch, ProducedImage, Refusal, Walked};
 use std::{collections::BTreeMap, path::Path};
 
 impl<'s> State<'s> {
@@ -105,39 +106,83 @@ struct Recorded<'a, 'd, 'w, 'q> {
 }
 
 impl Recorded<'_, '_, '_, '_> {
-    fn walk(&self, log: &QuestionLog, image: Option<&ProducedImage>) -> Result<Walked, String> {
+    fn walk_case(&self, log: &QuestionLog, image: &ProducedImage) -> Result<Walked, String> {
         if log.root() != self.prepared.roots.checkout() {
             return Err("a Rust recording names a different checkout".into());
         }
+        self.private_walk(fastgate_walk::walk_rust_case(
+            log,
+            &self.prepared.roots,
+            image,
+        ))
+    }
+
+    fn private_walk(&self, walked: Result<Walked, Refusal>) -> Result<Walked, String> {
         let private = fastgate_run::session::run_redactor(
             &self.driver.work.loaded.config,
             self.driver.work.filter,
         );
-        let walked = match image {
-            Some(image) => fastgate_walk::walk_rust_case(log, &self.prepared.roots, image),
-            None => fastgate_walk::walk(
-                std::slice::from_ref(log),
-                &self.prepared.roots,
-                Certified::default(),
-            ),
-        }
-        .map_err(|why| private.apply(&why.to_string()))?;
+        let walked = walked.map_err(|why| private.apply(&why.to_string()))?;
         if walked.has_private_names(|name| private.apply(name) != name) {
             return Err(Refusal::PrivateValue.to_string());
         }
         Ok(walked)
     }
 
-    fn producer(&self, evidence: &RustTreeEvidence) -> Result<Walked, String> {
+    fn producer(
+        &self,
+        evidence: &RustTreeEvidence,
+        images: &BTreeMap<&Path, ProducedImage>,
+    ) -> Result<Walked, String> {
         let producer = &evidence.evidence;
         if producer.producer.cwd() != self.prepared.cwd
+            || producer.producer.root() != self.prepared.roots.checkout()
+            || !producer
+                .producer_workspace
+                .starts_with(self.prepared.roots.checkout())
             || u64::try_from(producer.started_unix_ns / 1_000_000)
                 .ok()
                 .is_none_or(|started| started < self.started_ms || started > now())
         {
             return Err("the Cargo recording does not span this Rust attempt".into());
         }
-        self.walk(&producer.producer, None)
+        if producer.producer.recorded_launches() != Some([self.prepared.launch_facts].as_slice()) {
+            return Err("the recorded Rust producer launch facts did not match its recipe".into());
+        }
+        let [target, build] = evidence
+            .retained_producer
+            .as_ref()
+            .ok_or("the retired Rust producer did not retain its generation")?
+            .artifact_paths()
+            .map_err(|why| why.to_string())?;
+        let roots = self
+            .prepared
+            .roots
+            .clone()
+            .with_artifacts("rust-target", &target)
+            .and_then(|roots| roots.with_artifacts("rust-build", &build))
+            .map_err(|why| why.to_string())?;
+        let discovery = producer
+            .discovery_execs
+            .iter()
+            .map(|exec| {
+                let image = images
+                    .get(exec.path.as_path())
+                    .ok_or("Rust discovery used an unverified executable")?;
+                Ok((exec.order, exec.pid, image))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let artifacts = BTreeMap::new();
+        let cargo = CargoScratch {
+            workspace: &producer.producer_workspace,
+            artifacts: &artifacts,
+        };
+        self.private_walk(fastgate_walk::walk_rust_producer(
+            &producer.producer,
+            &roots,
+            cargo,
+            discovery,
+        ))
     }
 }
 
@@ -199,10 +244,10 @@ fn build_column(
     credit: &mut Credit<'_, '_>,
     previous: &BTreeMap<fastgate_cut::CaseId, CutCaseDraft>,
 ) -> Result<CutTargetDraft, String> {
-    let producer = walks.producer(recorded)?;
-    let (common_unit, common) = credit.fold(&producer)?;
     let evidence = &recorded.evidence;
     let images = verified_executables(walks.prepared.roots.checkout(), &evidence.executables);
+    let producer = walks.producer(recorded, &images)?;
+    let (common_unit, common) = credit.fold(&producer)?;
     let records = evidence
         .cases
         .iter()
@@ -226,7 +271,7 @@ fn build_column(
         }
         let proved = records.get(case).zip(digest).and_then(|(row, digest)| {
             let image = images.get(row.executable.as_path())?;
-            let walk = walks.walk(&row.observation, Some(image)).ok()?;
+            let walk = walks.walk_case(&row.observation, image).ok()?;
             let (class, asked) = credit.fold(&walk).ok()?;
             Some(CutCaseDraft {
                 id,
@@ -249,6 +294,7 @@ fn build_column(
     }
     Ok(CutTargetDraft {
         weak: credit.weak,
+        rebuild: rebuild::classify(&evidence.producer, &producer, common_unit),
         common,
         cases,
     })

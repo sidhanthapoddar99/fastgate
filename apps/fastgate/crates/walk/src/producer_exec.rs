@@ -6,9 +6,10 @@ use crate::{
 };
 use fastgate_answer::{Kind, LastLink, Stamp};
 use fastgate_observe::{
-    Base, InputKind, Kernel, Question, QuestionLog,
+    Act, Base, InputKind, Kernel, Question, QuestionLog,
     ordinary::{InputStamp, declared_input},
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// A content and identity check for a named file witnessed by the same run's producer.
@@ -44,6 +45,25 @@ impl ProducedImage {
         let Some(exec) = log.recorded_payload_exec() else {
             return Err(unproved(&self.path));
         };
+        self.bind(exec)
+    }
+
+    pub(crate) fn discovery<'a>(
+        &'a self,
+        log: &'a QuestionLog,
+        order: u64,
+        pid: u32,
+    ) -> Result<BoundExec<'a>, Refusal> {
+        let exec = log
+            .questions()
+            .iter()
+            .find(|q| q.order == order && q.pid == pid)
+            .filter(|q| q.act == Act::Exec && q.outcome.is_ok())
+            .ok_or_else(|| unproved(&self.path))?;
+        self.bind(exec)
+    }
+
+    fn bind<'a>(&'a self, exec: &'a Question) -> Result<BoundExec<'a>, Refusal> {
         let actual = match &exec.kernel {
             Some(Kernel::Path(path)) => path == &self.path,
             None => true,
@@ -56,6 +76,22 @@ impl ProducedImage {
             image: self,
             question: exec,
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum BoundExecs<'a> {
+    Case(BoundExec<'a>),
+    Discovery(&'a BTreeMap<u64, BoundExec<'a>>),
+}
+
+impl<'a> BoundExecs<'a> {
+    pub(crate) fn for_call(&self, call: &Question) -> Option<BoundExec<'a>> {
+        let entry = match self {
+            Self::Case(exec) => *exec,
+            Self::Discovery(calls) => *calls.get(&call.order)?,
+        };
+        entry.applies(call).then_some(entry)
     }
 }
 
@@ -107,7 +143,7 @@ fn unproved(path: &Path) -> Refusal {
 mod tests {
     use super::*;
     use crate::{Certified, Roots, walk_questions};
-    use fastgate_observe::{Act, Follow, Outcome};
+    use fastgate_observe::{Follow, Outcome};
     use fastgate_tree::{Ask, Label, Root};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -157,10 +193,11 @@ mod tests {
                 &roots,
                 Certified::default(),
                 None,
-                Some(BoundExec {
+                &[],
+                Some(BoundExecs::Case(BoundExec {
                     image: &image,
                     question: &log.questions()[0],
-                }),
+                })),
             )
         };
         let walked = walk().unwrap();

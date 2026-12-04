@@ -318,6 +318,23 @@ fn host(held: &mut HostPseudo, new: HostPseudo) -> Option<()> {
                 digest: new_digest,
             },
         ) if *kind == new_kind && *meta == new_meta => extend(digest, new_digest),
+        (
+            held @ HostPseudo::Parent(_),
+            next @ HostPseudo::Present {
+                kind: fastgate_tree::Kind::Directory,
+                ..
+            },
+        ) => {
+            *held = next;
+            Some(())
+        }
+        (
+            HostPseudo::Present {
+                kind: fastgate_tree::Kind::Directory,
+                ..
+            },
+            HostPseudo::Parent(_),
+        ) => Some(()),
         (held, new) if *held == new => Some(()),
         _ => None,
     }

@@ -292,6 +292,20 @@ impl<'s> Writer<'s> {
 }
 
 impl<'s> Attempt<'s> {
+    /// Ends a retired attempt without storing evidence. Use this when returning an error
+    /// that prevents the caller from reaching its normal batch publication.
+    pub fn end_retired_without_record(self) -> fastgate_diag::Result<()> {
+        self.pending.end()
+    }
+
+    /// Refuses reuse for a retired sample whose verdict disproved the cached pass, even when
+    /// this attempt cannot supply a complete new question log.
+    pub fn refuse_retired_sample(self) -> fastgate_diag::Result<()> {
+        self.store
+            .quarantine(self.pending.weak(), "a sampled file failed")?;
+        self.pending.end()
+    }
+
     pub fn prepare(
         self,
         outcome: Outcome<'_>,

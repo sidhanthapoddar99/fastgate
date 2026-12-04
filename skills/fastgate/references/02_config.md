@@ -36,11 +36,22 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 |---|---|---|
 | `rust` | Cargo tests, with the engine `[defaults] rust-runner` names: `fastgate` (bundled nextest, the default), `nextest` (external cargo-nextest) or `cargo-test` | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (a nextest filterset), `run-ignored` |
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
-| `command` | `command`, judged by its exit code, or by its JUnit report when `junit = true` | `command` (required), `junit`, `cwd`, `env`, `threads` |
+| `command` | one command or one launch per tracked test file, with optional JUnit reports | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
 | `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | see the units section below |
 
-With `junit = true`, fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments. Without it, the whole command is one case.
+With `junit = true`, fastgate names a fresh report for each launch. It passes the path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments.
+
+Use `per-file` for independently runnable test files. With the question tree enabled, this form records each file's pass. Supply either `command` or `per-file`.
+
+```toml
+[target.frontend]
+runner = "command"
+per-file = { files = ["apps/web/**/*.test.ts"], command = ["bun", "test", "{file}"] }
+env = { BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0" }
+```
+
+Fastgate matches `files` against tracked paths relative to the project root. Each file's path relative to that root is its case ID. Put `{file}` in a separate argument after the program so fastgate can substitute the path directly. With JUnit enabled, fastgate merges the reports by file.
 
 For a recorded Bun command, set `env = { BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0" }` so changes to Bun’s global transpiler cache do not invalidate otherwise reusable results.
 
@@ -108,9 +119,9 @@ A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate ga
 
 ## Budgets and tiers
 
-Each test case is judged on its own time against its target's `budget`. A target that reports cases (a `rust` or `go` target, or a `command` target with `junit = true`) takes `[defaults] budget`, `30s` unless set, in the `fast` tier. In the `heavy` tier such a target sets its own `budget`, and FG6003 stops it without one. A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
+Each test case is judged on its own time against its target's `budget`. A target that reports cases (a `rust` or `go` target, or a `command` target with `per-file` or `junit = true`) takes `[defaults] budget`, `30s` unless set, in the `fast` tier. In the `heavy` tier such a target sets its own `budget`, and FG6003 stops it without one. A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
 
-A `command` target without `junit`, and a `parts` target, run as one case and get no budget unless they set one, so only `timeout` limits them. Set `budget` to judge the whole command's time, or turn on `junit` so each case is judged.
+A whole-command target without `junit`, and a `parts` target, run as one case and get no budget unless they set one, so only `timeout` limits them. Set `budget` to judge the whole command's time, or turn on `junit` so each case is judged.
 
 ## Rust targets
 

@@ -85,6 +85,15 @@ pub(super) fn constrain(
     req: &Request<'_>,
     run: &fastgate_config::Run,
 ) -> fastgate_diag::Result<crate::process::Launcher> {
+    constrain_in(launcher, req, run, req.dir)
+}
+
+pub(super) fn constrain_in(
+    launcher: crate::process::Launcher,
+    req: &Request<'_>,
+    run: &fastgate_config::Run,
+    receipts: &crate::folder::Folder,
+) -> fastgate_diag::Result<crate::process::Launcher> {
     let Some(Staging::Read { binding, .. }) = req.staging else {
         return Ok(launcher);
     };
@@ -100,7 +109,7 @@ pub(super) fn constrain(
         WriteProfile::Reader(binding.clone()),
         roots,
         temporary,
-        req.dir,
+        receipts,
         false,
     ))
 }

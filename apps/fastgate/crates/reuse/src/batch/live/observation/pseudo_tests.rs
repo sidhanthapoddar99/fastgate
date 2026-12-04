@@ -38,6 +38,25 @@ fn real_host_file_is_read_on_its_kernel_mount() {
 }
 
 #[test]
+fn a_host_parent_revalidates_its_kind_and_kernel_filesystem() {
+    let ask = Ask::ENTER | Ask::HOST_PSEUDO_PARENT;
+    let proc = Path::new("/proc/sys/vm");
+    let observed = Observation::read_host(proc, ask).unwrap();
+    observed.confirm_host(proc, ask).unwrap();
+    assert!(matches!(
+        observed.confirm_host(Path::new("/sys"), ask),
+        Err(Failure::Moved)
+    ));
+    let setting = Path::new("/proc/sys/vm/overcommit_memory");
+    assert!(matches!(
+        observed.confirm_host(setting, ask),
+        Err(Failure::Moved)
+    ));
+    assert!(Observation::read_host(proc, Ask::ENTER).is_err());
+    assert!(Observation::read_host(proc, ask | Ask::LIST).is_err());
+}
+
+#[test]
 fn a_shared_temp_traversal_does_not_need_a_settled_listing() {
     let root = Root::pin(Path::new("/tmp")).unwrap();
     let current = *root.stamp();

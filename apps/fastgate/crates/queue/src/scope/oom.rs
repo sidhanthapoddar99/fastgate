@@ -286,20 +286,37 @@ impl HeldUnit {
             .ok_or_else(|| "the scope probe was cancelled".into())
     }
 
+    /// The native recorder has an independently capped child cgroup. The target scope
+    /// must keep running when only that recorder is killed.
+    pub fn hold_recording_until(dir: &Path, deadline: Option<Instant>) -> Result<Self, String> {
+        Self::hold_with(dir, deadline, false, || Ok(false))?
+            .ok_or_else(|| "the recording scope probe was cancelled".into())
+    }
+
     pub(super) fn hold_while(
         dir: &Path,
         deadline: Option<Instant>,
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<Self>, String> {
+        Self::hold_with(dir, deadline, true, cancelled)
+    }
+
+    fn hold_with(
+        dir: &Path,
+        deadline: Option<Instant>,
+        group_kill: bool,
+        cancelled: impl Fn() -> Result<bool, String>,
+    ) -> Result<Option<Self>, String> {
         crate::bounded_io::within(deadline, || {
             let end = client::deadline();
-            crate::bounded_io::within(Some(end), || Self::pin(dir, end, cancelled))
+            crate::bounded_io::within(Some(end), || Self::pin(dir, end, group_kill, cancelled))
         })
     }
 
     fn pin(
         dir: &Path,
         end: Instant,
+        group_kill: bool,
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<Self>, String> {
         let unit = dir
@@ -318,7 +335,9 @@ impl HeldUnit {
         .map(Arc::new)
         .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))?;
         let scope = if unit.ends_with(".scope") {
-            let Some(invocation) = await_scope_invocation(unit, dir, &fd, end, cancelled)? else {
+            let Some(invocation) =
+                await_scope_invocation(unit, dir, &fd, end, group_kill, cancelled)?
+            else {
                 return Ok(None);
             };
             Some((unit.to_owned(), invocation))
@@ -383,6 +402,7 @@ fn await_scope_invocation(
     dir: &Path,
     fd: &Arc<OwnedFd>,
     end: Instant,
+    group_kill: bool,
     cancelled: impl Fn() -> Result<bool, String>,
 ) -> Result<Option<String>, String> {
     let pin = Arc::clone(fd);
@@ -390,8 +410,13 @@ fn await_scope_invocation(
         crate::bounded_io::retirement_file(&pin, "memory.oom.group")
     })
     .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
-    if !policy.is_some_and(|policy| policy.trim() == "1") {
-        return Err(format!("{unit} did not apply OOMPolicy=kill"));
+    let (policy_bit, expected_policy) = if group_kill {
+        ("1", "kill")
+    } else {
+        ("0", "continue")
+    };
+    if !policy.is_some_and(|policy| policy.trim() == policy_bit) {
+        return Err(format!("{unit} did not apply OOMPolicy={expected_policy}"));
     }
     loop {
         if cancelled()? {
@@ -402,8 +427,17 @@ fn await_scope_invocation(
                 "{unit} has no verified invocation before the startup deadline"
             ));
         }
-        let shown = properties(unit, &["ControlGroup", "ControlGroupId", "InvocationID"])?;
+        let names = [
+            "ControlGroup",
+            "ControlGroupId",
+            "InvocationID",
+            "OOMPolicy",
+        ];
+        let shown = properties(unit, if group_kill { &names[..3] } else { &names })?;
         if let Some(invocation) = scope_identity(unit, dir, fd, &shown)? {
+            if !group_kill && property(&shown, "OOMPolicy") != Some(expected_policy) {
+                return Err(format!("{unit} did not apply OOMPolicy={expected_policy}"));
+            }
             return Ok((!cancelled()?).then_some(invocation));
         }
         let remaining = end.saturating_duration_since(Instant::now());

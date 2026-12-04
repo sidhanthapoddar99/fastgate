@@ -347,7 +347,7 @@ pub(super) fn dispatch(
                 Delivery::PerPart(_) => unreachable!("the fallback was already handled"),
             })
         }
-    }?;
+    };
     if let Err(why) = tree.publish() {
         let diagnostic = Diagnostic::warning(&fastgate_diag::codes::home::PASS_NOT_STORED, why);
         crate::frame::emit::write_diagnostic(&diagnostic);
@@ -355,7 +355,7 @@ pub(super) fn dispatch(
     let waits = handoff_waits
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let settled = super::with_handoff_waits(ctx, settled, waits)?;
+    let settled = super::with_handoff_waits(ctx, settled?, waits)?;
     super::keep_timings(ctx, home, work, &settled, timings);
     Ok(Dispatch::Finished(Box::new(settled)))
 }
@@ -484,6 +484,7 @@ impl Driver<'_, '_, '_> {
             record_rust_cases: false,
             subset: None,
             tree_sample: None,
+            files: None,
             cache_artifacts: false,
         };
         let mut cache = match plan {
@@ -854,6 +855,7 @@ impl Driver<'_, '_, '_> {
 fn leaf_width(run: &fastgate_config::Run) -> u32 {
     let max = match &run.kind {
         RunKind::Command { .. } => return 1,
+        RunKind::PerFile(test) => test.threads,
         RunKind::CargoTest(test) => test.threads,
         RunKind::Nextest(test) => test.threads,
         RunKind::Go(test) => test.threads,

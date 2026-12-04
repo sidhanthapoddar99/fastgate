@@ -41,6 +41,7 @@ impl CutTarget<'_> {
         let missing = |what| not_stored(format!("a test seal has no {what}"));
         let target = &self.target;
         let mut common = Vec::new();
+        let mut rebuild = Vec::new();
         let mut cases = (0..self.index.cases())
             .map(|n| {
                 Ok(CutCaseDraft {
@@ -66,6 +67,9 @@ impl CutTarget<'_> {
                 .ok_or_else(|| missing("posting label owner"))?;
             if postings.is_empty() {
                 common.push(label);
+                if self.is_rebuild(global) {
+                    rebuild.push(label);
+                }
             } else {
                 for at in postings.iter() {
                     cases[usize::from(at)].asked.push(label);
@@ -75,6 +79,7 @@ impl CutTarget<'_> {
         Ok(CutTargetDraft {
             weak: Digest(*target.key()),
             common,
+            rebuild,
             cases,
         })
     }
@@ -87,7 +92,15 @@ pub(in super::super) fn write_targets(
 ) -> std::result::Result<(), Error> {
     let mut remaining = MAX_CUT_LABELS;
     for draft in targets.values() {
-        let common = translate(&draft.common, addresses, &mut remaining)?;
+        let mut common = translate(&draft.common, addresses, &mut remaining)?;
+        if let Some(first) = draft.rebuild.first() {
+            let span = unit_address(&first.unit, addresses)?.labels;
+            common.sort_unstable();
+            super::rebuild::require_complete(
+                common.iter().copied(),
+                span.first..span.first + span.count,
+            )?;
+        }
         let mut classes = BTreeMap::new();
         let cases = draft
             .cases

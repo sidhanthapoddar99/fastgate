@@ -197,7 +197,7 @@ fn selected(
         return Listing::Cases(cases);
     }
     match filter {
-        Some(f) => match narrow(target, &cases, f) {
+        Some(f) => match narrow(target, &cases, f, grain) {
             Ok(hits) => Listing::Cases(hits),
             Err(miss) => Listing::Missed(*miss),
         },
@@ -207,10 +207,19 @@ fn selected(
 
 /// The cases `filter` takes, or an error that names the closest ones: by name for a text filter,
 /// by whole ID for one case. The error holds the IDs as given; it is masked with the verdict.
-fn narrow(target: &str, cases: &[CaseId], filter: &Filter) -> fastgate_diag::Result<Vec<CaseId>> {
+pub(crate) fn narrow(
+    target: &str,
+    cases: &[CaseId],
+    filter: &Filter,
+    grain: Grain,
+) -> fastgate_diag::Result<Vec<CaseId>> {
+    let by_id = grain == Grain::File || matches!(filter, Filter::Case(_));
     let hits: Vec<CaseId> = cases
         .iter()
-        .filter(|c| filter.matches(c))
+        .filter(|id| match filter {
+            Filter::Holds(text) => filter_name(id, by_id).contains(text),
+            Filter::Case(c) => c == *id,
+        })
         .cloned()
         .collect();
     if !hits.is_empty() {
@@ -219,13 +228,7 @@ fn narrow(target: &str, cases: &[CaseId], filter: &Filter) -> fastgate_diag::Res
     let text = filter.text();
     let mut scored: Vec<(f64, &CaseId)> = cases
         .iter()
-        .map(|c| {
-            let against = match filter {
-                Filter::Holds(_) => c.name(),
-                Filter::Case(_) => c.0.as_str(),
-            };
-            (strsim::jaro_winkler(text, against), c)
-        })
+        .map(|c| (strsim::jaro_winkler(text, filter_name(c, by_id)), c))
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut d = Diagnostic::error(
@@ -242,6 +245,10 @@ fn narrow(target: &str, cases: &[CaseId], filter: &Filter) -> fastgate_diag::Res
     Err(Box::new(d))
 }
 
+fn filter_name(id: &CaseId, by_id: bool) -> &str {
+    if by_id { &id.0 } else { id.name() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,13 +259,18 @@ mod tests {
             .map(|s| CaseId(s.into()))
             .to_vec();
         let holds = |t: &str| Filter::Holds(t.into());
-        assert_eq!(narrow("t", &cases, &holds("lease")).expect("two").len(), 2);
+        assert_eq!(
+            narrow("t", &cases, &holds("lease"), Grain::Case)
+                .expect("two")
+                .len(),
+            2
+        );
         let exact = Filter::Case(CaseId("b lease_renews".into()));
         assert_eq!(
-            narrow("t", &cases, &exact).expect("one"),
+            narrow("t", &cases, &exact, Grain::Case).expect("one"),
             [CaseId("b lease_renews".into())]
         );
-        let d = narrow("t", &cases, &holds("lease_expire_x")).expect_err("none");
+        let d = narrow("t", &cases, &holds("lease_expire_x"), Grain::Case).expect_err("none");
         assert_eq!(d.code.id, "FG6030");
         assert!(d.notes[0].contains("lease_expires"), "{:?}", d.notes);
     }

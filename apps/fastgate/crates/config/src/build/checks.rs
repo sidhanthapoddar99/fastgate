@@ -103,6 +103,7 @@ fn refuse_unread_settings(at: &Sourced<TargetDef>, tool: Tool, faults: &mut Vec<
     let def = &at.value;
     let keys = [
         ("command", def.command.is_some()),
+        ("per-file", def.per_file.is_some()),
         ("junit", def.junit.is_some()),
         ("manifest", def.manifest.is_some()),
         ("packages", !def.packages.is_empty()),

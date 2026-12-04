@@ -21,11 +21,12 @@ fn private_walk(
     driver: &Driver<'_, '_, '_>,
     logs: &[fastgate_observe::QuestionLog],
     prepared: &Prepared,
+    inputs: &[std::path::PathBuf],
 ) -> Result<Walked, Refusal> {
     let redactor =
         fastgate_run::session::run_redactor(&driver.work.loaded.config, driver.work.filter);
     let private = |value: &str| redactor.apply(value) != value;
-    match fastgate_walk::walk(logs, &prepared.roots, Certified::default()) {
+    match fastgate_walk::walk_with_inputs(logs, &prepared.roots, Certified::default(), inputs) {
         Ok(walk) if walk.has_private_names(private) => Err(Refusal::PrivateValue),
         Err(why) if private(&why.to_string()) => Err(Refusal::PrivateValue),
         other => other,
@@ -60,18 +61,28 @@ pub(super) fn evidence_for(
         return Err("the narrow recording names a different test job".into());
     }
     let logs = evidence.logs.as_ref().map_err(Clone::clone)?;
-    prepared.verify_launches(logs)?;
     let counts = if packet.exit == 0 {
         Some(pass_counts(driver, target, packet)?)
     } else {
         None
     };
+    verified_walk(driver, logs, prepared, counts, &[])
+}
+
+pub(super) fn verified_walk(
+    driver: &Driver<'_, '_, '_>,
+    logs: &[fastgate_observe::QuestionLog],
+    prepared: &Prepared,
+    counts: Option<Counts>,
+    inputs: &[std::path::PathBuf],
+) -> Result<Fresh, String> {
+    prepared.verify_launches(logs)?;
     let identity = logs[0]
         .stable_scratch_identity()
         .ok_or("stable TMPDIR has no launch identity")?;
-    let walk = private_walk(driver, logs, prepared);
+    let walk = private_walk(driver, logs, prepared, inputs);
     if let Ok(walked) = &walk {
-        empty_scratch(driver, target, walked, identity)?;
+        empty_scratch(driver, &prepared.scratch_key, walked, identity)?;
     }
     Ok(Fresh {
         walk,

@@ -6,11 +6,7 @@ use super::{
     report::{Report, Row},
     supervisor::fault,
 };
-use crate::commands::{
-    check,
-    native_check::{self, Kind},
-    run,
-};
+use crate::commands::{check, native_check, run};
 use crate::frame::spec::{Failure, Outcome};
 use crate::runview::{self, EmptyPlan};
 use clap::ArgMatches;
@@ -87,8 +83,7 @@ impl Probe<'_, '_> {
         let tests = tests.as_ref().ok()?;
         let (ambient, threads) = lane_environment();
         let selection = Instant::now();
-        let lint = inputs.native(Kind::Lint).ok()?;
-        let typecheck = inputs.native(Kind::Typecheck).ok()?;
+        let [lint, typecheck] = inputs.native_pair().ok()?;
         let binding = inputs.binding(Some(tests)).ok()?;
         phases.git_selection_ms += millis(selection.elapsed());
         let (test, test_time) = self.tests(tests, &ambient)?;
@@ -111,8 +106,7 @@ impl Probe<'_, '_> {
         let picked = current.tests(self.mode, false).ok()?;
         if current.loaded.project != inputs.loaded.project
             || current.loaded.consulted_files != inputs.loaded.consulted_files
-            || current.native(Kind::Lint).ok()? != lint
-            || current.native(Kind::Typecheck).ok()? != typecheck
+            || current.native_pair().ok()? != [lint, typecheck]
             || current.binding(Some(&picked)).ok()? != binding
         {
             return None;
@@ -242,7 +236,7 @@ impl Probe<'_, '_> {
 fn draw_samples(
     native: [&Outcome; 2],
     tests: &runview::Picked,
-    test_tree: &BTreeMap<String, [u8; 32]>,
+    test_tree: &BTreeMap<String, Vec<[u8; 32]>>,
 ) -> Option<Samples> {
     let rate = run::ordinary_cache::sample_rate().ok()?;
     let mut sampled = Samples::default();
@@ -259,8 +253,10 @@ fn draw_samples(
         }
     }
     for name in &tests.targets {
-        if let Some(key) = test_tree.get(name) {
-            sampled.test_tree.push((*key, rate.sample().ok()?));
+        if let Some(keys) = test_tree.get(name) {
+            for &key in keys {
+                sampled.test_tree.push((key, rate.sample().ok()?));
+            }
         } else if rate.for_declared().sample().ok()? {
             sampled.named.insert(name.clone());
         }

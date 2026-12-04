@@ -1,14 +1,16 @@
 //! The scheduler process. Its caller owns one scope around this process and every case.
 
 mod inventory;
+mod recording;
 
 use inventory::{Build, with_setup};
 pub(super) use inventory::{Setup, discover};
+use recording::{case_groups, finish_recording};
 
 use super::super::capacity;
 use super::{collector::Collector, producer, results, subset, wire};
 use crate::{contract::CasePriority, folder::Folder};
-use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT, has_closed_case_descriptors};
+use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT};
 use nextest_runner::ReportUuid;
 use nextest_runner::config::core::EvaluatableProfile;
 use nextest_runner::config::elements::{
@@ -56,18 +58,10 @@ fn launch(path: &Path) -> Result<i32, String> {
     let folder = Folder::open_private(path)?;
     let request: wire::Request = wire::read(&folder, wire::REQUEST)?;
     fastgate_process::process::tree::become_subreaper()?;
-    let mut reply = if request.case_recording.is_some() && !has_closed_case_descriptors() {
-        wire::Reply::RecordingUnavailable {
-            reason: "Rust case recording requires a closed inherited descriptor table".into(),
-        }
-    } else {
-        match CaseGroups::open() {
-            Ok(groups) => prepared(&folder, &request, groups)
-                .unwrap_or_else(|reason| wire::Reply::Unavailable { reason }),
-            Err(why) => wire::Reply::Incomplete {
-                reason: format!("the target scope cannot host separate case cgroups: {why}"),
-            },
-        }
+    let mut reply = match case_groups(&request) {
+        Ok(groups) => prepared(&folder, &request, groups)
+            .unwrap_or_else(|reason| wire::Reply::Unavailable { reason }),
+        Err(reply) => reply,
     };
     use fastgate_process::process::{Retire, retire, tree};
     if tree::no_children() != Ok(true) {
@@ -120,18 +114,58 @@ fn try_recorded(
         .instant()
         .filter(|deadline| *deadline < outer_deadline)
         .ok_or("the Rust producer has no separate recording deadline")?;
-    let product = Arc::new(producer::record(folder, recording, &cwd, run_id, until)?);
+    let group = groups
+        .recorder()
+        .ok_or("the optional recorder has no memory cgroup")?
+        .clone();
+    let _pressure = group
+        .watch_pressure()
+        .map_err(|why| format!("could not watch Rust recorder memory pressure: {why}"))?;
+    let product = Arc::new(producer::record(
+        folder, recording, &cwd, run_id, until, &group,
+    )?);
     let metadata = product.prepared.metadata.clone();
     with_setup(folder, request, &metadata, run_id, |setup| {
         let cases = Build::from_messages(&product.prepared.messages, &setup)?
             .replay(&setup, &product.prepared.inventory)?;
+        let proof = ProvedProduct::new(&setup, &cases, product, recording, until)?;
         let verdict_deadline = Instant::now()
             .checked_add(recording.verdict_timeout)
             .filter(|deadline| *deadline <= outer_deadline)
             .ok_or("the separate Rust verdict window no longer fits")?;
         let run = PreparedRun::new(folder, request, groups, verdict_deadline)?;
-        Ok(execute(&run, setup, cases, Some(product)))
+        Ok(execute(&run, setup, cases, Some(proof)).map(|reply| finish_recording(reply, &group)))
     })
+}
+
+struct ProvedProduct {
+    product: Arc<producer::Product>,
+    environments: subset::Environments,
+    cohorts: BTreeMap<String, [u8; 32]>,
+}
+
+impl ProvedProduct {
+    fn new(
+        setup: &Setup<'_>,
+        cases: &TestList<'_>,
+        product: Arc<producer::Product>,
+        recording: &wire::RecordCases,
+        until: Instant,
+    ) -> Result<Self, String> {
+        let lease = std::env::var(fastgate_queue::LEASE_ENV).ok();
+        let environments = subset::Environments::predict(setup, cases, lease.as_deref(), until)
+            .ok_or("the current Rust case environments could not be predicted within the recording budget")?;
+        let cohorts =
+            subset::cohort_digests(&recording.root, cases, &product, until, &environments);
+        if Instant::now() >= until {
+            return Err("the Rust executable cohorts exceeded the recording budget".into());
+        }
+        Ok(Self {
+            product,
+            environments,
+            cohorts,
+        })
+    }
 }
 
 struct PreparedRun<'a> {
@@ -188,7 +222,7 @@ fn execute<'a>(
     prepared: &PreparedRun<'_>,
     setup: Setup<'a>,
     mut cases: TestList<'a>,
-    product: Option<Arc<producer::Product>>,
+    mut proof: Option<ProvedProduct>,
 ) -> Result<wire::Reply, String> {
     let PreparedRun {
         folder,
@@ -198,19 +232,22 @@ fn execute<'a>(
         ..
     } = *prepared;
     let managed = prepared.managed.clone();
-    let retained = product
+    let retained = proof
         .is_none()
         .then_some(request.artifact_root.as_ref())
         .flatten();
-    let (managed, collector, cohorts) =
-        if let (Some(product), Some(recording)) = (&product, &request.case_recording) {
+    let (managed, collector) =
+        if let (Some(proof), Some(recording)) = (&mut proof, &request.case_recording) {
             let root = recording.root.clone();
-            let cohorts = subset::cohort_digests(&root, &cases, product, deadline);
-            let (managed, collector) =
-                Collector::attach(managed, root, Arc::clone(product), cohorts.clone());
-            (managed, collector, cohorts)
+            Collector::attach(
+                managed,
+                root,
+                Arc::clone(&proof.product),
+                proof.cohorts.clone(),
+                std::mem::take(&mut proof.environments.cases),
+            )
         } else {
-            (managed, None, BTreeMap::new())
+            (managed, None)
         };
     if let Some(root) = retained {
         let paths = cases
@@ -230,8 +267,15 @@ fn execute<'a>(
         .filter(|test| test.test_info.filter_match.is_match())
         .map(|test| results::case_id(test.id()))
         .collect();
-    let subset = product.as_deref().and_then(|product| {
-        subset::approved(request, &setup, &cases, product, &selected, &cohorts)
+    let subset = proof.as_ref().and_then(|proof| {
+        subset::approved(
+            request,
+            &setup,
+            &cases,
+            &proof.product,
+            &selected,
+            &proof.cohorts,
+        )
     });
     if let Some(subset) = &subset {
         selected.retain(|id| subset.runs(id));
@@ -266,7 +310,7 @@ fn execute<'a>(
     )?;
     // Reap orphans during execution, since a case can wait for a detached child to disappear.
     let _reaper = fastgate_process::process::reaper::Reaper::start()?;
-    let reply = results::run(
+    let mut reply = results::run(
         runner,
         setup.profile,
         managed,
@@ -275,19 +319,29 @@ fn execute<'a>(
         setup.warning,
         collector.as_deref().map(|collector| (collector, folder)),
     );
-    if let (true, Some(plan), Some(product), Some(root)) = (
+    if let (true, Some(plan), Some(proof), Some(root)) = (
         reply.exit() == 0,
         subset.as_ref(),
-        product.as_deref(),
+        proof.as_ref(),
         request
             .case_recording
             .as_ref()
             .map(|recording| recording.root.as_path()),
-    ) && !subset::omissions_unchanged(plan, &cases, product, root, deadline)
+    ) && !subset::omissions_unchanged(
+        plan,
+        &cases,
+        &proof.product,
+        root,
+        request.deadline.instant().unwrap_or(deadline),
+        &proof.environments,
+    ) && let wire::Reply::Completed {
+        subset_applied: Some(applied),
+        case_evidence,
+        ..
+    } = &mut reply
     {
-        return Ok(wire::Reply::Incomplete {
-            reason: "a Rust executable cohort changed while selected cases ran".into(),
-        });
+        applied.refuse_omissions();
+        *case_evidence = None;
     }
     Ok(reply)
 }

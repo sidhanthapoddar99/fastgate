@@ -20,8 +20,12 @@ pub enum CacheInputs {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[schemars(extend(
     "required" = ["runner"],
+    "not" = {"required": ["command", "per-file"]},
     "allOf" = [
-        {"if": {"properties": {"runner": {"const": "command"}}}, "then": {"required": ["command"]}},
+        {"if": {"properties": {"runner": {"const": "command"}}}, "then": {
+            "anyOf": [{"required": ["command"]}, {"required": ["per-file"]}]
+        }},
+        {"if": {"required": ["per-file"]}, "then": {"properties": {"runner": {"const": "command"}}}},
         {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
         {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt"]}}}, "then": {"required": ["version"]}},
     ]
@@ -82,13 +86,17 @@ pub struct TargetDef {
     #[serde(default)]
     pub reader_build_cache: Vec<Sourced<String>>,
     /// For `runner = "command"`: the program and its arguments, run from the project root.
-    /// Required for that runner.
+    /// Supply this or `per-file`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
     pub command: Option<Sourced<Vec<String>>>,
+    /// For `runner = "command"`: launch one command per tracked file matched by the globs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub per_file: Option<Sourced<PerFileDef>>,
     /// For `runner = "command"`: the command writes a JUnit XML report, for one result per test
     /// case. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and
-    /// in place of `{junit}` in the command's arguments. Without it the command is one case.
+    /// in place of `{junit}` in the command's arguments. A per-file command gets a fresh
+    /// report for each file. Without it, the exit status decides whether the launch passed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub junit: Option<Sourced<bool>>,
     /// For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to
@@ -187,6 +195,21 @@ pub struct TargetDef {
     /// What the target checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+/// The command template and its tracked file inventory.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PerFileDef {
+    /// Project-relative globs. Each matching tracked file is one case.
+    #[schemars(length(min = 1), extend("items" = {"type": "string", "minLength": 1}))]
+    pub files: Sourced<Vec<String>>,
+    /// Program and arguments with a separate `{file}` argument for the selected file.
+    #[schemars(length(min = 2), extend(
+        "contains" = {"const": "{file}"},
+        "prefixItems" = [{"type": "string", "minLength": 1, "not": {"const": "{file}"}}]
+    ))]
+    pub command: Sourced<Vec<String>>,
 }
 
 /// An explicit cold budget for a generated directory.

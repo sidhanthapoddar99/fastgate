@@ -22,6 +22,7 @@ pub(super) struct Collector {
     lease: Option<String>,
     product: Arc<Product>,
     cohort_digests: BTreeMap<String, [u8; 32]>,
+    expected_environments: BTreeMap<CaseId, [u8; 32]>,
     records: Mutex<CaseRecords>,
 }
 
@@ -31,6 +32,7 @@ impl Collector {
         root: PathBuf,
         product: Arc<Product>,
         cohort_digests: BTreeMap<String, [u8; 32]>,
+        expected_environments: BTreeMap<CaseId, [u8; 32]>,
     ) -> (Managed, Option<Arc<Self>>) {
         if product.questions.is_none() {
             return (managed, None);
@@ -45,6 +47,7 @@ impl Collector {
             lease: managed.case_lease().map(str::to_owned),
             product,
             cohort_digests,
+            expected_environments,
             records: Mutex::new(CaseRecords::new()),
         });
         let captures = Arc::clone(&collector);
@@ -64,8 +67,11 @@ impl Collector {
         grace: Duration,
         bytes: ByteBudget,
     ) -> CapturedCase {
+        let id = CaseId(id.to_owned());
         let program = PathBuf::from(command.get_program());
-        let facts = case_environment::capture(&command, self.lease.as_deref());
+        let facts = self.expected_environments.get(&id).and_then(|expected| {
+            case_environment::capture_verified(&command, self.lease.as_deref(), expected)
+        });
         let cwd = command
             .get_current_dir()
             .map(Path::to_owned)
@@ -105,8 +111,14 @@ impl Collector {
         self.records
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .observe(CaseId(id.to_owned()), &program, facts, log);
+            .observe(id, &program, facts, log);
         captured
+    }
+
+    pub(super) fn no_shared_writes(&self, selected: &[CaseId]) -> bool {
+        self.records
+            .lock()
+            .is_ok_and(|records| records.no_shared_writes(selected))
     }
 
     pub(super) fn finish(
@@ -136,6 +148,8 @@ impl Collector {
             Some(RustCaseEvidence {
                 started_unix_ns: started,
                 producer: product.questions.clone()?,
+                producer_workspace: product.workspace.clone(),
+                discovery_execs: product.discovery_execs.clone(),
                 producer_directory: None,
                 executables: product.stamps(),
                 cohort_digests,

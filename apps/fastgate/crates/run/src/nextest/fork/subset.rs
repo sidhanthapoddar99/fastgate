@@ -1,11 +1,13 @@
 //! Validate an internal selection against the producer's live inventory and executables.
 
 mod artifacts;
+mod environment;
 
 use super::{native::Setup, producer::Product, results::case_id, wire};
 use crate::CaseId;
 use crate::contract::CaseSubset;
 pub(super) use artifacts::cohort_digests;
+pub(super) use environment::Environments;
 use nextest_runner::config::elements::ThreadsRequired;
 use nextest_runner::list::TestList;
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,8 +66,9 @@ pub(super) fn omissions_unchanged(
     product: &Product,
     root: &std::path::Path,
     deadline: std::time::Instant,
+    environments: &Environments,
 ) -> bool {
-    let current = cohort_digests(root, cases, product, deadline);
+    let current = cohort_digests(root, cases, product, deadline, environments);
     plan.executable_digests()
         .iter()
         .all(|(id, expected)| current.get(id) == Some(expected))

@@ -3,6 +3,9 @@ use crate::common::Sample;
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+mod environment;
+mod pressure;
+
 const RECORD: &[(&str, &str)] = &[
     ("FG_RUST_CASE_RECORDING", "1"),
     ("FG_TEST_RUST_CASE_RECEIPT", "1"),
@@ -64,6 +67,45 @@ fn tools<'a>(path: &'a str, home: &'a str, rustup: &'a str) -> [(&'static str, &
 }
 
 #[test]
+fn records_the_measured_streaming_producer_before_its_cargo_build() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = project("#[test] fn passes() {}\n");
+    let (path, home, rustup) = toolchain(&sample);
+    let (mut command, _runtime) =
+        crate::common::fixture::command(sample.dir.path(), &sample.home.path().join("fastgate"));
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"LD_") {
+            command.env_remove(name);
+        }
+    }
+    let output = command
+        .args(["run", "--no-fail-fast", "rust", "--json"])
+        .envs(
+            tools(&path, &home, &rustup)
+                .into_iter()
+                .filter(|(name, _)| !name.starts_with("LD_")),
+        )
+        .envs(RECORD.iter().copied())
+        .output()
+        .unwrap();
+    assert_eq!(
+        crate::common::code(&output),
+        0,
+        "{}\n{}",
+        crate::common::stdout(&output),
+        crate::common::stderr(&output)
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["cases"]["passed"], 1);
+    let wire = receipt(&doc);
+    let samples = wire["producer"]["recorded_launches"].as_array().unwrap();
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].as_array().unwrap().len(), 32);
+}
+
+#[test]
 fn a_large_recorded_build_preserves_the_runner_scratch_fence_and_ordinary_verdict() {
     if crate::common::guard_off() {
         return;
@@ -112,56 +154,6 @@ fn a_large_recorded_build_preserves_the_runner_scratch_fence_and_ordinary_verdic
         !path.exists(),
         "the retired producer left an executable behind"
     );
-}
-
-#[test]
-fn a_timed_out_optional_producer_leaves_the_full_ordinary_verdict_window() {
-    let sample = project(
-        r#"
-        #[test]
-        fn uses_most_of_its_window() {
-            // This workload crosses the former remaining deadline after speculative work.
-            std::thread::sleep(std::time::Duration::from_millis(2200));
-        }
-        "#,
-    );
-    let dir = sample.dir.path();
-    fs::write(
-        dir.join("build.rs"),
-        r#"
-        fn main() {
-            if std::env::var("CARGO_INCREMENTAL").as_deref() == Ok("0") {
-                loop { std::thread::park(); }
-            }
-        }
-        "#,
-    )
-    .unwrap();
-    fs::write(
-        dir.join("fastgate.toml"),
-        format!("{}timeout = '4s'\n", TARGET.replace("30s", "3s")),
-    )
-    .unwrap();
-    let (path, home, rustup) = toolchain(&sample);
-    let plain: Vec<_> = tools(&path, &home, &rustup)
-        .into_iter()
-        .chain([("CARGO_INCREMENTAL", "1")])
-        .collect();
-    let recorded: Vec<_> = plain
-        .iter()
-        .copied()
-        .chain(RECORD.iter().copied())
-        .collect();
-    assert_eq!(run_with(&sample, 0, &plain)["cases"]["passed"], 1);
-    let doc = run_with(&sample, 0, &recorded);
-    assert_eq!(doc["cases"]["passed"], 1);
-    let log = Path::new(doc["targets"][0]["log"].as_str().unwrap());
-    assert!(
-        fs::read_to_string(log)
-            .unwrap()
-            .contains("Rust producer evidence unavailable")
-    );
-    assert!(!log.with_extension("cases.json").exists());
 }
 
 #[test]
@@ -229,6 +221,77 @@ fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
             .iter()
             .any(|q| { q["act"] == "exec" && &q["path"] == executable })
     );
+}
+
+#[test]
+fn a_case_keeps_its_verdict_when_its_optional_recorder_dies() {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    if status
+        .lines()
+        .find_map(|line| line.strip_prefix("TracerPid:"))
+        .is_some_and(|pid| pid.trim() != "0")
+    {
+        // Linux does not allow the nested recorder to attach to an already traced payload.
+        return;
+    }
+    let sample = project(
+        r#"
+        use std::{fs, process::Command, time::{Duration, Instant}};
+
+        fn tracer_pid() -> u32 {
+            fs::read_to_string("/proc/self/status").unwrap().lines()
+                .find_map(|line| line.strip_prefix("TracerPid:")).unwrap()
+                .trim().parse().unwrap()
+        }
+
+        fn owns_recorder(pid: u32) -> bool {
+            let program = std::env::current_exe().unwrap();
+            let argv = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+            let words: Vec<_> = argv.split(|byte| *byte == 0).collect();
+            words.windows(3).any(|words| {
+                words[0] == b"__fastgate-case-exec" && words[1] == b"recorded"
+                    && words[2] == program.as_os_str().as_encoded_bytes()
+            })
+        }
+
+        #[test]
+        fn the_payload_survives() {
+            let pid = tracer_pid();
+            if pid != 0 && owns_recorder(pid) {
+                assert!(Command::new("/bin/sh")
+                    .args(["-c", "kill -KILL \"$1\"", "case-recorder"])
+                    .arg(pid.to_string()).status().unwrap().success());
+                let until = Instant::now() + Duration::from_secs(2);
+                while tracer_pid() != 0 {
+                    assert!(Instant::now() < until, "the case recorder stayed attached");
+                    std::thread::yield_now();
+                }
+                fs::write("case-recorder-exited", b"payload continued").unwrap();
+            }
+            assert!(fs::File::open("Cargo.toml").is_ok());
+        }
+        "#,
+    );
+    let (path, home, rustup) = toolchain(&sample);
+    let plain = tools(&path, &home, &rustup);
+    let observed: Vec<_> = plain.into_iter().chain(RECORD.iter().copied()).collect();
+    let marker = sample.dir.path().join("case-recorder-exited");
+    let baseline = run_with(&sample, 0, &plain);
+    assert!(!marker.exists());
+    let recorded = run_with(&sample, 0, &observed);
+    assert_eq!(recorded["cases"], baseline["cases"]);
+    assert_eq!(recorded["cases"]["passed"], 1);
+    let log = Path::new(recorded["targets"][0]["log"].as_str().unwrap());
+    let continued = fs::read(marker).unwrap_or_else(|why| {
+        panic!(
+            "no proof of tracer detachment: {why}\n{}",
+            fs::read_to_string(log).unwrap()
+        )
+    });
+    assert_eq!(continued, b"payload continued");
+    if log.with_extension("cases.json").exists() {
+        assert!(receipt(&recorded)["cases"].as_array().unwrap().is_empty());
+    }
 }
 
 #[test]
@@ -386,11 +449,16 @@ fn assert_case(case: &Value, id: &str, own: &str, other: &str) {
     };
     assert!(read(own));
     assert!(!read(other));
+    let facts = case["facts"].as_array().unwrap();
     assert!(
-        case["facts"]
-            .as_array()
-            .unwrap()
+        facts
             .iter()
-            .any(|fact| fact[0] == "NEXTEST_RUN_ID")
+            .any(|fact| fact[0] == "NEXTEST_RUN_ID" && fact[1] == "runner-set")
     );
+    assert!(facts.iter().any(|fact| {
+        fact[0] == "NEXTEST_TEST_NAME"
+            && fact[1]
+                .as_str()
+                .is_some_and(|value| value.starts_with("sha256:"))
+    }));
 }

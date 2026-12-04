@@ -1,6 +1,6 @@
 //! The trusted child waits for placement before loading the test's environment or program.
 
-use super::case_group::CaseGroup;
+use super::case_group::{CaseGroup, RecorderGroup, recording};
 use rustix::fd::OwnedFd;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -18,11 +18,17 @@ const MAX_RECORDER_START: Duration = Duration::from_secs(1);
 /// A detached tracing prefix whose child execs the case helper in the original PID.
 pub struct CaseTrace {
     argv: Vec<String>,
+    group: Option<RecorderGroup>,
 }
 
 impl CaseTrace {
     pub fn detached(argv: Vec<String>) -> Self {
-        Self { argv }
+        Self { argv, group: None }
+    }
+
+    pub(super) fn with_group(mut self, group: RecorderGroup) -> Self {
+        self.group = Some(group);
+        self
     }
 }
 
@@ -121,7 +127,10 @@ fn helper(trace: Option<CaseTrace>) -> io::Result<(Command, Option<recorded::Pip
         .argv
         .split_first()
         .ok_or(io::ErrorKind::InvalidInput)?;
-    let mut tracer = Command::new(program);
+    let mut tracer = trace
+        .group
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .command(program)?;
     tracer
         .args(args)
         .arg(exe)
@@ -238,7 +247,9 @@ fn carried(work: &Command) -> impl Iterator<Item = (OsString, OsString)> {
 }
 
 pub fn dispatch_case() -> Option<ExitCode> {
-    super::facts::dispatch().or_else(dispatch_placed_case)
+    super::facts::dispatch()
+        .or_else(recording::dispatch)
+        .or_else(dispatch_placed_case)
 }
 
 fn dispatch_placed_case() -> Option<ExitCode> {

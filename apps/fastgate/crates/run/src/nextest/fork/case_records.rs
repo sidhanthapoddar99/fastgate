@@ -9,7 +9,6 @@ mod tests;
 use crate::case::CaseId;
 use fastgate_observe::QuestionLog;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -40,15 +39,7 @@ pub struct CaseRecord {
 impl CaseRecord {
     /// An identity for the effective case environment's recorded inputs.
     pub fn environment_fingerprint(&self) -> [u8; 32] {
-        let mut hash = Sha256::new();
-        hash.update(b"fastgate case environment v1\0");
-        for (name, value) in &self.facts {
-            for part in [name.as_bytes(), value.as_bytes()] {
-                hash.update((part.len() as u64).to_le_bytes());
-                hash.update(part);
-            }
-        }
-        hash.finalize().into()
+        super::collector::case_environment::fingerprint(&self.facts)
     }
 }
 
@@ -100,6 +91,19 @@ impl CaseRecords {
                 entry.insert(Attempt { mutations, record });
             }
         }
+    }
+
+    /// An omitted case cannot check what a peer changed during this execution.
+    pub(super) fn no_shared_writes(&self, selected: &[CaseId]) -> bool {
+        !selected.is_empty()
+            && self.attempts.len() == selected.len()
+            && selected.iter().collect::<BTreeSet<_>>().len() == selected.len()
+            && selected.iter().all(|case| {
+                self.attempts
+                    .get(case)
+                    .and_then(|attempt| attempt.mutations.as_ref())
+                    .is_some_and(isolation::Mutations::no_shared_writes)
+            })
     }
 
     pub(super) fn finish_by(

@@ -9,6 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 mod bounded;
 mod job_tree;
 pub use bounded::Bounded;
+pub(crate) use job_tree::MAX_TREE_BYTES;
 
 /// The version of the document shape. From the first published release, fields are only ever
 /// added, and a removal or a renamed field raises it; before it, nothing has been published that a
@@ -190,7 +191,7 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
     if has_sidecar {
         match job_tree::read(reader) {
             Some(job_tree::Sidecar::Tree(tree)) => packet.tree = Some(tree),
-            Some(job_tree::Sidecar::Rust(rust_cases)) => packet.rust_cases = Some(rust_cases),
+            Some(job_tree::Sidecar::Rust(rust_cases)) => packet.rust_cases = Some(*rust_cases),
             None => {}
         }
     }

@@ -6,12 +6,12 @@ use crate::frame::worker::{RustTreeEvidence, TreeEvidence};
 use std::io::Read;
 
 pub(super) const SEPARATOR: u8 = 0;
-const MAX_TREE_BYTES: usize = 32 << 20;
+pub(crate) const MAX_TREE_BYTES: usize = 32 << 20;
 const RUST_CASES: u8 = b'R';
 
 pub(super) enum Sidecar {
     Tree(TreeEvidence),
-    Rust(RustTreeEvidence),
+    Rust(Box<RustTreeEvidence>),
 }
 
 pub(super) fn append_tree(stdout: &mut String, evidence: &TreeEvidence) {
@@ -81,6 +81,8 @@ mod tests {
             retained_producer: None,
             evidence: Box::new(RustCaseEvidence {
                 started_unix_ns: 1,
+                producer_workspace: root.clone(),
+                discovery_execs: Vec::new(),
                 producer_directory: None,
                 producer: QuestionLog::from_parts(root.clone(), root, Vec::new(), Vec::new(), 0),
                 executables: Vec::new(),

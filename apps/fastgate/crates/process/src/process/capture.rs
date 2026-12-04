@@ -17,13 +17,16 @@ mod case;
 mod case_exec;
 mod case_group;
 mod facts;
-pub use facts::{RecordedLaunchFacts, expected_recorded_launch_digest, with_recorded_timer_slack};
+pub use facts::{
+    RecordedLaunchFacts, expected_recorded_launch_digest, expected_streaming_launch_digest,
+    with_recorded_timer_slack,
+};
 mod launch;
 mod pipe;
 pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
 pub use case_exec::{CaseTrace, dispatch_case, has_closed_case_descriptors};
-pub use case_group::CaseGroups;
+pub use case_group::{CaseGroups, PressureWatch, RecorderGroup, RecorderMemory};
 use launch::Launch;
 pub use launch::{Recorded, Recorder};
 pub use pipe::OutputPipes;
@@ -50,6 +53,7 @@ pub struct Output {
 pub struct Session {
     scratch: Scratch,
     slice: Option<scope::RunSlice>,
+    recorder_group: Option<RecorderGroup>,
     index: AtomicUsize,
 }
 
@@ -126,6 +130,13 @@ impl Session {
         Self::registered(Placement::LeaseTree, register)
     }
 
+    /// The startup helper is moved into the optional cgroup before it starts real work.
+    pub fn in_recorder(group: &RecorderGroup) -> Result<Self, Failed> {
+        let mut session = Self::in_lease_tree(|_| Ok(()))?;
+        session.recorder_group = Some(group.clone());
+        Ok(session)
+    }
+
     fn registered(
         placement: Placement<'_>,
         register: impl FnOnce(&Path) -> Result<(), String>,
@@ -153,6 +164,7 @@ impl Session {
         Ok(Self {
             scratch,
             slice,
+            recorder_group: None,
             index: AtomicUsize::new(0),
         })
     }
@@ -277,8 +289,14 @@ impl Session {
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, staged, spawned) =
-            self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
+        let (mut child, staged, spawned) = self.start(
+            &mut command,
+            slice.as_ref(),
+            gate,
+            deadline,
+            limit,
+            launch.detached(),
+        )?;
         let pid = child.id() as i32;
         let retired = || {
             if let (Some(compiler), Some(staged)) = (gate.compiler(), staged) {
@@ -329,6 +347,7 @@ impl Session {
         gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
+        detached: bool,
     ) -> Result<(Child, Option<Staged>, Instant), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
@@ -362,7 +381,11 @@ impl Session {
                     },
                     Some(self.scratch.path()),
                     Some(deadline),
+                    detached,
                     |pid| {
+                        if let Some(group) = &self.recorder_group {
+                            group.place(pid).map_err(|why| fault(&why))?;
+                        }
                         if let Some(compiler) = gate.compiler() {
                             staged.set(Some(compiler.reserve(pid, deadline)?));
                         }

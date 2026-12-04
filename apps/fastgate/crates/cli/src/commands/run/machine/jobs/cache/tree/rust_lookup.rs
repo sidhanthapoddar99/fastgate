@@ -2,10 +2,12 @@
 
 use super::{Source, recipe::rust};
 use fastgate_cut::{
-    Asked, CaseId as Opaque, Credit, Current, Decision, DirtyClass, Expiry, Relook,
+    Asked, CaseId as Opaque, CaseSet, Credit, Current, Decision, DirtyClass, Expiry, Marks, Relook,
 };
 use fastgate_passes::{Checkout, KEEP_PASSES};
-use fastgate_reuse::{CheckedCut, CutTarget, CutUnit, open_existing_store, validate_rust_cut};
+use fastgate_reuse::{
+    CheckedCut, CutTarget, CutUnit, RebuildSnapshot, open_existing_store, validate_rust_cut,
+};
 use fastgate_run::{CaseId, contract::CaseSubset};
 use fastgate_tree::Digest;
 use std::collections::{BTreeMap, btree_map::Entry};
@@ -30,6 +32,7 @@ pub(in crate::commands::run::machine::jobs) struct Authorization {
     pub subset: CaseSubset,
     pub hedge: BTreeMap<CaseId, Omission>,
     pub omissions: BTreeMap<CaseId, Omission>,
+    pub rebuild: RebuildSnapshot,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -71,16 +74,20 @@ pub(in crate::commands::run::machine::jobs) fn assess(
         return Ok(None);
     };
     let column = checked.target().map_err(|why| why.cause)?;
-    let plan = decision(&column, &checked)?
+    let rebuild_changed = checked
+        .changed
+        .iter()
+        .any(|&label| column.is_rebuild(label));
+    let plan = decision(&column, &checked, None)?
         .decide(&mut NoRelook)
         .map_err(impossible)?;
-    if !plan.run().any() {
+    if !plan.run().any() && !rebuild_changed {
         return Ok(all_hit(weak, &checked, &column, began.elapsed()));
     }
     if !plan.cut().any() {
         return Ok(None);
     }
-    assess_subset(source, target, &checked, &column)
+    assess_subset(source, target, &checked, &column, &plan, rebuild_changed)
 }
 
 fn assess_subset(
@@ -88,16 +95,42 @@ fn assess_subset(
     target: &str,
     checked: &CheckedCut,
     column: &CutTarget<'_>,
+    before_sample: &fastgate_cut::Plan<'_>,
+    rebuild_changed: bool,
 ) -> Result<Option<Assessed>, String> {
+    let Some(rebuild) = checked.rebuild_answers() else {
+        return Ok(None);
+    };
+    let names = retained_names(source, target, column)?;
+    let force = if rebuild_changed
+        && !before_sample.run().ones().any(|pos| {
+            before_sample
+                .case_id(pos)
+                .and_then(|id| names.get(&id))
+                .is_some_and(|case| !is_doc(case))
+        }) {
+        before_sample
+            .cut()
+            .ones()
+            .filter_map(|pos| before_sample.case_id(pos))
+            .find(|id| names.get(id).is_some_and(|case| !is_doc(case)))
+    } else {
+        None
+    };
     let mut random = entropy().ok_or("case hedge randomness is unavailable")?;
-    let plan = decision(column, checked)?
+    let plan = decision(column, checked, force)?
         .decide_with_hedge(&mut NoRelook, &mut random)
         .map_err(impossible)?;
     if !plan.cut().any() {
         return Ok(None);
     }
-    let names = retained_names(source, target, column)?;
-    Ok(partition(checked.weak(), column, &plan, &names))
+    Ok(partition(
+        checked.weak(),
+        column,
+        &plan,
+        &names,
+        rebuild.clone(),
+    ))
 }
 
 pub(super) fn expiry() -> Result<Expiry, String> {
@@ -110,12 +143,40 @@ pub(super) fn expiry() -> Result<Expiry, String> {
     })
 }
 
-fn decision<'a>(column: &'a CutTarget<'a>, checked: &CheckedCut) -> Result<Decision<'a>, String> {
+fn decision<'a>(
+    column: &'a CutTarget<'a>,
+    checked: &CheckedCut,
+    force: Option<Opaque>,
+) -> Result<Decision<'a>, String> {
+    let changed: Vec<_> = checked
+        .changed
+        .iter()
+        .copied()
+        .filter(|&label| !column.is_rebuild(label))
+        .collect();
+    let amended = force.map(|force| Marks {
+        expiry: Expiry {
+            now: checked.marks.expiry.now,
+            keep: checked.marks.expiry.keep,
+        },
+        refused: checked.marks.refused.clone(),
+        pending: checked.marks.pending.clone(),
+        sampled: CaseSet::new(
+            checked
+                .marks
+                .sampled
+                .ids()
+                .iter()
+                .copied()
+                .chain([force])
+                .collect::<Vec<_>>(),
+        ),
+    });
     Decision::new(
         column.index(),
         Current::Sealed,
-        &checked.marks,
-        &checked.changed,
+        amended.as_ref().unwrap_or(&checked.marks),
+        &changed,
     )
     .map_err(|why| why.to_string())
 }
@@ -125,13 +186,13 @@ pub(in crate::commands::run::machine::jobs) fn omissions_still_pass(
     checked: &CheckedCut,
     expected: Digest,
     applied: &CaseSubset,
-    proofs: &BTreeMap<CaseId, Omission>,
+    requested: &Authorization,
 ) -> Result<bool, String> {
-    if checked.weak() != expected {
+    if checked.weak() != expected || checked.rebuild_answers() != Some(&requested.rebuild) {
         return Ok(false);
     }
     let column = checked.target().map_err(|why| why.cause)?;
-    let decision = decision(&column, checked)?
+    let decision = decision(&column, checked, None)?
         .decide(&mut NoRelook)
         .map_err(impossible)?;
     let omitted = applied
@@ -139,7 +200,7 @@ pub(in crate::commands::run::machine::jobs) fn omissions_still_pass(
         .iter()
         .filter(|case| !applied.runs(case));
     for case in omitted {
-        let Some(proof) = proofs.get(case) else {
+        let Some(proof) = requested.omissions.get(case) else {
             return Ok(false);
         };
         let Some(position) = column.index().find(&proof.id) else {
@@ -246,6 +307,7 @@ fn partition(
     column: &CutTarget<'_>,
     plan: &fastgate_cut::Plan<'_>,
     names: &BTreeMap<Opaque, CaseId>,
+    rebuild: RebuildSnapshot,
 ) -> Option<Assessed> {
     let mut selection = Selection::default();
     for position in 0..column.index().cases() {
@@ -262,7 +324,7 @@ fn partition(
         }
         selection.inventory.push(name);
     }
-    selection.finish(weak)
+    selection.finish(weak, rebuild)
 }
 
 #[derive(Default)]
@@ -303,7 +365,7 @@ impl Selection {
         }
     }
 
-    fn finish(self, weak: Digest) -> Option<Assessed> {
+    fn finish(self, weak: Digest, rebuild: RebuildSnapshot) -> Option<Assessed> {
         if self.bindings.is_empty() || !self.run.iter().any(|name| !is_doc(name)) {
             return None;
         }
@@ -316,6 +378,7 @@ impl Selection {
             subset,
             hedge: self.hedge,
             omissions: self.omissions,
+            rebuild,
         }))
     }
 }
@@ -353,7 +416,9 @@ mod tests {
         assert!(selection.bind("other", Digest([4; 32])).is_none());
         assert!(selection.bind("", Digest([3; 32])).is_none());
         selection.run.push(a);
-        let Some(Assessed::Subset(authorization)) = selection.finish(Digest::default()) else {
+        let Some(Assessed::Subset(authorization)) =
+            selection.finish(Digest::default(), RebuildSnapshot::new())
+        else {
             panic!("expected a compiled subset with doctests");
         };
         assert!(authorization.subset.runs(&docs));

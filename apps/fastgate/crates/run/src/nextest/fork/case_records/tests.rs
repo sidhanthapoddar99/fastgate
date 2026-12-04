@@ -133,6 +133,52 @@ fn scheduler_facts_keep_provenance_and_ordinary_values_stay_private() {
 }
 
 #[test]
+fn a_subset_needs_the_exact_selected_cases_to_prove_no_shared_writes() {
+    let root = isolated();
+    let mut records = CaseRecords::new();
+    let selected = [id("left"), id("right")];
+    let read = log(
+        root.path(),
+        vec![open(&root.path().join("shared"), "O_RDONLY")],
+        Vec::new(),
+    );
+    record(&mut records, root.path(), "left", Some(read.clone()));
+    assert!(!records.no_shared_writes(&selected));
+    record(&mut records, root.path(), "right", Some(read.clone()));
+    assert!(records.no_shared_writes(&selected));
+    assert!(!records.no_shared_writes(&selected[..1]));
+    assert!(!records.no_shared_writes(&[id("left"), id("left")]));
+    assert!(!records.no_shared_writes(&[id("left"), id("other")]));
+    record(&mut records, root.path(), "right", Some(read));
+    assert!(!records.no_shared_writes(&selected));
+}
+
+#[test]
+fn a_subset_cannot_credit_omissions_after_a_shared_file_is_rewritten_and_restored() {
+    let root = isolated();
+    let shared = root.path().join("shared");
+    fs::write(&shared, b"pristine").unwrap();
+    let mut records = CaseRecords::new();
+    let selected = [id("writer")];
+    let writes = (0..2)
+        .map(|order| Question {
+            order,
+            ..open(&shared, "O_WRONLY|O_TRUNC")
+        })
+        .collect();
+    fs::write(&shared, b"modified").unwrap();
+    fs::write(&shared, b"pristine").unwrap();
+    assert_eq!(fs::read(&shared).unwrap(), b"pristine");
+    let observed = log(root.path(), Vec::new(), writes);
+    record(&mut records, root.path(), "writer", Some(observed));
+    assert!(!records.no_shared_writes(&selected));
+
+    let mut unknown = CaseRecords::new();
+    record(&mut unknown, root.path(), "writer", None);
+    assert!(!unknown.no_shared_writes(&selected));
+}
+
+#[test]
 fn a_passing_shared_path_writer_cannot_be_an_omitted_case() {
     let root = isolated();
     let shared = root.path().join("shared");

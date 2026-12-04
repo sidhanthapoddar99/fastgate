@@ -12,9 +12,7 @@ fn a_record_with_old_sysctl_bytes_misses_and_current_bytes_hit() {
     let facts = Facts::new();
     let units = [unit("sysctl", &facts)];
     let setting = Label::new(Root::Host, b"proc/sys/vm/overcommit_memory").unwrap();
-    let mut builder = ShapeBuilder::new();
-    builder.ask(&setting, Ask::READ).unwrap();
-    let shape = builder.finish().unwrap();
+    let shape = host_shape(&setting, Ask::READ, &[b"proc", b"proc/sys", b"proc/sys/vm"]);
 
     let changed = answers(&shape, &facts, &setting, true);
     fixture.publish(
@@ -32,6 +30,39 @@ fn a_record_with_old_sysctl_bytes_misses_and_current_bytes_hit() {
         claim(&fixture.validate(&units).units[0]).record.answers,
         current
     );
+}
+
+#[test]
+fn a_direct_host_stat_candidate_does_not_hide_a_host_parent_pass() {
+    let fixture = Fixture::new();
+    let facts = Facts::new();
+    let units = [unit("mixed-host", &facts)];
+    let setting = Label::new(Root::Host, b"proc/sys/vm/overcommit_memory").unwrap();
+    let marked = host_shape(&setting, Ask::READ, &[b"proc", b"proc/sys", b"proc/sys/vm"]);
+    let current = answers(&marked, &facts, &setting, false);
+    fixture.publish(
+        &marked,
+        fixture.record_with_answers(&marked, &units[0], portable(), current),
+    );
+    let directory = Label::new(Root::Host, b"proc/sys/vm").unwrap();
+    let stat = host_shape(&directory, Ask::STAT, &[b"proc", b"proc/sys"]);
+    fixture.learn(&stat, &units[0].weak);
+    assert_eq!(
+        claim(&fixture.validate(&units).units[0]).record.shape,
+        marked.digest()
+    );
+}
+
+fn host_shape(leaf: &Label, ask: Ask, parents: &[&[u8]]) -> Shape {
+    let mut builder = ShapeBuilder::new();
+    builder.ask(leaf, ask).unwrap();
+    for parent in parents {
+        let label = Label::new(Root::Host, parent).unwrap();
+        builder
+            .ask(&label, Ask::ENTER | Ask::HOST_PSEUDO_PARENT)
+            .unwrap();
+    }
+    builder.finish().unwrap()
 }
 
 fn answers(shape: &Shape, facts: &Facts, setting: &Label, changed: bool) -> Digest {

@@ -1,7 +1,7 @@
 //! Identity of the embedded Rust case-recording mode.
 
 use super::{Source, ambient_facts, bytes, eligible, environment, error, normalized, roots};
-use fastgate_config::{Nextest, RunKind};
+use fastgate_config::{Nextest, Run, RunKind};
 use fastgate_tree::{Digest, Facts, Recipe, Value, forbidden};
 use fastgate_walk::Roots;
 use std::{ffi::OsStr, path::PathBuf};
@@ -10,6 +10,7 @@ pub(in crate::commands::run::machine::jobs) struct Rust {
     pub recipe: Recipe,
     pub roots: Roots,
     pub cwd: PathBuf,
+    pub launch_facts: [u8; 32],
 }
 
 pub(in crate::commands::run::machine::jobs) fn prepare(
@@ -21,12 +22,7 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
     }
     let loaded = source.work.loaded;
     let run = eligible(source, target)?;
-    let RunKind::Nextest(settings) = &run.kind else {
-        return Err("the target is not an embedded Rust runner".into());
-    };
-    if !settings.embedded || !run.wrap.is_empty() {
-        return Err("the selected Rust runner has no case filter certificate".into());
-    }
+    let settings = embedded(run)?;
     let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
     if forbidden(cwd) {
         return Err("the Rust target uses a private working directory".into());
@@ -45,6 +41,7 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
         run,
         "embedded nextest 0.9.152 case certificate v2",
         settings.threads.map(|width| width.get()),
+        None,
     )?;
     recipe
         .set(
@@ -56,12 +53,23 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
         .set("environment", environment::binding(&vars, &loaded.root))
         .map_err(error)?;
     settings_binding(&mut recipe, settings, &loaded.root)?;
-    ambient_facts(&mut recipe)?;
+    let launch_facts = ambient_facts(&mut recipe)?;
     Ok(Rust {
         recipe,
         roots,
         cwd: cwd.to_owned(),
+        launch_facts,
     })
+}
+
+pub(in crate::commands::run::machine::jobs) fn embedded(run: &Run) -> Result<&Nextest, String> {
+    let RunKind::Nextest(settings) = &run.kind else {
+        return Err("the target is not an embedded Rust runner".into());
+    };
+    if !settings.embedded || !run.wrap.is_empty() {
+        return Err("the selected Rust runner has no case filter certificate".into());
+    }
+    Ok(settings)
 }
 
 fn settings_binding(

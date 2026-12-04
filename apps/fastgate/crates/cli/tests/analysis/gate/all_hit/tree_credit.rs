@@ -90,6 +90,34 @@ read -r verdict < verdict.txt && [ "$verdict" = pass ] || exit 1
 }
 
 #[test]
+fn the_gate_credits_the_current_file_inventory_without_a_test_grant() {
+    if guard_off() {
+        return;
+    }
+    let sample = project(false);
+    let root = sample.dir.path();
+    let config = root.join("fastgate.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    let whole = r#"command = ["/bin/sh", "./verify-suite"]"#;
+    assert!(text.contains(whole));
+    fs::write(config, text.replace(whole,
+        r#"per-file = { files = ["*.spec"], command = ["/bin/sh", "./verify-suite", "{file}"] }"#,
+    )).unwrap();
+    fs::write(
+        root.join("verify-suite"),
+        "read -r verdict < \"$1\" && [ \"$verdict\" = pass ]\n",
+    )
+    .unwrap();
+    for name in ["a.spec", "b.spec", "c.spec"] {
+        fs::write(root.join(name), "pass\n").unwrap();
+    }
+    crate::common::git(root, &["add", "-A"]);
+    warm(&sample, ALL);
+    let gate = gate_without_admission(&sample, &[]);
+    assert_eq!(gate["rungs"][2]["details"]["cases"]["passed"], 3, "{gate}");
+}
+
+#[test]
 fn a_sampled_gate_retires_one_attempt_under_the_credited_test_recipe() {
     if guard_off() {
         return;

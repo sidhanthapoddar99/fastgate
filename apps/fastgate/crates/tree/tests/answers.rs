@@ -82,6 +82,50 @@ fn only_a_filesystem_kind_question_requires_mount_fields() {
 }
 
 #[test]
+fn a_controlling_terminal_question_requires_the_device_identity() {
+    let ask = Ask::CONTROLLING_TERMINAL_DEVICE;
+    assert_eq!(Ask::from_bits(ask.bits()), Ok(ask));
+    let q = shape(&[(checkout("device"), ask)]);
+    let meta = Meta {
+        mode: 0o666,
+        uid: 0,
+        gid: 0,
+    };
+    let generic_device = Answer::present(Object {
+        meta: Some(meta),
+        ..Object::new(Kind::CharDevice)
+    });
+    assert!(matches!(
+        x_with(&q, "device", &generic_device),
+        Err(Error::AnswerMismatch {
+            field: "controlling terminal device",
+            ..
+        })
+    ));
+    assert!(x_with(&q, "device", &Answer::Absent).is_err());
+    let selector = Object {
+        controlling_terminal_device: true,
+        character_device: Some((5, 0)),
+        meta: Some(meta),
+        ..Object::new(Kind::CharDevice)
+    };
+    let x = x_with(&q, "device", &Answer::present(selector.clone())).unwrap();
+    let other = Answer::present(Object {
+        character_device: Some((1, 3)),
+        ..selector.clone()
+    });
+    assert!(x_with(&q, "device", &other).is_err());
+    let changed_mode = Answer::present(Object {
+        meta: Some(Meta {
+            mode: 0o660,
+            ..meta
+        }),
+        ..selector
+    });
+    assert_ne!(x_with(&q, "device", &changed_mode).unwrap(), x);
+}
+
+#[test]
 fn absent_and_two_denials_give_three_digests() {
     let q = shape(&[(checkout("a/b.rs"), Ask::READ)]);
     let answers = [

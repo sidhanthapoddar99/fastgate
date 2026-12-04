@@ -12,7 +12,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod accounts;
+
 const OUTPUTS: &str = "fastgate-producer";
+const ARTIFACTS: [&str; 2] = ["cargo-target", "cargo-build"];
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
@@ -20,6 +23,28 @@ const DIRECTORY: OFlags = OFlags::RDONLY
 const RESOLVE: ResolveFlags = ResolveFlags::NO_XDEV.union(ResolveFlags::NO_SYMLINKS);
 
 type Identity = (u64, u64);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ancestor {
+    directory: Identity,
+    owner: u32,
+    group: u32,
+    mode: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ancestors {
+    checkout: Ancestor,
+    target: Ancestor,
+    outputs: Identity,
+}
+
+enum GroupProof<'a> {
+    Live(&'a mut dyn FnMut(u32, u32) -> io::Result<()>),
+    Bound(&'a Ancestors),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,29 +58,52 @@ struct GenerationIdentity {
 pub struct RustProducerDirectory {
     checkout: PathBuf,
     name: String,
-    ancestors: [Identity; 3],
+    ancestors: Ancestors,
     generation: GenerationIdentity,
+    artifacts: [GenerationIdentity; 2],
 }
 
 impl RustProducerDirectory {
     /// The recorded child reopens the directory already verified and locked by its parent.
-    pub(crate) fn reopen(&self, root: &Path) -> Result<Folder, String> {
+    fn reopen(&self, root: &Path) -> Result<Folder, String> {
         self.verify_location(root).map_err(|why| why.to_string())?;
         Folder::reopen_claim(&self.path(), self.generation.directory)
     }
 
     pub(crate) fn verify(&self, root: &Path) -> io::Result<()> {
-        self.verified(root).map(drop)
+        self.verified(root, GroupProof::Bound(&self.ancestors))
+            .map(drop)
     }
 
-    fn verified(&self, root: &Path) -> io::Result<(OwnedFd, OwnedFd)> {
+    /// Reopen the exact output directories from the scheduler's verified claim.
+    pub(crate) fn reopen_artifacts(&self, root: &Path) -> Result<[Folder; 2], String> {
+        let generation = self.reopen(root)?;
+        let [target, build] = ARTIFACTS.map(|name| generation.path().join(name));
+        Ok([
+            Folder::reopen_claim(&target, self.artifacts[0].directory)?,
+            Folder::reopen_claim(&build, self.artifacts[1].directory)?,
+        ])
+    }
+
+    fn verified(&self, root: &Path, proof: GroupProof<'_>) -> io::Result<(OwnedFd, OwnedFd)> {
         self.verify_location(root)?;
-        let (parent, ancestors) = parent(&self.checkout, false)?;
+        let (parent, ancestors) = parent(&self.checkout, false, proof)?;
         let directory = subdir(&parent, self.name.as_str())?;
         if ancestors != self.ancestors || generation_identity(&directory)? != self.generation {
             return Err(Errno::STALE.into());
         }
+        for (name, expected) in ARTIFACTS.into_iter().zip(&self.artifacts) {
+            let live = subdir(&directory, name)?;
+            if generation_identity(&live)? != *expected {
+                return Err(Errno::STALE.into());
+            }
+        }
         Ok((parent, directory))
+    }
+
+    fn artifact_paths(&self) -> [PathBuf; 2] {
+        let generation = self.path();
+        ARTIFACTS.map(|name| generation.join(name))
     }
 
     fn path(&self) -> PathBuf {
@@ -98,17 +146,29 @@ impl RustProducerLease {
     }
 
     fn claim_named(checkout: PathBuf, name: String) -> io::Result<Self> {
-        let (parent, ancestors) = parent(&checkout, true)?;
+        Self::claim_with(checkout, name, &mut accounts::prove)
+    }
+
+    fn claim_with(
+        checkout: PathBuf,
+        name: String,
+        group: &mut dyn FnMut(u32, u32) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let (parent, ancestors) = parent(&checkout, true, GroupProof::Live(group))?;
         generation_identity(&parent)?;
         fs::mkdirat(&parent, name.as_str(), Mode::RWXU)?;
         let directory = subdir(&parent, name.as_str())?;
         let generation = generation_identity(&directory)?;
+        let artifacts = claim_artifacts(&directory).inspect_err(|_| {
+            let _ = clear_generation(&parent, &directory, &name, &generation);
+        })?;
         Self::lock(
             RustProducerDirectory {
                 checkout,
                 name,
                 ancestors,
                 generation,
+                artifacts,
             },
             parent,
             directory,
@@ -127,7 +187,7 @@ impl RustProducerLease {
         if token.name != producer_name(project, target) {
             return Err(Errno::STALE.into());
         }
-        let (parent, directory) = token.verified(&root)?;
+        let (parent, directory) = token.verified(&root, GroupProof::Live(&mut accounts::prove))?;
         Self::lock(token.clone(), parent, directory)
     }
 
@@ -145,19 +205,48 @@ impl RustProducerLease {
         &self.token
     }
 
+    /// Returns the live Cargo target and build directories, in that order, while held.
+    pub fn artifact_paths(&self) -> io::Result<[PathBuf; 2]> {
+        self.token
+            .verified(&self.token.checkout, GroupProof::Live(&mut accounts::prove))?;
+        Ok(self.token.artifact_paths())
+    }
+
     pub fn handoff(&self) {
         self.transferred.store(true, Ordering::Relaxed);
     }
 
     fn clear(&self) -> io::Result<()> {
-        let directory = subdir(&self.parent, self.token.name.as_str())?;
-        if generation_identity(&directory)? != self.token.generation {
-            return Err(Errno::STALE.into());
-        }
-        clear_files(&self.directory, 0)?;
-        fs::unlinkat(&self.parent, self.token.name.as_str(), AtFlags::REMOVEDIR)?;
-        Ok(())
+        clear_generation(
+            &self.parent,
+            &self.directory,
+            &self.token.name,
+            &self.token.generation,
+        )
     }
+}
+
+fn claim_artifacts(directory: &OwnedFd) -> io::Result<[GenerationIdentity; 2]> {
+    let claim = |name| {
+        fs::mkdirat(directory, name, Mode::RWXU)?;
+        generation_identity(&subdir(directory, name)?)
+    };
+    Ok([claim(ARTIFACTS[0])?, claim(ARTIFACTS[1])?])
+}
+
+fn clear_generation(
+    parent: &OwnedFd,
+    held: &OwnedFd,
+    name: &str,
+    expected: &GenerationIdentity,
+) -> io::Result<()> {
+    let directory = subdir(parent, name)?;
+    if generation_identity(&directory)? != *expected {
+        return Err(Errno::STALE.into());
+    }
+    clear_files(held, 0)?;
+    fs::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+    Ok(())
 }
 
 impl Drop for RustProducerLease {
@@ -170,22 +259,77 @@ impl Drop for RustProducerLease {
     }
 }
 
-fn parent(checkout: &Path, create: bool) -> io::Result<(OwnedFd, [Identity; 3])> {
+fn parent(
+    checkout: &Path,
+    create: bool,
+    mut proof: GroupProof<'_>,
+) -> io::Result<(OwnedFd, Ancestors)> {
     if checkout.canonicalize()? != checkout {
         return Err(Errno::INVAL.into());
     }
     let root = fs::open(checkout, DIRECTORY, Mode::empty())?;
-    let checkout = check(&root, false)?;
+    let mut proved_group = None;
+    let checkout = ancestor(&root)?;
+    prove_ancestor(&checkout, &mut proof, &mut proved_group, |expected| {
+        &expected.checkout
+    })?;
     if fs::fstatfs(&root)?.f_type == 0x0102_1994 {
         return Err(io::Error::other(
             "the checkout's Cargo producer directory is RAM-backed",
         ));
     }
     let target = child(&root, "target", create)?;
-    let target_id = check(&target, false)?;
+    let target_id = ancestor(&target)?;
+    prove_ancestor(&target_id, &mut proof, &mut proved_group, |expected| {
+        &expected.target
+    })?;
     let parent = child(&target, OUTPUTS, create)?;
-    let parent_id = check(&parent, true)?;
-    Ok((parent, [checkout, target_id, parent_id]))
+    let outputs = private_identity(&parent)?;
+    Ok((
+        parent,
+        Ancestors {
+            checkout,
+            target: target_id,
+            outputs,
+        },
+    ))
+}
+
+fn ancestor(directory: &OwnedFd) -> io::Result<Ancestor> {
+    let st = fs::fstat(directory)?;
+    if st.st_uid != rustix::process::geteuid().as_raw()
+        || (st.st_mode & 0o002 != 0 && st.st_mode & 0o1000 == 0)
+    {
+        return Err(Errno::PERM.into());
+    }
+    if st.st_mode & 0o020 != 0 {
+        accounts::no_acl(directory)?;
+    }
+    Ok(Ancestor {
+        directory: (st.st_dev, st.st_ino),
+        owner: st.st_uid,
+        group: st.st_gid,
+        mode: st.st_mode,
+    })
+}
+
+fn prove_ancestor(
+    directory: &Ancestor,
+    proof: &mut GroupProof<'_>,
+    proved_group: &mut Option<u32>,
+    bound: impl FnOnce(&Ancestors) -> &Ancestor,
+) -> io::Result<()> {
+    match proof {
+        GroupProof::Live(lookup)
+            if directory.mode & 0o020 != 0 && *proved_group != Some(directory.group) =>
+        {
+            lookup(directory.owner, directory.group)?;
+            *proved_group = Some(directory.group);
+            Ok(())
+        }
+        GroupProof::Bound(expected) if bound(expected) != directory => Err(Errno::STALE.into()),
+        _ => Ok(()),
+    }
 }
 
 fn child(parent: &OwnedFd, name: &str, create: bool) -> io::Result<OwnedFd> {
@@ -202,17 +346,16 @@ fn subdir(parent: &OwnedFd, name: impl rustix::path::Arg) -> rustix::io::Result<
     fs::openat2(parent, name, DIRECTORY, Mode::empty(), RESOLVE)
 }
 
-fn check(directory: &OwnedFd, private: bool) -> io::Result<Identity> {
+fn private_identity(directory: &OwnedFd) -> io::Result<Identity> {
     let st = fs::fstat(directory)?;
-    let denied = if private { 0o077 } else { 0o022 };
-    if st.st_uid != rustix::process::geteuid().as_raw() || st.st_mode & denied != 0 {
+    if st.st_uid != rustix::process::geteuid().as_raw() || st.st_mode & 0o077 != 0 {
         return Err(Errno::PERM.into());
     }
     Ok((st.st_dev, st.st_ino))
 }
 
 fn generation_identity(directory: &OwnedFd) -> io::Result<GenerationIdentity> {
-    let id = check(directory, true)?;
+    let id = private_identity(directory)?;
     let meta = fs::statx(directory, "", AtFlags::EMPTY_PATH, StatxFlags::BTIME)?;
     if meta.stx_mask & StatxFlags::BTIME.bits() == 0 {
         return Err(io::Error::other(

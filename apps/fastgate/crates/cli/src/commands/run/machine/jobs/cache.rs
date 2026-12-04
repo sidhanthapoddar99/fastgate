@@ -63,6 +63,7 @@ pub(super) struct Pending {
     tree_sample: Option<[u8; 32]>,
     rust_cases: bool,
     rust_cut: Option<tree::Authorization>,
+    files: Option<crate::commands::run::per_file::Assignment>,
 }
 
 impl Pending {
@@ -71,6 +72,7 @@ impl Pending {
         job.record_tree = self.records_tree();
         job.tree_sample = self.tree_sample();
         job.cache_artifacts = self.collects_artifacts();
+        job.files = self.files();
         job.record_rust_cases = self.rust_cases;
         job.subset = self.rust_cut.as_ref().map(|plan| plan.subset.clone());
     }
@@ -81,6 +83,10 @@ impl Pending {
 
     pub(super) fn tree_sample(&self) -> Option<[u8; 32]> {
         self.tree_sample
+    }
+
+    pub(super) fn files(&self) -> Option<crate::commands::run::per_file::Assignment> {
+        self.files.clone()
     }
 
     pub(super) fn records_tree(&self) -> bool {
@@ -126,7 +132,16 @@ impl Pending {
                 None => why,
             }
         };
-        if let Some(miss) = self.tree {
+        if let Some(assignment) = &self.files {
+            let miss = self
+                .tree
+                .as_deref()
+                .unwrap_or("a file pass was not available");
+            let (decision, why) = driver
+                .tree
+                .settle_files(driver, target, packet, assignment, miss)?;
+            apply(driver, target, packet, decision, detailed(why))?;
+        } else if let Some(miss) = self.tree {
             let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
             apply(driver, target, packet, decision, detailed(why))?;
         } else if let Some(record) = self.record {

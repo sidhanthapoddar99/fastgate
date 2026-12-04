@@ -271,6 +271,8 @@ pub use crate::nextest::CaseRecord;
 pub struct RustCaseEvidence {
     pub started_unix_ns: i64,
     pub producer: fastgate_observe::QuestionLog,
+    pub producer_workspace: std::path::PathBuf,
+    pub discovery_execs: Vec<RustDiscoveryExec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub producer_directory: Option<crate::folder::RustProducerDirectory>,
     pub executables: Vec<fastgate_observe::ordinary::InputStamp>,
@@ -278,6 +280,15 @@ pub struct RustCaseEvidence {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub cohort_digests: std::collections::BTreeMap<String, [u8; 32]>,
     pub cases: Vec<CaseRecord>,
+}
+
+/// One successful direct inventory launch, tied to its exact question in the producer trace.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RustDiscoveryExec {
+    pub order: u64,
+    pub pid: u32,
+    pub path: std::path::PathBuf,
 }
 
 impl Executed {

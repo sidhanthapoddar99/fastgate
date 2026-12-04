@@ -54,6 +54,64 @@ fn rust_producer_input_changes_stay_in_the_common_postings() {
 }
 
 #[test]
+fn a_rebuild_flag_survives_rewrite_and_leaves_the_cases_read_of_that_file_dirty() {
+    let rust = RustColumn::make(None, true);
+    let before = rust.validate(rust.expiry()).unwrap();
+    let saved = before.rebuild_answers().unwrap();
+    assert_eq!(saved.len(), 1);
+
+    rust.fixture.publish("unrelated fold", true);
+    let rewritten = rust.validate(rust.expiry()).unwrap();
+    assert_eq!(rewritten.rebuild_answers(), Some(saved));
+
+    let input = rust.fixture.checkout.path().join("compile-input");
+    fs::write(&input, b"edited").unwrap();
+    let edited = rust.validate(rust.expiry()).unwrap();
+    let target = edited.target().unwrap();
+    assert_eq!(edited.changed.len(), 2);
+    let Some(&producer) = edited
+        .changed
+        .iter()
+        .find(|&&label| target.is_rebuild(label))
+    else {
+        panic!("expected the producer's rebuild posting");
+    };
+    assert!(matches!(target.index().asked(producer), Asked::Every));
+    assert!(edited.changed.iter().any(|&label| {
+        !target.is_rebuild(label) && matches!(target.index().asked(label), Asked::Cases(_))
+    }));
+    assert_ne!(edited.rebuild_answers(), Some(saved));
+
+    fs::remove_file(input).unwrap();
+    let missing = rust.validate(rust.expiry()).unwrap();
+    assert!(missing.rebuild_answers().is_none());
+}
+
+#[test]
+fn rebuild_metadata_refuses_noncommon_and_incomplete_postings() {
+    let rust = RustColumn::make(None, true);
+    let checked = rust.validate(rust.expiry()).unwrap();
+    let draft = checked.target().unwrap().draft().unwrap();
+    assert_eq!(draft.rebuild.len(), 1);
+
+    let mut foreign = draft.clone();
+    foreign.rebuild = foreign.cases[0].asked.clone();
+    assert!(foreign.check().is_err());
+
+    let mut incomplete = draft;
+    incomplete.common = incomplete.rebuild.clone();
+    assert!(
+        write(
+            &rust.fixture.store,
+            &rust.fixture.checkout,
+            [],
+            BTreeMap::from([(rust.target, incomplete)]),
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn changed_answers_keep_their_posting_scope_and_attempt_marks_block_credit() {
     let fixture = Fixture::new(["common", "only-a"].map(str::to_owned));
     let shape_b = inputs(
@@ -66,6 +124,7 @@ fn changed_answers_keep_their_posting_scope_and_attempt_marks_block_credit() {
     let draft = CutTargetDraft {
         weak: target,
         common: vec![label(&b, &shape_b, b"common")],
+        rebuild: Vec::new(),
         cases: vec![
             case(1, &a, &fixture.shape, &[]),
             case(2, &b, &shape_b, &[b"common"]),
@@ -238,11 +297,17 @@ struct RustColumn {
 
 impl RustColumn {
     fn new(common_limit: Option<usize>) -> Self {
+        Self::make(common_limit, false)
+    }
+
+    fn make(common_limit: Option<usize>, rebuild_source: bool) -> Self {
         let fixture = Fixture::new(["compile-input", "other-input"].map(str::to_owned));
-        let runtime = inputs(
-            fixture.checkout.path(),
-            ["fixture-input"].map(str::to_owned),
-        );
+        let runtime_input = if rebuild_source {
+            "compile-input"
+        } else {
+            "fixture-input"
+        };
+        let runtime = inputs(fixture.checkout.path(), [runtime_input.to_owned()]);
         let producer = fixture.publish_shape("producer", true, &fixture.shape);
         let case_pass = fixture.publish_shape("case", true, &runtime);
         let target = weak("rust target");
@@ -253,6 +318,10 @@ impl RustColumn {
         let draft = CutTargetDraft {
             weak: target,
             common: labels,
+            rebuild: rebuild_source
+                .then(|| label(&producer, &fixture.shape, b"compile-input"))
+                .into_iter()
+                .collect(),
             cases: vec![case(1, &case_pass, &runtime, &[])],
         };
         write(

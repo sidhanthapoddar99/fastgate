@@ -50,8 +50,10 @@ impl Walker<'_, '_> {
             .skip(1)
             .take_while(|parent| *parent != Path::new("/"))
         {
-            let found = host_pseudo(parent, Ask::ENTER).map_err(|why| no_answer(parent, why))?;
-            self.collect.observe_host(parent, found)?;
+            let ask = Ask::ENTER | Ask::HOST_PSEUDO_PARENT;
+            let found = host_pseudo(parent, ask).map_err(|why| no_answer(parent, why))?;
+            let label = self.collect.observe_host(parent, found)?;
+            self.collect.ask(&label, ask)?;
         }
         Ok(())
     }
