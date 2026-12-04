@@ -2,6 +2,7 @@
 
 mod guards;
 mod scratch;
+mod signals;
 mod stable_temp;
 mod supplement;
 

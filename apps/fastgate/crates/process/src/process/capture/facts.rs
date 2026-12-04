@@ -85,19 +85,20 @@ impl RecordedLaunchFacts {
 }
 
 /// Expected stop-point evidence for a closed native recorder in its own session.
-pub fn expected_recorded_launch_digest() -> io::Result<[u8; 32]> {
-    expected_launch_digest(true)
+pub fn expected_recorded_launch_digest(caught_signals: u64) -> io::Result<[u8; 32]> {
+    expected_launch_digest(true, caught_signals)
 }
 
 /// Expected stop-point evidence for a streaming recorder in the caller's session.
-pub fn expected_streaming_launch_digest() -> io::Result<[u8; 32]> {
-    expected_launch_digest(false)
+/// Include the signal handlers dispatch will install before launching the worker.
+pub fn expected_streaming_launch_digest(caught_signals: u64) -> io::Result<[u8; 32]> {
+    expected_launch_digest(false, caught_signals)
 }
 
-fn expected_launch_digest(detached: bool) -> io::Result<[u8; 32]> {
+fn expected_launch_digest(detached: bool, caught_signals: u64) -> io::Result<[u8; 32]> {
     let task = Path::new("/proc/thread-self");
     let read = || {
-        let status = status::Snapshot::read(task)?.expected_recorded()?;
+        let status = status::Snapshot::read(task)?.expected_recorded(caught_signals)?;
         let no_controlling_terminal = detached || tty_number(task)? == 0;
         let digest = Fingerprint::read(task, &status, no_controlling_terminal)?.digest()?;
         let slack = rustix::thread::current_timer_slack()?;
